@@ -1323,6 +1323,51 @@ fn written_ref_keys_sweep_mode_selection() {
     );
 }
 
+/// `--written-ref-keys-sweep` diagnostic parity check (WP-4827).
+#[test]
+fn written_ref_keys_sweep_diag_diff() {
+    let one_err = "\
+t.cpp:3:19: error: 'X' is a private member of 'Priv'
+    3 | template<class T> using A = typename Wrap<typename T::X>::type;
+      |                   ^
+t.cpp:1:18: note: implicitly declared private here
+1 error generated.
+";
+    let two_errs = format!("{one_err}{one_err}");
+    // Identical diagnostics and exit status match (ignoring snippet/summary lines).
+    assert_eq!(runner::keys_sweep_diag_diff(one_err, one_err, false, false), None);
+    let stripped_snippet = "\
+t.cpp:3:19: error: 'X' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert_eq!(runner::keys_sweep_diag_diff(one_err, stripped_snippet, false, false), None);
+
+    // Duplicate identical diagnostic under keys-on (multiplicity drift) fails.
+    let dup = runner::keys_sweep_diag_diff(one_err, &two_errs, false, false)
+        .expect("duplicate error must fail");
+    assert!(dup.contains("keys-off ok=false diags=2, keys-on ok=false diags=4"), "{dup}");
+
+    // Exit-status drift fails even if stderr has no parsed diagnostics.
+    let exit_drift =
+        runner::keys_sweep_diag_diff("", "", true, false).expect("exit drift must fail");
+    assert!(
+        exit_drift.contains("keys-off ok=true diags=0, keys-on ok=false diags=0"),
+        "{exit_drift}"
+    );
+
+    // Changed message or location fails.
+    let other_msg = "\
+t.cpp:3:19: error: 'Y' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert!(runner::keys_sweep_diag_diff(one_err, other_msg, false, false).is_some());
+    let other_loc = "\
+t.cpp:4:19: error: 'X' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert!(runner::keys_sweep_diag_diff(one_err, other_loc, false, false).is_some());
+}
+
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary
 /// failure stays a SKIP; an IR test keeps its own arguments minus the
 /// IR-only ones; `-flto` bitcode is recognised.

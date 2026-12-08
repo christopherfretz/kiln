@@ -22374,3 +22374,95 @@ enum class [: ^^N :]::E : int { A };
 ";
     let _ = run("wp4812_splice_tag.cpp", splice, kiln_lex::Std::Cxx26, true);
 }
+
+/// WP-4827: canonical-root replay (`Sema::replay_alias_key_root`) under
+/// `-fkiln-written-ref-keys` must not leak delayed access checks (or delayed
+/// deprecations/typos) into the enclosing declaration. Both declaration orders
+/// (failed use before `friend struct F`, and `friend struct F` before failed
+/// use) must emit the exact same single private-access error keys-off,
+/// keys-on, and under `verify_written_refs`, across `-fclang-compat=19` and
+/// `22`.
+#[test]
+fn wp4827_alias_root_replay_preserves_delayed_access_diagnostics() {
+    use kiln_ast::written_refs::SubstKind;
+    use kiln_diag::{DiagEngine, DiagId, DiagOptions, Level, MemorySink};
+    use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+    use kiln_pp::{PpOptions, Preprocessor};
+    use kiln_sema::target::{Arch, Target};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    let bad_first = "\
+class Priv { using X = int; friend struct F; };
+template<class T> struct Wrap { using type = T; };
+template<class T> using A = typename Wrap<typename T::X>::type;
+A<Priv> bad;
+struct F { A<Priv> ok; };
+";
+    let friend_first = "\
+class Priv { using X = int; friend struct F; };
+template<class T> struct Wrap { using type = T; };
+template<class T> using A = typename Wrap<typename T::X>::type;
+struct F { A<Priv> ok; };
+A<Priv> bad;
+";
+
+    let run = |name: &str, src: &str, compat: u32, keys: bool, verify: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx23,
+            clang_compat: compat,
+            written_refs: keys,
+            written_ref_keys: keys,
+            decl_extents: keys,
+            verify_written_refs: verify,
+            ..ParseOptions::default()
+        };
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(opts.std));
+        pp.enter_main_file(file);
+        let (tu, _) = parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags: Vec<_> = sink
+            .take()
+            .into_iter()
+            .map(|d| {
+                let lc = sm.line_col(d.span.lo).map(|p| (p.line, p.col));
+                (d.id, d.level, lc, d.message)
+            })
+            .collect();
+        assert!(
+            !diags.iter().any(|(id, ..)| *id == Some(DiagId::drv_verify_written_refs)),
+            "{name} c{compat} keys={keys} verify={verify}: verifier fault {diags:?}"
+        );
+        (diags, tu)
+    };
+
+    for (label, src) in [("bad_first", bad_first), ("friend_first", friend_first)] {
+        for compat in [19u32, 22u32] {
+            let (off, _) = run(label, src, compat, false, false);
+            let (on, _) = run(label, src, compat, true, false);
+            let (ver, tu) = run(label, src, compat, true, true);
+            let err_count = off.iter().filter(|(_, l, ..)| *l == Level::Error).count();
+            assert_eq!(err_count, 1, "{label} c{compat}: expected 1 error, got {off:?}");
+            assert_eq!(off, on, "{label} c{compat}: keys-on drifted from keys-off");
+            assert_eq!(off, ver, "{label} c{compat}: verify drifted from keys-off");
+            let alias_keys = tu
+                .ast
+                .written_refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::Alias)
+                .count();
+            assert!(alias_keys >= 1, "{label} c{compat}: expected friend's clean alias key");
+        }
+    }
+}

@@ -754,6 +754,9 @@ impl Sema<'_, '_> {
             let capture = self.open_capture(true);
             let failures = self.failures.get();
             let access_checks = self.access_checks;
+            let delayed_access = self.delayed_access.len();
+            let delayed_deprecations = self.delayed_deprecations.len();
+            let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
             let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
@@ -788,6 +791,9 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_pattern_nodes(pattern_nodes);
             self.key_scope_resume();
             self.lambda_mangle.end_probe(numbering, true);
+            self.delayed_typos.truncate(delayed_typos);
+            self.delayed_deprecations.truncate(delayed_deprecations);
+            self.delayed_access.truncate(delayed_access);
             self.access_checks = access_checks;
             self.failures.set(failures);
             let held = self.close_capture(capture);

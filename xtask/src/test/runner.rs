@@ -410,6 +410,7 @@ pub fn run_test(cfg: &Config, case: &TestCase, index: usize) -> TestResult {
         pch_src: None,
         pch_path: None,
         pch_consumer: PchConsumer::default(),
+        keys_sweep_plain: false,
     };
     let (status, reason, details) = t.evaluate();
     if t.dir.exists() {
@@ -457,6 +458,9 @@ struct Test<'a> {
     pch_path: Option<String>,
     /// How the PCH differential's copy is compiled while `pch_src` is set.
     pch_consumer: PchConsumer,
+    /// True during the keys-off diagnostic-comparison pass of
+    /// `--written-ref-keys-sweep` so `build_pch` builds a keys-off PCH.
+    keys_sweep_plain: bool,
 }
 
 /// How the PCH differential's copy of the test file is compiled.
@@ -616,7 +620,7 @@ impl Test<'_> {
         c.args(self.args_for(program, spec));
         // Match the consumer's extent option. The producer still records
         // written references only when the test asks for them.
-        if self.is_kiln(program) && self.cfg.written_ref_keys_sweep {
+        if self.is_kiln(program) && self.cfg.written_ref_keys_sweep && !self.keys_sweep_plain {
             self.verify_written_refs(&mut c, spec);
         } else if self.is_kiln(program)
             && spec.written_refs.is_some()
@@ -1874,6 +1878,29 @@ impl Test<'_> {
                 o.describe_end(),
                 indent(&stderr)
             )));
+        }
+        if expects_error || spec.verify {
+            if swept.pch.is_some() {
+                self.keys_sweep_plain = true;
+                let pch_res = self.build_pch(&compiler, &swept);
+                self.keys_sweep_plain = false;
+                pch_res?;
+            }
+            let plain_mode: &[&str] = if expects_error {
+                &["-fsyntax-only", "-ferror-limit=0"]
+            } else {
+                &["-fsyntax-only"]
+            };
+            let mut plain_cmd = self.command(&compiler, &swept, plain_mode, None);
+            plain_cmd.env_remove("KILN_VERIFY_WRITTEN_REFS");
+            let plain =
+                self.exec("the compiler", &plain_cmd, self.keys_sweep_timeout(&swept, source))?;
+            let plain_stderr = plain.stderr_str();
+            if let Some(diff) =
+                keys_sweep_diag_diff(&plain_stderr, &stderr, plain.success(), o.success())
+            {
+                return Err(Problem::Fail(diff));
+            }
         }
         if expects_error || o.success() {
             return Ok(());
@@ -3363,9 +3390,45 @@ const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
     &["-fkiln-dump-fn-names"],
     &["-fkiln-dump-expr-extents"],
     &["-fkiln-dump-stmt-extents"],
+    &["-fkiln-written-refs"],
     &["-fkiln-written-ref-keys"],
     &["-fkiln-decl-extents"],
 ];
+
+/// Compares the parsed diagnostic sequence (including multiplicity and order)
+/// and exit status of a keys-off compile against a `-fkiln-written-ref-keys`
+/// compile (WP-4827). Returns `None` when they match.
+pub(super) fn keys_sweep_diag_diff(
+    plain_stderr: &str,
+    keys_stderr: &str,
+    plain_ok: bool,
+    keys_ok: bool,
+) -> Option<String> {
+    let plain_diags = diag_parse::parse(plain_stderr);
+    let keys_diags = diag_parse::parse(keys_stderr);
+    let same_diags = plain_diags.len() == keys_diags.len()
+        && plain_diags
+            .iter()
+            .zip(&keys_diags)
+            .all(|(a, b)| a.loc == b.loc && a.severity == b.severity && a.message == b.message);
+    if plain_ok == keys_ok && same_diags {
+        return None;
+    }
+    let fmt_list = |ds: &[Diagnostic]| -> String {
+        let mut s = String::new();
+        for d in ds {
+            let _ = writeln!(s, "{}", d.raw);
+        }
+        s
+    };
+    let diff = line_diff(&fmt_list(&plain_diags), &fmt_list(&keys_diags));
+    Some(format!(
+        "diagnostics drifted with -fkiln-written-ref-keys (keys-off ok={plain_ok} diags={}, keys-on ok={keys_ok} diags={})\n{}",
+        plain_diags.len(),
+        keys_diags.len(),
+        indent(&diff)
+    ))
+}
 
 fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
     let mut out = spec.clone();
