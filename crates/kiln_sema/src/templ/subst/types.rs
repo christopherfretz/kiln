@@ -853,10 +853,20 @@ impl Substituter<'_, '_, '_> {
                 self.ty(injected, loc)
             }
             TypeView::UnresolvedUsing(d) => {
+                let at = self.written(WrittenKey::Type(q), loc);
                 // The instantiated using-declaration's named type.
-                let i = self.find_instantiated_decl(d, loc)?;
+                let i = self.find_instantiated_decl(d, at)?;
                 if i == d {
                     return Err(SubstFail);
+                }
+                let ty = self.decl_type(i);
+                if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    if self.sema.ast.written_refs.has_pattern_nodes() {
+                        let inner = QualType::unqual(self.sema.ast.types.unresolved_using_type(i));
+                        let carry_mark = self.sema.attempt_carry_mark();
+                        self.rebuilt_still_dependent(q, loc, inner, carry_mark);
+                    }
+                    return Ok(ty);
                 }
                 // What the name names in this specialization: the
                 // declaration the using-declaration's shadow stands for
@@ -864,10 +874,9 @@ impl Substituter<'_, '_, '_> {
                 if self.sema.ast.written_refs.has_pattern_nodes() {
                     let s = self.sema.ast.using_shadows(i).next();
                     let e = s.map(|s| self.sema.ast.strip_shadow(s));
-                    let at = self.written(WrittenKey::Type(q), loc);
                     self.note_spec_type(q, at, e, s, None, None);
                 }
-                Ok(self.decl_type(i))
+                Ok(ty)
             }
             TypeView::Record(d) | TypeView::Enum(d) => {
                 // A member class of a pattern whose substituted class is

@@ -23000,3 +23000,80 @@ int check = PairGate<int, int>::ok;
         });
     }
 }
+
+/// WP-4856 (`[namespace.udecl]/1`, `[temp.variadic]/5`): pack-expanded
+/// `using typename Ts::In...;` records and verifies written references and
+/// substitution keys across pack sizes 0, 1, and 2 (same alias), including
+/// `In::k`, `In x;`, and member template default arguments.
+#[test]
+fn wp4856_pack_using_typename_written_refs_and_keys() {
+    let src = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+  };
+};
+struct Shared {
+  static constexpr int k = 42;
+  template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+};
+struct A1 { using In = Shared; };
+struct A2 { using In = Shared; };
+template <class... Ts> struct Box : Ts... {
+  using typename Ts::In...;
+  static constexpr int w = In::k;
+  In x{};
+  using Alias = In;
+  template <class U, int N = In::k> struct M { static constexpr int v = N; };
+  template <class U, int N = In::template Rebind<U>::m> struct M2 {
+    static constexpr int v = N;
+  };
+};
+template <class... Ts> struct EmptyOk : Ts... {
+  using typename Ts::In...;
+  int a = 1;
+};
+static_assert(Box<Base>::w == 7);
+static_assert(Box<Base>::M<int>::v == 7);
+static_assert(Box<Base>::M2<int>::v == 7 + sizeof(int));
+static_assert(Box<A1, A2>::w == 42);
+EmptyOk<> empty_ok;
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                dump.contains("using-decl  'In' -> (dependent)"),
+                "compat={clang_compat}: expected dependent using-declarator row for In\n{dump}"
+            );
+            assert!(
+                dump.contains("-> Base::In"),
+                "compat={clang_compat}: expected Base::In specialization row\n{dump}"
+            );
+            assert!(
+                dump.contains("-> A1::In") && dump.contains("-> A2::In"),
+                "compat={clang_compat}: expected A1::In and A2::In specialization rows\n{dump}"
+            );
+            assert!(
+                dump.contains("-> Base::In::k") && dump.contains("-> Shared::k"),
+                "compat={clang_compat}: expected In::k member rows\n{dump}"
+            );
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat={clang_compat}: unexpected spec_misses: {:?}\n{dump}",
+                refs.spec_misses()
+            );
+        });
+    }
+}

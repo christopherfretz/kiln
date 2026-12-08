@@ -6473,14 +6473,19 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     (WP-1737; tests/conformance/namespace.udecl/block-scope-using-*.cpp,
     `block-scope-dependent-operator-using-declarator.cpp`).
   - `using typename q::x;` ([namespace.udecl]/1, /12;
-    `act_on_using_typename_declarator`, WP-169): with a dependent
-    qualifier in a class member specification, the declarator is an
+    `act_on_using_typename_declarator`, WP-169, WP-4856): with a dependent
+    qualifier in a class member specification (including pack-expanded
+    `using typename Ts::x...;`, `[temp.variadic]/5`, after validating packs
+    with `using_declarator_packs`), the declarator is an
     `UnresolvedUsingTypename` member `x` (entered in lookup; a type
     name) whose type is its own dependent `UnresolvedUsing` type
     (spec/types.md §5.3, WP-179); at instantiation (`templ/class.rs`
-    `member_using_typename`) it is redone as an ordinary
-    using-declarator, and the `UnresolvedUsing` type in instantiated
-    members resolves to the type of its shadow's target
+    `member_using_typename`) it expands over any unexpanded packs in its
+    qualifier and redoes each element as an ordinary using-declarator
+    (empty packs declare no member and diagnose `member using declaration
+    'x' instantiates to an empty pack` if `x` is referenced, clang's
+    `err_using_decl_empty_pack`), and the `UnresolvedUsing` type in
+    instantiated members resolves to the type of its shadow's target
     (`subst/types.rs` `decl_type`). With a non-dependent qualifier, or
     at instantiation, a target that is not a type reports `'typename'
     keyword used on a non-type` at the name, with the `target of using

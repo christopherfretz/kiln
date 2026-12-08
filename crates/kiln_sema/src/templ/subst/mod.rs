@@ -2092,19 +2092,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     Some(p) => Some(self.nns(p, loc)?),
                     None => None,
                 };
-                // A member class of a pattern (`B<T>::In::`) is diagnosed
-                // at its own component (§5.8).
-                let ty = match self.sema.ast.types.view(ty.ty()) {
-                    kiln_ast::types::TypeView::Record(_) => {
-                        self.ty(ty, self.written(WrittenKey::Nns(n), loc))
-                    }
-                    kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
-                        let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
-                        self.nns_template_ty(ty, loc, shared_prefix)
-                    }
-                    _ => self.ty(ty, loc),
-                };
-                let ty = match ty {
+                let ty = match self.nns_type_component(n, prefix, ty, rebuilt_prefix, loc) {
                     Ok(t) => t,
                     Err(err) => {
                         if let Some(p) = rebuilt_prefix {
@@ -2175,6 +2163,40 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         };
         let rebuilt = self.sema.ast.types.nns(r);
         Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Substitutes the type component of `Nns::Type` `n`. A member class of a
+    /// pattern (`B<T>::In::`) or an `UnresolvedUsingTypename` qualifier (`In::`)
+    /// is diagnosed at its own component (§5.8); for `UnresolvedUsing`, resolve
+    /// the member directly here so `TypeView::UnresolvedUsing` does not consume
+    /// standalone `WrittenKey::Type` locations.
+    fn nns_type_component(
+        &mut self,
+        n: NnsId,
+        prefix: Option<NnsId>,
+        ty: QualType,
+        rebuilt_prefix: Option<NnsId>,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        let inner_ty = match self.sema.ast.types.view(ty.ty()) {
+            kiln_ast::types::TypeView::Elaborated { nns: None, named, .. } => named,
+            _ => ty,
+        };
+        match self.sema.ast.types.view(inner_ty.ty()) {
+            kiln_ast::types::TypeView::Record(_) => {
+                self.ty(ty, self.written(WrittenKey::Nns(n), loc))
+            }
+            kiln_ast::types::TypeView::UnresolvedUsing(d) => {
+                let nl = self.written(WrittenKey::Nns(n), loc);
+                let i = self.find_instantiated_decl(d, nl)?;
+                if i == d { Err(SubstFail) } else { Ok(self.decl_type(i)) }
+            }
+            kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
+                let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
+                self.nns_template_ty(ty, loc, shared_prefix)
+            }
+            _ => self.ty(ty, loc),
+        }
     }
 
     /// Carries the written location of dependent specifier `orig` onto its
@@ -2575,12 +2597,37 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // (WP-1054, WP-1071; clang's dependent nested-name-specifier).
             return self.relookup_member(d, inst_parent, loc);
         }
-        // A member not instantiated (an invalid member of the
-        // specialization): already diagnosed. With no error in the TU it is
-        // a kiln bug, and the use that names it would be dropped silently:
-        // an internal error instead (§4.6 "No silent drop", WP-600).
-        self.lookup_dropped(node.name(), inst_parent, loc);
+        self.missing_instantiated_member(d, node.kind(), node.name(), inst_parent, loc);
         Err(SubstFail)
+    }
+
+    /// Diagnoses a pattern member `d` absent from `inst_parent`: a pack-expanded
+    /// dependent `using typename Ts::In...;` (`[namespace.udecl]/1`,
+    /// `[temp.variadic]/5`) instantiated with an empty pack reports
+    /// `err_using_decl_empty_pack`; any other silently missing member hits the
+    /// §4.6 guard (`lookup_dropped`).
+    fn missing_instantiated_member(
+        &mut self,
+        d: DeclId,
+        kind: DeclKind,
+        name: kiln_ast::names::DeclName,
+        inst_parent: DeclId,
+        loc: Loc,
+    ) {
+        if kind == DeclKind::UnresolvedUsingTypename
+            && let Some(pnns) = self.sema.ast.using_qualifier(d)
+            && self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK)
+            && matches!(
+                self.precheck_patterns(&[crate::templ::pack_empty::PackPattern::Nns(pnns, loc)]),
+                crate::templ::pack_empty::PackPrecheck::Empty
+            )
+        {
+            let s = self.sema.decl_name_str(name);
+            let diag = self.sema.diag(kiln_diag::DiagId::sema_using_decl_empty_pack, loc).arg(s);
+            self.sema.emit(diag);
+            return;
+        }
+        self.lookup_dropped(name, inst_parent, loc);
     }
 
     /// The guard on `find_instantiated_decl`'s last resort: a declaration

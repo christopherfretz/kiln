@@ -2354,6 +2354,9 @@ impl Parser<'_, '_> {
         self.s.mark_type_referenced(d);
         self.s.check_type_name_access(name, None, d, loc);
         let kind = self.s.ast.decls.get(d).kind();
+        if kind == kiln_ast::decl::DeclKind::UnresolvedUsingTypename {
+            self.s.note_unresolved_using_loc(d, loc);
+        }
         let ty = if kiln_sema::lookup::is_tag_kind(kind) {
             self.s.elaborated_tag_type(d, TagKeyword::None)
         } else {

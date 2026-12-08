@@ -3867,48 +3867,80 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
-    /// Redoes the dependent `using typename B<T>::name;` that pattern
-    /// alias `m` stands for, with its substituted qualifier (clang's
-    /// `UnresolvedUsingTypenameDecl` instantiation): a using-declaration
-    /// and its shadows, or "'typename' keyword used on a non-type".
+    /// Redoes the dependent `using typename B<T>::name;` (or pack expansion
+    /// `using typename Ts::name...;`, `[namespace.udecl]/1`, `[temp.variadic]/5`)
+    /// that pattern alias `m` stands for, with its substituted qualifier
+    /// (clang's `UnresolvedUsingTypenameDecl` instantiation): a
+    /// using-declaration and its shadows per element, or "'typename' keyword
+    /// used on a non-type".
     fn member_using_typename(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let Some(pnns) = self.sema.ast.using_qualifier(m) else { return Ok(None) };
         let Some(name) = self.sema.ast.decls.get(m).name().as_ident() else { return Ok(None) };
         let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
         let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
         let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
-        // What the declarator names in this specialization (stage 4,
-        // spec/ast.md §18.9.4; one branch while nothing is recorded).
-        let errors =
-            self.sema.ast.written_refs.has_pattern_nodes().then(|| self.sema.diags.error_count());
-        let nns = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
-        if self.nns_still_dependent(nns) {
-            let r = self.sema.still_dependent_using_typename(
-                nns,
+        let packed = self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK);
+        let one = |s: &mut Self| -> Result<NnsId, SubstFail> {
+            s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+        };
+        let qualifiers = if packed {
+            let pats = [
+                nns_scope.map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                    crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                }),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            match self.expand_patterns(&pats, None, false, one)? {
+                crate::templ::pack::Expansion::Elements(v) => v,
+                crate::templ::pack::Expansion::Unexpanded(x) => vec![x],
+            }
+        } else {
+            vec![one(self)?]
+        };
+        let mut first = None;
+        for nns in qualifiers {
+            // What the declarator names in this specialization (stage 4,
+            // spec/ast.md §18.9.4; one branch while nothing is recorded).
+            let errors = self
+                .sema
+                .ast
+                .written_refs
+                .has_pattern_nodes()
+                .then(|| self.sema.diags.error_count());
+            if self.nns_still_dependent(nns) {
+                let r = self.sema.still_dependent_using_typename(
+                    nns,
+                    DeclName::ident(name),
+                    loc,
+                    decl_begin.unwrap_or(qloc),
+                );
+                if let Some(e) = errors {
+                    self.sema.note_written_spec_using(m, Some(r), None, e);
+                }
+                if first.is_none() {
+                    first = Some(r);
+                }
+                continue;
+            }
+            let ctx = self.nns_context(nns, qloc)?;
+            let q = crate::using::Qualifier { ctx, nns, loc: qloc };
+            self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
+            let r = self.sema.act_on_using_typename_declarator(
+                loc,
+                Some(q),
                 DeclName::ident(name),
                 loc,
-                decl_begin.unwrap_or(qloc),
+                false,
+                None,
             );
             if let Some(e) = errors {
-                self.sema.note_written_spec_using(m, Some(r), None, e);
+                self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
             }
-            return Ok(Some(r));
+            if first.is_none() {
+                first = r;
+            }
         }
-        let ctx = self.nns_context(nns, qloc)?;
-        let q = crate::using::Qualifier { ctx, nns, loc: qloc };
-        self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
-        let r = self.sema.act_on_using_typename_declarator(
-            loc,
-            Some(q),
-            DeclName::ident(name),
-            loc,
-            false,
-            None,
-        );
-        if let Some(e) = errors {
-            self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
-        }
-        Ok(r)
+        Ok(first)
     }
 
     /// Instantiates pattern member `m` of `spec` with `f`. A member whose

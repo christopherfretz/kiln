@@ -305,7 +305,7 @@ impl Sema<'_, '_> {
         if_exists: bool,
         ellipsis: Option<Loc>,
     ) -> Option<DeclId> {
-        if let (Some(q), Some(_), None) = (qual, name.as_ident(), ellipsis)
+        if let (Some(q), Some(_)) = (qual, name.as_ident())
             && self.member_spec_class().is_some()
             && (self.is_dependent_ctx(q.ctx)
                 || self
@@ -315,6 +315,7 @@ impl Sema<'_, '_> {
                     .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
                     && self.kind_of(q.ctx) != DeclKind::CXXRecord)
         {
+            let _ellipsis = self.using_declarator_packs(&q, name, name_loc, ellipsis).ok()?;
             if let Some(class) = self.member_spec_class()
                 && self.repeated_dependent_using(
                     class,
@@ -646,6 +647,19 @@ impl Sema<'_, '_> {
         let class = self.member_spec_class()?;
         let q = Qualifier { ctx: class, nns, loc: qual_loc };
         self.dependent_class_using(class, q, name, name_loc, inheriting)
+    }
+
+    /// Records the written location `loc` of a reference to pack-expanded
+    /// `UnresolvedUsingTypename` `d` so empty-pack diagnostics point at the
+    /// type name (`[temp.variadic]/5`).
+    pub fn note_unresolved_using_loc(&mut self, d: DeclId, loc: Loc) {
+        if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
+            && let Some(nns) = self.ast.using_qualifier(d)
+            && self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+        {
+            let t = QualType::unqual(self.ast.types.unresolved_using_type(d));
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t), loc);
+        }
     }
 
     /// `using typename N::name;` whose substituted qualifier is still

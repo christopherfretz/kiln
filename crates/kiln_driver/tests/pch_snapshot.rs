@@ -1411,6 +1411,145 @@ void later();
 
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-4856 (`[namespace.udecl]/1`, `[temp.variadic]/5`): a pack-expanded
+    /// `using typename Ts::In...;` in a header class template survives a PCH
+    /// snapshot round-trip, instantiating for pack sizes 0, 1, and 2 (same
+    /// alias / diamond base) with identical written-refs and reporting the
+    /// empty-pack diagnostic when a deferred member referencing `In` is
+    /// instantiated in the consumer.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end PCH snapshot round-trip, written-refs, and empty-pack error test"
+    )]
+    fn pack_using_typename_round_trip() {
+        const HDR: &str = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+  };
+};
+struct Shared {
+  static constexpr int k = 42;
+  template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+};
+struct A1 { using In = Shared; int f(int x) { return x + 1; } };
+struct A2 { using In = Shared; int f(double x) { return int(x) + 2; } };
+template <class... Ts> struct Box : Ts... {
+  using typename Ts::In...;
+  static constexpr int w = In::k;
+  In x{};
+  In id(In a) { return a; }
+  using Alias = In;
+  template <class U, int N = In::k> struct M { static constexpr int v = N; };
+  template <class U, int N = In::template Rebind<U>::m> struct M2 {
+    static constexpr int v = N;
+  };
+};
+template <class... Ts> struct EmptyOk : Ts... {
+  using typename Ts::In...;
+  int a = 1;
+  int use_in() { return In::k; }
+};
+template <class... Ts> struct Mixed : Ts... {
+  using typename Ts::In...;
+  using Ts::f...;
+  static constexpr int w = In::k;
+};
+";
+        const MAIN: &str = "\
+static_assert(Box<Base>::w == 7);
+static_assert(Box<Base>::M<int>::v == 7);
+static_assert(Box<Base>::M2<int>::v == 7 + sizeof(int));
+static_assert(Box<A1, A2>::w == 42);
+static_assert(Mixed<A1, A2>::w == 42);
+int use() {
+  Box<Base> b;
+  Base::In y = b.id(b.x);
+  (void)y;
+  EmptyOk<> e;
+  Mixed<A1, A2> m;
+  return e.a + m.f(1) + m.f(1.0);
+}
+";
+        const EMPTY_ERR: &str = "int bad() { EmptyOk<> e; return e.use_in(); }\n";
+
+        let d = scratch("wp4856-pack-using-typename-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+        std::fs::write(d.join("err.cpp"), EMPTY_ERR).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH written-refs differs from direct");
+
+        let err_run = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "err.cpp",
+            ],
+        );
+        assert_eq!(err_run.code, 1, "expected empty-pack error:\n{}", err_run.stderr);
+        assert_eq!(note(&err_run), USED, "{}", err_run.stderr);
+        assert!(
+            err_run
+                .stderr
+                .contains("error: member using declaration 'In' instantiates to an empty pack"),
+            "unexpected error:\n{}",
+            err_run.stderr
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// WP-1394: the consumer's behaviour on a restore.
