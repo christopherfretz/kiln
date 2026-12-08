@@ -2526,7 +2526,9 @@ struct C {
 
     /// WP-4899: lambda discriminators for function templates with default
     /// template argument lambdas survive PCH snapshot restoration identically
-    /// to textual replay and match clang 19/22's mangled names.
+    /// to textual replay and match clang 19/22's textual inclusion (unlike
+    /// `clang -include-pch`, which restarts lambda numbering in the consumer
+    /// and collides symbols).
     #[test]
     fn pch_snapshot_default_template_arg_lambda_mangling() {
         let d = scratch("wp4899-default-arg-lambda-pch");

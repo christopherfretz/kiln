@@ -40,7 +40,28 @@ struct C {
 int (*cm1)(int) = &C::m<int>;
 int (*cm2)(double) = &C::m;
 
+namespace Dfl {
+template <class T, class U = decltype([] {})> int g(T) { return 4; }
+using FP = int (*)(int);
+using FR = int (&)(int);
+int f_exp(FP p = &g<int>) { return p(1); }
+int f_ded(FP p = &g) { return p(1); }
+int f_cref(const FP &p = &g<int>) { return p(1); }
+int f_fref(FR r = g<int>) { return r(1); }
+struct S {
+  int m(FP p = &g<int>) { return p(1); }
+};
+struct N {
+  FP p = &g<int>;
+};
+FP after = &g<int>;
+} // namespace Dfl
+
 int use() {
+  Dfl::S s;
+  Dfl::N n;
   return sib_before() + sib_after() + p1(1) + p2(1.0) + p3(1) + call_h()
-       + fp_direct(1, 2L) + fp_retarget(1, 2L) + cm1(1) + cm2(1.0);
+       + fp_direct(1, 2L) + fp_retarget(1, 2L) + cm1(1) + cm2(1.0)
+       + Dfl::f_exp() + Dfl::f_exp() + Dfl::f_ded() + Dfl::f_cref()
+       + Dfl::f_fref() + s.m() + n.p(1) + Dfl::after(1);
 }

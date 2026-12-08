@@ -148,6 +148,46 @@ int run_all() {
 }
 } // namespace Ctx
 
+// Default function arguments and default member initializers.
+namespace DefaultArgs {
+template <class T, class U = decltype([] {})> int h(T) { return 1; }
+
+int dfl_exp(FP p = &h<int>) { return p(1); }
+int dfl_ded(FP p = &h) { return p(1); }
+int dfl_cref(const FP &p = &h<int>) { return p(1); }
+int dfl_cref_ded(const FP &p = &h) { return p(1); }
+int dfl_rref(FP &&p = &h<int>) { return p(1); }
+int dfl_fref(FR r = h<int>) { return r(1); }
+int dfl_fref_ded(FR r = h) { return r(1); }
+int dfl_braced(FP p = {&h<int>}) { return p(1); }
+
+struct Mem {
+  int m_exp(FP p = &h<int>) { return p(1); }
+  int m_ded(FP p = &h) { return p(1); }
+  int m_cref(const FP &p = &h<int>) { return p(1); }
+};
+
+struct Nsdmi {
+  FP p1 = &h<int>;
+  FP p2 = &h;
+  FR r = h<int>;
+};
+
+template <class X> int tdfl(FP p = &h<X>) { return p(1); }
+
+FP after = &h<int>;
+
+int run_all() {
+  Mem mem;
+  Nsdmi nsdmi;
+  return dfl_exp() + dfl_exp() + dfl_ded() + dfl_cref() + dfl_cref_ded()
+       + dfl_rref() + dfl_fref() + dfl_fref_ded() + dfl_braced()
+       + mem.m_exp() + mem.m_ded() + mem.m_cref()
+       + nsdmi.p1(1) + nsdmi.p2(1) + nsdmi.r(1)
+       + tdfl<int>() + after(1);
+}
+} // namespace DefaultArgs
+
 int use() {
   M m;
   return sib_before() + sib_after() + gp_exp(1) + gp_ded(1) + gp_dbl(1.0)
@@ -156,5 +196,6 @@ int use() {
        + Retarget::hp_retarget(1, 2L) + Retarget::hp_same(1, 2L)
        + m_sm1(1) + m_sm2(1.0) + (m.*m_nsm1)(1) + (m.*m_nsm2)(1.0)
        + m.from_inside()(1) + tm_sm1(1) + tm_sm2(1.0) + Pref::p2(1.0)
-       + g_plain<int>(1) + g_plain(1) + B::h<int, long>(1, 2L) + Ctx::run_all();
+       + g_plain<int>(1) + g_plain(1) + B::h<int, long>(1, 2L) + Ctx::run_all()
+       + DefaultArgs::run_all();
 }

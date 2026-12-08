@@ -488,22 +488,31 @@ creates a fresh closure type and therefore a distinct specialization,
 `resolve_single_template_id` keeps such a template-id as an unresolved
 `UnresolvedLookupExpr` (and rolls back any `template_default` probe
 numbers when deferring; WP-4899). At the use site, non-reference
-conversions (`conv::convert_overload_set`), casts (`cast_overload_set`),
-and non-type template argument conversions run the silent check pass
-(`address_match` / `try_implicit_conversion`) before the perform pass
-(`resolve_address_of_overloaded` / `resolve_single_template_id_at_use`),
-and `rerun_template_id_resolution` also runs verifying and candidate
-check passes for unresolved overload sets with function template
-candidates without explicit template arguments. Thus both explicit
-(`&h<int>`, `&B::h<int, long>`) and deduced (`&h`) addresses emit the
-perform pass's specialization, matching clang 19 and 22 (`_Z1hIiUlvE0_EiT_`
-for copy/direct-initialization, assignment, return, and casts; `UlvE1_`
-for braced, `auto`, `new auto`, and unqualified calls; `UlvE_` for direct
-calls and direct function-reference binding; `UlvE_` with a second
-temporary-conversion pass for `const FP &` / `FP &&` binding;
-`tests/mangle/lambda_default_template_arg_address.cpp`,
+conversions (`conv::convert_overload_set`), default function argument
+copy-initializations (`decl::convert_default_arg`), casts
+(`cast_overload_set`), and non-type template argument conversions run the
+silent check pass (`address_match` / `try_implicit_conversion`) before the
+perform pass (`resolve_address_of_overloaded` /
+`resolve_single_template_id_at_use`), and `rerun_template_id_resolution`
+also runs verifying and candidate check passes for unresolved overload
+sets with function template candidates without explicit template
+arguments. Thus both explicit (`&h<int>`, `&B::h<int, long>`) and deduced
+(`&h`) addresses emit the perform pass's specialization, matching clang 19
+and 22 (`_Z1hIiUlvE0_EiT_` for copy/direct-initialization, default
+function arguments, default member initializers, assignment, return, and
+casts; `UlvE1_` for braced, `auto`, `new auto`, and unqualified calls;
+`UlvE_` for direct calls and direct function-reference binding; `UlvE_`
+with a second temporary-conversion pass for `const FP &` / `FP &&`
+binding; `tests/mangle/lambda_default_template_arg_address.cpp`,
 `tests/conformance/expr.prim.lambda/default-template-arg-address-mangle-ir.cpp`,
 `tests/conformance/temp.param/lambda-default-arg-address-two-units-run.cpp`).
+Across precompiled header boundaries, Kiln's PCH snapshot preserves
+`ManglingState::numbers` into the consumer so lambda discriminators
+continue from the prefix's counters, matching textual inclusion and
+avoiding symbol collisions with declarations already numbered in the
+header (unlike `clang -include-pch`, which restarts lambda numbering in
+the consumer; `crates/kiln_driver/tests/pch_snapshot.rs`
+`pch_snapshot_default_template_arg_lambda_mangling`).
 A function template specialization's signature is substituted with
 `ManglingState.signature` set to (pattern, the template's semantic
 context) (`Sema::begin_signature_mangling`, around `deduce_spec`'s steps

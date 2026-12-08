@@ -764,6 +764,9 @@ impl Sema<'_, '_> {
         if !self.special.pending_tid_uses.is_empty() {
             return Err("Sema.special.pending_tid_uses: not at rest".to_owned());
         }
+        if self.lambda_mangle.has_open_probe() {
+            return Err("Sema.lambda_mangle.journal: a probe is open".to_owned());
+        }
         Ok(())
     }
 

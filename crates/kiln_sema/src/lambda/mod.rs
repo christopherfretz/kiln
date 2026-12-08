@@ -97,7 +97,7 @@ pub struct LambdaSpecifiers {
 /// One entry recorded by [`ManglingState::begin_probe`]: the numbering key
 /// `(context, <lambda-sig>)` and whether the closure was created while
 /// substituting a default template argument ([`ManglingState::template_default`]).
-#[derive(Debug, Clone, kiln_snap::Snap)]
+#[derive(Debug, Clone)]
 pub(crate) struct ProbeEntry {
     pub(crate) key: (DeclId, String),
     pub(crate) template_default: bool,
@@ -146,11 +146,18 @@ pub(crate) struct ManglingState {
     /// its packs (`templ::pack`) or a template-id is probed in
     /// `resolve_single_template_id`: the probe's lambdas are discarded when
     /// it found a pack or deferred, and their numbers with them, as clang
-    /// never creates them.
+    /// never creates them. Transient: always `None` at snapshot boundaries.
+    #[snap(skip)]
     journal: Option<Vec<ProbeEntry>>,
 }
 
 impl ManglingState {
+    /// Whether a probe journal is currently open (always `false` at
+    /// snapshot boundaries).
+    pub(crate) fn has_open_probe(&self) -> bool {
+        self.journal.is_some()
+    }
+
     /// Starts journaling the numbers given; returns the enclosing
     /// journal for [`Self::end_probe`].
     pub(crate) fn begin_probe(&mut self) -> Option<Vec<ProbeEntry>> {
