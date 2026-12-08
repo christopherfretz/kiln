@@ -7222,3 +7222,35 @@ int r = f(S{});
     assert!(u.stdout.contains("census-inert-key-commits 1\n"), "{}", u.stdout);
     assert!(u.stdout.contains("census-dependent-no-account-commits 1\n"), "{}", u.stdout);
 }
+
+/// WP-4787 / WP-4666 (`spec/ast.md` §18.14.11): a non-SFINAE hard error inside
+/// an alias template after recording a `SpecRef` twin closes the key scope via
+/// `CloseKind::Aborted` (`finish_recorded_key(..., ok=false)`), exercising the
+/// second `note_subst_failed_run_no_remark` site.
+#[test]
+fn wp4787_aborted_alias_counts_failed_run_no_remark() {
+    let dir = scratch("wp4787-aborted-alias-no-remark");
+    let src = "\
+template <class A, class B> struct Pair {};
+struct S { using Good = int; };
+template <class T> using Bad = Pair<typename T::Good, typename T::Missing>;
+Bad<S> x;
+";
+    std::fs::write(dir.join("aborted.cpp"), src).unwrap();
+    let out = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "aborted.cpp",
+        ],
+    );
+    assert_ne!(out.code, 0, "expected hard error on missing member:\n{}", out.stderr);
+    assert!(
+        out.stdout.contains("census-failed-run-no-remark 1\n"),
+        "aborted alias with twin must count failed-run-no-remark:\n{}",
+        out.stdout
+    );
+}

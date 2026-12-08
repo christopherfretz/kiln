@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::util::process;
 use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
@@ -1357,12 +1357,12 @@ const COST_MODES: &[(&str, &[&str])] = &[
     ("(i) plain `-fsyntax-only`", &[]),
     ("(ii) `+ -fkiln-written-ref-keys`", &["-fkiln-written-ref-keys"]),
     (
-        "(iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs`",
-        &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"],
+        "(iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"],
     ),
     (
-        "(iv) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census`",
-        &["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"],
+        "(extra) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"],
     ),
 ];
 
@@ -1386,6 +1386,7 @@ fn run_cost_once(
     flags: &[String],
     mode_flags: &[&str],
     time_file: &Path,
+    timeout: Duration,
 ) -> Result<CostSample, String> {
     let _ = std::fs::remove_file(time_file);
     let mut cmd = Command::new(process::RssProbe::GNU_TIME);
@@ -1396,28 +1397,33 @@ fn run_cost_once(
         .arg("-fsyntax-only")
         .args(mode_flags)
         .args(flags)
-        .arg(tu)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .arg(tu);
     isolate_caches(&mut cmd);
 
-    let _slot = crate::jobs::global().acquire();
-    let start = Instant::now();
-    let output = cmd.output().map_err(|e| format!("spawn {}: {e}", compiler.display()))?;
-    let wall_secs = start.elapsed().as_secs_f64();
-    if !output.status.success() {
+    let unused_rss = time_file.with_extension("rss-unused");
+    let measured = process::run_measured(
+        &cmd,
+        &process::RssProbe::Unavailable,
+        &unused_rss,
+        timeout,
+        None,
+        crate::util::CompilerKind::Kiln,
+    )
+    .map_err(|e| format!("spawn {}: {e}", compiler.display()))?;
+    let Some(status) = measured.status else {
+        return Err(format!("timed out after {}s", timeout.as_secs()));
+    };
+    if !status.success() {
         return Err(format!(
-            "compile failed ({}):\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+            "compile failed ({status}):\n{}",
+            String::from_utf8_lossy(&measured.stderr)
         ));
     }
     let raw = std::fs::read_to_string(time_file)
         .map_err(|e| format!("read {}: {e}", time_file.display()))?;
     let (user_secs, max_rss_kb) =
         parse_time_output(&raw).ok_or_else(|| format!("malformed time output: {raw:?}"))?;
-    Ok(CostSample { wall_secs, user_secs, max_rss_kb })
+    Ok(CostSample { wall_secs: measured.wall.as_secs_f64(), user_secs, max_rss_kb })
 }
 
 fn kb_to_mib(rss_kb: u64) -> f64 {
@@ -1433,6 +1439,7 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
     let mut compiler: Option<PathBuf> = None;
     let mut profile = Profile::Release;
     let mut trials: usize = 3;
+    let mut timeout = Duration::from_secs(180);
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" => {
@@ -1473,10 +1480,16 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
                 }
             }
             "--timeout" => {
-                // Accepted for CLI parity; sequential release runs complete in ~1s/TU.
-                if args.next().is_none() {
+                let Some(v) = args.next() else {
                     eprintln!("error: --timeout requires seconds");
                     return ExitCode::FAILURE;
+                };
+                match v.parse::<u64>() {
+                    Ok(secs) if secs > 0 => timeout = Duration::from_secs(secs),
+                    _ => {
+                        eprintln!("error: bad --timeout `{v}`");
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
             other => {
@@ -1557,7 +1570,7 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
         let flags = llvm_support_flags(&llvm_src, &llvm_bld, rel, "c++17");
         for _ in 0..trials {
             for (m, &(_, mode_flags)) in COST_MODES.iter().enumerate() {
-                match run_cost_once(&compiler, &tu, &flags, mode_flags, &time_file) {
+                match run_cost_once(&compiler, &tu, &flags, mode_flags, &time_file, timeout) {
                     Ok(sample) => {
                         let slot = &mut best[idx][m];
                         slot.0 = slot.0.min(sample.wall_secs);
@@ -1626,7 +1639,12 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
         ),
         (
             2usize,
-            "Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:",
+            "Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-ref-census` vs (i) plain:",
+            "keys+census",
+        ),
+        (
+            3usize,
+            "Five TUs with the largest wall-time overhead for (extra) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:",
             "keys+dump",
         ),
     ] {
@@ -1871,5 +1889,34 @@ census-spec-miss count=2 frame=unknown template=llvm::Bar
 
         assert_eq!(parse_time_output("0.42 65536\n"), Some((0.42, 65536)));
         assert_eq!(parse_time_output("malformed"), None);
+
+        // Mode (iii) matches the census-dump measurement; full text dump is extra.
+        assert!(COST_MODES[2].0.contains("(iii)") && COST_MODES[2].0.contains("census"));
+        assert!(COST_MODES[3].0.contains("(extra)") && COST_MODES[3].0.contains("written-refs"));
+
+        // `run_cost_once` enforces `--timeout` on a hung child process.
+        #[cfg(unix)]
+        if Path::new(process::RssProbe::GNU_TIME).is_file() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir =
+                std::env::temp_dir().join(format!("kiln-cost-timeout-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let fake = dir.join("hang.sh");
+            std::fs::write(&fake, "#!/bin/sh\nsleep 10\n").unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tf = dir.join("time.txt");
+            let err = run_cost_once(
+                &fake,
+                Path::new("dummy.cpp"),
+                &[],
+                &[],
+                &tf,
+                Duration::from_millis(100),
+            )
+            .err()
+            .expect("expected timeout error");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(err.contains("timed out"), "unexpected error: {err}");
+        }
     }
 }
