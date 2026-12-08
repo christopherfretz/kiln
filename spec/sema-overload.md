@@ -121,12 +121,21 @@ arguments are not dependent: SFINAE-selected static member templates
 instantiation, not reported ambiguous at the definition (WP-668; test
 `temp.dep.expr/member-template-overload-dependent-context.cpp`).
 
-`act_on_call` resolves a ULE/UME callee. Every other callee — `(g)(x)`,
-`N::f(x)` with one `f`, a single member `h.g(x)`, function pointers — takes
-the M2 direct path, whose errors use the initialization wording "cannot
-initialize a parameter of type 'H *' with an rvalue of type 'int'" +
-"passing argument to parameter here" (§13.2 item 3). `g(1)` with a single
-unqualified `g` *does* resolve: "no matching function for call to 'g'".
+`act_on_call` resolves a ULE/UME callee, including when wrapped in parentheses
+and one unary `&` (`(&f)(x)`, `(&t)(x)`, `(&t<A>)(x)`, `(&S::sf)(x)`, and
+unqualified `(&sf)(x)` inside a member function via `overload_operand` and
+`implicit_member_operand`; WP-4894). Through unary `&`, ADL is suppressed
+([basic.lookup.argdep]), non-static implicit-object member functions are
+excluded from candidates (only static and explicit-object functions remain),
+parentheses and `&` are rebuilt around the selected `DeclRefExpr` via
+`rebuild_over`, and `unwrap_call_callee` recovers the referenced function
+declaration for default arguments, call checks, and immediate-invocation
+evaluation. Every other callee — `(g)(x)`, `N::f(x)` with one `f`, a single
+member `h.g(x)`, function pointers — takes the M2 direct path, whose errors
+use the initialization wording "cannot initialize a parameter of type 'H *'
+with an rvalue of type 'int'" + "passing argument to parameter here" (§13.2
+item 3). `g(1)` with a single unqualified `g` *does* resolve: "no matching
+function for call to 'g'".
 
 A ULE outside a call goes to `resolve_address_of_overloaded` (§2.9) when
 there is a target type; otherwise "reference to overloaded function could
@@ -1917,7 +1926,47 @@ Where the code differs from (or details) the design above:
     explicit casts, plus the no-target operand sites in `builtin_unary`
     (not `&`), `builtin_binary` (not assignment RHS),
     `act_on_conditional`, `discarded_value_checks`, and cast to `void`.
-    Entries are isolated across nested evaluation/instantiation contexts.
+    Entries are isolated across nested evaluation/instantiation contexts;
+    speculative trials that discard their results (`verify_paren_aggregate_init`,
+    `enable_if` trial conversions, type-trait / builtin-template /
+    `requires`-expression evaluations, empty pack sweeps, and speculative
+    conversion/lookup probes) run under `discarding_pending_uses` (snapshot
+    and restore discarding anything queued by the trial), and mid-expression
+    `act_on_full_expr` calls (`builtin_nttp_value`, `pack_index_operand`,
+    `check_noexcept_expr`, array designators) isolate outer uses via
+    `setting_aside_uses_outside`, so trials can neither consume nor leak
+    provisional entries while real unevaluated operands (`sizeof`, `decltype`,
+    `noexcept`, `typeid`) still never queue or instantiate. Inside an
+    uninstantiated template definition, skipping eager `note_immediate_ref`
+    for provisional template-ids leaves taking `&c<int>` of a `consteval`
+    template undiagnosed until instantiation (conforming IFNDR under
+    [temp.res.general]/6; clang diagnoses eagerly; pinned by
+    `tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`).
+  - [temp.deduct.funcaddr]/2, [dcl.spec.auto] (WP-4841): when
+    `resolve_single_template_id` finds a sole specialization whose return
+    type still contains an undeduced placeholder (`auto`, `decltype(auto)`,
+    constrained `C auto`, `auto&`, ...), it discards the probe's explicit
+    NTTP resolutions, rolls back its signature lambda numbers, and returns
+    the `UnresolvedLookupExpr` unresolved rather than building a reference
+    whose `check_undeduced_use` would eagerly instantiate the body. Target
+    contexts (`[over.over]`) then deduce against the target through
+    `resolve_address_of_overloaded` -> `deduce_funcaddr` ->
+    `deduced_return_mismatch`, instantiating a candidate's body only after
+    its parameter types match. Contexts without a function target type
+    resolve the deferred template-id late (`resolve_single_template_id_at_use`
+    through `resolve_single_overload_candidate`, `cast_overload_set`,
+    `address_match`, `resolve_address_of_overloaded_noted`,
+    `deduce_from_overload_set` for `auto`/`decltype(auto)` variables,
+    copy-list-init, `new auto`/`new decltype(auto)` (`deduce_new_auto`),
+    `auto(x)`, NTTP, and deduced returns,
+    `contextually_convert_to_bool`, `act_on_start_switch`,
+    `act_on_noexcept_expr`, `act_on_typeid`, `requires` requirements, and
+    range-for), using silent return-type deduction (`try_deduce_return_type`)
+    so undefined placeholder-return templates remain `<overloaded function
+    type>` as in clang (`tests/conformance/over.over/template-id-deduced-return-retarget-run.cpp`,
+    `template-id-deduced-return-errors.cpp`,
+    `tests/conformance/expr.new/new-auto-template-id-deduced-return-run.cpp`,
+    `new-auto-template-id-deduced-return-errors.cpp`).
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is

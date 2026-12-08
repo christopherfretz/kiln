@@ -244,12 +244,21 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXMemberCallExpr
                     if track_imm && !in_imm_ctx =>
                 {
-                    if let Some(r) = self.call_callee_ref(x) {
-                        callees.insert(r);
+                    if self.is_pattern_const_eval_call(x) {
+                        // Built inside an immediate function context or
+                        // manifestly constant-evaluated operand at template
+                        // definition time: do not recheck as a standalone
+                        // immediate invocation (nor flag immediate references
+                        // in its subtree).
+                        imm_ctx_below.push(stack.len());
+                    } else {
+                        if let Some(r) = self.call_callee_ref(x) {
+                            callees.insert(r);
+                        }
+                        let idx = shared_calls.len();
+                        shared_calls.push((x, call_ctx_below.last().map(|&(_, p)| p)));
+                        call_ctx_below.push((stack.len(), idx));
                     }
-                    let idx = shared_calls.len();
-                    shared_calls.push((x, call_ctx_below.last().map(|&(_, p)| p)));
-                    call_ctx_below.push((stack.len(), idx));
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr

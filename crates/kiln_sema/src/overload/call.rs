@@ -164,7 +164,8 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
-        let (out, stash) = self.capturing(|s| s.resolve_set(&mut set));
+        let (out, stash) =
+            self.discarding_pending_uses(|s| s.capturing(|s| s.resolve_set(&mut set)));
         self.rollback_token_less(tl);
         self.ovl.lists.truncate(mark);
         let f = match out {
@@ -246,9 +247,9 @@ impl Sema<'_, '_> {
     }
 
     /// Resolves the non-dependent call of the overloaded name `callee` (an
-    /// `UnresolvedLookupExpr`, possibly parenthesized) with `args`
-    /// (`braced` the braced-init-list ones): the `DeclRefExpr` naming the
-    /// best viable function and whether only argument-dependent lookup
+    /// `UnresolvedLookupExpr`, possibly parenthesized and under one `&`) with
+    /// `args` (`braced` the braced-init-list ones): the `DeclRefExpr` naming
+    /// the best viable function and whether only argument-dependent lookup
     /// found it (clang's `IsADLCandidate`, the call's `adl` flag; §2.2),
     /// or `None` after diagnosing.
     pub(crate) fn resolve_unresolved_call(
@@ -257,9 +258,40 @@ impl Sema<'_, '_> {
         args: &[ExprId],
         braced: &[Option<InitList>],
     ) -> Option<(ExprId, bool)> {
+        let ule = self.addr_operand(callee);
+        let addr = ule != self.ignore_parens(callee);
+        self.resolve_unresolved_call_for(callee, ule, addr, args, braced)
+    }
+
+    /// Resolves `(&f)(args)` inside a member function where `x` is an
+    /// implicit member overload set (`self.ovl.members`): only static and
+    /// explicit-object members are callable through `&` ([over.call.func]).
+    pub(crate) fn resolve_implicit_member_addr_call(
+        &mut self,
+        callee: ExprId,
+        x: ExprId,
+        args: &[ExprId],
+        braced: &[Option<InitList>],
+    ) -> Option<ExprId> {
+        let m = self.ovl.members.remove(&x)?;
+        let loc = self.ast.exprs.get(x).loc();
+        let ule =
+            self.build_overload_ref(m.name, &m.decls, &m.found, Some(m.naming), false, m.nns, loc);
+        self.retarget_written_ref(x, ule);
+        self.keep_template_id_end(x, ule);
+        self.resolve_unresolved_call_for(callee, ule, true, args, braced).map(|(e, _)| e)
+    }
+
+    fn resolve_unresolved_call_for(
+        &mut self,
+        callee: ExprId,
+        named: ExprId,
+        addr: bool,
+        args: &[ExprId],
+        braced: &[Option<InitList>],
+    ) -> Option<(ExprId, bool)> {
         // The callee's written name, when recorded (spec/ast.md §18.7.4):
         // its argument-dependent lookup is described once resolved.
-        let named = self.ignore_parens(callee);
         let name = self.ast.unresolved_name(named);
         let wref = self.pending_written_ref(named);
         // In an instantiation, the rebuilt name's per-specialization entry
@@ -274,7 +306,8 @@ impl Sema<'_, '_> {
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
         }
-        let r = self.resolve_unresolved_call_inner(callee, args, braced, &mut facts, explain);
+        let r = self
+            .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
         if let Some(w) = wref {
             if r.is_none() {
                 self.written_call_failed(w);
@@ -298,23 +331,26 @@ impl Sema<'_, '_> {
     /// [`Sema::resolve_unresolved_call`]; `facts` receives what
     /// argument-dependent lookup saw when `explain`.
     #[allow(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "lookup, ADL, the one-candidate path and the candidate set meet here"
     )]
     fn resolve_unresolved_call_inner(
         &mut self,
         callee: ExprId,
+        ule: ExprId,
+        addr: bool,
         args: &[ExprId],
         braced: &[Option<InitList>],
         facts: &mut Option<super::adl::AdlFacts>,
         explain: bool,
     ) -> Option<(ExprId, bool)> {
-        let ule = self.ignore_parens(callee);
         let n = *self.ast.exprs.get(ule);
         let name = self.ast.unresolved_name(ule);
         let decls = self.ast.unresolved_decls(ule);
-        // C has no argument-dependent lookup.
-        let adl = n.aux() != 0 && !self.is_c();
+        // C has no argument-dependent lookup; neither does `(&f)(...)`
+        // ([over.call.func], [basic.lookup.argdep]).
+        let adl = !addr && n.aux() != 0 && !self.is_c();
         let extra = self.ovl.ule_found.remove(&ule);
         let naming = extra.as_ref().and_then(|x| x.naming);
         let mut cands: Vec<(DeclId, DeclId)> = decls
@@ -406,62 +442,75 @@ impl Sema<'_, '_> {
                 return None;
             }
         }
+        // `(&f)(...)` / `(&S::f)(...)`: taking the address of a non-static
+        // implicit-object member function forms a pointer to member, not a
+        // callable function pointer ([expr.unary.op]/3, [over.call.func]):
+        // exclude implicit-object members from overload resolution.
+        if addr {
+            cands.retain(|&(d, _)| !self.is_implicit_object_member(self.templated_or_self(d)));
+        }
         let templates = cands.iter().any(|&(d, _)| self.kind_of(d) == DeclKind::FunctionTemplate);
         let plain =
             cands.iter().filter(|&&(d, _)| self.kind_of(d) != DeclKind::FunctionTemplate).count();
         let nns = self.ast.templates.expr_nns.get(ule).copied();
-        // A constrained function found by argument-dependent lookup goes
-        // through overload resolution, as clang's `BuildOverloadedCallExpr`
-        // for an ADL lookup: unsatisfied, it is a non-viable candidate
-        // ([over.match.viable]/3), not an invalid reference.
-        let adl_constrained = adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
-        // An invalid candidate (e.g. a duplicate definition of a valid
-        // function, kept by `is_invalid_candidate`) still goes through
-        // overload resolution rather than the one-candidate shortcut,
-        // because `build_decl_ref_extra` turns an invalid function into a
-        // silent recovery expr and would swallow deleted-function or
-        // argument-conversion diagnostics.
-        let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
-        if plain == 1 && !templates && !adl_constrained && !only_invalid && !single_invalid {
-            // One candidate: the direct path's conversions and
-            // diagnostics are clang's for a one-candidate set.
-            let (d, f) = cands[0];
-            // In an instantiation, the entry's row names `d` only once the
-            // call's arguments convert to its parameters: a candidate that
-            // is not viable leaves the name unresolved, as a set of two
-            // does (spec/ast.md §18.9.4).
-            let parked_spec = self.ast.written_refs.take_spec_outcome(ule);
-            let parked_subst = self.ast.written_refs.take_subst_pending(ule);
-            let e = self.finish_overload_ref(d, f, naming, n.loc(), nns, ule, true);
-            if let Some(entry) = parked_spec.map(|p| p.0).or_else(|| parked_subst.map(|p| p.0)) {
-                self.ovl.single_specs.push(super::SingleWrittenSpec {
-                    callee: e,
-                    set: ule,
-                    entry,
-                    target: parked_spec.map(|p| p.1),
-                    subst: parked_subst.map(|p| p.1),
-                    func: d,
-                    found: f,
-                    naming,
-                    name,
-                    facts: None,
-                });
+        if !addr && plain == 1 && !templates && !only_invalid {
+            // A constrained function found by argument-dependent lookup goes
+            // through overload resolution, as clang's `BuildOverloadedCallExpr`
+            // for an ADL lookup: unsatisfied, it is a non-viable candidate
+            // ([over.match.viable]/3), not an invalid reference.
+            let adl_constrained =
+                adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
+            // An invalid candidate (e.g. a duplicate definition of a valid
+            // function, kept by `is_invalid_candidate`) still goes through
+            // overload resolution rather than the one-candidate shortcut,
+            // because `build_decl_ref_extra` turns an invalid function into a
+            // silent recovery expr and would swallow deleted-function or
+            // argument-conversion diagnostics.
+            let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
+            if !adl_constrained && !single_invalid {
+                // One candidate: the direct path's conversions and
+                // diagnostics are clang's for a one-candidate set.
+                let (d, f) = cands[0];
+                // In an instantiation, the entry's row names `d` only once the
+                // call's arguments convert to its parameters: a candidate that
+                // is not viable leaves the name unresolved, as a set of two
+                // does (spec/ast.md §18.9.4).
+                let parked_spec = self.ast.written_refs.take_spec_outcome(ule);
+                let parked_subst = self.ast.written_refs.take_subst_pending(ule);
+                let e = self.finish_overload_ref(d, f, naming, n.loc(), nns, ule, true);
+                if let Some(entry) = parked_spec.map(|p| p.0).or_else(|| parked_subst.map(|p| p.0))
+                {
+                    self.ovl.single_specs.push(super::SingleWrittenSpec {
+                        callee: e,
+                        set: ule,
+                        entry,
+                        target: parked_spec.map(|p| p.1),
+                        subst: parked_subst.map(|p| p.1),
+                        func: d,
+                        found: f,
+                        naming,
+                        name,
+                        facts: None,
+                    });
+                }
+                if !adl
+                    && decls.len() == 1
+                    && self.ast.decls.get(d).has(DeclFlags::INVALID)
+                    && !self.invalid_by_param(d)
+                {
+                    // A name clang resolves without an overload set (a
+                    // `DeclRefExpr` built directly) whose function became
+                    // invalid when its definition was instantiated by that
+                    // reference: the call is erroneous, undiagnosed.
+                    return Some((self.recover_err(&[e], n.loc()), false));
+                }
+                self.ovl.adl_single = adl.then_some(e);
+                return Some((e, adl_found.contains(&d)));
             }
-            if !adl
-                && decls.len() == 1
-                && self.ast.decls.get(d).has(DeclFlags::INVALID)
-                && !self.invalid_by_param(d)
-            {
-                // A name clang resolves without an overload set (a
-                // `DeclRefExpr` built directly) whose function became
-                // invalid when its definition was instantiated by that
-                // reference: the call is erroneous, undiagnosed.
-                return Some((self.recover_err(&[e], n.loc()), false));
-            }
-            self.ovl.adl_single = adl.then_some(e);
-            return Some((e, adl_found.contains(&d)));
         }
-        if let ControlFlow::Break(r) = self.implicit_object_call(ule, &cands, naming, args, braced)
+        if !addr
+            && let ControlFlow::Break(r) =
+                self.implicit_object_call(ule, &cands, naming, args, braced)
         {
             return r.map(|e| (e, false));
         }
@@ -508,7 +557,7 @@ impl Sema<'_, '_> {
         }
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(base);
-        let r = self.finish_overloaded_call(&set, out, name, at, n.loc(), naming, nns, ule);
+        let r = self.finish_overloaded_call(&set, out, name, at, n.loc(), naming, nns, ule, addr);
         self.end_set(set);
         self.discard_explicit_nttp_resolutions(explicit);
         if explicit.is_some() && decls.is_empty() && self.ovl.binding_get != Some(ule) {
@@ -823,11 +872,15 @@ impl Sema<'_, '_> {
         naming: Option<DeclId>,
         nns: Option<kiln_ast::NnsId>,
         ule: ExprId,
+        addr: bool,
     ) -> Option<(ExprId, bool)> {
         let b = self.call_winner(set, out, name, at, loc, false)?;
         let c = set.cand(b);
         let (d, f, adl_only) = (c.func(), c.found, c.adl_only);
-        Some((self.finish_overload_ref(d, f, naming, loc, nns, ule, false), adl_only))
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let r = self.finish_overload_ref(d, f, naming, loc, nns, ule, false);
+        self.address_operand = saved;
+        Some((r, adl_only))
     }
 
     /// The best viable candidate of the call set `set` of the function

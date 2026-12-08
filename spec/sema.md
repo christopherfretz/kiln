@@ -5825,7 +5825,12 @@ instantiation unless stated.
     evaluated: a message whose evaluation would throw, read a null
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
-    message in a constant-evaluated context, `parse_constant_expr`).
+    message in a constant-evaluated context, `parse_constant_expr`,
+    recording pattern calls in `ImmState::pattern_const_eval_calls`,
+    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    in `Substituter::static_assert_decl`, and `static_assert_message_parts`
+    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
     `sema_static_assert_message_not_constant` as an error by default:
@@ -8045,6 +8050,31 @@ under its own name, the same signature, gating and codegen
   arguments), by unary `&`, and by an expression statement (which then
   gets no unused-result warning). The expression recovers as an error
   expression.
+- **Non-addressable `std` builtins** ([namespace.std]/6; WP-4929):
+  the seven single-parameter namespace-scope functions directly in
+  `::std` (through inline namespaces and linkage specifications) that
+  clang recognizes as standard-library builtins (`addressof`,
+  `__addressof`, `as_const`, `forward`, `forward_like`, `move`, and
+  `move_if_noexcept`, unless disabled by `-fno-builtin`,
+  `-ffreestanding`, or `-fno-builtin-std-<name>`) may only be directly
+  called (through parentheses; `act_on_call` decays them directly).
+  The three-argument `<algorithm>` `std::move` and other multi-parameter
+  or variadic declarations are unaffected; for template specializations
+  of `move`, `move_if_noexcept`, and `forward`, a reference return type
+  whose pattern return type is not a top-level placeholder (`auto` /
+  `decltype(auto)`) is required, matching clang. Deleted overloads remain
+  diagnosed as deleted functions. Any
+  other use (`&`, implicit function-to-pointer decay, reference binding,
+  casts, binary/conditional operands, non-type template arguments,
+  discarded expressions, and non-template or parenthesized unevaluated
+  operands) reports `taking address of non-addressable standard library
+  function` (`sema_address_of_non_addressable_std_fn`, hard error and
+  SFINAE failure from C++20) or `taking address of non-addressable
+  standard library function is incompatible with C++20`
+  (`sema_cxx20_compat_address_of_non_addressable_std_fn`,
+  `-Wc++20-compat` warning before C++20, allowing the expression to
+  proceed).
+  Tests: `namespace.std/p6-non-addressable-std-*.cpp`.
 - **Evaluation:** the Oven answers `true` in a manifestly
   constant-evaluated context and `false` otherwise (spec/oven.md);
   codegen emits `i1 false` (spec/codegen.md).
@@ -10137,7 +10167,14 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   template escalates. Direct callees are tracked in an `FxHashSet` for
   O(N) lookup, and any outermost bare shared call whose callee escalated
   to an immediate function during `mark_function_referenced` is evaluated
-  as an immediate invocation (`recheck_shared_call`). Likewise, a variable
+  as an immediate invocation (`recheck_shared_call`) unless the pattern
+  call was already built inside an immediate function context or manifestly
+  constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+  recorded in `check_immediate_invocation` and persisted in PCH snapshots
+  and BMI images via `COLD_PATTERN_CONST_EVAL`; WP-4927), in which case
+  its subtree is skipped for immediate-invocation and immediate-reference
+  rechecks (the enclosing constant expression evaluates it if and only if
+  that branch is reached). Likewise, a variable
   whose initializer folds to a non-consteval-only constant initializer
   (`fold_immediate_init`, covering `constexpr`, static/thread-storage,
   reference, and `const` non-volatile integral/enum locals) clears

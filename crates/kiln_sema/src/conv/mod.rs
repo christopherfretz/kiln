@@ -1737,6 +1737,7 @@ pub fn usual_arithmetic_conversions(
 /// `sema_not_contextually_convertible_to_bool` if there is no such
 /// conversion.
 pub fn contextually_convert_to_bool(s: &mut Sema<'_, '_>, e: ExprId) -> Result<ExprId, ConvError> {
+    let e = s.resolve_single_overload_candidate(e);
     implicit_convert(s, e, QualType::BOOL, ConvCtx::Condition)
 }
 
