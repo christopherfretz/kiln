@@ -20070,6 +20070,105 @@ const WP4805_GENERIC_LAMBDA_AND_BOX_ROWS: &[(&str, &str)] = &[
     ("17:51-17:52  type  'Y' -> S2::Y@2:33 spec=Box<S1>::m<S2>@14:26", "Box::m unnamed param S2"),
 ];
 
+fn check_wp4805_generic_lambda_and_box(
+    name: &str,
+    src: &str,
+    std: kiln_lex::Std,
+    compat: u32,
+    keys: bool,
+) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4805.cpp", src.to_owned()).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: true,
+        decl_extents: true,
+        clang_compat: compat,
+        ..ParseOptions::default()
+    };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+    let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+    assert!(
+        tu.ast.written_refs.spec_misses().is_empty(),
+        "case={name} compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+    );
+    let lines: Vec<&str> = dump.lines().collect();
+    for &(expected, label) in WP4805_GENERIC_LAMBDA_AND_BOX_ROWS {
+        assert!(
+            lines.iter().any(|l| l.starts_with(expected)),
+            "case={name} compat={compat} keys={keys}: missing {label} ({expected})\n{dump}"
+        );
+    }
+    let names = kiln_ast::dump::AstNames::for_keys(&tu.ast, &sm);
+    let dep_rows: Vec<_> = tu
+        .ast
+        .written_refs
+        .iter()
+        .filter(|(_, r)| {
+            r.flags & kiln_ast::written_refs::REF_DEPENDENT != 0 && r.role != RefRole::Operator
+        })
+        .collect();
+    assert_eq!(
+        dep_rows.len(),
+        8,
+        "case={name} compat={compat} keys={keys}: expected 8 dependent catch-handler occurrences\n{dump}"
+    );
+    for (id, row) in dep_rows {
+        let lc = sm.line_col(sm.spelling_loc(row.range.lo)).expect("lc");
+        let mut actual: Vec<(String, String)> = tu
+            .ast
+            .written_refs
+            .specs_of(id)
+            .map(|(_, s)| (names.decl_key(s.entity.expect("entity")), names.decl_key(s.spec)))
+            .collect();
+        actual.sort();
+        let expected_tuples: &[(&str, &str)] = match (lc.line, lc.col) {
+            (6 | 7, 33) => &[("S1::X", "outer<S1>()"), ("S2::X", "outer<S2>()")],
+            // `decltype(u)::Y` and `decltype(u)::N` run for both
+            // `gl(S1{})` and `gl(S2{})` inside both `outer<S1>` and `outer<S2>`.
+            (6, 61) => &[
+                ("S1::Y", "outer<S1>()::(lambda at wp4805.cpp:4:13)::operator()<S1>(S1) const"),
+                ("S1::Y", "outer<S2>()::(lambda at wp4805.cpp:4:13)::operator()<S1>(S1) const"),
+                ("S2::Y", "outer<S1>()::(lambda at wp4805.cpp:4:13)::operator()<S2>(S2) const"),
+                ("S2::Y", "outer<S2>()::(lambda at wp4805.cpp:4:13)::operator()<S2>(S2) const"),
+            ],
+            (7, 50) => &[
+                ("S1::N", "outer<S1>()::(lambda at wp4805.cpp:4:13)::operator()<S1>(S1) const"),
+                ("S1::N", "outer<S2>()::(lambda at wp4805.cpp:4:13)::operator()<S1>(S1) const"),
+                ("S2::N", "outer<S1>()::(lambda at wp4805.cpp:4:13)::operator()<S2>(S2) const"),
+                ("S2::N", "outer<S2>()::(lambda at wp4805.cpp:4:13)::operator()<S2>(S2) const"),
+            ],
+            (16 | 17, 33) => &[("S1::X", "Box<S1>::m<S2>()"), ("S2::X", "Box<S2>::m<S1>()")],
+            (16, 52) | (17, 51) => &[("S1::Y", "Box<S2>::m<S1>()"), ("S2::Y", "Box<S1>::m<S2>()")],
+            other => panic!(
+                "case={name} compat={compat} keys={keys}: unexpected dependent loc {other:?}\n{dump}"
+            ),
+        };
+        let mut expected: Vec<(String, String)> =
+            expected_tuples.iter().map(|&(t, s)| (t.to_owned(), s.to_owned())).collect();
+        expected.sort();
+        assert_eq!(
+            actual, expected,
+            "case={name} compat={compat} keys={keys}: exact spec tuples mismatch at {lc:?}\n{dump}"
+        );
+    }
+}
+
 #[test]
 fn wp4805_catch_handler_written_refs_matrix() {
     for (name, src) in WP4805_CATCH_CASES {
@@ -20082,80 +20181,7 @@ fn wp4805_catch_handler_written_refs_matrix() {
             for compat in [19, 22] {
                 for keys in [false, true] {
                     if *name == "generic_lambda_and_member_template_nested_try" {
-                        let sm = SourceManager::new();
-                        let file = sm.add_virtual("wp4805.cpp", (*src).to_owned()).expect("loc");
-                        let interner = Arc::new(Interner::new());
-                        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
-                        let sink = MemorySink::new();
-                        let engine = DiagEngine::new(&sm, &diag, sink.clone());
-                        let opts = ParseOptions {
-                            std,
-                            written_refs: true,
-                            written_ref_keys: keys,
-                            verify_written_refs: true,
-                            decl_extents: true,
-                            clang_compat: compat,
-                            ..ParseOptions::default()
-                        };
-                        let tu = parse_tu(
-                            &sm,
-                            &interner,
-                            file,
-                            &engine,
-                            Target::for_arch(Arch::X86_64),
-                            &opts,
-                            ConstexprLimits::default(),
-                        );
-                        assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
-                        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
-                        assert!(
-                            tu.ast.written_refs.spec_misses().is_empty(),
-                            "case={name} compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
-                        );
-                        let lines: Vec<&str> = dump.lines().collect();
-                        for &(expected, label) in WP4805_GENERIC_LAMBDA_AND_BOX_ROWS {
-                            assert!(
-                                lines.iter().any(|l| l.starts_with(expected)),
-                                "case={name} compat={compat} keys={keys}: missing {label} ({expected})\n{dump}"
-                            );
-                        }
-                        let dep_rows: Vec<_> = tu
-                            .ast
-                            .written_refs
-                            .iter()
-                            .filter(|(_, r)| {
-                                r.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
-                                    && r.role != RefRole::Operator
-                            })
-                            .collect();
-                        assert_eq!(
-                            dep_rows.len(),
-                            8,
-                            "case={name} compat={compat} keys={keys}: expected 8 dependent catch-handler occurrences\n{dump}"
-                        );
-                        for (id, row) in dep_rows {
-                            let lc = sm.line_col(sm.spelling_loc(row.range.lo)).expect("lc");
-                            let expected_count = match (lc.line, lc.col) {
-                                // `decltype(u)::Y` and `decltype(u)::N` run for both
-                                // `gl(S1{})` and `gl(S2{})` inside both `outer<S1>` and `outer<S2>`.
-                                (6, 61) | (7, 50) => 4,
-                                (6 | 7 | 16 | 17, 33) | (16, 52) | (17, 51) => 2,
-                                other => panic!(
-                                    "case={name} compat={compat} keys={keys}: unexpected dependent loc {other:?}\n{dump}"
-                                ),
-                            };
-                            let specs: Vec<_> = tu
-                                .ast
-                                .written_refs
-                                .specs_of(id)
-                                .filter(|(_, s)| s.entity.is_some())
-                                .collect();
-                            assert_eq!(
-                                specs.len(),
-                                expected_count,
-                                "case={name} compat={compat} keys={keys}: expected {expected_count} spec rows at {lc:?}\n{dump}",
-                            );
-                        }
+                        check_wp4805_generic_lambda_and_box(name, src, std, compat, keys);
                     } else {
                         check_wp4755_case(name, src, std, compat, keys);
                     }
@@ -20324,5 +20350,107 @@ fn wp4805_class_member_ctor_try_and_member_template_catch_exact_specs() {
             assert!(!dump.contains("8:58-8:59  type  'Y' -> S1::Y@1:33 spec=C<S1>::C"), "{dump}");
             assert!(!dump.contains("9:51-9:52  type  'Y' -> S1::Y@1:33 spec=C<S1>::mt"), "{dump}");
         }
+    }
+}
+
+/// WP-4805: prototype parameters of function-type catch handlers (named,
+/// unnamed, nested, and non-dependent-return) are owned by their catch handler
+/// `Var` and flagged by `inst_verify` when their specialization rows are
+/// missing.
+#[test]
+fn wp4805_function_type_catch_handler_proto_params_verified() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_lex::Std;
+    use kiln_parse::parse_prefix;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let src = "\
+struct S1 { struct X {}; struct Y {}; struct Z {}; };
+struct S2 { struct X {}; struct Y {}; struct Z {}; };
+template<class T> void f() {
+  try {} catch (typename T::X fn(typename T::Y)) { (void)fn; }
+  try {} catch (typename T::X (typename T::Y)) {}
+  try {} catch (typename T::X nested(typename T::Y (*)(typename T::Z))) { (void)nested; }
+  try {} catch (void (typename T::Y)) {}
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions::default();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let file = sm.add_virtual("catch_fn_proto.h", src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.parser_pragmas = true;
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let opts = ParseOptions {
+        std: Std::Cxx20,
+        written_refs: true,
+        verify_written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    prefix.sema.end_of_tu_instantiations();
+    prefix.sema.act_on_end_of_translation_unit();
+    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+    prefix.sema.report_written_ref_faults();
+    assert!(sink.take().is_empty(), "live rows must pass verification");
+
+    // Every dependent prototype-param occurrence (`Y` and `Z`) must map via
+    // `prototype_param_owner` to its enclosing catch-handler `Var`.
+    let ast = &prefix.sema.ast;
+    let mut param_occ_count = 0usize;
+    for (_, r) in ast.written_refs.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        let text = sm.span_text(r.range).unwrap_or("");
+        if matches!(text, "Y" | "Z") {
+            let enc = r.enclosing.expect("enclosing param");
+            let owner = ast.written_refs.prototype_param_owner(enc).expect("proto param owner");
+            assert_eq!(ast.decls.get(owner).kind(), DeclKind::Var);
+            assert!(ast.decls.var(owner).is_some_and(|v| v.spec.is_exception_var()));
+            param_occ_count += 1;
+        }
+    }
+    assert_eq!(param_occ_count, 5, "expected 4 Y + 1 Z prototype param occurrences");
+
+    // Sabotage every specialization row; all 8 dependent occurrences across
+    // the 4 function-type catch handlers (3 X + 4 Y + 1 Z) must be flagged.
+    prefix.sema.ast.written_refs.drop_specs_since(0, |_| true);
+    prefix.sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .map(|d| (sm.line_col(d.span.lo).unwrap().line, d.message))
+        .collect();
+    assert_eq!(faults.len(), 8, "{faults:?}");
+    for (line, name) in [
+        (4, "'X'"),
+        (4, "'Y'"),
+        (5, "'X'"),
+        (5, "'Y'"),
+        (6, "'X'"),
+        (6, "'Y'"),
+        (6, "'Z'"),
+        (7, "'Y'"),
+    ] {
+        assert!(
+            faults.iter().any(|(l, m)| *l == line && m.contains(name)),
+            "line {line} {name}: {faults:?}"
+        );
     }
 }
