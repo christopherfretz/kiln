@@ -4310,4 +4310,123 @@ template<class T> struct Box { operator T() const; };
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
         assert!(report.value.is_some());
     }
+
+    /// WP-4811: fail-closed unit control for the unconsumed-NNS fallback in
+    /// `RetainedUseChecker::check_all_written_refs`. Source-level C++26
+    /// reflection operands (`^^legacy::detail::...`) and splice scopes
+    /// (`[: ^^legacy::detail :]::...`) leave the namespace `RefRole::Nns` row
+    /// unconsumed and are covered in `ns_requal_in_place::wp4800`; this unit
+    /// test directly injects an unconsumed non-moved `RefRole::Nns` row
+    /// targeting `legacy::detail` onto a certifying C++20 TU and verifies that
+    /// in-place admission flips from `Ok` to `Err(RequalReason::QualifierUnstable)`
+    /// at both `-fclang-compat=19` and `22`.
+    #[test]
+    fn wp4811_unconsumed_namespace_nns_row_refuses_moved_using() {
+        use std::sync::Arc;
+
+        use kiln_ast::written_refs::{RefLookup, RefQualifier, RefRole, WrittenRef};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_parse::{ConstexprLimits, ParseOptions, parse_preprocessed};
+        use kiln_pp::{PpOptions, Preprocessor};
+        use kiln_sema::target::{Arch, Target};
+        use kiln_source::symbol::Interner;
+        use kiln_source::{SourceManager, Span};
+
+        let source = "\
+namespace other_ns { int helper(long) { return 0; } }
+int helper(int) { return 1; }
+namespace legacy::detail { int keep(); }
+namespace legacy::detail { using other_ns::helper; int anchor(); }
+int legacy::detail::anchor() { return helper(42L); }
+";
+        let forms = [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ];
+        for compat in [19u32, 22u32] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("unconsumed_nns.cpp", source.to_owned()).unwrap();
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                clang_compat: compat,
+                written_refs: true,
+                decl_extents: true,
+                ..ParseOptions::default()
+            };
+            let mut ppo = PpOptions::new(opts.std);
+            ppo.pp_record = true;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+            pp.enter_main_file(file);
+            let (mut tu, pp) = parse_preprocessed(
+                pp,
+                Arc::clone(&interner),
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert!(sink.take().is_empty(), "compat {compat}: unexpected diagnostics");
+
+            let acme = tu.ast.symbols().intern("acme");
+            let detail_sym = tu.ast.symbols().intern("detail");
+            let openings: Vec<DeclId> = tu
+                .ast
+                .namespace_defs()
+                .filter(|n| tu.ast.decls.get(n.decl).name().as_ident() == Some(detail_sym))
+                .map(|n| n.decl)
+                .collect();
+            let (chosen, detail_primary) = (openings[1], tu.ast.primary_context(openings[0]));
+            let off = source.rfind("legacy::detail::anchor").unwrap() + "legacy::detail::".len();
+            let anchor_loc = sm.loc(file, u32::try_from(off).unwrap());
+            let anchor = tu
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == RefRole::Redecl && r.range.lo == anchor_loc).then_some(id)
+                })
+                .unwrap();
+            let pp_rec = pp.record().unwrap();
+
+            let check = |ast: &Ast, expect_ok: bool| {
+                let s = RequalSession::new(ast, &sm, pp_rec, &NsCounterfactual::NONE);
+                let exp = if expect_ok {
+                    Ok(vec![acme, detail_sym])
+                } else {
+                    Err(RequalReason::QualifierUnstable)
+                };
+                assert_eq!(respell_out_of_line_in_place(&s, anchor, &[chosen], acme), exp);
+                for form in forms {
+                    let res =
+                        respell_namespace_declarator_in_place(&s, anchor, &[chosen], acme, form);
+                    assert_eq!(res.is_ok(), expect_ok, "compat {compat} {form:?}: {res:?}");
+                    if !expect_ok {
+                        assert_eq!(res, Err(RequalReason::QualifierUnstable));
+                    }
+                }
+            };
+            // Control: before injecting an unconsumed namespace NNS row, the TU certifies.
+            check(&tu.ast, true);
+
+            // Inject an unconsumed non-moved `RefRole::Nns` row naming `legacy::detail`.
+            let end_loc = sm.loc(file, u32::try_from(source.len().saturating_sub(1)).unwrap());
+            let row = WrittenRef {
+                range: Span::new(end_loc, end_loc),
+                entity: Some(detail_primary),
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Nns,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            tu.ast.written_refs.push(row).expect("push unconsumed NNS row");
+            check(&tu.ast, false);
+        }
+    }
 }
