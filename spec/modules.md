@@ -4904,9 +4904,10 @@ compiled with the declaration-extent table on (`-fkiln-decl-extents`,
 spec/ast.md §19), the last section but two, `extents`, carries the rows
 of the records written and of each function record's parameters: `u32
 n`, then per row `u32 rec, u32 param` (the parameter's position, or
-`NONE` for the record's own row), its ten locations in `DeclExtent`
+`NONE` for the record's own row), its eleven locations in `DeclExtent`
 field order (`full`, `own`, `name` as two each, `qual`, `body` as two,
-`specs_end`; `NONE` for an invalid one) and its end (`u8`: 0 other, 1
+`specs_end`, `locus` (WP-3930, `IMAGE_VERSION` 180); `NONE` for an invalid
+one) and its end (`u8`: 0 other, 1
 `;`, 2 `}`), ascending by `(rec, param)`. A declaration written more
 than once under one id (spec/ast.md §19.1; WP-2470) has a row per
 writing, in source order: each later one repeats the `(rec, param)` of

@@ -3282,3 +3282,163 @@ fn prototype_param_owners_bmi_round_trip() {
     .unwrap();
     assert_eq!(res.errors, 0, "unexpected error: {:?}", res.first_error);
 }
+
+/// WP-3930: `DeclExtent::locus` survives PCH snapshot restore
+/// (`FORMAT_VERSION` 273): `-fkiln-pch-snapshot=check` proves the restored
+/// snapshot (including `DeclExtent::locus`) matches a fresh parse, and
+/// `-fkiln-pch-snapshot=load` with `KILN_DECL_ORDER_VERIFY=1` verifies exact
+/// loci across the restored prefix and consumer TU.
+#[test]
+fn decl_extent_locus_pch_round_trip() {
+    let s = Scratch::new("decl-extent-locus-pch");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let hdr = s.write(
+        "h.h",
+        b"#define PAIR(a, b) int a; int b;\n\
+          PAIR(px, py)\n\
+          struct P { int u; int v; };\n\
+          inline int helper() {\n\
+            int arr[2] = {1, 2};\n\
+            int sum = 0;\n\
+            for (int rx : [&]() -> int (&)[2] { int rk = 1; (void)rk; return arr; }()) { sum += rx; }\n\
+            if (int cx = [] { int ck = 1; return ck; }()) { sum += cx; }\n\
+            auto [ba, bb] = P{1, 2};\n\
+            return sum + ba + bb;\n\
+          }\n",
+    );
+    let pch = s.path("h.pch");
+    let build_pch = Command::new(&kilnpp)
+        .args(["-std=c++20", "-fkiln-decl-extents", "-x", "c++-header", &hdr, "-o", &pch])
+        .output()
+        .expect("build pch");
+    assert!(build_pch.status.success(), "{}", String::from_utf8_lossy(&build_pch.stderr));
+
+    let use_pch = s.write("use_pch.cpp", b"int main_v = px + py + helper();\n");
+    let check_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-decl-extents",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_DECL_ORDER_VERIFY", "1")
+        .output()
+        .expect("check pch");
+    let check_err = String::from_utf8_lossy(&check_pch.stderr);
+    assert!(check_pch.status.success(), "pch check failed: {check_err}");
+    assert!(
+        check_err.contains("snapshot-timing: restore"),
+        "pch snapshot was not restored: {check_err}"
+    );
+
+    let load_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-decl-extents",
+            "-fkiln-pch-snapshot=load",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .env("KILN_DECL_ORDER_VERIFY", "1")
+        .output()
+        .expect("load pch");
+    let load_err = String::from_utf8_lossy(&load_pch.stderr);
+    assert!(load_pch.status.success(), "pch load verify failed: {load_err}");
+    assert!(load_err.contains("snapshot-timing: restore"), "pch snapshot not used: {load_err}");
+}
+
+/// WP-3930: `DeclExtent::locus` survives C++20 module declaration image import
+/// (`IMAGE_VERSION` 180) for exported declarations and carried inner body
+/// declarations (range-for, condition, and structured binding rows).
+#[test]
+fn decl_extent_locus_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+
+    let s = Scratch::new("decl-extent-locus-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let mod_src = s.write(
+        "locus_mod.cppm",
+        b"export module locus_mod;\n\
+          export struct MP { int u; int v; };\n\
+          export inline int mfn() {\n\
+            int arr[2] = {1, 2};\n\
+            int sum = 0;\n\
+            for (int mrx : arr) { sum += mrx; }\n\
+            if (int mcx = 1) { sum += mcx; }\n\
+            auto [mba, mbb] = MP{1, 2};\n\
+            return sum + mba + mbb;\n\
+          }\n",
+    );
+    let pcm = s.path("locus_mod.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-decl-extents",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    assert!(build_mod.status.success(), "{}", String::from_utf8_lossy(&build_mod.stderr));
+
+    let use_mod = s.write("use_mod.cpp", b"import locus_mod;\nint res = mfn();\n");
+    let mod_flag = format!("-fmodule-file=locus_mod={pcm}");
+    let mut fe_opts2 = quiet();
+    fe_opts2.decl_extents = true;
+    let r_bmi = run_front_end(
+        "kiln++",
+        &argv(&[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-decl-extents",
+            &mod_flag,
+            "-fsyntax-only",
+            &use_mod,
+        ]),
+        fe_opts2,
+        |fe| {
+            let find = |k: DeclKind, n: &str| {
+                fe.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let nd = fe.ast.decls.get(d);
+                        nd.kind() == k
+                            && nd.name().as_ident().is_some_and(|s| fe.ast.symbols().as_str(s) == n)
+                    })
+                    .unwrap_or_else(|| panic!("missing imported {k:?} {n}"))
+            };
+            for (k, n) in [
+                (DeclKind::CXXRecord, "MP"),
+                (DeclKind::Function, "mfn"),
+                (DeclKind::Var, "mrx"),
+                (DeclKind::Var, "mcx"),
+                (DeclKind::Binding, "mba"),
+            ] {
+                let d = find(k, n);
+                let ext = fe.ast.decl_extent(d).unwrap_or_else(|| panic!("{n} missing extent"));
+                assert!(ext.locus.is_valid(), "imported {n} lost DeclExtent::locus");
+            }
+            let mrx = find(DeclKind::Var, "mrx");
+            let ext = fe.ast.decl_extent(mrx).unwrap();
+            assert!(
+                fe.sm.offset_of(ext.locus).unwrap().1 > fe.sm.offset_of(ext.full.hi).unwrap().1,
+                "imported range-for mrx locus must follow `: arr`"
+            );
+        },
+    )
+    .unwrap();
+    assert_eq!(r_bmi.errors, 0, "{:?}", r_bmi.first_error);
+}

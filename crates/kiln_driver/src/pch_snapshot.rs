@@ -342,7 +342,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 271 (WP-4477) adds `TemplState::decl_type_spans`.
 /// Version 272 (WP-4760) adds `DeclExtent::order_exempt` for parser-recorded
 /// declaration-order exemptions.
-pub(crate) const FORMAT_VERSION: u32 = 272;
+/// Version 273 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
+pub(crate) const FORMAT_VERSION: u32 = 273;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

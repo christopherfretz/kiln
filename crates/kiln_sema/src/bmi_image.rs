@@ -176,7 +176,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`ReturnType`, `ParamType`, `Noexcept`, `Explicit`) in `refs`.
 /// Version 179 (WP-4687) carries `USING_BEGIN` (`ColdDeclData::begin_loc`) in `declocs`
 /// for using-declarations' qualifier start locations.
-pub(crate) const IMAGE_VERSION: u32 = 179;
+/// Version 180 (WP-3930) carries `DeclExtent::locus` as the 11th location in `extents`.
+pub(crate) const IMAGE_VERSION: u32 = 180;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -8346,9 +8347,10 @@ mod tests {
             SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
             SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
         ];
-        let mut locs = [NONE; 10];
+        let mut locs = [NONE; 11];
         locs[0] = 10;
         locs[1] = 40;
+        locs[10] = 35;
         img.extents.entries = vec![
             (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
             (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),
