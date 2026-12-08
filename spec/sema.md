@@ -4869,12 +4869,13 @@ instantiation unless stated.
     discarded with a dropped access delay point (specialization
     class-head arguments), discarded when a template head belongs to an
     alias template (`drop_delayed_deprecations_to` /
-    `end_delayed_access_to_enclosing`, matching clang's
+    `end_delayed_access_drop_deprecation_to`, matching clang's
     `ParseDeclarationStartingWithTemplate` never completing its
-    `ParsingDeclRAIIObject` for alias templates; dependent deprecated
-    uses in an alias template still diagnose at instantiation), and
-    otherwise join the enclosing point. Delay applies only outside
-    instantiation.
+    `ParsingDeclRAIIObject` for alias templates while still running
+    delayed access checks per `[class.access.general]/4`; dependent
+    deprecated uses in an alias template still diagnose at
+    instantiation), and otherwise join the enclosing point. Delay
+    applies only outside instantiation.
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that

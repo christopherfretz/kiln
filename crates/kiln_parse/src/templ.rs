@@ -353,9 +353,11 @@ impl Parser<'_, '_> {
             if is_alias {
                 // Clang's `ParseDeclarationStartingWithTemplate` never
                 // completes its `ParsingDeclRAIIObject` for an alias
-                // template, discarding delayed diagnostics collected across
-                // the template head and alias type-id (both compat 19 and 22).
-                self.s.end_delayed_access_to_enclosing(level, true);
+                // template, discarding delayed deprecation/availability
+                // diagnostics collected across the template head and alias
+                // type-id (both compat 19 and 22). Standard access checks
+                // ([class.access.general]/4) still run.
+                self.s.end_delayed_access_drop_deprecation_to(level);
             } else {
                 self.s.end_delayed_access_to(level, None);
             }
