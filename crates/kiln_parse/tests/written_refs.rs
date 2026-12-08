@@ -24785,3 +24785,198 @@ void u() { f<S1>(); f<S2>(); }
         "trailing requires-clause prototypes must not be flagged: {faults:?}"
     );
 }
+
+fn check_wp4879_lambda_clamp_sabotage(
+    name: &str,
+    src: &str,
+    std: kiln_lex::Std,
+    contracts: Option<bool>,
+    expected_y_lines: &[u32],
+    exempt_names: &[&str],
+) {
+    use kiln_parse::parse_prefix;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
+    let diag = DiagOptions::default();
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let file = sm.add_virtual(name, src.to_owned()).expect("loc");
+    let mut pp_opts = PpOptions::new(std);
+    pp_opts.parser_pragmas = true;
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let opts = ParseOptions {
+        std,
+        contracts,
+        written_refs: true,
+        verify_written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    prefix.sema.end_of_tu_instantiations();
+    prefix.sema.act_on_end_of_translation_unit();
+    assert_eq!(engine.error_count(), 0, "{name}: {:?}", sink.diagnostics());
+    prefix.sema.report_written_ref_faults();
+    assert!(
+        sink.take().is_empty(),
+        "{name}: live rows must pass verification (no false positives)"
+    );
+
+    // Positive check: every trailing-return `Y` must resolve to both `S1` and `S2`.
+    let ast = &prefix.sema.ast;
+    for &line in expected_y_lines {
+        let mut resolved = Vec::new();
+        for (wid, r) in ast.written_refs.iter() {
+            if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                continue;
+            }
+            let lc = sm.line_col(r.range.lo).unwrap();
+            if lc.line == line && sm.span_text(r.range).unwrap_or("") == "Y" {
+                for (_, sr) in ast.written_refs.specs_of(wid) {
+                    if let Some(ent) = sr.entity {
+                        let parent = ast.decls.get(ent).ctx().unwrap();
+                        let pname = ast.decls.get(parent).name().as_ident().unwrap();
+                        resolved.push(interner.as_str(pname).to_owned());
+                    }
+                }
+            }
+        }
+        resolved.sort();
+        resolved.dedup();
+        assert_eq!(
+            resolved,
+            vec!["S1".to_owned(), "S2".to_owned()],
+            "{name}: line {line} 'Y' must resolve for both S1 and S2"
+        );
+    }
+
+    // Sabotage all specialization rows: every trailing-return `Y` must still be
+    // flagged by the verifier (the clamp must not make verification fail open),
+    // while exempt prototypes inside trailing clauses must not be flagged.
+    prefix.sema.ast.written_refs.drop_specs_since(0, |_| true);
+    prefix.sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+        .map(|d| (sm.line_col(d.span.lo).unwrap(), d.message))
+        .collect();
+    for &line in expected_y_lines {
+        assert!(
+            faults.iter().any(|(lc, m)| lc.line == line && m.contains("'Y'")),
+            "{name}: trailing-return 'Y' on line {line} must be flagged after sabotage: {faults:?}"
+        );
+    }
+    for &exempt in exempt_names {
+        let needle = format!("'{exempt}'");
+        assert!(
+            !faults.iter().any(|(_, m)| m.contains(&needle)),
+            "{name}: trailing-clause prototype {needle} must not be flagged: {faults:?}"
+        );
+    }
+}
+
+/// WP-4879 (`[expr.prim.lambda.general]`, `[dcl.contract.func]`): sabotage
+/// regression for the C++26 contract-specifier clamp in
+/// `Sema::lambda_trailing_ret_range`. Dropping specialization rows must still
+/// flag every trailing-return `Y` on lambdas carrying `pre`/`post` contract
+/// specifiers (so a bad contract-statement `Loc` cannot collapse the range and
+/// make the verifier fail open), while exempting contract-clause prototypes
+/// across single and chained `pre`/`post` specifiers.
+#[test]
+fn wp4879_lambda_contract_specifier_sabotage_flags_trailing_return() {
+    use kiln_lex::Std;
+
+    let src = "\
+struct S1 { struct Y {}; };
+struct S2 { struct Y {}; };
+template <class T> void f() {
+  auto l_pre = [](int) -> int (*)(typename T::Y)
+      pre (true)
+      { return nullptr; };
+  (void)l_pre;
+  auto l_post = [](int) -> int (*)(typename T::Y)
+      post (r : r == nullptr)
+      { return nullptr; };
+  (void)l_post;
+  auto l_pre_dep = [](int) -> int (*)(typename T::Y)
+      pre (sizeof(void (*)(typename T::Nope1)) > 0)
+      { return nullptr; };
+  (void)l_pre_dep;
+  auto l_post_dep = [](int) -> int (*)(typename T::Y)
+      post (r : sizeof(void (*)(typename T::Nope2)) > 0 && r == nullptr)
+      { return nullptr; };
+  (void)l_post_dep;
+  auto l_pre_post = [](int) -> int (*)(typename T::Y)
+      pre (sizeof(void (*)(typename T::Nope3)) > 0)
+      post (r : sizeof(void (*)(typename T::Nope4)) > 0 && r == nullptr)
+      { return nullptr; };
+  (void)l_pre_post;
+  auto gl_pre = []<class U>(U) -> int (*)(typename T::Y)
+      pre (true)
+      { return nullptr; };
+  (void)gl_pre(1);
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    check_wp4879_lambda_clamp_sabotage(
+        "wp4879_lambda_contracts.h",
+        src,
+        Std::Cxx26,
+        Some(true),
+        &[4, 8, 12, 16, 20, 25],
+        &["Nope1", "Nope2", "Nope3", "Nope4"],
+    );
+}
+
+/// WP-4879 (`[expr.prim.lambda.closure]`, `[temp.constr.decl]`): sabotage
+/// regression for generic lambdas with a trailing return type and trailing
+/// `requires`-clause (`[]<class U>(U) -> ... requires ...` and
+/// `[](auto) -> ... requires ...`). Calling the generic lambda instantiates
+/// its `operator()`, and dropping specialization rows must still flag every
+/// trailing-return `Y` while exempting prototypes inside trailing
+/// `requires`-clauses.
+#[test]
+fn wp4879_generic_lambda_trailing_requires_sabotage_flags_trailing_return() {
+    use kiln_lex::Std;
+
+    let src = "\
+struct S1 { struct Y {}; };
+struct S2 { struct Y {}; };
+template <class T> void f() {
+  auto gl_explicit = []<class U>(U) -> int (*)(typename T::Y)
+      requires true
+      { return nullptr; };
+  (void)gl_explicit(1);
+  auto gl_auto = [](auto) -> int (*)(typename T::Y)
+      requires true
+      { return nullptr; };
+  (void)gl_auto(1);
+  auto gl_both_req = []<class U>
+      requires (true || sizeof(void (*)(typename T::Nope1)) > 0)
+      (U) -> int (*)(typename T::Y)
+      requires (true || sizeof(void (*)(typename T::Nope2)) > 0)
+      { return nullptr; };
+  (void)gl_both_req(1);
+}
+void u() { f<S1>(); f<S2>(); }
+";
+    check_wp4879_lambda_clamp_sabotage(
+        "wp4879_generic_lambda_requires.h",
+        src,
+        Std::Cxx20,
+        None,
+        &[4, 8, 14],
+        &["Nope1", "Nope2"],
+    );
+}
