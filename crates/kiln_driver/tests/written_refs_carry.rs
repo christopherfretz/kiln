@@ -573,10 +573,29 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
         plain_on.lines().filter(|l| l.starts_with("spec-miss  ")).collect();
     let mut plain_off = String::with_capacity(off.len());
     for line in off.lines() {
-        if let Some((at, owner)) =
+        if let Some((at, rest)) =
             line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
             && !still_missing.contains(line)
         {
+            let (owner, frame) = rest.split_once(" frame=").unwrap_or((rest, ""));
+            // Turning keys on may promote a `SpecMiss`'s frame class in
+            // exactly two directions (spec/ast.md §18.9.4, §18.14.8, WP-4794):
+            // - `keyless-frame` -> `instantiation`
+            // - `discarded-no-key` -> `committed-repeat`
+            // Keys never demote a class or perform any other class change.
+            let promoted_frame = match frame {
+                "keyless-frame" => Some("instantiation"),
+                "discarded-no-key" => Some("committed-repeat"),
+                _ => None,
+            };
+            if let Some(new_frame) = promoted_frame {
+                let promoted = format!("spec-miss  {at} spec={owner} frame={new_frame}");
+                if still_missing.contains(promoted.as_str()) {
+                    plain_off.push_str(&promoted);
+                    plain_off.push('\n');
+                    continue;
+                }
+            }
             if !on.lines().any(|l| {
                 keyed_row_covers_miss(on, l, at, owner)
                     || keyed_partial_accounts_for_miss(l, at, owner)
@@ -753,7 +772,7 @@ fn keys_leave_the_corpus_dump_unchanged() {
 fn keys_can_cover_only_a_matching_miss() {
     let ordinary = "5:17-5:21  type  'type' -> (dependent) in=P@5:8\n\
                     5:17-5:21  type  'type' -> A::type@7:18 spec=P<A>@5:8\n";
-    let off = format!("spec-miss  5:17 spec=P@5:8\n{ordinary}");
+    let off = format!("spec-miss  5:17 spec=P@5:8 frame=discarded-no-key\n{ordinary}");
     let row = "5:17-5:21  type  'type' -> A::type@7:18 key=partial:P@5:8<A, void>\n";
     let on = format!("{ordinary}{row}");
     assert_eq!(compare_keys_dump(&off, &on), Ok(()));
@@ -792,7 +811,7 @@ fn keys_can_cover_only_a_matching_miss() {
     assert!(compare_keys_dump(&off, &changed).is_err());
     assert!(compare_keys_dump(ordinary, &off).is_err());
 
-    let at_head = format!("spec-miss  5:8 spec=P@5:8\n{ordinary}");
+    let at_head = format!("spec-miss  5:8 spec=P@5:8 frame=keyless-frame\n{ordinary}");
     let accounted = "keys  key=partial:P@5:8<A, void> unaccounted-misses=1\n";
     assert_eq!(compare_keys_dump(&at_head, &format!("{ordinary}{accounted}")), Ok(()));
     assert!(compare_keys_dump(&off, &format!("{ordinary}{accounted}")).is_err());
@@ -804,6 +823,47 @@ fn keys_can_cover_only_a_matching_miss() {
     ] {
         assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
     }
+}
+
+/// WP-4794 (spec/ast.md §18.9.4, §18.14.8): turning keys on may promote a
+/// `SpecMiss::frame` class in exactly two directions (`keyless-frame ->
+/// instantiation` and `discarded-no-key -> committed-repeat`) and must reject
+/// every demotion and every other cross-class change.
+#[test]
+fn keys_dump_allows_only_the_two_spec_miss_frame_promotions() {
+    const CLASSES: [&str; 5] =
+        ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+    let ordinary = "9:67-9:68  type  'X' -> (dependent) q=9:64 in=(lambda)::operator()@9:34\n";
+    let covering_row = "9:67-9:68  type  'X' -> S::X@8:19 key=partial:k@9:23<S>\n";
+    for off_frame in CLASSES {
+        let off = format!("spec-miss  9:67 spec=k@9:23 frame={off_frame}\n{ordinary}");
+        for on_frame in CLASSES {
+            let on = format!("spec-miss  9:67 spec=k@9:23 frame={on_frame}\n{ordinary}");
+            let allowed = off_frame == on_frame
+                || matches!(
+                    (off_frame, on_frame),
+                    ("keyless-frame", "instantiation") | ("discarded-no-key", "committed-repeat")
+                );
+            assert_eq!(
+                compare_keys_dump(&off, &on).is_ok(),
+                allowed,
+                "transition {off_frame} -> {on_frame}: expected allowed={allowed}"
+            );
+            // Even when a matching keyed row exists in `on`, a disallowed
+            // class change on a surviving `spec-miss` line must still fail.
+            if !allowed {
+                let on_with_key = format!("{on}{covering_row}");
+                assert!(
+                    compare_keys_dump(&off, &on_with_key).is_err(),
+                    "disallowed transition {off_frame} -> {on_frame} must fail even with keyed row"
+                );
+            }
+        }
+    }
+    // Same `(at)` with a different `spec` owner must not satisfy promotion.
+    let wrong_owner_off = format!("spec-miss  9:67 spec=k@9:23 frame=keyless-frame\n{ordinary}");
+    let wrong_owner_on = format!("spec-miss  9:67 spec=other@9:23 frame=instantiation\n{ordinary}");
+    assert!(compare_keys_dump(&wrong_owner_off, &wrong_owner_on).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\
@@ -3331,12 +3391,16 @@ int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b
     );
     assert_eq!(via_unrec.code, 0, "{}", via_unrec.stderr);
     assert!(
-        via_unrec.stdout.contains("spec-miss  h.h:9:80 spec=Box<Item>::f@h.h:7:7"),
+        via_unrec
+            .stdout
+            .contains("spec-miss  h.h:9:80 spec=Box<Item>::f@h.h:7:7 frame=instantiation"),
         "expected expression spec-miss for `t.val` from unrecorded PCH:\n{}",
         via_unrec.stdout
     );
     assert!(
-        via_unrec.stdout.contains("spec-miss  h.h:9:76 spec=Box<Item>::f@h.h:7:7"),
+        via_unrec
+            .stdout
+            .contains("spec-miss  h.h:9:76 spec=Box<Item>::f@h.h:7:7 frame=instantiation"),
         "expected operator spec-miss for `+` from unrecorded PCH:\n{}",
         via_unrec.stdout
     );
@@ -3461,7 +3525,9 @@ int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b
         via_off.stderr
     );
     assert!(
-        via_off.stdout.contains("spec-miss  wp3933m.cppm:10:80 spec=Box<Item>::f@wp3933m.cppm:8:7"),
+        via_off.stdout.contains(
+            "spec-miss  wp3933m.cppm:10:80 spec=Box<Item>::f@wp3933m.cppm:8:7 frame=instantiation"
+        ),
         "expected expression spec-miss from unrecorded BMI image:\n{}",
         via_off.stdout
     );
@@ -4497,7 +4563,7 @@ Agg post_agg = make_agg<Agg>(2);
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
     assert_complete_partial_accounts(
         &via_pch.stdout,
-        &["spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27"],
+        &["spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27 frame=discarded-no-key"],
     );
     for needle in [
         "designator  'a' -> Agg::a@",
@@ -4633,7 +4699,7 @@ fn wp4255_wp4256_round_trip_through_module_image() {
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
     assert_complete_partial_accounts(
         &via_img.stdout,
-        &["spec-miss  wp4255_m.cppm:32:57 spec=PDepAgg@wp4255_m.cppm:32:27"],
+        &["spec-miss  wp4255_m.cppm:32:57 spec=PDepAgg@wp4255_m.cppm:32:27 frame=discarded-no-key"],
     );
     for needle in [
         "designator  'a' -> Agg::a@",
@@ -7091,6 +7157,193 @@ fn wp4687_member_using_nns_spec_rows_carry_through_bmi() {
     }
 }
 
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/pch.md (`FORMAT_VERSION` 273):
+/// `SpecMiss::frame` round-trips identically through PCH snapshots for every
+/// natural frame class (`instantiation`, `keyless-frame`, `committed-repeat`,
+/// `discarded-no-key`).
+#[test]
+fn wp4788_spec_miss_frame_round_trips_through_pch() {
+    let header_src = "\
+struct S { struct X { int m; }; };
+template <class T> inline int body(T) {
+  auto l = [] { return requires(typename T::X p) { p.m; }; };
+  typename T::X o{};
+  return l() + o.m;
+}
+inline int r_inst = body(S{});
+
+namespace ns { struct Tag {}; }
+template <class T>
+auto probe(T t) -> decltype(first_fn(t), second_fn(t), 0) { return 1; }
+inline int probe(...) { return 0; }
+inline int r_rep_a = probe(ns::Tag{});
+namespace ns { int first_fn(Tag); }
+inline int r_rep_b = probe(ns::Tag{});
+
+template <class T> struct Outer {
+  template <class U> struct Inner {
+    Inner(U, typename T::X = {});
+  };
+};
+inline Outer<S>::Inner r_kl(1);
+
+template <class T> auto len(T t) -> decltype(t.size()) { return t.size(); }
+inline int len(...) { return 0; }
+inline int r_dnk = len(1);
+";
+
+    for keys in [true, false] {
+        let dir = scratch(if keys { "wp4788-pch-keys" } else { "wp4788-pch-plain" });
+        std::fs::write(dir.join("h.h"), header_src).unwrap();
+        std::fs::write(dir.join("u.cpp"), "int use_all = r_inst + r_rep_b + r_dnk;\n").unwrap();
+        let mode_flag = if keys { "-fkiln-written-ref-keys" } else { "-fkiln-written-refs" };
+        let built = kiln(
+            &dir,
+            &["-std=c++20", "-x", "c++-header", "-emit-pch", mode_flag, "h.h", "-o", "h.pch"],
+        );
+        assert_eq!(built.code, 0, "pch build (keys={keys}):\n{}", built.stderr);
+        let via_pch = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                mode_flag,
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch use (keys={keys}):\n{}", via_pch.stderr);
+        let direct = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                mode_flag,
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        assert_eq!(via_pch.stdout, direct.stdout, "PCH parity (keys={keys})");
+        assert!(
+            via_pch.stdout.contains("spec=body<S>@h.h:2:31 frame=instantiation"),
+            "missing Instantiation miss through PCH (keys={keys}):\n{}",
+            via_pch.stdout
+        );
+        assert!(
+            via_pch.stdout.contains("spec=Outer::Inner@h.h:18:29 frame=keyless-frame"),
+            "missing KeylessFrame miss through PCH (keys={keys}):\n{}",
+            via_pch.stdout
+        );
+        if keys {
+            assert!(
+                via_pch.stdout.contains("spec=probe@h.h:11:6 frame=committed-repeat"),
+                "missing CommittedRepeat miss through PCH (keys=true):\n{}",
+                via_pch.stdout
+            );
+        } else {
+            assert!(
+                via_pch.stdout.contains("spec=len@h.h:24:25 frame=discarded-no-key"),
+                "missing DiscardedNoKey miss through PCH (keys=false):\n{}",
+                via_pch.stdout
+            );
+        }
+    }
+}
+
+/// WP-4788, spec/ast.md §18.9.4 & §18.9.5, spec/modules.md (`IMAGE_VERSION` 181):
+/// `SpecMiss::frame` round-trips identically through BMI declaration images
+/// (all 5 variants including `Unknown`, `KeylessFrame`, and `CommittedRepeat`
+/// are also unit-tested in `bmi_image::refs::tests`).
+#[test]
+fn wp4788_spec_miss_frame_round_trips_through_bmi() {
+    let bmi_decls = "\
+template <class...> using void_t = void;
+struct S { struct X { int m; }; };
+template <class T> inline int body(T) {
+  bool b = requires(typename T::X) { true; };
+  typename T::X o{};
+  return b + o.m;
+}
+inline int r_inst = body(S{});
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> {
+  static constexpr int v = 1;
+};
+inline constexpr int r_dnk = PDepAgg<int>::v;
+";
+    for keys in [true, false] {
+        let dir = scratch(if keys { "wp4788-bmi-keys" } else { "wp4788-bmi-plain" });
+        let mod_src = format!("export module wp4788_m;\nexport {{\n{bmi_decls}}}\n");
+        std::fs::write(dir.join("wp4788_m.cppm"), &mod_src).unwrap();
+        std::fs::write(dir.join("imp.cpp"), "import wp4788_m;\nint use_all = r_inst + r_dnk;\n")
+            .unwrap();
+        let mode_flag = if keys { "-fkiln-written-ref-keys" } else { "-fkiln-written-refs" };
+        let built = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                mode_flag,
+                "-x",
+                "c++-module",
+                "wp4788_m.cppm",
+                "-o",
+                "wp4788_m.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build (keys={keys}):\n{}", built.stderr);
+        let via_img = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-bmi-image",
+                mode_flag,
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4788_m=wp4788_m.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_img.code, 0, "bmi img (keys={keys}):\n{}", via_img.stderr);
+        assert!(
+            via_img.stderr.contains("imported 'wp4788_m' from its declaration image"),
+            "expected declaration-image import (keys={keys}):\n{}",
+            via_img.stderr
+        );
+        let via_replay = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                mode_flag,
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4788_m=wp4788_m.cppm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_replay.code, 0, "bmi replay (keys={keys}):\n{}", via_replay.stderr);
+        assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity (keys={keys})");
+        assert!(
+            via_img.stdout.contains("spec=body<S>@wp4788_m.cppm:5:31 frame=instantiation"),
+            "missing Instantiation miss through BMI (keys={keys}):\n{}",
+            via_img.stdout
+        );
+        assert!(
+            via_img.stdout.contains("spec=PDepAgg@wp4788_m.cppm:13:27 frame=discarded-no-key"),
+            "missing DiscardedNoKey miss through BMI (keys={keys}):\n{}",
+            via_img.stdout
+        );
+    }
+}
+
 fn assert_wp4659_member_default_complete(label: &str, dump: &str) {
     assert!(
         dump.lines()
@@ -7585,8 +7838,8 @@ void use_fp() {
 
 /// WP-4790: selection-place attempt links (including repeated committed
 /// `Deduction` and `PartialMatch` keys tried in the producer and reused in the
-/// consumer) round-trip identically through PCH snapshots (`FORMAT_VERSION` 272)
-/// and native module declaration images (`IMAGE_VERSION` 180).
+/// consumer) round-trip identically through PCH snapshots (`FORMAT_VERSION` 276)
+/// and native module declaration images (`IMAGE_VERSION` 183).
 #[test]
 fn wp4790_selection_place_attempts_round_trip_through_pch_and_module_image() {
     let dir = scratch("wp4790-place-attempts-carry");
@@ -7681,4 +7934,447 @@ void cons_use(SubStream &s) {
         imported.stderr
     );
     assert_eq!(place_lines(&imported, "prod.cppm"), expected, "BMI place= lines mismatch");
+}
+
+const WP4789_SHARED: &str = "\
+struct Empty {};
+struct Base {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  int g(int) { return 3; }
+};
+template<class T> struct MT {
+  int f(char) { return 1; }
+  int f(short) { return 2; }
+  void t(T*) { (void)f((char)0); (void)f((short)0); }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); }
+};
+template<class T> struct DOvl : Base, T {
+  void m() { (void)f((char)0); (void)g(0); }
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  void m() { (void)f((char)0); }
+};
+";
+
+const WP4789_USER: &str = "\
+template struct MT<int>;
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+";
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive PCH snapshots identically to direct `-include` compilation.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_pch() {
+    let dir = scratch("wp4789-pch");
+    std::fs::write(dir.join("h.h"), WP4789_SHARED).unwrap();
+    std::fs::write(dir.join("main.cpp"), WP4789_USER).unwrap();
+    let pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-x",
+            "c++-header",
+            "-emit-pch",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH snapshot vs direct parity");
+    for needle in [
+        "spec=MT<int>::t@h.h:10:8 routes=none",
+        "key=sat:MT<int>::req_ok@h.h:11:25<char> routes=none",
+        "spec=DOvl<Empty>::m@h.h:15:8 routes=incomplete",
+        "spec=DUsing<Base>::m@h.h:19:8 routes=incomplete",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+/// WP-4789: successful implicit-`this` member-call route sets (`Complete`
+/// `routes=none` for final lookups and `Incomplete` for dependent bases)
+/// survive BMI declaration-image import identically to source replay.
+#[test]
+fn wp4789_implicit_this_spec_routes_round_trip_through_bmi() {
+    let dir = scratch("wp4789-bmi");
+    let mod_src = format!("export module wp4789_m;\nexport {{\n{WP4789_SHARED}}}\n");
+    std::fs::write(dir.join("wp4789_m.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("import wp4789_m;\n{WP4789_USER}")).unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4789_m.cppm",
+            "-o",
+            "wp4789_m.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4789_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4789_m=wp4789_m.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    for needle in [
+        "spec=MT<int>::t@wp4789_m.cppm:12:8 routes=none",
+        "key=sat:MT<int>::req_ok@wp4789_m.cppm:13:25<char> routes=none",
+        "spec=DOvl<Empty>::m@wp4789_m.cppm:17:8 routes=incomplete",
+        "spec=DUsing<Base>::m@wp4789_m.cppm:21:8 routes=incomplete",
+    ] {
+        assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
+    }
+}
+
+const WP4669_ZIP_BODY: &str = "\
+template<class... Xs> struct Tuple {};
+template<class T> T& value();
+template<class... T> struct Types {
+  using type = Tuple<decltype(*value<T>())...>;
+};
+template<class Derived, class Tup, class... T>
+struct Base {
+  Base(int) {}
+};
+template<class... T>
+struct Zip : Base<Zip<T...>, typename Types<T...>::type, T...> {
+  using Base<Zip, typename Types<T...>::type, T...>::Base;
+};
+";
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_pch() {
+    let dir = scratch("wp4669-zip-pch");
+    let hdr = dir.join("zip.h");
+    let pch = dir.join("zip.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4669_ZIP_BODY}")).unwrap();
+    std::fs::write(&tu, "Zip<int*, int*> z(1);\n").unwrap();
+
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+
+        let direct = Command::new(kilnpp())
+            .args(&direct_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            direct.status.success(),
+            "direct (keys={keys}):\n{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let snap = Command::new(kilnpp())
+            .args(&snap_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            snap.status.success(),
+            "pch snap (keys={keys}):\n{}",
+            String::from_utf8_lossy(&snap.stderr)
+        );
+        let direct_out = String::from_utf8_lossy(&direct.stdout);
+        let snap_out = String::from_utf8_lossy(&snap.stdout);
+        assert!(!direct_out.contains("spec-miss"), "direct spec-miss:\n{direct_out}");
+        assert!(!snap_out.contains("spec-miss"), "pch spec-miss:\n{snap_out}");
+        assert_eq!(direct_out, snap_out, "PCH dump mismatch (keys={keys})");
+        for needle in [
+            "zip.h:12:52-12:56  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:41-13:45  type  'type' -> Types<int *, int *>::type@",
+            "zip.h:13:54-13:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                snap_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through PCH (keys={keys}):\n{snap_out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wp4669_inheriting_ctor_using_base_carries_through_bmi() {
+    let dir = scratch("wp4669-zip-bmi");
+    let module = "wp4669_zip";
+    std::fs::write(
+        dir.join("wp4669_zip.cppm"),
+        format!("export module {module};\nexport {{\n{WP4669_ZIP_BODY}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import {module};\nZip<int*, int*> z(1);\n"))
+        .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4669_zip.cppm",
+            "-o",
+            "wp4669_zip.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+
+    for keys in [false, true] {
+        let mut imp_args = vec![
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4669_zip=wp4669_zip.pcm",
+        ];
+        if keys {
+            imp_args.push("-fkiln-written-ref-keys");
+        }
+        imp_args.push("imp.cpp");
+        let via_bmi = Command::new(kilnpp())
+            .args(&imp_args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            via_bmi.status.success(),
+            "bmi import (keys={keys}):\n{}",
+            String::from_utf8_lossy(&via_bmi.stderr)
+        );
+        let bmi_out = String::from_utf8_lossy(&via_bmi.stdout);
+        assert!(!bmi_out.contains("spec-miss"), "bmi spec-miss (keys={keys}):\n{bmi_out}");
+        for needle in [
+            "wp4669_zip.cppm:13:52-13:56  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:41-14:45  type  'type' -> Types<int *, int *>::type@",
+            "wp4669_zip.cppm:14:54-14:58  using-decl  'Base' -> Base<Zip<int *, int *>, Tuple<int &, int &>, int *, int *>::Base@",
+        ] {
+            assert!(
+                bmi_out
+                    .lines()
+                    .any(|l| l.starts_with(needle) && l.contains("spec=Zip<int *, int *>")),
+                "missing `{needle}` through BMI (keys={keys}):\n{bmi_out}"
+            );
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers both PCH 275 and BMI 182 round-trips")]
+fn wp4786_dependent_range_for_and_divergences_round_trip_through_pch_and_bmi() {
+    const HDR_BODY: &str = r"
+namespace it_ns {
+  struct It { int n; };
+  struct R { It begin() const { return {0}; } It end() const { return {1}; } };
+  void operator++(It &a) { ++a.n; }
+  int operator*(It) { return 3; }
+}
+namespace op_ns {
+  bool operator!=(it_ns::It a, it_ns::It b) { return a.n != b.n; }
+}
+namespace def_ns {
+  using namespace op_ns;
+  template <class C> int sum_uninst(const C &c) {
+    int s = 0;
+    for (auto x : c) s += x;
+    return s;
+  }
+  template <class Outer> auto make_lam(Outer) {
+    return [](const auto &c) {
+      int s = 0;
+      for (auto x : c) s += x;
+      return s;
+    };
+  }
+  inline int eager() { return sum_uninst(it_ns::R{}); }
+}
+";
+    const CONSUMER_BODY: &str = r"
+int use_it() {
+  it_ns::R r{};
+  int arr[2] = {1, 2};
+  auto lam = def_ns::make_lam(0);
+  return def_ns::sum_uninst(r) + def_ns::sum_uninst(arr) + lam(r);
+}
+";
+
+    // 1. PCH round-trip (FORMAT_VERSION 275).
+    {
+        let dir = scratch("wp4786-pch");
+        std::fs::write(dir.join("h.h"), format!("#pragma once\n{HDR_BODY}")).unwrap();
+        std::fs::write(dir.join("u.cpp"), format!("#include \"h.h\"\n{CONSUMER_BODY}")).unwrap();
+        let pch = kiln(
+            &dir,
+            &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+        );
+        assert_eq!(pch.code, 0, "pch build:\n{}", pch.stderr);
+        let via_pch = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-include-pch",
+                "h.h.pch",
+                "-fkiln-dump-written-refs",
+                "u.cpp",
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch use:\n{}", via_pch.stderr);
+        let direct =
+            kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "u.cpp"]);
+        assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+        assert_eq!(via_pch.stdout, direct.stdout, "PCH dump must match direct parse");
+        assert!(
+            !via_pch.stdout.contains("routes=incomplete"),
+            "PCH incomplete:\n{}",
+            via_pch.stdout
+        );
+        assert!(
+            via_pch.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_pch.stdout.contains("udir=op_ns@")
+                && via_pch.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "PCH missing expected rows/divergence:\n{}",
+            via_pch.stdout
+        );
+    }
+
+    // 2. BMI round-trip (IMAGE_VERSION 182).
+    {
+        let dir = scratch("wp4786-bmi");
+        std::fs::write(
+            dir.join("wp4786_mod.cppm"),
+            format!("export module wp4786_mod;\nexport {{\n{HDR_BODY}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("imp.cpp"), format!("import wp4786_mod;\n{CONSUMER_BODY}"))
+            .unwrap();
+        let built = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "wp4786_mod.cppm",
+                "-o",
+                "wp4786_mod.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+        let via_bmi = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=wp4786_mod=wp4786_mod.pcm",
+                "imp.cpp",
+            ],
+        );
+        assert_eq!(via_bmi.code, 0, "bmi import:\n{}", via_bmi.stderr);
+        assert!(
+            !via_bmi.stdout.contains("routes=incomplete"),
+            "BMI incomplete:\n{}",
+            via_bmi.stdout
+        );
+        assert!(
+            via_bmi.stdout.contains("range-ne -> (dependent)")
+                && via_bmi.stdout.contains("range-ne -> op_ns::operator!=")
+                && via_bmi.stdout.contains("udir=op_ns@")
+                && via_bmi.stdout.contains("spec=def_ns::sum_uninst<int[2]>")
+                && via_bmi.stdout.contains("range-for-definition-lookup -> op_ns::operator!="),
+            "BMI missing expected rows/divergence:\n{}",
+            via_bmi.stdout
+        );
+    }
 }

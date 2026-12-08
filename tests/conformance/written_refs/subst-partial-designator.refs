@@ -1,4 +1,4 @@
-spec-miss  52:57 spec=PDepAgg@52:27
+spec-miss  52:57 spec=PDepAgg@52:27 frame=discarded-no-key
 16:3-16:8  type  'Inner' -> Inner@11:8 in=Agg::inner@16:9
 32:10-32:13  type  'Agg' -> Agg@14:8 in=(anonymous)@32:13
 33:11-33:16  type  'Other' -> Other@21:8 in=(anonymous)@33:16

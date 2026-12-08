@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 272)
+u32 FORMAT_VERSION                      little-endian (now 276)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -303,6 +303,23 @@ Version 271 (WP-4477) adds `TemplState::decl_type_spans`, the declarator
 type extents written-reference substitution uses (spec/sema-templates.md
 §5.8).
 
+Version 272 (WP-4773) adds `TemplateTables::dependent_using_owner`, the
+enclosing class whose dependent using-declaration an unqualified implicit
+`CXXDependentScopeMemberExpr` found at definition time (spec/ast.md §8.9).
+
+Version 273 (WP-4788) adds `frame: SpecMissFrame` (`Instantiation`, `Unknown`,
+`KeylessFrame`, `CommittedRepeat`, `DiscardedNoKey`) to `SpecMiss` in
+`WrittenRefsSection::spec_misses` (spec/ast.md §18.9.4, §18.9.5).
+
+Version 274 (WP-4760) adds `DeclExtent::order_exempt`, the parser-recorded
+declaration-order exemption flag (spec/ast.md §4.6, §19.2).
+
+Version 275 (WP-4786) carries dependent range-for definition-context
+ordinary routes (`stmt_ord_routes`), using-directives (`stmt_udirs`),
+still-dependent pattern origins (`stmt_pattern_origins`),
+`TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
+in `WrittenRefsSection` (spec/ast.md §18.15).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -421,7 +438,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 272), `WrittenRefsSection::subst_place_attempts` carries and validates bidirectional selection-place-to-attempt links across PCH snapshots |
+| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 276), `WrittenRefsSection::subst_place_attempts` carries and validates bidirectional selection-place-to-attempt links across PCH snapshots |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

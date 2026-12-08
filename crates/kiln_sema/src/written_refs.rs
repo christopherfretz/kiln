@@ -1660,18 +1660,18 @@ impl Sema<'_, '_> {
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
         self.report_declarative_ref_faults();
-        self.report_failed_route_presence_faults();
+        self.report_route_presence_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
         }
     }
 
-    /// Verifies presence invariant P (spec/ast.md §18.16.1, WP-4730) on
-    /// recorded failure rows across entries, specializations, substitution
-    /// keys, and in-scope token-less selections under
-    /// `KILN_VERIFY_WRITTEN_REFS=1`.
-    fn report_failed_route_presence_faults(&self) {
+    /// Verifies presence invariant P (spec/ast.md §18.16.1, WP-4730, WP-4789)
+    /// on recorded failure rows and successful unqualified implicit-`this`
+    /// member calls across entries, specializations, substitution keys, and
+    /// in-scope token-less selections under `KILN_VERIFY_WRITTEN_REFS=1`.
+    fn report_route_presence_faults(&self) {
         use kiln_ast::written_refs::{RouteState, TokenLessRole};
 
         if self.is_c() {
@@ -1680,7 +1680,7 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
         for (id, r) in refs.iter() {
-            self.check_failed_route_presence(
+            self.check_route_presence(
                 "entry",
                 id,
                 r.entity,
@@ -1692,7 +1692,7 @@ impl Sema<'_, '_> {
             );
         }
         for (_, r) in refs.specs() {
-            self.check_failed_route_presence(
+            self.check_route_presence(
                 "spec",
                 r.entry,
                 r.entity,
@@ -1705,7 +1705,7 @@ impl Sema<'_, '_> {
         }
         for (kid, _) in refs.subst_keys() {
             for r in refs.subst_rows(kid) {
-                self.check_failed_route_presence(
+                self.check_route_presence(
                     "subst",
                     r.entry,
                     r.entity,
@@ -1740,8 +1740,8 @@ impl Sema<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments, reason = "row fields for invariant P failure check")]
-    fn check_failed_route_presence(
+    #[allow(clippy::too_many_arguments, reason = "row fields for invariant P check")]
+    fn check_route_presence(
         &self,
         label: &str,
         w: WrittenRefId,
@@ -1757,9 +1757,7 @@ impl Sema<'_, '_> {
             SUBST_DEPENDENT,
         };
 
-        if entity.is_some()
-            || flags & REF_UNRESOLVED == 0
-            || flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
+        if flags & (REF_DEPENDENT | SUBST_DEPENDENT | REF_BUILTIN | SPEC_BUILTIN) != 0
             || state != RouteState::NotInScope
         {
             return;
@@ -1767,6 +1765,32 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let refs = &self.ast.written_refs;
         let r = refs.get(w);
+        if let Some(e) = entity {
+            // WP-4789: presence invariant P on successful unqualified
+            // implicit-`this` member calls across entries, specs, and subst
+            // rows.
+            let is_member_fn =
+                self.is_member_or_builtin_fn(e) && self.ast.decls.builtin_id(e).is_none();
+            let unqual_member_call = r.role == RefRole::Expr
+                && r.qualifier.link() == QualLink::None
+                && r.flags & REF_MEMBER == 0
+                && is_member_fn
+                && (refs.is_unqual_member_call(w)
+                    || (self.diags.error_count() == 0 && self.is_implicit_object_member_fn(e)));
+            if unqual_member_call {
+                let at = sm.spelling_loc(r.range.lo);
+                let spelling = sm.span_text(r.range).unwrap_or("");
+                let msg = format!(
+                    "{label} ({}) {spelling:?}: implicit-this member call row lacks a route set (invariant P)",
+                    r.role.spelling()
+                );
+                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            }
+            return;
+        }
+        if flags & REF_UNRESOLVED == 0 {
+            return;
+        }
         let allocation_syntax = r.role == RefRole::Operator
             && sm
                 .span_text(r.range)
@@ -2909,7 +2933,10 @@ impl Sema<'_, '_> {
         {
             let rs = if let Some(entity) = r.entity {
                 if self.is_member_or_builtin_fn(entity) {
-                    self.intern_empty_complete_routes(&[name])
+                    if self.ast.decls.builtin_id(entity).is_none() {
+                        self.ast.written_refs.note_unqual_member_call(w);
+                    }
+                    self.implicit_member_entry_routes(entity, r.found, name)
                 } else if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
                     let (routes, ord_ok) = if r.how == RefLookup::Both {
                         (
@@ -3099,12 +3126,32 @@ impl Sema<'_, '_> {
     }
 
     /// Computes and interns the route set for a direct (non-overloaded)
-    /// unqualified call (`act_on_call`, WP-3885) when recording is on.
+    /// unqualified call (`act_on_call`, WP-3885, WP-4789) when recording is on.
     pub(crate) fn note_written_direct_call(&mut self, callee: ExprId) {
-        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+        if !self.records_written_refs() {
             return;
         }
         let c = self.ignore_parens(callee);
+        if !self.inst.stack.is_empty() {
+            let n = *self.ast.exprs.get(c);
+            if !matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                return;
+            }
+            let d = self.ast.exprs.decl(c);
+            if !self.kind_of(d).is_function() || !self.is_member_or_builtin_fn(d) {
+                return;
+            }
+            let name = self.ast.decls.get(self.winner_lookup_key(d)).name();
+            if name == DeclName::EMPTY {
+                return;
+            }
+            let spec = self.ast.written_refs.take_spec_last(c);
+            let key = self.ast.written_refs.take_subst_last(c);
+            if spec.is_some() || key.is_some() {
+                self.attach_implicit_member_spec_routes(spec, key, name);
+            }
+            return;
+        }
         let ord_prov = self.written_walk_prov.exprs.remove(&c);
         let n = *self.ast.exprs.get(c);
         if !matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
@@ -3139,8 +3186,113 @@ impl Sema<'_, '_> {
             let udir = self.written_udir_from_walk(key, r.found.unwrap_or(entity), name, p);
             self.set_written_udir(id, udir);
         }
-        let rs = self.compute_ordinary_routes(name, entity, ord_prov.as_ref());
+        let rs = if self.is_member_or_builtin_fn(entity) {
+            if self.ast.decls.builtin_id(entity).is_none() {
+                self.ast.written_refs.note_unqual_member_call(id);
+            }
+            self.implicit_member_entry_routes(entity, r.found, name)
+        } else {
+            self.compute_ordinary_routes(name, entity, ord_prov.as_ref())
+        };
         self.ast.written_refs.set_routes(id, rs);
+    }
+
+    /// True when unqualified member lookup of `entity` (found as `found`) in
+    /// the current enclosing class scope(s) cannot be affected by a dependent
+    /// base (`[class.member.lookup]/2`, WP-4789).
+    fn implicit_member_lookup_final(&self, entity: DeclId, found: Option<DeclId>) -> bool {
+        let seen = found.unwrap_or(entity);
+        let mut cur = self.this_class().map(|(_, c)| c).or(Some(self.ctx));
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if crate::overload::adl::is_class_kind(self.kind_of(c)) {
+                let def = self.ast.definition(c).unwrap_or(c);
+                if !self.member_lookup_final(def, &[entity], &[seen]) {
+                    return false;
+                }
+                if self
+                    .ast
+                    .semantic_parent(seen)
+                    .is_some_and(|p| self.ast.first(p) == self.ast.first(def))
+                {
+                    return true;
+                }
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        true
+    }
+
+    /// True when any enclosing class context has a dependent base (used for
+    /// failed entry-row implicit-`this` calls in a template body).
+    pub(crate) fn has_enclosing_dependent_base(&self) -> bool {
+        let mut cur = self.this_class().map(|(_, c)| c).or(Some(self.ctx));
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if crate::overload::adl::is_class_kind(self.kind_of(c)) {
+                let def = self.ast.definition(c).unwrap_or(c);
+                if self.has_dependent_bases_in(def, 0) {
+                    return true;
+                }
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        false
+    }
+
+    /// Route set for an entry-row unqualified implicit-`this` member call or
+    /// built-in call (WP-4789): `Complete` (`routes=none`) when final,
+    /// `Incomplete` when a dependent base could affect member lookup.
+    pub(crate) fn implicit_member_entry_routes(
+        &mut self,
+        entity: DeclId,
+        found: Option<DeclId>,
+        name: DeclName,
+    ) -> RouteSetId {
+        if self.ast.decls.builtin_id(entity).is_some()
+            || self.implicit_member_lookup_final(entity, found)
+        {
+            self.intern_empty_complete_routes(&[name])
+        } else {
+            self.ast.written_refs.intern_routes(&[name], &[], 0)
+        }
+    }
+
+    /// Route set for a pattern-row (`SpecRef` / `SubstRef`) unqualified
+    /// implicit-`this` member call (WP-4789): `Complete` (`routes=none`) only
+    /// when definition-time lookup found a final class-member set with no
+    /// dependent-base, unresolved-using, or ADL uncertainty; otherwise
+    /// `Incomplete`.
+    pub(crate) fn implicit_member_pattern_routes(
+        &mut self,
+        entry: WrittenRefId,
+        name: DeclName,
+    ) -> RouteSetId {
+        let complete = self.ast.written_refs.found_at_definition(entry).is_some_and(|set| {
+            !set.decls.is_empty()
+                && !set.dependent_base()
+                && !set.unresolved_using()
+                && !set.adl()
+                && set.decls.iter().all(|fd| self.is_member_or_builtin_fn(fd.decl))
+        });
+        let flags = if complete { ROUTES_COMPLETE } else { 0 };
+        self.ast.written_refs.intern_routes(&[name], &[], flags)
+    }
+
+    /// True when `e` is a non-static, implicit-object member function (which
+    /// in valid C++ cannot be referenced unqualified outside a call).
+    fn is_implicit_object_member_fn(&self, e: DeclId) -> bool {
+        if self.ast.decls.builtin_id(e).is_some() {
+            return false;
+        }
+        let d = if self.kind_of(e) == DeclKind::FunctionTemplate {
+            self.pattern_of(e).unwrap_or(e)
+        } else {
+            e
+        };
+        matches!(self.kind_of(d), DeclKind::CXXMethod | DeclKind::CXXConversion)
+            && !self.is_static_method(d)
+            && !self.has_explicit_object(d)
     }
 
     /// The ordinary routes of a direct function name from its original

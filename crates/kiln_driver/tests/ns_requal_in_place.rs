@@ -290,3 +290,7 @@ mod retained;
 mod segments;
 #[path = "ns_requal_in_place/wp4653.rs"]
 mod wp4653;
+#[path = "ns_requal_in_place/wp4780.rs"]
+mod wp4780;
+#[path = "ns_requal_in_place/wp4781.rs"]
+mod wp4781;

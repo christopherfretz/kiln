@@ -522,24 +522,19 @@ impl Sema<'_, '_> {
         if wspec {
             self.ast.written_refs.watch_spec_last(x);
         }
-        self.resolve_written_ref(x, d, Some(f), Some(m.naming));
-        if let Some(w) = wref {
-            self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Written(w),
-                attempts,
-            );
-        } else if wspec {
-            let sid = self.ast.written_refs.take_spec_last(x);
-            let _ = self.ast.written_refs.take_subst_last(x);
+        let place = self.resolve_written_member_call(
+            x,
+            d,
+            f,
+            m.naming,
+            name,
+            m.implicit && m.nns.is_none(),
+        );
+        if wspec {
             self.ast.written_refs.unwatch_spec_last(x);
-            if let Some(id) = sid {
-                self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Spec(id),
-                    attempts,
-                );
-            } else {
-                self.propagate_selection_attempts(attempts);
-            }
+        }
+        if let Some(place) = wref.map(kiln_ast::written_refs::SelectionPlace::Written).or(place) {
+            self.attach_selection_attempts(place, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }

@@ -1,4 +1,4 @@
-spec-miss  8:30 spec=Outer::Inner@7:30
+spec-miss  8:30 spec=Outer::Inner@7:30 frame=keyless-frame
 8:15-8:16  type  'U' -> U@7:20 in=(anonymous)@8:16
 8:27-8:28  nns  'T' -> T@6:16 in=(anonymous)@8:31
 8:30-8:31  type  'X' -> (dependent) q=8:27 in=(anonymous)@8:31 dep-lookup=type-member

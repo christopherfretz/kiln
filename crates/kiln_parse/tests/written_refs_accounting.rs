@@ -2364,6 +2364,46 @@ fn verify_routes_and_bringers_with(
         })
     };
 
+    let is_member_fn = |entity: Option<kiln_ast::DeclId>| -> bool {
+        let Some(e) = entity else { return false };
+        if ast.decls.builtin_id(e).is_some() {
+            return false;
+        }
+        let k = ast.decls.get(e).kind();
+        matches!(
+            k,
+            DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+        ) || ((k.is_function() || k == DeclKind::FunctionTemplate)
+            && ast.decls.get(e).ctx().is_some_and(|c| {
+                matches!(
+                    ast.decls.get(c).kind(),
+                    DeclKind::CXXRecord
+                        | DeclKind::ClassTemplateSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                )
+            }))
+    };
+
+    let is_implicit_object_member_fn = |entity: Option<kiln_ast::DeclId>| -> bool {
+        let Some(e) = entity else { return false };
+        if ast.decls.builtin_id(e).is_some() {
+            return false;
+        }
+        let d = if ast.decls.get(e).kind() == DeclKind::FunctionTemplate {
+            ast.template_info(e).and_then(|i| i.pattern).unwrap_or(e)
+        } else {
+            e
+        };
+        matches!(ast.decls.get(d).kind(), DeclKind::CXXMethod | DeclKind::CXXConversion)
+            && ast.decls.function(d).is_some_and(|f| {
+                f.spec.storage() != kiln_ast::decl::FnStorage::Static
+                    && !f.spec.has_explicit_object()
+            })
+    };
+
     let is_namespace_name = |entity: Option<kiln_ast::DeclId>| {
         entity.is_some_and(|d| {
             matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
@@ -2474,11 +2514,23 @@ fn verify_routes_and_bringers_with(
         let oper = matches!(r.role, RefRole::Operator | RefRole::UdSuffix)
             && !allocation_syntax
             && is_nonmember_fn(entity);
+        let unqual_member_call = r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && is_member_fn(entity)
+            && (refs.is_unqual_member_call(w)
+                || (!allow_errors && is_implicit_object_member_fn(entity)));
         let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && (is_nonmember_fn(entity) || is_ns_anon_member(entity));
-        if !oper && !name && !qualified && !ordinary_namespace && !ordinary_udir {
+        if !oper
+            && !name
+            && !unqual_member_call
+            && !qualified
+            && !ordinary_namespace
+            && !ordinary_udir
+        {
             return;
         }
         presence_checked += 1;
@@ -2487,6 +2539,8 @@ fn verify_routes_and_bringers_with(
                 "namespace-qualified reference"
             } else if ordinary_namespace {
                 "unqualified namespace reference"
+            } else if unqual_member_call {
+                "unqualified implicit-this member call"
             } else if name && is_ns_anon_member(entity) {
                 "unqualified namespace anonymous-union member reference"
             } else if name {
@@ -2965,7 +3019,7 @@ fn verify_routes_and_bringers_with(
         check_row(
             &format!("token_less[{i}]({:?})", r.role),
             r.entity,
-            false,
+            r.is_dependent(),
             r.how,
             false,
             false,
@@ -3490,4 +3544,55 @@ O6<Base>::I<int> a6; O6<Base>::D<int> d6;
         .expect("source must compile without errors");
     assert!(c.bad.is_empty(), "WP-4767 C1 invariant violations:\n{}", c.bad.join("\n"));
     assert!(c.routes >= 10, "expected >= 10 route checks, got {}", c.routes);
+}
+
+/// WP-4789: invariant P covers successful unqualified implicit-`this` member
+/// calls across non-template entry rows, class-template specialization rows,
+/// member function templates, lambdas capturing `this`, `Satisfaction` key
+/// rows, and dependent-base fail-closed rows, with zero C1/P violations.
+#[test]
+fn invariant_p_covers_successful_implicit_this_member_calls() {
+    let src = "\
+struct Empty {};
+struct Base {
+  int f(char);
+  int f(short);
+  int g(int);
+};
+struct M {
+  int f(char);
+  int f(short);
+  template<class U> int mt(U);
+  void t() { f((char)0); f((short)0); mt(0); mt<int>(0); this->f((char)0); M::f((char)0); }
+};
+template<class T> struct MT {
+  int f(char);
+  int f(short);
+  template<class U> int mt(U);
+  void t(T* p) {
+    f((char)0);
+    f((short)0);
+    mt(0);
+    mt<int>(0);
+    [this] { f((char)0); }();
+  }
+  template<class U> int req_ok(U x) requires requires { f(x); } { return 1; }
+  void use() { (void)req_ok((char)0); }
+};
+template<class T> struct DOvl : Base, T {
+  void m() { f((char)0); g(0); }
+};
+template<class T> struct DUsing : T {
+  using T::f;
+  using T::g;
+  void m() { f((char)0); g(0); }
+};
+template struct MT<int>;
+template struct DOvl<Empty>;
+template struct DUsing<Base>;
+";
+    let c = verify_routes_and_bringers_in(Path::new("wp4789_implicit_member_ok.cpp"), src, None)
+        .expect("source must compile without errors");
+    assert!(c.bad.is_empty(), "WP-4789 invariant violations:\n{}", c.bad.join("\n"));
+    assert!(c.presence >= 14, "expected >= 14 presence checks, got {}", c.presence);
 }
