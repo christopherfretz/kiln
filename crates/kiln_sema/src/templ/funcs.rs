@@ -1348,6 +1348,22 @@ impl Sema<'_, '_> {
         self.ast.templates.push_spec_written_args(first, loc, w);
     }
 
+    /// The first non-friend, non-directive explicit specialization declaration
+    /// in `first`'s redeclaration chain (`skip_first` excludes the in-class
+    /// instantiated member declaration of a class template specialization),
+    /// used for `note_previous_template_specialization`.
+    fn first_explicit_spec_decl(&self, first: DeclId, skip_first: bool) -> DeclId {
+        self.ast
+            .redecls_of(first)
+            .filter(|&r| {
+                (!skip_first || r != first)
+                    && !self.ast.decls.get(r).misc().expl_inst_directive()
+                    && self.ast.decls.get(r).misc().friend() == kiln_ast::decl::FriendKind::None
+            })
+            .last()
+            .unwrap_or_else(|| self.skip_friend_redecls(self.latest_non_directive(first)))
+    }
+
     fn record_function_inst_redecl(
         &mut self,
         target: DeclId,
@@ -1386,7 +1402,7 @@ impl Sema<'_, '_> {
         let s = m.spec;
         let Some((i, info)) = self.ast.spec_info(s).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(s, inst_loc, qual_nns);
-        let name = self.fn_spec_decl_name(info.template, info.print_args);
+        let name = self.unqualified_decl_name(s);
         let lexical = self.ctx;
         let first_explicit =
             matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
@@ -1399,8 +1415,8 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.skip_friend_redecls(self.latest_non_directive(s));
+                // [temp.explicit]/12 (clang: no effect, a warning).
+                let def = self.first_explicit_spec_decl(s, false);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2202,7 +2218,7 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.skip_friend_redecls(self.latest_non_directive(m));
+                let def = self.first_explicit_spec_decl(m, true);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self

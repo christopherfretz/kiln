@@ -715,7 +715,7 @@ impl Sema<'_, '_> {
                     ty = self.merge_cc(ty, pty, p, sloc);
                     let is_explicit_inst = self.at_explicit_head()
                         && self.templ.explicit_inst.is_some()
-                        && self.ast.member_spec_info(p).is_some();
+                        && self.ast.member_spec_info(self.ast.first(p)).is_some();
                     if !is_explicit_inst {
                         // [except.spec]/5, the implicit specification of a
                         // destructor, [except.spec]/8; an unwritten one is
@@ -768,7 +768,7 @@ impl Sema<'_, '_> {
             && !in_class
             && self.at_explicit_head()
             && let Some((ext, template_loc)) = self.templ.explicit_inst
-            && self.ast.member_spec_info(p).is_some()
+            && self.ast.member_spec_info(self.ast.first(p)).is_some()
         {
             let inst_loc = ext.unwrap_or(template_loc);
             let first = self.ast.first(p);

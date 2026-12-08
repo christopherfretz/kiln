@@ -3036,7 +3036,22 @@ noting the latest declaration), while an explicit template-argument-list
 the member function template specialization with the written arguments
 (WP-4858, tests `temp.explicit/member-not-an-instantiation.cpp`,
 `temp.explicit/member-explicit-args-instantiates-template.cpp`,
-`temp.explicit/member-template-vs-nontemplate-run.cpp`). An
+`temp.explicit/member-template-vs-nontemplate-run.cpp`). Under
+`[temp.explicit]/12`, an explicit instantiation that follows an explicit
+specialization of the same static data member, special member function
+(constructor, destructor, conversion function, `operator=`), ordinary member
+function, function template specialization, or variable template specialization
+has no effect: sema inspects the member's first declaration for
+`instantiated_from`/`member_spec_info` (so out-of-line explicit specializations
+still resolve to the instantiated member), warns on explicit instantiation
+definitions with `sema_explicit_inst_after_spec_ignored`
+(`-Winstantiation-after-specialization`, using the unqualified specialization
+name and noting the previous explicit specialization), silently ignores
+`extern template` declarations after checking any written exception
+specification, and codegen skips directive-only variable redeclarations
+(`expl_inst_directive`) so the explicit specialization's single definition (or
+declaration-only status) is preserved unchanged (WP-4870, tests
+`temp.explicit/instantiation-after-specialization{,-errors,-run,-ir}.cpp`). An
 explicit instantiation may not be `inline` ("explicit instantiation cannot
 be 'inline'"), nor `constexpr`/`consteval` when it names a function
 ("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
