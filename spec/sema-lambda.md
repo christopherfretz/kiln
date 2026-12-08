@@ -435,10 +435,16 @@ decltype([]{ return 7; }){};` mangles its closure as `_ZNKUlvE_clEv`
 `ns::ndv<int>` as `_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`,
 `typeid(...)`, direct lambdas, function-template signatures and default
 template arguments keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
-`tests/mangle/lambda_decltype_var_init.cpp`). A file-scope or namespace-scope
+`tests/mangle/lambda_decltype_var_init.cpp`). A translation-unit or namespace-scope
 alias template (`ns::A<int>`) and a variable template's declared type
 (`ns::vt<int>`) substitute in the use site's `DeclContext` (matching clang's
-`CheckTemplateIdType` and `BuildVariableInstantiation`), and an alias template
+`CheckTemplateIdType`, where `isFileContext()` is `TranslationUnit | Namespace`
+only, and `BuildVariableInstantiation`), while an alias template directly inside
+`LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+`export { ... }`) enters its own declaration context (unwrapping transparent
+`LinkageSpec | Export` blocks to the enclosing semantic `TranslationUnit` or
+`Namespace` for lambda numbering, closure linkage, and module-prefix mangling;
+WP-4861), and an alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline

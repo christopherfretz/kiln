@@ -8960,3 +8960,107 @@ static_assert(use_base<int(*)(int)>(1) == 1);
         imp.stderr
     );
 }
+
+/// WP-4861: alias templates directly inside `export` declarations enter their
+/// own `Export` context during substitution (matching clang `CheckTemplateIdType`
+/// where `isFileContext()` is `TranslationUnit | Namespace` only), so lambdas in
+/// `export template<class T> using E = decltype([]{ ... });` and
+/// `namespace N { export template<class T> using NE = decltype([]{ ... }); }`
+/// number in the enclosing semantic TU / namespace stream with matching linkage
+/// and `W1m` module prefix across both clang 19 and clang 22.
+#[test]
+fn wp4861_export_alias_lambda_numbering_matches_clang() {
+    let d = scratch("wp4861-export-alias-lambda");
+    let src = "export module m;
+template<class T> using PlainL = decltype([]{ return 1; });
+export template<class T> using ExpL = decltype([]{ return 2; });
+export namespace EN {
+  template<class T> using ENL = decltype([]{ return 4; });
+}
+namespace N {
+  export template<class T> using NExpL = decltype([]{ return 5; });
+}
+template<class T> int use_type(T t) { return t(); }
+export inline int inl_fn() {
+  return use_type(PlainL<int>{})
+    + use_type(ExpL<int>{})
+    + use_type(EN::ENL<int>{})
+    + use_type([]{ return 10; });
+}
+export int plain_fn() { return inl_fn(); }
+export template<class U> int tmpl_fn() {
+  return use_type(ExpL<U>{}) + use_type(N::NExpL<U>{});
+}
+template int tmpl_fn<int>();
+template int tmpl_fn<long>();
+";
+    std::fs::write(d.join("m.cppm"), src).unwrap();
+
+    for (compat, cc) in [(19u32, "clang++-19"), (22u32, "clang++-22")] {
+        let ll = format!("m_{compat}.ll");
+        ok(
+            &d,
+            &[
+                "-std=c++23",
+                &format!("-fclang-compat={compat}"),
+                "-x",
+                "c++-module",
+                "-S",
+                "-emit-llvm",
+                "m.cppm",
+                "-o",
+                &ll,
+            ],
+        );
+        let ir = std::fs::read_to_string(d.join(&ll)).unwrap();
+        let mut k_syms: Vec<(String, String)> = ir_defined_symbols(&ir)
+            .into_iter()
+            .map(|(p, s)| (p.split_whitespace().next().unwrap_or("").to_string(), s))
+            .collect();
+        k_syms.sort();
+
+        for expected in [
+            ("linkonce_odr", "_ZNK1NW1mUlvE_clEv"),
+            ("linkonce_odr", "_ZNK1NW1mUlvE0_clEv"),
+            ("linkonce_odr", "_ZW1m8use_typeIN1NS_UlvE_EEiT_"),
+            ("linkonce_odr", "_ZW1m8use_typeIN1NS_UlvE0_EEiT_"),
+            ("linkonce_odr", "_ZZW1m6inl_fnvENKUlvE_clEv"),
+            ("linkonce_odr", "_ZZW1m6inl_fnvENKUlvE0_clEv"),
+            ("linkonce_odr", "_ZZW1m6inl_fnvENKUlvE1_clEv"),
+            ("internal", "_ZNKUlvE_clEv"),
+            ("internal", "_ZNKUlvE0_clEv"),
+            ("internal", "_ZNK3$_0clEv"),
+        ] {
+            assert!(
+                k_syms.iter().any(|(l, s)| l == expected.0 && s == expected.1),
+                "compat {compat}: missing {expected:?} in {k_syms:?}"
+            );
+        }
+
+        if Command::new(cc).arg("--version").output().is_ok_and(|o| o.status.success()) {
+            let out = Command::new(cc)
+                .current_dir(&d)
+                .args([
+                    "-std=c++23",
+                    "-x",
+                    "c++-module",
+                    "-S",
+                    "-emit-llvm",
+                    "-O0",
+                    "m.cppm",
+                    "-o",
+                    "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{cc} failed:\n{}", String::from_utf8_lossy(&out.stderr));
+            let c_ir = String::from_utf8_lossy(&out.stdout);
+            let mut c_syms: Vec<(String, String)> = ir_defined_symbols(&c_ir)
+                .into_iter()
+                .map(|(p, s)| (p.split_whitespace().next().unwrap_or("").to_string(), s))
+                .collect();
+            c_syms.sort();
+            assert_eq!(k_syms, c_syms, "symbol/linkage mismatch vs {cc}");
+        }
+    }
+}

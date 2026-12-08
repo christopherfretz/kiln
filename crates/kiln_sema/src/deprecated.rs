@@ -376,7 +376,8 @@ impl Sema<'_, '_> {
             return;
         }
         if self.in_avail_context(self.ctx, unavail)
-            || self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+            || (only_file_alias_frames
+                && self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail)))
         {
             return;
         }

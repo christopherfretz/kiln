@@ -4369,11 +4369,15 @@ and the §6.2 tests.
   at the names as written (§5.8 is off: `Substituter::written_locs =
   false`). The "in instantiation of template type alias 'X' requested
   here" frame is still pushed at the use. Access checks
-  ([class.access]/4) use clang's context: the use site for an alias at
-  namespace scope, the alias's class for a member alias (clang's
-  `CheckTemplateIdType` enters the alias's context only when it is not a
-  file context). The override is `Sema::access_ctx`, read by
-  `access_start` and cleared by `in_inst_context`.
+  ([class.access]/4), deprecation context, and lambda numbering use
+  clang's context: the use site only for an alias directly in
+  `TranslationUnit | Namespace`, and the alias's own declaration context
+  otherwise (class member, `LinkageSpec` `extern "C++" { ... }`, or
+  `Export` `export ...` / `export { ... }`, matching clang's
+  `CheckTemplateIdType` entering the alias's context whenever
+  `!Alias->getDeclContext()->isFileContext()`; WP-3956, WP-4861). The
+  override is `Sema::access_ctx`, read by `access_start` and cleared by
+  `in_inst_context`.
 - clang re-substitutes the alias at every use, so an access error repeats
   per use. kiln does not cache a result whose substitution ran an access
   check (`Sema::access_checks` changed), and a check made directly in an

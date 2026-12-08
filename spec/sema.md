@@ -4870,7 +4870,9 @@ instantiation unless stated.
     member `using` alias-declarations, member alias templates, and alias
     templates directly inside `LinkageSpec` (`extern "C++" { ... }`) or
     `Export` (`export ...` / `export { ... }`) blocks are not delayed,
-    matching clang; WP-4835). Warnings emitted inside an
+    and the same pure file-scope alias guard gates `depr_init`
+    suppression during variable initializers, matching clang; WP-4835,
+    WP-4861). Warnings emitted inside an
     alias-template frame are marked `allow_duplicate` so repeated uses at
     the alias's `using` location each warn (while `availability_checked`
     keeps the alias uncached), and availability warnings are skipped

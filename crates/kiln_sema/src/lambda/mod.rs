@@ -1206,13 +1206,18 @@ impl Sema<'_, '_> {
                 return Some((field, Some(field)));
             }
         }
+        let sem_ctx = self.unwrap_transparent_ctx(ctx);
+        let sem_kind = self.kind_of(sem_ctx);
         // A default template argument at namespace or class scope
         // (clang numbers it in the template's context; the closure's
         // linkage is its namespace's or class's, none at file scope).
         if self.lambda_mangle.template_default
-            && matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
+            && matches!(
+                sem_kind,
+                DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
+            )
         {
-            return Some((ctx, None));
+            return Some((sem_ctx, None));
         }
         // A function template specialization's signature: numbered in
         // the template's pattern, its context declaration.
@@ -1228,11 +1233,11 @@ impl Sema<'_, '_> {
         // is numbered only in a template instantiation or dependent context.
         if no_context_decl {
             return (matches!(
-                kind,
+                sem_kind,
                 DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
             ) && (self.inst.stack.in_non_alias_instantiation()
-                || self.is_dependent_decl_context(ctx)))
-            .then_some((ctx, None));
+                || self.is_dependent_decl_context(sem_ctx)))
+            .then_some((sem_ctx, None));
         }
         // A member's signature, requires-clause, static_assert or
         // variable-template declared type in a dependent context or while a
@@ -1243,12 +1248,27 @@ impl Sema<'_, '_> {
         // WP-3956, WP-4350, WP-4383). A variable whose initializer triggered
         // the instantiation is not the closure's context
         // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
-        if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
-            && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && (self.inst.stack.in_non_alias_instantiation() || self.is_dependent_decl_context(ctx))
+        if matches!(sem_kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
+            && self.lambda_mangle.var.is_none_or(|v| {
+                self.ast.decls.get(v).ctx().map(|c| self.unwrap_transparent_ctx(c)) != Some(sem_ctx)
+            })
+            && (self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(sem_ctx))
         {
-            return Some((ctx, None));
+            return Some((sem_ctx, None));
         }
+        self.lambda_var_numbering_context()
+    }
+
+    fn unwrap_transparent_ctx(&self, mut ctx: DeclId) -> DeclId {
+        while matches!(self.kind_of(ctx), DeclKind::LinkageSpec | DeclKind::Export) {
+            let Some(p) = self.ast.decls.get(ctx).ctx() else { break };
+            ctx = p;
+        }
+        ctx
+    }
+
+    fn lambda_var_numbering_context(&self) -> Option<(DeclId, Option<DeclId>)> {
         let v = self.lambda_mangle.var?;
         let inline = self
             .ast

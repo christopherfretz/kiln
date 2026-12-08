@@ -709,26 +709,18 @@ impl Sema<'_, '_> {
         // outside the class.
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        // Access and lambda numbering in a namespace-scope alias use the
-        // current context at the use site, whereas a member alias enters
-        // its class (clang's `CheckTemplateIdType` enters the alias's
-        // context only when that is not a file context; WP-3956).
-        let is_file_ctx = matches!(
-            self.kind_of(ctx),
-            DeclKind::TranslationUnit
-                | DeclKind::Namespace
-                | DeclKind::LinkageSpec
-                | DeclKind::Export
-        );
+        // Deprecation, access, and lambda numbering in a translation-unit or
+        // namespace-scope alias use the current context at the use site,
+        // whereas any other alias (class member, `extern "C++" { ... }`, or
+        // `export` / `export { ... }`) enters its own declaration context
+        // (clang's `CheckTemplateIdType` enters the alias's context whenever
+        // `!Alias->getDeclContext()->isFileContext()`, where `isFileContext()`
+        // is `TranslationUnit | Namespace` only; WP-3956, WP-4861).
+        let is_file_ctx =
+            matches!(self.kind_of(ctx), DeclKind::TranslationUnit | DeclKind::Namespace);
         let subst_ctx = if is_file_ctx { self.ctx } else { ctx };
         let use_ctx = self.access_start();
-        let access_ctx = (!matches!(
-            self.kind_of(ctx),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-        ))
-        .then_some(use_ctx);
+        let access_ctx = is_file_ctx.then_some(use_ctx);
         // clang substitutes the aliased type without its source
         // locations: diagnostics on types point at the alias
         // declaration's `using` (spec/sema-templates.md §4.10).
