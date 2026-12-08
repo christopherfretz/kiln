@@ -667,7 +667,7 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         }
         let loc = n.loc();
-        let pat_ty = self.decl_ty(d);
+        let pat_ty = self.sema.ast.decls.written_decl_type(d).unwrap_or_else(|| self.decl_ty(d));
         let ty = self.named_decl_ty(d, pat_ty, loc)?;
         let type_loc = self.sema.handler_type_locs.get(&d).copied().unwrap_or(loc);
         let mut ds = DeclSpec::new(type_loc);
@@ -682,15 +682,20 @@ impl Substituter<'_, '_, '_> {
         }
         let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
         if let Some(v) = v {
+            let span_ty = self.sema.ast.decls.written_decl_type(v).unwrap_or(ty);
+            self.copy_begin_loc(d, v, span_ty);
             self.locals.insert(d, super::DeclOrPack::Decl(v));
-            // Catch handler occurrences are not claimed onto the handler `Var`
-            // yet (WP-4805); emit a fail-closed spec-miss if an unowned
-            // dependent handler type reaches substitution rather than skipping.
+            self.sema.note_written_tl_pattern(v, d);
+            self.sema.note_verified_inst_pattern(v, d);
+            // O(1) fail-closed guard: if a dependent handler type reached
+            // concrete substitution without any recorded declaration extent
+            // (real misses during `named_decl_ty` are reported per §18.9.4).
             if self.sema.records_written_refs()
                 && self.sema.ast.written_refs.has_pattern_nodes()
-                && !self.sema.is_dependent_type(ty)
+                && !self.sema.is_dependent_type(span_ty)
                 && self.sema.is_instantiation_dependent_type(pat_ty)
-                && self.sema.ast.written_refs.enclosed_by(d).next().is_none()
+                && !self.sema.templ.decl_type_spans.contains_key(&d)
+                && self.sema.ast.decls.cold.begin_loc.get(d).is_none()
             {
                 self.sema.note_written_spec_miss(type_loc, false);
             }

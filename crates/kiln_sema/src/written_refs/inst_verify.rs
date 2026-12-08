@@ -167,23 +167,22 @@ impl Sema<'_, '_> {
         if ast.decls.get(pat).has(DeclFlags::INVALID) {
             return;
         }
-        let inst_ty = ast.decls.typedef(inst).map(|td| td.underlying).or_else(|| decl.ty());
+        let inst_ty = ast
+            .decls
+            .typedef(inst)
+            .map(|td| td.underlying)
+            .or_else(|| ast.decls.written_decl_type(inst))
+            .or_else(|| decl.ty());
         if inst_ty.is_some_and(|t| self.is_dependent_type(t)) {
             return;
         }
         let Some(ctx) = decl.ctx() else { return };
-        if self.is_dependent_ctx(ctx) {
+        if self.is_dependent_ctx(ctx) || ast.described_template(ctx).is_some() {
             return;
         }
         let specs = self.collect_inst_spec_owners(inst, pat, ctx, recorded_specs);
         let Some(&spec) = specs.first() else { return };
-        if specs.iter().any(|&s| {
-            ast.decls.get(s).has(DeclFlags::INVALID)
-                || ast.decls.subst_failed(s).is_some()
-                || ast
-                    .spec_info(s)
-                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
-        }) {
+        if specs.iter().any(|&s| self.is_unverified_spec(s)) {
             return;
         }
 
@@ -198,8 +197,12 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let pat_ty_decl =
-            ast.decls.typedef(pat).map(|td| td.underlying).or_else(|| ast.decls.get(pat).ty());
+        let pat_ty_decl = ast
+            .decls
+            .typedef(pat)
+            .map(|td| td.underlying)
+            .or_else(|| ast.decls.written_decl_type(pat))
+            .or_else(|| ast.decls.get(pat).ty());
         let has_bit_width = ast.decls.field(pat).and_then(|f| f.bit_width).is_some();
         if !is_fn
             && !has_bit_width
@@ -249,12 +252,22 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn is_unverified_spec(&self, s: DeclId) -> bool {
+        let ast = &self.ast;
+        ast.decls.get(s).has(DeclFlags::INVALID)
+            || ast.decls.subst_failed(s).is_some()
+            || ast
+                .spec_info(s)
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+    }
+
     fn emit_missing_occ_fault(&self, wid: WrittenRefId, pat: DeclId) {
         let sm = self.diags.sm();
         let r = self.ast.written_refs.get(wid);
         let spell = sm.spelling_loc(r.range.lo);
         let text = sm.span_text(r.range).unwrap_or("");
         let dname = self.decl_name(pat);
+        let dname = if dname.is_empty() { "<unnamed>" } else { &dname };
         let msg = format!(
             "dependent {} '{text}' in instantiated declaration '{dname}' has neither specialization row nor spec-miss",
             r.role.spelling()
@@ -430,7 +443,9 @@ impl Sema<'_, '_> {
     fn decl_uninstantiated_tail_start(&self, pat: DeclId) -> Option<Loc> {
         let expr: Option<ExprId> = match self.ast.decls.get(pat).kind() {
             DeclKind::Field => self.ast.decls.field(pat).and_then(|f| f.init),
-            DeclKind::Var => self.ast.decls.var(pat).and_then(|v| v.init),
+            DeclKind::Var => {
+                self.ast.decls.var(pat).filter(|v| !v.spec.is_exception_var()).and_then(|v| v.init)
+            }
             DeclKind::ParmVar => self.ast.decls.param(pat).and_then(|p| p.default_arg),
             _ => None,
         };
@@ -958,5 +973,130 @@ mod tests {
         }
         s.report_written_ref_faults();
         assert!(sink.take().is_empty());
+    }
+
+    fn with_catch_fixture(
+        f: impl FnOnce(&mut Sema<'_, '_>, &MemorySink, DeclId, [WrittenRefId; 2]),
+    ) {
+        use kiln_ast::decl::{DeclKind, FnSpec, VarSpec};
+
+        let sm = SourceManager::new();
+        let src = "template<class T> void f() { try {} catch (typename T::X (*q)(typename T::X)) {} try {} catch (typename T::X (*)(typename T::X)) {} }";
+        let fid = sm.add_virtual("catch.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let off =
+            |needle: &str| base.with_offset(u32::try_from(src.find(needle).unwrap()).unwrap());
+
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let (f_sym, q_sym, x_sym) =
+            (interner.intern("f"), interner.intern("q"), interner.intern("X"));
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+        s.ast.written_refs.set_on(true);
+        s.set_verify_written_refs(true);
+
+        let tu = s.ast.tu;
+        let void_fn_ty =
+            s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let mk_fn = |s: &mut Sema<'_, '_>| {
+            s.ast.builder().function(
+                DeclHead::new(tu, DeclName::ident(f_sym), off("f()")),
+                DeclKind::Function,
+                void_fn_ty,
+                FnSpec::new(),
+                None,
+            )
+        };
+        let (f_pat, f_spec) = (mk_fn(&mut s), mk_fn(&mut s));
+        s.ast.templates.set_instantiated_from(f_spec, f_pat);
+
+        let t_ty = s.ast.types.template_type_parm(f_pat, 0, 0, false);
+        let nns = s.ast.types.nns(Nns::Type { prefix: None, ty: t_ty.into(), template_kw: false });
+        let dep_x = s.ast.types.dependent_name(TagKeyword::Typename, nns, x_sym);
+        let fn_pat_ty = s.ast.types.function(dep_x, &[dep_x], FuncInfo::default(), ExcSpec::None);
+        let fn_inst_ty = s.ast.types.function(
+            QualType::INT,
+            &[QualType::INT],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let (pat_ty, inst_ty) =
+            (s.ast.types.pointer_to(fn_pat_ty), s.ast.types.pointer_to(fn_inst_ty));
+        let exc_spec = VarSpec::new().with_exception_var(true);
+
+        let mut make_handler = |name: DeclName, begin: Loc, at_name: Loc, at_x: Loc| {
+            let pat =
+                s.ast.builder().var(DeclHead::new(f_pat, name, at_name), pat_ty, exc_spec, None);
+            let _ = s.ast.decls.cold.begin_loc.insert(pat, begin);
+            let wid = push_dep_proto_ref(&mut s, f_pat, pat, dep_x, at_x);
+            let inst =
+                s.ast.builder().var(DeclHead::new(f_spec, name, at_name), inst_ty, exc_spec, None);
+            (pat, inst, wid)
+        };
+        let named = make_handler(
+            DeclName::ident(q_sym),
+            off("typename T::X (*q)"),
+            off("(*q)").with_offset(2),
+            off("(*q)(typename T::X)").with_offset(17),
+        );
+        let unnamed = make_handler(
+            DeclName::EMPTY,
+            off("typename T::X (*)"),
+            off("(*)").with_offset(2),
+            off("(*)(typename T::X)").with_offset(16),
+        );
+
+        assert!(s.push_inst_frame(
+            crate::templ::stack::FrameKind::FunctionSpec,
+            f_spec,
+            f_pat,
+            off("(*q)"),
+        ));
+        for &(pat, inst, _) in &[named, unnamed] {
+            s.note_verified_inst_pattern(inst, pat);
+        }
+        s.pop_inst_frame();
+
+        f(&mut s, &sink, f_spec, [named.2, unnamed.2]);
+    }
+
+    #[test]
+    fn wp4805_verifier_flags_named_and_unnamed_catch_handler_silent_drops() {
+        // 1. Silent drop on both named and unnamed catch handlers triggers drv_verify_written_refs.
+        with_catch_fixture(|s, sink, _, _| {
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "{diags:?}");
+            assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(diags.iter().any(|d| d.message.contains("declaration 'q'")), "{diags:?}");
+            assert!(
+                diags.iter().any(|d| d.message.contains("declaration '<unnamed>'")),
+                "{diags:?}"
+            );
+        });
+
+        // 2. Live SpecRef rows satisfy the verifier for both handlers.
+        with_catch_fixture(|s, sink, f_spec, wids| {
+            for wid in wids {
+                push_live_spec_ref(s, wid, f_spec);
+            }
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
+        });
+
+        // 3. Dropped (SPEC_DEAD) rows do not satisfy the verifier.
+        with_catch_fixture(|s, sink, f_spec, wids| {
+            for wid in wids {
+                push_live_spec_ref(s, wid, f_spec);
+            }
+            s.ast.written_refs.drop_specs_since(0, |d| d == f_spec);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "{diags:?}");
+            assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+        });
     }
 }

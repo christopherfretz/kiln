@@ -19972,40 +19972,293 @@ fn wp4755_shared_declspec_multi_declarator_shapes() {
     }
 }
 
+const WP4805_CATCH_CASES: &[(&str, &str)] = &[
+    (
+        "named_and_unnamed_fnptr_repro",
+        "\
+struct S1 { struct X {}; };
+struct S2 { struct X {}; };
+template<class T> void f() {
+  try {} catch (typename T::X (*q)(typename T::X)) { (void)q; }
+  try {} catch (typename T::X (*)(typename T::X)) {}
+}
+void u() { f<S1>(); f<S2>(); }
+",
+    ),
+    (
+        "refs_arrays_nested_proto_memptr_and_macro",
+        "\
+#define WRAP(x) x
+struct S1 { struct X {}; static constexpr int N = 2; };
+struct S2 { struct X {}; static constexpr int N = 3; };
+template<class T> void f() {
+  try {} catch (const typename T::X& r) { (void)r; }
+  try {} catch (const typename T::X&) {}
+  try {} catch (typename T::X (&fr)(typename T::X)) { (void)fr; }
+  try {} catch (typename T::X (*)(typename T::X[T::N])) {}
+  try {} catch (typename T::X a[T::N]) { (void)a; }
+  try {} catch (typename T::X fn(typename T::X)) { (void)fn; }
+  try {} catch (typename T::X (*)(typename T::X (*)(typename T::X))) {}
+  try {} catch (typename T::X (T::*)(typename T::X)) {}
+  try {} catch (WRAP(typename T::X) (*)(WRAP(typename T::X))) {}
+  try {} catch (...) {}
+}
+void u() { f<S1>(); f<S2>(); }
+",
+    ),
+    (
+        "generic_lambda_and_member_template_nested_try",
+        "\
+struct S1 { struct X {}; struct Y {}; static constexpr int N = 2; };
+struct S2 { struct X {}; struct Y {}; static constexpr int N = 3; };
+template<class T> void outer() {
+  auto gl = [](auto u) {
+    try {
+      try {} catch (typename T::X (*)(typename decltype(u)::Y)) {}
+      try {} catch (typename T::X a[decltype(u)::N]) { (void)a; }
+    } catch (...) {}
+  };
+  gl(S1{});
+  gl(S2{});
+}
+template<class T> struct Box {
+  template<class U> void m() {
+    try {
+      try {} catch (typename T::X (*q)(typename U::Y)) { (void)q; }
+      try {} catch (typename T::X (*)(typename U::Y)) {}
+    } catch (...) {}
+  }
+};
+void u() {
+  outer<S1>();
+  outer<S2>();
+  Box<S1>{}.m<S2>();
+  Box<S2>{}.m<S1>();
+}
+",
+    ),
+];
+
 #[test]
-fn wp4755_unowned_dependent_catch_emits_spec_miss() {
+fn wp4805_catch_handler_written_refs_matrix() {
+    for (name, src) in WP4805_CATCH_CASES {
+        let stds: &[kiln_lex::Std] = if *name == "generic_lambda_and_member_template_nested_try" {
+            &[kiln_lex::Std::Cxx20]
+        } else {
+            &[kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20]
+        };
+        for &std in stds {
+            for compat in [19, 22] {
+                for keys in [false, true] {
+                    if *name == "generic_lambda_and_member_template_nested_try" {
+                        let sm = SourceManager::new();
+                        let file = sm.add_virtual("wp4805.cpp", (*src).to_owned()).expect("loc");
+                        let interner = Arc::new(Interner::new());
+                        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+                        let sink = MemorySink::new();
+                        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+                        let opts = ParseOptions {
+                            std,
+                            written_refs: true,
+                            written_ref_keys: keys,
+                            verify_written_refs: true,
+                            decl_extents: true,
+                            clang_compat: compat,
+                            ..ParseOptions::default()
+                        };
+                        let tu = parse_tu(
+                            &sm,
+                            &interner,
+                            file,
+                            &engine,
+                            Target::for_arch(Arch::X86_64),
+                            &opts,
+                            ConstexprLimits::default(),
+                        );
+                        assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+                        assert!(tu.ast.written_refs.spec_misses().is_empty());
+                        for (id, row) in tu.ast.written_refs.iter() {
+                            if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                                continue;
+                            }
+                            let count = tu
+                                .ast
+                                .written_refs
+                                .specs_of(id)
+                                .filter(|(_, s)| s.entity.is_some())
+                                .count();
+                            assert!(
+                                count >= 2,
+                                "case={name} compat={compat} keys={keys}: expected >=2 spec rows, got {count}"
+                            );
+                        }
+                    } else {
+                        check_wp4755_case(name, src, std, compat, keys);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wp4805_catch_handler_pack_expansion_and_ellipsis_control() {
     let src = "\
 struct S1 { struct X {}; };
-template<class T> void f() {
-  try {} catch (typename T::X (*e)(typename T::X)) { (void)e; }
+struct S2 { struct X {}; };
+template<class... Ts> struct Tuple {};
+template<class... Ts> void fp() {
+  try {} catch (void (*)(typename Ts::X...)) {}
+  try {} catch (const Tuple<typename Ts::X...>& e) { (void)e; }
+  try {} catch (...) {}
 }
-void u() { f<S1>(); }
+void u() { fp<S1, S2>(); fp<>(); }
 ";
-    let sm = SourceManager::new();
-    let file = sm.add_virtual("catch.cpp", src.to_owned()).expect("loc");
-    let interner = Arc::new(Interner::new());
-    let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let opts = ParseOptions {
-        std: kiln_lex::Std::Cxx20,
-        written_refs: true,
-        written_ref_keys: true,
-        verify_written_refs: true,
-        decl_extents: true,
-        ..ParseOptions::default()
-    };
-    let tu = parse_tu(
-        &sm,
-        &interner,
-        file,
-        &engine,
-        Target::for_arch(Arch::X86_64),
-        &opts,
-        ConstexprLimits::default(),
-    );
-    assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
-    assert!(
-        !tu.ast.written_refs.spec_misses().is_empty(),
-        "unowned dependent catch handler must fail closed with a SpecMiss (WP-4805)"
-    );
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("catch_pack.cpp", src.to_owned()).expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                decl_extents: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+            let refs = &tu.ast.written_refs;
+            let dump = refs.dump(&tu.ast, &sm, Some(file));
+            assert!(refs.spec_misses().is_empty(), "unexpected spec_misses:\n{dump}");
+            let mut dep_count = 0usize;
+            for (id, row) in refs.iter() {
+                if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+                    continue;
+                }
+                dep_count += 1;
+                let specs: Vec<_> = refs.specs_of(id).filter(|(_, s)| s.entity.is_some()).collect();
+                assert_eq!(specs.len(), 2, "expected S1::X and S2::X rows:\n{dump}");
+                assert_ne!(specs[0].1.entity, specs[1].1.entity, "\n{dump}");
+            }
+            assert_eq!(dep_count, 2, "expected 2 dependent pack occurrences:\n{dump}");
+        }
+    }
+}
+
+const WP4805_EXACT_CLASS_AND_FN_SRC: &str = "\
+struct S1 { struct X {}; struct Y {}; };
+struct S2 { struct X {}; struct Y {}; };
+template<class T> void f() {
+  try {} catch (typename T::X (*q)(typename T::X)) { (void)q; }
+  try {} catch (typename T::X (*)(typename T::X)) {}
+}
+template<class T> struct C {
+  void m() { try {} catch (typename T::X (*)(typename T::Y)) {} }
+  C() try {} catch (typename T::X (*)(typename T::Y)) {}
+  template<class U> void mt() {
+    try {} catch (typename T::X (*)(typename U::Y)) {}
+    try {} catch (T e) { (void)e; }
+    try {} catch (T*) {}
+    try {} catch (const typename T::X&) {}
+  }
+};
+void u() {
+  f<S1>(); f<S2>();
+  C<S1> c1; c1.m(); c1.mt<S2>();
+  C<S2> c2; c2.m(); c2.mt<S1>();
+}
+";
+
+const WP4805_EXACT_CLASS_AND_FN_ROWS: &[(&str, &str)] = &[
+    ("4:29-4:30  type  'X' -> S1::X@1:20 spec=f<S1>@3:24", "named return S1"),
+    ("4:29-4:30  type  'X' -> S2::X@2:20 spec=f<S2>@3:24", "named return S2"),
+    ("4:48-4:49  type  'X' -> S1::X@1:20 spec=f<S1>@3:24", "named param S1"),
+    ("4:48-4:49  type  'X' -> S2::X@2:20 spec=f<S2>@3:24", "named param S2"),
+    ("5:29-5:30  type  'X' -> S1::X@1:20 spec=f<S1>@3:24", "unnamed return S1"),
+    ("5:29-5:30  type  'X' -> S2::X@2:20 spec=f<S2>@3:24", "unnamed return S2"),
+    ("5:47-5:48  type  'X' -> S1::X@1:20 spec=f<S1>@3:24", "unnamed param S1"),
+    ("5:47-5:48  type  'X' -> S2::X@2:20 spec=f<S2>@3:24", "unnamed param S2"),
+    ("8:40-8:41  type  'X' -> S1::X@1:20 spec=C<S1>::m@8:8", "C::m return S1"),
+    ("8:40-8:41  type  'X' -> S2::X@2:20 spec=C<S2>::m@8:8", "C::m return S2"),
+    ("8:58-8:59  type  'Y' -> S1::Y@1:33 spec=C<S1>::m@8:8", "C::m param S1"),
+    ("8:58-8:59  type  'Y' -> S2::Y@2:33 spec=C<S2>::m@8:8", "C::m param S2"),
+    ("9:33-9:34  type  'X' -> S1::X@1:20 spec=C<S1>::C@9:3", "C::C return S1"),
+    ("9:33-9:34  type  'X' -> S2::X@2:20 spec=C<S2>::C@9:3", "C::C return S2"),
+    ("9:51-9:52  type  'Y' -> S1::Y@1:33 spec=C<S1>::C@9:3", "C::C param S1"),
+    ("9:51-9:52  type  'Y' -> S2::Y@2:33 spec=C<S2>::C@9:3", "C::C param S2"),
+    ("11:31-11:32  type  'X' -> S1::X@1:20 spec=C<S1>::mt<S2>@10:26", "C::mt return S1"),
+    ("11:31-11:32  type  'X' -> S2::X@2:20 spec=C<S2>::mt<S1>@10:26", "C::mt return S2"),
+    ("11:49-11:50  type  'Y' -> S2::Y@2:33 spec=C<S1>::mt<S2>@10:26", "C::mt param S2"),
+    ("11:49-11:50  type  'Y' -> S1::Y@1:33 spec=C<S2>::mt<S1>@10:26", "C::mt param S1"),
+    ("14:37-14:38  type  'X' -> S1::X@1:20 spec=C<S1>::mt<S2>@10:26", "C::mt ref S1"),
+    ("14:37-14:38  type  'X' -> S2::X@2:20 spec=C<S2>::mt<S1>@10:26", "C::mt ref S2"),
+];
+
+/// `[except.handle]` and `spec/ast.md` §18.9.1 (WP-4805): verify exact
+/// `(line, col)` and `spec=` attribution for catch handlers across free
+/// function templates, class-template member functions (`C::m`), constructor
+/// function-try-blocks (`C::C`), and member templates (`C::mt`), with zero
+/// spurious `SpecMiss`es for complete handlers (including `catch(T e)`,
+/// `catch(T*)`, and `catch(const typename T::X&)`).
+#[test]
+fn wp4805_class_member_ctor_try_and_member_template_catch_exact_specs() {
+    for compat in [19, 22] {
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm
+                .add_virtual("catch_exact.cpp", WP4805_EXACT_CLASS_AND_FN_SRC.to_owned())
+                .expect("loc");
+            let interner = Arc::new(Interner::new());
+            let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &diag, sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: keys,
+                verify_written_refs: true,
+                decl_extents: true,
+                clang_compat: compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+            let refs = &tu.ast.written_refs;
+            let dump = refs.dump(&tu.ast, &sm, Some(file));
+            assert!(
+                refs.spec_misses().is_empty(),
+                "compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+            );
+            for &(line, label) in WP4805_EXACT_CLASS_AND_FN_ROWS {
+                assert!(
+                    dump.lines().any(|l| l == line),
+                    "compat={compat} keys={keys}: missing {label} ({line}) in:\n{dump}"
+                );
+            }
+            assert!(!dump.contains("8:58-8:59  type  'Y' -> S1::Y@1:33 spec=C<S1>::C"), "{dump}");
+            assert!(!dump.contains("9:51-9:52  type  'Y' -> S1::Y@1:33 spec=C<S1>::mt"), "{dump}");
+        }
+    }
 }

@@ -6679,7 +6679,7 @@ edit of this name changes": the unit to check again. The cases
 
 | declaration | holds the names of |
 |---|---|
-| a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1) |
+| a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) or an exception-declaration (`catch (...)` has none; WP-4805) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1), and for an exception-declaration (named or unnamed) its type-specifier-seq, declarator, and attributes |
 | a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
 | a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018) |
 | a field with a default member initializer | the initializer, also late-parsed |
@@ -8307,14 +8307,13 @@ classification for the supported patterns.
   each concretely instantiated `Field`, `Var`, `Typedef`, `TypeAlias`,
   `ParmVar`, `Function`, `CXXMethod`, or `CXXConversion` declaration —
   including local declarations of instantiated function templates (`Var`,
-  `static` locals, `for`-init, range-`for`, local `Typedef` and
-  `TypeAlias`, local `extern` functions, and lambda locals/parameters;
-  `catch` handler occurrences are tracked by WP-4805 and fail closed with
-  a `SpecMiss` when unowned) tracked via a transient verify-only pattern
-  map alongside `instantiated_from`, and unowned function-prototype
-  parameters attributed via `prototype_param_owner` — and emits
-  `drv_verify_written_refs` if it received neither a live `SpecRef`/keyed
-  row nor a covering `SpecMiss`.
+  `static` locals, `for`-init, range-`for`, `catch` exception-declarations
+  both named and unnamed, local `Typedef` and `TypeAlias`, local `extern`
+  functions, and lambda locals/parameters; WP-4755, WP-4805) tracked via a
+  transient verify-only pattern map alongside `instantiated_from`, and
+  unowned function-prototype parameters attributed via
+  `prototype_param_owner` — and emits `drv_verify_written_refs` if it
+  received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
