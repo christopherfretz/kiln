@@ -16828,21 +16828,55 @@ specifiers, initializer, attributes and contexts.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 
-`kiln_ast::assoc::associated_entities(ast, t) -> AssocSet`: the associated
-namespaces (primary contexts; inline namespaces and their enclosing
-namespace per /3), classes and enumerations (first declarations) in
-discovery order: a class, the class it is a member of, its direct and
-indirect bases, a specialization's own template arguments (not a base's
-or the enclosing class's); an enumeration and its class (/3.3); through
-pointers, references, arrays, `_Atomic`, function types and member
-pointers; a template template argument's namespace and class;
-`std::meta::info` associates `std::meta` and `std::meta::operators`
-(/3.1, P2996R13). The type recursion stops past depth
-`MAX_ASSOC_DEPTH` (64). `add_type_associated(ast, t, out, depth, meta)`
-adds to an existing set with a caller-supplied `std::meta` resolver.
+`kiln_ast::assoc::associated_entities(ast, t) -> AssocSet` (and
+`associated_entities_with_bringers(ast, t) -> AssocSet` with per-namespace
+bringer tracking enabled): the associated namespaces (primary contexts;
+inline namespaces and their enclosing namespace per /3), classes and
+enumerations (first declarations) in discovery order: a class, the class it
+is a member of, its direct and indirect bases, a specialization's own
+template arguments (not a base's or the enclosing class's); an enumeration
+and its class (/3.3); through pointers, references, arrays (constant,
+incomplete, variable, and dependent-sized), `_Atomic`, address-space
+qualifiers, function types and member pointers; a template template
+argument's namespace and class; `std::meta::info` associates `std::meta`
+and `std::meta::operators` (/3.1, P2996R13).
 
-Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls the
-same function after instantiating each associated class template
+For dependent types (WP-4808), `associated_entities`,
+`associated_entities_with_bringers`, and `add_type_associated` also record
+contributions guaranteed across every specialization:
+
+- A dependent specialization of a known class template (`const ErrorOr<T>&`,
+  including through alias templates that expand to it and injected class
+  names; [basic.lookup.argdep]/3.2) adds the class template's innermost
+  enclosing namespace (with inline-namespace transparency and the class
+  template as bringer), its direct concrete non-templated enclosing class if
+  any, and guaranteed contributions from its template arguments (non-pack
+  concrete or dependent template-id type arguments and concrete template
+  template arguments; pack expansions are skipped because an empty pack
+  contributes nothing).
+- A dependent member type `typename Outer<T>::Inner` (or nested chain
+  `Outer<T>::Mid::Inner`) whose root is a known class template adds the
+  innermost enclosing namespace (with the nested member and its enclosing
+  class/template as bringers, without expanding `Outer`'s template
+  arguments; [basic.lookup.argdep]/3.2–/3.3) only when `Outer`'s pattern
+  declares `Inner` as a nested class or enumeration (not a `typedef` or
+  alias) and no partial or explicit specialization visible in the unit
+  redefines it otherwise; similarly, `typename Outer<T>::template Nested<U>`
+  for a member class template adds `Nested`'s namespace (bringer `Nested`)
+  and `Nested`'s own template arguments.
+- Bare template parameters (`T`), dependent names on unknown types
+  (`typename T::Inner`), template template parameter specializations
+  (`TT<T>`), unexpanded alias templates, and pack expansions contribute
+  nothing.
+
+The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
+`add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
+a caller-supplied `std::meta` resolver.
+
+Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls
+`add_type_associated_concrete` (the concrete-type subset, matching clang's
+`[basic.lookup.argdep]/3.8` treatment of function templates in overload-set
+arguments) after instantiating each associated class template
 specialization that has no definition, then recomputes. What the
 finished unit cannot answer:
 

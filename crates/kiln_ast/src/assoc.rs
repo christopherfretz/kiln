@@ -6,9 +6,11 @@
 
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::ids::{ArgListId, DeclId, QualType};
+use crate::ids::{ArgListId, DeclId, NnsId, QualType};
 use crate::names::DeclName;
-use crate::types::{ArgView, BuiltinType, TypeView};
+use crate::templates::SpecKind;
+use crate::types::{ArgView, BuiltinType, Nns, TypeView};
+use kiln_source::symbol::Symbol;
 
 /// The associated namespaces, classes and enumerations of one or more
 /// types ([basic.lookup.argdep]/3), each a primary context / first
@@ -99,6 +101,15 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 /// The associated namespaces, classes and enumerations of type `t` on the
 /// finished unit ([basic.lookup.argdep]/3).
 ///
+/// For dependent types whose associated entities are guaranteed across every
+/// specialization — such as a dependent class template specialization
+/// (`const ErrorOr<T>&`, [basic.lookup.argdep]/3.2) or a nested class/enum of
+/// a known class template (`typename Outer<T>::Inner`) — the guaranteed
+/// namespace(s) (with inline-namespace transparency and the class template or
+/// nested member as bringer) and any guaranteed template-argument entities are
+/// included, while bare template parameters (`T`) and dependent member names on
+/// unknown types (`typename T::Inner`) contribute nothing.
+///
 /// What the finished unit cannot answer (spec/ast.md §29.2): an associated
 /// class template specialization that was never instantiated has no
 /// definition, so its bases, and what they associate, are missing (sema
@@ -108,14 +119,25 @@ pub const fn is_class_kind(k: DeclKind) -> bool {
 pub fn associated_entities(ast: &Ast, t: QualType) -> AssocSet {
     let mut out = AssocSet::default();
     let meta = || std_meta(ast);
-    Assoc { ast, meta: &meta }.add_type(t, &mut out, 0);
+    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0);
+    out
+}
+
+/// Like [`associated_entities`], with per-namespace bringer tracking enabled
+/// ([`AssocSet::with_bringers`], [`AssocSet::bringers_by_namespace`]).
+pub fn associated_entities_with_bringers(ast: &Ast, t: QualType) -> AssocSet {
+    let mut out = AssocSet::with_bringers();
+    let meta = || std_meta(ast);
+    Assoc { ast, meta: &meta, include_dependent: true }.add_type(t, &mut out, 0);
     out
 }
 
 /// Adds the associated entities of type `t` to `out`, at recursion depth
 /// `depth` (0 for an argument's type; [`MAX_ASSOC_DEPTH`]). `meta`
 /// resolves `std::meta` the first time a `std::meta::info` is met (it is
-/// called again for each one).
+/// called again for each one). Includes guaranteed contributions from
+/// dependent class template specializations and nested members of known class
+/// templates ([basic.lookup.argdep]/3.2).
 pub fn add_type_associated(
     ast: &Ast,
     t: QualType,
@@ -123,7 +145,21 @@ pub fn add_type_associated(
     depth: u32,
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
-    Assoc { ast, meta }.add_type(t, out, depth);
+    Assoc { ast, meta, include_dependent: true }.add_type(t, out, depth);
+}
+
+/// Like [`add_type_associated`], restricted to concrete non-dependent types
+/// (used by sema's argument-dependent lookup to match clang's
+/// `[basic.lookup.argdep]/3.8` handling of function templates in overload-set
+/// arguments).
+pub fn add_type_associated_concrete(
+    ast: &Ast,
+    t: QualType,
+    out: &mut AssocSet,
+    depth: u32,
+    meta: &dyn Fn() -> Option<StdMeta>,
+) {
+    Assoc { ast, meta, include_dependent: false }.add_type(t, out, depth);
 }
 
 /// `std::meta` and `std::meta::operators` as the unit's lookup tables
@@ -165,6 +201,19 @@ impl Ast {
 struct Assoc<'a> {
     ast: &'a Ast,
     meta: &'a dyn Fn() -> Option<StdMeta>,
+    include_dependent: bool,
+}
+
+#[derive(Clone, Copy)]
+enum DepMemberKind {
+    Class,
+    ClassOrEnum,
+    ClassTemplate,
+}
+
+struct DepNnsClass {
+    def: DeclId,
+    owner_ct: Option<(DeclId, Vec<Symbol>)>,
 }
 
 impl Assoc<'_> {
@@ -296,6 +345,246 @@ impl Assoc<'_> {
         }
     }
 
+    /// True when `c` is a class template's pattern record or a member class
+    /// nested inside one (not a concrete non-templated enclosing class).
+    fn is_templated_class(&self, mut c: DeclId) -> bool {
+        let ast = self.ast;
+        for _ in 0..MAX_ASSOC_DEPTH {
+            if ast.described_template(c).is_some() {
+                return true;
+            }
+            let Some(p) = ast.decls.get(c).ctx() else { break };
+            if is_class_kind(self.kind_of(p)) {
+                c = p;
+            } else {
+                break;
+            }
+        }
+        false
+    }
+
+    fn matches_dep_member_kind(&self, d: DeclId, expected: DepMemberKind) -> bool {
+        let k = self.kind_of(d);
+        match expected {
+            DepMemberKind::Class => is_class_kind(k),
+            DepMemberKind::ClassOrEnum => is_class_kind(k) || k == DeclKind::Enum,
+            DepMemberKind::ClassTemplate => k == DeclKind::ClassTemplate,
+        }
+    }
+
+    /// True when any partial or explicit specialization of class template `ct`
+    /// visible in this unit declares the member path `path` as something other
+    /// than `expected` (for instance, `template<> struct Outer<int> { using
+    /// Inner = int; };` or `template<> struct Outer<int> { struct Mid { using
+    /// Deep = int; }; };`).
+    fn specialization_redefines_path(
+        &self,
+        ct: DeclId,
+        path: &[Symbol],
+        expected: DepMemberKind,
+    ) -> bool {
+        let Some((&leaf, prefix)) = path.split_last() else {
+            return false;
+        };
+        let ast = self.ast;
+        let first_ct = ast.first(ct);
+        let conflicts_in = |scope: DeclId| {
+            let mut cur = ast.definition(scope).unwrap_or(scope);
+            for &seg in prefix {
+                let found = ast.lookup_local(cur, DeclName::ident(seg));
+                if found.is_empty() {
+                    return false;
+                }
+                let Some(next) = found.iter().find(|&d| is_class_kind(self.kind_of(d))) else {
+                    return true;
+                };
+                cur = ast.definition(next).unwrap_or(next);
+            }
+            let found = ast.lookup_local(cur, DeclName::ident(leaf));
+            !found.is_empty() && !found.iter().any(|d| self.matches_dep_member_kind(d, expected))
+        };
+        for &pi in ast.templates.partials_of(first_ct) {
+            if let Some(p) = ast.templates.partial(pi)
+                && conflicts_in(p.partial)
+            {
+                return true;
+            }
+        }
+        for &spec in ast.templates.specs_of(first_ct) {
+            if ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                && conflicts_in(spec)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn resolve_dependent_member_class(
+        &self,
+        inner_nns: NnsId,
+        inner_name: Symbol,
+        depth: u32,
+    ) -> Option<DepNnsClass> {
+        let ast = self.ast;
+        let mut parent = self.resolve_dependent_nns_class(inner_nns, depth)?;
+        if let Some((ct, path)) = &mut parent.owner_ct {
+            path.push(inner_name);
+            if self.specialization_redefines_path(*ct, path, DepMemberKind::Class) {
+                return None;
+            }
+        }
+        let mid = ast
+            .lookup_local(parent.def, DeclName::ident(inner_name))
+            .iter()
+            .find(|&d| is_class_kind(self.kind_of(d)))?;
+        let mid_def = ast.definition(mid)?;
+        Some(DepNnsClass { def: mid_def, owner_ct: parent.owner_ct })
+    }
+
+    /// Resolves a dependent nested-name-specifier `nns` rooted at a known class
+    /// template specialization (`Outer<T>::`, `Outer<T>::Mid::`,
+    /// `Outer<T>::template Nested<U>::`). Returns `None` for bare template
+    /// parameters (`T::`), unknown bases, or alias templates.
+    fn resolve_dependent_nns_class(&self, nns: NnsId, depth: u32) -> Option<DepNnsClass> {
+        if depth > MAX_ASSOC_DEPTH {
+            return None;
+        }
+        let ast = self.ast;
+        match ast.types.nns_view(nns) {
+            Nns::Identifier { prefix: Some(inner_nns), name: inner_name } => {
+                self.resolve_dependent_member_class(inner_nns, inner_name, depth + 1)
+            }
+            Nns::Type { ty, .. } => match ast.types.canonical_view(ty) {
+                TypeView::TemplateSpecialization { name, alias: false, .. } => {
+                    let ct = ast.types.template_decl(name)?;
+                    if self.kind_of(ct) != DeclKind::ClassTemplate {
+                        return None;
+                    }
+                    let pat = ast.template_info(ct).and_then(|i| i.pattern)?;
+                    let pat_def = ast.definition(pat)?;
+                    Some(DepNnsClass { def: pat_def, owner_ct: Some((ast.first(ct), Vec::new())) })
+                }
+                TypeView::DependentName { nns: inner_nns, name: inner_name, .. } => {
+                    self.resolve_dependent_member_class(inner_nns, inner_name, depth + 1)
+                }
+                TypeView::DependentTemplateSpecialization {
+                    nns: inner_nns,
+                    name: inner_name,
+                    ..
+                } => {
+                    let mut parent = self.resolve_dependent_nns_class(inner_nns, depth + 1)?;
+                    if let Some((ct, path)) = &mut parent.owner_ct {
+                        path.push(inner_name);
+                        if self.specialization_redefines_path(
+                            *ct,
+                            path,
+                            DepMemberKind::ClassTemplate,
+                        ) {
+                            return None;
+                        }
+                    }
+                    let inner_ct = ast
+                        .lookup_local(parent.def, DeclName::ident(inner_name))
+                        .iter()
+                        .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)?;
+                    let pat = ast.template_info(inner_ct).and_then(|i| i.pattern)?;
+                    let pat_def = ast.definition(pat)?;
+                    Some(DepNnsClass {
+                        def: pat_def,
+                        owner_ct: Some((ast.first(inner_ct), Vec::new())),
+                    })
+                }
+                TypeView::Record(r) => {
+                    let def = ast.definition(r)?;
+                    let owner_ct =
+                        ast.described_template(def).map(|ct| (ast.first(ct), Vec::new()));
+                    Some(DepNnsClass { def, owner_ct })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// [basic.lookup.argdep]/3.2 for a dependent specialization of class
+    /// template `ct`: every specialization shares `ct`'s innermost enclosing
+    /// namespace (with `ct` as bringer) and, if `ct` is a member of a concrete
+    /// non-templated enclosing class, that enclosing class.
+    fn add_class_template(&self, ct: DeclId, args: ArgListId, out: &mut AssocSet, depth: u32) {
+        let ast = self.ast;
+        if let Some(p) = ast.decls.get(ct).ctx()
+            && is_class_kind(self.kind_of(p))
+            && !self.is_templated_class(p)
+        {
+            self.add_class_only(p, out);
+        }
+        self.add_entity_ns(ct, ast.first(ct), out);
+        self.add_args(args, out, depth + 1);
+    }
+
+    /// [basic.lookup.argdep]/3.2–/3.3 for a dependent member type
+    /// `typename Outer<T>::Inner` (or `Outer<T>::Mid::Inner`): contributes its
+    /// namespace only when `Outer` is a known class template whose pattern
+    /// declares `Inner` as a nested class or enum (not a typedef/alias) and no
+    /// visible specialization redefines it otherwise. Does not expand `Outer`'s
+    /// template arguments.
+    fn add_dependent_name(&self, nns: NnsId, name: Symbol, out: &mut AssocSet, depth: u32) {
+        let ast = self.ast;
+        let Some(mut owner) = self.resolve_dependent_nns_class(nns, depth) else {
+            return;
+        };
+        if let Some((ct, path)) = &mut owner.owner_ct {
+            path.push(name);
+            if self.specialization_redefines_path(*ct, path, DepMemberKind::ClassOrEnum) {
+                return;
+            }
+        }
+        if let Some(member) = ast
+            .lookup_local(owner.def, DeclName::ident(name))
+            .iter()
+            .find(|&d| self.matches_dep_member_kind(d, DepMemberKind::ClassOrEnum))
+        {
+            self.add_entity_ns(member, ast.first(member), out);
+            let enclosing_bringer = ast
+                .described_template(owner.def)
+                .map_or_else(|| ast.first(owner.def), |t| ast.first(t));
+            self.add_entity_ns(owner.def, enclosing_bringer, out);
+        }
+    }
+
+    /// [basic.lookup.argdep]/3.2 for `typename Outer<T>::template Nested<U>`
+    /// when `Nested` is a member class template of known class template `Outer`.
+    /// Contributes `Nested`'s namespace and `Nested`'s own template arguments
+    /// (not `Outer`'s).
+    fn add_dependent_template_spec(
+        &self,
+        nns: NnsId,
+        name: Symbol,
+        args: ArgListId,
+        out: &mut AssocSet,
+        depth: u32,
+    ) {
+        let ast = self.ast;
+        let Some(mut owner) = self.resolve_dependent_nns_class(nns, depth) else {
+            return;
+        };
+        if let Some((ct, path)) = &mut owner.owner_ct {
+            path.push(name);
+            if self.specialization_redefines_path(*ct, path, DepMemberKind::ClassTemplate) {
+                return;
+            }
+        }
+        if let Some(member_ct) = ast
+            .lookup_local(owner.def, DeclName::ident(name))
+            .iter()
+            .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+        {
+            self.add_entity_ns(member_ct, ast.first(member_ct), out);
+            self.add_args(args, out, depth + 1);
+        }
+    }
+
     fn add_type(&self, t: QualType, out: &mut AssocSet, depth: u32) {
         if depth > MAX_ASSOC_DEPTH {
             return;
@@ -306,8 +595,16 @@ impl Assoc<'_> {
             | TypeView::LValueRef(p)
             | TypeView::RValueRef(p)
             | TypeView::IncompleteArray(p)
-            | TypeView::Atomic(p) => self.add_type(p, out, depth + 1),
+            | TypeView::Atomic(p)
+            | TypeView::ExtQual { base: p, .. }
+            | TypeView::DependentAddrSpace { pointee: p, .. } => {
+                self.add_type(p, out, depth + 1);
+            }
             TypeView::ConstantArray(a) => self.add_type(a.elem, out, depth + 1),
+            TypeView::VariableArray { elem, .. } => self.add_type(elem, out, depth + 1),
+            TypeView::DependentSizedArray { elem, .. } if self.include_dependent => {
+                self.add_type(elem, out, depth + 1);
+            }
             TypeView::Function(f) => {
                 for &p in ast.types.params(&f) {
                     self.add_type(p, out, depth + 1);
@@ -332,6 +629,23 @@ impl Assoc<'_> {
                     out.enums.push(f);
                 }
                 self.add_entity_ns(d, f, out);
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. }
+                if self.include_dependent =>
+            {
+                if let Some(ct) = ast.types.template_decl(name)
+                    && self.kind_of(ct) == DeclKind::ClassTemplate
+                {
+                    self.add_class_template(ct, args, out, depth);
+                }
+            }
+            TypeView::DependentName { nns, name, .. } if self.include_dependent => {
+                self.add_dependent_name(nns, name, out, depth);
+            }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. }
+                if self.include_dependent =>
+            {
+                self.add_dependent_template_spec(nns, name, args, out, depth);
             }
             // /3.1 (P2996R13): the associated set of std::meta::info is the
             // enumeration std::meta::operators, so std::meta is its

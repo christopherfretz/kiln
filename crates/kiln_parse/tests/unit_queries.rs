@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use kiln_ast::assoc::{AssocSet, associated_entities};
+use kiln_ast::assoc::{
+    AssocSet, add_type_associated, associated_entities, associated_entities_with_bringers, std_meta,
+};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::ArgView;
 use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
@@ -137,10 +139,34 @@ impl Unit {
         v
     }
 
-    /// The names of the associated set of variable `n`'s type, as
-    /// (namespaces, classes, enumerations); the global namespace is `::`.
-    fn assoc_of(&self, n: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let s: AssocSet = associated_entities(&self.ast, self.var_type(n));
+    /// The declared type of the `idx`-th parameter of the unique function or
+    /// function template named `fn_name`.
+    fn fn_param_type(&self, fn_name: &str, idx: usize) -> QualType {
+        let f = self
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let k = self.ast.decls.get(d).kind();
+                (k == DeclKind::FunctionTemplate || k.is_function()) && self.name(d) == fn_name
+            })
+            .unwrap_or_else(|| panic!("missing function {fn_name}"));
+        let pat = if self.ast.decls.get(f).kind() == DeclKind::FunctionTemplate {
+            self.ast.template_info(f).and_then(|i| i.pattern).expect("function template pattern")
+        } else {
+            f
+        };
+        let fd = self.ast.decls.function(pat).expect("function data");
+        let p = self
+            .ast
+            .lists
+            .at::<DeclId>(fd.params, idx)
+            .unwrap_or_else(|| panic!("{fn_name} missing param {idx}"));
+        self.ast.decls.get(p).ty().expect("parameter has a type")
+    }
+
+    /// Formats `s` as sorted `(namespaces, classes, enums)`.
+    fn format_assoc(&self, s: &AssocSet) -> (Vec<String>, Vec<String>, Vec<String>) {
         let mut ns: Vec<String> = s
             .namespaces
             .iter()
@@ -154,6 +180,33 @@ impl Unit {
             .collect();
         ns.sort();
         (ns, self.names(&s.classes), self.names(&s.enums))
+    }
+
+    /// Formats `(ns_name, sorted_bringer_names)` pairs for `s`, sorted by `ns_name`.
+    fn assoc_bringers(&self, s: &AssocSet) -> Vec<(String, Vec<String>)> {
+        let by_ns = s.bringers_by_namespace();
+        let mut out: Vec<(String, Vec<String>)> = s
+            .namespaces
+            .iter()
+            .zip(by_ns)
+            .map(|(&ns, bringers)| {
+                let ns_name = if self.ast.decls.get(ns).kind() == DeclKind::TranslationUnit {
+                    "::".to_owned()
+                } else {
+                    self.name(ns)
+                };
+                (ns_name, self.names(&bringers))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// The names of the associated set of variable `n`'s type, as
+    /// (namespaces, classes, enumerations); the global namespace is `::`.
+    fn assoc_of(&self, n: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let s: AssocSet = associated_entities(&self.ast, self.var_type(n));
+        self.format_assoc(&s)
     }
 }
 
@@ -381,6 +434,288 @@ fn associated_entities_meta_info() {
         assert!(cls.is_empty());
         assert_eq!(en, strs(&["operators"]), "{v}");
     }
+}
+
+/// WP-4808 ([basic.lookup.argdep]/3.2): dependent class template-id parameter
+/// types (`const ErrorOr<T>&` and compound wrappers, aliases, inline
+/// namespaces, concrete vs dependent template arguments, nested classes/enums
+/// of known class templates) contribute every namespace/entity guaranteed
+/// across all specializations, with the class template or nested member as
+/// bringer, while bare template parameters and dependent member names on
+/// unknown types contribute nothing.
+#[test]
+fn associated_entities_dependent_template_id_and_wrappers() {
+    let u = parse(
+        "namespace legacy {\n\
+           template<class T> struct ErrorOr {\n\
+             friend bool eq_injected(const ErrorOr&, int);\n\
+           };\n\
+           template<class T, class E> bool operator==(const ErrorOr<T>&, E);\n\
+         }\n\
+         namespace host_ns {\n\
+           struct Host {\n\
+             template<class T> struct Box {};\n\
+           };\n\
+         }\n\
+         namespace alias_ns {\n\
+           template<class X> using ErrorAlias = legacy::ErrorOr<X>;\n\
+           template<class X> using Id = X;\n\
+         }\n\
+         namespace outer_inl {\n\
+           inline namespace v1 {\n\
+             template<class T> struct InlError {};\n\
+           }\n\
+         }\n\
+         namespace parent_with_inl {\n\
+           template<class T> struct ParentError {};\n\
+           inline namespace v2 {}\n\
+         }\n\
+         template<class T, int N>\n\
+         void f_wrappers(\n\
+           const legacy::ErrorOr<T>& p_lref,\n\
+           legacy::ErrorOr<T>&& p_rref,\n\
+           const volatile legacy::ErrorOr<T>* p_ptr,\n\
+           legacy::ErrorOr<T> (&p_carr)[3],\n\
+           legacy::ErrorOr<T> (&p_darr)[N],\n\
+           legacy::ErrorOr<T> (*p_iarr)[],\n\
+           void (*p_fn_param)(const legacy::ErrorOr<T>&),\n\
+           legacy::ErrorOr<T> (*p_fn_ret)(),\n\
+           int legacy::ErrorOr<T>::* p_mptr_cls,\n\
+           legacy::ErrorOr<T> host_ns::Host::* p_mptr_val,\n\
+           const alias_ns::ErrorAlias<T>& p_alias,\n\
+           const alias_ns::Id<T>& p_id_alias,\n\
+           const outer_inl::InlError<T>& p_inl,\n\
+           const parent_with_inl::ParentError<T>& p_parent_inl,\n\
+           const host_ns::Host::Box<T>& p_member_ct\n\
+         );\n",
+    );
+
+    // 1. Exact `operator==(const ErrorOr<T>&, E)` repro + exact ClassTemplate bringer.
+    let error_or_ct = u.one(DeclKind::ClassTemplate, "ErrorOr");
+    let legacy_ns = u.one(DeclKind::Namespace, "legacy");
+    let op_eq_p0 = u.fn_param_type("operator==", 0);
+    let op_eq_p1 = u.fn_param_type("operator==", 1);
+    let s0 = associated_entities_with_bringers(&u.ast, op_eq_p0);
+    assert_eq!(s0.namespaces, vec![legacy_ns]);
+    assert!(s0.classes.is_empty());
+    assert!(s0.enums.is_empty());
+    assert_eq!(s0.bringers_by_namespace(), vec![vec![error_or_ct]]);
+    // Verify `add_type_associated` directly with `AssocSet::with_bringers()` agrees.
+    let mut s0_via_add = AssocSet::with_bringers();
+    add_type_associated(&u.ast, op_eq_p0, &mut s0_via_add, 0, &|| std_meta(&u.ast));
+    assert_eq!(s0_via_add.namespaces, vec![legacy_ns]);
+    assert_eq!(s0_via_add.bringers_by_namespace(), vec![vec![error_or_ct]]);
+    // Bare template parameter `E` contributes nothing.
+    let s1 = associated_entities_with_bringers(&u.ast, op_eq_p1);
+    assert!(s1.namespaces.is_empty() && s1.classes.is_empty() && s1.enums.is_empty());
+
+    // Injected-class-name inside `ErrorOr<T>` friend declaration.
+    let s_inj = associated_entities_with_bringers(&u.ast, u.fn_param_type("eq_injected", 0));
+    assert_eq!(s_inj.namespaces, vec![legacy_ns]);
+    assert_eq!(s_inj.bringers_by_namespace(), vec![vec![error_or_ct]]);
+
+    // 2. Compound wrappers around `ErrorOr<T>`: ref, rref, cv-ptr, const/dep/incomplete arrays,
+    //    function param & return, member pointer class.
+    for idx in 0..9 {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["legacy"]), vec![], vec![]), "wrapper {idx}");
+        assert_eq!(
+            u.assoc_bringers(&s),
+            vec![("legacy".to_owned(), strs(&["ErrorOr"]))],
+            "wrapper bringer {idx}"
+        );
+    }
+    // Member pointer `ErrorOr<T> Host::*` associates both `Host` (host_ns) and `ErrorOr` (legacy).
+    let s_mp = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 9));
+    assert_eq!(u.format_assoc(&s_mp), (strs(&["host_ns", "legacy"]), strs(&["Host"]), vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s_mp),
+        vec![("host_ns".to_owned(), strs(&["Host"])), ("legacy".to_owned(), strs(&["ErrorOr"])),]
+    );
+
+    // 3. Alias template expanding to `ErrorOr<T>` associates `legacy` (NOT `alias_ns`);
+    //    identity alias `Id<T>` associates nothing.
+    let s_alias = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 10));
+    assert_eq!(u.format_assoc(&s_alias), (strs(&["legacy"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s_alias), vec![("legacy".to_owned(), strs(&["ErrorOr"]))]);
+    let s_id = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 11));
+    assert_eq!(u.format_assoc(&s_id), (vec![], vec![], vec![]));
+
+    // 4. Inline namespace transparency (both upward from inline ns and downward to inline child).
+    let s_inline_ns = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 12));
+    assert_eq!(u.format_assoc(&s_inline_ns), (strs(&["outer_inl", "v1"]), vec![], vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s_inline_ns),
+        vec![("outer_inl".to_owned(), strs(&["InlError"])), ("v1".to_owned(), strs(&["InlError"])),]
+    );
+    let s_pinl = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 13));
+    assert_eq!(u.format_assoc(&s_pinl), (strs(&["parent_with_inl", "v2"]), vec![], vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s_pinl),
+        vec![
+            ("parent_with_inl".to_owned(), strs(&["ParentError"])),
+            ("v2".to_owned(), strs(&["ParentError"])),
+        ]
+    );
+
+    // 5. Member class template inside concrete non-templated class `Host`.
+    let s_mct = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_wrappers", 14));
+    assert_eq!(u.format_assoc(&s_mct), (strs(&["host_ns"]), strs(&["Host"]), vec![]));
+    assert_eq!(u.assoc_bringers(&s_mct), vec![("host_ns".to_owned(), strs(&["Box", "Host"]))]);
+}
+
+/// WP-4808 ([basic.lookup.argdep]/3.2–/3.3): nested classes/enums/templates of
+/// known class templates, concrete vs dependent template arguments, pack
+/// expansions, and negative controls (`T`, `typename T::Inner`, alias members,
+/// redefined explicit specialization, template-template parameter `TT<T>`).
+#[test]
+fn associated_entities_dependent_nested_args_and_controls() {
+    let u = parse(
+        "namespace arg_ns { struct Tag {}; }\n\
+         namespace box_ns { template<class X> struct Box {}; }\n\
+         namespace outer_ns {\n\
+           template<class T, class U = int> struct Outer {\n\
+             struct Inner {};\n\
+             enum class Kind { A };\n\
+             struct Mid { struct Deep {}; };\n\
+             template<class V> struct Nested {};\n\
+             using value_type = T;\n\
+             template<class V> using NestedAlias = V;\n\
+           };\n\
+         }\n\
+         namespace spec_ns {\n\
+           template<class T> struct Special { struct Inner {}; struct Mid { struct Deep {}; }; };\n\
+           template<> struct Special<int> { using Inner = int; struct Mid { using Deep = int; }; };\n\
+         }\n\
+         namespace legacy {\n\
+           template<class T, class U> struct Pair {};\n\
+           template<class... Us> struct Tuple {};\n\
+           template<template<class> class C, class T> struct Apply {};\n\
+         }\n\
+         template<class T, class U, template<class> class TT, class... Ts>\n\
+         void f_dep(\n\
+           const typename outer_ns::Outer<T, arg_ns::Tag>::Inner& p_nested_cls,\n\
+           typename outer_ns::Outer<T>::Kind p_nested_enum,\n\
+           const typename outer_ns::Outer<T>::Mid::Deep& p_deep_cls,\n\
+           const typename outer_ns::Outer<T>::template Nested<U>& p_nested_tmpl,\n\
+           const typename outer_ns::Outer<T>::template Nested<arg_ns::Tag>& p_nested_tmpl_arg,\n\
+           typename outer_ns::Outer<T>::value_type p_alias_mem,\n\
+           typename outer_ns::Outer<T>::template NestedAlias<U> p_alias_tmpl_mem,\n\
+           typename spec_ns::Special<T>::Inner p_redef_spec,\n\
+           const legacy::Pair<T, arg_ns::Tag>& p_pair_concrete_arg,\n\
+           const legacy::Pair<T, U>& p_pair_dep_args,\n\
+           const legacy::Pair<T, box_ns::Box<T>>& p_pair_nested_dep_tmpl,\n\
+           const legacy::Tuple<box_ns::Box<Ts>...>& p_tuple_pack_exp,\n\
+           const legacy::Apply<box_ns::Box, T>& p_apply_tt_arg,\n\
+           T p_bare_t,\n\
+           const T& p_const_ref_t,\n\
+           typename T::Inner p_t_inner,\n\
+           typename T::A::B p_t_ab,\n\
+           typename T::template Nested<U> p_t_nested,\n\
+           const TT<T>& p_tt_param,\n\
+           typename spec_ns::Special<T>::Mid::Deep p_redef_deep,\n\
+           const box_ns::Box<Ts>&... p_param_pack\n\
+         );\n",
+    );
+
+    // Nested class of `Outer<T, arg_ns::Tag>`: associates `outer_ns` (NOT `arg_ns`!).
+    let s0 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 0));
+    assert_eq!(u.format_assoc(&s0), (strs(&["outer_ns"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s0), vec![("outer_ns".to_owned(), strs(&["Inner", "Outer"]))]);
+
+    // Nested enum of `Outer<T>`.
+    let s1 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 1));
+    assert_eq!(u.format_assoc(&s1), (strs(&["outer_ns"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s1), vec![("outer_ns".to_owned(), strs(&["Kind", "Outer"]))]);
+
+    // Doubly nested `Outer<T>::Mid::Deep`.
+    let s2 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 2));
+    assert_eq!(u.format_assoc(&s2), (strs(&["outer_ns"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s2), vec![("outer_ns".to_owned(), strs(&["Deep", "Mid"]))]);
+
+    // Nested member class template `Outer<T>::template Nested<U>` & `<arg_ns::Tag>`.
+    let s3 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 3));
+    assert_eq!(u.format_assoc(&s3), (strs(&["outer_ns"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s3), vec![("outer_ns".to_owned(), strs(&["Nested"]))]);
+    let s4 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 4));
+    assert_eq!(u.format_assoc(&s4), (strs(&["arg_ns", "outer_ns"]), strs(&["Tag"]), vec![]));
+
+    // Alias / alias-template members and specialization-redefined `Inner` contribute nothing.
+    for idx in [5, 6, 7] {
+        let s = associated_entities(&u.ast, u.fn_param_type("f_dep", idx));
+        assert_eq!(u.format_assoc(&s), (vec![], vec![], vec![]), "alias/redef {idx}");
+    }
+
+    // Non-dependent concrete template arg (`Pair<T, arg_ns::Tag>`) vs dependent args (`Pair<T, U>`).
+    let s8 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 8));
+    assert_eq!(u.format_assoc(&s8), (strs(&["arg_ns", "legacy"]), strs(&["Tag"]), vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s8),
+        vec![("arg_ns".to_owned(), strs(&["Tag"])), ("legacy".to_owned(), strs(&["Pair"]))]
+    );
+    let s9 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 9));
+    assert_eq!(u.format_assoc(&s9), (strs(&["legacy"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s9), vec![("legacy".to_owned(), strs(&["Pair"]))]);
+
+    // Nested dependent template-id arg (`Pair<T, box_ns::Box<T>>`) guarantees both namespaces.
+    let s10 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 10));
+    assert_eq!(u.format_assoc(&s10), (strs(&["box_ns", "legacy"]), vec![], vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s10),
+        vec![("box_ns".to_owned(), strs(&["Box"])), ("legacy".to_owned(), strs(&["Pair"]))]
+    );
+
+    // Pack expansion inside template args (`Tuple<box_ns::Box<Ts>...>`): empty pack drops `Box`,
+    // so only `legacy` (`Tuple`) is guaranteed.
+    let s11 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 11));
+    assert_eq!(u.format_assoc(&s11), (strs(&["legacy"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s11), vec![("legacy".to_owned(), strs(&["Tuple"]))]);
+
+    // Concrete template-template argument (`Apply<box_ns::Box, T>`).
+    let s12 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 12));
+    assert_eq!(u.format_assoc(&s12), (strs(&["box_ns", "legacy"]), vec![], vec![]));
+    assert_eq!(
+        u.assoc_bringers(&s12),
+        vec![("box_ns".to_owned(), strs(&["Box"])), ("legacy".to_owned(), strs(&["Apply"]))]
+    );
+
+    // Negative controls: bare `T`, `const T&`, `T::Inner`, `T::A::B`, `T::Nested<U>`,
+    // template-template parameter `TT<T>`, doubly-nested specialization redefinition
+    // `Special<T>::Mid::Deep`, and pack-expansion parameter `Box<Ts>...` all
+    // contribute nothing.
+    for idx in 13..=20 {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", idx));
+        assert_eq!(u.format_assoc(&s), (vec![], vec![], vec![]), "negative control {idx}");
+        assert!(s.bringers_by_namespace().is_empty(), "negative control bringers {idx}");
+    }
+}
+
+/// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an
+/// overload-set argument containing a function template whose parameter is a
+/// dependent template-id (`bar(foo)` must not find `legacy::bar` through
+/// `ErrorOr<T>`).
+#[test]
+fn sema_adl_keeps_clang_compat_for_dependent_fn_template_overload_arg() {
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let src = "namespace legacy {\n\
+                 template<class T> struct ErrorOr {};\n\
+                 void bar(void (*)(ErrorOr<int>)) {}\n\
+               }\n\
+               template<class T> void foo(legacy::ErrorOr<T>);\n\
+               void test() { bar(foo); }\n";
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+    let _ = parse_file(&sm, &i, file, &engine, target, &opts);
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(
+        !errors.is_empty(),
+        "bar(foo) must remain ill-formed in sema ADL (matching clang 19/22)"
+    );
 }
 
 fn opts(value: Visibility, inlines_hidden: bool) -> VisibilityOptions {
