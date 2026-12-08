@@ -320,6 +320,10 @@ still-dependent pattern origins (`stmt_pattern_origins`),
 `TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
 in `WrittenRefsSection` (spec/ast.md §18.15).
 
+Version 276 (WP-4869) adds `TemplateTables::dependent_member_found`, the
+definition-time found declarations of a `CXXDependentScopeMemberExpr`
+(spec/ast.md §8.10).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

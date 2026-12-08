@@ -24118,3 +24118,333 @@ void u() { f<S1>(); f<S2>(); }
         assert!(hit, "line 8 'Z' at col {col}: {faults:?}");
     }
 }
+
+/// WP-4869 (`[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`):
+/// An implicit dependent member reference inside a class template records its
+/// definition-time found set (`TemplateTables::dependent_member_found`), exposes
+/// it in `written_refs` (`found_at_definition`), compares it in
+/// `exact_map_equiv` (`ExactDeclMap::build`), and passes
+/// `KILN_VERIFY_WRITTEN_REFS=1` cleanly.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests written_refs found sets and exact_map_equiv across both shapes"
+)]
+fn wp4869_dependent_member_def_found_set_and_exact_map_equiv() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::exact_map::{
+        DeclMap, ResolvedFileEdit, ResolvedMove, TextReplacement, UnmappedReason,
+        file_identity_in_sm,
+    };
+    use kiln_ast::written_refs::REF_DEPENDENT;
+
+    fn ident_str(ast: &kiln_ast::Ast, d: kiln_ast::DeclId) -> Option<&str> {
+        ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s))
+    }
+
+    // Case 1: two dependent using-declarations (side A: both before w; side B: P::fn after w).
+    let two_usings_a = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+struct BaseP { static constexpr int fn(int) { return 8; } };
+template<class M, class P>
+struct Mid : M, P {
+    using M::fn;
+    using P::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+};
+static_assert(Mid<BaseM, BaseP>::w == 8);
+static_assert(Mid<BaseM, BaseP>::in_body() == 8);
+static_assert(Mid<BaseM, BaseP>{}.dmi == 8);
+";
+    let two_usings_b = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+struct BaseP { static constexpr int fn(int) { return 8; } };
+template<class M, class P>
+struct Mid : M, P {
+    using M::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+    using P::fn;
+};
+static_assert(Mid<BaseM, BaseP>::w == 7);
+static_assert(Mid<BaseM, BaseP>::in_body() == 8);
+static_assert(Mid<BaseM, BaseP>{}.dmi == 8);
+";
+
+    // Case 2: dependent using-declaration + class's own member function.
+    let using_own_a = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+template<class M>
+struct Mid : M {
+    using M::fn;
+    static constexpr int fn(int) { return 8; }
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+};
+static_assert(Mid<BaseM>::w == 8);
+static_assert(Mid<BaseM>::in_body() == 8);
+static_assert(Mid<BaseM>{}.dmi == 8);
+";
+    let using_own_b = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+template<class M>
+struct Mid : M {
+    using M::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+    static constexpr int fn(int) { return 8; }
+};
+static_assert(Mid<BaseM>::w == 7);
+static_assert(Mid<BaseM>::in_body() == 8);
+static_assert(Mid<BaseM>{}.dmi == 8);
+";
+
+    // Helper: parse with written_refs + decl_extents + verify_written_refs=true.
+    let parse_one = |src: &str, compat: u32| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4869.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "compat={compat} errors: {:?}",
+            sink.diagnostics().iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+
+    // Helper: find the written-ref `fn` on the line containing `needle`.
+    let found_count_on_line = |ast: &kiln_ast::Ast, sm: &SourceManager, src: &str, needle: &str| {
+        let line_no = src
+            .lines()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("missing line {needle:?}")) as u32
+            + 1;
+        let refs = &ast.written_refs;
+        let (id, _) = refs
+            .iter()
+            .find(|(_, r)| {
+                line_col(sm, r.range.lo).0 == line_no
+                    && sm.span_text(r.range) == Some("fn")
+                    && r.flags & REF_DEPENDENT != 0
+            })
+            .unwrap_or_else(|| panic!("no dependent written_ref for 'fn' on line {line_no}"));
+        let set = refs
+            .found_at_definition(id)
+            .unwrap_or_else(|| panic!("missing found_at_definition for 'fn' on line {line_no}"));
+        assert!(set.unresolved_using(), "expected FOUND_UNRESOLVED_USING on line {line_no}");
+        assert!(set.dependent_base(), "expected FOUND_DEPENDENT_BASE on line {line_no}");
+        set.decls.len()
+    };
+
+    for compat in [19, 22] {
+        // (a) & (c): written_refs found_at_definition differs between side A and side B
+        // for non-complete-class `w = fn(0)`, and matches (2 decls) for complete-class
+        // `in_body()` and `dmi` on both sides, with verify_written_refs=true.
+        for (label, src_a, src_b) in
+            [("two_usings", two_usings_a, two_usings_b), ("using_own", using_own_a, using_own_b)]
+        {
+            let (ast_a, sm_a, _) = parse_one(src_a, compat);
+            let (ast_b, sm_b, _) = parse_one(src_b, compat);
+
+            assert_eq!(
+                found_count_on_line(&ast_a, &sm_a, src_a, "static constexpr int w = fn(0);"),
+                2,
+                "{label} compat={compat} side A w"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_b, &sm_b, src_b, "static constexpr int w = fn(0);"),
+                1,
+                "{label} compat={compat} side B w"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_a, &sm_a, src_a, "in_body()"),
+                2,
+                "{label} compat={compat} side A in_body"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_b, &sm_b, src_b, "in_body()"),
+                2,
+                "{label} compat={compat} side B in_body"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_a, &sm_a, src_a, "int dmi = fn(0);"),
+                2,
+                "{label} compat={compat} side A dmi"
+            );
+            assert_eq!(
+                found_count_on_line(&ast_b, &sm_b, src_b, "int dmi = fn(0);"),
+                2,
+                "{label} compat={compat} side B dmi"
+            );
+        }
+    }
+
+    // (b): exact_map_equiv compares `dependent_member_found`:
+    // Moving `using P::fn;` (or `static constexpr int fn(int)`) from before `w` to
+    // after `w` makes `Mid::w` unmapped with `SignatureChanged`, while `Mid::in_body`
+    // stays mapped; an unrelated edit leaving the found set unchanged keeps `Mid::w`
+    // mapped.
+    let find_pattern_member = |ast: &kiln_ast::Ast, kind: DeclKind, name: &str| {
+        (1..=ast.decls.len())
+            .map(|i| kiln_ast::DeclId::new(i as u32))
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == kind
+                    && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                    && n.ctx().is_some_and(|c| {
+                        ast.decls.get(c).kind() == DeclKind::CXXRecord
+                            && ident_str(ast, c) == Some("Mid")
+                    })
+                    && ident_str(ast, d) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("missing pattern member Mid::{name}"))
+    };
+
+    for (label, src, moved_kind, moved_name, moved_line) in [
+        (
+            "two_usings",
+            "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+struct BaseP { static constexpr int fn(int) { return 8; } };
+template<class M, class P>
+struct Mid : M, P {
+    using M::fn;
+#ifndef B
+    using P::fn;
+#endif
+    using AliasTy = int[fn(0)];
+    static constexpr bool in_noexcept() noexcept(fn(0) == 8) { return true; }
+#ifdef B
+    using P::fn;
+#endif
+};
+",
+            DeclKind::UnresolvedUsingValue,
+            "fn",
+            "    using P::fn;\n",
+        ),
+        (
+            "using_own",
+            "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+template<class M>
+struct Mid : M {
+    using M::fn;
+#ifndef B
+    static constexpr int fn(int) { return 8; }
+#endif
+    using AliasTy = int[fn(0)];
+    static constexpr bool in_noexcept() noexcept(fn(0) == 8) { return true; }
+#ifdef B
+    static constexpr int fn(int) { return 8; }
+#endif
+};
+",
+            DeclKind::CXXMethod,
+            "fn",
+            "    static constexpr int fn(int) { return 8; }\n",
+        ),
+    ] {
+        // 1. Compare side A (`//         `) vs side B (`#define B 1`): `Mid`
+        //    itself is unedited, `P::fn` / `Mid::fn(int)` moves via
+        //    `ResolvedMove`, so complete-class `Mid::in_noexcept` maps (Equal)
+        //    while non-complete-class `Mid::AliasTy` fails `exact_map_equiv`
+        //    with `UnmappedReason::SignatureChanged` because its
+        //    `dependent_member_found` set shrank from 2 elements to 1.
+        let src_a = format!("//         \n{src}");
+        let src_b = format!("#define B 1\n{src}");
+        let (ast_a, sm_a, file_a) = parse_one(&src_a, 22);
+        let (ast_b, sm_b, _file_b) = parse_one(&src_b, 22);
+        let file_id = file_identity_in_sm(&sm_a, file_a).expect("file identity");
+
+        // Find the moved decl (the second `UnresolvedUsingValue` in `two_usings`,
+        // or the `CXXMethod` `fn` in `using_own`) in AST A.
+        let find_moved = |ast: &kiln_ast::Ast| {
+            let matching: Vec<_> = (1..=ast.decls.len())
+                .map(|i| kiln_ast::DeclId::new(i as u32))
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == moved_kind
+                        && n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+                        && n.ctx().is_some_and(|c| {
+                            ast.decls.get(c).kind() == DeclKind::CXXRecord
+                                && ident_str(ast, c) == Some("Mid")
+                        })
+                        && ident_str(ast, d) == Some(moved_name)
+                })
+                .collect();
+            *matching.last().expect("moved member in Mid")
+        };
+        let moved_a = find_moved(&ast_a);
+        let trimmed = moved_line.trim();
+        let b_start = src_b.rfind(trimmed).expect("moved line in B") as u32;
+        let b_end = b_start + trimmed.len() as u32;
+        let edits = vec![ResolvedFileEdit {
+            file: file_id.clone(),
+            replacements: vec![TextReplacement::new(0, 11, "#define B 1")],
+        }];
+        let moves = vec![ResolvedMove {
+            decl: moved_a,
+            target_file: file_id.clone(),
+            target_start: b_start,
+            target_end: b_end,
+        }];
+
+        let map = DeclMap::build(&ast_a, &sm_a, &ast_b, &sm_b, &edits, &moves);
+        let alias_a = find_pattern_member(&ast_a, DeclKind::TypeAlias, "AliasTy");
+        let noex_a = find_pattern_member(&ast_a, DeclKind::CXXMethod, "in_noexcept");
+        let noex_b = find_pattern_member(&ast_b, DeclKind::CXXMethod, "in_noexcept");
+        assert_eq!(
+            map.get(alias_a),
+            None,
+            "{label}: Mid::AliasTy must NOT map when its definition-time found set changed"
+        );
+        assert_eq!(
+            map.unmapped_reason(alias_a),
+            Some(UnmappedReason::SignatureChanged),
+            "{label}: Mid::AliasTy must report SignatureChanged"
+        );
+        assert_eq!(
+            map.get(noex_a),
+            Some(noex_b),
+            "{label}: complete-class Mid::in_noexcept must still map"
+        );
+
+        // 2. Positive control: identical found set (same side A) keeps Mid::AliasTy mapped.
+        let (ast_a2, sm_a2, _) = parse_one(&src_a, 22);
+        let map_same = DeclMap::build(&ast_a, &sm_a, &ast_a2, &sm_a2, &[], &[]);
+        let alias_a2 = find_pattern_member(&ast_a2, DeclKind::TypeAlias, "AliasTy");
+        assert_eq!(
+            map_same.get(alias_a),
+            Some(alias_a2),
+            "{label}: Mid::AliasTy must map when its definition-time found set is unchanged"
+        );
+    }
+}

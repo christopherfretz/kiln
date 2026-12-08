@@ -3830,6 +3830,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             vec![one(self)?]
         };
+        let multi = declarators.len() > 1;
         let mut last = None;
         for (nns, name) in declarators {
             // What the declarator names in this specialization (stage 4,
@@ -3848,6 +3849,9 @@ impl Substituter<'_, '_, '_> {
                     decl_begin.unwrap_or(qloc),
                     inheriting,
                 );
+                if multi && let Some(u) = r {
+                    self.sema.ast.templates.set_instantiated_from(u, m);
+                }
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3866,6 +3870,9 @@ impl Substituter<'_, '_, '_> {
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
             let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
             self.sema.reverse_using_shadows = reverse;
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
+            }
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, r, Some((nns, ctx, name)), e);
             }

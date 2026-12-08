@@ -1881,6 +1881,13 @@ Diagnosed at definition, as clang does:
   (`TemplateTables::dependent_using_owner`, spec/ast.md §8.9, WP-4773) so
   instantiation looks the name up in the enclosing class's specialization
   instead of re-searching the nested class's newly-concrete base.
+  Furthermore, the expression records the exact definition-time found set
+  (`TemplateTables::dependent_member_found`, spec/ast.md §8.10, WP-4869) so
+  non-complete-class contexts (`[basic.scope.class]/2`, `[class.mem.general]/7`)
+  instantiate only from the `UnresolvedUsingValue` declarations and class
+  members visible at definition time rather than re-looking up in the complete
+  specialization, while complete-class contexts (replayed after `}`) see all
+  class members.
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class

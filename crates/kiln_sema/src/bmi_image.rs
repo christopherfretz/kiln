@@ -185,7 +185,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 183 (WP-4822) adds `COLD_TEMPLATE_ID_REF` (bit 24) carrying
 /// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
 /// overload set of an early-resolved function template-id).
-pub(crate) const IMAGE_VERSION: u32 = 183;
+/// Version 184 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
+/// `TemplateTables::dependent_member_found` (definition-time found declarations
+/// of a `CXXDependentScopeMemberExpr`).
+pub(crate) const IMAGE_VERSION: u32 = 184;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

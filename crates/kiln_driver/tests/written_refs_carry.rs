@@ -8972,3 +8972,398 @@ Pass<S2>::A3 b3 = nullptr;
         }
     }
 }
+
+/// WP-4869 (`[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`):
+/// `TemplateTables::dependent_member_found` (carried through PCH snapshots at
+/// `FORMAT_VERSION` 276 and native module declaration images via
+/// `COLD_DEP_MEMBER_FOUND` at `IMAGE_VERSION` 184) preserves both instantiation
+/// values (`w == 8` vs `w == 7`, complete-class `in_body() == 8` and `dmi == 8`)
+/// and written-ref found-set parity across PCH restore and BMI import.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end PCH, BMI, and written-refs round-trip test")]
+fn wp4869_dependent_member_def_found_set_pch_and_bmi_round_trip() {
+    let shared = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+struct BaseP { static constexpr int fn(int) { return 8; } };
+
+template<class M, class P>
+struct TwoUsingsBefore : M, P {
+    using M::fn;
+    using P::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+};
+
+template<class M, class P>
+struct TwoUsingsAfter : M, P {
+    using M::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+    using P::fn;
+};
+
+template<class M>
+struct UsingAndOwnBefore : M {
+    using M::fn;
+    static constexpr int fn(int) { return 8; }
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+};
+
+template<class M>
+struct UsingAndOwnAfter : M {
+    using M::fn;
+    static constexpr int w = fn(0);
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+    static constexpr int fn(int) { return 8; }
+};
+";
+    let consumer = "\
+static_assert(TwoUsingsBefore<BaseM, BaseP>::w == 8);
+static_assert(TwoUsingsBefore<BaseM, BaseP>::in_body() == 8);
+static_assert(TwoUsingsBefore<BaseM, BaseP>{}.dmi == 8);
+
+static_assert(TwoUsingsAfter<BaseM, BaseP>::w == 7);
+static_assert(TwoUsingsAfter<BaseM, BaseP>::in_body() == 8);
+static_assert(TwoUsingsAfter<BaseM, BaseP>{}.dmi == 8);
+
+static_assert(UsingAndOwnBefore<BaseM>::w == 8);
+static_assert(UsingAndOwnBefore<BaseM>::in_body() == 8);
+static_assert(UsingAndOwnBefore<BaseM>{}.dmi == 8);
+
+static_assert(UsingAndOwnAfter<BaseM>::w == 7);
+static_assert(UsingAndOwnAfter<BaseM>::in_body() == 8);
+static_assert(UsingAndOwnAfter<BaseM>{}.dmi == 8);
+";
+
+    // 1. PCH snapshot round-trip: values + written-ref dump parity against direct -include.
+    let pch_dir = scratch("wp4869-pch");
+    std::fs::write(pch_dir.join("h.h"), shared).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), consumer).unwrap();
+    let made = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-pch-snapshot=write",
+            "-x",
+            "c++-header",
+            "-fkiln-written-ref-keys",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct written_refs parity");
+
+    // Verify the direct AST's `found_at_definition` counts (which equal the
+    // PCH-restored table by the exact dump equality above).
+    let pch_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-include",
+        pch_dir.join("h.h").to_str().unwrap(),
+        pch_dir.join("main.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let pch_res = run_front_end("kiln++", &pch_args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let mut counts = std::collections::BTreeMap::<String, Vec<usize>>::new();
+        for (id, r) in ast.written_refs.iter() {
+            if sm.span_text(r.range) != Some("fn") {
+                continue;
+            }
+            let Some(set) = ast.written_refs.found_at_definition(id) else { continue };
+            let Some(enclosing) = r.enclosing else { continue };
+            let Some(owner) = ast.decls.get(enclosing).ctx().or(Some(enclosing)) else {
+                continue;
+            };
+            let owner_name = ast
+                .decls
+                .get(owner)
+                .name()
+                .as_ident()
+                .map_or("", |s| ast.symbols().as_str(s))
+                .to_owned();
+            let member_name = ast
+                .decls
+                .get(enclosing)
+                .name()
+                .as_ident()
+                .map_or("", |s| ast.symbols().as_str(s))
+                .to_owned();
+            counts.entry(format!("{owner_name}::{member_name}")).or_default().push(set.decls.len());
+        }
+        assert_eq!(
+            counts.get("TwoUsingsBefore::w").map(Vec::as_slice),
+            Some(&[2][..]),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.get("TwoUsingsAfter::w").map(Vec::as_slice),
+            Some(&[1][..]),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.get("UsingAndOwnBefore::w").map(Vec::as_slice),
+            Some(&[2][..]),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.get("UsingAndOwnAfter::w").map(Vec::as_slice),
+            Some(&[1][..]),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.get("TwoUsingsAfter::in_body").map(Vec::as_slice),
+            Some(&[2][..]),
+            "{counts:?}"
+        );
+        assert_eq!(
+            counts.get("TwoUsingsAfter::dmi").map(Vec::as_slice),
+            Some(&[2][..]),
+            "{counts:?}"
+        );
+    })
+    .unwrap();
+    assert_eq!((pch_res.errors, pch_res.value), (0, Some(())), "{:?}", pch_res.first_error);
+
+    // 2. Native kind-2 BMI declaration image round-trip: values (`w == 8` vs
+    //    `w == 7`, complete-class `in_body() == 8`, `dmi == 8`) AND AST
+    //    `dependent_member_found` parity carried via `COLD_DEP_MEMBER_FOUND`.
+    let bmi_dir = scratch("wp4869-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4869_m.cppm"),
+        format!("export module wp4869_m;\nexport {{\n{shared}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), format!("import wp4869_m;\n{consumer}")).unwrap();
+    let kiln_plain = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env_remove("KILN_VERIFY_WRITTEN_REFS")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+    let made_bmi = kiln_plain(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "wp4869_m.cppm",
+            "-o",
+            "wp4869_m.pcm",
+        ],
+    );
+    assert_eq!(made_bmi.code, 0, "{}", made_bmi.stderr);
+    assert!(
+        made_bmi.stderr.contains("as kind 2"),
+        "expected kind-2 BMI declaration image:\n{}",
+        made_bmi.stderr
+    );
+    let via_bmi = kiln_plain(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fmodule-file=wp4869_m=wp4869_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_bmi.code, 0, "{}", via_bmi.stderr);
+    assert!(
+        via_bmi.stderr.contains("imported 'wp4869_m' from its declaration image"),
+        "expected native BMI declaration image load:\n{}",
+        via_bmi.stderr
+    );
+
+    // Inspect AST after native BMI import to verify `dependent_member_found`
+    // survived `COLD_DEP_MEMBER_FOUND` round-trip on the imported pattern AST.
+    let bmi_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        &format!("-fmodule-file=wp4869_m={}", bmi_dir.join("wp4869_m.pcm").display()),
+        bmi_dir.join("main_mod.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let res = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for i in 1..=ast.decls.len() {
+            let d = kiln_ast::DeclId::new(i as u32);
+            let n = ast.decls.get(d);
+            if n.kind() != kiln_ast::decl::DeclKind::Var
+                || !n.has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            {
+                continue;
+            }
+            let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { continue };
+            let callee = if ast.exprs.get(init).kind() == kiln_ast::expr::ExprKind::CallExpr {
+                ast.exprs.callee(init)
+            } else {
+                continue;
+            };
+            let Some(owner) = n.ctx() else { continue };
+            let owner_name =
+                ast.decls.get(owner).name().as_ident().map_or("", |s| ast.symbols().as_str(s));
+            let member_name = n.name().as_ident().map_or("", |s| ast.symbols().as_str(s));
+            counts.insert(
+                format!("{owner_name}::{member_name}"),
+                ast.dependent_member_found(callee).len(),
+            );
+        }
+        assert_eq!(counts.get("TwoUsingsBefore::w"), Some(&2), "{counts:?}");
+        assert_eq!(counts.get("TwoUsingsAfter::w"), Some(&1), "{counts:?}");
+        assert_eq!(counts.get("UsingAndOwnBefore::w"), Some(&2), "{counts:?}");
+        assert_eq!(counts.get("UsingAndOwnAfter::w"), Some(&1), "{counts:?}");
+    })
+    .unwrap();
+    assert_eq!((res.errors, res.value), (0, Some(())), "{:?}", res.first_error);
+
+    // 3. Native kind-2 BMI + written-refs round-trip: verify `written_refs`
+    //    `found_at_definition` survives kind-2 BMI import with keys enabled.
+    let wr_shared = "\
+struct BaseM { static constexpr int fn(double) { return 7; } };
+struct BaseP { static constexpr int fn(int) { return 8; } };
+template<class M, class P>
+struct TwoUsingsAfter : M, P {
+    using M::fn;
+    static constexpr int in_body() { return fn(0); }
+    int dmi = fn(0);
+    using P::fn;
+};
+";
+    let wr_consumer = "\
+import wp4869_wr;
+static_assert(TwoUsingsAfter<BaseM, BaseP>::in_body() == 8);
+static_assert(TwoUsingsAfter<BaseM, BaseP>{}.dmi == 8);
+";
+    let bmi_wr_dir = scratch("wp4869-bmi-wr");
+    std::fs::write(
+        bmi_wr_dir.join("wp4869_wr.cppm"),
+        format!("export module wp4869_wr;\nexport {{\n{wr_shared}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_wr_dir.join("use_wr.cpp"), wr_consumer).unwrap();
+    let made_wr = kiln(
+        &bmi_wr_dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4869_wr.cppm",
+            "-o",
+            "wp4869_wr.pcm",
+        ],
+    );
+    assert_eq!(made_wr.code, 0, "{}", made_wr.stderr);
+    assert!(made_wr.stderr.contains("as kind 2"), "{}", made_wr.stderr);
+    let via_wr = kiln(
+        &bmi_wr_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4869_wr=wp4869_wr.pcm",
+            "use_wr.cpp",
+        ],
+    );
+    assert_eq!(via_wr.code, 0, "{}", via_wr.stderr);
+    assert!(
+        via_wr.stderr.contains("imported 'wp4869_wr' from its declaration image"),
+        "{}",
+        via_wr.stderr
+    );
+    let wr_args = [
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        &format!("-fmodule-file=wp4869_wr={}", bmi_wr_dir.join("wp4869_wr.pcm").display()),
+        bmi_wr_dir.join("use_wr.cpp").to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    let wr_res = run_front_end("kiln++", &wr_args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let sm = fe.sm;
+        let mut counts = std::collections::BTreeMap::<String, Vec<usize>>::new();
+        for (id, r) in ast.written_refs.iter() {
+            if sm.span_text(r.range) != Some("fn") {
+                continue;
+            }
+            let Some(set) = ast.written_refs.found_at_definition(id) else { continue };
+            let Some(enclosing) = r.enclosing else { continue };
+            let member_name = ast
+                .decls
+                .get(enclosing)
+                .name()
+                .as_ident()
+                .map_or("", |s| ast.symbols().as_str(s))
+                .to_owned();
+            counts.entry(member_name).or_default().push(set.decls.len());
+        }
+        assert_eq!(counts.get("in_body").map(Vec::as_slice), Some(&[2][..]), "{counts:?}");
+        assert_eq!(counts.get("dmi").map(Vec::as_slice), Some(&[2][..]), "{counts:?}");
+    })
+    .unwrap();
+    assert_eq!((wr_res.errors, wr_res.value), (0, Some(())), "{:?}", wr_res.first_error);
+}

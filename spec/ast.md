@@ -5721,6 +5721,47 @@ Snapshots carry the map automatically; native module declaration images carry
 it per node via `COLD_USING_OWNER` (bit 23, `F::D(Dc::Ctx)`, spec/modules.md
 §11.11).
 
+### 8.10 Definition-time found set of a dependent member reference (`TemplateTables::dependent_member_found`, WP-4869)
+When definition-time lookup for a `CXXDependentScopeMemberExpr` finds one or
+more `UnresolvedUsingValue` declarations (alone, beside the class's own
+members or member function templates, or through a current-instantiation
+qualifier or explicit `this->`), or finds direct members of a class currently
+being defined (a non-complete-class context per `[basic.scope.class]/2`,
+`[class.mem.general]/7`, `[temp.dep.expr]`), sema records the found
+declarations (`found.found`: the `UsingShadow` when found through a
+using-declaration, else the declaration itself) in
+`templates.dependent_member_found: ColdMap<ExprId, ListId>` (map name
+`dependent_member_found`, memory row of that name) via
+`Ast::note_dependent_member_found`.
+
+- **Query** (total): `Ast::dependent_member_found(e) -> Vec<DeclId>` returns
+  the recorded definition-time found declarations for `e`, or an empty vector
+  for any other expression kind or unrecorded node.
+- **Instantiation**: substitution expands each recorded declaration in its
+  owning specialization (mapping each `UnresolvedUsingValue` to its
+  instantiated `Using` declaration's unhidden shadows — including all
+  declarators of a pack expansion — and each direct member or shadow to its
+  instantiated counterpart, or preserving the pattern declaration unchanged
+  when substituting an inner template while the owner itself remains a
+  pattern) and builds the expression directly from that instantiated set
+  instead of re-looking up the name in the complete class. Thus
+  non-complete-class contexts (static data member initializers, nested type
+  aliases, member template default arguments, trailing return types) see only
+  declarations visible before them, while complete-class contexts (member
+  function bodies, default member initializers, default arguments, exception
+  specifications — replayed after `}`) record and see the full class's set.
+- **Written references & equivalence**: `Sema::note_pattern_found` exposes
+  `dependent_member_found` as the entry's `FoundSet` (`found_at_definition`,
+  §18.12), and `exact_map_equiv` compares it order-insensitively with
+  `same_entity_set_bijection` so moving a declaration past a non-complete-class
+  use invalidates signature equivalence while leaving complete-class uses
+  unaffected.
+- **Snapshots and images**: PCH snapshots carry the map automatically
+  (`FORMAT_VERSION = 276`, spec/pch.md). Native module declaration images
+  carry it per node via `COLD_DEP_MEMBER_FOUND` (bit 25, `F::DL(Dc::Lookup)`,
+  `CXXDependentScopeMemberExpr` only, `IMAGE_VERSION = 184`, spec/modules.md
+  §11.11); `Dc::Lookup` accepts `Payload::DepUsing { typename: false, .. }`.
+
 ## 9. Constant values
 ### 9.1 `ConstStore` (`kiln_ast::consts`, WP-043)
 All results of constant evaluation that the AST retains are **interned**

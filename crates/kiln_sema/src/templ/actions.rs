@@ -1028,7 +1028,21 @@ impl Sema<'_, '_> {
                 None => return e,
             },
         };
-        if qualifier.is_none() && self.finds_member_dependent_using(&found) {
+        self.widen_function_template_id_with_found(e, name, qualifier, &found, walk_prov)
+    }
+
+    /// Widens function template-id `e` using an already-computed lookup result
+    /// `found` (shared by [`Self::widen_function_template_id_dn`] and
+    /// definition-time found-set instantiation, WP-4869).
+    pub(crate) fn widen_function_template_id_with_found(
+        &mut self,
+        e: ExprId,
+        name: DeclName,
+        qualifier: Option<DeclId>,
+        found: &crate::lookup::Found,
+        walk_prov: Option<crate::lookup::WalkProvenance>,
+    ) -> ExprId {
+        if qualifier.is_none() && self.finds_member_dependent_using(found) {
             // A dependent using-declarator beside the member templates
             // (`using T::f; template<class U> void f();` then `f<int>(1)`):
             // the set is resolved at instantiation, where the declarator
@@ -1039,9 +1053,10 @@ impl Sema<'_, '_> {
             let n = *self.ast.exprs.get(e);
             let targs = self.ast.templates.expr_targs.get(e).copied();
             let r = self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
-            if let Some(owner) = self.unresolved_using_owner(&found) {
+            if let Some(owner) = self.unresolved_using_owner(found) {
                 self.ast.note_dependent_using_owner(r, owner);
             }
+            self.note_dep_member_found_from(r, found);
             return r;
         }
         let decls: Vec<DeclId> = found
@@ -3030,6 +3045,21 @@ impl Sema<'_, '_> {
         loc: Loc,
         arrow: bool,
     ) -> Option<ExprId> {
+        self.try_dependent_member_q_in(base, qual, name, targs, template_kw, loc, arrow, true)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn try_dependent_member_q_in(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        arrow: bool,
+        record_found: bool,
+    ) -> Option<ExprId> {
         let bt = self.ety(base);
         let dep_qual = qual.is_some_and(|q| self.is_dependent_ctx(q.ctx));
         // `this->operator T()` with `T` dependent ([temp.dep.expr]/3).
@@ -3039,6 +3069,7 @@ impl Sema<'_, '_> {
         }
         // A member of the current instantiation found by lookup is an
         // ordinary member access ([temp.dep.expr]/5, clang's MemberExpr).
+        let mut dep_found = None;
         if targs.is_none()
             && !template_kw
             && !dep_qual
@@ -3052,6 +3083,31 @@ impl Sema<'_, '_> {
             {
                 return None;
             }
+            if record_found && !found.decls.is_empty() {
+                let obj = if arrow {
+                    self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
+                } else {
+                    Some(bt)
+                };
+                if let Some(rec) =
+                    qual.map(|q| q.ctx).or_else(|| obj.and_then(|o| self.ast.types.as_record(o)))
+                {
+                    let has_using = found.decls.iter().any(|&x| {
+                        self.kind_of(self.ast.strip_shadow(x)) == DeclKind::UnresolvedUsingValue
+                    });
+                    let via: Vec<DeclId> = found
+                        .decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| found.found.get(i).copied().unwrap_or(d))
+                        .collect();
+                    if has_using
+                        || (self.is_being_defined(rec) && self.found_all_direct_in(rec, &via))
+                    {
+                        dep_found = Some(via);
+                    }
+                }
+            }
         }
         let b = if arrow && !self.is_dependent_overloadable(bt) {
             crate::conv::decay_dependent(self, base)
@@ -3060,6 +3116,9 @@ impl Sema<'_, '_> {
         };
         let nns = qual.map(|q| q.nns);
         let e = self.builder().dependent_member(Some(b), arrow, name, template_kw, nns, targs, loc);
+        if let Some(via) = dep_found {
+            self.ast.note_dependent_member_found(e, &via);
+        }
         if let Some(q) = qual {
             let _ = self.ast.templates.expr_begin.insert(e, q.loc);
         }
