@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 280)
+u32 FORMAT_VERSION                      little-endian (now 282)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -334,6 +334,14 @@ deduplication for pre-C++20 `-Wc++20-compat` non-addressable `std`
 function diagnostics) and the two non-addressable `std` function
 diagnostic ids (`sema_address_of_non_addressable_std_fn`,
 `sema_cxx20_compat_address_of_non_addressable_std_fn`).
+
+Version 281 (WP-4832) removes the dead `OverloadState::template_id_queued`
+field, replaced by transient provisional use deferral in
+`SpecialState::pending_tid_uses` (`#[snap(skip)]`, spec/sema-overload.md).
+
+Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls` recording
+template-pattern calls built inside an immediate function context or
+manifestly constant-evaluated operand (`spec/sema.md` §5.10).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

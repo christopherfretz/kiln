@@ -190,7 +190,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 186 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
 /// `TemplateTables::dependent_member_found` (definition-time found declarations
 /// of a `CXXDependentScopeMemberExpr`).
-pub(crate) const IMAGE_VERSION: u32 = 186;
+/// Version 187 (WP-4927) adds `COLD_PATTERN_CONST_EVAL` (bit 26, flag only)
+/// carrying `ImmState::pattern_const_eval_calls` (pattern calls built inside
+/// an immediate function context or manifestly constant-evaluated operand).
+pub(crate) const IMAGE_VERSION: u32 = 187;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6328,6 +6331,10 @@ impl Sema<'_, '_> {
         if !std::mem::take(&mut self.bmi.record_image) {
             return None;
         }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at BMI image write"
+        );
         let none = |why| Some(ModuleImage { bytes: Vec::new(), decls: 0, fallback: Some(why) });
         let sm = self.diags.sm();
         let Some((_, kw_loc, _)) = self.module_main_frame() else {

@@ -2012,9 +2012,11 @@ impl Sema<'_, '_> {
             {
                 let from = self.begin_loc(e);
                 let from = if from.is_valid() { from } else { at };
+                let shown =
+                    if self.overload_set_of(e).is_some() { QualType::OVERLOAD } else { ety };
                 let d = self
                     .diag(DiagId::sema_cce_conversion_not_allowed, from)
-                    .arg(self.ty_arg(ety))
+                    .arg(self.ty_arg(shown))
                     .arg(self.ty_arg(pty));
                 let d = self.note_nttp_param(d, Some(self.ast.decls.get(p).loc()));
                 self.emit(d);
@@ -2654,9 +2656,12 @@ impl Sema<'_, '_> {
         // named in a lambda, is resolved at the end of the call's
         // full-expression ([basic.def.odr]/5), not here.
         let outer_odr = std::mem::take(&mut self.pending_odr);
+        let outer_tid = std::mem::take(&mut self.special.pending_tid_uses);
         let r = self.default_template_arg_in(tmpl, depth, p, def, loc, checking, prior);
         let inner = std::mem::replace(&mut self.pending_odr, outer_odr);
         self.pending_odr.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, outer_tid);
+        self.special.pending_tid_uses.extend(inner);
         self.pop_cleanups();
         r
     }

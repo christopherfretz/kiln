@@ -5825,7 +5825,12 @@ instantiation unless stated.
     evaluated: a message whose evaluation would throw, read a null
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
-    message in a constant-evaluated context, `parse_constant_expr`).
+    message in a constant-evaluated context, `parse_constant_expr`,
+    recording pattern calls in `ImmState::pattern_const_eval_calls`,
+    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    in `Substituter::static_assert_decl`, and `static_assert_message_parts`
+    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
     `sema_static_assert_message_not_constant` as an error by default:
@@ -10147,7 +10152,38 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   flagged `immediate-escalating` (an address taken outside an immediate
   invocation, not an invocation's callee) escalates the instantiation
   too (`recheck_shared_ref`, reason "evaluates the address of"); clang
-  19 neither escalates nor diagnoses it. An error taking the address of
+  19 neither escalates nor diagnoses it. A shared `DeclRefExpr` not
+  flagged in the pattern, not a direct call callee (unwrapping implicit
+  casts, parentheses, and unary `&` via `unwrap_call_callee`, matching
+  `act_on_call` and clang's `Expr::getReferencedDeclOfCallee`), not inside
+  a shared `ConstantExpr`, and not deferred as a retargetable root is
+  checked with `note_shared_immediate_ref` *after* `mark_function_referenced`
+  has instantiated (and potentially escalated) its target (WP-4844), so
+  non-root `&a<int>` / `a<int>` / `&S::m<int>`, deferred `consteval`
+  template-ids, and escalating class-template members are diagnosed or
+  escalate the enclosing immediate-escalating instantiation; shared
+  pattern nodes tracked in `ImmPending::shared_refs` never have
+  `IMMEDIATE_ESCALATING` mutated on them so every specialization of the
+  template escalates. Direct callees are tracked in an `FxHashSet` for
+  O(N) lookup, and any outermost bare shared call whose callee escalated
+  to an immediate function during `mark_function_referenced` is evaluated
+  as an immediate invocation (`recheck_shared_call`) unless the pattern
+  call was already built inside an immediate function context or manifestly
+  constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+  recorded in `check_immediate_invocation` and persisted in PCH snapshots
+  and BMI images via `COLD_PATTERN_CONST_EVAL`; WP-4927), in which case
+  its subtree is skipped for immediate-invocation and immediate-reference
+  rechecks (the enclosing constant expression evaluates it if and only if
+  that branch is reached). Likewise, a variable
+  whose initializer folds to a non-consteval-only constant initializer
+  (`fold_immediate_init`, covering `constexpr`, static/thread-storage,
+  reference, and `const` non-volatile integral/enum locals) clears
+  pending `bad_refs` as a manifestly constant-evaluated context
+  ([expr.const]/15, /17); `extend_temporaries` runs before
+  `act_on_full_expr_at` in `act_on_init_in` so constant-initialization
+  folding sees each lifetime-extended temporary's storage duration and
+  `LifetimeExtendedTemporary` declaration ([class.temporary]/6,
+  WP-4895). An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared

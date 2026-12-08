@@ -2846,7 +2846,15 @@ impl Sema<'_, '_> {
                 let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(declared));
                 let e = self.build_member_expr(b, m, ty, arrow, loc, extra);
                 if self.unevaluated == 0 && kind == DeclKind::CXXMethod {
-                    self.mark_function_referenced(m, loc);
+                    if let Some(ule) = self.deferring_template_id_use {
+                        if self.in_template() {
+                            self.exc_spec_needed(m, loc);
+                        } else {
+                            self.defer_template_id_use(ule, e, m, loc, false);
+                        }
+                    } else {
+                        self.mark_function_referenced(m, loc);
+                    }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
                 } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
@@ -3786,6 +3794,9 @@ impl Sema<'_, '_> {
                 let _ = self.ast.templates.expr_begin.insert(x, b);
             }
             self.keep_template_id_end(e, x);
+            if let Some(&ule) = self.ovl.template_id_refs.get(&e) {
+                let _ = self.ovl.template_id_refs.insert(x, ule);
+            }
             x
         };
         // A conversion function is a member function too: `&S::operator
@@ -3799,13 +3810,22 @@ impl Sema<'_, '_> {
             if self.is_pure_virtual(d) {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
                 self.exc_spec_needed(d, at);
+                self.note_immediate_ref(operand, d);
             } else if self.unevaluated == 0 {
-                self.mark_function_referenced(d, at);
+                if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
+                    if self.in_template() {
+                        self.exc_spec_needed(d, at);
+                    } else {
+                        self.defer_template_id_use(ule, operand, d, at, true);
+                    }
+                } else {
+                    self.mark_function_referenced(d, at);
+                    self.note_immediate_ref(operand, d);
+                }
             } else {
                 self.exc_spec_needed(d, at);
+                self.note_immediate_ref(operand, d);
             }
-            // [expr.const]/18: `&C::f` of an immediate member function.
-            self.note_immediate_ref(operand, d);
         }
         // [expr.unary.op]/3.1: `&C::f` of an explicit object member
         // function is an ordinary pointer to function.

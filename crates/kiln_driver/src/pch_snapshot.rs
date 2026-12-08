@@ -352,7 +352,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 279 (WP-4920) adds `DiagId::sema_using_decl_empty_pack`.
 /// Version 280 (WP-4929) adds `Sema::std_non_addr_warned` and the non-addressable
 /// `std` function diagnostic ids.
-pub(crate) const FORMAT_VERSION: u32 = 280;
+/// Version 281 (WP-4832) removes `OverloadState::template_id_queued` (replaced by the
+/// transient `SpecialState::pending_tid_uses`).
+/// Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls`.
+pub(crate) const FORMAT_VERSION: u32 = 282;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

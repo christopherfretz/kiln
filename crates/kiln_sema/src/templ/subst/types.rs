@@ -108,7 +108,7 @@ impl Substituter<'_, '_, '_> {
                     ExprOperand::Expr(e) => Ok(e),
                     ExprOperand::Profile(p) => profile(self, p),
                 };
-                index.and_then(|e| self.expr(e).map(|i| (e, i))).map(|(e, i)| {
+                index.and_then(|e| self.constant_operand(e).map(|i| (e, i))).map(|(e, i)| {
                     if i == e {
                         return q;
                     }
@@ -121,7 +121,7 @@ impl Substituter<'_, '_, '_> {
                     ExprOperand::Expr(e) => Ok(e),
                     ExprOperand::Profile(p) => profile(self, p),
                 };
-                w.and_then(|e| self.expr(e).map(|n| (e, n))).map(|(e, n)| {
+                w.and_then(|e| self.constant_operand(e).map(|n| (e, n))).map(|(e, n)| {
                     if n == e { q } else { self.sema.build_bit_int_type(!signed, n, loc) }
                 })
             }
@@ -477,7 +477,7 @@ impl Substituter<'_, '_, '_> {
                 // ([temp.deduct.general]/7) or an error in an
                 // instantiation; its value is the original's.
                 if let Some(s) = self.sema.ast.types.inst_bound(&a) {
-                    let s = self.expr(s)?;
+                    let s = self.constant_operand(s)?;
                     return self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc);
                 }
                 // [temp.deduct]/11.1: the element checks of a bound
@@ -546,7 +546,7 @@ impl Substituter<'_, '_, '_> {
                 self.written_hole_expr(s);
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
-                let s = self.expr(s)?;
+                let s = self.constant_operand(s)?;
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {
@@ -690,7 +690,7 @@ impl Substituter<'_, '_, '_> {
                         if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
                             || self.needs_rebuild(expr) =>
                     {
-                        let e = self.expr(expr)?;
+                        let e = self.constant_operand(expr)?;
                         self.sema.act_on_noexcept_spec(e, loc, loc)
                     }
                     // [temp.inst]/14 (C++14 [except.spec]): the
@@ -726,7 +726,7 @@ impl Substituter<'_, '_, '_> {
                     // its operand is the profile's first expression.
                     ExcSpec::DependentNoexcept(pr) => {
                         let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
-                        let e = self.expr(e)?;
+                        let e = self.constant_operand(e)?;
                         self.sema.act_on_noexcept_spec(e, loc, loc)
                     }
                     other => other,
@@ -1119,7 +1119,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 self.sema.act_on_splice_type(e, loc, loc).ok_or(SubstFail)
             }
             // GNU `typeof` (spec/sema.md §5.8).
@@ -1258,7 +1258,7 @@ impl Substituter<'_, '_, '_> {
                     Some(&l) => l,
                     None => self.sema.begin_loc(s),
                 };
-                let s = self.expr(s)?;
+                let s = self.constant_operand(s)?;
                 let v = self.sema.build_vector_type(e, s, kind, at);
                 if !self.sema.is_error_type(v) {
                     Ok(v)
@@ -1285,7 +1285,7 @@ impl Substituter<'_, '_, '_> {
                     Some(&l) => l,
                     None => self.sema.begin_loc(s),
                 };
-                let s = self.expr(s)?;
+                let s = self.constant_operand(s)?;
                 match self.sema.subst_addr_space(p, s, at) {
                     Some(t) => Ok(t),
                     None if self.sema.inst.stack.is_sfinae() => Err(SubstFail),
@@ -1483,7 +1483,7 @@ impl Substituter<'_, '_, '_> {
                         self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?
                     }
                 };
-                let w = self.expr(w)?;
+                let w = self.constant_operand(w)?;
                 let at = self.type_begin.unwrap_or(loc);
                 let t = self.sema.build_bit_int_type(!signed, w, at);
                 if self.sema.is_error_type(t) {

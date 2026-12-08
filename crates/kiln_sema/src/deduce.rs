@@ -734,6 +734,54 @@ impl Sema<'_, '_> {
         Some(self.ast.types.function(ret, &declared_params, pf.info(), exc))
     }
 
+    /// Deduces the return type of a placeholder-return function from return
+    /// operand `e` ([dcl.spec.auto.general]/2, /11).
+    fn deduce_return_from_expr(
+        &mut self,
+        declared: QualType,
+        kw: AutoKeyword,
+        e: ExprId,
+    ) -> QualType {
+        if let Some(res) = self.deduce_from_overload_set(declared, e) {
+            return match res {
+                Ok(t) => t,
+                Err(crate::templ::auto::AutoFail::Error) => QualType::ERROR,
+                Err(_) => {
+                    let msg = self
+                        .diag(DiagId::sema_auto_fn_deduction_failure, self.ast.exprs.get(e).loc())
+                        .arg(self.ty_arg(declared))
+                        .arg(self.ty_arg(self.ast.exprs.get(e).ty()));
+                    self.emit(msg);
+                    QualType::ERROR
+                }
+            };
+        }
+        if kw == AutoKeyword::DecltypeAuto {
+            // An implicitly movable entity named by a parenthesized
+            // id-expression is an xvalue ([expr.prim.id.unqual]/4,
+            // C++23): `decltype((x))` is then `T&&`. Before C++23 it
+            // stays an lvalue (`T&`), as in clang.
+            let moved = self.implicit_move(e);
+            return if self.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+                || self.std < kiln_lex::Std::Cxx23
+            {
+                self.decltype_of(e)
+            } else {
+                self.decltype_of(moved)
+            };
+        }
+        if let Some(t) = self.deduce_from(declared, e) {
+            t
+        } else {
+            let msg = self
+                .diag(DiagId::sema_auto_fn_deduction_failure, self.ast.exprs.get(e).loc())
+                .arg(self.ty_arg(declared))
+                .arg(self.ty_arg(self.ast.exprs.get(e).ty()));
+            self.emit(msg);
+            QualType::ERROR
+        }
+    }
+
     /// `return e;` (or `return;` when `value` is `None`) in a function
     /// with a deduced return type ([dcl.spec.auto.general]/9,
     /// [dcl.type.auto.deduct]/2.3). Deduces the return type from the
@@ -768,32 +816,7 @@ impl Sema<'_, '_> {
         }
         let deduced = match value {
             None => QualType::VOID,
-            Some(e) if kw == AutoKeyword::DecltypeAuto => {
-                // An implicitly movable entity named by a parenthesized
-                // id-expression is an xvalue ([expr.prim.id.unqual]/4,
-                // C++23): `decltype((x))` is then `T&&`. Before C++23 it
-                // stays an lvalue (`T&`), as in clang.
-                let moved = self.implicit_move(e);
-                if self.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
-                    || self.std < kiln_lex::Std::Cxx23
-                {
-                    self.decltype_of(e)
-                } else {
-                    self.decltype_of(moved)
-                }
-            }
-            Some(e) => {
-                if let Some(t) = self.deduce_from(declared, e) {
-                    t
-                } else {
-                    let msg = self
-                        .diag(DiagId::sema_auto_fn_deduction_failure, self.ast.exprs.get(e).loc())
-                        .arg(self.ty_arg(declared))
-                        .arg(self.ty_arg(self.ast.exprs.get(e).ty()));
-                    self.emit(msg);
-                    QualType::ERROR
-                }
-            }
+            Some(e) => self.deduce_return_from_expr(declared, kw, e),
         };
         if !done {
             if !self.is_error_type(deduced) && !self.ast.types.is_dependent(deduced) {
@@ -922,12 +945,13 @@ impl Sema<'_, '_> {
         self.with_cc_sugar_of(t, ty)
     }
 
-    /// Uses of a function whose return type is still undeduced
-    /// ([dcl.spec.auto.general]/11): reports and returns true.
-    /// A member of a class template specialization is instantiated first
-    /// (clang's `DeduceReturnType`; [dcl.spec.auto.general]/12 deduces
-    /// when the definition is instantiated).
-    pub(crate) fn check_undeduced_use(&mut self, d: DeclId, loc: Loc) -> bool {
+    /// Attempts to deduce a placeholder return type of `d` from its
+    /// definition (or a friend redeclaration's definition) without
+    /// diagnosing if no definition is available yet (clang's
+    /// `DeduceReturnType(d, loc, /*Diagnose=*/false)`). Returns `true`
+    /// when `d`'s return type is deduced (or was not a placeholder),
+    /// `false` if it remains undeduced.
+    pub(crate) fn try_deduce_return_type(&mut self, d: DeclId, loc: Loc) -> bool {
         let undeduced = |s: &Self| {
             let fty = s.ast.decls.get(d).ty()?;
             let ret = s.ast.types.proto(fty).map(kiln_ast::types::FuncProto::ret)?;
@@ -945,12 +969,12 @@ impl Sema<'_, '_> {
             {
                 self.note_anon_request(d);
             }
-            return false;
+            return true;
         }
         if self.ast.instantiated_from(d).is_some() {
             self.instantiate_function_definition(d, loc);
             if undeduced(self).is_none() {
-                return false;
+                return true;
             }
         }
         // The definition may come from another redeclaration: a friend
@@ -970,8 +994,20 @@ impl Sema<'_, '_> {
             }
             self.instantiate_function_definition(r, loc);
             if undeduced(self).is_none() {
-                return false;
+                return true;
             }
+        }
+        false
+    }
+
+    /// Uses of a function whose return type is still undeduced
+    /// ([dcl.spec.auto.general]/11): reports and returns true.
+    /// A member of a class template specialization is instantiated first
+    /// (clang's `DeduceReturnType`; [dcl.spec.auto.general]/12 deduces
+    /// when the definition is instantiated).
+    pub(crate) fn check_undeduced_use(&mut self, d: DeclId, loc: Loc) -> bool {
+        if self.try_deduce_return_type(d, loc) {
+            return false;
         }
         if self.undeduced_dependent_use(d) {
             return false;

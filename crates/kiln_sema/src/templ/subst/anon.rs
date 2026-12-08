@@ -499,7 +499,7 @@ impl Substituter<'_, '_, '_> {
                         && !deps.contains(kiln_ast::expr::ExprDeps::TYPE)
                         && !deps.contains(kiln_ast::expr::ExprDeps::VALUE);
                     let Ok(es) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
-                        s.expand_exprs(&[e])
+                        s.constant_expand_exprs(&[e])
                     }) else {
                         continue;
                     };
@@ -519,7 +519,7 @@ impl Substituter<'_, '_, '_> {
             {
                 // clang 22 `instantiateDependentConstructorAttr` (WP-807).
                 let Some(e) = ExprId::from_raw(node.a) else { continue };
-                let Ok(es) = self.expand_exprs(&[e]) else { continue };
+                let Ok(es) = self.constant_expand_exprs(&[e]) else { continue };
                 if let [e] = es[..]
                     && let Some(n) = self.sema.instantiate_ctor_dtor_priority(node, e)
                 {
@@ -552,7 +552,7 @@ impl Substituter<'_, '_, '_> {
             {
                 // clang `instantiateDependentAlignValueAttr` (WP-2476).
                 let Some(e) = ExprId::from_raw(node.a) else { continue };
-                let Ok(e) = self.expr(e) else { continue };
+                let Ok(e) = self.constant_operand(e) else { continue };
                 if let Some(n) = self.sema.instantiate_align_value(node, e) {
                     out.push(self.sema.ast.attrs.push(n));
                 }

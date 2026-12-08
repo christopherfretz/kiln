@@ -489,10 +489,10 @@ impl Substituter<'_, '_, '_> {
             }
             StmtKind::CaseStmt => {
                 let c = *self.sema.ast.stmts.case_data(s);
-                let v = self.expr(c.lhs)?;
+                let v = self.constant_operand(c.lhs)?;
                 let (v, rhs) = match c.rhs {
                     Some(hi) => {
-                        let hi = self.expr(hi)?;
+                        let hi = self.constant_operand(hi)?;
                         let (v, hi) = self.sema.act_on_case_range(v, hi, loc);
                         (v, Some(hi))
                     }

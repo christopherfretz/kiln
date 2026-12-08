@@ -9974,6 +9974,10 @@ tool that reports on a call) finds the entry of its name by location.
   entry re-pointed to the specialization the target deduces
   (`WrittenRefs::repoint`, which looks back over the last 4,096
   entries; before WP-2326 the entry kept the early one).
+  `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
+  `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
+  early template-id use effects (WP-4832, spec/sema-overload.md);
+  written-ref recording and `WrittenRefs::repoint` are unchanged.
 - **Where the location is**, for each way of writing the name:
 
 | written | expression | `loc()` | the entry |

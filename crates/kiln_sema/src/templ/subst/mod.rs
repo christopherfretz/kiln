@@ -1549,8 +1549,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // the instantiation (`s.template f<&C::g>()` in a generic
             // lambda converted `&C::g` in a dependent context; clang's
             // `TransformDeclRefExpr` marks a kept node referenced).
+            // Template arguments are manifestly constant-evaluated, so
+            // marking them must not queue pending immediate-function refs
+            // outside an enclosing full-expression.
             if let ArgView::Expr { expr, .. } = a.view() {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(expr);
+                self.sema.exit_constant_evaluated(None);
             }
             // A canonical non-dependent expression argument (the `2` of a
             // dependent `Arr<T, 2>` in a conversion-function-id's
@@ -1560,7 +1565,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if let ArgView::Profile(p) = a.view()
                 && let Some(e) = self.sema.ast.types.profile_expr(p)
             {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(e);
+                self.sema.exit_constant_evaluated(None);
                 return Ok(self.sema.ast.builder().template_arg_expr(e));
             }
             return Ok(a);
@@ -1613,15 +1620,30 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
-    /// Substitutes into constant-expression `expr` of a template
-    /// argument: manifestly constant-evaluated and potentially evaluated
+    /// Substitutes into constant-expression `expr`: manifestly
+    /// constant-evaluated and potentially evaluated
     /// (`Sema::enter_constant_expression`), a full-expression of its own
     /// whose temporaries end with it.
-    fn constant_operand(&mut self, expr: kiln_ast::ExprId) -> SubstResult<kiln_ast::ExprId> {
+    pub(crate) fn constant_operand(
+        &mut self,
+        expr: kiln_ast::ExprId,
+    ) -> SubstResult<kiln_ast::ExprId> {
         let unevaluated = self.sema.enter_constant_expression();
         let e = self.expr(expr);
         self.sema.exit_constant_expression(e.as_ref().ok().copied(), unevaluated);
         e
+    }
+
+    /// Substitutes and expands pack expressions in a manifestly
+    /// constant-evaluated context (`alignas(expr...)`, priority attributes).
+    pub(crate) fn constant_expand_exprs(
+        &mut self,
+        exprs: &[kiln_ast::ExprId],
+    ) -> SubstResult<Vec<kiln_ast::ExprId>> {
+        let unevaluated = self.sema.enter_constant_expression();
+        let es = self.expand_exprs(exprs);
+        self.sema.exit_constant_expression(None, unevaluated);
+        es
     }
 
     /// Substitutes into an argument list, expanding pack expansions
@@ -1913,12 +1935,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // `[: r :]<args>` with a dependent `r` (P2996 [temp.names]/1):
             // the template the substituted operand designates.
             TemplateName::Splice { expr, .. } => {
-                let e = self.expr(expr)?;
+                let e = self.constant_operand(expr)?;
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::SpliceProfile(p) => {
                 let e = self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?;
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::DependentIdentifier { nns, name } => {
@@ -2178,7 +2200,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // `[: r :]::` (spec/reflection.md §5): the scope the
             // substituted operand designates.
             Nns::Splice(e) => {
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
                 return Ok(self.rebuilt_still_dependent_nns(n, loc, m));

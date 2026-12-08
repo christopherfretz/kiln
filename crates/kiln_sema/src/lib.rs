@@ -931,6 +931,11 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set while [`Sema::resolve_single_template_id`] builds the reference
+    /// to an early-resolved function template-id, carrying its
+    /// `UnresolvedLookupExpr`: its provisional use effects wait in
+    /// `special.pending_tid_uses` until committed or dropped (WP-4832).
+    pub(crate) deferring_template_id_use: Option<ExprId>,
     /// Set by [`Sema::act_on_call_name`] for a callee the parser
     /// classified; taken by the id-expression it builds.
     pub(crate) classified_call_ref: bool,
@@ -1831,6 +1836,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            deferring_template_id_use: None,
             classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,

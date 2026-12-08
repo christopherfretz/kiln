@@ -571,6 +571,7 @@ impl Sema<'_, '_> {
     fn discarded_value_checks(&mut self, e: ExprId) -> ExprId {
         let e = self.resolve_single_overload_candidate(e);
         if !self.check_builtin_fn_use(e) && !self.check_overload_use(e) {
+            self.commit_template_id_use(e);
             self.diagnose_unused(e);
         }
         self.discard_assignment_ref(e);
@@ -1239,7 +1240,7 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(cond);
             self.recover_err(&[], at)
         } else {
-            cond
+            self.resolve_single_overload_candidate(cond)
         };
         let ty0 = self.ast.exprs.get(cond).ty();
         let t = &self.ast.types;
@@ -2141,8 +2142,10 @@ impl Sema<'_, '_> {
             return moved;
         }
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, f, None, loc, |s| {
-            let c = s.convert_for_init(moved, ret, ConvCtx::Return);
-            !s.is_err_expr(c)
+            s.discarding_pending_uses(|s| {
+                let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+                !s.is_err_expr(c)
+            })
         });
         match r {
             Some((true, Ok(()))) => moved,

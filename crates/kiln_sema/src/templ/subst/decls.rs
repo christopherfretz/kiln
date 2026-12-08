@@ -1131,7 +1131,7 @@ impl Substituter<'_, '_, '_> {
             // invalid one drops the member ([temp.inst]/3, clang
             // `InstantiateExplicitSpecifier`), the declaration then sees
             // the converted constant.
-            match self.expr(e).map(|e| (e, self.sema.resolve_explicit(e))) {
+            match self.constant_operand(e).map(|e| (e, self.sema.resolve_explicit(e))) {
                 Ok((e, Ok(None))) => ds.explicit_expr = Some(e),
                 Ok((_, Ok(Some((c, _))))) => ds.explicit_expr = Some(c),
                 Ok((_, Err(()))) | Err(_) => {
@@ -1854,7 +1854,7 @@ impl Substituter<'_, '_, '_> {
         if !self.needs_rebuild(e) {
             return Ok(());
         }
-        let e = self.expr(e)?;
+        let e = self.constant_operand(e)?;
         match self.sema.resolve_explicit(e) {
             Ok(Some((_, v))) => {
                 let s = self.sema.fn_spec(spec).with_explicit(v);
@@ -1897,7 +1897,7 @@ impl Substituter<'_, '_, '_> {
             ExcSpec::NoexceptExpr { expr, value }
                 if matches!(value, NoexceptValue::Dependent(_)) || self.needs_rebuild(expr) =>
             {
-                let e = self.expr(expr)?;
+                let e = self.constant_operand(expr)?;
                 self.sema.act_on_noexcept_spec(e, loc, loc)
             }
             // The type-id-list of a dynamic exception specification is
@@ -1947,7 +1947,7 @@ impl Substituter<'_, '_, '_> {
             // its operand is the profile's first expression.
             ExcSpec::DependentNoexcept(pr) => {
                 let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 self.sema.act_on_noexcept_spec(e, loc, loc)
             }
             other => other,
@@ -2231,7 +2231,7 @@ impl Substituter<'_, '_, '_> {
             if self.sema.ast.exprs.get(w).kind() == kiln_ast::expr::ExprKind::ConstantExpr {
                 w = self.sema.ast.exprs.operand(w);
             }
-            dr.bit_width = Some(self.expr(w)?);
+            dr.bit_width = Some(self.constant_operand(w)?);
         }
         if let Some(x) = fd.filter(|x| x.init.is_some()) {
             dr.init_style = Some(x.init_style());
@@ -2398,7 +2398,22 @@ impl Substituter<'_, '_, '_> {
         let c = self.expr(sa.cond);
         self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
         let c = c?;
-        let m = self.opt_expr(sa.message)?;
+        // The static_assert-message is parsed as a constant-expression
+        // (`parse_constant_expr`) and is an unevaluated operand when the
+        // condition holds or manifestly constant-evaluated when it fails
+        // ([dcl.pre]/12, P2741R3; clang `TransformStaticAssertDecl`'s
+        // `ConstantEvaluated` context): substitute it in a
+        // constant-evaluated context so shared or rebuilt immediate calls
+        // are never evaluated as immediate invocations.
+        let m = match sa.message {
+            Some(msg) => {
+                self.sema.enter_constant_evaluated();
+                let m = self.expr(msg);
+                self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
+                Some(m?)
+            }
+            None => None,
+        };
         // The errors of the check itself (a failed assertion, a condition
         // that is not constant) leave a declaration; those of a body
         // instantiated by its evaluation are counted there.

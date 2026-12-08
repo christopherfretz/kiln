@@ -789,11 +789,17 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .partition(|w| within.contains(&w.0));
         self.special.pending_tid_warnings = mine;
+        let (mine, uses): (Vec<_>, Vec<_>) = std::mem::take(&mut self.special.pending_tid_uses)
+            .into_iter()
+            .partition(|u| within.contains(&u.at));
+        self.special.pending_tid_uses = mine;
         let r = f(self);
         let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
         self.special.pending_deleted.extend(inner);
         let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
         self.special.pending_tid_warnings.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, uses);
+        self.special.pending_tid_uses.extend(inner);
         r
     }
 
@@ -857,6 +863,9 @@ impl Sema<'_, '_> {
         cc: Loc,
         deferred_ret_l2r: bool,
     ) -> ExprId {
+        if !self.special.pending_tid_uses.is_empty() {
+            self.commit_pending_template_id_uses();
+        }
         let orig_e = e;
         // The names a call reads through ([`Sema::closure_copy_reads_variable`]),
         // walked for once a name of a by-copy capture is met.
@@ -3343,8 +3352,12 @@ impl Sema<'_, '_> {
             match n.kind() {
                 DeclKind::Function | DeclKind::CXXMethod => {
                     let at = self.eloc(e);
-                    self.mark_function_referenced(d, at);
-                    self.note_immediate_ref(e, d);
+                    if let Some(ule) = self.deferring_template_id_use {
+                        self.defer_template_id_use(ule, e, d, at, true);
+                    } else {
+                        self.mark_function_referenced(d, at);
+                        self.note_immediate_ref(e, d);
+                    }
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
                     self.queue_var_odr_use(e, d, ref_init_missing);
@@ -3354,7 +3367,9 @@ impl Sema<'_, '_> {
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
             self.exc_spec_needed(d, at);
-            self.note_immediate_ref(e, d);
+            if self.deferring_template_id_use.is_none() {
+                self.note_immediate_ref(e, d);
+            }
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
@@ -3994,8 +4009,11 @@ impl Sema<'_, '_> {
     pub(crate) fn builtin_unary(&mut self, op: UnaryOp, e: ExprId, loc: Loc) -> ExprId {
         let e = if op == UnaryOp::AddrOf { e } else { self.resolve_single_overload_candidate(e) };
         let t0 = self.ety(e);
-        if op != UnaryOp::AddrOf && self.check_overload_use(e) {
-            return self.recover_err(&[e], loc);
+        if op != UnaryOp::AddrOf {
+            if self.check_overload_use(e) {
+                return self.recover_err(&[e], loc);
+            }
+            self.commit_template_id_use(e);
         }
         let bad = |s: &mut Self, e: ExprId| {
             let msg = s.diag(DiagId::sema_invalid_unary_operand, loc).arg(s.ty_arg(t0));
@@ -4665,6 +4683,29 @@ impl Sema<'_, '_> {
         self.builder().binary(op, l2, r2, ty, loc)
     }
 
+    /// Resolves single-candidate overload operands and commits provisional
+    /// template-id uses for a built-in binary operator (`None` when an operand
+    /// is an unresolved overload set, which has been diagnosed).
+    fn prepare_binary_operands(
+        &mut self,
+        op: BinaryOp,
+        l: ExprId,
+        r: ExprId,
+    ) -> Option<(ExprId, ExprId)> {
+        // [over.over]/1: an overload set needs a target; only an
+        // assignment's right operand has one.
+        let l = self.resolve_single_overload_candidate(l);
+        let r = if op == BinaryOp::Assign { r } else { self.resolve_single_overload_candidate(r) };
+        if self.check_overload_use(l) || (op != BinaryOp::Assign && self.check_overload_use(r)) {
+            return None;
+        }
+        self.commit_template_id_use(l);
+        if op != BinaryOp::Assign {
+            self.commit_template_id_use(r);
+        }
+        Some((l, r))
+    }
+
     /// Rejects bound-member or non-callable builtin operands on built-in
     /// binary operators other than `.*` / `->*` (clang `CheckPlaceholderExpr`).
     fn reject_binary_placeholder(&mut self, op: BinaryOp, l: ExprId, r: ExprId) -> bool {
@@ -4690,13 +4731,9 @@ impl Sema<'_, '_> {
         r: ExprId,
         loc: Loc,
     ) -> ExprId {
-        // [over.over]/1: an overload set needs a target; only an
-        // assignment's right operand has one.
-        let l = self.resolve_single_overload_candidate(l);
-        let r = if op == BinaryOp::Assign { r } else { self.resolve_single_overload_candidate(r) };
-        if self.check_overload_use(l) || (op != BinaryOp::Assign && self.check_overload_use(r)) {
+        let Some((l, r)) = self.prepare_binary_operands(op, l, r) else {
             return self.recover_err(&[l, r], loc);
-        }
+        };
         self.check_type_support_operands([l, r], loc);
         if self.reject_binary_placeholder(op, l, r) {
             return self.recover_err(&[l, r], loc);
@@ -5614,6 +5651,8 @@ impl Sema<'_, '_> {
         if self.check_overload_use(t) || self.check_overload_use(f) {
             return self.recover_err(&[c, t, f], loc);
         }
+        self.commit_template_id_use(t);
+        self.commit_template_id_use(f);
         let bad_t = self.check_builtin_fn_use(t);
         let bad_f = self.check_builtin_fn_use(f);
         if bad_t || bad_f {
@@ -6452,18 +6491,40 @@ impl Sema<'_, '_> {
         // The reference a one-candidate overload set resolved to, whose
         // written reference waits for the argument conversions.
         let mut single = None;
-        let callee = if self.ast.exprs.get(callee_name).kind() == ExprKind::UnresolvedLookupExpr
-            && !self.expr_is_type_dependent(callee)
+        let callee = if !self.expr_is_type_dependent(callee)
             && !args_dep
+            && let Some((ule, addr)) = self.overload_operand(callee)
         {
-            // `(f)(x)`, `(f<A>)(x)`: the parentheses stay around the
-            // resolved name (clang's `FixOverloadedFunctionReference`).
+            // `(f)(x)`, `(f<A>)(x)`, `(&f)(x)`, `(&t)(x)`: parentheses and
+            // unary `&` stay around the resolved name (clang's
+            // `FixOverloadedFunctionReference`).
             match self.resolve_unresolved_call(callee, args, &braced) {
                 Some((e, adl)) if !self.is_err_expr(e) => {
                     adl_winner = adl;
-                    single = Some(e);
-                    self.rebuild_parens(callee, e)
+                    single = (!addr).then_some(e);
+                    if addr {
+                        // A rejected `&` (e.g. [namespace.std]/6, already
+                        // reported) is an error callee: no second diagnostic.
+                        let r = self.rebuild_over(callee, ule, e);
+                        if self.is_err_expr(r) {
+                            return self.recover_err(&kids, loc);
+                        }
+                        r
+                    } else {
+                        self.rebuild_parens(callee, e)
+                    }
                 }
+                _ => return self.recover_err(&kids, loc),
+            }
+        } else if !self.expr_is_type_dependent(callee)
+            && !args_dep
+            && let Some((x, true)) = self.implicit_member_operand(callee)
+        {
+            // `(&f)(x)` inside a member function where `f` names an
+            // overloaded member set: only static and explicit-object
+            // members are callable through `&` ([over.call.func]).
+            match self.resolve_implicit_member_addr_call(callee, x, args, &braced) {
+                Some(e) if !self.is_err_expr(e) => self.rebuild_over(callee, x, e),
                 _ => return self.recover_err(&kids, loc),
             }
         } else if self.member_overload(callee).is_some()
@@ -6555,7 +6616,7 @@ impl Sema<'_, '_> {
         // checks and immediate invocation are those of a direct call
         // ([expr.ref], [dcl.fct.default]/1).
         let named = {
-            let x = self.ignore_parens(callee);
+            let x = self.unwrap_call_callee(callee);
             match self.ast.exprs.get(x).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => Some(self.ast.exprs.decl(x)),
                 _ => None,
@@ -6742,8 +6803,7 @@ impl Sema<'_, '_> {
         let call = self.maybe_bind_temporary(call);
         match named {
             Some(d) => {
-                let r = self.ignore_parens(callee);
-                self.check_immediate_invocation(call, d, Some(r))
+                self.check_immediate_invocation(call, d, Some(self.unwrap_call_callee(callee)))
             }
             None => call,
         }
@@ -8086,6 +8146,52 @@ impl Sema<'_, '_> {
         };
         // clang reports a C-style cast at its type, just after the `(`.
         let at = if style == CastStyle::CStyle { loc.with_offset(1) } else { loc };
+        // A deferred function template-id ([temp.deduct.funcaddr]/2,
+        // WP-4841): `reinterpret_cast` and `const_cast` are not [over.over]
+        // targets; `static_cast` to `void` or to a non-function type with an
+        // implicit conversion resolves by explicit arguments alone; C-style
+        // and functional casts try a function target first and fall back to
+        // single-specialization resolution for their `reinterpret_cast` path.
+        if self.overload_operand(e).is_some_and(|(u, _)| self.ast.templates.expr_targs.contains(u))
+        {
+            match style {
+                CastStyle::Reinterpret | CastStyle::Const => {
+                    if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        return Some(r);
+                    }
+                }
+                CastStyle::CStyle | CastStyle::Functional => {
+                    if self.ast.types.is_function(self.address_target(ty).0)
+                        && let Some(r) =
+                            self.resolve_address_of_overloaded(e, ty, false, AddrCtx::Convert, at)
+                    {
+                        return Some(r);
+                    }
+                    if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        return Some(r);
+                    }
+                }
+                CastStyle::Static => {
+                    if self.ast.types.is_void(ty) {
+                        if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                            return Some(r);
+                        }
+                    } else if !self.ast.types.is_function(self.address_target(ty).0)
+                        && !self
+                            .try_implicit_conversion(
+                                &self.arg_info(e),
+                                ty,
+                                crate::overload::IcsOptions::NONE,
+                            )
+                            .is_bad()
+                        && let Some(r) = self.resolve_single_template_id_at_use(e)
+                    {
+                        return Some(r);
+                    }
+                }
+                CastStyle::Dynamic => {}
+            }
+        }
         self.resolve_address_of_overloaded(e, ty, true, ctx, at)
     }
 
@@ -8111,6 +8217,9 @@ impl Sema<'_, '_> {
             self.discard_misaligned_member_address(ty, e);
         }
         let r = self.build_explicit_cast(style, ty, e, loc, rparen);
+        if !self.is_err_expr(r) && !self.expr_is_type_dependent(r) {
+            self.commit_template_id_use(e);
+        }
         self.note_cast_written_type(r, ty);
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
@@ -8264,6 +8373,7 @@ impl Sema<'_, '_> {
                 if self.check_builtin_fn_use(e) {
                     return self.recover(ty, &[e], loc);
                 }
+                self.commit_template_id_use(e);
                 self.discard_assignment_ref(e);
                 // [expr.static.cast]/6: the operand is a discarded-value
                 // expression (clang `CastOperation::CheckToVoid`).
