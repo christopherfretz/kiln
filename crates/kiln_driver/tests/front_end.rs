@@ -3442,3 +3442,77 @@ fn decl_extent_locus_bmi_round_trip() {
     .unwrap();
     assert_eq!(r_bmi.errors, 0, "{:?}", r_bmi.first_error);
 }
+
+/// WP-3930: a forced-included header (`-include h.h`, preprocessed from the
+/// `<built-in>` / `<command line>` prefix before the main file) orders every
+/// header declaration before every main-file declaration in both `tu_position`
+/// (Tier (ii) `locus_order` and `decl_order_violations`) and CLI
+/// `KILN_DECL_ORDER_VERIFY=1`.
+#[test]
+fn decl_order_forced_include_precedes_main_file() {
+    use kiln_ast::decl::DeclKind;
+    use std::cmp::Ordering;
+
+    let s = Scratch::new("decl-order-forced-include");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let hdr = s.write("h.h", b"int hv;\nstruct HS { int a; };\n");
+    let main = s.write("m.cpp", b"int mv = hv;\nHS mh;\n");
+
+    // 1. CLI `KILN_DECL_ORDER_VERIFY=1` reports zero violations.
+    let cli = Command::new(&kilnpp)
+        .args(["-std=c++20", "-include", &hdr, "-fsyntax-only", &main])
+        .env("KILN_DECL_ORDER_VERIFY", "1")
+        .output()
+        .expect("run kiln++ with -include");
+    assert!(
+        cli.status.success(),
+        "KILN_DECL_ORDER_VERIFY=1 failed on -include: {}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+
+    // 2. Front-end inspection: zero violations and strict `Some(Less)` order
+    //    for both Tier (i) ordered declarations (`hv < mv`, `HS < mh`) and
+    //    Tier (ii) exempt class members (`HS::a < mv`, `HS::a < mh`).
+    let mut fe_opts = quiet();
+    fe_opts.decl_extents = true;
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++20", "-include", &hdr, "-fsyntax-only", &main]),
+        fe_opts,
+        |fe| {
+            assert_eq!(fe.ast.decl_order_violations(fe.sm), Vec::<String>::new());
+            let find = |k: DeclKind, n: &str| {
+                fe.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let nd = fe.ast.decls.get(d);
+                        nd.kind() == k
+                            && nd.name().as_ident().is_some_and(|s| fe.ast.symbols().as_str(s) == n)
+                    })
+                    .unwrap_or_else(|| panic!("missing {k:?} {n}"))
+            };
+            let hv = find(DeclKind::Var, "hv");
+            let hs = find(DeclKind::CXXRecord, "HS");
+            let ha = find(DeclKind::Field, "a");
+            let mv = find(DeclKind::Var, "mv");
+            let mh = find(DeclKind::Var, "mh");
+
+            let order = fe.ast.decl_order(fe.sm);
+            assert!(order.contains(hv) && order.contains(hs));
+            assert!(order.contains(mv) && order.contains(mh));
+            assert!(!order.contains(ha), "HS::a is class-body exempt (exercises Tier (ii))");
+
+            assert_eq!(order.locus_order(hv, mv), Some(Ordering::Less));
+            assert_eq!(order.locus_order(mv, hv), Some(Ordering::Greater));
+            assert_eq!(order.locus_order(hs, mh), Some(Ordering::Less));
+            assert_eq!(order.locus_order(mh, hs), Some(Ordering::Greater));
+            assert_eq!(order.locus_order(ha, mv), Some(Ordering::Less));
+            assert_eq!(order.locus_order(mv, ha), Some(Ordering::Greater));
+            assert_eq!(order.locus_order(ha, mh), Some(Ordering::Less));
+            assert_eq!(order.locus_order(mh, ha), Some(Ordering::Greater));
+        },
+    )
+    .unwrap();
+    assert_eq!(res.errors, 0, "{:?}", res.first_error);
+}
