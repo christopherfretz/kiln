@@ -20039,6 +20039,37 @@ void u() {
     ),
 ];
 
+const WP4805_GENERIC_LAMBDA_AND_BOX_ROWS: &[(&str, &str)] = &[
+    ("6:33-6:34  type  'X' -> S1::X@1:20 spec=outer<S1>@3:24", "gl fnptr return S1"),
+    ("6:33-6:34  type  'X' -> S2::X@2:20 spec=outer<S2>@3:24", "gl fnptr return S2"),
+    (
+        "6:61-6:62  type  'Y' -> S1::Y@1:33 spec=outer()::(lambda)::operator()<S1>@4:13",
+        "gl fnptr param S1",
+    ),
+    (
+        "6:61-6:62  type  'Y' -> S2::Y@2:33 spec=outer()::(lambda)::operator()<S2>@4:13",
+        "gl fnptr param S2",
+    ),
+    ("7:33-7:34  type  'X' -> S1::X@1:20 spec=outer<S1>@3:24", "gl array elem S1"),
+    ("7:33-7:34  type  'X' -> S2::X@2:20 spec=outer<S2>@3:24", "gl array elem S2"),
+    (
+        "7:50-7:51  expr  'N' -> S1::N@1:60 spec=outer()::(lambda)::operator()<S1>@4:13",
+        "gl array bound S1",
+    ),
+    (
+        "7:50-7:51  expr  'N' -> S2::N@2:60 spec=outer()::(lambda)::operator()<S2>@4:13",
+        "gl array bound S2",
+    ),
+    ("16:33-16:34  type  'X' -> S1::X@1:20 spec=Box<S1>::m<S2>@14:26", "Box::m named return S1"),
+    ("16:33-16:34  type  'X' -> S2::X@2:20 spec=Box<S2>::m<S1>@14:26", "Box::m named return S2"),
+    ("16:52-16:53  type  'Y' -> S1::Y@1:33 spec=Box<S2>::m<S1>@14:26", "Box::m named param S1"),
+    ("16:52-16:53  type  'Y' -> S2::Y@2:33 spec=Box<S1>::m<S2>@14:26", "Box::m named param S2"),
+    ("17:33-17:34  type  'X' -> S1::X@1:20 spec=Box<S1>::m<S2>@14:26", "Box::m unnamed return S1"),
+    ("17:33-17:34  type  'X' -> S2::X@2:20 spec=Box<S2>::m<S1>@14:26", "Box::m unnamed return S2"),
+    ("17:51-17:52  type  'Y' -> S1::Y@1:33 spec=Box<S2>::m<S1>@14:26", "Box::m unnamed param S1"),
+    ("17:51-17:52  type  'Y' -> S2::Y@2:33 spec=Box<S1>::m<S2>@14:26", "Box::m unnamed param S2"),
+];
+
 #[test]
 fn wp4805_catch_handler_written_refs_matrix() {
     for (name, src) in WP4805_CATCH_CASES {
@@ -20076,20 +20107,53 @@ fn wp4805_catch_handler_written_refs_matrix() {
                             ConstexprLimits::default(),
                         );
                         assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
-                        assert!(tu.ast.written_refs.spec_misses().is_empty());
-                        for (id, row) in tu.ast.written_refs.iter() {
-                            if row.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
-                                continue;
-                            }
-                            let count = tu
+                        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+                        assert!(
+                            tu.ast.written_refs.spec_misses().is_empty(),
+                            "case={name} compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+                        );
+                        let lines: Vec<&str> = dump.lines().collect();
+                        for &(expected, label) in WP4805_GENERIC_LAMBDA_AND_BOX_ROWS {
+                            assert!(
+                                lines.iter().any(|l| l.starts_with(expected)),
+                                "case={name} compat={compat} keys={keys}: missing {label} ({expected})\n{dump}"
+                            );
+                        }
+                        let dep_rows: Vec<_> = tu
+                            .ast
+                            .written_refs
+                            .iter()
+                            .filter(|(_, r)| {
+                                r.flags & kiln_ast::written_refs::REF_DEPENDENT != 0
+                                    && r.role != RefRole::Operator
+                            })
+                            .collect();
+                        assert_eq!(
+                            dep_rows.len(),
+                            8,
+                            "case={name} compat={compat} keys={keys}: expected 8 dependent catch-handler occurrences\n{dump}"
+                        );
+                        for (id, row) in dep_rows {
+                            let lc = sm.line_col(sm.spelling_loc(row.range.lo)).expect("lc");
+                            let expected_count = match (lc.line, lc.col) {
+                                // `decltype(u)::Y` and `decltype(u)::N` run for both
+                                // `gl(S1{})` and `gl(S2{})` inside both `outer<S1>` and `outer<S2>`.
+                                (6, 61) | (7, 50) => 4,
+                                (6 | 7 | 16 | 17, 33) | (16, 52) | (17, 51) => 2,
+                                other => panic!(
+                                    "case={name} compat={compat} keys={keys}: unexpected dependent loc {other:?}\n{dump}"
+                                ),
+                            };
+                            let specs: Vec<_> = tu
                                 .ast
                                 .written_refs
                                 .specs_of(id)
                                 .filter(|(_, s)| s.entity.is_some())
-                                .count();
-                            assert!(
-                                count >= 2,
-                                "case={name} compat={compat} keys={keys}: expected >=2 spec rows, got {count}"
+                                .collect();
+                            assert_eq!(
+                                specs.len(),
+                                expected_count,
+                                "case={name} compat={compat} keys={keys}: expected {expected_count} spec rows at {lc:?}\n{dump}",
                             );
                         }
                     } else {

@@ -177,7 +177,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(ctx) = decl.ctx() else { return };
-        if self.is_dependent_ctx(ctx) || ast.described_template(ctx).is_some() {
+        if self.is_dependent_ctx(ctx) {
             return;
         }
         let specs = self.collect_inst_spec_owners(inst, pat, ctx, recorded_specs);
@@ -1098,5 +1098,216 @@ mod tests {
             assert_eq!(diags.len(), 2, "{diags:?}");
             assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
         });
+    }
+
+    #[test]
+    fn wp4805_verifier_flags_member_template_param_under_outer_class_spec() {
+        use kiln_ast::decl::{DeclKind, FnSpec, TagKind};
+
+        let sm = SourceManager::new();
+        let src = "template<class T> struct C { template<class U> void mt(typename T::X p, U) { (void)p; } };";
+        let fid = sm.add_virtual("member_tmpl_param.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let off =
+            |needle: &str| base.with_offset(u32::try_from(src.find(needle).unwrap()).unwrap());
+
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let (c_sym, mt_sym, p_sym, x_sym) = (
+            interner.intern("C"),
+            interner.intern("mt"),
+            interner.intern("p"),
+            interner.intern("X"),
+        );
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+        s.ast.written_refs.set_on(true);
+        s.set_verify_written_refs(true);
+
+        let tu = s.ast.tu;
+        let empty_params = s.ast.builder().template_param_list(base, base, base, 0, &[], None);
+        let void_fn_ty =
+            s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+
+        let c_pat = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(c_sym), off("C {")),
+            TagKind::Struct,
+            None,
+        );
+        let c_tmpl =
+            s.ast.builder().template_decl(DeclKind::ClassTemplate, c_pat, empty_params, None);
+        let c_args = s.ast.types.arg_list(&[]);
+        let c_spec = s.ast.builder().class_spec(c_tmpl, c_args, c_args, TagKind::Struct);
+        s.ast.templates.set_instantiated_from(c_spec, c_pat);
+
+        let mk_mt = |s: &mut Sema<'_, '_>, parent: DeclId| {
+            let fn_d = s.ast.builder().function(
+                DeclHead::new(parent, DeclName::ident(mt_sym), off("mt(")),
+                DeclKind::CXXMethod,
+                void_fn_ty,
+                FnSpec::new(),
+                None,
+            );
+            let _ =
+                s.ast.builder().template_decl(DeclKind::FunctionTemplate, fn_d, empty_params, None);
+            fn_d
+        };
+        let (mt_pat_fn, mt_inst_fn) = (mk_mt(&mut s, c_pat), mk_mt(&mut s, c_spec));
+        assert!(s.ast.described_template(mt_inst_fn).is_some());
+
+        let t_ty = s.ast.types.template_type_parm(c_pat, 0, 0, false);
+        let nns = s.ast.types.nns(Nns::Type { prefix: None, ty: t_ty.into(), template_kw: false });
+        let dep_x = s.ast.types.dependent_name(TagKeyword::Typename, nns, x_sym);
+
+        let p_pat =
+            s.ast.builder().param(mt_pat_fn, DeclName::ident(p_sym), off("p, U"), dep_x, 0, 0);
+        let _ = s.ast.decls.cold.begin_loc.insert(p_pat, off("typename T::X p"));
+        let p_wid = push_dep_proto_ref(
+            &mut s,
+            mt_pat_fn,
+            p_pat,
+            dep_x,
+            off("typename T::X p").with_offset(12),
+        );
+        let p_inst = s.ast.builder().param(
+            mt_inst_fn,
+            DeclName::ident(p_sym),
+            off("p, U"),
+            QualType::INT,
+            0,
+            0,
+        );
+        assert!(s.push_inst_frame(
+            crate::templ::stack::FrameKind::ClassInstantiation,
+            c_spec,
+            c_pat,
+            off("C {"),
+        ));
+        s.note_verified_inst_pattern(p_inst, p_pat);
+        s.pop_inst_frame();
+
+        s.report_written_ref_faults();
+        let diags = sink.take();
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].id, Some(DiagId::drv_verify_written_refs));
+        assert!(diags[0].message.contains("'p'"), "{diags:?}");
+
+        push_live_spec_ref(&mut s, p_wid, c_spec);
+        s.report_written_ref_faults();
+        assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn wp4805_verifier_flags_generic_lambda_local_and_catch_under_outer_fn_spec() {
+        use kiln_ast::decl::{DeclKind, FnSpec, TagKind, VarSpec};
+
+        let sm = SourceManager::new();
+        let src = "template<class T> void f() { auto gl = [](auto u) { typename T::X v{}; try {} catch (typename T::X e) { (void)e; } (void)u; }; }";
+        let fid = sm.add_virtual("generic_lambda_locals.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let off =
+            |needle: &str| base.with_offset(u32::try_from(src.find(needle).unwrap()).unwrap());
+
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let (f_sym, op_sym, v_sym, e_sym, x_sym) = (
+            interner.intern("f"),
+            interner.intern("operator()"),
+            interner.intern("v"),
+            interner.intern("e"),
+            interner.intern("X"),
+        );
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+        s.ast.written_refs.set_on(true);
+        s.set_verify_written_refs(true);
+
+        let tu = s.ast.tu;
+        let empty_params = s.ast.builder().template_param_list(base, base, base, 0, &[], None);
+        let void_fn_ty =
+            s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let mk_fn = |s: &mut Sema<'_, '_>| {
+            s.ast.builder().function(
+                DeclHead::new(tu, DeclName::ident(f_sym), off("f()")),
+                DeclKind::Function,
+                void_fn_ty,
+                FnSpec::new(),
+                None,
+            )
+        };
+        let (f_pat, f_spec) = (mk_fn(&mut s), mk_fn(&mut s));
+        s.ast.templates.set_instantiated_from(f_spec, f_pat);
+
+        let mk_gl = |s: &mut Sema<'_, '_>, owner: DeclId| {
+            let closure = s.ast.builder().record(
+                DeclHead::new(owner, DeclName::EMPTY, off("[](auto")),
+                TagKind::Class,
+                None,
+            );
+            let _ = s.ast.decls.cold.closure_owner.insert(closure, owner);
+            let op = s.ast.builder().function(
+                DeclHead::new(closure, DeclName::ident(op_sym), off("[](auto")),
+                DeclKind::CXXMethod,
+                void_fn_ty,
+                FnSpec::new(),
+                None,
+            );
+            let _ =
+                s.ast.builder().template_decl(DeclKind::FunctionTemplate, op, empty_params, None);
+            op
+        };
+        let (op_pat, op_inst) = (mk_gl(&mut s, f_pat), mk_gl(&mut s, f_spec));
+        assert!(s.ast.described_template(op_inst).is_some());
+
+        let t_ty = s.ast.types.template_type_parm(f_pat, 0, 0, false);
+        let nns = s.ast.types.nns(Nns::Type { prefix: None, ty: t_ty.into(), template_kw: false });
+        let dep_x = s.ast.types.dependent_name(TagKeyword::Typename, nns, x_sym);
+        let exc_spec = VarSpec::new().with_exception_var(true);
+
+        let mut mk_var = |sym, needle, begin, spec: VarSpec| {
+            let pat = s.ast.builder().var(
+                DeclHead::new(op_pat, DeclName::ident(sym), off(needle)),
+                dep_x,
+                spec,
+                None,
+            );
+            let _ = s.ast.decls.cold.begin_loc.insert(pat, off(begin));
+            let wid = push_dep_proto_ref(&mut s, op_pat, pat, dep_x, off(begin).with_offset(12));
+            let inst = s.ast.builder().var(
+                DeclHead::new(op_inst, DeclName::ident(sym), off(needle)),
+                QualType::INT,
+                spec,
+                None,
+            );
+            (pat, inst, wid)
+        };
+        let (v_pat, v_inst, v_wid) = mk_var(v_sym, "v{}", "typename T::X v", VarSpec::new());
+        let (e_pat, e_inst, e_wid) = mk_var(e_sym, "e) {", "typename T::X e", exc_spec);
+
+        assert!(s.push_inst_frame(
+            crate::templ::stack::FrameKind::FunctionSpec,
+            f_spec,
+            f_pat,
+            off("f()"),
+        ));
+        s.note_verified_inst_pattern(v_inst, v_pat);
+        s.note_verified_inst_pattern(e_inst, e_pat);
+        s.pop_inst_frame();
+
+        s.report_written_ref_faults();
+        let diags = sink.take();
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+        assert!(diags.iter().any(|d| d.message.contains("'v'")), "{diags:?}");
+        assert!(diags.iter().any(|d| d.message.contains("'e'")), "{diags:?}");
+
+        push_live_spec_ref(&mut s, v_wid, f_spec);
+        push_live_spec_ref(&mut s, e_wid, f_spec);
+        s.report_written_ref_faults();
+        assert!(sink.take().is_empty());
     }
 }

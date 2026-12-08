@@ -176,7 +176,14 @@ impl Substituter<'_, '_, '_> {
         t: QualType,
         loc: Loc,
     ) -> SubstResult<QualType> {
-        let name = self.sema.ast.decls.get(d).name().as_ident().map(|n| (n, loc));
+        // clang substitutes an exception-declaration's `TypeSourceInfo` with
+        // an empty entity name (`'type name' declared as array of functions`,
+        // `array size is negative`) rather than the handler variable's name.
+        let name = if self.sema.ast.decls.var(d).is_some_and(|v| v.spec.is_exception_var()) {
+            None
+        } else {
+            self.sema.ast.decls.get(d).name().as_ident().map(|n| (n, loc))
+        };
         let saved = std::mem::replace(&mut self.declarator_name, name);
         let begin = self.decl_begin(d);
         let outer = self.type_begin.replace(begin);
