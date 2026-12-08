@@ -13,7 +13,7 @@ use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, view_steps};
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{
-    MemberDeclaratorForm, RequalSession, respell_admissible,
+    MemberDeclaratorForm, RequalReason, RequalSession, respell_admissible,
     respell_namespace_declarator_admissible,
 };
 use kiln_source::Span;
@@ -171,14 +171,17 @@ int main() { N::h(42); N::g(); return 0; }
 ",
     },
     ValidFnTemplateCase {
-        label: "move-definition-before-redecl",
-        target_nth: 2,
-        moved_text: "template<class T> int h(T x) { return int(x); }",
+        label: "placed-earliest-non-defining-moved-earlier",
+        target_nth: 0,
+        moved_text: "template<class T> int h(T);",
         moved_occ: 0,
-        also_unplaced: true,
+        // Unplaced move of the earliest declaration could land past a use
+        // between `h[0]` and `h[1]`, so only the placed earlier move certifies.
+        also_unplaced: false,
         source: "\
 namespace N {
   /*P*/
+  int unrelated();
   template<class T> int h(T);
   template<class T> int h(T);
   template<class T> int h(T x) { return int(x); }
@@ -778,6 +781,324 @@ fn wp4783_constrained_and_dependent_fn_templates_refuse() {
                 );
                 let unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
                 assert_all_forms_refuse(
+                    &unplaced,
+                    def_id,
+                    n_ns,
+                    &format!("{label} unplaced c{compat}"),
+                );
+            });
+        }
+    }
+}
+
+fn assert_all_forms_no_evidence(
+    session: &RequalSession<'_, '_>,
+    def_id: kiln_ast::written_refs::WrittenRefId,
+    n_ns: NsRef,
+    ctx: &str,
+) {
+    assert_eq!(
+        respell_admissible(session, def_id, 1, n_ns, false),
+        Err(RequalReason::NoEvidence),
+        "{ctx}: plain must refuse with NoEvidence"
+    );
+    for form in FORMS {
+        assert_eq!(
+            respell_namespace_declarator_admissible(session, def_id, 1, n_ns, form),
+            Err(RequalReason::NoEvidence),
+            "{ctx}: {form:?} must refuse with NoEvidence"
+        );
+    }
+}
+
+fn clang_run_exit_code(scratch: &Scratch, label: &str, source: &str, compat: u8) -> Option<i32> {
+    let path = scratch.write(&format!("wp4783-rc-{label}-{compat}.cpp"), source);
+    let exe = path.with_extension("run");
+    let compiler = format!("clang++-{compat}");
+    let output = match Command::new(&compiler)
+        .args(["-std=c++20"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => panic!("{compiler} {label}: {e}"),
+    };
+    let diag = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{compiler} {label} failed:\n{diag}\n{source}");
+    Command::new(&exe).status().unwrap().code()
+}
+
+const MOVED_DEF_AND_PRIMARY_CASES: &[(&str, usize, &str, Option<&str>)] = &[
+    (
+        "constexpr-def-moved-past-const-eval",
+        1,
+        "namespace N {\n\
+           template<class T> constexpr int h(T);\n\
+           template<class T> constexpr int h(T) { return 1; }\n\
+           constexpr int x = h(0);\n\
+           /*P*/\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        Some(
+            "namespace N {\n\
+               template<class T> constexpr int h(T);\n\
+               constexpr int x = h(0);\n\
+               template<class T> constexpr int h(T) { return 1; }\n\
+               void g();\n\
+             }\n\
+             void N::g() {}\n",
+        ),
+    ),
+    (
+        "sole-primary-moved-past-qualified-friend",
+        0,
+        "namespace N {\n\
+           template<class T> void h(T);\n\
+           struct S { template<class T> friend void N::h(T); };\n\
+           /*P*/\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        Some(
+            "namespace N {\n\
+               struct S { template<class T> friend void N::h(T); };\n\
+               template<class T> void h(T);\n\
+               void g();\n\
+             }\n\
+             void N::g() {}\n",
+        ),
+    ),
+    (
+        "earliest-of-two-moved-past-qualified-friend",
+        0,
+        "namespace N {\n\
+           template<class T> void h(T);\n\
+           struct S { template<class T> friend void N::h(T); };\n\
+           template<class T> void h(T);\n\
+           /*P*/\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        Some(
+            "namespace N {\n\
+               struct S { template<class T> friend void N::h(T); };\n\
+               template<class T> void h(T);\n\
+               template<class T> void h(T);\n\
+               void g();\n\
+             }\n\
+             void N::g() {}\n",
+        ),
+    ),
+    (
+        "earliest-of-two-moved-past-explicit-spec",
+        0,
+        "namespace N {\n\
+           template<class T> void h(T);\n\
+           template<> void h<int>(int) {}\n\
+           template<class T> void h(T);\n\
+           /*P*/\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        Some(
+            "namespace N {\n\
+               template<> void h<int>(int) {}\n\
+               template<class T> void h(T);\n\
+               template<class T> void h(T);\n\
+               void g();\n\
+             }\n\
+             void N::g() {}\n",
+        ),
+    ),
+    (
+        "earliest-of-two-moved-past-call",
+        0,
+        "namespace N {\n\
+           template<class T> void h(T);\n\
+           void u() { h(0); }\n\
+           template<class T> void h(T) {}\n\
+           /*P*/\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        Some(
+            "namespace N {\n\
+               void u() { h(0); }\n\
+               template<class T> void h(T) {}\n\
+               template<class T> void h(T);\n\
+               void g();\n\
+             }\n\
+             void N::g() {}\n",
+        ),
+    ),
+    (
+        "benign-definition-moved-keeps-no-evidence",
+        2,
+        "namespace N {\n\
+           /*P*/\n\
+           template<class T> int h(T);\n\
+           template<class T> int h(T);\n\
+           template<class T> int h(T x) { return int(x); }\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n",
+        None,
+    ),
+];
+
+/// WP-4783: Moving a function-template definition (even benign or `constexpr`
+/// moved past constant evaluation), moving a sole primary past a qualified
+/// friend, or moving the earliest declaration past an intervening use
+/// (qualified friend, explicit specialization, or call) must refuse with
+/// `NoEvidence` (both placed and unplaced), and clang 19/22 reject the broken
+/// edits.
+#[test]
+fn wp4783_moved_definitions_sole_primaries_and_uncovered_uses_refuse() {
+    let scratch = Scratch::new();
+    for &(label, nth, src, edited_reject) in MOVED_DEF_AND_PRIMARY_CASES {
+        let file = scratch.write(&format!("wp4783-narrow-{label}.cpp"), src);
+        for compat in [19, 22] {
+            if let Some(edited) = edited_reject {
+                clang_must_reject(&scratch, label, edited, compat);
+            }
+            parse_at_compat(&file, src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let n_decl = ns(ast, &["N"]);
+                let n_ns = NsRef::Real(n_decl);
+                let target = nth_member(ast, n_decl, "h", nth);
+                let paste_off = src.find("/*P*/").unwrap();
+                let paste_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste_off).unwrap());
+                let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+                let cf = NsCounterfactual {
+                    remove: &[(n_ns, target)],
+                    add: &[(n_ns, target)],
+                    ..NsCounterfactual::NONE
+                };
+                let placements = [(target, paste_loc)];
+                let placed = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &placements,
+                )
+                .unwrap();
+                assert_all_forms_no_evidence(
+                    &placed,
+                    def_id,
+                    n_ns,
+                    &format!("{label} placed c{compat}"),
+                );
+                let unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                assert_all_forms_no_evidence(
+                    &unplaced,
+                    def_id,
+                    n_ns,
+                    &format!("{label} unplaced c{compat}"),
+                );
+            });
+        }
+    }
+}
+
+const MOVED_DEF_BODY_REBIND_CASES: &[(&str, &str, &str)] = &[
+    (
+        "def-body-nondependent-call-rebind",
+        "namespace N {\n\
+           int k(long) { return 1; }\n\
+           /*P*/\n\
+           template<class T> int h(T);\n\
+           int k(int) { return 2; }\n\
+           template<class T> int h(T) { return k(0); }\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n\
+         int main() { N::g(); return N::h(0); }\n",
+        "namespace N {\n\
+           int k(long) { return 1; }\n\
+           template<class T> int h(T) { return k(0); }\n\
+           template<class T> int h(T);\n\
+           int k(int) { return 2; }\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n\
+         int main() { N::g(); return N::h(0); }\n",
+    ),
+    (
+        "def-body-dependent-call-rebind",
+        "namespace N {\n\
+           int k(long) { return 1; }\n\
+           /*P*/\n\
+           template<class T> int h(T);\n\
+           int k(int) { return 2; }\n\
+           template<class T> int h(T t) { return k(t); }\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n\
+         int main() { N::g(); return N::h(0); }\n",
+        "namespace N {\n\
+           int k(long) { return 1; }\n\
+           template<class T> int h(T t) { return k(t); }\n\
+           template<class T> int h(T);\n\
+           int k(int) { return 2; }\n\
+           void g();\n\
+         }\n\
+         void N::g() {}\n\
+         int main() { N::g(); return N::h(0); }\n",
+    ),
+];
+
+/// WP-4783: Moving a function-template definition across an overload rebinds
+/// both non-dependent (`k(0)`) and dependent (`k(t)`) unqualified calls inside
+/// its body (confirmed by clang 19/22 silent exit-code change `2 -> 1`), and
+/// must refuse with `NoEvidence` (placed and unplaced).
+#[test]
+fn wp4783_moved_definition_body_rebind_refuses_and_clang_changes_runtime() {
+    let scratch = Scratch::new();
+    for &(label, src, edited) in MOVED_DEF_BODY_REBIND_CASES {
+        let file = scratch.write(&format!("wp4783-body-{label}.cpp"), src);
+        for compat in [19, 22] {
+            if let (Some(orig_rc), Some(edit_rc)) = (
+                clang_run_exit_code(&scratch, &format!("{label}-orig"), src, compat),
+                clang_run_exit_code(&scratch, &format!("{label}-edit"), edited, compat),
+            ) {
+                assert_eq!(orig_rc, 2, "{label} c{compat} orig exit");
+                assert_eq!(edit_rc, 1, "{label} c{compat} edit exit (silent rebind)");
+            }
+            parse_at_compat(&file, src, compat, |fe, _, _| {
+                let ast = fe.ast;
+                let n_decl = ns(ast, &["N"]);
+                let n_ns = NsRef::Real(n_decl);
+                let target = nth_member(ast, n_decl, "h", 1);
+                let paste_off = src.find("/*P*/").unwrap();
+                let paste_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste_off).unwrap());
+                let def_id = row(fe, src.find("N::g()").unwrap() + 3, RefRole::Redecl);
+                let cf = NsCounterfactual {
+                    remove: &[(n_ns, target)],
+                    add: &[(n_ns, target)],
+                    ..NsCounterfactual::NONE
+                };
+                let placements = [(target, paste_loc)];
+                let placed = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &placements,
+                )
+                .unwrap();
+                assert_all_forms_no_evidence(
+                    &placed,
+                    def_id,
+                    n_ns,
+                    &format!("{label} placed c{compat}"),
+                );
+                let unplaced = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                assert_all_forms_no_evidence(
                     &unplaced,
                     def_id,
                     n_ns,

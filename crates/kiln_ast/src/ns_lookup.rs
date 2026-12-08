@@ -4535,6 +4535,110 @@ impl<'a, 'c> View<'a, 'c> {
         Some(written)
     }
 
+    /// True when `d` is a function-template definition (has a body, or is
+    /// `= delete` / `= default` / otherwise marked as a definition on its
+    /// pattern).
+    fn is_fn_template_definition(ast: &Ast, d: DeclId) -> bool {
+        let Some(pat) = ast.template_info(d).and_then(|i| i.pattern) else {
+            return true;
+        };
+        ast.decls.get(pat).misc().is_definition()
+            || ast.decls.function(pat).is_some_and(|f| f.body.is_some())
+    }
+
+    fn is_fn_template_inline(ast: &Ast, d: DeclId) -> bool {
+        ast.template_info(d)
+            .and_then(|i| i.pattern)
+            .and_then(|pat| ast.decls.function(pat))
+            .is_some_and(|f| f.spec.is_inline())
+    }
+
+    /// Narrow admissibility guard for a moved `FunctionTemplate` declaration
+    /// `d` in [`View::stable_uncached`] (WP-4783):
+    /// - `d` must be non-defining, non-friend, non-local-extern, and stay in
+    ///   its own home namespace (`place == norm(Real(home))`).
+    /// - `d` must not be the sole surviving non-friend primary declaration of
+    ///   its template in `home` (definitions and sole primaries keep
+    ///   `NoEvidence`).
+    /// - Every use (call, constant evaluation, qualified friend, explicit
+    ///   specialization/instantiation) must retain a reachable declaration of
+    ///   the template strictly before it: either the earliest original
+    ///   non-friend primary declaration `earliest` in `home` is kept untouched
+    ///   in place (and matches `d`'s `inline` specifier if `d` is `inline`),
+    ///   or `earliest == d` and `d` has an exact placement at or before its
+    ///   original location.
+    fn moved_fn_template_reorder_safe(&self, d: DeclId, place: NsRef) -> bool {
+        let ast = self.ast;
+        if Self::is_fn_template_definition(ast, d)
+            || is_friend_decl(ast, d)
+            || ast.decls.get(d).misc().local_extern()
+        {
+            return false;
+        }
+        let home = self.member_home(d);
+        if place != self.norm(NsRef::Real(home)) {
+            return false;
+        }
+        let Some(loc_src) = self.loc_source() else {
+            return false;
+        };
+        let mut earliest: Option<(DeclId, Loc)> = None;
+        let mut has_other_surviving_primary = false;
+        for r in ast.redecls_of(d) {
+            step(1);
+            let node = ast.decls.get(r);
+            if node.has(DeclFlags::INVALID)
+                || node.misc().local_extern()
+                || is_friend_decl(ast, r)
+                || ast.spec_info(r).is_some()
+                || semantic_namespace(ast, r) != home
+            {
+                continue;
+            }
+            if ast.modules.owner(r).unit != 0 {
+                return false;
+            }
+            let raw_loc =
+                ast.decl_extent(r).filter(|e| e.full.is_valid()).map_or(node.loc(), |e| e.full.lo);
+            let r_loc = loc_src.expansion_loc(raw_loc);
+            if !loc_src.is_known_file_loc(r_loc) {
+                return false;
+            }
+            if r != d && self.place_of(r) == Some(place) {
+                has_other_surviving_primary = true;
+            }
+            if earliest.is_none_or(|(_, eloc)| loc_src.cmp_in_tu(r_loc, eloc).is_lt()) {
+                earliest = Some((r, r_loc));
+            }
+        }
+        if !has_other_surviving_primary {
+            return false;
+        }
+        let Some((earliest_decl, earliest_loc)) = earliest else {
+            return false;
+        };
+        if earliest_decl != d && !self.in_remove(earliest_decl) && !self.is_moved(earliest_decl) {
+            // Earliest original primary stays untouched in place, so every use
+            // that originally saw any declaration of this template still sees
+            // `earliest_decl` before it (whether `d` is placed or unplaced).
+            // Guard `[dcl.inline]/6`: do not move an `inline` redeclaration
+            // when `earliest_decl` itself was not declared `inline`.
+            return !Self::is_fn_template_inline(ast, d)
+                || Self::is_fn_template_inline(ast, earliest_decl);
+        }
+        if earliest_decl == d
+            && !self.layout
+            && self.rename_layout.is_none()
+            && let Some(exact) = self.exact.as_ref()
+            && let Some(raw_paste) = exact.placement(d)
+        {
+            let paste_loc = loc_src.expansion_loc(raw_paste);
+            return loc_src.is_known_file_loc(paste_loc)
+                && !loc_src.cmp_in_tu(earliest_loc, paste_loc).is_lt();
+        }
+        false
+    }
+
     /// [`View::stable_result`]'s answer: `Err` names the refusing rule.
     fn stable_uncached(
         &self,
@@ -4548,6 +4652,12 @@ impl<'a, 'c> View<'a, 'c> {
         if !moved && !opts.force_recheck && self.before_edit_front(d) {
             tally(arm::R0);
             return Ok(());
+        }
+        if moved
+            && ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+            && !self.moved_fn_template_reorder_safe(d, place)
+        {
+            return Err(rule::NOT_SIGNATURE);
         }
         let full = match ast.decl_extent(d) {
             Some(ext) if ast.written_refs.is_on() && ext.full.is_valid() => ext.full,
