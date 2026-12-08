@@ -12058,8 +12058,9 @@ Non-type arguments display their canonical types, and an argument pack
 displays as `pack<...>...`. Non-type constant values in substitution-key
 headers preserve template-argument-equivalence (`[temp.type]/2`)
 distinctions: variable-template specializations include their canonical
-arguments (`&tag_v<int>`); deduced pointer and member-pointer arguments
-prefix their canonical type (`(const int *)&x`, `(int *)nullptr`);
+arguments (`&tag_v<int>`); pointer, member-pointer, and non-`std::nullptr_t`
+null-pointer arguments (whether for a deduced or fixed-type parameter)
+prefix their canonical type (`(const int *)&x`, `(long *)nullptr`);
 pointer designators print every base-class subobject step in qualified
 canonical form (`&d.(B).(A)`, `&d.(B).(A).x`, `&e.(TB<1>).y`, with
 `.(virtual Base)` for virtual bases) and anonymous union slots as

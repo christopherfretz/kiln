@@ -3015,10 +3015,10 @@ impl TypeNames for AstNames<'_> {
         // The key printer keeps a null pointer's type, which clang's
         // `TemplateArgument::print` drops (`S<nullptr>` for both
         // `S<(int *)nullptr>` and `S<(char *)nullptr>`; spec/types.md
-        // §12.1). For substitution-key headers, deduced pointer and
-        // member-pointer arguments also keep their canonical type so
-        // `A<&x>` (`int *`), `A<(const int *)&x>`, and `A<(void *)&x>` remain
-        // distinguishable (`[temp.type]/2`).
+        // §12.1). In substitution-key headers, pointer and member-pointer
+        // arguments (deduced or fixed-type) uniformly keep their canonical
+        // type prefix so `A<&x>` (`int *`), `A<(const int *)&x>`, and
+        // `A<(void *)&x>` remain distinguishable (`[temp.type]/2`).
         if self.key
             && matches!(self.ast.consts.scalar(value), Some(Scalar::Null { .. }))
             && !matches!(
