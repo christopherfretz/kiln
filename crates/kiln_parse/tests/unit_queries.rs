@@ -1082,6 +1082,382 @@ fn associated_entities_templated_inline_ns_and_concrete_controls() {
     );
 }
 
+/// WP-4889 (`[basic.lookup.argdep]/3`): local classes, local enums, and
+/// nested-lambda locals declared inside lambdas in variable-template
+/// initializers, variable-template partial specialization initializers, and
+/// function-template default arguments are templated patterns and contribute
+/// only their guaranteed enclosing namespace (no pattern classes, enums, or
+/// bases).
+#[test]
+fn associated_entities_templated_lambda_locals_var_and_default_arg() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace vt_ns {\n\
+           template<class T> int vt = [] {\n\
+             struct L : base_ns::B {\n\
+               struct Sub : base_ns::B {};\n\
+               enum SubE { s0 };\n\
+               void g_vt_sub(Sub, SubE);\n\
+             };\n\
+             enum LE { a };\n\
+             void g_vt(L, LE);\n\
+             auto inner = [] {\n\
+               return [] {\n\
+                 struct NL : base_ns::B {};\n\
+                 enum NLE { n0 };\n\
+                 void g_vt_nested(NL, NLE);\n\
+                 return 0;\n\
+               }();\n\
+             };\n\
+             return inner();\n\
+           }();\n\
+           template<class T> int vt<T*> = [] {\n\
+             struct LP : base_ns::B {}; enum LEP { b }; void g_vtp(LP, LEP); return 0;\n\
+           }();\n\
+           template<class T> int vt_lparam = [](int = [] {\n\
+             struct DNL : base_ns::B {}; void g_vt_lparam(DNL); return 0;\n\
+           }()) { return 0; }();\n\
+         }\n\
+         namespace da_ns {\n\
+           template<class T> void f(int = [] {\n\
+             struct L : base_ns::B {}; enum LE { a }; void g_da(L, LE);\n\
+             return [] {\n\
+               struct NL : base_ns::B {}; enum NLE { b }; void g_da_nested(NL, NLE); return 0;\n\
+             }();\n\
+           }());\n\
+         }\n",
+    );
+
+    for (fn_name, idx, ns) in [
+        ("g_vt", 0, "vt_ns"),
+        ("g_vt", 1, "vt_ns"),
+        ("g_vt_sub", 0, "vt_ns"),
+        ("g_vt_sub", 1, "vt_ns"),
+        ("g_vt_nested", 0, "vt_ns"),
+        ("g_vt_nested", 1, "vt_ns"),
+        ("g_vtp", 0, "vt_ns"),
+        ("g_vtp", 1, "vt_ns"),
+        ("g_vt_lparam", 0, "vt_ns"),
+        ("g_da", 0, "da_ns"),
+        ("g_da", 1, "da_ns"),
+        ("g_da_nested", 0, "da_ns"),
+        ("g_da_nested", 1, "da_ns"),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(&[ns]), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+
+    // Querying every pattern closure record directly yields namespace-only.
+    let vt_closures: Vec<_> = u
+        .ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            u.ast.closure_lambda(d).is_some()
+                && u.ast.innermost_namespace(d).is_some_and(|ns| u.name(ns) == "vt_ns")
+        })
+        .collect();
+    assert!(!vt_closures.is_empty(), "expected pattern closures in vt_ns");
+    for c in vt_closures {
+        let ty = u.ast.decls.get(c).ty().expect("closure type");
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(u.format_assoc(&s), (strs(&["vt_ns"]), vec![], vec![]), "closure {c:?}");
+    }
+
+    // Per-namespace bringers name the local class / local enum directly.
+    let vt_l = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_vt", 0));
+    assert_eq!(u.assoc_bringers(&vt_l), vec![("vt_ns".to_owned(), strs(&["L"]))]);
+    let vt_e = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_vt", 1));
+    assert_eq!(u.assoc_bringers(&vt_e), vec![("vt_ns".to_owned(), strs(&["LE"]))]);
+    let da_l = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_da", 0));
+    assert_eq!(u.assoc_bringers(&da_l), vec![("da_ns".to_owned(), strs(&["L"]))]);
+
+    // Concrete-only mode (`add_type_associated_concrete`) adds nothing for templated lambda locals.
+    for fn_name in ["g_vt", "g_da"] {
+        let mut concrete = AssocSet::with_bringers();
+        add_type_associated_concrete(
+            &u.ast,
+            u.fn_param_type(fn_name, 0),
+            &mut concrete,
+            0,
+            &|| std_meta(&u.ast),
+        );
+        assert!(
+            concrete.namespaces.is_empty()
+                && concrete.classes.is_empty()
+                && concrete.enums.is_empty(),
+            "{fn_name} concrete-only must be empty"
+        );
+    }
+}
+
+/// WP-4889 (`[basic.lookup.argdep]/3`): generic lambdas (standalone and
+/// nested) and abbreviated function templates (including default-argument
+/// lambdas appearing before the first `auto` parameter) contribute only their
+/// guaranteed enclosing namespace.
+#[test]
+fn associated_entities_templated_lambda_locals_generic_and_abbreviated() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace gl_ns {\n\
+           auto gl = [](auto x) {\n\
+             struct GL : base_ns::B {}; enum GLE { c }; void g_gl(GL, GLE);\n\
+             return [] { struct GNL : base_ns::B {}; void g_gl_nested(GNL); return 0; }();\n\
+           };\n\
+           auto gl_da = [](auto x, int = [] {\n\
+             struct GDA : base_ns::B {}; void g_gl_da(GDA); return 0;\n\
+           }()) { return x; };\n\
+           void non_tpl_fn() {\n\
+             auto fn_gl = [](auto x) { struct FGL : base_ns::B {}; void g_fn_gl(FGL); return x; };\n\
+             (void)fn_gl;\n\
+           }\n\
+           template<class T> int vt_gl = [](auto x) {\n\
+             struct VGL : base_ns::B {}; void g_vt_gl(VGL); return x;\n\
+           }(0);\n\
+           template<class T> void ft_gl() {\n\
+             auto inner_gl = [](auto x) {\n\
+               struct FTGL : base_ns::B {}; void g_ft_gl(FTGL); return x;\n\
+             };\n\
+             (void)inner_gl;\n\
+           }\n\
+           void abbrev_da(int = [] {\n\
+             struct AB : base_ns::B {}; void g_abbrev_da(AB);\n\
+             return [] { struct NAB : base_ns::B {}; void g_abbrev_nested(NAB); return 0; }();\n\
+           }(), auto x = 0) { (void)x; }\n\
+           auto gl_abbrev = [](int = [] {\n\
+             struct GAB : base_ns::B {}; void g_gl_abbrev(GAB); return 0;\n\
+           }(), auto x = 0) { return x; };\n\
+           void abbrev_lparam(int = [](int = [] {\n\
+             struct ALP : base_ns::B {}; void g_abbrev_lparam(ALP); return 0;\n\
+           }()) { return 0; }(), auto x = 0) { (void)x; }\n\
+         }\n",
+    );
+
+    for (fn_name, idx) in [
+        ("g_gl", 0),
+        ("g_gl", 1),
+        ("g_gl_nested", 0),
+        ("g_gl_da", 0),
+        ("g_fn_gl", 0),
+        ("g_vt_gl", 0),
+        ("g_ft_gl", 0),
+        ("g_abbrev_da", 0),
+        ("g_abbrev_nested", 0),
+        ("g_gl_abbrev", 0),
+        ("g_abbrev_lparam", 0),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["gl_ns"]), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+}
+
+/// WP-4889 (`[basic.lookup.argdep]/3`, `[namespace.def]/7`): lambdas in
+/// template-parameter defaults, alias templates, requires-clauses, concepts,
+/// class-template NSDMIs/static data member initializers, and inline namespace
+/// chains contribute only their guaranteed enclosing namespace(s).
+#[test]
+fn associated_entities_templated_lambda_locals_tparam_alias_ct_and_inline_ns() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace tp_ns {\n\
+           template<class T, int N = [] {\n\
+             struct L : base_ns::B {}; enum LE { a }; void g_tp(L, LE); return 0;\n\
+           }()> struct S {};\n\
+         }\n\
+         namespace alias_ns {\n\
+           template<class T> using A = decltype([] {\n\
+             struct L : base_ns::B {}; enum LE { a }; void g_alias(L, LE); return 0;\n\
+           }());\n\
+         }\n\
+         namespace req_ns {\n\
+           template<class T>\n\
+           requires ([] { struct L : base_ns::B {}; void g_req(L); return true; }())\n\
+           void f_req() {}\n\
+           template<class T>\n\
+           concept C = [] { struct LC : base_ns::B {}; void g_concept(LC); return true; }();\n\
+         }\n\
+         namespace ct_ns {\n\
+           template<class T> struct CT {\n\
+             int nsdmi = [] {\n\
+               struct L : base_ns::B {}; enum LE { a }; void g_nsdmi(L, LE); return 0;\n\
+             }();\n\
+             static inline int sm = [] {\n\
+               struct SL : base_ns::B {}; enum SLE { b }; void g_sm(SL, SLE); return 0;\n\
+             }();\n\
+             static int ool;\n\
+           };\n\
+           template<class T> int CT<T>::ool = [] {\n\
+             struct OL : base_ns::B {}; enum OLE { c }; void g_ool(OL, OLE); return 0;\n\
+           }();\n\
+         }\n\
+         namespace legacy { inline namespace v1 { extern \"C++\" {\n\
+           template<class T> int vt_inl = [] {\n\
+             struct L : base_ns::B {}; enum LE { a }; void g_inl_vt(L, LE); return 0;\n\
+           }();\n\
+           template<class T> void f_inl(int = [] {\n\
+             struct LD : base_ns::B {}; void g_inl_da(LD); return 0;\n\
+           }());\n\
+         } } }\n",
+    );
+
+    for (fn_name, idx, expected_ns) in [
+        ("g_tp", 0, &["tp_ns"][..]),
+        ("g_tp", 1, &["tp_ns"]),
+        ("g_alias", 0, &["alias_ns"]),
+        ("g_alias", 1, &["alias_ns"]),
+        ("g_req", 0, &["req_ns"]),
+        ("g_concept", 0, &["req_ns"]),
+        ("g_nsdmi", 0, &["ct_ns"]),
+        ("g_nsdmi", 1, &["ct_ns"]),
+        ("g_sm", 0, &["ct_ns"]),
+        ("g_sm", 1, &["ct_ns"]),
+        ("g_ool", 0, &["ct_ns"]),
+        ("g_ool", 1, &["ct_ns"]),
+        ("g_inl_vt", 0, &["legacy", "v1"]),
+        ("g_inl_vt", 1, &["legacy", "v1"]),
+        ("g_inl_da", 0, &["legacy", "v1"]),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s), (strs(expected_ns), vec![], vec![]), "{fn_name}[{idx}]");
+    }
+}
+
+/// WP-4889 (`[basic.lookup.argdep]/3`): concrete non-template lambdas (in
+/// variable initializers, nested lambdas, function default arguments, and
+/// standalone generic lambda closure types) must retain their full concrete
+/// associated sets.
+#[test]
+fn associated_entities_lambda_locals_non_template_controls() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace v_ns {\n\
+           int v = [] {\n\
+             struct L : base_ns::B {};\n\
+             enum LE { a };\n\
+             void g_v(L, LE);\n\
+             return [] {\n\
+               struct NL : base_ns::B {};\n\
+               void g_v_nested(NL);\n\
+               return 0;\n\
+             }();\n\
+           }();\n\
+           auto gl_ctrl = [](auto x) { return x; };\n\
+           void g_gl_closure(decltype(gl_ctrl));\n\
+         }\n\
+         namespace da_ctrl_ns {\n\
+           void f(int = [] {\n\
+             struct L : base_ns::B {};\n\
+             enum LE { a };\n\
+             void g_da_ctrl(L, LE);\n\
+             return 0;\n\
+           }());\n\
+         }\n",
+    );
+
+    let gv0 = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_v", 0));
+    assert_eq!(u.format_assoc(&gv0), (strs(&["base_ns", "v_ns"]), strs(&["B", "L"]), vec![]));
+    let gv1 = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_v", 1));
+    assert_eq!(u.format_assoc(&gv1), (strs(&["v_ns"]), vec![], strs(&["LE"])));
+    let gv_nested = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_v_nested", 0));
+    assert_eq!(
+        u.format_assoc(&gv_nested),
+        (strs(&["base_ns", "v_ns"]), strs(&["B", "NL"]), vec![])
+    );
+
+    let gda0 = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_da_ctrl", 0));
+    assert_eq!(
+        u.format_assoc(&gda0),
+        (strs(&["base_ns", "da_ctrl_ns"]), strs(&["B", "L"]), vec![])
+    );
+    let gda1 = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_da_ctrl", 1));
+    assert_eq!(u.format_assoc(&gda1), (strs(&["da_ctrl_ns"]), vec![], strs(&["LE"])));
+
+    let gl_cl = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_gl_closure", 0));
+    assert_eq!(gl_cl.namespaces.len(), 1);
+    assert_eq!(u.name(gl_cl.namespaces[0]), "v_ns");
+    assert_eq!(gl_cl.classes.len(), 1);
+    assert!(u.ast.closure_lambda(gl_cl.classes[0]).is_some());
+}
+
+/// WP-4889 (`[basic.lookup.argdep]/3`): concrete template instantiations,
+/// explicit specializations, and never-dependent substituted closures must
+/// retain their full concrete associated sets.
+#[test]
+fn associated_entities_lambda_locals_concrete_instantiations() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace inst_ns {\n\
+           template<class T> auto vt_ret = [] { struct L : base_ns::B {}; return L{}; }();\n\
+           template<class T> auto vt_ret<T*> = [] { struct LP : base_ns::B {}; return LP{}; }();\n\
+           template<> auto vt_ret<char> = [] { struct LX : base_ns::B {}; return LX{}; }();\n\
+           void g_vt_inst(decltype(vt_ret<int>));\n\
+           void g_vtp_inst(decltype(vt_ret<int*>));\n\
+           void g_vt_expl(decltype(vt_ret<char>));\n\
+           template<class T> void sink_da(T) {}\n\
+           template<class T> void f_da(int = [] {\n\
+             struct L : base_ns::B {}; sink_da(L{}); return 0;\n\
+           }()) {}\n\
+           void trigger_da() { f_da<int>(); }\n\
+           template<class T, class U = decltype([] { struct TP : base_ns::B {}; return TP{}; }())>\n\
+           struct Holder { using Type = U; };\n\
+           void g_tp_inst(Holder<int>::Type);\n\
+           template<class T> using AliasRet = decltype([] { struct LA : base_ns::B {}; return LA{}; }());\n\
+           void g_alias_inst(AliasRet<int>);\n\
+           template<class T> struct NeverDep {\n\
+             template<class U> auto m(U) -> decltype([] { struct ND : base_ns::B {}; return ND{}; }());\n\
+             template<class U> void mp(U, decltype([] { struct NDP : base_ns::B {}; return NDP{}; }()) = {});\n\
+           };\n\
+           void g_never_dep(decltype(NeverDep<int>{}.m(0)));\n\
+           void g_never_dep_use() { NeverDep<int>{}.mp(0); }\n\
+           auto gl_inst = [](auto) { struct GLI : base_ns::B {}; return GLI{}; };\n\
+           void g_gl_inst(decltype(gl_inst(0)));\n\
+         }\n",
+    );
+
+    for (fn_name, local_cls) in [
+        ("g_vt_inst", "L"),
+        ("g_vtp_inst", "LP"),
+        ("g_vt_expl", "LX"),
+        ("g_tp_inst", "TP"),
+        ("g_alias_inst", "LA"),
+        ("g_never_dep", "ND"),
+        ("g_gl_inst", "GLI"),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, 0));
+        assert_eq!(
+            u.format_assoc(&s),
+            (strs(&["base_ns", "inst_ns"]), strs(&["B", local_cls]), vec![]),
+            "{fn_name}"
+        );
+    }
+
+    // Never-dependent closure in parameter type of `NeverDep<int>::mp` and
+    // instantiated default-argument lambda (`sink_da<L>`) both stay concrete.
+    for (name, kind, param_idx, local_cls) in
+        [("mp", DeclKind::CXXMethod, 1, "NDP"), ("sink_da", DeclKind::Function, 0, "L")]
+    {
+        let spec = u
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                u.ast.decls.get(d).kind() == kind
+                    && u.name(d) == name
+                    && u.ast.spec_info(d).is_some()
+            })
+            .unwrap_or_else(|| panic!("missing specialization {name}"));
+        let fd = u.ast.decls.function(spec).expect("function data");
+        let p = u.ast.lists.at::<DeclId>(fd.params, param_idx).expect("param");
+        let ty = u.ast.decls.get(p).ty().expect("param type");
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(
+            u.format_assoc(&s),
+            (strs(&["base_ns", "inst_ns"]), strs(&["B", local_cls]), vec![]),
+            "{name}"
+        );
+    }
+}
+
 /// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an
 /// overload-set argument containing a function template whose parameter is a
 /// dependent template-id (`bar(foo)` must not find `legacy::bar` through

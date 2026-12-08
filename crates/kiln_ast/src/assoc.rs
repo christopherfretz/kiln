@@ -5,7 +5,7 @@
 //! needs; tooling clients call [`associated_entities`] on the `Ast` alone.
 
 use crate::Ast;
-use crate::decl::DeclKind;
+use crate::decl::{DeclFlags, DeclKind};
 use crate::ids::{ArgListId, DeclId, NnsId, QualType};
 use crate::names::DeclName;
 use crate::templates::SpecKind;
@@ -352,10 +352,46 @@ impl Assoc<'_> {
         }
     }
 
+    /// True when closure type `c` is a templated pattern closure: either it
+    /// was created in a dependent context (`DeclFlags::DEPENDENT_CTX`, covering
+    /// variable-template initializers, variable-template partial
+    /// specializations, function-template default arguments, template-parameter
+    /// defaults, alias templates, requires-clauses, concepts, class-template
+    /// NSDMIs/static members, and nested lambdas), or it is owned by a
+    /// parameter declared before the first invented `auto` parameter of an
+    /// abbreviated function template or generic lambda (`[dcl.fct]/22`), where
+    /// `DEPENDENT_CTX` was added retroactively to the parameter only.
+    fn is_templated_closure(&self, c: DeclId) -> bool {
+        let ast = self.ast;
+        let f = ast.first(c);
+        if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+            || (f != c && ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX))
+        {
+            return true;
+        }
+        if let Some(owner) = ast.closure_owner(f)
+            && self.kind_of(owner) == DeclKind::ParmVar
+            && let Some(fn_decl) = ast.decls.get(owner).ctx()
+            && let Some(ft) = ast.described_template(fn_decl)
+            && ast.member_spec_info(ast.first(ft)).is_none()
+            && ast.template_info(ft).is_some_and(|i| {
+                ast.lists
+                    .iter::<DeclId>(ast.templates.param_list(i.params).params)
+                    .any(|tp| ast.decls.get(tp).has(DeclFlags::IMPLICIT))
+            })
+        {
+            return true;
+        }
+        false
+    }
+
     /// True when `d` is a template pattern, a partial specialization, or a
     /// declaration semantically enclosed in one (member class/enum of a class
     /// template or partial specialization, local class/enum of a function
-    /// template, etc.).
+    /// template, closure type or local class/enum inside a lambda in a
+    /// template context such as a variable-template initializer, function-
+    /// template default argument, template-parameter default argument, or
+    /// alias template).
     fn is_templated_entity(&self, mut d: DeclId) -> bool {
         let ast = self.ast;
         for _ in 0..MAX_ASSOC_DEPTH {
@@ -376,6 +412,28 @@ impl Assoc<'_> {
                 || crate::templates::is_template_kind(k)
             {
                 return true;
+            }
+            // A closure type in a template initializer, default argument,
+            // template-parameter default, alias template, or requires-clause
+            // often has the enclosing namespace (rather than the template) as
+            // its semantic `ctx`, so consult `is_templated_closure`. If an
+            // outer lambda's parameter owns this closure (e.g., a nested
+            // lambda in a parameter default argument before an invented `auto`
+            // parameter), step into that enclosing call operator so the walk
+            // reaches the outer closure.
+            if ast.closure_lambda(d).is_some() {
+                if self.is_templated_closure(d) {
+                    return true;
+                }
+                if let Some(owner) = ast.closure_owner(f)
+                    && self.kind_of(owner) == DeclKind::ParmVar
+                    && let Some(fn_decl) = ast.decls.get(owner).ctx()
+                    && ast.call_op_lambda(fn_decl).is_some()
+                    && ast.decls.get(fn_decl).ctx().map(|c| ast.first(c)) != Some(f)
+                {
+                    d = fn_decl;
+                    continue;
+                }
             }
             let Some(p) = ast.decls.get(d).ctx() else { break };
             d = p;
