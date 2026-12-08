@@ -752,6 +752,7 @@ impl Sema<'_, '_> {
         };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
+        let errors_before = self.diags.error_count();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
         } else {
@@ -785,6 +786,7 @@ impl Sema<'_, '_> {
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
+            && self.diags.error_count() == errors_before
             && self.ast.exprs.lambdas.len() == lambdas;
         if let Some(k) = alias_key {
             if self.key_scope_records(k) {
@@ -880,9 +882,10 @@ impl Sema<'_, '_> {
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
-        // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8). One that created a lambda produces a
-        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        // `decltype`) or that diagnosed a hard error with recovery (such as a
+        // narrowing NTTP conversion; WP-4828) is redone too, so every use fails
+        // ([temp.deduct.general]/8, [temp.alias]/2). One that created a lambda
+        // produces a fresh closure type at each use ([expr.prim.lambda.closure]/1).
         if cacheable && !availability_checked && !self.key_scopes.replaying_alias_root {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
@@ -892,6 +895,12 @@ impl Sema<'_, '_> {
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
+    }
+
+    /// Number of cached alias-template expansions in `alias_cache` (for tests).
+    #[doc(hidden)]
+    pub fn alias_cache_len(&self) -> usize {
+        self.inst.alias_cache.len()
     }
 
     fn note_completed_alias_substitution(
