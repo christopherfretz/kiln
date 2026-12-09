@@ -28124,7 +28124,8 @@ int r3 = th_nondep<long>(false, nullptr);
     });
 
     // 4. `unify_class_arms` (derived-to-base l2r + r2l, unrelated UDC ctor,
-    //    and `(Ok(None), Ok(None))` fallthrough to `overload_class_arms`).
+    //    and `(Ok(None), Ok(None))` fallthrough to `overload_class_arms`, both
+    //    two-UDC per-arm linking and non-UDC arm `ConditionalArm` fallback).
     let src_unify = "\
 struct Base { Base(); template <class T, class = typename T::nope> Base(T&&); Base(const Base&); };
 struct Der : Base {};
@@ -28136,8 +28137,10 @@ struct C { C(); template <class T, class = typename T::nope> C(T&&); C(const A&)
 C make_c();
 C u_udc(bool b, A* ap) { (void)(b ? *ap : make_c()); return C(); }
 struct P { template <class T, class = typename T::nope> P(T&&); operator int() const; };
-struct Q { operator int() const; };
-int u_ovl(bool b, P* pp, Q* qp) { return b ? *pp : *qp; }
+struct Q2 { template <class T, class = typename T::nope> Q2(T&&); operator long() const; };
+int u_ovl(bool b, P* pp, Q2* qp) { return b ? *pp : *qp; }
+struct R { template <class T, class = typename T::nope> R(T&&); operator const int*() const; };
+const int* u_ovl_ptr(bool b, R* rp, int* ip) { return b ? *rp : ip; }
 ";
     with_ast_options(src_unify, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -28193,8 +28196,38 @@ int u_ovl(bool b, P* pp, Q* qp) { return b ? *pp : *qp; }
             other => panic!("expected ConvertingCtor for C, got {other:?}:\n{dump}"),
         }
 
-        // `P::P<Q&>` (ctor template on line 10) tried during `unify_class_arms`
-        // before `overload_class_arms` links to a `ConversionFunction` row.
+        // `[expr.cond]/6` two-UDC arms (`b ? *pp : *qp` on line 12):
+        // - `l2r` converts source arm 0 (`*pp` at 12:47, type `P`) to `Q2`,
+        //   trying `Q2::Q2<P&>` (line 11) -> links ONLY to `P::operator int`'s
+        //   `ConversionFunction` row at `(12, 47)`.
+        // - `r2l` converts source arm 1 (`*qp` at 12:53, type `Q2`) to `P`,
+        //   trying `P::P<Q2&>` (line 10) -> links ONLY to `Q2::operator long`'s
+        //   `ConversionFunction` row at `(12, 53)`.
+        let q2_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 11
+            })
+            .map(|(id, _)| id)
+            .expect("Q2::Q2<P&> key");
+        let q2_places = ast.subst_attempt_places(q2_key);
+        assert_eq!(q2_places.len(), 1, "{dump}");
+        let q2_tl = match q2_places[0] {
+            SelectionPlace::TokenLess(tl_id) => {
+                let row = ast.token_less(tl_id);
+                assert_eq!(row.role, TokenLessRole::ConversionFunction, "{dump}");
+                assert_eq!(line_col(sm, row.loc), (12, 47), "expected true arm *pp:\n{dump}");
+                assert_eq!(
+                    line_col(sm, ast.decls.get(row.entity.expect("P::operator int")).loc()).0,
+                    10,
+                    "expected P::operator int:\n{dump}"
+                );
+                tl_id
+            }
+            other => panic!("expected ConversionFunction for Q2<P&>, got {other:?}:\n{dump}"),
+        };
+
         let p_key = refs
             .subst_keys()
             .find(|&(_, k)| {
@@ -28202,15 +28235,79 @@ int u_ovl(bool b, P* pp, Q* qp) { return b ? *pp : *qp; }
                     && line_col(sm, ast.decls.get(k.template).loc()).0 == 10
             })
             .map(|(id, _)| id)
-            .expect("P::P<Q&> key");
+            .expect("P::P<Q2&> key");
         let p_places = ast.subst_attempt_places(p_key);
         assert_eq!(p_places.len(), 1, "{dump}");
-        match p_places[0] {
+        let p_tl = match p_places[0] {
             SelectionPlace::TokenLess(tl_id) => {
-                assert_eq!(ast.token_less(tl_id).role, TokenLessRole::ConversionFunction, "{dump}");
+                let row = ast.token_less(tl_id);
+                assert_eq!(row.role, TokenLessRole::ConversionFunction, "{dump}");
+                assert_eq!(line_col(sm, row.loc), (12, 53), "expected false arm *qp:\n{dump}");
+                assert_eq!(
+                    line_col(sm, ast.decls.get(row.entity.expect("Q2::operator long")).loc()).0,
+                    11,
+                    "expected Q2::operator long:\n{dump}"
+                );
+                tl_id
             }
-            other => panic!("expected ConversionFunction for P, got {other:?}:\n{dump}"),
+            other => panic!("expected ConversionFunction for P<Q2&>, got {other:?}:\n{dump}"),
+        };
+        assert_ne!(q2_tl, p_tl, "l2r and r2l must link to distinct arm rows:\n{dump}");
+
+        // `[expr.cond]/6` asymmetric arm (`b ? *rp : ip` on line 14):
+        // `r2l` converts false arm `ip` (`int*`) -> `R`, trying `R::R<int*&>`
+        // (line 13). False arm `ip` only gets a qualification `NoOp` cast (no
+        // UDC or `BuiltinConversion` row), so `R::R<int*&>` must link ONLY to
+        // `ConditionalArm#1` at `?` (`14:57`) — never to arm 0's
+        // `R::operator const int*()` row and never to `written:expr` (`ip`).
+        let r_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 13
+            })
+            .map(|(id, _)| id)
+            .expect("R::R<int*&> key");
+        let r_places = ast.subst_attempt_places(r_key);
+        assert_eq!(r_places.len(), 1, "{dump}");
+        match r_places[0] {
+            SelectionPlace::TokenLess(tl_id) => {
+                let row = ast.token_less(tl_id);
+                assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                assert_eq!(row.index, 1, "expected false arm #1:\n{dump}");
+                assert_eq!(line_col(sm, row.loc), (14, 57), "expected `?` loc:\n{dump}");
+            }
+            other => panic!("expected ConditionalArm#1 for R<int*&>, got {other:?}:\n{dump}"),
         }
+    });
+
+    // 5. `ConditionalArm` rows are emitted ONLY in `-fkiln-written-ref-keys`
+    //    mode AND ONLY when at least one attempt attaches to that arm.
+    let keys_off = ParseOptions {
+        written_refs: true,
+        written_ref_keys: false,
+        verify_written_refs: false,
+        std: kiln_lex::Std::Cxx20,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src_ret_isolation, &keys_off, 0, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            !ast.token_less_selections().any(|r| r.role == TokenLessRole::ConditionalArm),
+            "keys-off mode must emit zero ConditionalArm rows:\n{dump}"
+        );
+    });
+    let src_no_attempts = "\
+struct Plain { Plain(); Plain(const Plain&); };
+Plain make_plain();
+int h_plain(bool b, Plain* p) { (void)(b ? *p : make_plain()); return 0; }
+";
+    with_ast_options(src_no_attempts, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            !ast.token_less_selections().any(|r| r.role == TokenLessRole::ConditionalArm),
+            "attempt-free conditional arm must emit zero ConditionalArm rows:\n{dump}"
+        );
     });
 }
 

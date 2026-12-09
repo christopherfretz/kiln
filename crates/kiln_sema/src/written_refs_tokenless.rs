@@ -1784,14 +1784,19 @@ impl Sema<'_, '_> {
     }
 
     /// Records a conditional-operator arm copy/unification conversion
-    /// (`[expr.cond]/4`, `[expr.cond]/7`) at the `?` operator's `loc` for arm
-    /// `arm_index` (`0` = true operand, `1` = false operand).
+    /// (`[expr.cond]/4`, `[expr.cond]/6`, `[expr.cond]/7`) at the `?`
+    /// operator's `loc` for arm `arm_index` (`0` = true operand, `1` = false
+    /// operand). Emitted only when `-fkiln-written-ref-keys` is enabled and an
+    /// attempt links to this arm (never in keys-off mode).
     pub(crate) fn note_token_less_conditional_arm(
         &mut self,
         conv_expr: ExprId,
         loc: Loc,
         arm_index: u32,
     ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
         let mut inner = conv_expr;
         while self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
             inner = self.ast.exprs.operand(inner);

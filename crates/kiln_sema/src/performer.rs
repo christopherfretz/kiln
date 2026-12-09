@@ -732,20 +732,35 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// Resolves the carried `PatternNode::ExprType` entry for a type-naming
-    /// expression `expr` into the current home's [`Performer`].
+    /// Resolves the `ExprType` entry for a type-naming expression `expr`
+    /// (transient `local_expr_types`, else carried `PatternNode::ExprType`)
+    /// into the current home's [`Performer`].
     #[inline]
     pub(crate) fn expr_type_performer(&self, expr: ExprId) -> Option<Performer> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        if let Some(&(entry, head)) = self.key_scopes.local_expr_types.get(&expr)
+            && entry.index() < self.ast.written_refs.len()
+        {
+            return self.performer_for_pattern_entry(entry, head, SiteKind::TypeHead);
+        }
         self.pattern_node_performer(PatternNode::ExprType(expr), SiteKind::TypeHead)
     }
 
-    /// Resolves the carried operand/operator/callee row for expression `expr`
-    /// (`PatternNode::ExprRow`, else `PatternNode::Expr`, else
-    /// `PatternNode::Oper(expr, 0)`) into the current home's [`Performer`].
+    /// Resolves the operand/operator/callee row for expression `expr`
+    /// (transient `local_expr_rows`, else carried `PatternNode::ExprRow`,
+    /// else `PatternNode::Expr`, else `PatternNode::Oper(expr, 0)`) into the
+    /// current home's [`Performer`].
     #[inline]
     pub(crate) fn expr_row_performer(&self, expr: ExprId) -> Option<Performer> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
+        }
+        if let Some(&(entry, head)) = self.key_scopes.local_expr_rows.get(&expr)
+            && entry.index() < self.ast.written_refs.len()
+        {
+            return self.performer_for_pattern_entry(entry, head, SiteKind::ExprRow);
         }
         self.pattern_node_performer(PatternNode::ExprRow(expr), SiteKind::ExprRow)
             .or_else(|| self.pattern_node_performer(PatternNode::Expr(expr), SiteKind::ExprRow))
