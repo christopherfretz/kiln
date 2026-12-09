@@ -28,12 +28,12 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
-    SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    AttemptOwner, DeduceMode, DeductionExtra, DeductionStep, DependentLookupKind, FailReason,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
+    RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -3028,12 +3028,16 @@ impl Sema<'_, '_> {
     /// ([`WrittenRefs::note_deduction_passed`]), so a failed attempt and a
     /// passing one disagree in either order. `end` is the identity the
     /// attempt itself failed or was rejected at: its own repeat comparison
-    /// covers it, so a pass with that identity is not recorded. A shadow
+    /// covers it, so a pass with that identity is not recorded. A pass at
+    /// the `Deduce` step carries `mode`, what the attempt's explicit
+    /// arguments substituted into P: a failure there in another mode
+    /// substituted something else under the same identity. A shadow
     /// replay or an image build records nothing.
     pub(crate) fn note_deduction_passes(
         &mut self,
         template: DeclId,
         explicit_count: usize,
+        mode: DeduceMode,
         passes: &[(ArgListId, DeductionStep, usize)],
         end: Option<(ArgListId, DeductionStep, usize)>,
     ) {
@@ -3057,7 +3061,8 @@ impl Sema<'_, '_> {
         for &pass in passes {
             let Some(id) = identity(self, pass) else { continue };
             if Some(id) != end {
-                self.ast.written_refs.note_deduction_passed(template, id.0, id.1);
+                let mode = if pass.1 == DeductionStep::Deduce { mode } else { DeduceMode::Neutral };
+                self.ast.written_refs.note_deduction_passed(template, id.0, mode.tag(id.1));
             }
         }
     }

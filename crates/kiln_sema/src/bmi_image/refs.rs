@@ -34,17 +34,17 @@ use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, KnownDivergence,
-    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
-    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
-    SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation,
-    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEPENDENT, TokenLessCause,
-    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, search_names, search_reversible,
+    AdlSet, AdlSetId, DeduceMode, DeductionExtra, DeductionStep, FailReason, FoundDecl, FoundSetId,
+    KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
+    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
+    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -338,6 +338,10 @@ pub(super) struct RefsRec {
     /// as delegation records of kind `Deduction`; one the image cannot carry
     /// is counted in `keys_left_out`.
     key_passes: Vec<DelegRec>,
+    /// The modes the unit's `Deduce`-step `Failed` keys failed in, as
+    /// tagged delegation records of kind `Deduction` (§18.14.12, WP-5001);
+    /// one the image cannot carry is counted in `keys_left_out`.
+    key_fail_modes: Vec<DelegRec>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -1409,21 +1413,28 @@ impl Writer<'_, '_, '_> {
                 out.key_outer_bounds.push(OuterBoundRec { decl: dw, entries: out_entries });
             }
         }
-        // Carry the passed `Deduction` steps (WP-5001): one the image cannot
-        // name leaves the importer's keys incomplete, like a key left out.
-        for d in t.deduction_passed_sorted() {
-            let rec = (|| {
-                Some(DelegRec {
-                    kind: SubstKind::Deduction as u8,
-                    accounted_attempt: false,
-                    template: self.ref_word(d.template)?,
-                    args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
-                    extra: d.deduction()?.encode(),
-                })
-            })();
-            match rec {
-                Some(rec) => out.key_passes.push(rec),
-                None => out.keys_left_out[0] += 1,
+        // Carry the passed `Deduction` steps and the modes failed keys
+        // failed in (WP-5001): one the image cannot name leaves the
+        // importer's keys incomplete, like a key left out.
+        for (fail, list) in
+            [(false, t.deduction_passed_sorted()), (true, t.deduction_failed_modes_sorted())]
+        {
+            for d in list {
+                let rec = (|| {
+                    DeduceMode::tagged_ok(d.extra)?;
+                    Some(DelegRec {
+                        kind: SubstKind::Deduction as u8,
+                        accounted_attempt: false,
+                        template: self.ref_word(d.template)?,
+                        args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
+                        extra: d.extra,
+                    })
+                })();
+                match (rec, fail) {
+                    (Some(rec), false) => out.key_passes.push(rec),
+                    (Some(rec), true) => out.key_fail_modes.push(rec),
+                    (None, _) => out.keys_left_out[0] += 1,
+                }
             }
         }
         key_map
@@ -2115,11 +2126,13 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(spec);
         }
     }
-    b.len(t.key_passes.len());
-    for d in &t.key_passes {
-        b.u32(d.template);
-        b.args(&d.args);
-        b.u32(d.extra);
+    for list in [&t.key_passes, &t.key_fail_modes] {
+        b.len(list.len());
+        for d in list {
+            b.u32(d.template);
+            b.args(&d.args);
+            b.u32(d.extra);
+        }
     }
 }
 
@@ -2486,14 +2499,17 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         t.key_outer_bounds.push(OuterBoundRec { decl, entries });
     }
-    for _ in 0..r.count(4 + 4 + 4)? {
-        t.key_passes.push(DelegRec {
-            kind: SubstKind::Deduction as u8,
-            accounted_attempt: false,
-            template: r.u32()?,
-            args: r.args_with_holes(false)?,
-            extra: r.u32()?,
-        });
+    for fail in [false, true] {
+        for _ in 0..r.count(4 + 4 + 4)? {
+            let d = DelegRec {
+                kind: SubstKind::Deduction as u8,
+                accounted_attempt: false,
+                template: r.u32()?,
+                args: r.args_with_holes(false)?,
+                extra: r.u32()?,
+            };
+            if fail { t.key_fail_modes.push(d) } else { t.key_passes.push(d) }
+        }
     }
     Ok(())
 }
@@ -3131,19 +3147,28 @@ fn keys_ok(
                 && !ob.entries.is_empty()
                 && ob.entries.iter().all(|&[e, spec]| e < ne && word_ok(spec))
         })
-        && t.key_passes.iter().all(|d| {
-            d.kind == SubstKind::Deduction as u8
-                && !d.accounted_attempt
-                && word_ok(d.template)
-                && list_ok(&d.args, false)
-                && key_extra_ok(img, SubstKind::Deduction, d.template, d.extra, word_ok)
+        && [(false, &t.key_passes), (true, &t.key_fail_modes)].into_iter().all(|(fail, list)| {
+            // A pass carries a mode exactly on the `Deduce` step; a failed
+            // key's mode is only recorded on that step.
+            list.iter().all(|d| {
+                let (raw, mode) = DeduceMode::split(d.extra);
+                let deduce =
+                    DeduceMode::tagged_ok(d.extra).is_some_and(|e| e.step == DeductionStep::Deduce);
+                d.kind == SubstKind::Deduction as u8
+                    && !d.accounted_attempt
+                    && word_ok(d.template)
+                    && list_ok(&d.args, false)
+                    && key_extra_ok(img, SubstKind::Deduction, d.template, raw, word_ok)
+                    && if fail { deduce } else { deduce != (mode == DeduceMode::Neutral) }
+            })
         })
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
                 && t.key_regions.is_empty()
                 && t.key_outer_bounds.is_empty()
-                && t.key_passes.is_empty()))
+                && t.key_passes.is_empty()
+                && t.key_fail_modes.is_empty()))
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -3961,20 +3986,25 @@ impl Sema<'_, '_> {
                 refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
-        // The exporter's passed `Deduction` steps (§18.14.12, WP-5001): an
-        // imported failed key one of them contradicts, or the importer's
-        // own, is `diverged`.
-        for d in &t.key_passes {
-            let pass = (|| {
-                let template = self.ast.first(dec(d.template)?);
-                let args = self.image_key_args(img, tys, cx.ids, &d.args, false)?;
-                Some((template, args))
-            })();
-            match pass {
-                Some((template, args)) => {
-                    self.ast.written_refs.note_deduction_passed(template, args, d.extra);
+        // The exporter's passed `Deduction` steps and the modes its failed
+        // keys failed in (§18.14.12, WP-5001): an imported failed key a pass
+        // contradicts, or the importer's own, is `diverged`.
+        for (fail, list) in [(false, &t.key_passes), (true, &t.key_fail_modes)] {
+            for d in list {
+                let pass = (|| {
+                    let template = self.ast.first(dec(d.template)?);
+                    let args = self.image_key_args(img, tys, cx.ids, &d.args, false)?;
+                    Some((template, args))
+                })();
+                let refs = &mut self.ast.written_refs;
+                match pass {
+                    Some((template, args)) if fail => {
+                        let (extra, mode) = DeduceMode::split(d.extra);
+                        refs.note_deduction_failed_mode(template, args, extra, mode);
+                    }
+                    Some((template, args)) => refs.note_deduction_passed(template, args, d.extra),
+                    None => left_keys += 1,
                 }
-                None => left_keys += 1,
             }
         }
         if left_keys != 0 {
@@ -4492,6 +4522,18 @@ mod tests {
             args: pass.args.clone(),
             extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
         });
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
+        let rec = |extra| DelegRec {
+            kind: SubstKind::Deduction as u8,
+            accounted_attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra,
+        };
+        let (passed, failed) =
+            (rec(DeduceMode::Params.tag(deduce)), rec(DeduceMode::Whole.tag(deduce)));
+        t.key_passes.push(passed);
+        t.key_fail_modes.push(failed);
         img
     }
 
@@ -4545,11 +4587,29 @@ mod tests {
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
             ("unknown passed deduction step", |t| t.key_passes[0].extra = 0),
             ("passed step of a non-template", |t| t.key_passes[0].template = LEX_TU),
+            ("mode on a passed step but Deduce", |t| {
+                t.key_passes[0].extra = DeduceMode::Params.tag(t.key_passes[0].extra);
+            }),
+            ("passed Deduce step without a mode", |t| {
+                t.key_passes[1].extra = DeduceMode::split(t.key_passes[1].extra).0;
+            }),
+            ("failed mode on a step but Deduce", |t| {
+                t.key_fail_modes[0].extra = t.key_passes[0].extra;
+            }),
+            ("failed mode of a non-template", |t| t.key_fail_modes[0].template = LEX_TU),
             ("passed step with keys off", |t| {
                 t.keys.clear();
                 t.key_rows.clear();
                 t.key_regions.clear();
                 t.key_outer_bounds.clear();
+                t.keys_on = false;
+            }),
+            ("failed mode with keys off", |t| {
+                t.keys.clear();
+                t.key_rows.clear();
+                t.key_regions.clear();
+                t.key_outer_bounds.clear();
+                t.key_passes.clear();
                 t.keys_on = false;
             }),
         ];

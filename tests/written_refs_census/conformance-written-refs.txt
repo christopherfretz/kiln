@@ -1,4 +1,4 @@
-files=382
+files=383
 spec-misses=14
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 8  discarded-no-key 1
 withheld-run=141
@@ -12,7 +12,7 @@ kind=alias keys=106 complete=103 no-account=0 rows=114 unkeyed=11 failed=30 reje
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=deduce keys=80 complete=51 no-account=0 rows=83 unkeyed=0 failed=78 rejected=2 diverged=29
+kind=deduce keys=85 complete=55 no-account=0 rows=88 unkeyed=0 failed=83 rejected=2 diverged=30
   unaccounted by role:   expr 1
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -118,6 +118,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=B
   kind=deduce unaccounted=1 no-account=0 tus=1 template=f7
   kind=deduce unaccounted=1 no-account=0 tus=1 template=fwd
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=h
   kind=deduce unaccounted=1 no-account=0 tus=1 template=p1
   kind=deduce unaccounted=1 no-account=0 tus=1 template=p2
   kind=deduce unaccounted=1 no-account=0 tus=1 template=p3
@@ -214,6 +215,7 @@ diverged keys by template:
   kind=alias keys=1 tus=1 template=B
   kind=deduce keys=1 tus=1 template=f7
   kind=deduce keys=1 tus=1 template=fwd
+  kind=deduce keys=1 tus=1 template=h
   kind=deduce keys=1 tus=1 template=p1
   kind=deduce keys=1 tus=1 template=p2
   kind=deduce keys=1 tus=1 template=p3

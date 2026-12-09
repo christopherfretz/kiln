@@ -1887,7 +1887,14 @@ struct SubstTable {
     /// failure (§18.14.12, WP-5001), as delegation records. A committed
     /// attempt key one of them contradicts is `diverged`, whichever ran
     /// first. Carried in snapshots and declaration images; never dumped.
+    /// A `Deduce`-step pass carries the [`DeduceMode`] it substituted in,
+    /// any other step `Neutral`.
     deduction_passed: FxHashSet<SubstDelegation>,
+    /// The [`DeduceMode`]s a committed `Failed` `Deduction` key at the
+    /// `Deduce` step failed in, its identity tagged with each (§18.14.12,
+    /// WP-5001): a pass contradicts the key only in a mode it failed in, or
+    /// in any mode when it failed `Neutral`. Carried with the passes.
+    deduction_failed_modes: FxHashSet<SubstDelegation>,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -2714,6 +2721,59 @@ impl DeductionExtra {
             return None;
         }
         Some(Self { step, explicit_count: (extra >> 16) as u8, index })
+    }
+}
+
+/// What a `Deduce`-step substitution of a function template deduction
+/// covered (§18.14.12, WP-5001), tagged onto a passed step or a failed
+/// key's run in `extra`'s top two bits ([`Self::tag`]). The explicit
+/// arguments substituted into P substitute the parameter types (and a
+/// dependent leading return type) for a call or a conversion, the whole
+/// function type for a target type or a template-id without a call, and
+/// the whole type but its exception specification for a declaration: a
+/// step that passes in one mode says nothing of another, though the
+/// identity is the same. `Neutral` is a failure every mode would repeat
+/// (the associated constraints) and every step but `Deduce`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeduceMode {
+    /// Not mode-specific.
+    Neutral = 0,
+    /// The parameter types (and a dependent leading return type).
+    Params = 1,
+    /// The whole function type.
+    Whole = 2,
+    /// The whole function type but its exception specification.
+    WholeNoExc = 3,
+}
+
+impl DeduceMode {
+    /// The modes a `Deduce`-step pass carries.
+    pub const SPECIFIC: [Self; 3] = [Self::Params, Self::Whole, Self::WholeNoExc];
+    const SHIFT: u32 = 30;
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this mode.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(3 << Self::SHIFT) | (self as u32) << Self::SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// mode.
+    pub const fn split(extra: u32) -> (u32, Self) {
+        let mode = match extra >> Self::SHIFT {
+            0 => Self::Neutral,
+            1 => Self::Params,
+            2 => Self::Whole,
+            _ => Self::WholeNoExc,
+        };
+        (extra & !(3 << Self::SHIFT), mode)
+    }
+
+    /// Whether a tagged `extra` is a valid [`DeductionExtra`] with a mode
+    /// only on the `Deduce` step.
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, mode) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        (mode == Self::Neutral || d.step == DeductionStep::Deduce).then_some(d)
     }
 }
 

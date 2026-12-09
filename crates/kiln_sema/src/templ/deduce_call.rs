@@ -10,7 +10,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
 use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::written_refs::{DeductionStep, FailReason, SubstKind};
+use kiln_ast::written_refs::{DeduceMode, DeductionStep, FailReason, SubstKind};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -84,6 +84,13 @@ struct DeductionScope {
     /// Whether [`Self::pass`] records: `eligible` but for resolution
     /// trials, whose substitutions are real evidence too.
     passes_on: bool,
+    /// What this attempt's explicit arguments substituted into P
+    /// (§18.14.12, WP-5001): its `Deduce`-step passes and failures carry
+    /// it, so a pass contradicts only a failure that substituted the same.
+    mode: DeduceMode,
+    /// The `Deduce`-step failure is the associated constraints', which
+    /// every mode checks the same (`DeduceMode::Neutral`).
+    neutral_fail: bool,
 }
 
 enum DeductionScopeOutcome {
@@ -149,6 +156,16 @@ impl DeductionScope {
                 | DeductionScopeOutcome::Rejected { args, step, index, .. },
             ) => Some((args, step, index)),
             Some(DeductionScopeOutcome::Aborted) | None => None,
+        }
+    }
+
+    /// The mode a `Deduce`-step failure of this attempt failed in.
+    fn failed_mode(&self) -> Option<DeduceMode> {
+        match self.outcome {
+            Some(DeductionScopeOutcome::Failed { step: DeductionStep::Deduce, .. }) => {
+                Some(if self.neutral_fail { DeduceMode::Neutral } else { self.mode })
+            }
+            _ => None,
         }
     }
 }
@@ -584,15 +601,21 @@ impl Sema<'_, '_> {
             outcome: None,
             passes: Vec::new(),
             passes_on,
+            mode: DeduceMode::Params,
+            neutral_fail: false,
         };
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
         self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let (Some(k), Some(mode)) = (key, dscope.failed_mode()) {
+            self.ast.written_refs.note_deduction_key_mode(k, mode);
+        }
         if !dscope.passes.is_empty() {
             let end = if r.is_ok() { None } else { dscope.end() };
-            self.note_deduction_passes(dscope.ft, dscope.explicit_count, &dscope.passes, end);
+            let (ft, count) = (dscope.ft, dscope.explicit_count);
+            self.note_deduction_passes(ft, count, dscope.mode, &dscope.passes, end);
         }
         if let Some(k) = key {
             self.note_selection_attempt_key(k);
@@ -1114,6 +1137,11 @@ impl Sema<'_, '_> {
                 DeduceTarget::None => call.is_none(),
                 DeduceTarget::Conversion(_) => false,
             } && !fn_has_pack;
+            dscope.mode = match target {
+                _ if !whole => DeduceMode::Params,
+                DeduceTarget::Decl(_) => DeduceMode::WholeNoExc,
+                _ => DeduceMode::Whole,
+            };
             // A call substitutes the leading return type too. clang
             // substitutes a trailing one as well, after the parameter
             // types. Check the closures it numbers (§3.5, WP-1086) and
@@ -1876,6 +1904,7 @@ impl Sema<'_, '_> {
                 let canonical = self.ast.types.canonical_args(sugared);
                 self.key_scope_delegate_to(id, SubstKind::Satisfaction, ft, canonical, 0);
                 dscope.fail(sugared, DeductionStep::Deduce, 0, FailReason::CONSTRAINT, None);
+                dscope.neutral_fail = true;
             } else {
                 dscope.abort();
             }
