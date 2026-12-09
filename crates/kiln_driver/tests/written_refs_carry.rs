@@ -11740,3 +11740,220 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
         }
     }
 }
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4986): `SubstKind::BaseClause` keys
+/// close the accounts of real libstdc++ `<type_traits>` instantiations whose
+/// bases use value-dependent template arguments (`__is_empty`, `__is_final`,
+/// `__is_constructible`, `__is_trivially_copyable`, signedness/destructibility
+/// helpers) and `decltype` call-deduction bases (`std::conjunction`,
+/// `std::disjunction`, `std::negation`) at both clang-compat 19 and 22.
+#[test]
+fn wp4986_libstdcxx_type_traits_base_clause_keys_close_accounts() {
+    let dir = scratch("wp4986-libstdcxx-traits");
+    let src = "\
+#include <type_traits>
+struct C {};
+bool destructible_c = std::is_destructible<C>::value;
+struct Empty {};
+struct Final final {};
+struct NonEmpty { int x; };
+template<class T, bool = std::is_destructible<T>::value> struct HoldDtor {};
+template<class T, bool = std::is_empty<T>::value> struct HoldEmpty {};
+template<class T, bool = std::is_final<T>::value> struct HoldFinal {};
+template<class T, bool = std::is_constructible<T, int>::value> struct HoldCtor {};
+template<class T, bool = std::is_trivially_copyable<T>::value> struct HoldTriv {};
+template<class T, bool = std::is_signed<T>::value> struct HoldSigned {};
+template<class T, bool = std::conjunction<std::is_empty<T>, std::is_final<T>>::value> struct HoldConj {};
+template<class T, bool = std::disjunction<std::is_empty<T>, std::is_final<T>>::value> struct HoldDisj {};
+template<class T, bool = std::negation<std::conjunction<std::is_empty<T>, std::is_final<T>>>::value> struct HoldNotConj {};
+template<class T, bool = std::is_invocable_r<int, int(*)(T), T>::value> struct HoldInvoc {};
+HoldDtor<C> hd_c;
+HoldDtor<int> hd;
+HoldEmpty<Empty> he;
+HoldFinal<Final> hf;
+HoldCtor<int> hc;
+HoldTriv<NonEmpty> ht;
+HoldSigned<int> hs;
+HoldConj<Final> hconj;
+HoldDisj<Final> hdisj;
+HoldNotConj<Final> hnotconj;
+HoldInvoc<int> hinvoc;
+";
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+
+    for (std_flag, compat) in
+        [("-std=c++17", "-fclang-compat=19"), ("-std=c++20", "-fclang-compat=22")]
+    {
+        let o = Command::new(kilnpp())
+            .args([
+                std_flag,
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t.cpp",
+            ])
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(0), "{std_flag} {compat} failed:\n{stderr}");
+        let bad: Vec<&str> = stdout
+            .lines()
+            .filter(|l| {
+                l.contains("unaccounted-misses=")
+                    || l.contains("unaccounted-delegation=")
+                    || (l.starts_with("keys  key=")
+                        && l.contains("unaccounted=")
+                        && !l.contains("unaccounted=0"))
+            })
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{std_flag} {compat}: unexpected unaccounted keys:\n{}\n",
+            bad.join("\n")
+        );
+        assert!(
+            stdout.lines().any(|l| l.starts_with("keys  key=base-clause:")),
+            "{std_flag} {compat}: expected base-clause keys in dump"
+        );
+        assert!(
+            stdout.lines().any(|l| {
+                l.starts_with("keys  key=default:std::__is_destructible_safe@")
+                    && l.contains("<C>")
+                    && l.contains("unaccounted=0")
+            }),
+            "{std_flag} {compat}: expected accounted std::__is_destructible_safe<C> default key"
+        );
+    }
+}
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4986): `SubstKind::BaseClause` keys,
+/// their `RegionPart::BaseClause` spans (including forward-declared class
+/// templates defined later), and their delegations round-trip cleanly through
+/// both PCH snapshots and BMI declaration images for warm and cold callers.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies warm and cold BaseClause keys across PCH restore, BMI image, and BMI replay"
+)]
+fn wp4986_base_clause_keys_round_trip_pch_and_bmi() {
+    let dir = scratch("wp4986-base-clause-carry");
+    let pch_header = "\
+template<bool B> struct BoolB { static constexpr bool value = B; using type = int; };
+struct TrueTag { static constexpr bool value = true; };
+struct FalseTag { static constexpr bool value = false; };
+template<class T> struct SizeBase;
+template<class T> struct SizeBase : BoolB<sizeof(T) == 4> {};
+template<class T> auto pick_sfinae(int) -> decltype(T::tag, TrueTag{});
+template<class T> FalseTag pick_sfinae(...);
+template<class T> struct DecltypeSfinae : decltype(pick_sfinae<T>(0)) {};
+struct HasTag { static constexpr int tag = 1; };
+struct NoTag {};
+template<class T, bool = SizeBase<T>::value> struct HoldSize {};
+template<class T, bool = DecltypeSfinae<T>::value> struct HoldSfinae {};
+inline SizeBase<int> warm_size;
+inline DecltypeSfinae<NoTag> warm_sfinae;
+";
+    let pch_consumer = "\
+HoldSize<int> hs_warm;
+HoldSize<double> hs_cold;
+HoldSfinae<NoTag> hf_warm;
+HoldSfinae<HasTag> hf_cold;
+";
+    let bmi_header = "\
+template<bool B> struct BoolB { using type = int; };
+template<class T> struct SizeBase;
+template<class T> struct SizeBase : BoolB<sizeof(T) == sizeof(int)> {};
+template<class T, class = typename SizeBase<T>::type> struct HoldSize {};
+inline SizeBase<int> warm_size;
+";
+    let bmi_consumer = "\
+import m;
+HoldSize<int> hs_warm;
+HoldSize<double> hs_cold;
+";
+    std::fs::write(dir.join("h.h"), pch_header).unwrap();
+    std::fs::write(dir.join("use.cpp"), pch_consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{bmi_header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), bmi_consumer).unwrap();
+
+    let run = |args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    let check = |o: Out, receipt: Option<&str>, required: &[&str]| -> String {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        if let Some(r) = receipt {
+            assert!(o.stderr.contains(r), "{}", o.stderr);
+        }
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        for needle in required {
+            assert!(o.stdout.contains(needle), "missing {needle:?} in:\n{}", o.stdout);
+        }
+        assert!(!o.stdout.contains("unaccounted-misses="), "{}", o.stdout);
+        assert!(!o.stdout.contains("unaccounted-delegation="), "{}", o.stdout);
+        o.stdout
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+
+    let pch = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let _ = check(
+        run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        Some("snapshot matches; restoring it"),
+        &[
+            "keys  key=base-clause:SizeBase@",
+            "<int> rows=0 unaccounted=0",
+            "<double> rows=0 unaccounted=0",
+            "keys  key=base-clause:DecltypeSfinae@",
+            "<NoTag> rows=1 unaccounted=0",
+            "<NoTag> delegation=deduce:pick_sfinae(",
+            "<HasTag> rows=1 unaccounted=0",
+            "keys  key=default:HoldSize@",
+            "keys  key=default:HoldSfinae@",
+        ],
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let bmi_required = &[
+        "keys  key=base-clause:SizeBase@",
+        "<int> rows=0 unaccounted=0",
+        "<double> rows=0 unaccounted=0",
+        "keys  key=default:HoldSize@",
+    ];
+    let via_image = check(
+        run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        Some("imported 'm' from its declaration image"),
+        bmi_required,
+    );
+    let via_replay = check(
+        run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        None,
+        bmi_required,
+    );
+    assert_eq!(via_image, via_replay);
+}

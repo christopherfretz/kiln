@@ -3352,6 +3352,32 @@ impl Substituter<'_, '_, '_> {
         // with the class).
         let bases: Vec<kiln_ast::decl::BaseSpec> =
             self.sema.ast.decls.bases(def, &self.sema.ast.lists).copied().collect();
+        let base_key_scope = if !bases.is_empty()
+            && self.sema.ast.written_refs.subst_keys_on()
+            && self.sema.inst.stack.frames.last().is_some_and(|f| {
+                f.key_scope == 0
+                    && f.entity == spec
+                    && matches!(f.kind, FrameKind::ClassInstantiation | FrameKind::MemberClass)
+            })
+            && self
+                .sema
+                .ast
+                .written_refs
+                .has_subst_region_for(def, kiln_ast::written_refs::SubstKind::BaseClause)
+            && self.sema.def_has_non_pure_dependent_base(def)
+            && let Some((template, args)) = self.sema.base_clause_key_identity(spec)
+        {
+            self.sema.key_scope_open_with_region(
+                kiln_ast::written_refs::SubstKind::BaseClause,
+                template,
+                def,
+                args,
+                0,
+                None,
+            )
+        } else {
+            None
+        };
         let mut specs = Vec::with_capacity(bases.len());
         let mut anns: Vec<Vec<AnnId>> = Vec::new();
         let mut base_places: Vec<Option<crate::performer::Performer>> = Vec::new();
@@ -3499,6 +3525,15 @@ impl Substituter<'_, '_, '_> {
         }
         if differs && let Some(pat) = pat_bases {
             self.sema.ast.clause_extents.record_bases(spec, pat.colon, expanded_bases);
+        }
+        if let Some(ks) = base_key_scope {
+            let ok = !failed && !specs.iter().any(|b| self.sema.is_error_type(b.ty));
+            if ok && self.sema.key_scope_records(ks) {
+                let root: Vec<kiln_ast::written_refs::RootSlot> =
+                    specs.iter().map(|b| kiln_ast::written_refs::RootSlot::ty(b.ty)).collect();
+                self.sema.key_scope_set_root(ks, &root);
+            }
+            self.sema.key_scope_close_as(ks, ok, kiln_ast::written_refs::SubstOutcome::Substituted);
         }
         (specs, anns, base_places, failed)
     }

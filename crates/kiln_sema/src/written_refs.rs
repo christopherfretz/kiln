@@ -2296,7 +2296,9 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(k.kind, SubstKind::PartialMatch | SubstKind::BaseClause)
+                {
                     emit_err(
                         at,
                         format!(

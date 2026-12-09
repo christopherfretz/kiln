@@ -15243,6 +15243,10 @@ static_assert(!CADtorDecltype<WrongD>);
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks pure values, base-clause delegations, and impure controls at compat 19 and 22"
+)]
 fn pure_dependent_values_and_bases_close_key_accounts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -15255,6 +15259,8 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
             let mut pure_defaults = 0;
             let mut dtor_sat = 0;
             let mut dtor_unsat = 0;
+            let mut base_delegated = 0;
+            let mut base_clause_keys = 0;
             let mut impure_missed = 0;
             for (id, key) in refs.subst_keys() {
                 let decl = ast.decls.get(key.template);
@@ -15291,7 +15297,64 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                         assert_eq!(refs.subst_misses(id), 0, "compat {compat}");
                         dtor_unsat += 1;
                     }
-                    (SubstKind::Satisfaction, Some("BoxFour" | "ViaWrapper"), _)
+                    (SubstKind::Satisfaction, Some("ViaWrapper"), _) => {
+                        assert_eq!(key.unaccounted(), Some(0), "ViaWrapper compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "ViaWrapper compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::BaseClause
+                                    && ast
+                                        .decls
+                                        .get(d.template)
+                                        .name()
+                                        .as_ident()
+                                        .map(|n| ast.symbols().as_str(n))
+                                        == Some("BaseTrait")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "ViaWrapper must delegate to BaseClause(BaseTrait) compat {compat}"
+                        );
+                        base_delegated += 1;
+                    }
+                    (SubstKind::PartialMatch, Some("MatchSibling"), _) => {
+                        assert_eq!(key.unaccounted(), Some(0), "MatchSibling compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "MatchSibling compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::BaseClause
+                                    && ast
+                                        .decls
+                                        .get(d.template)
+                                        .name()
+                                        .as_ident()
+                                        .map(|n| ast.symbols().as_str(n))
+                                        == Some("SiblingImpure")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "MatchSibling must delegate to BaseClause(SiblingImpure) compat {compat}"
+                        );
+                        base_delegated += 1;
+                    }
+                    (SubstKind::BaseClause, Some("BaseTrait" | "SiblingImpure"), _) => {
+                        assert_eq!(key.unaccounted(), Some(0), "{name:?} compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::Satisfaction
+                                    && ast
+                                        .decls
+                                        .get(d.template)
+                                        .name()
+                                        .as_ident()
+                                        .map(|n| ast.symbols().as_str(n))
+                                        == Some("HasBar")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "{name:?} must delegate to Satisfaction(HasBar) compat {compat}"
+                        );
+                        base_clause_keys += 1;
+                    }
+                    (SubstKind::Satisfaction, Some("BoxFour"), _)
                     | (
                         SubstKind::Satisfaction,
                         None,
@@ -15303,8 +15366,7 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                             "UseOr" | "UseNeg" | "UseEq" | "UseCmp" | "UseCondEnum" | "UseCondConv",
                         ),
                         _,
-                    )
-                    | (SubstKind::PartialMatch, Some("MatchSibling"), _) => {
+                    ) => {
                         assert_eq!(key.unaccounted(), Some(1), "{name:?}/{ctx_name:?}");
                         assert_eq!(refs.subst_misses(id), 1, "{name:?}/{ctx_name:?}");
                         impure_missed += 1;
@@ -15313,9 +15375,232 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                 }
             }
             assert_eq!(
-                (pure_partial, pure_defaults, dtor_sat, dtor_unsat, impure_missed),
-                (1, 8, 1, 1, 14),
+                (
+                    pure_partial,
+                    pure_defaults,
+                    dtor_sat,
+                    dtor_unsat,
+                    base_delegated,
+                    base_clause_keys,
+                    impure_missed,
+                ),
+                (1, 8, 1, 1, 2, 2, 12),
                 "compat {compat}"
+            );
+        });
+    }
+}
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4986): `SubstKind::BaseClause` keys
+/// account for both value-dependent base-specifier arguments and `decltype`
+/// bases, delegate from inheriting callers (warm or cold), and fail closed
+/// for impure constexpr ADL inside base-specifiers and local classes.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies A1 value-dependent bases, A2 decltype bases, forward decls, and soundness controls at compat 19 and 22"
+)]
+fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!("../../../tests/conformance/written_refs/subst-base-clause-keys.cpp");
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut expected_clean_bases = [
+                ("SizeBase", 0usize),
+                ("EmptyBase", 0),
+                ("FinalBase", 0),
+                ("CtorBase", 0),
+                ("TrivBase", 0),
+                ("ExprBase", 0),
+                ("NestedValBase", 0),
+                ("AliasBase", 0),
+                ("PartBase", 0),
+                ("MemberBase", 0),
+                ("DecltypeDirect", 0),
+                ("DecltypeSfinae", 0),
+                ("DecltypeMember", 0),
+                ("DecltypeOp", 0),
+            ];
+            let mut impure_adl_base = 0usize;
+            let mut hold_delegations = [
+                ("HoldSize", "SizeBase", 0usize),
+                ("HoldEmpty", "EmptyBase", 0),
+                ("HoldFinal", "FinalBase", 0),
+                ("HoldCtor", "CtorBase", 0),
+                ("HoldTriv", "TrivBase", 0),
+                ("HoldExpr", "ExprBase", 0),
+                ("HoldNestedVal", "NestedValBase", 0),
+                ("HoldAlias", "AliasBase", 0),
+                ("HoldChain", "SizeBase", 0),
+                ("HoldPart", "PartBase", 0),
+                ("HoldMember", "MemberBase", 0),
+                ("HoldDecltypeDirect", "DecltypeDirect", 0),
+                ("HoldDecltypeSfinae", "DecltypeSfinae", 0),
+                ("HoldDecltypeMember", "DecltypeMember", 0),
+                ("HoldDecltypeOp", "DecltypeOp", 0),
+                ("HoldAdl", "ImpureAdlBase", 0),
+            ];
+            let mut nested_val_delegates_empty = false;
+            let mut sfinae_delegates_deduce = false;
+
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                if key.kind == SubstKind::BaseClause {
+                    assert_eq!(key.outcome, SubstOutcome::Substituted, "compat {compat}:\n{dump}");
+                    assert!(
+                        !refs.subst_root(id).is_empty()
+                            && refs.subst_root(id).iter().all(|slot| slot.as_type().is_some()),
+                        "BaseClause root must record substituted base types (compat {compat}):\n{dump}"
+                    );
+                    if name == Some("ImpureAdlBase") {
+                        assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        impure_adl_base += 1;
+                    } else if let Some((_, count)) =
+                        expected_clean_bases.iter_mut().find(|(n, _)| Some(*n) == name)
+                    {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "BaseClause {name:?} compat {compat}:\n{dump}"
+                        );
+                        assert_eq!(
+                            refs.subst_misses(id),
+                            0,
+                            "BaseClause {name:?} compat {compat}:\n{dump}"
+                        );
+                        *count += 1;
+                    }
+                    if name == Some("NestedValBase")
+                        && refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::BaseClause
+                                && decl_name(d.template) == Some("EmptyBase")
+                                && refs.is_delegation_linked(ast, d)
+                        })
+                    {
+                        nested_val_delegates_empty = true;
+                    }
+                    if name == Some("DecltypeSfinae")
+                        && refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::Deduction
+                                && decl_name(d.template) == Some("pick_sfinae")
+                                && refs.is_delegation_linked(ast, d)
+                        })
+                    {
+                        sfinae_delegates_deduce = true;
+                    }
+                } else if key.kind == SubstKind::DefaultArg
+                    && let Some((_, target, count)) =
+                        hold_delegations.iter_mut().find(|(n, _, _)| Some(*n) == name)
+                {
+                    assert_eq!(
+                        key.unaccounted(),
+                        Some(0),
+                        "DefaultArg {name:?} compat {compat}:\n{dump}"
+                    );
+                    assert_eq!(
+                        refs.subst_misses(id),
+                        0,
+                        "DefaultArg {name:?} compat {compat}:\n{dump}"
+                    );
+                    let deleg = refs.subst_delegations(id).iter().copied().find(|&d| {
+                        d.kind == SubstKind::BaseClause
+                            && decl_name(d.template) == Some(*target)
+                            && refs.is_delegation_linked(ast, d)
+                    });
+                    assert!(
+                        deleg.is_some(),
+                        "{name:?} must delegate to linked BaseClause({target}) (compat {compat}):\n{dump}"
+                    );
+                    if *target == "ImpureAdlBase" {
+                        let target_id = refs.subst_delegation_key(deleg.unwrap()).unwrap();
+                        assert_eq!(
+                            refs.subst_key(target_id).unaccounted(),
+                            Some(1),
+                            "HoldAdl must reach ImpureAdlBase's miss (compat {compat}):\n{dump}"
+                        );
+                    }
+                    *count += 1;
+                }
+            }
+            for (name, count) in expected_clean_bases {
+                let want = usize::from(matches!(name, "EmptyBase" | "DecltypeSfinae")) + 1;
+                assert_eq!(count, want, "BaseClause {name} count (compat {compat}):\n{dump}");
+            }
+            assert_eq!(impure_adl_base, 1, "compat {compat}:\n{dump}");
+            assert!(nested_val_delegates_empty, "compat {compat}:\n{dump}");
+            assert!(sfinae_delegates_deduce, "compat {compat}:\n{dump}");
+            for (name, _, count) in hold_delegations {
+                let want = if name == "HoldDecltypeSfinae" { 2 } else { 1 };
+                assert_eq!(count, want, "DefaultArg {name} count (compat {compat}):\n{dump}");
+            }
+        });
+
+        // Forward-declared class template defined later with a value-dependent
+        // base-clause (tests `key_region_decl` override) plus a local class
+        // inside a function template (must fail closed with a miss).
+        let edge_src = "\
+template<bool B> struct BoolB { static constexpr bool value = B; };
+template<class T> struct Fwd;
+template<class T> struct Fwd : BoolB<sizeof(T) == 4> {};
+template<class T, bool = Fwd<T>::value> struct HoldFwd {};
+HoldFwd<int> hf;
+
+template<class T> struct CheckLocal {
+    template<class U, bool = U::value> struct Inner {};
+    static void go() {
+        struct Local : BoolB<sizeof(T) == 4> {};
+        Inner<Local> x;
+        (void)x;
+    }
+};
+void run_local() { CheckLocal<int>::go(); }
+";
+        with_keys_in_compat(edge_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut saw_fwd_base = false;
+            let mut saw_hold_fwd = false;
+            let mut saw_local_miss = false;
+            for (id, key) in refs.subst_keys() {
+                match (key.kind, decl_name(key.template)) {
+                    (SubstKind::BaseClause, Some("Fwd")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        saw_fwd_base = true;
+                    }
+                    (SubstKind::DefaultArg, Some("HoldFwd")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::BaseClause
+                                    && decl_name(d.template) == Some("Fwd")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "HoldFwd must delegate to BaseClause(Fwd) (compat {compat}):\n{dump}"
+                        );
+                        saw_hold_fwd = true;
+                    }
+                    (SubstKind::DefaultArg, Some("Inner")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "local class base-clause must fail closed (compat {compat}):\n{dump}"
+                        );
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        saw_local_miss = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(
+                saw_fwd_base && saw_hold_fwd && saw_local_miss,
+                "missing edge-case keys (fwd={saw_fwd_base}, hold={saw_hold_fwd}, local={saw_local_miss}, compat={compat}):\n{dump}"
             );
         });
     }

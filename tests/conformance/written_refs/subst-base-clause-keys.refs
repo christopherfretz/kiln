@@ -1,0 +1,288 @@
+16:66-16:67  expr  'V' -> V@16:15 in=BoolBase::value@16:58
+18:53-18:54  type  'T' -> T@18:16 in=SizeBase@18:26
+18:37-18:45  base  'BoolBase' -> BoolBase@16:25 in=SizeBase@18:26
+19:35-19:36  type  'T' -> T@19:16 in=HoldSize@19:53
+19:26-19:34  nns  'SizeBase' -> SizeBase@18:26 in=HoldSize@19:53
+19:39-19:44  expr  'value' -> (dependent) q=19:26 in=HoldSize@19:53 dep-lookup=type-member
+19:39-19:44  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldSize@19:53 naming=SizeBase<int>@18:26
+19:39-19:44  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldSize@19:53<int>#1 naming=SizeBase<int>@18:26
+25:58-25:59  type  'T' -> T@25:16 in=EmptyBase@25:26
+25:38-25:46  base  'BoolBase' -> BoolBase@16:25 in=EmptyBase@25:26
+26:58-26:59  type  'T' -> T@26:16 in=FinalBase@26:26
+26:38-26:46  base  'BoolBase' -> BoolBase@16:25 in=FinalBase@26:26
+27:65-27:66  type  'T' -> T@27:16 in=CtorBase@27:26
+27:37-27:45  base  'BoolBase' -> BoolBase@16:25 in=CtorBase@27:26
+28:70-28:71  type  'T' -> T@28:16 in=TrivBase@28:26
+28:37-28:45  base  'BoolBase' -> BoolBase@16:25 in=TrivBase@28:26
+29:47-29:48  type  'T' -> T@29:16 in=ExprBase@29:26
+29:55-29:56  type  'T' -> T@29:16 in=ExprBase@29:26
+29:53-29:54  operator  '<' -> (dependent) in=ExprBase@29:26 search=operator<:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+29:53-29:54  operator  '<' -> (builtin) spec=ExprBase<int>@29:26 how=builtin names=operator<,operator<=> routes=none
+29:53-29:54  operator  '<' -> (builtin) key=base-clause:ExprBase@29:26<int> how=builtin names=operator<,operator<=> routes=none
+29:37-29:45  base  'BoolBase' -> BoolBase@16:25 in=ExprBase@29:26
+31:36-31:37  type  'T' -> T@31:16 in=HoldEmpty@31:54
+31:26-31:35  nns  'EmptyBase' -> EmptyBase@25:26 in=HoldEmpty@31:54
+31:40-31:45  expr  'value' -> (dependent) q=31:26 in=HoldEmpty@31:54 dep-lookup=type-member
+31:40-31:45  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldEmpty@31:54 naming=EmptyBase<Empty>@25:26
+31:40-31:45  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldEmpty@31:54<Empty>#1 naming=EmptyBase<Empty>@25:26
+32:36-32:37  type  'T' -> T@32:16 in=HoldFinal@32:54
+32:26-32:35  nns  'FinalBase' -> FinalBase@26:26 in=HoldFinal@32:54
+32:40-32:45  expr  'value' -> (dependent) q=32:26 in=HoldFinal@32:54 dep-lookup=type-member
+32:40-32:45  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldFinal@32:54 naming=FinalBase<Final>@26:26
+32:40-32:45  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldFinal@32:54<Final>#1 naming=FinalBase<Final>@26:26
+33:35-33:36  type  'T' -> T@33:16 in=HoldCtor@33:53
+33:26-33:34  nns  'CtorBase' -> CtorBase@27:26 in=HoldCtor@33:53
+33:39-33:44  expr  'value' -> (dependent) q=33:26 in=HoldCtor@33:53 dep-lookup=type-member
+33:39-33:44  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldCtor@33:53 naming=CtorBase<FromInt>@27:26
+33:39-33:44  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldCtor@33:53<FromInt>#1 naming=CtorBase<FromInt>@27:26
+34:35-34:36  type  'T' -> T@34:16 in=HoldTriv@34:53
+34:26-34:34  nns  'TrivBase' -> TrivBase@28:26 in=HoldTriv@34:53
+34:39-34:44  expr  'value' -> (dependent) q=34:26 in=HoldTriv@34:53 dep-lookup=type-member
+34:39-34:44  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldTriv@34:53 naming=TrivBase<Empty>@28:26
+34:39-34:44  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldTriv@34:53<Empty>#1 naming=TrivBase<Empty>@28:26
+35:35-35:36  type  'T' -> T@35:16 in=HoldExpr@35:53
+35:26-35:34  nns  'ExprBase' -> ExprBase@29:26 in=HoldExpr@35:53
+35:39-35:44  expr  'value' -> (dependent) q=35:26 in=HoldExpr@35:53 dep-lookup=type-member
+35:39-35:44  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldExpr@35:53 naming=ExprBase<int>@29:26
+35:39-35:44  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldExpr@35:53<int>#1 naming=ExprBase<int>@29:26
+38:62-38:63  type  'T' -> T@38:16 in=NestedValBase@38:26
+38:52-38:61  nns  'EmptyBase' -> EmptyBase@25:26 in=NestedValBase@38:26
+38:66-38:71  expr  'value' -> (dependent) q=38:52 in=NestedValBase@38:26 dep-lookup=type-member
+38:66-38:71  expr  'value' -> BoolBase<true>::value@16:58 spec=NestedValBase<Final>@38:26 naming=EmptyBase<Final>@25:26
+38:66-38:71  expr  'value' -> BoolBase<true>::value@16:58 key=base-clause:NestedValBase@38:26<Final> naming=EmptyBase<Final>@25:26
+38:51-38:52  operator  '!' -> (dependent) in=NestedValBase@38:26 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+38:51-38:52  operator  '!' -> (builtin) spec=NestedValBase<Final>@38:26 how=builtin routes=none
+38:51-38:52  operator  '!' -> (builtin) key=base-clause:NestedValBase@38:26<Final> how=builtin routes=none
+38:42-38:50  base  'BoolBase' -> BoolBase@16:25 in=NestedValBase@38:26
+39:40-39:41  type  'T' -> T@39:16 in=HoldNestedVal@39:58
+39:26-39:39  nns  'NestedValBase' -> NestedValBase@38:26 in=HoldNestedVal@39:58
+39:44-39:49  expr  'value' -> (dependent) q=39:26 in=HoldNestedVal@39:58 dep-lookup=type-member
+39:44-39:49  expr  'value' -> BoolBase<false>::value@16:58 spec=HoldNestedVal@39:58 naming=NestedValBase<Final>@38:26
+39:44-39:49  expr  'value' -> BoolBase<false>::value@16:58 key=default:HoldNestedVal@39:58<Final>#1 naming=NestedValBase<Final>@38:26
+42:63-42:64  type  'A' -> A@42:24 in=Cond::type@42:56
+43:47-43:48  type  'A' -> A@43:16 in=Cond@43:35
+43:50-43:51  type  'B' -> B@43:25 in=Cond@43:35
+43:35-43:39  spec-target  'Cond' -> Cond@42:43 in=Cond@43:35
+43:68-43:69  type  'B' -> B@43:25 in=Cond::type@43:61
+44:64-44:65  expr  'V' -> V@44:15 in=CondT@44:42
+44:67-44:68  type  'A' -> A@44:24 in=CondT@44:42
+44:70-44:71  type  'B' -> B@44:33 in=CondT@44:42
+44:59-44:63  nns  'Cond' -> Cond@42:43 in=CondT@44:42
+44:74-44:78  type  'type' -> (dependent) q=44:59 in=CondT@44:42 dep-lookup=type-member
+44:74-44:78  type  'type' -> Cond<true, TrueTag, FalseTag>::type@42:56 spec=CondT@44:42
+44:74-44:78  type  'type' -> Cond<true, TrueTag, FalseTag>::type@42:56 key=alias:CondT@44:42<true, TrueTag, FalseTag>
+47:51-47:52  type  'T' -> T@47:16 in=AliasBase@47:26
+47:70-47:77  type  'TrueTag' -> TrueTag@45:8 in=AliasBase@47:26
+47:79-47:87  type  'FalseTag' -> FalseTag@46:8 in=AliasBase@47:26
+47:38-47:43  base  'CondT' -> CondT@44:42 in=AliasBase@47:26
+48:36-48:37  type  'T' -> T@48:16 in=HoldAlias@48:54
+48:26-48:35  nns  'AliasBase' -> AliasBase@47:26 in=HoldAlias@48:54
+48:40-48:45  expr  'value' -> (dependent) q=48:26 in=HoldAlias@48:54 dep-lookup=type-member
+48:40-48:45  expr  'value' -> TrueTag::value@45:40 spec=HoldAlias@48:54 naming=AliasBase<int>@47:26
+48:40-48:45  expr  'value' -> TrueTag::value@45:40 key=default:HoldAlias@48:54<int>#1 naming=AliasBase<int>@47:26
+51:47-51:48  type  'T' -> T@51:16 in=PureOuter@51:26
+51:38-51:46  base  'SizeBase' -> SizeBase@18:26 in=PureOuter@51:26
+52:36-52:37  type  'T' -> T@52:16 in=HoldChain@52:54
+52:26-52:35  nns  'PureOuter' -> PureOuter@51:26 in=HoldChain@52:54
+52:40-52:45  expr  'value' -> (dependent) q=52:26 in=HoldChain@52:54 dep-lookup=type-member
+52:40-52:45  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldChain@52:54 naming=PureOuter<int>@51:26
+52:40-52:45  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldChain@52:54<int>#1 naming=PureOuter<int>@51:26
+55:37-55:45  base  'FalseTag' -> FalseTag@46:8 in=PartBase@55:26
+56:35-56:36  type  'T' -> T@56:16 in=PartBase@56:26
+56:26-56:34  spec-target  'PartBase' -> PartBase@55:26 in=PartBase@56:26
+56:57-56:58  type  'T' -> T@56:16 in=PartBase@56:26
+56:41-56:49  base  'BoolBase' -> BoolBase@16:25 in=PartBase@56:26
+57:35-57:36  type  'T' -> T@57:16 in=HoldPart@57:53
+57:26-57:34  nns  'PartBase' -> PartBase@55:26 in=HoldPart@57:53
+57:39-57:44  expr  'value' -> (dependent) q=57:26 in=HoldPart@57:53 dep-lookup=type-member
+57:39-57:44  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldPart@57:53 naming=PartBase<int *>@56:26
+57:39-57:44  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldPart@57:53<int *>#1 naming=PartBase<int *>@56:26
+61:39-61:40  type  'T' -> T@60:16 in=OuterOwner::MemberBase@61:10
+61:23-61:31  base  'BoolBase' -> BoolBase@16:25 in=OuterOwner::MemberBase@61:10
+63:37-63:38  type  'T' -> T@63:16 in=HoldMember@63:67
+63:26-63:36  nns  'OuterOwner' -> OuterOwner@60:26 in=HoldMember@63:67
+63:41-63:51  nns  'MemberBase' -> (dependent) q=63:26 in=HoldMember@63:67 dep-lookup=type-member
+63:41-63:51  nns  'MemberBase' -> OuterOwner<int>::MemberBase@61:10 spec=HoldMember@63:67
+63:41-63:51  nns  'MemberBase' -> OuterOwner<int>::MemberBase@61:10 key=default:HoldMember@63:67<int>#1
+63:53-63:58  expr  'value' -> (dependent) q=63:41 in=HoldMember@63:67 dep-lookup=type-member
+63:53-63:58  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldMember@63:67 naming=OuterOwner<int>::MemberBase@61:10
+63:53-63:58  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldMember@63:67<int>#1 naming=OuterOwner<int>::MemberBase@61:10
+67:19-67:26  type  'TrueTag' -> TrueTag@45:8 in=pick_direct@67:27
+68:64-68:65  type  'T' -> T@68:16 in=DecltypeDirect@68:26
+68:52-68:63  expr  'pick_direct' -> (dependent) in=DecltypeDirect@68:26 def=1+adl
+68:52-68:63  expr  'pick_direct' def=pick_direct@67:27
+68:52-68:63  expr  'pick_direct' -> pick_direct<int>@67:27 found=pick_direct@67:27 spec=DecltypeDirect<int>@68:26 adl-ns= routes=ord(::->pick_direct@67:27)
+68:52-68:63  expr  'pick_direct' -> pick_direct<int>@67:27 found=pick_direct@67:27 key=base-clause:DecltypeDirect@68:26<int> adl-ns= routes=ord(::->pick_direct@67:27)
+69:41-69:42  type  'T' -> T@69:16 in=HoldDecltypeDirect@69:59
+69:26-69:40  nns  'DecltypeDirect' -> DecltypeDirect@68:26 in=HoldDecltypeDirect@69:59
+69:45-69:50  expr  'value' -> (dependent) q=69:26 in=HoldDecltypeDirect@69:59 dep-lookup=type-member
+69:45-69:50  expr  'value' -> TrueTag::value@45:40 spec=HoldDecltypeDirect@69:59 naming=DecltypeDirect<int>@68:26
+69:45-69:50  expr  'value' -> TrueTag::value@45:40 key=default:HoldDecltypeDirect@69:59<int>#1 naming=DecltypeDirect<int>@68:26
+71:53-71:54  nns  'T' -> T@71:16 in=pick_sfinae@71:24
+71:56-71:59  expr  'tag' -> (dependent) q=71:53 in=pick_sfinae@71:24 dep-lookup=type-member
+71:56-71:59  expr  'tag' -> HasTag::tag@75:38 spec=pick_sfinae<HasTag>@71:24
+71:56-71:59  expr  'tag' -> (unresolved) key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 naming=NoTag@76:8 failed
+71:61-71:68  type  'TrueTag' -> TrueTag@45:8 in=pick_sfinae@71:24
+71:59-71:60  operator  ',' -> (dependent) in=pick_sfinae@71:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+71:59-71:60  operator  ',' -> (builtin) spec=pick_sfinae<HasTag>@71:24 how=builtin adl-ns=:: adl-cls=TrueTag@45:8 adl-bring=::<-TrueTag@45:8 routes=none search=operator,:unqualified+adl()
+72:19-72:27  type  'FalseTag' -> FalseTag@46:8 in=pick_sfinae@72:28
+73:64-73:65  type  'T' -> T@73:16 in=DecltypeSfinae@73:26
+73:52-73:63  expr  'pick_sfinae' -> (dependent) in=DecltypeSfinae@73:26 def=2+adl
+73:52-73:63  expr  'pick_sfinae' def=pick_sfinae@71:24
+73:52-73:63  expr  'pick_sfinae' def=pick_sfinae@72:28
+73:52-73:63  expr  'pick_sfinae' -> pick_sfinae<HasTag>@71:24 found=pick_sfinae@71:24 spec=DecltypeSfinae<HasTag>@73:26 adl-ns= routes=ord(::->pick_sfinae@71:24)
+73:52-73:63  expr  'pick_sfinae' -> pick_sfinae<NoTag>@72:28 found=pick_sfinae@72:28 spec=DecltypeSfinae<NoTag>@73:26 adl-ns= routes=ord(::->pick_sfinae@72:28)
+73:52-73:63  expr  'pick_sfinae' -> pick_sfinae<HasTag>@71:24 found=pick_sfinae@71:24 key=base-clause:DecltypeSfinae@73:26<HasTag> adl-ns= routes=ord(::->pick_sfinae@71:24)
+73:52-73:63  expr  'pick_sfinae' -> pick_sfinae<NoTag>@72:28 found=pick_sfinae@72:28 key=base-clause:DecltypeSfinae@73:26<NoTag> adl-ns= routes=ord(::->pick_sfinae@72:28)
+74:41-74:42  type  'T' -> T@74:16 in=HoldDecltypeSfinae@74:59
+74:26-74:40  nns  'DecltypeSfinae' -> DecltypeSfinae@73:26 in=HoldDecltypeSfinae@74:59
+74:45-74:50  expr  'value' -> (dependent) q=74:26 in=HoldDecltypeSfinae@74:59 dep-lookup=type-member
+74:45-74:50  expr  'value' -> FalseTag::value@46:41 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<NoTag>@73:26
+74:45-74:50  expr  'value' -> TrueTag::value@45:40 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<HasTag>@73:26
+74:45-74:50  expr  'value' -> FalseTag::value@46:41 key=default:HoldDecltypeSfinae@74:59<NoTag>#1 naming=DecltypeSfinae<NoTag>@73:26
+74:45-74:50  expr  'value' -> TrueTag::value@45:40 key=default:HoldDecltypeSfinae@74:59<HasTag>#1 naming=DecltypeSfinae<HasTag>@73:26
+79:3-79:10  type  'TrueTag' -> TrueTag@45:8 in=OpBox::m@79:11
+80:3-80:10  type  'TrueTag' -> TrueTag@45:8 in=OpBox::operator+@80:11
+82:52-82:53  type  'T' -> T@82:16 in=DecltypeMember@82:26
+82:56-82:57  member  'm' -> (dependent) in=DecltypeMember@82:26
+82:56-82:57  member  'm' -> OpBox::m@79:11 spec=DecltypeMember<OpBox>@82:26
+82:56-82:57  member  'm' -> OpBox::m@79:11 key=base-clause:DecltypeMember@82:26<OpBox>
+83:48-83:49  type  'T' -> T@83:16 in=DecltypeOp@83:26
+83:52-83:53  operator  '+' -> (dependent) in=DecltypeOp@83:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+83:52-83:53  operator  '+' -> OpBox::operator+@80:11 spec=DecltypeOp<OpBox>@83:26 how=member adl-ns=:: adl-cls=OpBox@78:8 adl-bring=::<-OpBox@78:8 routes=none search=operator+:member+unqualified+adl()
+83:52-83:53  operator  '+' -> OpBox::operator+@80:11 key=base-clause:DecltypeOp@83:26<OpBox> how=member adl-ns=:: adl-cls=OpBox@78:8 adl-bring=::<-OpBox@78:8 routes=none
+84:41-84:42  type  'T' -> T@84:16 in=HoldDecltypeMember@84:59
+84:26-84:40  nns  'DecltypeMember' -> DecltypeMember@82:26 in=HoldDecltypeMember@84:59
+84:45-84:50  expr  'value' -> (dependent) q=84:26 in=HoldDecltypeMember@84:59 dep-lookup=type-member
+84:45-84:50  expr  'value' -> TrueTag::value@45:40 spec=HoldDecltypeMember@84:59 naming=DecltypeMember<OpBox>@82:26
+84:45-84:50  expr  'value' -> TrueTag::value@45:40 key=default:HoldDecltypeMember@84:59<OpBox>#1 naming=DecltypeMember<OpBox>@82:26
+85:37-85:38  type  'T' -> T@85:16 in=HoldDecltypeOp@85:55
+85:26-85:36  nns  'DecltypeOp' -> DecltypeOp@83:26 in=HoldDecltypeOp@85:55
+85:41-85:46  expr  'value' -> (dependent) q=85:26 in=HoldDecltypeOp@85:55 dep-lookup=type-member
+85:41-85:46  expr  'value' -> TrueTag::value@45:40 spec=HoldDecltypeOp@85:55 naming=DecltypeOp<OpBox>@83:26
+85:41-85:46  expr  'value' -> TrueTag::value@45:40 key=default:HoldDecltypeOp@85:55<OpBox>#1 naming=DecltypeOp<OpBox>@83:26
+91:26-91:27  type  'S' -> adl_ns::S@90:8 in=(anonymous)@91:27
+93:43-93:44  type  'T' -> T@93:16 in=x@93:45
+93:57-93:66  expr  'check_adl' -> (dependent) in=call_adl@93:34 def=0+adl
+93:57-93:66  expr  'check_adl' -> adl_ns::check_adl@91:16 spec=call_adl<adl_ns::S>@93:34 how=adl adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=adl-ns(adl_ns@89:11->adl_ns::check_adl@91:16)
+93:67-93:68  expr  'x' -> x@93:45 in=call_adl@93:34
+94:51-94:59  expr  'call_adl' -> (dependent) in=ImpureAdlBase@94:26 def=1+adl
+94:51-94:59  expr  'call_adl' def=call_adl@93:34
+94:51-94:59  expr  'call_adl' -> call_adl<adl_ns::S>@93:34 found=call_adl@93:34 spec=ImpureAdlBase<adl_ns::S>@94:26 adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=ord(::->call_adl@93:34)
+94:51-94:59  expr  'call_adl' -> call_adl<adl_ns::S>@93:34 found=call_adl@93:34 key=base-clause:ImpureAdlBase@94:26<adl_ns::S> adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=ord(::->call_adl@93:34)
+94:60-94:61  type  'T' -> T@94:16 in=ImpureAdlBase@94:26
+94:42-94:50  base  'BoolBase' -> BoolBase@16:25 in=ImpureAdlBase@94:26
+95:40-95:41  type  'T' -> T@95:16 in=HoldAdl@95:58
+95:26-95:39  nns  'ImpureAdlBase' -> ImpureAdlBase@94:26 in=HoldAdl@95:58
+95:44-95:49  expr  'value' -> (dependent) q=95:26 in=HoldAdl@95:58 dep-lookup=type-member
+95:44-95:49  expr  'value' -> BoolBase<true>::value@16:58 spec=HoldAdl@95:58 naming=ImpureAdlBase<adl_ns::S>@94:26
+95:44-95:49  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldAdl@95:58<adl_ns::S>#1 naming=ImpureAdlBase<adl_ns::S>@94:26
+98:1-98:9  template  'SizeBase' -> SizeBase@18:26 in=warm_size@98:15
+99:16-99:22  type  'HasTag' -> HasTag@75:8 in=warm_sfinae@99:24
+99:1-99:15  template  'DecltypeSfinae' -> DecltypeSfinae@73:26 in=warm_sfinae@99:24
+101:1-101:9  template  'HoldSize' -> HoldSize@19:53 in=hs@101:15
+102:11-102:16  type  'Empty' -> Empty@21:8 in=he@102:18
+102:1-102:10  template  'HoldEmpty' -> HoldEmpty@31:54 in=he@102:18
+103:11-103:16  type  'Final' -> Final@22:8 in=hf@103:18
+103:1-103:10  template  'HoldFinal' -> HoldFinal@32:54 in=hf@103:18
+104:10-104:17  type  'FromInt' -> FromInt@23:8 in=hc@104:19
+104:1-104:9  template  'HoldCtor' -> HoldCtor@33:53 in=hc@104:19
+105:10-105:15  type  'Empty' -> Empty@21:8 in=ht@105:17
+105:1-105:9  template  'HoldTriv' -> HoldTriv@34:53 in=ht@105:17
+106:1-106:9  template  'HoldExpr' -> HoldExpr@35:53 in=hx@106:15
+107:15-107:20  type  'Final' -> Final@22:8 in=hnv@107:22
+107:1-107:14  template  'HoldNestedVal' -> HoldNestedVal@39:58 in=hnv@107:22
+108:1-108:10  template  'HoldAlias' -> HoldAlias@48:54 in=ha@108:16
+109:1-109:10  template  'HoldChain' -> HoldChain@52:54 in=hch@109:16
+110:1-110:9  template  'HoldPart' -> HoldPart@57:53 in=hp@110:16
+111:1-111:11  template  'HoldMember' -> HoldMember@63:67 in=hm@111:17
+112:1-112:19  template  'HoldDecltypeDirect' -> HoldDecltypeDirect@69:59 in=hdd@112:25
+113:20-113:26  type  'HasTag' -> HasTag@75:8 in=hds1@113:28
+113:1-113:19  template  'HoldDecltypeSfinae' -> HoldDecltypeSfinae@74:59 in=hds1@113:28
+114:20-114:25  type  'NoTag' -> NoTag@76:8 in=hds2@114:27
+114:1-114:19  template  'HoldDecltypeSfinae' -> HoldDecltypeSfinae@74:59 in=hds2@114:27
+115:20-115:25  type  'OpBox' -> OpBox@78:8 in=hdm@115:27
+115:1-115:19  template  'HoldDecltypeMember' -> HoldDecltypeMember@84:59 in=hdm@115:27
+116:16-116:21  type  'OpBox' -> OpBox@78:8 in=hdo@116:23
+116:1-116:15  template  'HoldDecltypeOp' -> HoldDecltypeOp@85:55 in=hdo@116:23
+117:9-117:15  nns  'adl_ns' -> adl_ns@89:11 in=hadl@117:20 routes=ord(::->adl_ns@89:11)
+117:17-117:18  type  'S' -> adl_ns::S@90:8 q=117:9 in=hadl@117:20 routes=qual(adl_ns@89:11->adl_ns::S@90:8)
+117:1-117:8  template  'HoldAdl' -> HoldAdl@95:58 in=hadl@117:20
+keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0
+keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> root[0]=typename Cond<true, TrueTag, FalseTag>::type
+keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0
+keys  key=base-clause:AliasBase@47:26<int> root[0]=CondT<sizeof(int) == sizeof(int), TrueTag, FalseTag>
+keys  key=base-clause:CtorBase@27:26<FromInt> rows=0 unaccounted=0
+keys  key=base-clause:CtorBase@27:26<FromInt> root[0]=BoolBase<__is_constructible(FromInt, int)>
+keys  key=base-clause:DecltypeDirect@68:26<int> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeDirect@68:26<int> root[0]=decltype(pick_direct<int>(0))
+keys  key=base-clause:DecltypeMember@82:26<OpBox> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeMember@82:26<OpBox> root[0]=decltype(OpBox{{}}.m)
+keys  key=base-clause:DecltypeOp@83:26<OpBox> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeOp@83:26<OpBox> root[0]=decltype(OpBox{{}} + 1)
+keys  key=base-clause:DecltypeSfinae@73:26<HasTag> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeSfinae@73:26<HasTag> root[0]=decltype(pick_sfinae<HasTag>(0))
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> root[0]=decltype(pick_sfinae<NoTag>(0))
+keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Empty> root[0]=BoolBase<__is_empty(Empty)>
+keys  key=base-clause:EmptyBase@25:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Final> root[0]=BoolBase<__is_empty(Final)>
+keys  key=base-clause:ExprBase@29:26<int> rows=1 unaccounted=0
+keys  key=base-clause:ExprBase@29:26<int> root[0]=BoolBase<(int(-1) < int(0))>
+keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:FinalBase@26:26<Final> root[0]=BoolBase<__is_final(Final)>
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> root[0]=BoolBase<call_adl(adl_ns::S{})>
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> unaccounted-misses=1
+keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0
+keys  key=base-clause:NestedValBase@38:26<Final> root[0]=BoolBase<!EmptyBase<Final>::value>
+keys  key=base-clause:OuterOwner::MemberBase@61:10<int> rows=0 unaccounted=0
+keys  key=base-clause:OuterOwner::MemberBase@61:10<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
+keys  key=base-clause:PartBase@55:26<int *> rows=0 unaccounted=0
+keys  key=base-clause:PartBase@55:26<int *> root[0]=BoolBase<sizeof(int) == sizeof(int)>
+keys  key=base-clause:SizeBase@18:26<int> rows=0 unaccounted=0
+keys  key=base-clause:SizeBase@18:26<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
+keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:TrivBase@28:26<Empty> root[0]=BoolBase<__is_trivially_copyable(Empty)>
+keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
+keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 root[0]=true
+keys  key=default:HoldAlias@48:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldAlias@48:54<int>#1 root[0]=true
+keys  key=default:HoldChain@52:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldChain@52:54<int>#1 root[0]=true
+keys  key=default:HoldCtor@33:53<FromInt>#1 rows=1 unaccounted=0
+keys  key=default:HoldCtor@33:53<FromInt>#1 root[0]=true
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 root[0]=true
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 root[0]=true
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 root[0]=true
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false
+keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0
+keys  key=default:HoldEmpty@31:54<Empty>#1 root[0]=true
+keys  key=default:HoldExpr@35:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldExpr@35:53<int>#1 root[0]=true
+keys  key=default:HoldFinal@32:54<Final>#1 rows=1 unaccounted=0
+keys  key=default:HoldFinal@32:54<Final>#1 root[0]=true
+keys  key=default:HoldMember@63:67<int>#1 rows=2 unaccounted=0
+keys  key=default:HoldMember@63:67<int>#1 root[0]=true
+keys  key=default:HoldNestedVal@39:58<Final>#1 rows=1 unaccounted=0
+keys  key=default:HoldNestedVal@39:58<Final>#1 root[0]=false
+keys  key=default:HoldPart@57:53<int *>#1 rows=1 unaccounted=0
+keys  key=default:HoldPart@57:53<int *>#1 root[0]=true
+keys  key=default:HoldSize@19:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldSize@19:53<int>#1 root[0]=true
+keys  key=default:HoldTriv@34:53<Empty>#1 rows=1 unaccounted=0
+keys  key=default:HoldTriv@34:53<Empty>#1 root[0]=true
+keys  key=partial:PartBase@56:26<int *> rows=0 unaccounted=0
+keys  key=partial:PartBase@56:26<int *> place=subst:default:HoldPart@57:53<int *>#1
+keys  key=partial:PartBase@56:26<int *> root[0]=int *

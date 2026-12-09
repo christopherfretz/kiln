@@ -11691,11 +11691,11 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6) |
-| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6), `BaseClause` (7) |
+| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on `PartialMatch`, `DefaultArg`, `Alias`, `Deduction`, or `NttpType`; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template; or for `BaseClause`, the class template (including an instantiated member class template) or depth-0 member class pattern whose base-clause was substituted |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step; or for `BaseClause`, the class specialization's (or enclosing depth-0 specialization's) canonical arguments |
 | `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg` and `NttpType`: the written parameter declaration (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
@@ -12686,10 +12686,33 @@ Over-reporting is acceptable; under-reporting is a defect.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
-  earlier dependent initializer. An inherited declaration contributes a
-  miss when the naming class or any reachable concrete base has a
-  dependent instantiation pattern with a pack-expansion base-specifier
-  or a dependent base-specifier type that is not provably pure (WP-4696).
+  earlier dependent initializer. For `BaseClause` (WP-4986), when a concrete
+  class template specialization (primary, partial, or member class template)
+  or depth-0 member class of a class template specialization instantiates a
+  pattern base-clause (`Substituter::class_bases`, `RegionPart::BaseClause`
+  recorded by `Sema::note_base_clause_region`) that has a pack-expansion
+  base-specifier or a dependent base-specifier type that is not provably
+  pure (such as a value-dependent base template argument, `decltype(...)`
+  base, or non-pure alias/member base), it commits a `SubstKind::BaseClause`
+  key (outcome `Substituted`, `region_decl` = the pattern definition, root
+  slots = one `RootTag::Type` per substituted base class) capturing all
+  base-clause lookup rows, sub-substitutions (`Alias`, `DefaultArg`,
+  `PartialMatch`, `Satisfaction`, `Deduction`, `NttpType`, nested
+  `BaseClause`), and dependent-value evaluations under
+  `accounts_for_dependent_values`. When an enclosing `Satisfaction`,
+  `PartialMatch`, `DefaultArg`, `NttpType`, or `BaseClause` key reads an
+  inherited declaration through a naming class whose reachable base chain
+  contains a non-pure dependent or pack-expansion base-clause, it records a
+  `SubstDelegation` to each such class's committed `BaseClause` key (which
+  is never treated as `linked-trivial`) rather than charging a spurious miss
+  on the caller; if any such class lacks a committed `BaseClause` key with a
+  numeric account (for example, a local class inside a function template, an
+  unkeyable nested member class, or a class instantiated from a keys-off
+  prefix/BMI), has an incomplete partial-specialization match in its base
+  chain, or hits a walk/completeness limit, the caller fails closed with a
+  miss, and impure dependent constexpr calls or initializers inside the
+  base-clause itself charge misses on the `BaseClause` key. Pure dependent
+  base-specifier chains (WP-4696) need no `BaseClause` key or delegation.
   A dependent base-specifier type is pure when it is
   non-instantiation-dependent, a non-pack type parameter, or built from
   pure types through transparent wrappers (`Paren`, `Typedef`, `Using`,

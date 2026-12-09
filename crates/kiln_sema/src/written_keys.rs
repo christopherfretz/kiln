@@ -52,6 +52,7 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
             | SubstKind::PartialMatch
             | SubstKind::DefaultArg
             | SubstKind::NttpType
+            | SubstKind::BaseClause
     )
 }
 
@@ -116,7 +117,7 @@ const PURITY_STEP_LIMIT: u32 = 4096;
 #[derive(Debug, Default)]
 struct PurityCache {
     partials_count: usize,
-    base_class: FxHashMap<DeclId, bool>,
+    pattern_base_impure: FxHashMap<DeclId, bool>,
     dep_type: FxHashMap<QualType, bool>,
     class_template: FxHashMap<DeclId, bool>,
     template_member: FxHashMap<(DeclId, Symbol), bool>,
@@ -126,7 +127,7 @@ impl PurityCache {
     fn sync(&mut self, partials_count: usize) {
         if self.partials_count != partials_count {
             self.partials_count = partials_count;
-            self.base_class.clear();
+            self.pattern_base_impure.clear();
             self.dep_type.clear();
             self.class_template.clear();
             self.template_member.clear();
@@ -139,7 +140,6 @@ impl PurityCache {
 struct PurityWalk {
     steps: u32,
     tainted: bool,
-    active_classes: FxHashSet<DeclId>,
     active_dep_types: FxHashSet<QualType>,
     active_class_templates: FxHashSet<DeclId>,
     active_template_members: FxHashSet<(DeclId, Symbol)>,
@@ -3185,16 +3185,25 @@ impl Sema<'_, '_> {
     }
 
     /// Resolving a name records its binding. Getting the result used by
-    /// this constraint can still require a separate substitution.
-    fn binding_may_need_other_lookup(
+    /// this constraint can still require a separate substitution. Pure
+    /// base-specifier chains need no extra evidence; non-pure dependent
+    /// base-clauses delegate to their committed `BaseClause` key(s) in `delegs`,
+    /// failing closed (`true` = charge miss) when any non-pure base lacks a
+    /// committed account or when the entity has an impure dependent initializer
+    /// (WP-4696, WP-4986).
+    fn binding_needs_miss_or_base_delegations(
         &self,
         entity: DeclId,
         naming_class: Option<DeclId>,
         cache: &mut PurityCache,
+        delegs: &mut Vec<SubstDelegation>,
     ) -> bool {
-        self.has_dependent_initializer(entity)
-            || naming_class
-                .is_some_and(|class| self.lookup_may_need_dependent_base(class, entity, cache))
+        if self.has_dependent_initializer(entity) {
+            return true;
+        }
+        naming_class.is_some_and(|class| {
+            self.collect_base_clause_delegations(class, entity, cache, delegs).is_err()
+        })
     }
 
     fn binding_uses_incomplete_partial(
@@ -3310,17 +3319,29 @@ impl Sema<'_, '_> {
         }
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         let missed = self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
                 && self.ast.first(row.spec) == template
                 && row.entity.is_some_and(|d| {
-                    self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                    self.binding_needs_miss_or_base_delegations(
+                        d,
+                        row.naming_class,
+                        &mut cache,
+                        &mut delegs,
+                    ) || self.binding_uses_incomplete_partial(d, row.naming_class)
                 })
         });
         self.key_scopes.purity_cache = cache;
         if missed {
             self.key_scopes.scopes[index].misses = 1;
+        } else {
+            let scope = &mut self.key_scopes.scopes[index];
+            for d in delegs {
+                if !scope.delegations.contains(&d) {
+                    scope.delegations.push(d);
+                }
+            }
         }
     }
 
@@ -4050,93 +4071,173 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Canonical `(template, args)` identity for a `SubstKind::BaseClause` key
+    /// of concrete class instantiation `spec` (primary/partial class template
+    /// specialization, member class template specialization, or depth-0 member
+    /// class of a class template specialization; WP-4986).
+    pub(crate) fn base_clause_key_identity(&self, spec: DeclId) -> Option<(DeclId, ArgListId)> {
+        let ast = &self.ast;
+        if ast.decls.get(spec).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        if let Some((_, info)) = ast.spec_info(spec) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return None;
+            }
+            let args = ast.types.canonical_args(info.args);
+            if ast.types.arg_list_flags(args).intersects(dep) {
+                return None;
+            }
+            return Some((ast.first(info.template), args));
+        }
+        let pat = ast.instantiated_from(spec).filter(|&p| p != spec)?;
+        let parent = ast.decls.get(spec).ctx()?;
+        let (_, pinfo) = ast.spec_info(parent)?;
+        if pinfo.kind == SpecKind::ExplicitSpecialization
+            || ast.instantiated_from(pinfo.template).is_some()
+        {
+            return None;
+        }
+        let args = ast.types.canonical_args(pinfo.args);
+        if ast.types.arg_list_flags(args).intersects(dep) {
+            return None;
+        }
+        Some((ast.first(pat), args))
+    }
+
+    /// Whether pattern class definition `def` has at least one base-specifier
+    /// that is not provably pure (and therefore warrants a `BaseClause` key
+    /// when instantiated; WP-4986).
+    pub(crate) fn def_has_non_pure_dependent_base(&mut self, def: DeclId) -> bool {
+        if !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let mut walk = PurityWalk::default();
+        let impure = self.pattern_has_non_pure_base(def, &mut cache, &mut walk) || walk.tainted;
+        self.key_scopes.purity_cache = cache;
+        impure
+    }
+
+    fn pattern_has_non_pure_base(
+        &self,
+        pat_def: DeclId,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if let Some(&cached) = cache.pattern_base_impure.get(&pat_def) {
+            return cached;
+        }
+        let ast = &self.ast;
+        if !ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let saved_tainted = walk.tainted;
+        walk.tainted = false;
+        if !ast.decls.record(pat_def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
+            walk.tainted = true;
+        }
+        let impure = ast.decls.bases(pat_def, &ast.lists).any(|base| {
+            base.pack_expansion
+                || (self.is_dependent_type(base.ty)
+                    && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
+        });
+        let sub_tainted = walk.tainted;
+        walk.tainted |= saved_tainted;
+        if !sub_tainted {
+            cache.pattern_base_impure.insert(pat_def, impure);
+        }
+        impure
+    }
+
     /// The inherited declaration is known now, but its selection can
-    /// depend on a base-specifier substituted outside the key.
-    fn lookup_may_need_dependent_base(
+    /// depend on a base-specifier substituted outside the key. Pure base
+    /// chains need no delegation; non-pure dependent bases delegate to their
+    /// committed `BaseClause` keys in `out`, or return `Err(())` to fail closed.
+    fn collect_base_clause_delegations(
         &self,
         class: DeclId,
         entity: DeclId,
         cache: &mut PurityCache,
-    ) -> bool {
-        let Some(owner) = self.decl_class_owner(entity) else { return false };
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let Some(owner) = self.decl_class_owner(entity) else { return Ok(()) };
         if self.ast.first(class) == self.ast.first(owner) {
-            return false;
+            return Ok(());
         }
         let mut walk = PurityWalk::default();
-        self.class_bases_may_need_other_lookup(class, 0, cache, &mut walk)
+        let mut visited = FxHashSet::default();
+        self.walk_base_clause_delegations(class, 0, cache, &mut walk, &mut visited, out)
     }
 
-    fn class_bases_may_need_other_lookup(
+    fn walk_base_clause_delegations(
         &self,
         class: DeclId,
         depth: u32,
         cache: &mut PurityCache,
         walk: &mut PurityWalk,
-    ) -> bool {
-        if let Some(&cached) = cache.base_class.get(&class) {
-            return cached;
+        visited: &mut FxHashSet<DeclId>,
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let ast = &self.ast;
+        if !visited.insert(ast.first(class)) {
+            return Ok(());
         }
         if depth > 32 || !walk.tick() {
-            walk.tainted = true;
-            return true;
+            return Err(());
         }
-        let ast = &self.ast;
         let Some(def) = ast.definition(class) else {
-            walk.tainted = true;
-            return false;
+            return Ok(());
         };
-        if !walk.active_classes.insert(class) {
-            walk.tainted = true;
-            return true;
-        }
-        let saved_tainted = walk.tainted;
-        walk.tainted = false;
         if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
-            walk.tainted = true;
+            return Err(());
         }
-        let needs_lookup = (|| {
-            let mut cur = class;
-            loop {
-                if let Some(pat_def) = ast.definition(cur)
-                    && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
-                {
-                    if !ast
-                        .decls
-                        .record(pat_def)
-                        .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
-                    {
-                        walk.tainted = true;
-                    }
-                    for base in ast.decls.bases(pat_def, &ast.lists) {
-                        if base.pack_expansion
-                            || (self.is_dependent_type(base.ty)
-                                && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
-                        {
-                            return true;
-                        }
-                    }
-                }
-                let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+        if depth > 0 && self.accepted_partial_has_miss(class) {
+            return Err(());
+        }
+        let mut needs_key = false;
+        let mut cur = class;
+        loop {
+            if let Some(pat_def) = ast.definition(cur)
+                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+            {
+                let saved_tainted = walk.tainted;
+                walk.tainted = false;
+                let impure = self.pattern_has_non_pure_base(pat_def, cache, walk);
+                let tainted = walk.tainted;
+                walk.tainted |= saved_tainted;
+                if impure || tainted {
+                    needs_key = true;
                     break;
-                };
-                cur = pattern;
-            }
-            for base in ast.decls.bases(def, &ast.lists) {
-                if let Some(base_rec) = ast.types.as_record(base.ty)
-                    && self.class_bases_may_need_other_lookup(base_rec, depth + 1, cache, walk)
-                {
-                    return true;
                 }
             }
-            false
-        })();
-        walk.active_classes.remove(&class);
-        let sub_tainted = walk.tainted;
-        walk.tainted |= saved_tainted;
-        if !sub_tainted {
-            cache.base_class.insert(class, needs_lookup);
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            cur = pattern;
         }
-        needs_lookup
+        if needs_key {
+            let Some((template, args)) = self.base_clause_key_identity(class) else {
+                return Err(());
+            };
+            let Some(key_id) =
+                ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+            else {
+                return Err(());
+            };
+            if ast.written_refs.subst_key(key_id).unaccounted().is_none() {
+                return Err(());
+            }
+            out.push(SubstDelegation { kind: SubstKind::BaseClause, template, args, extra: 0 });
+        }
+        for base in ast.decls.bases(def, &ast.lists) {
+            if let Some(base_rec) = ast.types.as_record(base.ty) {
+                self.walk_base_clause_delegations(base_rec, depth + 1, cache, walk, visited, out)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether substituting a dependent base-specifier type cannot depend on
@@ -4963,14 +5064,27 @@ impl Sema<'_, '_> {
         s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         for row in &s.rows {
-            if row.entity.is_some_and(|d| {
-                self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-            }) {
-                s.misses = s.misses.saturating_add(1);
+            if let Some(d) = row.entity {
+                let before = delegs.len();
+                if self.binding_needs_miss_or_base_delegations(
+                    d,
+                    row.naming_class,
+                    &mut cache,
+                    &mut delegs,
+                ) {
+                    delegs.truncate(before);
+                    s.misses = s.misses.saturating_add(1);
+                }
             }
         }
         self.key_scopes.purity_cache = cache;
+        for d in delegs {
+            if !s.delegations.contains(&d) {
+                s.delegations.push(d);
+            }
+        }
         if s.misses == 0
             && s.rows.iter().any(|row| {
                 row.entity
