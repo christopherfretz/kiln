@@ -407,6 +407,7 @@ tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrec
 tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
 tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
+tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=82
 tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-conversion-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp unrecorded-selection=5
