@@ -28309,6 +28309,79 @@ int h_plain(bool b, Plain* p) { (void)(b ? *p : make_plain()); return 0; }
             "attempt-free conditional arm must emit zero ConditionalArm rows:\n{dump}"
         );
     });
+
+    // 6. `[expr.cond]/4` one-way unification failed-direction probes (`r2l` in
+    //    `u1`, `l2r` in `u2`) link to their own source arm's `ConditionalArm`
+    //    row (`#1` at `3:35`, `#0` at `4:35`), never to the winning arm's
+    //    `ConvertingCtor` row.
+    let src_oneway = "\
+struct A { A(); template <class T, class = typename T::nope> A(T&&); };
+struct C { C(); template <class T, class = typename T::nope> C(T&&); C(const A&); };
+void u1(bool b, A* ap) { (void)(b ? *ap : C()); }
+void u2(bool b, A* ap) { (void)(b ? C() : *ap); }
+";
+    with_ast_options(src_oneway, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+
+        let a_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 1
+            })
+            .map(|(id, _)| id)
+            .expect("A::A<C> key");
+        // `ConditionalArm` with `entity == None` records no selected function,
+        // so §18.14.12 classifies this key as `UnrecordedSelection` (non-proving).
+        assert_eq!(
+            refs.subst_place_incomplete(a_key),
+            Some(kiln_ast::written_refs::PlaceIncomplete::UnrecordedSelection),
+            "{dump}"
+        );
+        let mut a_places: Vec<((u32, u32), u32)> = ast
+            .subst_attempt_places(a_key)
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                    assert_eq!(
+                        row.entity, None,
+                        "failed unification probe uses builtin row:\n{dump}"
+                    );
+                    (line_col(sm, row.loc), row.index)
+                }
+                other => panic!("expected ConditionalArm for A<C>, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        a_places.sort_unstable();
+        assert_eq!(a_places, vec![((3, 35), 1), ((4, 35), 0)], "{dump}");
+
+        let c_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 2
+            })
+            .map(|(id, _)| id)
+            .expect("C::C<A&> key");
+        assert_eq!(refs.subst_place_incomplete(c_key), None, "{dump}");
+        let mut c_places: Vec<(u32, u32)> = ast
+            .subst_attempt_places(c_key)
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConvertingCtor, "{dump}");
+                    line_col(sm, row.loc)
+                }
+                other => panic!("expected ConvertingCtor for C<A&>, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        c_places.sort_unstable();
+        assert_eq!(c_places, vec![(3, 37), (4, 43)], "{dump}");
+    });
 }
 
 /// WP-4920 (`[basic.scope.class]/2`, `[class.mem.general]/7`, `[temp.dep.expr]`):

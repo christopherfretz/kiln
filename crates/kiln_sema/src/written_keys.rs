@@ -2125,6 +2125,15 @@ impl Sema<'_, '_> {
         self.recycle_attempt_vec(attempts);
     }
 
+    /// Marks unattributed attempts as `PLACE_INCOMPLETE(Unplaced)` without
+    /// linking them to a wrong arm or enclosing place, and recycles the buffer.
+    pub(crate) fn mark_attempts_unplaced(&mut self, attempts: AttemptBuf) {
+        for &a in &attempts {
+            self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+        }
+        self.recycle_attempt_vec(attempts);
+    }
+
     /// Stashes collected stamped attempts for expression `expr` as a hand-over
     /// within the same full-expression (R4; verified empty when its home ends).
     pub fn stash_expr_attempts(&mut self, expr: ExprId, attempts: AttemptBuf) {
