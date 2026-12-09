@@ -233,3 +233,29 @@ void instantiate_all() {
   DepBaseMixed<EmptyBase> dm;
   dm.test();
 }
+
+// Unqualified overloaded member function templates retargeted by [over.over]
+// in a non-template class (complete empty routes) and in a class template
+// inheriting from a non-dependent base alongside a dependent base
+// (fail-closed incomplete routes, WP-4970).
+struct MemberRetarget {
+  template <typename T> static void m(T) {}
+  template <typename T, typename U> static void m(T, U) {}
+  void g() {
+    void (*b)(int, double) = m<int>;
+    void (*c)(int, double) = &m<int>;
+  }
+};
+struct Base2 {
+  template <typename U> static void bm(U) {}
+  template <typename U, typename V> static void bm(U, V) {}
+};
+template <typename B> struct DM : Base2, B {
+  void g() {
+    void (*p)(int, double) = bm<int>;
+  }
+};
+void instantiate_member_retarget() {
+  DM<EmptyBase> dm2;
+  dm2.g();
+}

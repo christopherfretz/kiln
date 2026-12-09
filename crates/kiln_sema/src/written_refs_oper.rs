@@ -392,7 +392,8 @@ impl Sema<'_, '_> {
     /// Records the keyword of the new- or delete-expression `e` the parser
     /// just built (spec/ast.md §18.13.6, stage 6c): `tok` the `new`
     /// keyword, or `delete` (`delete[]` as one range over its three
-    /// tokens), `colon` the `::` of `::new` / `::delete` (the entry's
+    /// tokens, measured before the operand, [`Sema::measure_written_name`]),
+    /// `colon` the `::` of `::new` / `::delete` (the entry's
     /// qualifier is then `GLOBAL`, the `::` its lead). The entry names the
     /// allocation function ([expr.new]/12) or deallocation function
     /// ([expr.delete]/9-11) the expression selected, `how=qualified`
@@ -403,7 +404,12 @@ impl Sema<'_, '_> {
     /// dependent, so nothing was selected) gets a `DEPENDENT` entry with no
     /// found set and a row per specialization; a failed one whose operands
     /// are not erroneous an `UNRESOLVED` entry.
-    pub fn note_written_new_delete(&mut self, e: ExprId, tok: Span, colon: Option<Loc>) {
+    pub fn note_written_new_delete(
+        &mut self,
+        e: ExprId,
+        tok: crate::MeasuredName,
+        colon: Option<Loc>,
+    ) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return;
         }
@@ -413,7 +419,7 @@ impl Sema<'_, '_> {
         let mut kids = Vec::new();
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
         if kids.iter().any(|&k| self.contains_errors(k)) {
-            self.finish_written_oper_attempts(before, tok.lo, attempts, x);
+            self.finish_written_oper_attempts(before, tok.written.lo, attempts, x);
             return;
         }
         let q = match colon {
@@ -421,19 +427,25 @@ impl Sema<'_, '_> {
             None => RefQualifier::NONE,
         };
         if self.is_err_expr(x) {
-            self.push_written_ref(tok, None, None, RefRole::Operator, q, REF_UNRESOLVED);
-            self.finish_written_oper_attempts(before, tok.lo, attempts, x);
+            self.push_written_ref_at(tok, None, None, RefRole::Operator, q, REF_UNRESOLVED);
+            self.finish_written_oper_attempts(before, tok.written.lo, attempts, x);
             return;
         }
         match self.written_alloc_fn(x) {
             Some(f) => {
                 let target = self.written_fn_found(f);
-                let id =
-                    self.push_written_ref(tok, Some(target.0), target.1, RefRole::Operator, q, 0);
+                let id = self.push_written_ref_at(
+                    tok,
+                    Some(target.0),
+                    target.1,
+                    RefRole::Operator,
+                    q,
+                    0,
+                );
                 if let Some(id) = id {
                     self.ast.written_refs.set_how(id, RefLookup::Qualified);
                     self.ast.written_refs.set_using_directive(id, None);
-                    let perf = Some(crate::performer::Performer::written_expr(id, tok.lo));
+                    let perf = Some(crate::performer::Performer::written_expr(id, tok.written.lo));
                     self.note_expr_row_place(e, perf);
                     if x != e {
                         self.note_expr_row_place(x, perf);
@@ -442,16 +454,16 @@ impl Sema<'_, '_> {
             }
             None if self.written_alloc_dependent(x) => {
                 if let Some(id) =
-                    self.push_written_ref(tok, None, None, RefRole::Operator, q, REF_DEPENDENT)
+                    self.push_written_ref_at(tok, None, None, RefRole::Operator, q, REF_DEPENDENT)
                 {
                     let node = PatternNode::Oper(x, 0);
                     self.ast.written_refs.note_pattern_node(node, id);
-                    self.ast.written_refs.note_pattern_head(node, tok.lo);
+                    self.ast.written_refs.note_pattern_head(node, tok.written.lo);
                 }
             }
             _ => {}
         }
-        self.finish_written_oper_attempts(before, tok.lo, attempts, x);
+        self.finish_written_oper_attempts(before, tok.written.lo, attempts, x);
     }
 
     /// Records the `co_await` keyword `tok` of the await-expression `e`
