@@ -104,6 +104,7 @@ impl Sema<'_, '_> {
             None => self.invalidate(d),
         }
         self.pop_synth(saved);
+        self.check_escalated_used_before_defined(d);
         self.resolve_exception_spec(d, use_loc);
     }
 

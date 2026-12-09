@@ -2112,8 +2112,46 @@ impl Sema<'_, '_> {
     }
 
     fn escalate(&mut self, g: DeclId, why: Escalation) {
+        let first = self.ast.first(g);
         self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
+        if first != g {
+            self.ast.decls.mark_function(first, FnSpec::new().with_escalated(true));
+        }
         self.imm.reasons.entry(g).or_insert(why);
+        if first != g {
+            self.imm.reasons.entry(first).or_insert(why);
+        }
+    }
+
+    /// [expr.const]/18, clang `CheckImmediateEscalatingFunctionDefinition`:
+    /// an immediate-escalating function that was odr-used before it was
+    /// defined and then escalates to an immediate function is ill-formed,
+    /// reported at its first use with the definition and escalation reason
+    /// (WP-4977).
+    pub(crate) fn check_escalated_used_before_defined(&mut self, g: DeclId) {
+        let first = self.ast.first(g);
+        if !self.fn_spec(g).escalated()
+            || self.ast.described_template(first).is_some()
+            || !self.undefined_used_seen.contains(&first)
+        {
+            return;
+        }
+        self.undefined_used_seen.remove(&first);
+        let Some(&(_, use_loc)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
+            return;
+        };
+        let name = self.unqualified_decl_name(g);
+        let def_loc = self.ast.decls.get(g).loc();
+        let mut msg = self
+            .diag(DiagId::sema_immediate_fn_used_before_defined, use_loc)
+            .arg(name.clone())
+            .with_note(
+                self.diag(DiagId::note_entity_defined_here, def_loc).arg(format!("'{name}'")),
+            );
+        if let Some(note) = self.escalation_reason_note(g) {
+            msg = msg.with_note(note);
+        }
+        self.emit(msg);
     }
 
     /// "call to consteval function 'f' is not a constant expression",
@@ -2172,19 +2210,12 @@ impl Sema<'_, '_> {
             return None;
         }
         let why = self.imm.reasons.get(&f).copied()?;
-        // A constructor is named by its class's unqualified name.
         let is_ctor = |d: DeclId| self.ast.decls.get(d).kind() == DeclKind::CXXConstructor;
-        let name = |d: DeclId| {
-            if is_ctor(d) { self.unqualified_decl_name(d) } else { self.qualified_decl_name(d) }
-        };
+        let name = self.unqualified_decl_name(f);
         if let Some(ty) = why.consteval_only {
             return Some(
                 self.diag(DiagId::note_immediate_function_reason_consteval_only, why.loc)
-                    .arg(if self.is_lambda_call_op(f) {
-                        self.unqualified_decl_name(f)
-                    } else {
-                        name(f)
-                    })
+                    .arg(name)
                     .arg(u8::from(is_ctor(f)))
                     .arg(self.ty_arg(ty)),
             );
@@ -2192,7 +2223,7 @@ impl Sema<'_, '_> {
         Some(match why.default_init {
             Some(field) => self
                 .diag(DiagId::note_immediate_default_init_reason, why.loc)
-                .arg(self.unqualified_decl_name(f))
+                .arg(name)
                 .arg(u8::from(is_ctor(f)))
                 .arg(self.unqualified_decl_name(field))
                 .arg(u8::from(self.is_consteval_kind(why.callee)))
@@ -2202,11 +2233,7 @@ impl Sema<'_, '_> {
                 .arg(u8::from(why.call && !self.is_lambda_call_op(why.callee))),
             None => self
                 .diag(DiagId::note_immediate_function_reason, why.loc)
-                .arg(if self.is_lambda_call_op(f) {
-                    self.unqualified_decl_name(f)
-                } else {
-                    name(f)
-                })
+                .arg(name)
                 // clang names the callee unqualified, and finds a
                 // lambda's call operator through the `DeclRefExpr` of its
                 // closure call, so it "evaluates the address of" it

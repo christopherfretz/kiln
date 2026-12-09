@@ -3255,9 +3255,15 @@ impl Sema<'_, '_> {
         self.inst.default_arg_uses = saved;
     }
 
-    /// References recorded while parsing the default argument of `p`.
+    /// References recorded while parsing the default argument of parameter `p`
+    /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self.ast.decls.param(p)?.default_arg?;
+        let arg = self
+            .ast
+            .decls
+            .param(p)
+            .and_then(|x| x.default_arg)
+            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }
