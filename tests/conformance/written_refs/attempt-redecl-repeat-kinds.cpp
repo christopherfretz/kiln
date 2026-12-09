@@ -13,10 +13,7 @@
 //   between the attempts (the route names the using-shadow both times);
 // - p6: a function template named by a qualified call, then defined (the
 //   qualified route keeps the declaration lookup saw at the definition);
-// - p7: a redeclaration adds a default argument that leaves `k` not viable
-//   for one argument: both runs fail at `k` alike, so the key is the same
-//   (attempt-redecl-repeat-diverge.cpp q1 is the default that changes it);
-// - p8: two overloads found by argument-dependent lookup, one of them
+// - p7: two overloads found by argument-dependent lookup, one of them
 //   redeclared between the attempts (the routes match as a set).
 // Redeclarations that change the outcome stay diverged:
 // attempt-redecl-repeat-diverge.cpp.
@@ -79,16 +76,6 @@ bool f1 = p6<f::K>(0);
 namespace f { template <class T> int h(const O<T> &) { return 0; } }
 bool f2 = p6<f::K>(0);
 
-namespace g {
-struct K {};
-int k(const K &, int, int);
-}
-template <class T, class = decltype(k(*(const T *)nullptr))> constexpr bool p7(int) { return true; }
-template <class T> constexpr bool p7(...) { return false; }
-bool g1 = p7<g::K>(0);
-namespace g { int k(const K &, int, int = 0); }
-bool g2 = p7<g::K>(0);
-
 namespace h {
 struct K {};
 struct W1 {};
@@ -96,8 +83,8 @@ struct W2 {};
 int ov(const W1 &);
 int ov(const W2 &);
 }
-template <class T, class = decltype(ov(*(const T *)nullptr))> constexpr bool p8(int) { return true; }
-template <class T> constexpr bool p8(...) { return false; }
-bool h1 = p8<h::K>(0);
+template <class T, class = decltype(ov(*(const T *)nullptr))> constexpr bool p7(int) { return true; }
+template <class T> constexpr bool p7(...) { return false; }
+bool h1 = p7<h::K>(0);
 namespace h { int ov(const W1 &); }
-bool h2 = p8<h::K>(0);
+bool h2 = p7<h::K>(0);

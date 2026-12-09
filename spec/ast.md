@@ -13004,28 +13004,63 @@ redeclaration identity (WP-4985). A run after a redeclaration of what its
 lookup finds records the declaration visible at that point, in a row's
 `entity` or `found` or in a route's `found`, while the first run recorded
 an earlier one. Two such declarations compare equal when both are
-functions or function templates with the same `Ast::first`. A
-using-shadow, and every other kind of declaration, compares by identity.
-A row's other fields, a route's kind, the looked-up names and the route
-flags compare exactly. A row's routes compare as a multiset, because a
-redeclaration can move a candidate in the newest-first order (§18.12.3).
+functions or function templates with the same `Ast::first`, one precedes
+the other in the redeclaration chain, and the later one carries the same
+substitution-relevant state as the earlier one:
+- the same default argument (or pending one) on each function parameter,
+  as merged into each declaration ([dcl.fct.default]/4);
+- the same owner of each template parameter's visible default template
+  argument ([temp.param]/12);
+- no attribute on a redeclaration after the earlier one up to the later
+  one (an added `unavailable`, `enable_if` or `diagnose_if` attribute can
+  change a use; kiln does not tell such attributes apart from others);
+- for a function with a deduced return type, a `constexpr` or `consteval`
+  function, or an explicitly defaulted one, the same answer to whether the
+  definition is among the declarations up to each.
+
+A redeclaration cannot change the exception specification, `= delete`,
+`constexpr`, `consteval`, `explicit`, a requires-clause, or a return type
+other than a placeholder: each must agree across declarations or may
+appear only on the first. So a plain redeclaration, and a definition of any
+other function, compare equal, and a redeclaration that adds a default
+argument compares unequal whatever the default changes. The recorded
+failure reason is not evidence here: one reason can be recorded for runs
+that failed for different causes. A using-shadow, and every other kind of
+declaration, compares by identity. A row's other fields, a route's kind,
+the looked-up names and the route flags compare exactly. A row's routes
+compare as a multiset, because a redeclaration can move a candidate in the
+newest-first order (§18.12.3).
+
 The rule applies to the `Deduction` repeat, to the memoized-replay row
 check, to the failed-key and `Skip` binding coverage, to the coverage test
 for `SpecUnkeyedKind` marks, and to the verifier's shadow repeat. The
 committed key keeps the rows of its first run, and nothing recorded,
-dumped, or carried in snapshots and images changes. The comparison stays
-fail-closed when the redeclaration changes the outcome. A default argument
-or default template argument that makes a candidate viable changes the
-row's entity and the failure point. A definition that deduces a return
-type or makes a call constant changes the failure point or the outcome. A
-new overload or using-declaration adds a route. A hidden friend
-redeclared at namespace scope changes its route's kind (`adl-friend` to
-`adl-ns`). Each of these still marks the key diverged. A repeated
-using-declaration is another using-shadow, so it also still marks the key
-diverged. A repeat in a PCH consumer or an importer compares with the rows
-the snapshot or declaration image carries the same way (`Ast::first` of an
-imported redeclaration is the imported first declaration). Tests:
-`tests/conformance/written_refs/attempt-redecl-repeat*.cpp`.
+dumped, or carried in snapshots and images changes. A repeat in a PCH
+consumer or an importer compares with the rows the snapshot or
+declaration image carries the same way (`Ast::first` of an imported
+redeclaration is the imported first declaration).
+
+The comparison is fail-closed for a repeat that fails again. A
+redeclaration that changes the failing run's rows, failure point or
+failure reason, adds a route (a new overload or using-declaration),
+changes a route's kind (a hidden friend redeclared at namespace scope:
+`adl-friend` to `adl-ns`), adds a using-shadow, or changes the state
+above, marks the key diverged. A redeclaration that turns a failed
+attempt into a successful substitution (an `auto` or `constexpr` function
+defined, or a default argument that makes the only candidate viable,
+between the runs), or a successful one into a failed one, leaves no
+failing repeat to compare: the passed steps below mark the key diverged
+instead (WP-5001).
+
+Tests: `tests/conformance/written_refs/attempt-redecl-repeat*.cpp`. The
+`Deduction` repeat, also across a PCH and a module image, is covered by the
+plain, `-rev`, `-kinds`, `-diverge`, `-pch*` and `-module*` files; the
+failed `Alias` repeat's binding coverage and the verifier's shadow repeat by
+`-alias`; the `Skip` binding coverage and the `SpecUnkeyedKind` coverage
+test by `-default`. No small test reaches the memoized-replay row check,
+the failed-key binding coverage of `finish_failed_key`, or the
+`SpecUnkeyedKind` marking of a repeat's twin rows with a row that names
+another redeclaration; they apply the same comparison.
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
