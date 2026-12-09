@@ -992,7 +992,9 @@ impl<'a> Cg<'a> {
                 continue;
             }
             // A static data member (`template int C<long>::m;`): its
-            // instantiated out-of-line definition, as for a class's
+            // instantiated definition — either the in-class `inline` /
+            // `constexpr` definition (`first`) or an instantiated out-of-line
+            // definition (`r != first`), as for a class's
             // ([`Self::emit_class_members`]).
             if ast.decls.get(m).kind() == DeclKind::Var {
                 let first = ast.first(m);
@@ -1000,9 +1002,7 @@ impl<'a> Cg<'a> {
                     // A variable template specialization (`template int
                     // v<long>;`).
                     self.emit_global_var(ast.definition(m).unwrap_or(m))?;
-                } else if let Some(def) =
-                    ast.redecls_of(m).find(|&r| r != first && ast.is_var_definition(r))
-                {
+                } else if let Some(def) = ast.redecls_of(m).find(|&r| ast.is_var_definition(r)) {
                     self.emit_global_var(def)?;
                 }
                 continue;
@@ -1472,7 +1472,9 @@ impl<'a> Cg<'a> {
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
                 DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
-                    if let Some(def) = ast.redecls_of(m).find(|&r| r != ast.first(m)) {
+                    if let Some(def) =
+                        ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
+                    {
                         self.emit_global_var(def)?;
                     }
                 }
@@ -1683,7 +1685,17 @@ impl<'a> Cg<'a> {
     /// clang `EmitGlobal` for a variable.
     fn emit_global_var(&mut self, d: DeclId) -> R<()> {
         let ast = self.ast;
+        if ast.decls.get(d).misc().expl_inst_directive() {
+            return Ok(());
+        }
         let Some(v) = ast.decls.var(d) else { return Ok(()) };
+        // A directive-only explicit instantiation redeclaration (`[extern]
+        // template T v<args>;` / `[extern] template T C<args>::m;`) is never a
+        // definition; explicit instantiation emission hands over the actual
+        // definition instead.
+        if ast.decls.get(d).misc().expl_inst_directive() {
+            return Ok(());
+        }
         // clang `EmitGlobal`: a weak reference produces no output by
         // itself; a use names its target ([`Cg::get_gvar`]).
         if ast.weakref_target(d).is_some() {
@@ -1747,6 +1759,14 @@ impl<'a> Cg<'a> {
         // provides no definition (references name the external symbol).
         // A held end-of-TU instantiation is handed over later (§2a).
         if self.is_explicit_inst_declaration(first) || self.held.contains(&first) {
+            return Ok(());
+        }
+        // Already emitted as a definition (e.g. instantiated at an earlier
+        // reference and also named by a later explicit instantiation).
+        if self.gvars.get(&first).is_some_and(|&g| {
+            let gv = self.m.global(g);
+            gv.initializer().is_some() && gv.linkage != Linkage::AvailableExternally
+        }) {
             return Ok(());
         }
         if !self.discardable_var(d) || self.var_must_emit(d) {
@@ -2121,14 +2141,16 @@ impl<'a> Cg<'a> {
         {
             return false;
         }
+        // An explicit instantiation definition is emitted, inline or internal
+        // (clang `DeclMustBeEmitted`: `TSK_ExplicitInstantiationDefinition`).
+        let inst = self.var_instantiation_linkage(first);
+        if inst == Some(Linkage::WeakOdr) {
+            return false;
+        }
         if mangle::is_internal_symbol(self.ast, d) {
             return true;
         }
-        // An explicit instantiation definition is emitted, inline or not.
-        match self.var_instantiation_linkage(self.ast.first(d)) {
-            Some(Linkage::WeakOdr) => false,
-            inst => self.var_is_inline(d) || inst == Some(Linkage::LinkOnceOdr),
-        }
+        self.var_is_inline(d) || inst == Some(Linkage::LinkOnceOdr)
     }
 
     /// Whether member `m` of a class template specialization is an

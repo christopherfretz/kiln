@@ -9737,6 +9737,7 @@ mod tests {
             body: Span::INVALID,
             qual: Loc::INVALID,
             specs_end: Loc::INVALID,
+            locus: Loc::INVALID,
             end: DeclEnd::Semi,
             order_exempt: false,
         };

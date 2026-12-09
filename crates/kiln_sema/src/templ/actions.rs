@@ -190,6 +190,19 @@ impl Sema<'_, '_> {
             // [temp.dep.type]/6; WP-1084). A value in a local class is bound
             // now: a local class cannot be explicitly specialized.
             Some(q.nns)
+        } else if !self.names_dependent_using(q.ctx, name)
+            && self.nns_traverses_dependent_base_inherited(q.nns, DeclName::ident(name))
+        {
+            // An inherited member of the current instantiation named through a
+            // class with a dependent base (`Small::arg`, `Small::smf()`,
+            // `&Small::field`, `&Small::mf`, etc.): defer lookup to
+            // instantiation as a `DependentScopeDeclRefExpr` so non-virtual
+            // base ambiguities are diagnosed and virtual-base dominance selects
+            // the dominating member ([temp.dep.type], WP-4801). Dependent
+            // using-declarators (`using Base<T>::m;`) stay on the existing
+            // `UnresolvedUsingValue` / `unknown_specialization_nns` paths so
+            // written-refs keep their `def=1+base+using` provenance.
+            Some(q.nns)
         } else if template_id
             && (matches!(
                 self.classify_name(name, Some(q.ctx)),
@@ -212,10 +225,15 @@ impl Sema<'_, '_> {
     /// template beside such a declarator (`using T::f; template<class U>
     /// void f();`): the set is the instantiated class's (WP-3846).
     pub fn names_dependent_using(&self, ctx: DeclId, name: Symbol) -> bool {
+        self.names_dependent_using_dn(ctx, DeclName::ident(name))
+    }
+
+    /// [`DeclName`] counterpart to [`Sema::names_dependent_using`].
+    pub fn names_dependent_using_dn(&self, ctx: DeclId, name: DeclName) -> bool {
         if self.kind_of(ctx) != DeclKind::CXXRecord {
             return false;
         }
-        let found = self.lookup_qualified(ctx, name, LookupKind::Ordinary);
+        let found = self.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
         found
             .decls
             .iter()
@@ -406,7 +424,7 @@ impl Sema<'_, '_> {
             None
         } else if arrow {
             if self.ast.types.is_pointer(bt) {
-                self.ast.types.pointee(bt)
+                self.pointee_sugared(bt)
             } else if self.ast.types.is_dependent(bt) {
                 Some(QualType::DEPENDENT)
             } else {
@@ -417,7 +435,7 @@ impl Sema<'_, '_> {
         };
         self.templ.member_dependent_chain = None;
         self.templ.member_scope = obj.and_then(|o| {
-            if let Some(r) = self.ast.types.as_record(o) {
+            if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
             } else if self.ast.types.is_dependent(o) {
                 Some(MemberScope::Dependent)
@@ -463,7 +481,7 @@ impl Sema<'_, '_> {
             MemberScope::Class(c) => {
                 let found = self.lookup_in_class(c, name, LookupKind::Nested);
                 if !found.decls.is_empty() {
-                    let r = self.nested_name_from_found(None, name, &found, loc).map(
+                    let r = self.nested_name_from_member_found(name, &found, loc).map(
                         |(ctx, spelled)| {
                             let n = self.nns_component(None, ctx, spelled);
                             (ctx, n)
@@ -561,6 +579,9 @@ impl Sema<'_, '_> {
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             let at = if self.clang_compat >= 22 { self.nns_start.unwrap_or(loc) } else { loc };
             self.note_written_loc(WrittenKey::Nns(n), at);
+            if at != loc && loc.is_valid() {
+                self.templ.nns_component_locs.insert((n, at), loc);
+            }
         }
         if let Some(p) = self.current_instantiation(tmpl, ty) {
             return Some((p, n));
@@ -1028,7 +1049,21 @@ impl Sema<'_, '_> {
                 None => return e,
             },
         };
-        if qualifier.is_none() && self.finds_member_dependent_using(&found) {
+        self.widen_function_template_id_with_found(e, name, qualifier, &found, walk_prov)
+    }
+
+    /// Widens function template-id `e` using an already-computed lookup result
+    /// `found` (shared by [`Self::widen_function_template_id_dn`] and
+    /// definition-time found-set instantiation, WP-4869).
+    pub(crate) fn widen_function_template_id_with_found(
+        &mut self,
+        e: ExprId,
+        name: DeclName,
+        qualifier: Option<DeclId>,
+        found: &crate::lookup::Found,
+        walk_prov: Option<crate::lookup::WalkProvenance>,
+    ) -> ExprId {
+        if qualifier.is_none() && self.finds_member_dependent_using(found) {
             // A dependent using-declarator beside the member templates
             // (`using T::f; template<class U> void f();` then `f<int>(1)`):
             // the set is resolved at instantiation, where the declarator
@@ -1039,9 +1074,10 @@ impl Sema<'_, '_> {
             let n = *self.ast.exprs.get(e);
             let targs = self.ast.templates.expr_targs.get(e).copied();
             let r = self.builder().dependent_member(None, true, name, false, None, targs, n.loc());
-            if let Some(owner) = self.unresolved_using_owner(&found) {
+            if let Some(owner) = self.unresolved_using_owner(found) {
                 self.ast.note_dependent_using_owner(r, owner);
             }
+            self.note_dep_member_found_from(r, found);
             return r;
         }
         let decls: Vec<DeclId> = found
@@ -1397,6 +1433,9 @@ impl Sema<'_, '_> {
             }
             None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
+        if self.diagnose_member_ambiguity(&found, name, loc) {
+            return self.act_on_error_expr(&[], loc);
+        }
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         let functions = decls.iter().all(|&d| {
             matches!(
@@ -1500,7 +1539,7 @@ impl Sema<'_, '_> {
     /// Whether `class` declares `name` directly (own member, direct
     /// non-dependent using-shadow, unscoped enumerator, anonymous-record
     /// member, or own injected-class-name) without searching base classes.
-    fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
+    pub(crate) fn class_has_direct_member(&self, class: DeclId, name: DeclName) -> bool {
         let Some(def) = self.ast.definition(class) else { return false };
         if self.ast.decls.get(def).name() == name {
             return true;
@@ -1515,7 +1554,30 @@ impl Sema<'_, '_> {
 
     /// The written identifier of a nested-name-specifier component following
     /// a class with a dependent base (mirrors `mangle/dep.rs::nns_step`).
-    fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
+    /// True if `ty` names a non-template nested type (`Record`, `Enum`,
+    /// `Typedef`, or `Using`, unwrapped through `Elaborated`/`Paren`), so
+    /// re-lookup by bare identifier in `Subst::nns` cannot drop explicit
+    /// template arguments on a `TemplateSpecialization` /
+    /// `DependentTemplateSpecialization`.
+    pub(crate) fn nns_is_non_template_type_step(&self, mut ty: QualType) -> bool {
+        for _ in 0..8 {
+            match self.ast.types.view(ty.ty()) {
+                TypeView::Elaborated { nns: None, named, .. } | TypeView::Paren(named) => {
+                    ty = named;
+                }
+                _ => break,
+            }
+        }
+        matches!(
+            self.ast.types.view(ty.ty()),
+            TypeView::Record(_)
+                | TypeView::Enum(_)
+                | TypeView::Typedef { .. }
+                | TypeView::Using { .. }
+        )
+    }
+
+    pub(crate) fn nns_step_ident(&self, nns: NnsId) -> Option<Symbol> {
         match self.ast.types.nns_view(nns) {
             Nns::Identifier { name, .. } => Some(name),
             Nns::Type { mut ty, .. } => {
@@ -1553,11 +1615,7 @@ impl Sema<'_, '_> {
     /// (standard lookup resolves it under `[temp.dep.type]/5.4`, whereas clang
     /// 19 and clang 22 treat it as type-dependent via
     /// `CXXRecordDecl::hasAnyDependentBases`; WP-4785).
-    pub(crate) fn nns_traverses_dependent_base_inherited(
-        &self,
-        nns: NnsId,
-        final_name: DeclName,
-    ) -> bool {
+    pub fn nns_traverses_dependent_base_inherited(&self, nns: NnsId, final_name: DeclName) -> bool {
         if self.ast.types.nns_prefix(nns).is_none() {
             let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return false };
             let Some(class) =
@@ -2436,7 +2494,7 @@ impl Sema<'_, '_> {
         } else {
             c
         };
-        Some(self.act_on_full_expr(c))
+        Some(self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c)))
     }
 
     fn pack_index_may_be_constant(&mut self, index: ExprId) -> bool {
@@ -3030,6 +3088,21 @@ impl Sema<'_, '_> {
         loc: Loc,
         arrow: bool,
     ) -> Option<ExprId> {
+        self.try_dependent_member_q_in(base, qual, name, targs, template_kw, loc, arrow, true)
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn try_dependent_member_q_in(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        arrow: bool,
+        record_found: bool,
+    ) -> Option<ExprId> {
         let bt = self.ety(base);
         let dep_qual = qual.is_some_and(|q| self.is_dependent_ctx(q.ctx));
         // `this->operator T()` with `T` dependent ([temp.dep.expr]/3).
@@ -3039,18 +3112,67 @@ impl Sema<'_, '_> {
         }
         // A member of the current instantiation found by lookup is an
         // ordinary member access ([temp.dep.expr]/5, clang's MemberExpr).
-        if targs.is_none()
-            && !template_kw
-            && !dep_qual
+        if !dep_qual
+            && !dep_name
+            && let Some(found) =
+                self.current_instantiation_member_lookup(bt, arrow, qual.map(|q| q.ctx), name)
+            && found.ambiguity.is_none()
+            && self.is_ambiguous_lookup(&found)
+        {
+            // Direct ambiguous members of the current instantiation (including
+            // written-out `X<T, U>&` / `X<T, U>*` bases) are diagnosed at
+            // definition time; base-class ambiguity alongside a dependent base
+            // stays dependent until instantiation.
+            self.diagnose_ambiguous_reference(name, &found.decls, false, loc);
+            return Some(self.recover_err(&[base], loc));
+        }
+        let mut dep_found = None;
+        if !dep_qual
             && !dep_name
             && let Some(found) = self.current_member_lookup(bt, arrow, qual.map(|q| q.ctx), name)
         {
+            let obj = if arrow {
+                self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
+            } else {
+                Some(bt)
+            };
             // A member named by a dependent using-declaration
-            // (`using __base::has_value;`) is found at instantiation.
-            if let [d] = found.decls[..]
+            // (`using __base::has_value;`) is found at instantiation; an
+            // explicit `TemplateSpecialization` naming the current
+            // instantiation (`X<M, P>`) also stays dependent here because
+            // `member_object` requires `as_record`.
+            if targs.is_none()
+                && !template_kw
+                && obj.is_some_and(|o| self.ast.types.as_record(o).is_some())
+                && let [d] = found.decls[..]
                 && self.kind_of(d) != DeclKind::UnresolvedUsingValue
             {
                 return None;
+            }
+            if record_found && !found.decls.is_empty() {
+                let obj_rec = obj.and_then(|o| {
+                    self.ast.types.as_record(o).or_else(|| self.friend_current_instantiation(o))
+                });
+                if let Some(rec) = qual.map(|q| q.ctx).or(obj_rec) {
+                    let has_using = found.decls.iter().any(|&x| {
+                        self.kind_of(self.ast.strip_shadow(x)) == DeclKind::UnresolvedUsingValue
+                    });
+                    let via: Vec<DeclId> = found
+                        .decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| found.found.get(i).copied().unwrap_or(d))
+                        .collect();
+                    let in_defining_class = self.is_being_defined(rec)
+                        || obj_rec.is_some_and(|o| self.is_being_defined(o));
+                    if has_using
+                        || (in_defining_class
+                            && (self.found_all_direct_in(rec, &via)
+                                || !self.has_dependent_bases(rec)))
+                    {
+                        dep_found = Some(via);
+                    }
+                }
             }
         }
         let b = if arrow && !self.is_dependent_overloadable(bt) {
@@ -3060,6 +3182,9 @@ impl Sema<'_, '_> {
         };
         let nns = qual.map(|q| q.nns);
         let e = self.builder().dependent_member(Some(b), arrow, name, template_kw, nns, targs, loc);
+        if let Some(via) = dep_found {
+            self.ast.note_dependent_member_found(e, &via);
+        }
         if let Some(q) = qual {
             let _ = self.ast.templates.expr_begin.insert(e, q.loc);
         }
@@ -3084,8 +3209,35 @@ impl Sema<'_, '_> {
         } else {
             Some(bt)
         };
-        let rec = self.ast.types.as_record(obj?)?;
-        Some(match qual {
+        let obj = obj?;
+        let rec =
+            self.ast.types.as_record(obj).or_else(|| self.friend_current_instantiation(obj))?;
+        Some(self.member_lookup_in_record(rec, qual, name))
+    }
+
+    fn current_instantiation_member_lookup(
+        &self,
+        bt: QualType,
+        arrow: bool,
+        qual: Option<DeclId>,
+        name: DeclName,
+    ) -> Option<crate::lookup::Found> {
+        let obj = if arrow {
+            self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
+        } else {
+            Some(bt)
+        };
+        let rec = self.current_instantiation_record(obj?)?;
+        Some(self.member_lookup_in_record(rec, qual, name))
+    }
+
+    fn member_lookup_in_record(
+        &self,
+        rec: DeclId,
+        qual: Option<DeclId>,
+        name: DeclName,
+    ) -> crate::lookup::Found {
+        match qual {
             Some(q) => {
                 let def = self.ast.definition(rec).unwrap_or(rec);
                 if self.qualifier_names_base(q, def) {
@@ -3095,7 +3247,22 @@ impl Sema<'_, '_> {
                 }
             }
             None => self.lookup_in_class_dn(rec, name, LookupKind::Ordinary),
-        })
+        }
+    }
+
+    /// The record declaration named by `ty`, including a written-out
+    /// specialization `X<P...>` naming the current instantiation
+    /// ([temp.dep.type]/1.2).
+    pub(crate) fn current_instantiation_record(&self, ty: QualType) -> Option<DeclId> {
+        if let Some(r) = self.ast.types.as_record(ty) {
+            return Some(r);
+        }
+        let t = self.ast.types.desugar_top(ty);
+        let TypeView::TemplateSpecialization { name, .. } = self.ast.types.view(t.ty()) else {
+            return None;
+        };
+        let tmpl = self.ast.types.template_decl(name)?;
+        self.current_instantiation(tmpl, t)
     }
 
     /// Parameter `p` (the `idx`th) of the requires-expression whose body

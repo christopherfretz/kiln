@@ -48,8 +48,8 @@
 41:3-41:9  operator  'delete' -> operator delete@? in=app::sum@33:7 how=qualified
 43:11-43:14  nns  'lib' -> lib@12:11 in=app::sum@33:7 routes=ord(::->lib@12:11)
 43:16-43:19  type  'Err' -> lib::Err@17:8 q=43:11 in=app::sum@33:7 routes=qual(lib@12:11->lib::Err@17:8)
-44:18-44:21  nns  'lib' -> lib@12:11 in=app::sum@33:7 routes=ord(::->lib@12:11)
-44:23-44:26  type  'Err' -> lib::Err@17:8 q=44:18 in=app::sum@33:7 routes=qual(lib@12:11->lib::Err@17:8)
+44:18-44:21  nns  'lib' -> lib@12:11 in=app::@44:27 routes=ord(::->lib@12:11)
+44:23-44:26  type  'Err' -> lib::Err@17:8 q=44:18 in=app::@44:27 routes=qual(lib@12:11->lib::Err@17:8)
 45:5-45:6  expr  'y' -> app::y@39:21 in=app::sum@33:7
 47:22-47:27  type  'Total' -> app::Total@29:20 in=app::sum@33:7
 47:29-47:30  expr  'x' -> app::x@37:8 in=app::sum@33:7

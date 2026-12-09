@@ -4050,9 +4050,15 @@ clang 19 `-O0` on both targets. Layouts come from `kiln_abi::vtable`.
   explicit instantiation's (`governing_explicit_inst_kind`; `linkonce_odr`,
   emitted only if used; WP-812, `explicit_inst_member_partial_spec.cpp`).
   A member explicit instantiation (`template void X<int>::f();`,
-  `template X<int>::X();`) is emitted right after the declaration that
-  precedes it lexically (sema records it in
-  `TemplateTables::explicit_member_insts`). Base-object structors of a
+  `template X<int>::X();`, `template int X<int>::m;`) is emitted right
+  after the declaration that precedes it lexically (sema records it in
+  `TemplateTables::explicit_member_insts`), including in-class `inline`
+  and C++17+ `constexpr` static data members whose defining declaration
+  is the first declaration (WP-4896). Directive-only explicit
+  instantiation redeclarations (`expl_inst_directive`) are skipped by
+  variable emission, and explicit instantiation definitions of internal
+  variables are non-discardable (`Cg::discardable_var`, matching clang's
+  `DeclMustBeEmitted`). Base-object structors of a
   class without virtual bases share a `C5`/`D5` COMDAT (with `D0`) and
   the complete-object symbol is a `weak_odr` alias (clang
   `getCodegenToUse` -> `COMDAT`). Static locals of such functions stay

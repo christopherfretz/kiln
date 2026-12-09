@@ -1704,6 +1704,43 @@ impl Ast {
         self.decls.holding_binding(self.holding_object(t)?)
     }
 
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects, in declaration
+    /// (locus) order (spec/ast.md §4.2; WP-4833).
+    ///
+    /// - A variable receives a fresh index iff its `DeclSpec` came from the
+    ///   parser (`DeclSpec::from_parser`), it is a new entity (not block-scope
+    ///   `extern`, no previous declaration), and its semantic context is the
+    ///   open function or lambda call operator. This covers automatic,
+    ///   `static`, `thread_local`, `constexpr`, and `constinit` locals,
+    ///   init-statement and condition variables, range-based `for` and
+    ///   `template for` loop variables, structured-binding decomposition
+    ///   variables (`DeclArena::is_decomposition`), `catch`-handler exception
+    ///   variables, and block-scope anonymous union objects.
+    /// - Each enclosing function, member function (including methods of local
+    ///   classes), and lambda call operator maintains its own 0-based counter.
+    /// - `Substituter`-created block-scope variables copy their pattern
+    ///   variable's `Option<u32>` without advancing the counter. Within one
+    ///   function, index <-> pattern declaration is a bijection: two locals
+    ///   with different declaration loci never share an index, discarded
+    ///   `if constexpr` branches never shift following indices, and expanded
+    ///   copies of one pattern local across `template for` iterations share
+    ///   the pattern's index by design without shifting following locals.
+    /// - Returns `None` for everything else: non-variables, parameters
+    ///   (`ParmVar` / `ImplicitParam`), structured binding names (`Binding` —
+    ///   identify via
+    ///   `(ast.local_index(ast.decls.binding_decomp(b)?), pos_in_decomp_bindings)`),
+    ///   namespace-scope / global variables, class fields and static data
+    ///   members, variable template specializations, block-scope `extern`
+    ///   declarations and redeclarations, and every sema-synthesized variable
+    ///   (range-for `__range`/`__begin`/`__end`, `template for` implicit
+    ///   iteration vars and destructuring `[__u...]` decompositions,
+    ///   tuple-like per-binding holding variables, coroutine implicit
+    ///   variables, lambda init-captures, and synthesized helper variables).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        self.decls.local_index(d)
+    }
+
     // -- redeclarations (§4.4) ------------------------------------------
 
     /// The first declaration of `d`'s entity (`d` itself if not
@@ -1751,6 +1788,94 @@ impl Ast {
         match self.decls.redecl(d) {
             Some(r) => self.redecls.get(r.group).first,
             None => self.template_redecl(d, true),
+        }
+    }
+
+    /// The canonical first declaration the checked sink compares owners by
+    /// (§18.14.12): [`Ast::first`]'s redeclaration chain, and for a template
+    /// whose pattern is a redeclaration, the template of that pattern.
+    fn attempt_owner_first(
+        decls: &DeclArena,
+        redecls: &RedeclTable,
+        templates: &TemplateTables,
+        d: DeclId,
+    ) -> DeclId {
+        if decls.get(d).misc().is_first() {
+            return d;
+        }
+        if let Some(r) = decls.redecl(d) {
+            return redecls.get(r.group).first;
+        }
+        let n = decls.get(d);
+        let Some(pattern) = matches!(
+            n.kind(),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::BuiltinTemplate
+        )
+        .then(|| templates.info(n.data()).and_then(|t| t.pattern))
+        .flatten() else {
+            return d;
+        };
+        let Some(link) = decls.redecl(pattern) else { return d };
+        let target = redecls.get(link.group).first;
+        let tlink = match decls.get(target).kind().payload() {
+            crate::decl::PayloadClass::Function => decls.function(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Var => decls.var(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Record => decls.record(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Enum => decls.enumeration(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Typedef => decls.typedef(target).map(|x| x.templ),
+            _ => None,
+        }
+        .unwrap_or_default();
+        match tlink.get() {
+            Some((crate::decl::TemplLinkKind::Pattern, i)) => {
+                templates.info(i).map_or(d, |t| t.decl)
+            }
+            _ => d,
+        }
+    }
+
+    /// Checked sink wrapper for [`WrittenRefs::link_attempt`] using split field
+    /// borrows of `self.decls` / `self.redecls` / `self.templates` (§18.14.12,
+    /// WP-4790 §2.3).
+    pub fn link_attempt(
+        &mut self,
+        place: crate::written_refs::SelectionPlace,
+        key: crate::written_refs::SubstKeyId,
+        owner: crate::written_refs::AttemptOwner,
+    ) -> bool {
+        let (decls, redecls, templates) = (&self.decls, &self.redecls, &self.templates);
+        let first = |d: DeclId| Self::attempt_owner_first(decls, redecls, templates, d);
+        let parent_ctx = |d: DeclId| decls.get(d).ctx();
+        self.written_refs.link_attempt(place, key, owner, first, parent_ctx)
+    }
+
+    /// Whether [`Self::link_attempt`] accepts `place` for an attempt owned by
+    /// `owner` (the sink's owner check alone; nothing is linked).
+    #[must_use]
+    pub fn attempt_place_matches_owner(
+        &self,
+        place: crate::written_refs::SelectionPlace,
+        owner: crate::written_refs::AttemptOwner,
+    ) -> bool {
+        let (decls, redecls, templates) = (&self.decls, &self.redecls, &self.templates);
+        let first = |d: DeclId| Self::attempt_owner_first(decls, redecls, templates, d);
+        let parent_ctx = |d: DeclId| decls.get(d).ctx();
+        self.written_refs.attempt_place_matches_owner(place, owner, first, parent_ctx)
+    }
+
+    /// Batch wrapper around [`Self::link_attempt`].
+    pub fn link_attempts(
+        &mut self,
+        place: crate::written_refs::SelectionPlace,
+        keys: &[crate::written_refs::SubstKeyId],
+        owner: crate::written_refs::AttemptOwner,
+    ) {
+        for &key in keys {
+            let _ = self.link_attempt(place, key, owner);
         }
     }
 

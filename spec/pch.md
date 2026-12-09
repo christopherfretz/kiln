@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 275)
+u32 FORMAT_VERSION                      little-endian (now 293)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -320,6 +320,56 @@ still-dependent pattern origins (`stmt_pattern_origins`),
 `TOKEN_LESS_DEPENDENT` pattern rows, and unit-level `known_divergences`
 in `WrittenRefsSection` (spec/ast.md §18.15).
 
+Version 277 (WP-3930) adds `DeclExtent::locus`, the exact
+point-of-declaration token location (spec/ast.md §4.6).
+
+Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`, the
+definition-time found declarations of a `CXXDependentScopeMemberExpr`
+(spec/ast.md §8.10).
+
+Version 279 (WP-4920) adds `DiagId::sema_using_decl_empty_pack`.
+
+Version 280 (WP-4929) adds `Sema::std_non_addr_warned` (per-expression
+deduplication for pre-C++20 `-Wc++20-compat` non-addressable `std`
+function diagnostics) and the two non-addressable `std` function
+diagnostic ids (`sema_address_of_non_addressable_std_fn`,
+`sema_cxx20_compat_address_of_non_addressable_std_fn`).
+
+Version 281 (WP-4832) removes the dead `OverloadState::template_id_queued`
+field, replaced by transient provisional use deferral in
+`SpecialState::pending_tid_uses` (`#[snap(skip)]`, spec/sema-overload.md).
+
+Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls` recording
+template-pattern calls built inside an immediate function context or
+manifestly constant-evaluated operand (`spec/sema.md` §5.10).
+
+Version 283 (WP-4854) adds `Sema::member_depr_init`, the static data
+member whose in-class initializer is being parsed (`spec/sema.md`
+"Deprecation warnings").
+
+Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
+
+Version 285 (WP-4907) adds `DiagId::sema_explicit_inst_storage_class` and
+`DiagId::sema_friend_function_spec_def`.
+
+Version 289 (WP-4859) adds `DiagId::sema_template_in_declaration_name` and
+`DiagId::sema_new_returns_null`.
+
+Version 290 (WP-4913) adds `ConceptState::new_auto_locs`, carrying the
+placeholder keyword (`auto` / `decltype(auto)`) source location of dependent
+constrained placeholder `new`-expressions (`new C<T> auto(...)`) so
+instantiation after a PCH restore reports type-constraint argument-list errors
+at the placeholder keyword while satisfaction errors point at
+`NewExtra::type_loc` (`tests/pch_snapshot.rs`
+`pch_snapshot_preserves_constrained_new_auto_locs`).
+
+Version 291 (WP-4828) adds `Sema::emitted_failures`, a `#[snap(skip)]` scratch
+counter of failure diagnostics read only within one alias-template
+substitution (never written to the snapshot).
+
+Version 292 (WP-4899) marks the transient `ManglingState::journal` as
+`#[snap(skip)]`; it is empty at every snapshot boundary.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -438,7 +488,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12) |
+| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
