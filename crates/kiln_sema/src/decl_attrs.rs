@@ -430,17 +430,20 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The attributes before a block-scope using-directive or
-    /// using-declaration `s`: at clang 22 each is also "cannot be applied
-    /// to a statement" (after the subject check of
-    /// [`Sema::act_on_decl_attrs`]); clang 19 reports only the subject.
+    /// The attributes before a block-scope using-directive,
+    /// using-declaration, or using-enum-declaration `s`: at clang 22 each
+    /// is also "cannot be applied to a statement" (after the subject check
+    /// of [`Sema::act_on_decl_attrs`]); clang 19 reports only the subject.
     pub fn act_on_decl_stmt_attrs(&mut self, s: StmtId, attrs: &[AttrId]) {
         if self.clang_compat < 22 || attrs.is_empty() {
             return;
         }
         let list = self.ast.stmts.decl_stmt_decls(s);
         let using = self.ast.lists.iter::<DeclId>(list).any(|d| {
-            matches!(self.ast.decls.get(d).kind(), DeclKind::UsingDirective | DeclKind::Using)
+            matches!(
+                self.ast.decls.get(d).kind(),
+                DeclKind::UsingDirective | DeclKind::Using | DeclKind::UsingEnum
+            )
         });
         if using {
             // Its annotations were rejected by `act_on_decl_attrs`.

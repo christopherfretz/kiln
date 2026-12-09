@@ -1683,6 +1683,9 @@ impl<'a> Cg<'a> {
     /// clang `EmitGlobal` for a variable.
     fn emit_global_var(&mut self, d: DeclId) -> R<()> {
         let ast = self.ast;
+        if ast.decls.get(d).misc().expl_inst_directive() {
+            return Ok(());
+        }
         let Some(v) = ast.decls.var(d) else { return Ok(()) };
         // clang `EmitGlobal`: a weak reference produces no output by
         // itself; a use names its target ([`Cg::get_gvar`]).

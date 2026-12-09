@@ -2771,18 +2771,86 @@ the name.
     (`parse_statement_after_attrs`, `prohibit_attrs_at`); in a
     member-specification, a `friend` declaration that is not a
     definition (`prohibit_friend_lead_attrs`). The list's start is
-    recorded as `DeclSpec::lead_cxx11` (WP-324).
+    recorded as `DeclSpec::lead_cxx11` (and `stmt_attrs_loc` at block
+    scope) even when the list is empty (`[[ ]]`, `[[,]]`,
+    `[[unknown]]`) across block, namespace, member, and template scopes
+    (WP-324, WP-4883).
   - before `using` ([namespace.udir]/1, [namespace.udecl]/1,
-    [enum.udecl]/1, [dcl.typedef]/2; `parse_using_leading`, in every
-    scope): before a using-directive the attributes are the
+    [enum.udecl]/1, [dcl.typedef]/2, [class.mem.general]/1, [temp.pre]/2;
+    `parse_using_leading`, `parse_attributed_using_in`, in every scope;
+    WP-4883, WP-4931): in a class member-specification
+    (`DeclaratorContext::Member`), a `using namespace` directive
+    (plain, attributed with C++11/`alignas`, or after a template head)
+    is rejected first with `'using namespace' is not allowed in classes`
+    at `using` (`parse_using_namespace_in_class`), discarding held
+    unknown-attribute warnings and skipping to `;` without checking
+    attributes or emitting `cannot template a using directive`.
+    Otherwise, before a using-directive the attributes are the
     directive's (subject-checked by sema); before an alias-declaration
-    `an attribute list cannot appear here` and they are dropped (they
+    or alias template `an attribute list cannot appear here` (even when
+    empty, such as `[[]]`, `[[ ]]`, `[[,]]`, or unknown-only, with held
+    unknown-attribute warnings discarded) and they are dropped (they
     belong after the alias name); before a using-declaration or
     using-enum-declaration each `[[...]]`/`alignas` gets clang's
     `ext_cxx11_attr_placement` warning `ISO C++ does not allow an
     attribute list to appear here` at the attribute (the scope token of
     a scoped one), and a using-declaration's are then checked on each
-    declared using-declaration.
+    declared using-declaration. GNU `__attribute__((...))` sequences
+    before non-template `using` are dispatched to `using`
+    (`at_attributed_using_with_gnu`; WP-4883, WP-4954) at
+    translation-unit scope, after a braceless linkage-specification
+    (`extern "C++"` / `extern "C"`), and under clang >= 22 inside a
+    braced linkage-specification (`extern "C++" { ... }` /
+    `extern "C" { ... }`), as well as at block scope
+    (`at_gnu_attr_before_using`). Inside namespace bodies (including
+    inline and nested namespaces), `export` declarations (`export { ... }`
+    and `export <decl>`), and clang < 22 braced linkage-specifications,
+    only pure C++11/`alignas` prefixes (`at_attributed_using`) dispatch
+    to `using`; any leading attribute sequence containing GNU
+    `__attribute__((...))` (and any leading attribute sequence after
+    `__extension__`) is rejected via `parse_rejected_attr_using` with
+    `expected unqualified-id` at `using` (checking post-GNU
+    C++11/`alignas` runs in type position and skipping semantic
+    declaration-attribute checks on dropped runs, matching clang 19 and
+    clang 22). At block scope, compat 22 also
+    accepts following `[[...]]`/`alignas` specifiers in the same leading
+    sequence and rejects leading attributes on block-scope
+    using-directives, using-declarations, and using-enum-declarations
+    with `'X' attribute cannot be applied to a statement`
+    (`Sema::act_on_decl_stmt_attrs`), while compat 19 keeps accepting
+    GNU attributes before block-scope `using enum` without that error.
+    After a template head (`parse_templated_using`,
+    `parse_attributed_templated_using`, [temp.pre]/2, [temp.alias];
+    WP-4883, WP-4919, WP-4931), only an alias-declaration is accepted as an
+    alias template; at namespace scope templated using-directives emit
+    `cannot template a using directive` at `using` (whereas at class
+    scope they emit `'using namespace' is not allowed in classes`
+    first), and templated
+    using-declarations and using-enum-declarations emit
+    `cannot template a using declaration` at `using` (after any
+    `-Wcxx-attribute-extension` warning on leading C++11/`alignas`
+    attributes) at both namespace and class scope. At namespace scope
+    (`at_attributed_using_with_gnu`), leading GNU
+    `__attribute__((...))` specifiers after a template head and before
+    `using` are parsed for syntax and parse-time arguments only
+    (`parse_gnu_attr_seq_dropped`) and then dropped without semantic
+    attribute handlers, argument-count checks, or unknown-attribute or
+    subject warnings (matching clang's
+    `ParseSingleDeclarationAfterTemplate`, which places them in
+    decl-specifier attributes rather than forwarding them to
+    `ParseUsingDirectiveOrDeclaration` or `ProcessDeclAttributeList`),
+    so a GNU-only prefix before a namespace-scope alias template is
+    accepted while any C++11 or `alignas` run in the prefix is still
+    passed to `using` (with each new C++11/`alignas` run updating the
+    prefix-attribute start location; alias templates, non-template
+    alias-declarations, using-enum-declarations, and templated
+    using-declarations likewise skip semantic attribute handlers on
+    dropped leading attribute runs while keeping parse-time syntax and
+    argument checks). At class scope, only C++11/`alignas` prefixes
+    (`at_attributed_using`) enter `parse_attributed_templated_using`;
+    a leading GNU `__attribute__((...))` before a member `using` falls
+    through to member-declaration parsing, matching clang 19 and
+    clang 22.
   - before a declaration that declares only a tag (`[[x]] struct S
     { };`, `alignas(4) struct S;`, [dcl.pre]/5: the attributes would
     appertain to the declared entities, and there are none): at file
