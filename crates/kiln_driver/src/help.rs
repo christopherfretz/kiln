@@ -367,6 +367,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-pp-record=source-order
                           [kiln] The same, each condition's reads in source
                           order
+  -fkiln-dump-pp-record=fates
+                          [kiln] The same, then the fates of each written
+                          macro argument and replacement-list token
   -fkiln-pp-record[=<full|structure>]
                           [kiln] Keep the preprocessing record (full by
                           default, or inclusions and conditionals only)
