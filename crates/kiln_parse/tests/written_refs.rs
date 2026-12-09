@@ -26922,3 +26922,89 @@ A<Priv> bad;
         }
     }
 }
+
+/// WP-4828 (`[temp.alias]/2`, `[temp.arg.nontype]/2`): an alias-template
+/// substitution that diagnoses a hard error with recovery (such as a narrowing
+/// NTTP conversion) must not be cached in `alias_cache`, so every ill-formed
+/// use diagnoses the error, while clean alias substitutions — even later in the
+/// same ill-formed TU — remain cached in `alias_cache`.
+#[test]
+fn wp4828_alias_cache_skips_errored_and_keeps_clean_substitutions() {
+    use kiln_diag::Level;
+    use kiln_lex::Std;
+    use kiln_parse::parse_preprocessed_retained;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let run = |src: &str| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4828.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let diag = DiagOptions { error_limit: 0, ..DiagOptions::default() };
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+        pp.enter_main_file(file);
+        let (sema, _pp) = parse_preprocessed_retained(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+            None,
+        );
+        let errors: Vec<String> = sink
+            .diagnostics()
+            .into_iter()
+            .filter(|d| d.level >= Level::Error)
+            .map(|d| d.message)
+            .collect();
+        (sema.alias_cache_len(), errors)
+    };
+
+    // Errored alias substitutions must not be cached and must diagnose every use.
+    let errored_only = r"
+template <int N> struct Box { using type = int; };
+template <class T> using A = typename Box<T::value>::type;
+struct Big { static constexpr long long value = 1099511627776LL; };
+A<Big> a1;
+A<Big> a2;
+";
+    let (cache_len, errors) = run(errored_only);
+    assert_eq!(cache_len, 0, "errored alias substitution must not enter alias_cache");
+    assert_eq!(errors.len(), 2, "both ill-formed uses must diagnose narrowing: {errors:?}");
+    assert!(
+        errors.iter().all(|m| m.contains("cannot be narrowed to type 'int'")),
+        "expected narrowing errors: {errors:?}"
+    );
+
+    // Clean alias substitutions after earlier errors — including an alias whose
+    // own body evaluates a nested SFINAE `requires` probe that fails internally
+    // — MUST still cache in `alias_cache`.
+    let errored_then_clean = r"
+template <int N> struct Box { using type = int; };
+template <class T> using A = typename Box<T::value>::type;
+template <class T> concept HasFoo = requires(T t) { t.foo(); };
+template <bool B, class T, class F> struct Cond { using type = F; };
+template <class T, class F> struct Cond<true, T, F> { using type = T; };
+template <class T> using CleanProbe = typename Cond<HasFoo<T>, int, long>::type;
+struct Big { static constexpr long long value = 1099511627776LL; };
+struct Ok { static constexpr int value = 7; };
+struct NoFoo {};
+A<Big> a1;
+A<Big> a2;
+A<Ok> ok1;
+A<Ok> ok2;
+CleanProbe<NoFoo> p1;
+CleanProbe<NoFoo> p2;
+";
+    let (cache_len, errors) = run(errored_then_clean);
+    assert_eq!(cache_len, 2, "clean A<Ok> and CleanProbe<NoFoo> must both cache in alias_cache");
+    assert_eq!(errors.len(), 2, "clean uses must add no errors: {errors:?}");
+}

@@ -1060,6 +1060,14 @@ pub struct Sema<'a, 'sm> {
     /// proves a failed instantiation step was diagnosed
     /// ([`Sema::failure_mark`]; spec/sema-templates.md §4.6, WP-1054).
     pub(crate) failures: std::cell::Cell<u64>,
+    /// Non-captured, non-SFINAE-trapped error or SFINAE-failure-class
+    /// diagnostics (`DiagClass::Error`, `is_default_error()`, or
+    /// `is_sfinae_failure()`) seen by [`Sema::emit`], regardless of mapped
+    /// severity (such as downgraded `-Wno-error=...` or suppressed `-Wno-...`).
+    /// Keeps `alias_cache` from caching recovered or SFINAE-failing alias
+    /// substitutions without inhibiting caching of clean aliases whose body
+    /// ran a nested SFINAE probe (WP-4828).
+    pub(crate) emitted_failures: std::cell::Cell<u64>,
     /// The parser's nesting depth of GNU `__extension__`. It silences
     /// default-off extension diagnostics in this scope (clang's
     /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
@@ -1871,6 +1879,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             trailing_notes: std::cell::RefCell::new(Vec::new()),
             omitted_inits: Vec::new(),
             failures: std::cell::Cell::new(0),
+            emitted_failures: std::cell::Cell::new(0),
             extensions_silenced: std::cell::Cell::new(0),
             designator_rewarn: kiln_source::fx::FxHashMap::default(),
             null_deref_rewarn: kiln_source::fx::FxHashMap::default(),
@@ -2094,11 +2103,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 id.kind() == DiagKind::Extension && !(is_sfinae_failure(id) && self.sfinae_traps())
             })
         {
+            if !self.sfinae_traps()
+                && !self.diag_capture.borrow().as_ref().is_some_and(|c| self.capture_holds(c))
+                && d.id().is_some_and(is_sfinae_failure)
+            {
+                self.emitted_failures.set(self.emitted_failures.get() + 1);
+            }
             return;
         }
-        if d.id().is_some_and(|id| {
-            id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
-        }) {
+        let is_failure = d.id().is_some_and(is_failure_diag);
+        if is_failure {
             self.failures.set(self.failures.get() + 1);
             for &o in self.omitted_inits.iter().rev() {
                 d = d.with_note(self.omitted_init_note(o));
@@ -2195,6 +2209,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         inst_notes.extend(synth_notes);
         inst_notes.extend(outer);
         d.prepend_notes(inst_notes);
+        if is_failure {
+            self.emitted_failures.set(self.emitted_failures.get() + 1);
+        }
         d.emit(self.diags);
     }
 
@@ -2802,4 +2819,10 @@ fn is_sfinae_failure(id: DiagId) -> bool {
             | DiagId::sema_qualified_ctor_name_despite_keyword
             | DiagId::sema_writable_string_conversion
     )
+}
+
+/// Whether `id` counts as a failure diagnostic regardless of mapped severity
+/// (an error, default-error warning, or SFINAE-failure-class diagnostic).
+fn is_failure_diag(id: DiagId) -> bool {
+    id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
 }

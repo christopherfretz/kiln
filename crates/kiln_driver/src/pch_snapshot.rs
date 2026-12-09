@@ -366,7 +366,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `DiagId::sema_new_returns_null`.
 /// Version 290 (WP-4913) adds `ConceptState::new_auto_locs` for constrained
 /// placeholder `new`-expression keyword locations across PCH restore.
-pub(crate) const FORMAT_VERSION: u32 = 290;
+/// Version 291 (WP-4828) adds the skipped scratch counter `Sema::emitted_failures`.
+/// Version 292 (WP-4899) marks transient `ManglingState::journal` as `#[snap(skip)]`.
+pub(crate) const FORMAT_VERSION: u32 = 292;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

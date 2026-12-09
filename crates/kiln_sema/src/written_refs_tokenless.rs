@@ -695,7 +695,8 @@ impl Sema<'_, '_> {
     /// candidate, or no viable candidate).
     #[allow(
         clippy::too_many_arguments,
-        reason = "range-for op shape, operands, def-context set, and Kiln winner"
+        clippy::too_many_lines,
+        reason = "range-for op shape, operands, def-context set, and Kiln winner; one probe save/restore sequence"
     )]
     fn check_range_for_clang_divergence(
         &mut self,
@@ -754,6 +755,7 @@ impl Sema<'_, '_> {
             let saved_uses = self.take_pending_uses();
             let capture = self.open_capture(true);
             let failures = self.failures.get();
+            let emitted_failures = self.emitted_failures.get();
             let access_checks = self.access_checks;
             // Defensive: unreachable today under access.rs's delay condition inside function-body instantiations.
             let delayed_access = self.delayed_access.len();
@@ -798,6 +800,7 @@ impl Sema<'_, '_> {
             self.delayed_access.truncate(delayed_access);
             self.access_checks = access_checks;
             self.failures.set(failures);
+            self.emitted_failures.set(emitted_failures);
             let held = self.close_capture(capture);
             self.refile_stash(held.serial, true);
             self.restore_pending_uses_discarding(saved_uses);

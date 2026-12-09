@@ -286,6 +286,17 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        // [over.over]/1, [expr.ref]/7.3.2: reject unresolved overload
+        // sets, objectless members, bound member functions, and builtin
+        // functions as clang's `CheckPlaceholderExpr` does.
+        let e = self.resolve_single_overload_candidate(e);
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || self.check_overload_use(e)
+            || self.check_builtin_fn_use(e)
+        {
+            return self.recover_err(&[e], loc);
+        }
         let n = self.ast.exprs.get(e);
         let value = if n.deps().contains(ExprDeps::TYPE) {
             false

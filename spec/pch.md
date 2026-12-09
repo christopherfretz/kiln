@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 290)
+u32 FORMAT_VERSION                      little-endian (now 292)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -362,6 +362,13 @@ instantiation after a PCH restore reports type-constraint argument-list errors
 at the placeholder keyword while satisfaction errors point at
 `NewExtra::type_loc` (`tests/pch_snapshot.rs`
 `pch_snapshot_preserves_constrained_new_auto_locs`).
+
+Version 291 (WP-4828) adds `Sema::emitted_failures`, a `#[snap(skip)]` scratch
+counter of failure diagnostics read only within one alias-template
+substitution (never written to the snapshot).
+
+Version 292 (WP-4899) marks the transient `ManglingState::journal` as
+`#[snap(skip)]`; it is empty at every snapshot boundary.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

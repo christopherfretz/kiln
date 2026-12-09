@@ -9103,8 +9103,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   spec/sema-templates.md §4.10): its rows are recorded at that first
   substitution, keyed by the alias template (§18.9.2), and a later use
   of the same specialization takes the cached type and records none. A
-  substitution that checked access, or whose error a SFINAE context
-  trapped, is not cached and is redone (its rows are kept once,
+  substitution that checked access or availability, created a lambda, had an
+  error trapped by a SFINAE context, or produced any error or
+  SFINAE-failure-class diagnostic regardless of mapped severity (such as
+  downgraded or suppressed `-Wc++11-narrowing`; WP-4828,
+  `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  redone (its rows are kept once,
   §18.9.1). When a declaration between two uses would change what the
   substitution finds (a better function for argument-dependent lookup
   of a dependent call in the aliased type), the program is ill-formed,
@@ -15469,6 +15475,21 @@ This section is the promise kiln makes, and where it makes none.
   such calls at argument 0 (the object), while non-member calls such as
   `(&S::f)(s, 2)` keep their callee begin and explicit-object `operator()`
   (`CXXOperatorCallExpr`) already begins at its object.
+- WP-4831 extends `[over.over]` early template-id carriage
+  (`ovl.template_id_refs`, BMI `COLD_TEMPLATE_ID_REF`) to `MemberExpr`
+  template-ids through an explicit object (`&s.sf<args>`, `&sp->sf<args>`,
+  `&s.S::sf<args>`, `&this->S::sf<args>`): early resolution records the
+  synthetic `UnresolvedLookupExpr` (with `expr_begin` and template-id
+  end preserved via `keep_template_id_end` and pattern written-ref nodes
+  moved via `retarget_written_ref`), mixed static/non-static sets whose
+  explicit arguments select a non-static specialization (`&s.mix2<int>`)
+  stay as a `UnaryOperator(AddrOf)` over the `QualType::OVERLOAD` member
+  access (`member_overload_operand`), retargeting preserves the base
+  `MemberExpr` and refuses pointer-to-member targets, and
+  `member_overload_as_lookup` / qualified `member_refs` tracking apply
+  only to implicit-`this` accesses (so explicit-object qualified forms
+  keep their object extent and base evaluation rather than converting to
+  a qualified `UnresolvedLookupExpr` / `DeclRefExpr`).
 
 ### 21.2 Decisions
 

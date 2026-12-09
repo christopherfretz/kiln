@@ -8080,8 +8080,12 @@ constant and never look at the operand.
 | default arguments (`CXXDefaultArgExpr`) and default member initializers (`CXXDefaultInitExpr`) ([expr.call], [except.spec]/6) | yes (WP-4216): both `resolve_operand_exc_specs` and `can_throw` descend into `ast.default_arg_expr` / `ast.default_init_expr`, covering conversions, temporaries, destructors of default-argument temporaries, `__LINE__`-dependent default arguments, nested default arguments, and aggregate default member initializers (`tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`) |
 
 The operands of nested `sizeof`, `alignof` and `noexcept` are not
-looked at (they are unevaluated). An erroneous operand gives an error
-expression. Before `can_throw` reads them, the exception specifications of the
+looked at (they are unevaluated). An erroneous operand, unresolved
+overload set (`check_overload_use` after
+`resolve_single_overload_candidate`), objectless non-static member
+(`reject_objectless_method`), bound member function, or builtin
+function (`check_builtin_fn_use`) gives an error expression
+([over.over]/1, [expr.ref]/7.3.2). Before `can_throw` reads them, the exception specifications of the
 constructors, bound temporaries' destructors and direct callees in the
 operand are resolved ([except.spec]/13, `resolve_operand_exc_specs`,
 WP-802): an operand kept unchanged from a template pattern (`V()` in
@@ -8984,6 +8988,12 @@ an lvalue of type `const std::type_info`.
 - `std::type_info` must have been declared (clang's
   `you need to include <typeinfo> before using the 'typeid' operator`),
   and RTTI enabled.
+- An expression operand that is an unresolved overload set
+  (`check_overload_use` after `resolve_single_overload_candidate`),
+  objectless non-static member (`reject_objectless_method`), bound
+  member function, or builtin function (`check_builtin_fn_use`) is
+  diagnosed and recovered as an error expression ([over.over]/1,
+  [expr.ref]/7.3.2).
 - References and top-level cv are ignored; a cv-qualified expression
   operand gets a `NoOp` cast to its unqualified type, as in clang.
 - A class type must be complete (`incomplete type '…' used in typeid`

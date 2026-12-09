@@ -1021,6 +1021,17 @@ impl Sema<'_, '_> {
         } else {
             return false;
         };
+        if let Some(id) = self.ast.closure_lambda(class) {
+            // A generic lambda's call operator declarator (`-> decltype(...)`,
+            // `noexcept(...)`) sees the enclosing class's `this`, never the
+            // closure's own ([expr.prim.this]/2, [expr.prim.lambda.closure]/12;
+            // WP-4814).
+            let Some(p) = self.closure_enclosing_this(class, id, false) else {
+                return false;
+            };
+            self.nsdmi_this.push((class, p));
+            return true;
+        }
         let t = self.this_class_type(class);
         let p = self.this_pointer_type(t, quals);
         self.nsdmi_this.push((class, p));
@@ -3974,11 +3985,21 @@ impl Sema<'_, '_> {
         // [over.over] against the parameter: a failure keeps clang's
         // "passing argument to parameter" note after the candidates.
         // A class parameter type is no target: its converting constructor
-        // takes the set.
+        // takes the set. Mirror `conv::convert_overload_set` so default
+        // arguments perform the same check + perform resolutions as other
+        // copy-initializations (spec/sema-lambda.md §3.5, WP-4899).
+        let mut ref_temp_overload = None;
         let e = if self.ety(e) == QualType::OVERLOAD
             && self.overload_operand(e).is_some()
             && !self.overload_set_converts_to_class(e, pty, crate::overload::ics::IcsOptions::NONE)
         {
+            let is_ref = self.ast.types.is_reference(pty);
+            let has_tmpl = self.overload_has_template_candidate(e);
+            if !is_ref && has_tmpl {
+                self.holding_pending_uses(|s| {
+                    let _ = s.address_match(e, pty);
+                });
+            }
             let at = self.begin_loc(e);
             let ctx = crate::overload::address::AddrCtx::Convert;
             let noted = Some(note.clone());
@@ -3987,12 +4008,29 @@ impl Sema<'_, '_> {
                 let loc = self.ast.exprs.get(e).loc();
                 return self.recover(pty, &[e], loc);
             };
+            if is_ref || has_tmpl {
+                self.forget_template_id(x);
+            }
+            if is_ref && has_tmpl {
+                let referee = self.non_reference(pty);
+                let r_un = self.ast.types.unqualified(self.ast.types.canonical(referee));
+                if !self.ast.types.is_function(r_un) {
+                    ref_temp_overload = Some((e, r_un));
+                }
+            }
             x
         } else {
             e
         };
         match conv::implicit_convert(self, e, pty, ConvCtx::Argument) {
-            Ok(x) => x,
+            Ok(x) => {
+                if let Some((orig, r_un)) = ref_temp_overload {
+                    self.holding_pending_uses(|s| {
+                        let _ = s.address_match(orig, r_un);
+                    });
+                }
+                x
+            }
             Err(err) => {
                 let d = err.diag_at(self, ploc).with_note(note);
                 self.emit(d);

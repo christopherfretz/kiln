@@ -4198,21 +4198,8 @@ impl Sema<'_, '_> {
                     ExprFlags::CANNOT_OVERFLOW,
                 );
             }
-            // `&b.f<args>` naming one static member function
-            // specialization is that function's address ([over.over]/3;
-            // clang's `ResolveSingleFunctionTemplateSpecialization`).
-            if let Some((d, f)) = self.single_member_template_spec(x)
-                && self.is_static_method(d)
-                && let Some(m) = self.ovl.members.remove(&x)
-            {
-                let at = self.ast.exprs.get(x).loc();
-                self.resolve_written_ref(x, d, Some(f), Some(m.naming));
-                let r = self.finish_member_winner(&m, d, f, at);
-                // `&this->sf<int>` ends at the template-id's `>`
-                // (spec/ast.md §21).
-                self.keep_template_id_end(x, r);
-                let r = self.rebuild_parens(e, r);
-                return self.address_of(r, loc);
+            if let Some(r) = self.address_of_member_template_id(e, x, loc) {
+                return r;
             }
             // [expr.unary.op]/4: `&b.f` is not a pointer to member.
             self.error(DiagId::sema_nonconst_member_fn_ptr, loc);
@@ -4289,6 +4276,76 @@ impl Sema<'_, '_> {
         }
         let ty = self.ast.types.pointer_to(t);
         self.builder().unary(UnaryOp::AddrOf, e, ty, loc, ExprFlags::CANNOT_OVERFLOW)
+    }
+
+    /// `&b.f<args>` where `x` is the overloaded member access under `e`:
+    /// resolves a single static member function specialization (recording its
+    /// overload set in `ovl.template_id_refs` so a target type under
+    /// `[over.over]/1` can retarget it, WP-4831), or keeps `&e` overloaded when
+    /// explicit arguments alone select a non-static specialization while
+    /// another template in the set is static.
+    fn address_of_member_template_id(&mut self, e: ExprId, x: ExprId, loc: Loc) -> Option<ExprId> {
+        let Some((d, f)) = self.single_member_template_spec(x) else {
+            let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+            self.discard_explicit_nttp_resolutions(explicit);
+            return None;
+        };
+        if self.is_static_method(d)
+            && let Some(m) = self.ovl.members.remove(&x)
+        {
+            let at = self.ast.exprs.get(x).loc();
+            self.resolve_written_ref(x, d, Some(f), Some(m.naming));
+            // The overload set is formed first: the early resolution's use
+            // is provisional, keyed by it, until a target retargets the
+            // template-id ([temp.inst]/5; `pending_tid_uses`, WP-4832).
+            let ule = m.targs.and_then(|targs| {
+                let ule = self.build_overload_ref(
+                    m.name,
+                    &m.decls,
+                    &m.found,
+                    Some(m.naming),
+                    false,
+                    m.nns,
+                    at,
+                );
+                (self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr)
+                    .then_some((ule, targs))
+            });
+            let saved_defer =
+                std::mem::replace(&mut self.deferring_template_id_use, ule.map(|(u, _)| u));
+            let r = self.finish_member_winner(&m, d, f, at);
+            self.deferring_template_id_use = saved_defer;
+            // Move any template-pattern written-ref node from the discarded
+            // overloaded member access `x` onto the resolved node `r`.
+            self.retarget_written_ref(x, r);
+            // `&this->sf<int>` ends at the template-id's `>` (spec/ast.md §21).
+            self.keep_template_id_end(x, r);
+            if !self.is_err_expr(r)
+                && let Some((ule, targs)) = ule
+            {
+                let _ = self.ast.templates.expr_targs.insert(ule, targs);
+                if let Some(&b) = self.ast.templates.expr_begin.get(x) {
+                    let _ = self.ast.templates.expr_begin.insert(ule, b);
+                }
+                if let Some(end) = self.ast.exprs.end_loc(x) {
+                    self.set_template_id_end(ule, end);
+                }
+                let _ = self.ovl.template_id_refs.insert(r, ule);
+            }
+            let r = self.rebuild_parens(e, r);
+            return Some(self.address_of(r, loc));
+        }
+        let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
+        self.discard_explicit_nttp_resolutions(explicit);
+        self.has_static_member_template(x).then(|| {
+            self.builder().unary(
+                UnaryOp::AddrOf,
+                e,
+                QualType::OVERLOAD,
+                loc,
+                ExprFlags::CANNOT_OVERFLOW,
+            )
+        })
     }
 
     /// clang's `CheckAddressOfOperand` for an operand that is not a
@@ -8156,28 +8213,51 @@ impl Sema<'_, '_> {
         // implicit conversion resolves by explicit arguments alone; C-style
         // and functional casts try a function target first and fall back to
         // single-specialization resolution for their `reinterpret_cast` path.
+        let is_ref = self.ast.types.is_reference(ty);
+        let is_void = self.ast.types.is_void(ty);
+        let check_before_perform =
+            style.allows_static() && !is_ref && !is_void && self.overload_has_template_candidate(e);
         if self.overload_operand(e).is_some_and(|(u, _)| self.ast.templates.expr_targs.contains(u))
         {
             match style {
                 CastStyle::Reinterpret | CastStyle::Const => {
                     if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::CStyle | CastStyle::Functional => {
-                    if self.ast.types.is_function(self.address_target(ty).0)
-                        && let Some(r) =
+                    if self.ast.types.is_function(self.address_target(ty).0) {
+                        if check_before_perform {
+                            self.holding_pending_uses(|s| {
+                                let _ = s.address_match(e, ty);
+                            });
+                        }
+                        if let Some(r) =
                             self.resolve_address_of_overloaded(e, ty, false, AddrCtx::Convert, at)
-                    {
-                        return Some(r);
+                        {
+                            self.forget_template_id(r);
+                            return Some(r);
+                        }
+                    }
+                    if check_before_perform {
+                        self.holding_pending_uses(|s| {
+                            let _ = s.try_implicit_conversion(
+                                &s.arg_info(e),
+                                ty,
+                                crate::overload::IcsOptions::NONE,
+                            );
+                        });
                     }
                     if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::Static => {
-                    if self.ast.types.is_void(ty) {
+                    if is_void {
                         if let Some(r) = self.resolve_single_template_id_at_use(e) {
+                            self.forget_template_id(r);
                             return Some(r);
                         }
                     } else if !self.ast.types.is_function(self.address_target(ty).0)
@@ -8190,13 +8270,23 @@ impl Sema<'_, '_> {
                             .is_bad()
                         && let Some(r) = self.resolve_single_template_id_at_use(e)
                     {
+                        self.forget_template_id(r);
                         return Some(r);
                     }
                 }
                 CastStyle::Dynamic => {}
             }
         }
-        self.resolve_address_of_overloaded(e, ty, true, ctx, at)
+        if check_before_perform {
+            self.holding_pending_uses(|s| {
+                let _ = s.address_match(e, ty);
+            });
+        }
+        let r = self.resolve_address_of_overloaded(e, ty, true, ctx, at);
+        if let Some(x) = r {
+            self.forget_template_id(x);
+        }
+        r
     }
 
     /// An explicit type conversion `style<ty>(e)` ([expr.cast],
@@ -8353,12 +8443,16 @@ impl Sema<'_, '_> {
         }
         // A class type is no [over.over] target: the cast
         // direct-initializes it through a constructor taking the set.
+        let mut cast_ovl_src: Option<ExprId> = None;
         let e = if self.ety(e) == QualType::OVERLOAD
             && !self.overload_set_converts_to_class(
                 e,
                 ty,
                 crate::overload::ics::IcsOptions::ALLOW_EXPLICIT,
             ) {
+            if self.overload_has_template_candidate(e) {
+                cast_ovl_src = Some(e);
+            }
             match self.cast_overload_set(style, ty, e, loc) {
                 Some(x) => x,
                 None => return self.recover(ty, &[e], loc),
@@ -8369,7 +8463,20 @@ impl Sema<'_, '_> {
             e
         };
         if self.ast.types.is_reference(ty) {
-            return self.ref_cast(style, ty, e, loc, rparen);
+            let res = self.ref_cast(style, ty, e, loc, rparen);
+            if let Some(orig) = cast_ovl_src
+                && style.allows_static()
+                && !self.is_err_expr(res)
+            {
+                let referee = self.non_reference(ty);
+                let r_un = self.ast.types.unqualified(self.ast.types.canonical(referee));
+                if !self.ast.types.is_function(r_un) {
+                    self.holding_pending_uses(|s| {
+                        let _ = s.address_match(orig, r_un);
+                    });
+                }
+            }
+            return res;
         }
         // [expr.static.cast]/6: any expression can be converted to cv void.
         if self.ast.types.is_void(ty) {

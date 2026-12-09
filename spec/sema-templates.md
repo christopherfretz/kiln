@@ -4451,8 +4451,13 @@ and the §6.2 tests.
   later use reuses both. A result whose substitution checked access,
   checked availability/deprecation (`availability_checked`, including
   clang 22 `typename T::X` deprecation diagnostics on member typedefs,
-  WP-4835), created a lambda, or had an error trapped by a SFINAE context
-  is not cached (below).
+  WP-4835), created a lambda, had an error trapped by a SFINAE context,
+  or produced any error or SFINAE-failure-class diagnostic regardless of
+  mapped severity (such as downgraded or suppressed `-Wc++11-narrowing`;
+  WP-4828, `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  substituted again at each use (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a

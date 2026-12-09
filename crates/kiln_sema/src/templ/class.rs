@@ -755,6 +755,7 @@ impl Sema<'_, '_> {
         let checks = self.access_checks;
         let errors_before = self.diags.error_count();
         let trapped = self.sfinae_errors();
+        let emitted_failures_before = self.emitted_failures.get();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
         } else {
@@ -794,6 +795,8 @@ impl Sema<'_, '_> {
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
+            && self.diags.error_count() == errors_before
+            && self.emitted_failures.get() == emitted_failures_before
             && self.ast.exprs.lambdas.len() == lambdas;
         if let Some(k) = alias_key {
             if self.key_scope_records(k) {
@@ -896,9 +899,12 @@ impl Sema<'_, '_> {
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
-        // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8). One that created a lambda produces a
-        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
+        // `decltype`) or that produced any error or SFINAE-failure-class
+        // diagnostic regardless of mapped severity (such as downgraded or
+        // suppressed `-Wc++11-narrowing`; WP-4828) is redone too, so every use
+        // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
+        // [dcl.init.list]/7). One that created a lambda produces a fresh closure
+        // type at each use ([expr.prim.lambda.closure]/1).
         if cacheable
             && !availability_checked
             && !self.key_scopes.replaying_alias_root
@@ -912,6 +918,12 @@ impl Sema<'_, '_> {
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
+    }
+
+    /// Number of cached alias-template expansions in `alias_cache` (for tests).
+    #[doc(hidden)]
+    pub fn alias_cache_len(&self) -> usize {
+        self.inst.alias_cache.len()
     }
 
     fn note_completed_alias_substitution(
@@ -947,6 +959,7 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         let capture = self.open_capture(true);
         let failures = self.failures.get();
+        let emitted_failures = self.emitted_failures.get();
         let access_checks = self.access_checks;
         let delayed_access = self.delayed_access.len();
         let delayed_deprecations = self.delayed_deprecations.len();
@@ -972,6 +985,7 @@ impl Sema<'_, '_> {
         self.delayed_access.truncate(delayed_access);
         self.access_checks = access_checks;
         self.failures.set(failures);
+        self.emitted_failures.set(emitted_failures);
         let held = self.close_capture(capture);
         self.refile_stash(held.serial, true);
         if held.has_error() { None } else { result.ok() }
