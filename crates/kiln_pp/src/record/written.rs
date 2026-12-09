@@ -56,14 +56,14 @@ pub enum NoWritten {
     Mixed,
     /// Not written as one run of file bytes, and its first or last token
     /// is spelled in scratch space (`#`, `##`, a builtin, `_Pragma` text,
-    /// `#embed`).
+    /// `#embed`); or the bytes take in a `__COUNTER__` that was expanded.
     Made,
     /// The tokens are written outside every source file (the predefines,
     /// the command line, a declaration image, a buffer whose text is not
     /// the file's).
     NotAFile,
-    /// The bytes meet a directive's (or a skipped group's), or the span is
-    /// in a directive.
+    /// The bytes meet a directive's (or a skipped group's), or take in a
+    /// `_Pragma` that ran, or the span is in a directive.
     Directive,
     /// The bytes are in an invocation whose arguments error recovery
     /// regrouped.
@@ -116,36 +116,42 @@ impl PpRecord {
         if !span.lo.is_valid() || !span.hi.is_valid() || span.lo == span.hi {
             return Err(NoWritten::Unknown);
         }
-        // W1: where the tokens are written (an argument's text, a part of a
-        // replacement list, file text); failing that, the file bytes that
-        // `editable_range` gives (taking in whole invocations); failing
-        // that, the refusal.
-        let e = match self.levels(sm, span.lo, span.hi, None) {
+        // W1 step 1: where the tokens are written (an argument's text, a
+        // part of a replacement list, file text).
+        let (mut levels, mut hops) = (Vec::new(), Vec::new());
+        let e = match self.place(sm, span.lo, span.hi, &mut levels, &mut hops) {
             Ok(w) => return Ok(w),
             Err(e) => e,
         };
-        match sm.editable_range(span) {
-            Some(file) => self.levels(sm, span.lo, span.hi, Some(file)),
-            None if e == NoWritten::Mixed && end_made(sm, span.lo, span.hi) => Err(NoWritten::Made),
-            None => Err(e),
+        // Step 2: the file bytes `editable_range` gives (taking in whole
+        // invocations) at the innermost level that has some, so a whole
+        // expansion of one argument gives the argument's bytes.
+        for (k, &(lo, hi)) in levels.iter().enumerate().rev() {
+            if let Some(f) = sm.editable_range(Span::new(lo, hi)) {
+                return self.written_file(sm, f.lo, f.hi, self.arg_holding(&hops[..k], f));
+            }
+        }
+        match e {
+            NoWritten::Mixed if end_made(sm, span.lo, span.hi) => Err(NoWritten::Made),
+            e => Err(e),
         }
     }
 
-    /// The written range of `[lo, hi)`. Both ends in one argument use move
-    /// to their immediate spelling (`editable_file_range` rule 4), level by
-    /// level. With `file` (the span's `editable_range`), the walk stops at
-    /// the level where rules 1-3 map the ends to the file, whose bytes are
-    /// `file`; without, it ends in file text or a replacement list, or
-    /// refuses (`Mixed` standing for `Made` too).
-    fn levels(
+    /// Step 1 of the written range of `[lo, hi)`: while both ends are in
+    /// one argument use they move to their immediate spelling
+    /// (`editable_file_range` rule 4), level by level, to file text or a
+    /// replacement list, or a refusal (`Mixed` standing for `Made` too).
+    /// `levels` gets each level's ends and `hops` each move's invocation
+    /// and argument; a move through an expansion that is refused
+    /// (`Regrouped`, `IN_DIRECTIVE`) leaves no level.
+    fn place(
         &self,
         sm: &SourceManager,
         mut lo: Loc,
         mut hi: Loc,
-        file: Option<Span>,
+        levels: &mut Vec<(Loc, Loc)>,
+        hops: &mut Vec<(ExpIx, u32)>,
     ) -> Result<Written, NoWritten> {
-        // The argument hops taken, outermost first.
-        let mut hops: Vec<(ExpIx, u32)> = Vec::new();
         for _ in 0..MAX_HOPS {
             if lo > hi
                 && sm.entry_bounds(lo).is_some()
@@ -154,19 +160,8 @@ impl PpRecord {
                 // Inverted in one location space.
                 return Err(NoWritten::Unknown);
             }
-            let (mlo, mhi) = (sm.is_macro_loc(lo), sm.is_macro_loc(hi));
-            if let Some(f) = file {
-                // Rules 1-3 at this level: the ends as file locations.
-                let a = if mlo { sm.file_loc_at_macro_start(lo) } else { Some(lo) };
-                let b = if mhi { sm.file_loc_at_macro_end(hi) } else { Some(hi) };
-                if let (Some(a), Some(b)) = (a, b) {
-                    if (a, b) != (f.lo, f.hi) {
-                        return Err(NoWritten::Unknown);
-                    }
-                    return self.written_file(sm, f.lo, f.hi, self.arg_holding(&hops, f));
-                }
-            }
-            match (mlo, mhi) {
+            levels.push((lo, hi));
+            match (sm.is_macro_loc(lo), sm.is_macro_loc(hi)) {
                 (false, false) => return self.written_file(sm, lo, hi, hops.last().copied()),
                 (true, true) => {}
                 (true, false) => return Err(self.end_refusal(sm, lo)),
@@ -185,7 +180,10 @@ impl PpRecord {
                     let Origin::Arg { exp, arg: i, .. } = self.origin_seen::<false>(sm, lo) else {
                         return Err(NoWritten::Unknown);
                     };
-                    self.check_exp(exp)?;
+                    if let Err(e) = self.check_exp(exp) {
+                        levels.clear();
+                        return Err(e);
+                    }
                     lo = sm.immediate_spelling_loc(lo);
                     hi = sm.immediate_spelling_loc(hi);
                     hops.push((exp, i));
@@ -259,6 +257,9 @@ impl PpRecord {
         }
         if self.meets_directive(lo, hi) {
             return Err(NoWritten::Directive);
+        }
+        if self.counter_in(lo, hi) {
+            return Err(NoWritten::Made);
         }
         if sm.is_snapshot_prefix_loc(lo) {
             return Err(NoWritten::Unknown);
@@ -376,6 +377,28 @@ impl PpRecord {
             k += 1;
         }
         mixed
+    }
+
+    /// While recording: a `_Pragma` ran (`pragma`) or a `__COUNTER__` was
+    /// expanded, written or taken in at the locations `points`; the file
+    /// locations are kept (a pragma's first byte as directive bytes).
+    pub(crate) fn push_volatile(&mut self, points: &[Loc], pragma: bool) {
+        for &p in points.iter().filter(|p| p.is_file()) {
+            if pragma {
+                self.push_directive_bytes(p, p.with_offset(1));
+            } else {
+                let at = self.counter_at.partition_point(|&c| c < p);
+                if self.counter_at.get(at) != Some(&p) {
+                    self.counter_at.insert(at, p);
+                }
+            }
+        }
+    }
+
+    /// Whether the file bytes `[lo, hi)` take in a `__COUNTER__`.
+    fn counter_in(&self, lo: Loc, hi: Loc) -> bool {
+        let at = self.counter_at.partition_point(|&c| c < lo);
+        self.counter_at.get(at).is_some_and(|&c| c < hi)
     }
 
     /// While recording: the bytes `[lo, hi)` of one file are a directive's

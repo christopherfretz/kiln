@@ -86,6 +86,7 @@ record_methods! {
             }
         }
         self.s3.narrow_to_structure();
+        self.counter_at = Vec::new();
         self.dir_bytes = Vec::new();
     }
 

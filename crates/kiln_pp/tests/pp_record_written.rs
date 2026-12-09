@@ -351,8 +351,8 @@ fn nested_invocation_in_an_argument() {
         assert_eq!(r.written("(", 1, 5), "arg 0 of F#0 `F(m) * 4`");
         assert_eq!(r.written("(", 0, 7), "file `F(F(m) * 4)`");
         assert_eq!(r.written("m", 2, 1), "arg 0 of G#3 `m`");
-        // The whole outer expansion: its invocation.
-        assert_eq!(r.written("m", 2, 3), "file `G(G(m) * 4)`");
+        // The whole outer expansion is its argument (F9).
+        assert_eq!(r.written("m", 2, 3), "arg 0 of G#2 `G(m) * 4`");
     });
 }
 
@@ -714,4 +714,91 @@ fn directive_bytes_carried_by_a_snapshot() {
     assert_eq!(r.written("d", 0, 1), "Unknown");
     assert_eq!(r.written("f", 0, 3), "Directive");
     assert_eq!(r.written("h", 0, 1), "file `h`");
+}
+
+/// W1 step 2: a whole expansion of one argument gives the argument's bytes
+/// also when they take in an invocation, as `ID(foo)` gives `foo`.
+#[test]
+fn whole_expansion_of_an_argument_with_an_invocation() {
+    let src = "\
+#define ID(x) x
+#define ONE 1
+#define CAT(a, b) a ## b
+int a, z, xy, foo;
+int v = ID(a + ONE) + ID(z + CAT(x,y)) + ID(foo) + ID(ID(foo));
+";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 1, 3), "arg 0 of ID#0 `a + ONE`");
+        // `editable_file_range` maps no paste result's end to its
+        // invocation in the argument (rules 1-3 as they are), so the bytes
+        // are the outer level's: the whole invocation.
+        assert_eq!(r.written("z", 1, 3), "file `ID(z + CAT(x,y))`");
+        assert_eq!(r.written("foo", 1, 1), "arg 0 of ID#4 `foo`");
+        assert_eq!(r.written("foo", 2, 1), "arg 0 of ID#6 `foo`");
+    });
+}
+
+/// W2 `Directive`: bytes taking in a `_Pragma` that ran (written there,
+/// from a macro, in an argument): replacing them would drop the pragma
+/// (here a `push_macro` whose `pop_macro` changes a later `X`). One in a
+/// dropped argument never ran. A replacement-list range is `Mixed`.
+#[test]
+fn refused_pragma_ran() {
+    let tail = "#undef X\n#define X 2\n#pragma pop_macro(\"X\")\nint w = X;\n";
+    let head = "#define X 1\n#define PU _Pragma(\"push_macro(\\\"X\\\")\")\n\
+                #define ID(x) x\n#define DROP(x)\nint a, b;\n";
+    for (body, want) in [
+        ("int v[] = {a PU , b};\n", "Directive"),
+        ("int v[] = {a _Pragma(\"push_macro(\\\"X\\\")\") , b};\n", "Directive"),
+        ("int v[] = {ID(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "Directive"),
+        (
+            "int v[] = {a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b};\n",
+            "file `a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b`",
+        ),
+    ] {
+        let src = format!("{head}{body}{tail}");
+        with_record(&src, |r| assert_eq!(r.written("a", 1, 3), want, "{body}"));
+    }
+    let src = "#define M a _Pragma(\"message(\\\"m\\\")\") , b + 1\nint a, b;\nint v[] = {M};\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 1, 3), "Mixed");
+        assert_eq!(r.written("a", 1, 5), "Directive");
+    });
+}
+
+/// W2 `Made`: bytes taking in a `__COUNTER__` that was expanded (written
+/// there, from a macro, as the whole span, in an argument expanded and then
+/// dropped): replacing them would change every later value. One in an
+/// argument that is never expanded is not used. A replacement-list range
+/// is `Mixed`.
+#[test]
+fn refused_counter_used() {
+    let src = "\
+#define NEXT __COUNTER__
+#define K(x) 0
+#define USE(x) K(x)
+#define DROP(x)
+#define M a, __COUNTER__, b + 1
+int a, b;
+int v[] = {a, __COUNTER__, b};
+int u[] = {a, NEXT, b};
+int t[] = {a, USE(__COUNTER__), b};
+int q[] = {a, DROP(__COUNTER__) b};
+int s[] = {M};
+int w = __COUNTER__;
+";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 1, 5), "Made");
+        assert_eq!(r.written("0", 0, 1), "Made");
+        assert_eq!(r.written("a", 2, 5), "Made");
+        assert_eq!(r.written("1", 0, 1), "Made");
+        assert_eq!(r.written("a", 3, 5), "Made");
+        assert_eq!(r.written("a", 4, 3), "file `a, DROP(__COUNTER__) b`");
+        assert_eq!(r.written("a", 5, 5), "Mixed");
+        assert_eq!(r.written("a", 5, 7), "Made");
+        // The values: 0, 1, 2 (`USE`), 3 (`M`), 4; none for `DROP`.
+        assert_eq!(r.written("4", 0, 1), "Made");
+        assert_eq!(r.written("w", 0, 1), "file `w`");
+        assert_eq!(r.written("b", 1, 1), "file `b`");
+    });
 }

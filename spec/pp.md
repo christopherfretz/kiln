@@ -2264,14 +2264,19 @@ or `Place::Body { def, toks: (first, last) }`.
      whole replacement list gives the list (`M()` with `#define M()
      a::b::c` gives `a::b::c`).
   2. Failing that, *the file bytes `editable_file_range` gives* (rules
-     1-3, after the same moves of rule 4): the bytes take in whole
-     invocations, whose results are their tokens (`2 + ONE + 4` with
-     `#define ONE 1`; `NS::f` with `#define NS a`; the whole expansion of
-     `TWICE(x) x + x`; `{a, USE(__LINE__), b}` whatever `USE` made or
-     dropped). The query calls `SourceManager::editable_range`, and walks
-     its levels only to find the one whose rules 1-3 gave the bytes
-     (`file_loc_at_macro_start` and `file_loc_at_macro_end` of the ends at
-     that level) and the moves before it (for W3); `File`, or `Arg` (W3).
+     1-3) for the ends at the innermost level of step 1 that has some:
+     the query calls `SourceManager::editable_range` on each level's
+     ends, the last level first (it moves no further there, as step 1
+     did not). The bytes take in whole invocations, whose results are
+     their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
+     `#define NS a`; the whole expansion of `TWICE(x) x + x`;
+     `{a, USE(__LINE__), b}` whatever `USE` made or dropped, unless it
+     used `__COUNTER__` or ran a `_Pragma`, W2). A whole expansion of
+     one argument gives the argument's bytes here too (`ID(a + ONE)`
+     with `#define ID(x) x` gives `a + ONE`, as `ID(foo)` gives `foo`);
+     where the rules give no bytes at the argument's level, those of an
+     outer level (`ID(z + CAT(x,y))` gives the invocation: no paste
+     result's end maps to its invocation). `File`, or `Arg` (W3).
   What each landing then is (delivered, stringized, pasted, dropped,
   invoked) is not this query's answer; the bytes are the only written
   copy of the span's tokens.
@@ -2283,6 +2288,14 @@ or `Place::Body { def, toks: (first, last) }`.
     file range), `"t"` of `S(t)` with `#define S(x) q #x r`, the `3` of
     `#define LN __LINE__ + 1`. A token in scratch space between the ends
     is no refusal when the bytes take in the invocation that made it.
+    Also: the file bytes take in a `__COUNTER__` that was expanded
+    (written in them, or from an invocation or argument written in them,
+    also one expanded in an argument and then dropped, `USE(__COUNTER__)`
+    with `#define USE(x) K(x)` and `#define K(x) 0`; the whole span
+    `__COUNTER__` too): replacing them would change every later value.
+    One in an argument that is never expanded (`DROP(__COUNTER__)` with
+    `#define DROP(x)`) was not used. `_Pragma` and `__COUNTER__` are the
+    volatile events of shadow preprocessing (V1 below).
   - `Mixed`: no bytes, and no end in scratch space: tokens written in two
     places (`legacy::T` of `#define M(T) legacy::T::f`; part of an
     expansion and file text, `b::g` with `#define NS2 a::b`; argument
@@ -2295,36 +2308,41 @@ or `Place::Body { def, toks: (first, last) }`.
     file's, a definition that `spelled_in` gives `Outside` for). A whole
     expansion of such a definition is its invocation's bytes.
   - `Directive`: the file bytes meet a directive's bytes or a skipped
-    group's ("Directive bytes" below), a replacement-list range holds a
-    newline that is not a splice (a block comment across lines), or a
+    group's ("Directive bytes" below), or take in a `_Pragma` that ran
+    (written in them, or from an invocation or argument written in
+    them: replacing them would drop the pragma, and a `push_macro` whose
+    `pop_macro` changes later tokens with it; one in an argument that is
+    dropped unexpanded never ran); a replacement-list range holds a
+    newline that is not a splice (a block comment across lines); or a
     move of rule 4 or the body is an expansion flagged `IN_DIRECTIVE`.
   - `Regrouped`: a move of rule 4 goes through an expansion flagged
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
     a restored snapshot prefix (that is not `Directive`); a macro entry
-    the record did not see made; a level of `editable_range` that does
-    not give its bytes (a malformed table).
+    the record did not see made.
 
   Order: `Unknown` for the record and span. Then step 1: move by move,
-  `Regrouped` and `Directive` for the move's expansion; at an end in a
-  macro entry, `Made` (an `#embed` or made entry) or `Unknown`; for file
-  text `Made` (scratch space), `Mixed` (two file entries), `Directive`,
-  `Unknown` (snapshot prefix), `NotAFile`, `Unknown` (offsets); for a body
-  range `Unknown`, `Regrouped`/`Directive`, `NotAFile`, `Mixed`, then
-  `Directive` for a newline. Any refusal of step 1 goes on to step 2 when
-  `editable_range` gives bytes: its moves with the same checks, then the
-  checks of file text on its bytes, whose refusal is the answer. Without
-  bytes, the refusal of step 1, with `Mixed` read as `Made` when an end
-  is in scratch space.
+  `Regrouped` and `Directive` for the move's expansion (final: step 2 is
+  not tried); at an end in a macro entry, `Made` (an `#embed` or made
+  entry) or `Unknown`; for file text `Made` (scratch space), `Mixed` (two
+  file entries), `Directive` (directive bytes, a `_Pragma` that ran),
+  `Made` (a `__COUNTER__` used), `Unknown` (snapshot prefix), `NotAFile`,
+  `Unknown` (offsets); for a body range `Unknown`, `Regrouped`/`Directive`,
+  `NotAFile`, `Mixed`, then `Directive` for a newline. Any other refusal
+  of step 1 goes on to step 2, whose bytes get the checks of file text,
+  whose refusal is the answer. Without bytes, the refusal of step 1, with
+  `Mixed` read as `Made` when an end is in scratch space.
 - **W3.** `Arg.exp` is the innermost invocation written in that file
   whose argument holds the bytes. In step 1 it is the last move's
   (`ID(ID(L::v))` gives the inner `ID`; `#define APPLY F` with
   `APPLY(L::v)` gives `F`'s expansion); in step 2, the innermost of the
-  moves taken whose argument, as recorded (`args`), is file text holding
-  the bytes: with `#define F(x) (x)`, the result `(m)` of the inner
-  invocation in `F(F(m) * 4)` gives the outer `F`'s argument bytes
-  `F(m)`, its `m` the inner one's `m`, `(m) * 4` the outer's `F(m) * 4`.
+  moves before the level whose argument, as recorded (`args`), is file
+  text holding the bytes: with `#define F(x) (x)`, the result `(m)` of
+  the inner invocation in `F(F(m) * 4)` gives the outer `F`'s argument
+  bytes `F(m)`, its `m` the inner one's `m`, `(m) * 4` the outer's
+  `F(m) * 4`; with `#define G(x) x`, `m * 4` of `G(G(m) * 4)` gives the
+  outer's `G(m) * 4`.
   `arg` is that argument's index. An argument written in another macro's
   replacement list ends in that list: `Body` of that definition.
   `Body.toks` are the inclusive body token indices of `def` the bytes
@@ -2364,22 +2382,40 @@ record or the restored one: the predefines, the command line and
 declaration images are `NotAFile`, and a prefix whose record was not
 carried is `Unknown`.
 
+**Volatile events.** When a `_Pragma` runs or a `__COUNTER__` is
+expanded while recording (`Full`), the preprocessor keeps every file
+location where it is written or taken in: from its token's location, a
+replacement list steps to its invocation's name, an argument both to
+where it is written and to its parameter's use, until file locations
+(at most 256 steps; the outermost invocation is always kept). A span's
+file bytes take in the event exactly when they hold one of them: the
+bytes take in an invocation by holding its name. For a `_Pragma` the
+first byte of each is a row of the directive bytes (so carried by a
+snapshot); for a `__COUNTER__` each is kept in a sorted table, not
+carried (a span in a restored prefix is `Unknown` or `Directive`).
+
 Cost: one entry lookup per end and move of rule 4, and, when step 1
-gives no place, one `editable_range` and a walk of its levels; per
-directive read, one `(Loc, Loc)` row (8 bytes; rows touching the one
-before are joined, so consecutive directive lines are one row), carried
-by a snapshot; and, built on the first query and rebuilt when the record
+gives no place, one `editable_range` per level; per directive read, one
+`(Loc, Loc)` row (8 bytes; rows touching the one before are joined, so
+consecutive directive lines are one row), carried by a snapshot; per
+`_Pragma` run, a row per file location (8 bytes, carried); per
+`__COUNTER__` expanded, a `Loc` per file location (4 bytes, kept sorted
+by insertion; not carried); and, built on the first query and rebuilt when the record
 grew, a sorted table of every expansion's name location (4 bytes an
 expansion; a replacement-list range must not hold an invocation) and the
-directive rows sorted and joined (8 bytes each), each a binary search per
-query. All are counted in `bytes()`; the query tables are not carried by
-a snapshot (a skipped field). Recording adds no work per output token.
+directive rows sorted and joined (8 bytes each); each table a binary
+search per query. All are counted in `bytes()`; the query tables and the
+`__COUNTER__` table are not carried by a snapshot (skipped fields).
+Recording adds no work per output token.
 The query changes no token, diagnostic or `Loc`, and no existing query's
 answer. Tests: `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases
 1–6, 13 and 14 with the place printed, `ID(foo)`, `#define M() a::b::c`,
 a name split by a splice in a `#define`, an argument written in a body,
 file bytes taking in an invocation (`2 + ONE + 4`), an invocation inside
-an argument (`F(F(m) * 4)`), one test for each refusal, directives after
+an argument (`F(F(m) * 4)`), a whole expansion of one argument taking in
+an invocation (`ID(a + ONE)`), one test for each refusal, a `_Pragma`
+that ran and a `__COUNTER__` used (in the file, from a macro, in an
+argument, dropped), directives after
 a literal continued by a splice with blanks or CR LF, after a lone CR,
 after a multi-line comment and after a non-breaking space in each
 spelling, a raw string literal holding `#`, `%:`, a splice before `#`,

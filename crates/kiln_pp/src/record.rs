@@ -1264,9 +1264,16 @@ pub struct PpRecord {
     /// not carried by a snapshot.
     #[snap(skip)]
     shadow: Option<Box<RecShadow>>,
+    /// Every file location where a `__COUNTER__` that was expanded is
+    /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
+    /// sorted, without repeats; not carried by a snapshot.
+    #[snap(skip)]
+    counter_at: Vec<Loc>,
     /// The bytes of every directive read (`Full` scope): from the start
     /// of its line through its line terminator, and every skipped group;
-    /// `(lo, hi)` file locations, in reading order, touching rows joined.
+    /// and the first byte of every file location where a `_Pragma` that
+    /// ran is written or taken in; `(lo, hi)` file locations, in reading
+    /// order, touching rows joined.
     dir_bytes: Vec<(Loc, Loc)>,
     /// The tables of [`PpRecord::written_range`], built on first use; not
     /// carried by a snapshot.
@@ -1329,6 +1336,7 @@ record_methods! {
             main_file: None,
             s3: stage3::Stage3::default(),
             shadow: None,
+            counter_at: Vec::new(),
             dir_bytes: Vec::new(),
             written: std::cell::RefCell::default(),
         }
@@ -2276,6 +2284,7 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
+            + self.counter_at.capacity() * size_of::<Loc>()
             + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
             + self.written.borrow().bytes()
             + self.shadow.as_deref().map_or(0, |s| {

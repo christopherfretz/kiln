@@ -365,9 +365,11 @@ at the placeholder keyword while satisfaction errors point at
 
 Version 291 (WP-4966) adds to `PpRecord`, for `PpRecord::written_range`
 (spec/pp.md "Written ranges"): `dir_bytes`, the bytes of every directive
-read and of every skipped group, written (one `(Loc, Loc)` row each, so a
-span in a restored prefix that meets a directive is `Directive`); and
-`written` (the query tables), not written (`#[snap(skip)]`).
+read, of every skipped group and of where each `_Pragma` that ran is
+written or taken in, written (one `(Loc, Loc)` row each, so a span in a
+restored prefix that meets one is `Directive`); and `counter_at` (where
+each `__COUNTER__` expanded is written or taken in) and `written` (the
+query tables), not written (`#[snap(skip)]`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

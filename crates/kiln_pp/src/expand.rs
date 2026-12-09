@@ -1554,6 +1554,7 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
                 self.shadow_counter();
+                self.rec_volatile(t.tok.span.lo, false);
             }
             Builtin::FltEvalMethod => {
                 let _ = write!(text, "{}", self.features.flt_eval_method());
