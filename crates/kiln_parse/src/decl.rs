@@ -6643,10 +6643,11 @@ impl Parser<'_, '_> {
                 && self.s.records_written_refs()
             {
                 // An explicit instantiation of a function or variable
-                // declares nothing: its names are enclosed by the context
-                // around it, whose scope the declarator-id's qualifier
-                // entered (spec/ast.md §18.3). Prototype parameters inside it
-                // stay unowned (§18.3.2).
+                // declares nothing: its names are held by the lexically
+                // enclosing context around it (the translation unit, a
+                // namespace, a linkage-specification or an export block),
+                // never the context its qualifier enters (spec/ast.md §18.3).
+                // Prototype parameters inside it stay unowned (§18.3.2).
                 let ctx = self.s.context();
                 self.s.ast.written_refs.claim(m, ctx);
             }

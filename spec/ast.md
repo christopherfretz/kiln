@@ -6984,12 +6984,12 @@ unit of its own), a requires-expression's parameter scope (its names
 are held by the context around it), a friend's tag names (held by the
 class granting friendship) and an explicit instantiation of a function or variable (it
 declares nothing; its names are held by the lexically enclosing context
-around it — the translation unit or enclosing namespace, never the
-context its qualifier enters — via `Sema::written_holder_ctx` unwinding
-active declarator qualifier scopes in `Sema::declarator_records` and
-`Parser::parse_simple_declaration_delayed` claiming the entries onto
-`self.s.context()` after `act_on_exit_declarator_scope_for` restores
-it, WP-4880/WP-4983).
+around it — the translation unit, a namespace, a linkage-specification or
+an export block, never the context its qualifier enters — via
+`Sema::written_holder_ctx` unwinding active declarator qualifier scopes in
+`Sema::declarator_records` and `Parser::parse_simple_declaration_delayed`
+claiming the entries onto `self.s.context()` after
+`act_on_exit_declarator_scope_for` restores it, WP-4880/WP-4983).
 
 Mechanism: an entry is recorded with sema's current lexical context
 (`Sema::written_holder_ctx`: `Sema::ctx`, unwinding any active
