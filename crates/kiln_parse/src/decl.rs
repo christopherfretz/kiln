@@ -2058,8 +2058,10 @@ impl Parser<'_, '_> {
         // delayed typos as soon as it is parsed, even inside an enclosing
         // full-expression (WP-399, WP-408).
         let typos = self.begin_typo_correction();
-        // [temp.names]/4: inside the parentheses `>` is an operator again.
-        let e = self.with_greater_op(true, Self::parse_expression);
+        // [temp.names]/4: inside the parentheses `>` is an operator again,
+        // and any nested type or expression is not a base-specifier or
+        // mem-initializer class-name.
+        let e = self.without_base_type_name(|p| p.with_greater_op(true, Self::parse_expression));
         self.correct_typos(typos, e.is_some());
         let invalid = self.s.exit_decltype(e, mark);
         let Some(e) = e else {
@@ -2408,6 +2410,9 @@ impl Parser<'_, '_> {
         self.s.mark_type_referenced(d);
         self.s.check_type_name_access(name, None, d, loc);
         let kind = self.s.ast.decls.get(d).kind();
+        if kind == kiln_ast::decl::DeclKind::UnresolvedUsingTypename {
+            self.s.note_unresolved_using_loc(d, loc);
+        }
         let ty = if kiln_sema::lookup::is_tag_kind(kind) {
             self.s.elaborated_tag_type(d, TagKeyword::None)
         } else {
@@ -6441,10 +6446,10 @@ impl Parser<'_, '_> {
                 if allow_fn_def && self.at_function_definition_start() {
                     self.explicit_inst_with_definition(tmpl_kind, &d, true);
                     let n = decls.len();
-                    self.parse_function_definition_after_declarator(
+                    let made = self.parse_function_definition_after_declarator(
                         &ds, base, &mut d, &mut decls, level, contracts,
                     );
-                    self.note_declarator_ref(decls.last().copied(), &d);
+                    self.note_declarator_ref(made, &d);
                     self.s.claim_written_refs(wmark, decls.last().copied());
                     if decls.len() > n {
                         self.ext_locus(decls.last().copied(), decl_locus);
@@ -6798,6 +6803,10 @@ impl Parser<'_, '_> {
 
     /// The function-body or `= default ;` / `= delete ;` of a namespace-
     /// scope function definition whose declarator `d` was just parsed.
+    /// Returns the declaration sema made for `d`, a function or not: an
+    /// invalid declarator's non-function (an unknown return type, say)
+    /// still is what its declarator-id declares for the written-reference
+    /// entry, as on the non-definition path.
     fn parse_function_definition_after_declarator(
         &mut self,
         ds: &DeclSpec,
@@ -6806,18 +6815,18 @@ impl Parser<'_, '_> {
         decls: &mut Vec<DeclId>,
         level: usize,
         contracts: Option<LateToks>,
-    ) {
+    ) -> Option<DeclId> {
         d.defaulted = self.at_eq_default();
         if !self.at(Punct::Equal) {
             self.s.warn_gnu_attrs_on_definition(&d.attrs);
         }
         self.s.act_function_def_next(true);
-        let f = self.s.act_on_declarator(ds, base, d);
+        let made = self.s.act_on_declarator(ds, base, d);
         self.s.act_function_def_next(false);
-        self.s.end_delayed_access_to(level, f);
+        self.s.end_delayed_access_to(level, made);
         // An invalid declarator sema did not make a function (an unknown
         // return type, say): the error is reported; the body is skipped.
-        let f = f.filter(|&f| self.s.ast.decls.function(f).is_some());
+        let f = made.filter(|&f| self.s.ast.decls.function(f).is_some());
         decls.extend(f);
         if self.at(Punct::Equal) {
             // A defaulted or deleted definition ends at its declarator
@@ -6831,7 +6840,7 @@ impl Parser<'_, '_> {
             };
             self.replay_contract_specs(contracts, d, f, how);
             self.parse_defaulted_or_deleted(f);
-            return;
+            return made;
         }
         // [dcl.contract.res]/2: a result name of a deduced return type is
         // typed once the body has deduced it.
@@ -6859,6 +6868,7 @@ impl Parser<'_, '_> {
         if after {
             self.replay_contract_specs(contracts, d, f, ContractDeclKind::Definition);
         }
+        made
     }
 
     /// The trailing requires-clause of `d`, then (a function declarator)

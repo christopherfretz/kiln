@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 289)
+u32 FORMAT_VERSION                      little-endian (now 290)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -354,6 +354,14 @@ Version 285 (WP-4907) adds `DiagId::sema_explicit_inst_storage_class` and
 
 Version 289 (WP-4859) adds `DiagId::sema_template_in_declaration_name` and
 `DiagId::sema_new_returns_null`.
+
+Version 290 (WP-4913) adds `ConceptState::new_auto_locs`, carrying the
+placeholder keyword (`auto` / `decltype(auto)`) source location of dependent
+constrained placeholder `new`-expressions (`new C<T> auto(...)`) so
+instantiation after a PCH restore reports type-constraint argument-list errors
+at the placeholder keyword while satisfaction errors point at
+`NewExtra::type_loc` (`tests/pch_snapshot.rs`
+`pch_snapshot_preserves_constrained_new_auto_locs`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

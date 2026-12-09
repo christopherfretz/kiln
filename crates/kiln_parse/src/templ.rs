@@ -1621,9 +1621,11 @@ impl Parser<'_, '_> {
         // the scope being entered: in `F<T, typename X<T>::type>::f`,
         // `X<T>` is an ordinary dependent specialization, not the current
         // instantiation of `X` ([temp.dep.type]/1; clang parses template
-        // arguments with `EnteringContext` false).
+        // arguments with `EnteringContext` false). Likewise, arguments
+        // inside a base-specifier or mem-initializer are ordinary type-ids
+        // or expressions, not the base-specifier's class-name.
         let saved = self.s.set_entering_context(false);
-        let r = self.parse_template_arg_list_in();
+        let r = self.without_base_type_name(Self::parse_template_arg_list_in);
         self.s.set_entering_context(saved);
         r
     }
@@ -2293,7 +2295,11 @@ impl Parser<'_, '_> {
             };
             return Some(self.s.act_dependent_name_at(q.nns, name, targs, kw, name_loc));
         }
-        let mut class = self.s.classify_name(name, Some(q.ctx));
+        let mut class = if self.base_specifier {
+            self.s.classify_base_class_name(name, Some(q.ctx))
+        } else {
+            self.s.classify_name(name, Some(q.ctx))
+        };
         if !template_kw
             && !self.at(Punct::Less)
             && matches!(class, NameClass::TypeTemplate(_))
@@ -2448,6 +2454,8 @@ impl Parser<'_, '_> {
         };
         if let Some(via) = friend_via {
             *via = self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc);
+        } else if self.base_specifier {
+            self.s.diagnose_base_class_ambiguity(name, Some(q.ctx), name_loc);
         } else {
             self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
         }
@@ -2479,6 +2487,9 @@ impl Parser<'_, '_> {
             self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
         }
         let kind = self.s.ast.decls.get(d).kind();
+        if kind == DeclKind::UnresolvedUsingTypename {
+            self.s.note_unresolved_using_loc(d, name_loc);
+        }
         let named = if kiln_sema::lookup::is_tag_kind(kind) { self.s.tag_type(d) } else { t };
         // The qualifier as written is sugar: `'S::P':'int *'`.
         Some(self.s.ast.types.elaborated(kw, Some(q.nns), named))
@@ -2554,7 +2565,11 @@ impl Parser<'_, '_> {
     /// True at a type-constraint followed by `auto` or `decltype(auto)`
     /// (a constrained placeholder, [dcl.spec.auto.general]/1).
     pub(crate) fn at_constrained_placeholder(&self) -> bool {
-        let Some((end, false, NameClass::Concept(_), _)) = self.scan_name_at(self.pos()) else {
+        self.at_constrained_placeholder_at(self.pos())
+    }
+
+    pub(crate) fn at_constrained_placeholder_at(&self, i: usize) -> bool {
+        let Some((end, false, NameClass::Concept(_), _)) = self.scan_name_at(i) else {
             return false;
         };
         match self.kw_of(self.tok_at(end)) {
@@ -2683,11 +2698,25 @@ impl Parser<'_, '_> {
     /// [`Self::parse_template_type_name`] for the class name of a
     /// base-specifier or mem-initializer, where `typename` is never needed
     /// ([temp.res.general]/4 before P0634 too).
-    pub(crate) fn parse_base_type_name(&mut self) -> Option<QualType> {
+    pub(crate) fn parse_base_type_name(&mut self, is_base_specifier: bool) -> Option<QualType> {
         let saved = std::mem::replace(&mut self.base_type_name, true);
+        let saved_spec = std::mem::replace(&mut self.base_specifier, is_base_specifier);
         let ty = self.parse_template_type_name(DeclaratorContext::TypeName, None);
+        self.base_specifier = saved_spec;
         self.base_type_name = saved;
         ty
+    }
+
+    /// Runs `f` outside any enclosing base-specifier or mem-initializer
+    /// class-name context, saving and restoring both `base_type_name` and
+    /// `base_specifier`.
+    pub(crate) fn without_base_type_name<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_type = std::mem::replace(&mut self.base_type_name, false);
+        let saved_spec = std::mem::replace(&mut self.base_specifier, false);
+        let r = f(self);
+        self.base_specifier = saved_spec;
+        self.base_type_name = saved_type;
+        r
     }
 
     pub(crate) fn typename_required(&self, ctx: DeclaratorContext) -> bool {

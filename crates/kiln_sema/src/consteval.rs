@@ -649,7 +649,9 @@ impl Sema<'_, '_> {
             self.cleanup.side_effects |= self.ast.exprs.cleanups_have_side_effects(d);
         }
         if self.immediate_exempt()
-            || !(self.default_has_invocation(decl) || self.default_leaf(decl).is_some())
+            || !(self.default_has_invocation(decl)
+                || self.default_has_immediate_ref(e, decl)
+                || self.default_leaf(decl).is_some())
         {
             return;
         }
@@ -663,6 +665,103 @@ impl Sema<'_, '_> {
         let mut found = Vec::new();
         self.default_invocations(root, decl, &mut found);
         !found.is_empty()
+    }
+
+    /// Whether `decl`'s default argument or default member initializer
+    /// holds a reference to an immediate function outside any immediate
+    /// invocation, unevaluated operand, lambda body, or direct call callee.
+    fn default_has_immediate_ref(&mut self, u: ExprId, decl: DeclId) -> bool {
+        let Some(root) = self.default_use_root(u, decl) else { return false };
+        let mut refs = Vec::new();
+        self.default_immediate_refs(root, &mut refs);
+        !refs.is_empty()
+    }
+
+    /// Immediate-function references (`DeclRefExpr`s) in `root`, the default
+    /// argument or default member initializer of a parameter or field, outside
+    /// any immediate invocation (`ConstantExpr`), unevaluated operand, lambda
+    /// body, or direct call callee: including those inside nested default
+    /// arguments and default member initializers (CWG 2631, [expr.const]/18).
+    ///
+    /// A referenced `constexpr` function template specialization whose pattern
+    /// is now defined is instantiated first so immediate escalation is known
+    /// at the use site (as [`Sema::queue_default_arg_uses`] does for default
+    /// arguments).
+    fn default_immediate_refs(&mut self, root: ExprId, out: &mut Vec<ExprId>) {
+        let inst_ok =
+            !self.in_template() && self.unevaluated == 0 && !self.in_discarded_statement();
+        let mut stack = vec![(root, 0u32)];
+        let mut seen = 0usize;
+        while let Some((x, depth)) = stack.pop() {
+            seen += 1;
+            if seen > 1_000_000 {
+                break;
+            }
+            match self.ast.exprs.get(x).kind() {
+                ExprKind::DeclRefExpr => {
+                    let d = self.ast.exprs.decl(x);
+                    if inst_ok
+                        && self.ast.definition(d).is_none()
+                        && self.ast.instantiated_from(d).is_some()
+                        && self
+                            .ast
+                            .decls
+                            .function(d)
+                            .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+                    {
+                        self.note_used_for_instantiation(d, self.eloc(x));
+                    }
+                    if self.is_immediate_fn(d)
+                        && !self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                        && self.ast.described_template(d).is_none()
+                    {
+                        out.push(x);
+                    }
+                }
+                ExprKind::CallExpr | ExprKind::CXXOperatorCallExpr => {
+                    // A direct callee `DeclRefExpr` (possibly under parens or
+                    // function-to-pointer decay) is called, not having its
+                    // address taken (e.g. a call inside a local class defined
+                    // in an immediate function context, which was not wrapped
+                    // in a `ConstantExpr`). Still visit the arguments.
+                    let callee = self.ast.exprs.callee(x);
+                    let skip_callee =
+                        self.ast.exprs.get(self.ignore_implicit_for_imm(callee)).kind()
+                            == ExprKind::DeclRefExpr;
+                    let kids = self.ast.exprs.children(x, &self.ast.lists);
+                    for k in kids.into_iter().rev() {
+                        if skip_callee && k == callee {
+                            continue;
+                        }
+                        stack.push((k, depth));
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr if depth < 32 => {
+                    if let Some(r) = self.ast.default_arg_expr(x) {
+                        stack.push((r, depth + 1));
+                    }
+                }
+                ExprKind::CXXDefaultInitExpr if depth < 32 => {
+                    if let Some(r) = self.ast.default_init_expr(x) {
+                        stack.push((r, depth + 1));
+                    }
+                }
+                ExprKind::ConstantExpr
+                | ExprKind::CXXDefaultArgExpr
+                | ExprKind::CXXDefaultInitExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::ConceptSpecializationExpr
+                | ExprKind::LambdaExpr => {}
+                ExprKind::CXXTypeidExpr if !self.ast.exprs.typeid_potentially_evaluated(x) => {}
+                _ => {
+                    let kids = self.ast.exprs.children(x, &self.ast.lists);
+                    stack.extend(kids.into_iter().rev().map(|k| (k, depth)));
+                }
+            }
+        }
     }
 
     /// The default argument of parameter `decl`, or the default member
@@ -1033,12 +1132,13 @@ impl Sema<'_, '_> {
         escalating: Option<DeclId>,
         ctor: bool,
     ) {
-        self.check_default_use_with(u, decl, loc, escalating, ctor, Vec::new());
+        self.check_default_use_with(u, decl, loc, escalating, ctor, true, Vec::new());
     }
 
     /// [`Sema::check_default_use`] reading the results `early` that
     /// [`Sema::evaluate_immediates_early`] obtained for this use (a prefix
     /// of its invocations) instead of evaluating them again (WP-1171).
+    #[allow(clippy::too_many_arguments)]
     fn check_default_use_with(
         &mut self,
         u: ExprId,
@@ -1046,10 +1146,12 @@ impl Sema<'_, '_> {
         loc: Loc,
         escalating: Option<DeclId>,
         ctor: bool,
+        check_refs: bool,
         early: DefaultResults,
     ) -> bool {
+        let root = self.default_use_root(u, decl);
         let mut found = Vec::new();
-        if let Some(root) = self.default_use_root(u, decl) {
+        if let Some(root) = root {
             self.default_invocations(root, decl, &mut found);
         }
         let scope = self.default_use_scope(u);
@@ -1108,6 +1210,37 @@ impl Sema<'_, '_> {
                 None => {
                     self.report_immediate_call(c, callee, fail, Some((site_decl, site_loc)), false);
                 }
+            }
+        }
+        if check_refs && let Some(root) = root {
+            let mut refs = Vec::new();
+            self.default_immediate_refs(root, &mut refs);
+            for r in refs {
+                let d = self.ast.exprs.decl(r);
+                if let Some(g) = escalating {
+                    let why = if ctor {
+                        Escalation {
+                            loc: self.ast.decls.get(g).loc(),
+                            callee: d,
+                            call: false,
+                            default_init: Some(decl),
+                            written: false,
+                            consteval_only: None,
+                        }
+                    } else {
+                        Escalation {
+                            loc: self.begin_loc(r),
+                            callee: d,
+                            call: false,
+                            default_init: None,
+                            written: false,
+                            consteval_only: None,
+                        }
+                    };
+                    self.escalate(g, why);
+                    return false;
+                }
+                self.report_immediate_ref(r, true);
             }
         }
         let Some(leaf) = imm_leaf.or_else(|| self.default_leaf(decl)) else { return false };
@@ -1464,7 +1597,11 @@ impl Sema<'_, '_> {
             }
             if escalating.is_none() {
                 // A consteval-only result is a leaf of the full-expression.
-                if self.check_default_use_with(u.expr, u.decl, u.loc, None, false, results) {
+                let check_refs = !(self.reflection
+                    && self.imm.pending.var_init.is_some_and(|v| self.is_constexpr_var(v)));
+                if self
+                    .check_default_use_with(u.expr, u.decl, u.loc, None, false, check_refs, results)
+                {
                     self.note_pending_ref(u.expr);
                 }
                 self.imm.early_defaults.push((u.expr, None));
@@ -1729,7 +1866,7 @@ impl Sema<'_, '_> {
         if self.init_suppresses_immediate_refs(var, folded) {
             bad_refs.clear();
         }
-        self.check_immediate_refs(bad_refs, &shared_refs, escalating);
+        self.check_immediate_refs(bad_refs, &shared_refs, escalating, member_init);
         self.check_default_uses(uses, e, var, escalating);
         self.imm.default_use_locs.clear();
         self.imm.early_defaults.clear();
@@ -1784,6 +1921,7 @@ impl Sema<'_, '_> {
         var: Option<DeclId>,
         escalating: Option<DeclId>,
     ) {
+        let check_refs = !(self.reflection && var.is_some_and(|v| self.is_constexpr_var(v)));
         let mut default_leaves = Vec::new();
         for u in uses {
             let early = match self.imm.early_defaults.iter().position(|&(x, _)| x == u.expr) {
@@ -1795,7 +1933,9 @@ impl Sema<'_, '_> {
                 },
                 None => Vec::new(),
             };
-            if self.check_default_use_with(u.expr, u.decl, u.loc, escalating, false, early) {
+            if self
+                .check_default_use_with(u.expr, u.decl, u.loc, escalating, false, check_refs, early)
+            {
                 default_leaves.push(u.expr);
             }
         }
@@ -1812,6 +1952,7 @@ impl Sema<'_, '_> {
         bad_refs: Vec<ExprId>,
         shared_refs: &[ExprId],
         escalating: Option<DeclId>,
+        member_init: Option<(DeclId, bool)>,
     ) {
         for r in bad_refs {
             // Already immediate-escalating (an instantiation's copy of a
@@ -1820,41 +1961,54 @@ impl Sema<'_, '_> {
                 continue;
             }
             let d = self.ast.exprs.decl(r);
-            let loc = self.begin_loc(r);
             if let Some(g) = escalating {
                 // Do not mutate a shared pattern node: other instantiations
                 // of the same template share it and must escalate too (WP-4844).
                 if !shared_refs.contains(&r) {
                     self.ast.exprs.set_immediate_escalating(r);
                 }
+                let (loc, default_init, written) = match member_init {
+                    Some((f, w)) => (self.ast.decls.get(g).loc(), Some(f), w),
+                    None => (self.begin_loc(r), None, false),
+                };
                 self.escalate(
                     g,
                     Escalation {
                         loc,
                         callee: d,
                         call: false,
-                        default_init: None,
-                        written: false,
+                        default_init,
+                        written,
                         consteval_only: None,
                     },
                 );
                 continue;
             }
-            let consteval = self.is_consteval_kind(d);
-            let mut msg = self
-                .diag(DiagId::sema_immediate_address, loc)
-                .arg(u8::from(consteval))
-                .arg(self.unqualified_decl_name(d));
-            // A builtin has no declaration to point at.
-            if self.ast.decls.builtin_id(d).is_none() {
-                msg =
-                    msg.with_note(self.diag(DiagId::note_declared_at, self.ast.decls.get(d).loc()));
-            }
-            if !consteval && let Some(note) = self.escalation_reason_note(d) {
-                msg = msg.with_note(note);
-            }
-            self.emit(msg);
+            self.report_immediate_ref(r, false);
         }
+    }
+
+    /// Diagnoses `cannot take address of consteval|immediate function 'd'
+    /// outside of an immediate invocation` at reference `r`.
+    fn report_immediate_ref(&mut self, r: ExprId, allow_duplicate: bool) {
+        let d = self.ast.exprs.decl(r);
+        let loc = self.begin_loc(r);
+        let consteval = self.is_consteval_kind(d);
+        let mut msg = self
+            .diag(DiagId::sema_immediate_address, loc)
+            .arg(u8::from(consteval))
+            .arg(self.unqualified_decl_name(d));
+        if allow_duplicate {
+            msg = msg.allow_duplicate();
+        }
+        // A builtin has no declaration to point at.
+        if self.ast.decls.builtin_id(d).is_none() {
+            msg = msg.with_note(self.diag(DiagId::note_declared_at, self.ast.decls.get(d).loc()));
+        }
+        if !consteval && let Some(note) = self.escalation_reason_note(d) {
+            msg = msg.with_note(note);
+        }
+        self.emit(msg);
     }
 
     /// Splits the candidates of `e` into the outermost and the nested
@@ -2044,7 +2198,8 @@ impl Sema<'_, '_> {
                 .arg(u8::from(self.is_consteval_kind(why.callee)))
                 .arg(self.unqualified_decl_name(why.callee))
                 .arg(u8::from(is_ctor(why.callee)))
-                .arg(u8::from(!why.written)),
+                .arg(u8::from(!why.written))
+                .arg(u8::from(why.call && !self.is_lambda_call_op(why.callee))),
             None => self
                 .diag(DiagId::note_immediate_function_reason, why.loc)
                 .arg(if self.is_lambda_call_op(f) {

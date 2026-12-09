@@ -1137,6 +1137,18 @@ impl Sema<'_, '_> {
                     return;
                 }
             }
+            if self.kind_of(sid.template) != DeclKind::VarTemplate {
+                self.discard_resolved_nttp_exprs(&sid.args);
+                let name = self.decl_name_str(self.ast.decls.get(sid.template).name());
+                let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
+                let note = self.diag(
+                    DiagId::note_explicit_instantiation_here,
+                    self.ast.decls.get(sid.template).loc(),
+                );
+                e = e.with_note(note);
+                self.emit(e);
+                return;
+            }
             let Ok(v) = self.get_var_spec(sid.template, &sid.args, &sid.arg_locs, sid.loc) else {
                 return;
             };
@@ -1214,35 +1226,49 @@ impl Sema<'_, '_> {
         // (GCC does); kiln follows clang.
         let found = if let Some((n, _)) = d.name {
             let dname = kiln_ast::names::DeclName::ident(n);
-            match d.qualifier {
-                Some(q) if self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record => {
-                    // [temp.explicit]/3, [temp.explicit]/13, [class.member.lookup]:
-                    // qualified lookup through a derived class searches base
-                    // classes without access checking (using-shadows unwrapped,
-                    // matching clang `LookupResult::getAsSingle<VarDecl>`).
-                    let res =
-                        self.lookup_in_class_dn(q, dname, crate::lookup::LookupKind::Ordinary);
-                    if self.diagnose_member_ambiguity(&res, dname, name_loc) {
-                        return;
+            if d.lit_suffix.is_some() || d.op_name.is_some() {
+                let dname = d.fn_decl_name(n);
+                let cands = match d.qualifier {
+                    None => self.current_scope_with_inline_dn(dname),
+                    Some(_) => self.prev_candidates_dn(dname, d.qualifier),
+                };
+                cands.into_iter().next()
+            } else {
+                match d.qualifier {
+                    Some(q)
+                        if self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record =>
+                    {
+                        // [temp.explicit]/3, [temp.explicit]/13, [class.member.lookup]:
+                        // qualified lookup through a derived class searches base
+                        // classes without access checking (using-shadows unwrapped,
+                        // matching clang `LookupResult::getAsSingle<VarDecl>`).
+                        let res =
+                            self.lookup_in_class_dn(q, dname, crate::lookup::LookupKind::Ordinary);
+                        if self.diagnose_member_ambiguity(&res, dname, name_loc) {
+                            return;
+                        }
+                        res.decls
+                            .into_iter()
+                            .filter(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID))
+                            .find(|&c| self.kind_of(c) == DeclKind::Var)
                     }
-                    res.decls
+                    Some(_) => None,
+                    None => self
+                        .prev_candidates_dn(dname, None)
                         .into_iter()
-                        .filter(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID))
-                        .find(|&c| self.kind_of(c) == DeclKind::Var)
+                        .find(|&c| self.kind_of(c) == DeclKind::Var),
                 }
-                Some(_) => None,
-                None => self
-                    .prev_candidates_dn(dname, None)
-                    .into_iter()
-                    .find(|&c| self.kind_of(c) == DeclKind::Var),
             }
         } else {
             None
         };
-        let Some(m) =
-            found.map(|c| self.ast.first(c)).filter(|&c| self.ast.instantiated_from(c).is_some())
+        let Some(m) = found
+            .filter(|&c| self.kind_of(c) == DeclKind::Var)
+            .map(|c| self.ast.first(c))
+            .filter(|&c| self.ast.instantiated_from(c).is_some())
         else {
             if let Some(c) = found
+                && self.kind_of(c) == DeclKind::Var
                 && d.qualifier.is_some_and(|q| {
                     self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record
                 })
@@ -1250,7 +1276,7 @@ impl Sema<'_, '_> {
                 self.diag_explicit_inst_not_instantiation(c, true, name_loc);
                 return;
             }
-            let name = d.name.map_or(String::new(), |(n, _)| crate::decl::sym_str(self, n));
+            let name = d.name.map_or(String::new(), |(n, _)| self.decl_name_str(d.fn_decl_name(n)));
             let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
             if let Some(c) = found {
                 let note = self

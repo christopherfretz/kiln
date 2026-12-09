@@ -596,6 +596,7 @@ impl Sema<'_, '_> {
     pub(crate) fn is_function_spec_declarator(&self, d: &Declarator, ty: QualType) -> bool {
         self.ast.types.is_function(ty)
             && (self.at_explicit_head()
+                || d.missing_spec_header
                 || d.spec_id
                     .as_ref()
                     .is_some_and(|s| self.kind_of(s.template) == DeclKind::FunctionTemplate))
@@ -657,6 +658,9 @@ impl Sema<'_, '_> {
             return Ok(None);
         }
         let name_loc = d.name_loc();
+        if d.missing_spec_header && spec_head.is_none() && inst.is_none() {
+            self.error(DiagId::sema_template_spec_needs_header, name_loc);
+        }
         if inst.is_none() {
             self.warn_explicit_spec_storage(ds, d);
             if d.id_span.is_valid()

@@ -269,6 +269,27 @@ impl Sema<'_, '_> {
     /// [over.literal]/2: a literal operator is a namespace member, so a
     /// class, enumeration or dependent qualifier never names one (clang
     /// `err_literal_operator_id_outside_namespace`, at any scope).
+    /// Reports it and returns true when `ctx` is not a namespace or
+    /// translation unit.
+    pub fn diagnose_literal_operator_non_namespace_qualifier(
+        &mut self,
+        ctx: DeclId,
+        nns: NnsId,
+        loc: Loc,
+    ) -> bool {
+        if matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return false;
+        }
+        let msg = self
+            .diag(DiagId::sema_literal_operator_id_outside_namespace, loc)
+            .arg(self.refers_into_str(nns));
+        self.emit(msg);
+        true
+    }
+
+    /// [over.literal]/2: a literal operator is a namespace member, so a
+    /// class, enumeration or dependent qualifier never names one (clang
+    /// `err_literal_operator_id_outside_namespace`, at any scope).
     /// Reports it and returns true for such a declarator.
     fn literal_operator_qualifier_error(
         &mut self,
@@ -276,16 +297,10 @@ impl Sema<'_, '_> {
         name: DeclName,
         name_loc: Loc,
     ) -> bool {
-        if name.kind() != DeclNameKind::LiteralOperator
-            || matches!(self.kind_of(q.ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
-        {
+        if name.kind() != DeclNameKind::LiteralOperator {
             return false;
         }
-        let msg = self
-            .diag(DiagId::sema_literal_operator_id_outside_namespace, name_loc)
-            .arg(self.refers_into_str(q.nns));
-        self.emit(msg);
-        true
+        self.diagnose_literal_operator_non_namespace_qualifier(q.ctx, q.nns, name_loc)
     }
 
     /// One using-declarator `using typename qual name;`
@@ -652,6 +667,19 @@ impl Sema<'_, '_> {
         let class = self.member_spec_class()?;
         let q = Qualifier { ctx: class, nns, loc: qual_loc };
         self.dependent_class_using(class, q, name, name_loc, inheriting)
+    }
+
+    /// Records the written location `loc` of a reference to pack-expanded
+    /// `UnresolvedUsingTypename` `d` so empty-pack diagnostics point at the
+    /// type name (`[temp.variadic]/5`).
+    pub fn note_unresolved_using_loc(&mut self, d: DeclId, loc: Loc) {
+        if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
+            && let Some(nns) = self.ast.using_qualifier(d)
+            && self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+        {
+            let t = QualType::unqual(self.ast.types.unresolved_using_type(d));
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t), loc);
+        }
     }
 
     /// `using typename N::name;` whose substituted qualifier is still

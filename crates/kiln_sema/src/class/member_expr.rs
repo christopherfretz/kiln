@@ -59,6 +59,8 @@ enum DtorQual {
     Implied,
 }
 
+type QualifiedDtorType = (QualType, DeclId, Option<DeclId>, DtorLookupOrigin);
+
 /// A name of a non-static member whose meaning depends on the operand it
 /// appears in (spec/sema-class.md §2.6): `&C::m` forms a pointer to
 /// member; anything else needs an object.
@@ -978,18 +980,30 @@ impl Sema<'_, '_> {
             Err(e) => return e,
         };
         // The type-name after `~`: in the object's class, then here.
-        let in_class = obj.def.and_then(|d| {
+        let in_class = if let Some(d) = obj.def {
             let found = self.lookup_in_class(d, name, LookupKind::Ordinary);
-            let (ty, td) = self.type_named_by(&found)?;
-            let shadow = self.found_using_shadow(&found, td);
-            Some((ty, td, shadow, DtorLookupOrigin::InObjectClass))
-        });
-        let named = in_class.or_else(|| {
+            if self.diagnose_dtor_type_ambiguity(&found, name, false, loc) {
+                return self.recover_err(&[obj.base], loc);
+            }
+            self.type_named_by(&found).map(|(ty, td)| {
+                let shadow = self.found_using_shadow(&found, td);
+                (ty, td, shadow, DtorLookupOrigin::InObjectClass)
+            })
+        } else {
+            None
+        };
+        let named = if let Some(x) = in_class {
+            Some(x)
+        } else {
             let found = self.lookup_name(name, LookupKind::Ordinary);
-            let (ty, td) = self.type_named_by(&found)?;
-            let shadow = self.found_using_shadow(&found, td);
-            Some((ty, td, shadow, DtorLookupOrigin::Lexical))
-        });
+            if self.diagnose_dtor_type_ambiguity(&found, name, true, loc) {
+                return self.recover_err(&[obj.base], loc);
+            }
+            self.type_named_by(&found).map(|(ty, td)| {
+                let shadow = self.found_using_shadow(&found, td);
+                (ty, td, shadow, DtorLookupOrigin::Lexical)
+            })
+        };
         let named = named.map(|(ty, td, shadow, origin)| {
             let (ty, td) = self.injected_named(Some((ty, td))).unwrap_or((ty, td));
             (ty, td, shadow, origin)
@@ -1625,20 +1639,36 @@ impl Sema<'_, '_> {
             let _ = self.ast.templates.expr_begin.insert(e, sq.loc);
             return e;
         }
-        let look = |s: &Self, n| {
-            let found = match scope {
-                Some(c) => s.lookup_qualified(c, n, LookupKind::Ordinary),
-                None => s.lookup_name(n, LookupKind::Ordinary),
-            };
-            let (ty, td) = s.type_named_by(&found)?;
-            let shadow = s.found_using_shadow(&found, td);
-            Some((ty, td, shadow))
+        let lookup_scope = |s: &Self, n| match scope {
+            Some(c) => s.lookup_qualified(c, n, LookupKind::Ordinary),
+            None => s.lookup_name(n, LookupKind::Ordinary),
         };
+        // Diagnose ambiguous `~Q` before `F::` to match clang's diagnostic order.
+        let mut dtor_ambig = false;
+        let dtor_found = match q {
+            PseudoDtorName::Ident(name) => {
+                let found = lookup_scope(self, name);
+                dtor_ambig = self.diagnose_dtor_type_ambiguity(&found, name, scope.is_none(), loc);
+                Some(found)
+            }
+            PseudoDtorName::Type(..) => None,
+        };
+        let mut first_ambig = false;
+        let first_found = if fty.is_none() {
+            let found = lookup_scope(self, fname);
+            first_ambig = self.diagnose_dtor_type_ambiguity(&found, fname, scope.is_none(), floc);
+            Some(found)
+        } else {
+            None
+        };
+        if dtor_ambig || first_ambig {
+            return self.recover_err(&[obj.base], loc);
+        }
         let dependent = self.ast.types.is_dependent(obj.ty);
         let t1 = if let Some(t) = fty {
             Some((t, None))
         } else {
-            let t1 = look(self, fname).map(|(t, d, _)| (t, d));
+            let t1 = first_found.as_ref().and_then(|found| self.type_named_by(found));
             self.injected_named(t1).map(|(t, d)| (t, Some(d)))
         };
         // `Q` where the destructor name appears; then in the class `F`
@@ -1648,7 +1678,11 @@ impl Sema<'_, '_> {
             if scope.is_some() { DtorLookupOrigin::InQual } else { DtorLookupOrigin::Lexical };
         let named: Option<(QualType, Option<DeclId>)> = match q {
             PseudoDtorName::Ident(name) => {
-                let in_scope = look(self, name).map(|(t, d, s)| (t, d, s, dtor_origin));
+                let in_scope = dtor_found.as_ref().and_then(|found| {
+                    let (ty, td) = self.type_named_by(found)?;
+                    let shadow = self.found_using_shadow(found, td);
+                    Some((ty, td, shadow, dtor_origin))
+                });
                 let found_q = in_scope.or_else(|| {
                     let d = t1.and_then(|(t, _)| self.ast.types.as_record(t))?;
                     let d = self.ast.definition(d)?;
@@ -1807,11 +1841,14 @@ impl Sema<'_, '_> {
             let destroyed = self.ast.types.dependent_name(TagKeyword::None, prefix, name);
             return self.dependent_prefix_pseudo_destructor(&obj, q, first, destroyed, loc, op_loc);
         }
-        let named =
-            self.lookup_qualified_dtor_type(obj.def, q, name).map(|(ty, td, shadow, origin)| {
+        let named = match self.lookup_qualified_dtor_type(obj.def, q, name, loc) {
+            Ok(Some((ty, td, shadow, origin))) => {
                 let (ty, td) = self.injected_named(Some((ty, td))).unwrap_or((ty, td));
-                (ty, td, shadow, origin)
-            });
+                Some((ty, td, shadow, origin))
+            }
+            Ok(None) => None,
+            Err(()) => return self.recover_err(&[obj.base], loc),
+        };
         let Some((destroyed, td, shadow, origin)) = named else {
             // `p->Base<T>::~Base()` with a dependent qualifier: `~Base`
             // names the class the qualifier denotes ([basic.lookup.qual]/
@@ -1900,32 +1937,42 @@ impl Sema<'_, '_> {
     /// (when `q` has no dependent prefix) in the object's class, then in
     /// lexical scope (WP-4711).
     fn lookup_qualified_dtor_type(
-        &self,
+        &mut self,
         obj_def: Option<DeclId>,
         q: crate::using::Qualifier,
         name: kiln_source::symbol::Symbol,
-    ) -> Option<(QualType, DeclId, Option<DeclId>, DtorLookupOrigin)> {
-        let lookup_in = |found: &crate::lookup::Found, origin: DtorLookupOrigin| {
-            let (ty, td) = self.type_named_by(found)?;
-            let shadow = self.found_using_shadow(found, td);
-            Some((ty, td, shadow, origin))
-        };
+        loc: Loc,
+    ) -> Result<Option<QualifiedDtorType>, ()> {
         let prefix_ctx = self.nns_prefix_ctx(q.nns);
-        let prefix_res = prefix_ctx.and_then(|c| {
+        let prefix_res = if let Some(c) = prefix_ctx {
             let found = self.lookup_qualified(c, name, LookupKind::Ordinary);
-            lookup_in(&found, DtorLookupOrigin::InPrefix)
-        });
-        let qual_res = (!self.is_dependent_ctx(q.ctx))
-            .then(|| {
-                let found = self.lookup_qualified(q.ctx, name, LookupKind::Ordinary);
-                lookup_in(&found, DtorLookupOrigin::InQual)
+            if self.diagnose_dtor_type_ambiguity(&found, name, false, loc) {
+                return Err(());
+            }
+            self.type_named_by(&found).map(|(ty, td)| {
+                let shadow = self.found_using_shadow(&found, td);
+                (ty, td, shadow, DtorLookupOrigin::InPrefix)
             })
-            .flatten();
+        } else {
+            None
+        };
+        let qual_res = if self.is_dependent_ctx(q.ctx) {
+            None
+        } else {
+            let found = self.lookup_qualified(q.ctx, name, LookupKind::Ordinary);
+            if self.diagnose_dtor_type_ambiguity(&found, name, prefix_ctx.is_none(), loc) {
+                return Err(());
+            }
+            self.type_named_by(&found).map(|(ty, td)| {
+                let shadow = self.found_using_shadow(&found, td);
+                (ty, td, shadow, DtorLookupOrigin::InQual)
+            })
+        };
         // A dependent prefix (`Base<T>::A::`, `U::A::`) must defer `~name`
         // to instantiation ([basic.lookup.qual.general]/4.2) rather than
         // falling back to the object's class or lexical scope here.
         let dep_prefix = self.ast.types.nns_prefix(q.nns).is_some() && prefix_ctx.is_none();
-        match (prefix_res, qual_res) {
+        let chosen = match (prefix_res, qual_res) {
             (Some((_, ptd, None, _)), Some(qr))
                 if self.kind_of(ptd) == DeclKind::CXXRecord
                     && self.ast.first(ptd) == self.ast.first(q.ctx) =>
@@ -1935,21 +1982,28 @@ impl Sema<'_, '_> {
             (Some(pr), _) => Some(pr),
             (None, Some(qr)) => Some(qr),
             (None, None) => None,
+        };
+        if chosen.is_some() || dep_prefix {
+            return Ok(chosen);
         }
-        .or_else(|| {
-            if dep_prefix {
-                return None;
+        if let Some(def) = obj_def {
+            let found = self.lookup_in_class(def, name, LookupKind::Ordinary);
+            if self.diagnose_dtor_type_ambiguity(&found, name, false, loc) {
+                return Err(());
             }
-            let found = self.lookup_in_class(obj_def?, name, LookupKind::Ordinary);
-            lookup_in(&found, DtorLookupOrigin::InObjectClass)
-        })
-        .or_else(|| {
-            if dep_prefix {
-                return None;
+            if let Some((ty, td)) = self.type_named_by(&found) {
+                let shadow = self.found_using_shadow(&found, td);
+                return Ok(Some((ty, td, shadow, DtorLookupOrigin::InObjectClass)));
             }
-            let found = self.lookup_name(name, LookupKind::Ordinary);
-            lookup_in(&found, DtorLookupOrigin::Lexical)
-        })
+        }
+        let found = self.lookup_name(name, LookupKind::Ordinary);
+        if self.diagnose_dtor_type_ambiguity(&found, name, true, loc) {
+            return Err(());
+        }
+        Ok(self.type_named_by(&found).map(|(ty, td)| {
+            let shadow = self.found_using_shadow(&found, td);
+            (ty, td, shadow, DtorLookupOrigin::Lexical)
+        }))
     }
 
     /// The context the prefix `S` of a nested-name-specifier `S::C::`
@@ -2705,21 +2759,61 @@ impl Sema<'_, '_> {
         Some((self.injected_tag_type(d0).unwrap_or(ty), d))
     }
 
+    /// Diagnoses an ambiguous type lookup for a destructor or pseudo-destructor
+    /// name ([expr.prim.id.dtor], [namespace.udecl], [class.member.lookup]).
+    /// `UnresolvedUsingValue` declarations are ignored so a lone
+    /// `using typename` beside a value `using` remains valid.
+    fn diagnose_dtor_type_ambiguity(
+        &mut self,
+        found: &crate::lookup::Found,
+        name: kiln_source::symbol::Symbol,
+        unqualified: bool,
+        loc: Loc,
+    ) -> bool {
+        if self.diagnose_member_ambiguity(found, kiln_ast::names::DeclName::ident(name), loc) {
+            return true;
+        }
+        let non_val: Vec<DeclId> = found
+            .decls
+            .iter()
+            .copied()
+            .filter(|&d| self.kind_of(self.ast.strip_shadow(d)) != DeclKind::UnresolvedUsingValue)
+            .collect();
+        if non_val.len() > 1 && self.ast.is_ambiguous_ordinary_lookup(&non_val) {
+            self.diagnose_ambiguous_reference(
+                kiln_ast::names::DeclName::ident(name),
+                &non_val,
+                unqualified,
+                loc,
+            );
+            return true;
+        }
+        false
+    }
+
     /// The type and type declaration a lookup result names, if it names a
     /// type (the type-name of a destructor name).
     pub(crate) fn type_named_by(&self, found: &crate::lookup::Found) -> Option<(QualType, DeclId)> {
-        let &d = found.decls.first()?;
-        let d = self.ast.strip_shadow(d);
+        let d = found
+            .decls
+            .iter()
+            .map(|&d| self.ast.strip_shadow(d))
+            .find(|&d| self.kind_of(d) != DeclKind::UnresolvedUsingValue)?;
         let k = self.kind_of(d);
         if !crate::lookup::is_type_kind(k) {
             return None;
         }
-        let ty =
-            if matches!(k, DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TemplateTypeParm) {
-                self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR)
-            } else {
-                self.tag_type(d)
-            };
+        let ty = if matches!(
+            k,
+            DeclKind::Typedef
+                | DeclKind::TypeAlias
+                | DeclKind::TemplateTypeParm
+                | DeclKind::UnresolvedUsingTypename
+        ) {
+            self.ast.decls.get(d).ty().unwrap_or(QualType::ERROR)
+        } else {
+            self.tag_type(d)
+        };
         Some((ty, d))
     }
 

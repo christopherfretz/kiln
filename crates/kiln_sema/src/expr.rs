@@ -2596,10 +2596,14 @@ impl Sema<'_, '_> {
         };
         if found.decls.len() > 1
             && found.decls.iter().any(|&x| self.kind_of(x) == DeclKind::UnresolvedUsingValue)
+            && !self.is_ambiguous_lookup(&found)
         {
             // A dependent using-declarator beside the class's own
-            // overloads (`using T::f; int f(char);`): one overload set,
-            // resolved at instantiation, like a lone one (below).
+            // overloads (`using T::f; int f(char);` or `using T::x; using
+            // U::x;`): one overload set, resolved at instantiation, like a
+            // lone one (below). Mixed with a non-overloadable declaration
+            // (`using typename T::In; using U::In;` or `using T::x; int x;`)
+            // it is ambiguous and diagnosed below.
             let e = self.builder().dependent_member(None, true, name, false, nns, None, loc);
             if qualifier.is_none()
                 && let Some(owner) = self.unresolved_using_owner(&found)

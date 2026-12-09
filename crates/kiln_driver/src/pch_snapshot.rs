@@ -364,7 +364,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 288 (WP-4931) adds `DiagId::parse_using_namespace_in_class`.
 /// Version 289 (WP-4859) adds `DiagId::sema_template_in_declaration_name` and
 /// `DiagId::sema_new_returns_null`.
-pub(crate) const FORMAT_VERSION: u32 = 289;
+/// Version 290 (WP-4913) adds `ConceptState::new_auto_locs` for constrained
+/// placeholder `new`-expression keyword locations across PCH restore.
+pub(crate) const FORMAT_VERSION: u32 = 290;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

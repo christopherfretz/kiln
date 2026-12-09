@@ -530,14 +530,11 @@ impl Sema<'_, '_> {
         if found.ambiguity.is_some() {
             return true;
         }
-        if found.decls.iter().any(|&x| {
-            matches!(
-                self.kind_of(self.ast.strip_shadow(x)),
-                DeclKind::UnresolvedUsingValue
-                    | DeclKind::UnresolvedUsingTypename
-                    | DeclKind::UnresolvedUsingIfExists
-            )
-        }) {
+        if found
+            .decls
+            .iter()
+            .any(|&x| self.kind_of(self.ast.strip_shadow(x)) == DeclKind::UnresolvedUsingIfExists)
+        {
             return false;
         }
         let mut tag_types: Vec<QualType> = Vec::new();
@@ -563,7 +560,10 @@ impl Sema<'_, '_> {
                     }
                 }
             } else {
-                if !k.is_function() && k != DeclKind::FunctionTemplate {
+                if !k.is_function()
+                    && k != DeclKind::FunctionTemplate
+                    && k != DeclKind::UnresolvedUsingValue
+                {
                     all_nontag_fns = false;
                 }
                 if let Some(c) = self.designated_type(s) {
@@ -1483,9 +1483,10 @@ impl Sema<'_, '_> {
     /// duplicate's place (`LookupResult::resolveKind`).
     /// Whether the current context is written inside the definition of
     /// class `c` (its lexical parents reach `c`): an out-of-line member
-    /// definition is not.
+    /// definition (including its parameter list while `declarator_records`
+    /// temporarily sets `self.ctx` to `c`) is not.
     fn lexically_within(&self, c: DeclId) -> bool {
-        let mut cur = Some(self.ctx);
+        let mut cur = Some(self.declarator_records.first().map_or(self.ctx, |r| r.saved_ctx));
         let mut n = 0;
         while let Some(x) = cur
             && n < 1024

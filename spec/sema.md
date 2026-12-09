@@ -766,11 +766,28 @@ translation unit that fails costs about what it costs clang:
     designate the same type (two typedefs of `int`, a typedef and the
     class it names), are one result (`is_ambiguous_lookup` compares
     `designated_type`, canonical, then first declarations; clang's
-    `resolveKind` UniqueTypes). A set that is all functions is an
-    overload set, and an `UnresolvedUsing*` candidate defers the check
-    to instantiation. Member lookup's subobject merge (`class_hit`)
+    `resolveKind` UniqueTypes). A set whose valid candidates are all
+    overloadable (functions, function templates, or `UnresolvedUsingValue`)
+    is an overload set, and an `UnresolvedUsingIfExists` candidate defers
+    to use; `UnresolvedUsingTypename` is not overloadable, so multiple
+    `UnresolvedUsingTypename` members (or `UnresolvedUsingTypename` mixed
+    with `UnresolvedUsingValue`) in the same class template are ambiguous
+    at definition time (`[namespace.udecl]`, `[class.member.lookup]`,
+    WP-4915; `diagnose_nested_name_ambiguity` applies the same class-scope
+    check to `LookupKind::Nested`, `diagnose_base_class_ambiguity` checks
+    base-specifiers with type-only lookup while `without_base_type_name`
+    clears `base_type_name`/`base_specifier` inside template-argument-lists,
+    `decltype`, and splice operands so nested names keep ordinary lookup,
+    `try_dependent_member_q` and
+    destructor/pseudo-destructor lookups diagnose ambiguous
+    current-instantiation member accesses and destructor type names, and
+    `lexically_within` checks `declarator_records.first()` so out-of-line
+    parameter notes stay in declaration order). Member lookup's subobject merge (`class_hit`)
     keys declarations the same way, and its candidate note names a
-    record by its canonical type.
+    record by its canonical type. Tests:
+    `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
+    `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`,
+    `class.derived/base-specifier-template-arg-lookup-neg.cpp`.
   - **Ambiguity through inline namespace sets** ([namespace.def.general]/7,
     [basic.lookup.general]/1, [basic.lookup.qual]/1; WP-3856). A name
     declared in a namespace and in an element of its inline namespace set
@@ -1735,6 +1752,9 @@ Redeclaration and linkage rules:
   `tests/conformance/temp.names/template-in-declaration-name*.cpp`,
   `tests/conformance/temp.names/explicit-inst-qualified-declarator.cpp`,
   `tests/conformance/temp.names/explicit-inst-decltype-nns-error.cpp`,
+  `tests/conformance/temp.names/template-in-nns-cdtor.cpp`,
+  `tests/conformance/over.literal/literal-operator-template-spec.cpp`,
+  `tests/conformance/temp.expl.spec/qualified-cdtor-and-literal-op-run.cpp`,
   `tests/conformance/dcl.meaning/qualified-template-not-enclosing.cpp`,
   `qualified-template-enclosing-run.cpp`,
   `tests/conformance/module.interface/export-qualified-tag-errors.cpp`.
@@ -6603,14 +6623,19 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     (WP-1737; tests/conformance/namespace.udecl/block-scope-using-*.cpp,
     `block-scope-dependent-operator-using-declarator.cpp`).
   - `using typename q::x;` ([namespace.udecl]/1, /12;
-    `act_on_using_typename_declarator`, WP-169): with a dependent
-    qualifier in a class member specification, the declarator is an
+    `act_on_using_typename_declarator`, WP-169, WP-4856): with a dependent
+    qualifier in a class member specification (including pack-expanded
+    `using typename Ts::x...;`, `[temp.variadic]/5`, after validating packs
+    with `using_declarator_packs`), the declarator is an
     `UnresolvedUsingTypename` member `x` (entered in lookup; a type
     name) whose type is its own dependent `UnresolvedUsing` type
     (spec/types.md §5.3, WP-179); at instantiation (`templ/class.rs`
-    `member_using_typename`) it is redone as an ordinary
-    using-declarator, and the `UnresolvedUsing` type in instantiated
-    members resolves to the type of its shadow's target
+    `member_using_typename`) it expands over any unexpanded packs in its
+    qualifier and redoes each element as an ordinary using-declarator
+    (empty packs declare no member and diagnose `member using declaration
+    'x' instantiates to an empty pack` if `x` is referenced, clang's
+    `err_using_decl_empty_pack`), and the `UnresolvedUsing` type in
+    instantiated members resolves to the type of its shadow's target
     (`subst/types.rs` `decl_type`). With a non-dependent qualifier, or
     at instantiation, a target that is not a type reports `'typename'
     keyword used on a non-type` at the name, with the `target of using
@@ -9680,7 +9705,28 @@ and aggregate element types.
 - **The allocated type** ([expr.new]/1-2): not a function type, a
   reference or an incomplete type; `auto` is deduced from a single
   parenthesized or braced argument (`new auto(x)`; `new auto*(p)`
-  deduces as `auto *x = p`, tests/conformance/expr.new/new-auto-pointer.cpp). The new-declarator's first bound is converted to `size_t`
+  deduces as `auto *x = p`, tests/conformance/expr.new/new-auto-pointer.cpp).
+  A constrained placeholder (`new C auto(e)`, `new C<Args...> auto{e}`,
+  `new const C auto(e)`, `new C auto*(p)`, `new C auto S::*(m)`,
+  `new C decltype(auto)(e)`, `new (C auto)(e)`) checks the deduced
+  placeholder type against its type-constraint (`check_placeholder_constraint`,
+  [expr.new]/2, [dcl.type.auto.deduct]; WP-4913), reporting clang's
+  `deduced type 'T' does not satisfy 'C'` at the type-constraint with its
+  satisfaction notes (and acting as a substitution failure in `requires`
+  and SFINAE contexts). Parenthesized and nested braced initializer lists
+  (`new auto({1})`, `new C auto({1.0})`, `new auto{{1}}`) are rejected at the
+  braced list with `cannot deduce actual type for '...' from
+  parenthesized|nested initializer list`, including in template definitions
+  when the initializer is not a pack expansion. In a template definition, a
+  placeholder whose only dependence is its type-constraint (`new C<T> auto(...)`)
+  still rejects arrays of `auto`, missing/multiple initializers, and ill-formed
+  type-constraint argument lists when the initializer is non-dependent
+  (`dependent_placeholder_constraint_list_ok`), deferring satisfaction to
+  instantiation. Tests: `expr.new/constrained-auto-errors.cpp`,
+  `expr.new/constrained-auto-templates-errors.cpp`,
+  `expr.new/constrained-auto-constraint-args.cpp`,
+  `expr.new/constrained-auto-run.cpp`,
+  `expr.new/auto-paren-init-list.cpp`. The new-declarator's first bound is converted to `size_t`
   ([expr.new]/8). From C++14 that is an implicit conversion (clang
   `PerformImplicitConversion`, `AssignmentAction::Converting`): a class
   bound uses its non-explicit conversion functions (templates deduced
@@ -10230,6 +10276,29 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   instead; a constructor's reason note is `'D' is an immediate
   constructor because the default initializer of 'm' contains a call to
   a consteval function 'h' and that call is not a constant expression`.
+  **Immediate-function references in defaults (WP-4911).** A default
+  argument or default member initializer holding a `DeclRefExpr` to an
+  immediate function (`consteval` or escalated `constexpr` template
+  specialization, via `&a<int>`, function-to-pointer decay `a<int>`,
+  reference binding, or `&Host::m<int>`) outside any immediate invocation,
+  unevaluated operand, lambda body, or direct call callee is similarly
+  deferred past the definition and checked at each use
+  (`default_immediate_refs`, `default_has_immediate_ref`, walking into
+  nested `CXXDefaultArgExpr`/`CXXDefaultInitExpr` and instantiating any
+  now-defined `constexpr` template specialization): in an
+  immediate-escalating constructor or function it escalates the user (a
+  constructor's reason note uses `evaluates the address of` via
+  `note_immediate_default_init_reason`, and written mem-initializers in
+  `check_immediate_refs` pass `member_init` the same way); otherwise it
+  reports `cannot take address of consteval|immediate function ... outside
+  of an immediate invocation` once per use. Freezing a member-function
+  pointer field in `kiln_oven` (`value.rs` `freeze_into`) also enforces
+  `check_not_immediate`, and default-initialized `constexpr`/`constinit`
+  variables (`check_class_default_init` + `act_on_uninit`) defer their
+  failed immediate constructor invocations to `report_deferred_immediates`
+  after the variable's constant-initialization check.
+  Tests: `expr.const/immediate-escalating-default-{init,arg-aggr,init-cxx20,init-clang22}.cpp`,
+  `expr.const/immediate-non-escalating-default-init-run.cpp`.
   An instantiation re-checks the defaults its shared expressions and
   rebuilt init lists use (`templ/subst/shared.rs`, `subst/exprs.rs`),
   so a template use is reported at the definition and at each

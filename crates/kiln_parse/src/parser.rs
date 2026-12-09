@@ -270,6 +270,9 @@ pub struct Parser<'a, 'sm> {
     /// a dependent qualified name there has always been a type, so no
     /// pre-C++20 implicit-`typename` warning is given.
     pub(crate) base_type_name: bool,
+    /// Specifically a base-specifier's class-name (not a mem-initializer):
+    /// lookup is type-only ([class.derived.general]/2).
+    pub(crate) base_specifier: bool,
     /// The parameter-declaration whose decl-specifier-seq is being parsed
     /// is the first of a declarator clang disambiguates tentatively
     /// (`Some(true)`) or another one (`Some(false)`); `None` outside one.
@@ -602,6 +605,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: None,
             param_typename: ParamTypename::Implicit,
             base_type_name: false,
+            base_specifier: false,
             param_recovery: None,
             next_tag_site: None,
             parsing_alias_template_rhs: false,
@@ -1018,6 +1022,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: _,
             param_typename: _,
             base_type_name: _,
+            base_specifier: _,
             param_recovery: _,
             next_tag_site: _,
             parsing_alias_template_rhs: _,

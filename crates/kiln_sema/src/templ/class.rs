@@ -3890,10 +3890,12 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
-    /// Redoes the dependent `using typename B<T>::name;` that pattern
-    /// alias `m` stands for, with its substituted qualifier (clang's
-    /// `UnresolvedUsingTypenameDecl` instantiation): a using-declaration
-    /// and its shadows, or "'typename' keyword used on a non-type".
+    /// Redoes the dependent `using typename B<T>::name;` (or pack expansion
+    /// `using typename Ts::name...;`, `[namespace.udecl]/1`, `[temp.variadic]/5`)
+    /// that pattern alias `m` stands for, with its substituted qualifier
+    /// (clang's `UnresolvedUsingTypenameDecl` instantiation): a
+    /// using-declaration and its shadows per element, or "'typename' keyword
+    /// used on a non-type".
     fn member_using_typename(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let Some(pnns) = self.sema.ast.using_qualifier(m) else { return Ok(None) };
         let Some(name) = self.sema.ast.decls.get(m).name().as_ident() else { return Ok(None) };

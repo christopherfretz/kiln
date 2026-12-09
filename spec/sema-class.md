@@ -3791,6 +3791,27 @@ access, out-of-line declarator scope.**
   (`X (*C<X>::f())(T)`), the parser enters the declarator scope again for
   the outer suffixes, so `T` there is found in `C<X>` (WP-1152,
   `temp.dep.type/out-of-line-current-instantiation-nested-declarator-run.cpp`).
+  WP-4885 extends `rebuild_ci_type`, `rebuild_ci_nns_ident`, and
+  `rebuild_ci_member_template_id` to dependent `UnresolvedUsingTypename`
+  members (`using typename T::In;` and pack-expanded `using typename
+  Ts::In...;`) of the current instantiation (`[temp.dep.type]/1-2`,
+  `[temp.res.general]`): a leading `typename Box<T>::In` (or implicit
+  `Box<T>::In`) rebuilds to `Elaborated(keyword, nns, UnresolvedUsing(m))`
+  (canonical `UnresolvedUsing(m)`, matching unqualified `In` inside `Box<T>`
+  while keeping its written-ref relinked for instantiation), and a nested
+  qualifier component `Box<T>::In::` (including `Box<T>::In::Sub` and
+  `Box<T>::In::template Rebind<U>`) rebuilds to `Nns::Type` over
+  `UnresolvedUsing(m)` whose canonical qualifier matches `In::` inside
+  `Box<T>`. WP-4915 adds definition-time ambiguity diagnostics in
+  `rebuild_ci_type`, `rebuild_ci_nns_ident`, `rebuild_ci_member_template_id`
+  (propagating `CiNns::Error` / `QualType::ERROR` without spurious out-of-line
+  redefinition errors), base-specifiers, mem-initializers, and
+  current-instantiation member accesses / destructor names when lookup finds
+  ambiguous dependent `using typename` members (`[namespace.udecl]`,
+  `[class.member.lookup]`). Tests:
+  `temp.dep.type/out-of-line-current-instantiation-using-typename-{run,neg}.cpp`,
+  `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
+  `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`.
 - *Diagnostics*: the destructor and pseudo-destructor errors
   (`sema_dtor_type_mismatch`, `note_dtor_type_found`,
   `sema_dtor_name_undeclared`, `sema_pseudo_dtor_*`) and

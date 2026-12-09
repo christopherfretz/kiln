@@ -8961,6 +8961,373 @@ static_assert(use_base<int(*)(int)>(1) == 1);
     );
 }
 
+/// WP-4856 (`[namespace.udecl]/1`, `[temp.variadic]/5`): a pack-expanded
+/// `using typename Ts::In...;` inside an exported class template survives a
+/// C++20 module BMI declaration image round-trip, instantiating for pack sizes
+/// 0, 1, and 2 (same alias / diamond base) and diagnosing empty-pack use in
+/// the importer.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end BMI declaration image round-trip, empty-pack error, and written-refs test"
+)]
+fn exported_pack_using_typename_bmi_image() {
+    const MOD: &str = "\
+export module pack_using_typename;
+export struct Base {
+  struct In {
+    static constexpr int k = 7;
+    template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+  };
+};
+export struct Shared {
+  static constexpr int k = 42;
+  template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+};
+export struct A1 { using In = Shared; int f(int x) { return x + 1; } };
+export struct A2 { using In = Shared; int f(double x) { return int(x) + 2; } };
+export template <class... Ts> struct Box : Ts... {
+  using typename Ts::In...;
+  static constexpr int w = In::k;
+  In x{};
+  In id(In a) { return a; }
+  using Alias = In;
+  template <class U, int N = In::k> struct M { static constexpr int v = N; };
+  template <class U, int N = In::template Rebind<U>::m> struct M2 {
+    static constexpr int v = N;
+  };
+};
+export template <class... Ts> struct EmptyOk : Ts... {
+  using typename Ts::In...;
+  int a = 1;
+  int use_in() { return In::k; }
+};
+export template <class... Ts> struct Mixed : Ts... {
+  using typename Ts::In...;
+  using Ts::f...;
+  static constexpr int w = In::k;
+};
+";
+    const IMP: &str = "\
+import pack_using_typename;
+static_assert(Box<Base>::w == 7);
+static_assert(Box<Base>::M<int>::v == 7);
+static_assert(Box<Base>::M2<int>::v == 7 + sizeof(int));
+static_assert(Box<A1, A2>::w == 42);
+static_assert(Mixed<A1, A2>::w == 42);
+int use() {
+  Box<Base> b;
+  Base::In y = b.id(b.x);
+  (void)y;
+  EmptyOk<> e;
+  Mixed<A1, A2> m;
+  return e.a + m.f(1) + m.f(1.0);
+}
+";
+    const IMP_EMPTY_ERR: &str = "\
+import pack_using_typename;
+int bad() { EmptyOk<> e; return e.use_in(); }
+";
+    const MOD_WR: &str = "\
+export module pack_using_typename_wr;
+export struct Base { struct In { static constexpr int k = 7; }; };
+export template <class... Ts> struct Box : Ts... {
+  using typename Ts::In...;
+  In x;
+  In id(In a) { return a; }
+  static constexpr int get() { return In::k; }
+  using Alias = In;
+};
+";
+    const IMP_WR: &str = "\
+import pack_using_typename_wr;
+static_assert(Box<Base>::get() == 7);
+int use() {
+  Box<Base> b{};
+  Box<Base>::Alias y = b.id(b.x);
+  (void)y;
+  return Box<Base>::get();
+}
+";
+
+    let d = scratch("wp4856-pack-using-typename-bmi");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+    std::fs::write(d.join("imp_err.cpp"), IMP_EMPTY_ERR).unwrap();
+    std::fs::write(d.join("m_wr.cppm"), MOD_WR).unwrap();
+    std::fs::write(d.join("imp_wr.cpp"), IMP_WR).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "module precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=pack_using_typename=m.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'pack_using_typename' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+
+    let imp_err = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=pack_using_typename=m.pcm",
+            "imp_err.cpp",
+        ],
+    );
+    assert_eq!(imp_err.code, 1, "expected empty-pack error:\n{}", imp_err.stderr);
+    assert!(
+        imp_err.stderr.contains("imported 'pack_using_typename' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp_err.stderr
+    );
+    assert!(
+        imp_err
+            .stderr
+            .contains("error: member using declaration 'In' instantiates to an empty pack"),
+        "unexpected importer error:\n{}",
+        imp_err.stderr
+    );
+
+    let pre_wr = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m_wr.cppm",
+            "-o",
+            "m_wr.pcm",
+        ],
+    );
+    assert_eq!(pre_wr.code, 0, "written-refs module precompile failed:\n{}", pre_wr.stderr);
+    assert!(
+        pre_wr.stderr.contains("with a declaration image"),
+        "expected written-refs declaration image:\n{}",
+        pre_wr.stderr
+    );
+    let imp_wr = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fmodule-file=pack_using_typename_wr=m_wr.pcm",
+            "imp_wr.cpp",
+        ],
+    );
+    assert_eq!(imp_wr.code, 0, "written-refs importer failed:\n{}", imp_wr.stderr);
+    assert!(
+        imp_wr.stderr.contains("imported 'pack_using_typename_wr' from its declaration image"),
+        "expected written-refs import from declaration image:\n{}",
+        imp_wr.stderr
+    );
+}
+
+/// WP-4885 (`[temp.dep.type]/1-2`, `[temp.res.general]`, `[namespace.udecl]/1`,
+/// `[temp.variadic]/5`): out-of-line member definitions of exported class
+/// templates whose return type, parameter type, static data member type, or
+/// nested qualifier writes `typename Box<T>::In` / `typename PBox<Ts...>::In`
+/// for an `UnresolvedUsingTypename` member survive a C++20 module BMI
+/// declaration image round-trip and instantiate cleanly in an importer.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end BMI declaration image round-trip, empty-pack error, and written-refs test"
+)]
+fn exported_out_of_line_using_typename_bmi_image() {
+    const MOD: &str = "\
+export module out_of_line_using_typename;
+export struct Base {
+  struct In {
+    static constexpr int k = 7;
+    struct Sub { int d = 13; };
+    template <class U> struct Rebind { using type = U; int m = 42; };
+    int v = 7;
+  };
+};
+export struct Shared {
+  struct Sub { int d = 13; };
+  int v = 42;
+};
+export struct A1 { using In = Shared; };
+export struct A2 { using In = Shared; };
+export template <class T> struct Box : T {
+  using typename T::In;
+  In g(In);
+  const In& ref(const In&);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+  template <class U> typename In::template Rebind<U> rb(U);
+};
+template <class T> typename Box<T>::In Box<T>::g(typename Box<T>::In a) { return a; }
+template <class T>
+const typename Box<T>::In& Box<T>::ref(const typename Box<T>::In& a) { return a; }
+template <class T> typename Box<T>::In Box<T>::s{};
+template <class T>
+typename Box<T>::In::Sub Box<T>::sub(typename Box<T>::In::Sub a) { return a; }
+template <class T>
+template <class U>
+typename Box<T>::In::template Rebind<U> Box<T>::rb(U) { return {}; }
+export template <class... Ts> struct PBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+};
+template <class... Ts>
+typename PBox<Ts...>::In PBox<Ts...>::g(typename PBox<Ts...>::In a) { return a; }
+template <class... Ts> typename PBox<Ts...>::In PBox<Ts...>::s{};
+template <class... Ts>
+typename PBox<Ts...>::In::Sub PBox<Ts...>::sub(typename PBox<Ts...>::In::Sub a) { return a; }
+export template <class... Ts> struct EmptyBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+};
+template <class... Ts>
+typename EmptyBox<Ts...>::In EmptyBox<Ts...>::g(In a) { return a; }
+";
+    const IMP: &str = "\
+import out_of_line_using_typename;
+int use() {
+  Box<Base> b;
+  auto x = b.g(Box<Base>::s);
+  auto& r = b.ref(x);
+  auto sub = b.sub({});
+  auto rb = b.rb(1);
+  PBox<Base> p1;
+  PBox<A1, A2> p2;
+  auto px = p1.g(PBox<Base>::s);
+  auto py = p2.g(PBox<A1, A2>::s);
+  auto psub = p2.sub({});
+  return r.v + sub.d + rb.m + px.v + py.v + psub.d;
+}
+";
+    const IMP_ERR: &str = "\
+import out_of_line_using_typename;
+EmptyBox<> bad;
+";
+
+    let d = scratch("wp4885-out-of-line-using-typename-bmi");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+    std::fs::write(d.join("imp_err.cpp"), IMP_ERR).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "module precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=out_of_line_using_typename=m.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'out_of_line_using_typename' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+
+    let imp_err = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=out_of_line_using_typename=m.pcm",
+            "imp_err.cpp",
+        ],
+    );
+    assert_eq!(imp_err.code, 1, "expected empty-pack error:\n{}", imp_err.stderr);
+    assert!(
+        imp_err.stderr.contains("imported 'out_of_line_using_typename' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp_err.stderr
+    );
+    assert!(
+        imp_err
+            .stderr
+            .contains("error: member using declaration 'In' instantiates to an empty pack"),
+        "unexpected importer error:\n{}",
+        imp_err.stderr
+    );
+
+    let pre_wr = kiln(
+        &d,
+        &[
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m.cppm",
+            "-o",
+            "m_wr.pcm",
+        ],
+    );
+    assert_eq!(pre_wr.code, 0, "written-refs module precompile failed:\n{}", pre_wr.stderr);
+    assert!(
+        pre_wr.stderr.contains("with a declaration image"),
+        "expected written-refs declaration image:\n{}",
+        pre_wr.stderr
+    );
+    let imp_wr = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fmodule-file=out_of_line_using_typename=m_wr.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp_wr.code, 0, "written-refs importer failed:\n{}", imp_wr.stderr);
+    assert!(
+        imp_wr.stderr.contains("imported 'out_of_line_using_typename' from its declaration image"),
+        "expected written-refs import from declaration image:\n{}",
+        imp_wr.stderr
+    );
+}
+
 /// WP-4861: alias templates directly inside `export` declarations enter their
 /// own `Export` context during substitution (matching clang `CheckTemplateIdType`
 /// where `isFileContext()` is `TranslationUnit | Namespace` only), so lambdas in
