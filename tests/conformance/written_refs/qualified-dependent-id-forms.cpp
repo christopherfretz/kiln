@@ -34,7 +34,9 @@ int use_nu() { return nu(1); }
 template <class C, bool = ::lib::v<typename ::lib::id<typename C::iterator>::type>> int nq(C &&) { return 1; }
 int nq(...) { return 2; }
 int use_nq() { return nq(1); }
+} // namespace lib
 
+namespace lib {
 // A decltype operand: a qualified dependent template-id in an expression.
 template <class C> int eu(C &&, decltype(id<typename C::iterator>::value) * = nullptr) { return 1; }
 int eu(...) { return 2; }

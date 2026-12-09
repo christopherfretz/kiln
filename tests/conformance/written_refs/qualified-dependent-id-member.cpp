@@ -18,7 +18,9 @@ int use_mu() { return mu(1); }
 template <class C> int mq(C &&, typename ::lib::O::In<typename C::iterator>::type * = nullptr) { return 1; }
 int mq(...) { return 2; }
 int use_mq() { return mq(1); }
+} // namespace lib
 
+namespace lib {
 template <class U> struct Q {
   template <class T> struct In { using type = T; };
   template <class C> static int cu(C &&, typename In<typename C::iterator>::type * = nullptr) { return 1; }

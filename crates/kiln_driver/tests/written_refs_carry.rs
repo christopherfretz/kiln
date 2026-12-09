@@ -645,7 +645,18 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     let failed_partial = kind == "partial" && failed;
     let failed_child = matches!(kind, "alias" | "default" | "nttp-type") && failed;
     let attempt_deduce = kind == "deduce" && (failed || rejected);
-    if target == "(dependent)"
+    // A still-dependent carry is a reached anchor with keys off only while a
+    // bound lookup under it went unrecorded (`finish_still_dependent_carry`).
+    // With keys on, that lookup is a concrete row of the same failed or
+    // rejected deduction key, which then leaves a `(dependent)` row here.
+    let deduce_carry = attempt_deduce
+        && target == "(dependent)"
+        && dump.lines().any(|l| {
+            l.split_once(" key=").is_some_and(|(r, k)| {
+                k == key && r.split_once(" -> ").is_some_and(|(_, t)| t != "(dependent)")
+            })
+        });
+    if (target == "(dependent)" && !deduce_carry)
         || (target == "(unresolved)" && !failed_partial && !failed_child && !attempt_deduce)
     {
         return false;
@@ -867,6 +878,32 @@ fn keys_can_cover_only_a_matching_miss() {
         accounted.replace("misses=1", "misses=0"),
     ] {
         assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
+    }
+
+    // WP-4979: a failed deduction key accounts for a still-dependent carry
+    // with a `(dependent)` row when the same key records the bound lookup
+    // under it.
+    let carry_off = "spec-miss  9:92 spec=du@9:33 frame=discarded-no-key\n\
+                     9:92-9:96  type  'type' -> (dependent) q=9:66 in=(anonymous)@9:99\n";
+    let key = "key=deduce:du(T &&) -> int template<U, T><int, int>#signature/e1";
+    let carry = format!("9:92-9:96  type  'type' -> (dependent) {key} failed\n");
+    let bound = format!("9:66-9:68  nns  'In' -> P<int>::In@5:29 {key} failed\n");
+    let summary = format!("keys  {key} rows=2 unaccounted=0 failed\n");
+    let carry_on = |rows: &str| {
+        format!("9:92-9:96  type  'type' -> (dependent) q=9:66 in=(anonymous)@9:99\n{rows}")
+    };
+    assert_eq!(
+        compare_keys_dump(carry_off, &carry_on(&format!("{carry}{bound}{summary}"))),
+        Ok(())
+    );
+    for unrelated in [
+        format!("{carry}{summary}"),
+        format!("{carry}{}{summary}", bound.replace("P<int>::In@5:29", "(dependent)")),
+        format!("{carry}{}{summary}", bound.replace("#signature/e1", "#signature/e2")),
+        format!("{carry}{bound}"),
+        format!("{}{bound}{summary}", carry.replace(" failed", "")),
+    ] {
+        assert!(compare_keys_dump(carry_off, &carry_on(&unrelated)).is_err(), "{unrelated}");
     }
 }
 
@@ -4607,10 +4644,9 @@ Agg post_agg = make_agg<Agg>(2);
     );
     assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
-    assert_complete_partial_accounts(
-        &via_pch.stdout,
-        &["spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27 frame=discarded-no-key"],
-    );
+    // WP-4979: the failed `PDepAgg<int>` designator commits a failed partial
+    // key with an unresolved row instead of a `discarded-no-key` miss.
+    assert_complete_partial_accounts(&via_pch.stdout, &[]);
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -4621,6 +4657,7 @@ Agg post_agg = make_agg<Agg>(2);
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",
+        "h.h:30:57-30:58  designator  'a' -> (unresolved) key=partial:PDepAgg@h.h:30:27<int, void> failed",
         "spec=make_agg<Agg>@",
     ] {
         assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
@@ -4685,7 +4722,7 @@ Agg2 post_a = make_agg<Agg2>(2);
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through BMI declaration-image and source
 /// replay with `-fkiln-written-ref-keys`, preserving successful accounts
-/// and failed match misses.
+/// and failed match keys.
 #[test]
 fn wp4255_wp4256_round_trip_through_module_image() {
     let bmi_dir = scratch("wp4255-wp4256-bmi");
@@ -4743,10 +4780,9 @@ fn wp4255_wp4256_round_trip_through_module_image() {
     );
     assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
-    assert_complete_partial_accounts(
-        &via_img.stdout,
-        &["spec-miss  wp4255_m.cppm:32:57 spec=PDepAgg@wp4255_m.cppm:32:27 frame=discarded-no-key"],
-    );
+    // WP-4979: the failed `PDepAgg<int>` designator commits a failed partial
+    // key with an unresolved row instead of a `discarded-no-key` miss.
+    assert_complete_partial_accounts(&via_img.stdout, &[]);
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -4755,6 +4791,7 @@ fn wp4255_wp4256_round_trip_through_module_image() {
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",
+        "wp4255_m.cppm:32:57-32:58  designator  'a' -> (unresolved) key=partial:PDepAgg@wp4255_m.cppm:32:27<int, void> failed",
         "spec=make_agg<Agg>@",
         "spec=make_desig<S2>@",
         "spec=make_agg<Agg2>@",
@@ -7382,11 +7419,23 @@ inline constexpr int r_dnk = PDepAgg<int>::v;
             "missing Instantiation miss through BMI (keys={keys}):\n{}",
             via_img.stdout
         );
-        assert!(
-            via_img.stdout.contains("spec=PDepAgg@wp4788_m.cppm:13:27 frame=discarded-no-key"),
-            "missing DiscardedNoKey miss through BMI (keys={keys}):\n{}",
-            via_img.stdout
-        );
+        // WP-4979: with keys on, the failed designator commits a failed
+        // partial key instead of the `discarded-no-key` miss.
+        if keys {
+            assert!(
+                via_img.stdout.contains(
+                    "designator  'a' -> (unresolved) key=partial:PDepAgg@wp4788_m.cppm:13:27<int, void> failed"
+                ),
+                "missing the failed PDepAgg<int> key through BMI (keys=true):\n{}",
+                via_img.stdout
+            );
+        } else {
+            assert!(
+                via_img.stdout.contains("spec=PDepAgg@wp4788_m.cppm:13:27 frame=discarded-no-key"),
+                "missing DiscardedNoKey miss through BMI (keys=false):\n{}",
+                via_img.stdout
+            );
+        }
     }
 }
 
