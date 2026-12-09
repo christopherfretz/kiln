@@ -1059,6 +1059,7 @@ impl Sema<'_, '_> {
         init: &NewInit,
         loc: Loc,
     ) -> Option<QualType> {
+        use crate::templ::auto::{AutoFail, AutoInit};
         let exprs: Vec<ExprId> = match init {
             NewInit::None => Vec::new(),
             NewInit::Paren(v, ..) => v.clone(),
@@ -1086,24 +1087,28 @@ impl Sema<'_, '_> {
         if self.is_error_type(ety) {
             return None;
         }
-        // Below a declarator, deduction is as for a call
-        // ([temp.deduct.call]/2-4): `new auto Q::*(&R::m)` is clang's
-        // `err_auto_new_deduction_failure`.
-        if !self.is_undeduced_auto(declared) {
-            let r = self.deduce_from(declared, e);
-            if r.is_none() {
+        // Deduce through `deduce_auto` so deferred function template-ids,
+        // member overload sets, and compound placeholders (`new auto*`,
+        // `new auto Q::*`, `new decltype(auto)`) all follow
+        // [dcl.type.auto.deduct] / [temp.deduct.call].
+        match self.deduce_auto(declared, &[Some(e)], AutoInit::Expr) {
+            Ok(t) => Some(t),
+            Err(AutoFail::Error) => None,
+            Err(_) => {
+                if self.placeholder_keyword(declared)
+                    == Some(kiln_ast::types::AutoKeyword::DecltypeAuto)
+                    && self.check_overload_use(e)
+                {
+                    return None;
+                }
                 let msg = self
                     .diag(DiagId::sema_new_auto_incompatible_arg, loc)
                     .arg(self.ty_arg(declared))
                     .arg(self.ty_arg(ety));
                 self.emit(msg);
+                None
             }
-            return r;
         }
-        // As `Sema::deduce_from`: clang's `DeduceAutoType` resolves a
-        // function template-id again.
-        self.rerun_template_id_single(e);
-        Some(self.deduce_placeholder(declared, e))
     }
 
     /// True if `t` is, or is a compound type built on, an undeduced
