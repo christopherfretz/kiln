@@ -1822,9 +1822,11 @@ argument, where each plain use of the parameter copies it and the copy
 is followed in the invocation's stream (no plain use: `Dropped`). A
 collected argument token is followed through each use of its parameter
 in the result, in replacement-list order: `#x` gives `Stringized`, an
-operand of `##` gives the copy, followed, and the plain uses give the
-pre-expansion walk once (a token consumed in the pre-expansion,
-`Invoked`, is reported once however many uses copy the result). A copy
+operand of `##` (including inside `#__VA_OPT__( )`, WP-5003) gives the
+unexpanded copy, followed, and the plain uses (including non-paste uses
+inside `#__VA_OPT__( )`) give the pre-expansion walk once (a token
+consumed in the pre-expansion, `Invoked`, is reported once however many
+uses copy the result). A copy
 is found by its parameter token's location and its spelling in the
 source manager's argument entries; nothing is stored per token.
 

@@ -622,13 +622,17 @@ impl Walk<'_> {
                     None => return None,
                 }
             }
-            let hashed = u.tok > 0
-                && def.body.get(u.tok as usize - 1).is_some_and(|t| t.is_punct(Punct::Hash));
+            let tok = u.tok as usize;
+            let hashed = tok > 0 && def.body.get(tok - 1).is_some_and(|t| t.is_punct(Punct::Hash));
+            let paste = (tok > 0 && def.body.get(tok - 1).is_some_and(PpTok::is_paste_op))
+                || def.body.get(tok + 1).is_some_and(PpTok::is_paste_op);
             let sub = match u.kind {
                 ParamUse::Stringized if hashed => Sub::Str,
                 ParamUse::PasteOperand => Sub::Paste,
-                // Inside `#__VA_OPT__( )` the pre-expanded argument is
-                // substituted and its copies stringized.
+                // Inside `#__VA_OPT__( )` a parameter next to `##` is still
+                // substituted unexpanded before pasting and stringizing;
+                // every other one is substituted pre-expanded.
+                ParamUse::Stringized if paste => Sub::Paste,
                 _ => Sub::Plain,
             };
             v.push((u.tok, sub));
