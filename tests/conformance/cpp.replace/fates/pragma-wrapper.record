@@ -1,0 +1,49 @@
+def pragma-wrapper.cpp:437 DO(s) file dir pragma-wrapper.cpp:429..pragma-wrapper.cpp:453 = _Pragma ( s )
+param pragma-wrapper.cpp:437 0 s pragma-wrapper.cpp:440 uses b2:plain
+def pragma-wrapper.cpp:462 W(a) file dir pragma-wrapper.cpp:454..pragma-wrapper.cpp:468 = a
+param pragma-wrapper.cpp:462 0 a pragma-wrapper.cpp:464 uses b0:plain
+def pragma-wrapper.cpp:477 STR(x) file dir pragma-wrapper.cpp:469..pragma-wrapper.cpp:486 = # x
+param pragma-wrapper.cpp:477 0 x pragma-wrapper.cpp:481 uses b1:str
+def pragma-wrapper.cpp:495 PRAG(x) file dir pragma-wrapper.cpp:487..pragma-wrapper.cpp:514 = _Pragma ( # x )
+param pragma-wrapper.cpp:495 0 x pragma-wrapper.cpp:500 uses b3:str
+def builtin:_Pragma _Pragma builtin
+exp pragma-wrapper.cpp:515 DO def pragma-wrapper.cpp:437 end pragma-wrapper.cpp:539 args a0=pragma-wrapper.cpp:518..pragma-wrapper.cpp:539/1
+exp pragma-wrapper.cpp:515/1 _Pragma def builtin:_Pragma name pragma-wrapper.cpp:515:b0 parent pragma-wrapper.cpp:515 end pragma-wrapper.cpp:515:b3 empty
+exp pragma-wrapper.cpp:541 W def pragma-wrapper.cpp:462 end pragma-wrapper.cpp:567 args a0=pragma-wrapper.cpp:543..pragma-wrapper.cpp:567/4
+exp pragma-wrapper.cpp:543 DO def pragma-wrapper.cpp:437 parent pragma-wrapper.cpp:541 end pragma-wrapper.cpp:566 args a0=pragma-wrapper.cpp:546..pragma-wrapper.cpp:566/1
+exp pragma-wrapper.cpp:541/1 _Pragma def builtin:_Pragma name pragma-wrapper.cpp:541:a0@b0<pragma-wrapper.cpp:543:b0 parent pragma-wrapper.cpp:541 end pragma-wrapper.cpp:541:a0@b0<pragma-wrapper.cpp:543:b3 empty
+exp pragma-wrapper.cpp:569 PRAG def pragma-wrapper.cpp:495 end pragma-wrapper.cpp:593 args a0=pragma-wrapper.cpp:574..pragma-wrapper.cpp:593/3
+exp pragma-wrapper.cpp:569/1 _Pragma def builtin:_Pragma name pragma-wrapper.cpp:569:b0 parent pragma-wrapper.cpp:569 end pragma-wrapper.cpp:569:b4 empty
+exp pragma-wrapper.cpp:595 DO def pragma-wrapper.cpp:437 end pragma-wrapper.cpp:621 args a0=pragma-wrapper.cpp:598..pragma-wrapper.cpp:621/6
+exp pragma-wrapper.cpp:598 STR def pragma-wrapper.cpp:477 parent pragma-wrapper.cpp:595 end pragma-wrapper.cpp:620 args a0=pragma-wrapper.cpp:602..pragma-wrapper.cpp:620/3
+exp pragma-wrapper.cpp:595/1 _Pragma def builtin:_Pragma name pragma-wrapper.cpp:595:b0 parent pragma-wrapper.cpp:595 end pragma-wrapper.cpp:595:b3 empty
+made pragma-wrapper.cpp:569:str(b2..b3) "GCC diagnostic push" arg 0
+made pragma-wrapper.cpp:598:str(b0..b1) "GCC diagnostic pop" arg 0
+record complete
+fate pragma-wrapper.cpp:443 _Pragma exp pragma-wrapper.cpp:515 invoked pragma-wrapper.cpp:515/1
+fate pragma-wrapper.cpp:443 _Pragma exp pragma-wrapper.cpp:543 invoked pragma-wrapper.cpp:541/1
+fate pragma-wrapper.cpp:443 _Pragma exp pragma-wrapper.cpp:595 invoked pragma-wrapper.cpp:595/1
+fate pragma-wrapper.cpp:450 ( exp pragma-wrapper.cpp:515 invoked pragma-wrapper.cpp:515/1
+fate pragma-wrapper.cpp:450 ( exp pragma-wrapper.cpp:543 invoked pragma-wrapper.cpp:541/1
+fate pragma-wrapper.cpp:450 ( exp pragma-wrapper.cpp:595 invoked pragma-wrapper.cpp:595/1
+fate pragma-wrapper.cpp:452 ) exp pragma-wrapper.cpp:515 invoked pragma-wrapper.cpp:515/1
+fate pragma-wrapper.cpp:452 ) exp pragma-wrapper.cpp:543 invoked pragma-wrapper.cpp:541/1
+fate pragma-wrapper.cpp:452 ) exp pragma-wrapper.cpp:595 invoked pragma-wrapper.cpp:595/1
+fate pragma-wrapper.cpp:503 _Pragma exp pragma-wrapper.cpp:569 invoked pragma-wrapper.cpp:569/1
+fate pragma-wrapper.cpp:510 ( exp pragma-wrapper.cpp:569 invoked pragma-wrapper.cpp:569/1
+fate pragma-wrapper.cpp:513 ) exp pragma-wrapper.cpp:569 invoked pragma-wrapper.cpp:569/1
+fate pragma-wrapper.cpp:518 "GCC diagnostic push" directive pragma-wrapper.cpp:515/1
+fate pragma-wrapper.cpp:543 DO invoked pragma-wrapper.cpp:543
+fate pragma-wrapper.cpp:545 ( invoked pragma-wrapper.cpp:543
+fate pragma-wrapper.cpp:546 "GCC diagnostic pop" directive pragma-wrapper.cpp:541/1
+fate pragma-wrapper.cpp:566 ) invoked pragma-wrapper.cpp:543
+fate pragma-wrapper.cpp:574 GCC stringized pragma-wrapper.cpp:569:str(b2..b3)
+fate pragma-wrapper.cpp:578 diagnostic stringized pragma-wrapper.cpp:569:str(b2..b3)
+fate pragma-wrapper.cpp:589 push stringized pragma-wrapper.cpp:569:str(b2..b3)
+fate pragma-wrapper.cpp:598 STR invoked pragma-wrapper.cpp:598
+fate pragma-wrapper.cpp:601 ( invoked pragma-wrapper.cpp:598
+fate pragma-wrapper.cpp:602 GCC stringized pragma-wrapper.cpp:598:str(b0..b1)
+fate pragma-wrapper.cpp:606 diagnostic stringized pragma-wrapper.cpp:598:str(b0..b1)
+fate pragma-wrapper.cpp:617 pop stringized pragma-wrapper.cpp:598:str(b0..b1)
+fate pragma-wrapper.cpp:620 ) invoked pragma-wrapper.cpp:598
+fates-check received 3 written 23 unrecorded 0 mismatches 0
