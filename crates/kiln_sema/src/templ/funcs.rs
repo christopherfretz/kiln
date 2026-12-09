@@ -372,7 +372,14 @@ impl Sema<'_, '_> {
     /// clang's template argument binding string, `[with T = int, N = 3]`,
     /// for the parameters of `tmpl` and the arguments `args`.
     pub(crate) fn template_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, false)
+        self.args_desc(tmpl, args, false, false)
+    }
+
+    /// [`Sema::template_args_desc`] for a `DeducedArgSubstitution` frame:
+    /// undeduced (`Null`) arguments print as `(no value)` (clang's
+    /// `getTemplateArgumentBindingsText`).
+    pub(crate) fn deduced_frame_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
+        self.args_desc(tmpl, args, false, true)
     }
 
     /// [`Sema::template_args_desc`] for arguments a deduction produced
@@ -382,15 +389,16 @@ impl Sema<'_, '_> {
     /// in the call or the explicit arguments carries its written sugar
     /// ([`Sema::written_bare`]).
     pub(crate) fn deduced_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, true)
+        self.args_desc(tmpl, args, true, false)
     }
 
-    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool) -> String {
+    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool, show_null: bool) -> String {
         let params = self.template_params(tmpl);
         let list = self.ast.types.args(args).to_vec();
         let mut parts = Vec::with_capacity(params.len());
         for (i, (p, a)) in params.iter().zip(list).enumerate() {
             let arg = match a.view() {
+                kiln_ast::types::ArgView::Null if show_null => "(no value)".to_owned(),
                 kiln_ast::types::ArgView::Null => continue,
                 kiln_ast::types::ArgView::Type(q)
                     if deduced && self.ast.types.canonical(q) == q =>
@@ -588,6 +596,7 @@ impl Sema<'_, '_> {
     pub(crate) fn is_function_spec_declarator(&self, d: &Declarator, ty: QualType) -> bool {
         self.ast.types.is_function(ty)
             && (self.at_explicit_head()
+                || d.missing_spec_header
                 || d.spec_id
                     .as_ref()
                     .is_some_and(|s| self.kind_of(s.template) == DeclKind::FunctionTemplate))
@@ -649,6 +658,9 @@ impl Sema<'_, '_> {
             return Ok(None);
         }
         let name_loc = d.name_loc();
+        if d.missing_spec_header && spec_head.is_none() && inst.is_none() {
+            self.error(DiagId::sema_template_spec_needs_header, name_loc);
+        }
         if inst.is_none() {
             self.warn_explicit_spec_storage(ds, d);
             if d.id_span.is_valid()
@@ -702,7 +714,7 @@ impl Sema<'_, '_> {
         if d.spec_id.is_none()
             && own_header != Some(true)
             && let Some(m) =
-                self.member_of_spec_candidate(d, dname, ty, inst.is_some(), member_only)
+                self.member_of_spec_candidate(d, dname, ty, inst.is_some(), member_only, ds.loc)
         {
             let Some(m) = m else { return Ok(None) };
             // [temp.expl.spec]/1, [temp.explicit]/3: a member function
@@ -780,19 +792,43 @@ impl Sema<'_, '_> {
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
     }
 
+    /// `[temp.explicit]/4`: an explicit instantiation matched a non-template
+    /// member function or static data member `m` that is not an instantiation
+    /// of a member of a class template (a member of a non-template class, an
+    /// explicit class template specialization, or an implicitly declared
+    /// special member).
+    pub(crate) fn diag_explicit_inst_not_instantiation(
+        &mut self,
+        m: DeclId,
+        is_var: bool,
+        loc: Loc,
+    ) {
+        let latest = self.latest_non_directive(m);
+        let note = self.diag(DiagId::note_explicit_instantiation_here, self.loc_of(latest));
+        let e = self
+            .diag(DiagId::sema_explicit_inst_not_instantiation, loc)
+            .arg(u8::from(is_var))
+            .arg(self.qualified_decl_name(m))
+            .with_note(note);
+        self.emit(e);
+    }
+
     /// `[extern] template C::C(params);` / `template C::operator T*();`:
-    /// an explicit instantiation whose out-of-line constructor or
-    /// conversion-function declarator matched no non-template member of
-    /// `class` names a specialization of one of its member function
-    /// templates (`templates`), deduced from the declarator's type `ty`
+    /// an explicit instantiation whose out-of-line constructor,
+    /// conversion-function, or `operator=` declarator either wrote an explicit
+    /// template-argument-list or matched no non-template member of `class`
+    /// names a specialization of one of its member function templates
+    /// (`templates`), deduced from the declarator's type `ty`
     /// ([temp.explicit]/4, [temp.deduct.decl]; clang
     /// `ActOnExplicitInstantiation`, which for a conversion function
     /// considers every conversion function template, [temp.mem]/6).
     /// No match or an ambiguity is diagnosed as for a named function
     /// template. Declares nothing.
+    #[allow(clippy::too_many_arguments, reason = "explicit instantiation declarator parts")]
     pub(crate) fn act_on_explicit_special_template_inst(
         &mut self,
         ds: &DeclSpec,
+        d: &Declarator,
         templates: &[DeclId],
         name: DeclName,
         ty: QualType,
@@ -803,10 +839,13 @@ impl Sema<'_, '_> {
         let inst_loc = ext.unwrap_or(template_loc);
         self.templ.cur = None;
         let notes = !matches!(name.kind(), DeclNameKind::Conversion);
-        let Some(m) = self.match_function_spec_noted(templates, None, name, ty, true, loc, notes)
+        let explicit = d.spec_id.as_ref().map(|s| self.ast.types.arg_list(&s.args));
+        let Some(m) =
+            self.match_function_spec_noted(templates, explicit, name, ty, true, loc, notes)
         else {
             return;
         };
+        self.record_fn_inst_written_args(m.spec, d, loc);
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
         self.note_explicit_inst_named(m.spec);
         self.note_written_inst_target(loc, m.template);
@@ -815,9 +854,18 @@ impl Sema<'_, '_> {
             return;
         }
         self.explicit_inst_attrs(m.spec, &ds.attrs);
+        self.explicit_inst_annotations(m.spec, ds, d, loc);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.act_on_explicit_function_inst(m, ty, None, ext.is_some(), inst_loc, qual_nns, loc);
+        self.act_on_explicit_function_inst(
+            m,
+            ty,
+            d.qualifier,
+            ext.is_some(),
+            inst_loc,
+            qual_nns,
+            loc,
+        );
     }
 
     pub(crate) fn note_explicit_inst_type(&mut self, d: DeclId, inst_loc: Loc, ty: QualType) {
@@ -882,9 +930,28 @@ impl Sema<'_, '_> {
     ) -> Option<SpecMatch> {
         let explicit = d.spec_id.as_ref().map(|s| self.ast.types.arg_list(&s.args));
         // An explicit specialization may name a template of an inline
-        // namespace ([temp.expl.spec]/3).
+        // namespace ([temp.expl.spec]/3); an explicit instantiation naming a
+        // class member searches base classes per [class.member.lookup] without
+        // access checking ([temp.explicit]/13) and without unwrapping
+        // using-declarations (matching clang `ActOnExplicitInstantiation`).
         let found = match d.qualifier {
             None => self.current_scope_with_inline_dn(name),
+            Some(q)
+                if inst && self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record =>
+            {
+                let res = self.lookup_in_class_dn(q, name, crate::lookup::LookupKind::Ordinary);
+                if self.diagnose_member_ambiguity(&res, name, loc) {
+                    self.discard_explicit_nttp_resolutions(explicit);
+                    return None;
+                }
+                res.found
+                    .into_iter()
+                    .filter(|&c| {
+                        self.kind_of(c) != DeclKind::UsingShadow
+                            && !self.ast.decls.get(c).has(DeclFlags::INVALID)
+                    })
+                    .collect()
+            }
             Some(_) => self.prev_candidates_dn(name, d.qualifier),
         };
         let templates = self.function_templates_in(&found);
@@ -1361,6 +1428,22 @@ impl Sema<'_, '_> {
         self.ast.templates.push_spec_written_args(first, loc, w);
     }
 
+    /// The first non-friend, non-directive explicit specialization declaration
+    /// in `first`'s redeclaration chain (`skip_first` excludes the in-class
+    /// instantiated member declaration of a class template specialization),
+    /// used for `note_previous_template_specialization`.
+    fn first_explicit_spec_decl(&self, first: DeclId, skip_first: bool) -> DeclId {
+        self.ast
+            .redecls_of(first)
+            .filter(|&r| {
+                (!skip_first || r != first)
+                    && !self.ast.decls.get(r).misc().expl_inst_directive()
+                    && self.ast.decls.get(r).misc().friend() == kiln_ast::decl::FriendKind::None
+            })
+            .last()
+            .unwrap_or_else(|| self.skip_friend_redecls(self.latest_non_directive(first)))
+    }
+
     fn record_function_inst_redecl(
         &mut self,
         target: DeclId,
@@ -1399,7 +1482,7 @@ impl Sema<'_, '_> {
         let s = m.spec;
         let Some((i, info)) = self.ast.spec_info(s).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(s, inst_loc, qual_nns);
-        let name = self.fn_spec_decl_name(info.template, info.print_args);
+        let name = self.unqualified_decl_name(s);
         let lexical = self.ctx;
         let first_explicit =
             matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
@@ -1412,8 +1495,8 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.skip_friend_redecls(self.latest_non_directive(s));
+                // [temp.explicit]/12 (clang: no effect, a warning).
+                let def = self.first_explicit_spec_decl(s, false);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -1513,10 +1596,14 @@ impl Sema<'_, '_> {
         ty: QualType,
         inst: bool,
         member_only: bool,
+        exc_loc: Loc,
     ) -> Option<Option<DeclId>> {
         let q = d.qualifier?;
         if self.kind_of(q).payload() != kiln_ast::decl::PayloadClass::Record {
             return None;
+        }
+        if inst {
+            return self.explicit_inst_member_candidate(q, d, name, ty, exc_loc);
         }
         let in_spec =
             self.ast.spec_info(q).is_some_and(|(_, x)| x.kind != SpecKind::ExplicitSpecialization)
@@ -1529,11 +1616,8 @@ impl Sema<'_, '_> {
         // not add it to its context).
         cands.retain(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID));
         // A non-template member that matches wins over the member
-        // templates of the same name (clang's `ActOnExplicitInstantiation`
-        // and `CheckMemberSpecialization` try the non-templates first;
-        // libc++'s `extern template basic_string<char>&
-        // basic_string<char>::replace(size_type, ...)` beside the
-        // `replace` templates); explicit template arguments name a
+        // templates of the same name (clang's `CheckMemberSpecialization`
+        // tries the non-templates first); explicit template arguments name a
         // template's specialization.
         let templates = cands.iter().any(|&c| self.kind_of(c) == DeclKind::FunctionTemplate);
         if templates && d.spec_id.is_some() {
@@ -1555,26 +1639,16 @@ impl Sema<'_, '_> {
             let ty = self.with_cc_of(ty, pty);
             if self.ast.types.same_type(pty, ty) {
                 let c = self.most_constrained_member_match(c, &cands, ty, d.name_loc());
-                if !inst && close.is_none() && self.spec_unsatisfied(c, d.name_loc()) {
+                if close.is_none() && self.spec_unsatisfied(c, d.name_loc()) {
                     // [temp.expl.spec]: a member whose constraints are not
                     // satisfied by the class's arguments is not a member
                     // of the specialization; the definition matches nothing.
                     close = Some(c);
                     continue;
                 }
-                if inst && self.clang_compat >= 22 && self.explicit_inst_unsatisfied(c, d, name) {
-                    return Some(None);
-                }
                 return Some(Some(self.ast.first(c)));
             }
             if exc.is_none() && self.same_ignoring_exc_spec(pty, ty) {
-                // [except.spec]/4 (C++11): an explicit instantiation need
-                // not repeat the exception specification (libc++'s
-                // extern template list omits `noexcept`; clang's
-                // `adjustCCAndNoReturn(..., AdjustExceptionSpec)`).
-                if inst && matches!(self.written_exc_spec(ty), ExcSpec::None) {
-                    return Some(Some(self.ast.first(c)));
-                }
                 exc = Some(c);
             }
         }
@@ -1584,7 +1658,7 @@ impl Sema<'_, '_> {
         if let Some(p) = exc {
             // An implicit or explicitly defaulted member is rejected
             // first (clang `MergeFunctionDecl`).
-            if !inst && let Some((id, sel)) = self.defaulted_member_definition(p) {
+            if let Some((id, sel)) = self.defaulted_member_definition(p) {
                 self.emit(self.diag(id, d.name_loc()).arg(sel));
                 return Some(None);
             }
@@ -1598,18 +1672,11 @@ impl Sema<'_, '_> {
         // declares a function ([dcl.ambig.res]/1), not the member's
         // value-initialized definition ([temp.expl.spec]/14; clang
         // `MergeFunctionDecl`).
-        if !inst && let Some(o) = self.non_function_member(&cands) {
+        if let Some(o) = self.non_function_member(&cands) {
             let e = self
                 .diag(DiagId::sema_redefinition_different_kind, d.name_loc())
                 .arg(self.decl_name_str(name));
             let e = self.note_prev(e, o, true);
-            self.emit(e);
-            return Some(None);
-        }
-        if inst {
-            let e = self
-                .diag(DiagId::sema_explicit_inst_not_known, d.name_loc())
-                .arg(self.decl_name_str(name));
             self.emit(e);
             return Some(None);
         }
@@ -1631,6 +1698,118 @@ impl Sema<'_, '_> {
             }
             None => e,
         };
+        self.emit(e);
+        Some(None)
+    }
+
+    /// `[temp.explicit]/4`, `[temp.explicit]/13`, `[class.member.lookup]`:
+    /// resolves an explicit instantiation of a member function without an
+    /// explicit template-argument-list in class `q` (searching base classes
+    /// without access checking and without unwrapping using-declarations,
+    /// matching clang `ActOnExplicitInstantiation`).
+    ///
+    /// Matches non-template member functions before considering member
+    /// function templates (skipping class-scope explicit specializations of
+    /// member templates so they reach the template path):
+    /// - returns `Some(Some(m))` when an instantiated member of a class
+    ///   template specialization (direct or inherited from a base) matched;
+    /// - returns `Some(None)` after diagnosing ambiguity, a non-instantiation
+    ///   member (`sema_explicit_inst_not_instantiation`), an exception
+    ///   specification or constraint failure, or no match;
+    /// - returns `None` when no non-template member matched and member
+    ///   function templates are present to try via `match_function_spec`.
+    #[allow(clippy::option_option, reason = "try templates / diagnosed / the member")]
+    fn explicit_inst_member_candidate(
+        &mut self,
+        q: DeclId,
+        d: &Declarator,
+        name: DeclName,
+        ty: QualType,
+        exc_loc: Loc,
+    ) -> Option<Option<DeclId>> {
+        let found = self.lookup_in_class_dn(q, name, crate::lookup::LookupKind::Ordinary);
+        if self.diagnose_member_ambiguity(&found, name, d.name_loc()) {
+            return Some(None);
+        }
+        let cands: Vec<DeclId> = found
+            .found
+            .into_iter()
+            .filter(|&c| {
+                self.kind_of(c) != DeclKind::UsingShadow
+                    && !self.ast.decls.get(c).has(DeclFlags::INVALID)
+            })
+            .collect();
+        let templates = cands.iter().any(|&c| self.kind_of(c) == DeclKind::FunctionTemplate);
+        let mut exc: Option<(DeclId, QualType)> = None;
+        for &c in &cands {
+            if self.kind_of(c).payload() != kiln_ast::decl::PayloadClass::Function
+                || self.ast.described_template(c).is_some()
+            {
+                continue;
+            }
+            let first = self.ast.first(c);
+            // Class-scope explicit specializations of a member function
+            // template are template specializations, not non-template members;
+            // let the template path match them (producing
+            // `-Winstantiation-after-specialization`).
+            if self
+                .ast
+                .spec_info(first)
+                .is_some_and(|(_, i)| self.kind_of(i.template) == DeclKind::FunctionTemplate)
+            {
+                continue;
+            }
+            let Some(pty) = self.declared_fn_type(c) else { continue };
+            let ty_cc = self.with_cc_of(ty, pty);
+            if self.ast.member_spec_info(first).is_some() {
+                if self.ast.types.same_type(pty, ty_cc) {
+                    let best = self.most_constrained_member_match(c, &cands, ty_cc, d.name_loc());
+                    if self.clang_compat >= 22 && self.explicit_inst_unsatisfied(best, d, name) {
+                        return Some(None);
+                    }
+                    return Some(Some(self.ast.first(best)));
+                }
+                if exc.is_none() && self.same_ignoring_exc_spec(pty, ty_cc) {
+                    let best = self.most_constrained_member_match(c, &cands, pty, d.name_loc());
+                    // [except.spec]/4 (C++11): an explicit instantiation need
+                    // not repeat the exception specification (libc++'s
+                    // extern template list omits `noexcept`).
+                    if self.written_exc_spec(ty_cc) == ExcSpec::None {
+                        if self.clang_compat >= 22 && self.explicit_inst_unsatisfied(best, d, name)
+                        {
+                            return Some(None);
+                        }
+                        return Some(Some(self.ast.first(best)));
+                    }
+                    exc = Some((self.ast.first(best), ty_cc));
+                }
+            } else if self.same_ignoring_exc_spec(pty, ty_cc) {
+                if self.clang_compat >= 22 && self.explicit_inst_unsatisfied(first, d, name) {
+                    return Some(None);
+                }
+                let exc_loc = if exc_loc.is_valid() { exc_loc } else { d.name_loc() };
+                if self.check_inst_exc_spec(first, ty_cc, exc_loc) {
+                    self.diag_explicit_inst_not_instantiation(first, false, d.name_loc());
+                }
+                return Some(None);
+            }
+        }
+        if let Some((first, ty_cc)) = exc {
+            let exc_loc = if exc_loc.is_valid() { exc_loc } else { d.name_loc() };
+            if self.check_inst_exc_spec(first, ty_cc, exc_loc) {
+                if self.clang_compat >= 22 && self.explicit_inst_unsatisfied(first, d, name) {
+                    return Some(None);
+                }
+                return Some(Some(first));
+            }
+            return Some(None);
+        }
+        if templates {
+            return None;
+        }
+        let e = self
+            .diag(DiagId::sema_explicit_inst_not_known, d.name_loc())
+            .arg(self.decl_name_str(name));
         self.emit(e);
         Some(None)
     }
@@ -2158,7 +2337,7 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.skip_friend_redecls(self.latest_non_directive(m));
+                let def = self.first_explicit_spec_decl(m, true);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2273,6 +2452,7 @@ impl Sema<'_, '_> {
             base,
             qual,
             None,
+            None,
             name,
             targs,
             (template_kw, false),
@@ -2298,6 +2478,38 @@ impl Sema<'_, '_> {
             base,
             None,
             bound_base,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    /// [`Sema::act_on_template_member_q`] using an already-instantiated
+    /// definition-time found set (`TemplateTables::dependent_member_found`;
+    /// WP-4869).
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_found(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        found: crate::lookup::Found,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            qual,
+            bound_base,
+            Some(found),
             name,
             targs,
             (template_kw, false),
@@ -2325,7 +2537,18 @@ impl Sema<'_, '_> {
         arrow: bool,
     ) -> ExprId {
         let no_args = targs.is_none();
-        self.template_member_in(base, qual, None, name, targs, (true, no_args), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            None,
+            name,
+            targs,
+            (true, no_args),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// `(template_kw, no_args)`: `no_args` diagnoses a missing template
@@ -2336,6 +2559,7 @@ impl Sema<'_, '_> {
         base: ExprId,
         qual: Option<crate::using::Qualifier>,
         bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         name: DeclName,
         targs: Option<ArgListId>,
         (template_kw, no_args): (bool, bool),
@@ -2343,11 +2567,21 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        if let Some(e) =
-            self.try_dependent_member_q(base, qual, name, targs, template_kw, loc, arrow)
-        {
+        if let Some(e) = self.try_dependent_member_q_in(
+            base,
+            qual,
+            name,
+            targs,
+            template_kw,
+            loc,
+            arrow,
+            pre_found.is_none(),
+        ) {
             if let Some(owner) = bound_base {
                 self.ast.note_dependent_using_owner(e, owner);
+            }
+            if let Some(ref pf) = pre_found {
+                self.note_dep_member_found_from(e, pf);
             }
             if no_args {
                 self.diag_missing_template_arg_list(loc);
@@ -2357,7 +2591,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let e = self.act_on_member_in(base, qual, bound_base, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
         }

@@ -399,6 +399,12 @@ pub struct TemplState {
     /// The declarator handed to `act_on_declarator` next is followed by a
     /// function body (set by the parser; WP-106 diagnostics).
     pub(crate) fn_def_next: bool,
+    /// A rejected defaulted friend function template specialization
+    /// (`friend void g<>(B*) = default;`) waiting for `parse_defaulted_or_deleted`
+    /// to emit its defaulting diagnostic without mutating the specialization.
+    #[snap(skip)]
+    pub(crate) rejected_defaulted_friend_spec:
+        Option<(Option<kiln_ast::names::OverloadedOperator>, Loc)>,
     /// Partial ordering results of partial specializations, by index
     /// pair: whether the first is at least as specialized as the second
     /// ([temp.spec.partial.order], §4.4).
@@ -3182,6 +3188,37 @@ impl Sema<'_, '_> {
                     self.prev_candidates_dn(name, Some(q))
                 }
             }
+        };
+        found.into_iter().find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
+    }
+
+    /// Drops template argument locations and any resolved NTTP expressions
+    /// recorded by a parsed template-argument-list that is not turned into a
+    /// specialization declarator-id.
+    pub fn discard_template_arg_list(&mut self, args: &[TemplateArg]) {
+        self.templ.arg_locs.clear();
+        self.discard_resolved_nttp_exprs(args);
+    }
+
+    /// The literal operator function template `operator""suffix` that
+    /// redeclaration lookup in `qualifier` (else the current scope, including
+    /// inline namespaces per [temp.expl.spec]/3) finds, for a specialization
+    /// or explicit instantiation declarator-id `operator""suffix<args>`.
+    /// Returns `None` for any non-namespace qualifier ([over.literal]/2).
+    pub fn literal_operator_function_template(
+        &self,
+        suffix: Symbol,
+        qualifier: Option<DeclId>,
+    ) -> Option<DeclId> {
+        if qualifier.is_some_and(|q| {
+            !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+        }) {
+            return None;
+        }
+        let name = DeclName::literal_operator(suffix);
+        let found = match qualifier {
+            None => self.current_scope_with_inline_dn(name),
+            Some(_) => self.prev_candidates_dn(name, qualifier),
         };
         found.into_iter().find(|&c| self.kind_of(c) == DeclKind::FunctionTemplate)
     }

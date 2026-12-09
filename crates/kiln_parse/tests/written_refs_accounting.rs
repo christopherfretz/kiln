@@ -449,31 +449,50 @@ fn covered(
     tu: &kiln_parse::ParsedTu,
     ids: &[Ident],
 ) -> HashSet<At> {
-    let mut sorted: Vec<At> = ids.iter().map(|i| i.at).collect();
-    sorted.sort_unstable();
-    sorted.dedup();
+    let mut sorted: Vec<(At, bool)> = ids
+        .iter()
+        .map(|i| (i.at, matches!(i.prev, Some(TokKind::StringLit(_) | TokKind::RawStringLit(_)))))
+        .collect();
+    sorted.sort_unstable_by_key(|&(at, _)| at);
+    sorted.dedup_by_key(|&mut (at, _)| at);
     let mut cov = HashSet::new();
-    let mut span = |lo: Loc, hi: Loc, first_only: bool| {
+    let mut span = |lo: Loc, hi: Loc, first_only: bool, literal_op_suffix: bool| {
         let Some(a) = spelled(sm, scope, lo) else { return };
         let b =
             spelled(sm, scope, hi).filter(|&b| b.0 == a.0 && b.1 > a.1).unwrap_or((a.0, a.1 + 1));
-        let start = sorted.partition_point(|&o| o < a);
-        for &o in &sorted[start..] {
+        let start = sorted.partition_point(|&(o, _)| o < a);
+        let mut seen_first = false;
+        for &(o, after_string) in &sorted[start..] {
             if o >= b {
                 break;
             }
-            cov.insert(o);
-            if first_only {
+            if !seen_first {
+                cov.insert(o);
+                seen_first = true;
+                if first_only && !literal_op_suffix {
+                    break;
+                }
+            } else if literal_op_suffix {
+                // A spaced `literal-operator-id` (`operator"" _y`) has the
+                // keyword `operator` first and its own suffix identifier
+                // right after the string literal (before any `<args>`).
+                if after_string {
+                    cov.insert(o);
+                }
                 break;
+            } else {
+                cov.insert(o);
             }
         }
     };
     for (_, r) in tu.ast.written_refs.iter() {
-        span(r.range.lo, r.range.hi, false);
+        span(r.range.lo, r.range.hi, false, false);
     }
-    for (_, e) in tu.ast.decl_extents.iter() {
+    for (d, e) in tu.ast.decl_extents.iter() {
         if e.name.lo.is_valid() {
-            span(e.name.lo, e.name.hi, true);
+            let literal_op =
+                tu.ast.decls.get(d).name().kind() == kiln_ast::names::DeclNameKind::LiteralOperator;
+            span(e.name.lo, e.name.hi, true, literal_op);
         }
     }
     cov
@@ -2288,8 +2307,10 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(cur).ctx() else { break };
-            cur = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks.
+            let Some(parent) = ast.innermost_namespace(cur) else { break };
+            cur = parent;
         }
         false
     };
@@ -2315,8 +2336,9 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(up).ctx() else { break };
-            let p = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks (as `AssocSet` does).
+            let Some(p) = ast.innermost_namespace(up) else { break };
             if !set.contains(&p) {
                 set.push(p);
             }
@@ -2385,23 +2407,6 @@ fn verify_routes_and_bringers_with(
                         | DeclKind::ClassTemplatePartialSpecialization
                 )
             }))
-    };
-
-    let is_implicit_object_member_fn = |entity: Option<kiln_ast::DeclId>| -> bool {
-        let Some(e) = entity else { return false };
-        if ast.decls.builtin_id(e).is_some() {
-            return false;
-        }
-        let d = if ast.decls.get(e).kind() == DeclKind::FunctionTemplate {
-            ast.template_info(e).and_then(|i| i.pattern).unwrap_or(e)
-        } else {
-            e
-        };
-        matches!(ast.decls.get(d).kind(), DeclKind::CXXMethod | DeclKind::CXXConversion)
-            && ast.decls.function(d).is_some_and(|f| {
-                f.spec.storage() != kiln_ast::decl::FnStorage::Static
-                    && !f.spec.has_explicit_object()
-            })
     };
 
     let is_namespace_name = |entity: Option<kiln_ast::DeclId>| {
@@ -2517,9 +2522,7 @@ fn verify_routes_and_bringers_with(
         let unqual_member_call = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
-            && is_member_fn(entity)
-            && (refs.is_unqual_member_call(w)
-                || (!allow_errors && is_implicit_object_member_fn(entity)));
+            && is_member_fn(entity);
         let name = r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -3595,4 +3598,72 @@ template struct DUsing<Base>;
         .expect("source must compile without errors");
     assert!(c.bad.is_empty(), "WP-4789 invariant violations:\n{}", c.bad.join("\n"));
     assert!(c.presence >= 14, "expected >= 14 presence checks, got {}", c.presence);
+}
+
+/// WP-4795 (`[basic.lookup.unqual]`, `[class.member.lookup]`; spec/ast.md
+/// §18.16.1): row-derived invariant P covers static-member calls, non-call
+/// static-member references (`&s`, `s`), C++23 explicit-object member calls,
+/// and unqualified member-function rows in TUs with errors without false
+/// positives.
+#[test]
+fn wp4795_invariant_p_covers_static_noncall_and_error_tu_member_fns() {
+    let ok_src = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  static int u(int);
+  int eo(this M&);
+  void t() {
+    s(0);
+    int (*p)(int) = &s;
+    int (*q)(char*) = s;
+    auto r = &u;
+    int (*w)(int) = u;
+    eo();
+    (void)p; (void)q; (void)r; (void)w;
+  }
+};
+template<class T> struct TM {
+  static int s(T);
+  void t() {
+    s(T{});
+    int (*p)(T) = &s;
+    (void)p;
+  }
+};
+template struct TM<int>;
+";
+    let c = verify_routes_and_bringers_in(Path::new("wp4795_static_ok.cpp"), ok_src, None)
+        .expect("source must compile without errors");
+    assert!(c.bad.is_empty(), "WP-4795 valid TU invariant violations:\n{}", c.bad.join("\n"));
+    assert!(c.presence >= 8, "expected >= 8 presence checks, got {}", c.presence);
+
+    let err_src = "\
+struct M {
+  static int s(int);
+  static int s(char*);
+  void f(int);
+  void t() {
+    s(0);
+    f(0);
+    auto p = &f;
+    auto q = f;
+    int bad = undefined_ident;
+    (void)p; (void)q; (void)bad;
+  }
+};
+";
+    let c_err =
+        verify_routes_and_bringers_with(Path::new("wp4795_error_tu.cpp"), err_src, None, true)
+            .expect("error TU should still parse");
+    assert!(
+        c_err.bad.is_empty(),
+        "WP-4795 error TU invariant violations:\n{}",
+        c_err.bad.join("\n")
+    );
+    assert!(
+        c_err.presence >= 4,
+        "expected >= 4 presence checks in error TU, got {}",
+        c_err.presence
+    );
 }
