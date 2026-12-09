@@ -34040,7 +34040,69 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
         });
     }
 
-    // All three charging conformance groups must emit ZERO VarInit /
+    // Additional positive controls and the P2 boundary pin (member typedef of
+    // another class named through class parameters only): all complete with
+    // linked VarInit / ConstexprBody delegations at both compat 19 and 22.
+    let controls_src = include_str!(
+        "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp"
+    );
+    for compat in [19, 22] {
+        with_keys_in_compat(controls_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut use_ok = 0usize;
+            let mut var_init_ok = 0usize;
+            let mut constexpr_ok = 0usize;
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                match key.kind {
+                    SubstKind::BaseClause if name.is_some_and(|n| n.starts_with("Use")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "controls-and-boundary compat {compat} {name:?}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                matches!(d.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "controls-and-boundary compat {compat} {name:?} must link VarInit/ConstexprBody:\n{dump}"
+                        );
+                        use_ok += 1;
+                    }
+                    SubstKind::VarInit => {
+                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        var_init_ok += 1;
+                    }
+                    SubstKind::ConstexprBody => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "ConstexprBody compat {compat}:\n{dump}"
+                        );
+                        constexpr_ok += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                use_ok, 11,
+                "controls + boundary BaseClause keys (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                var_init_ok, 7,
+                "controls + boundary VarInit keys (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                constexpr_ok, 4,
+                "controls + boundary ConstexprBody keys (compat {compat}):\n{dump}"
+            );
+        });
+    }
+
+    // All seven charging conformance groups must emit ZERO VarInit /
     // ConstexprBody keys and charge every caller BaseClause key.
     let charge_groups: &[(&str, &str)] = &[
         (
@@ -34061,6 +34123,30 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                 "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-charge-r1-body.cpp"
             ),
         ),
+        (
+            "closed-grammar-charge-addr",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-addr.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-values",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-cxx20",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-cxx20.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-r2",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp"
+            ),
+        ),
     ];
     for &(label, src) in charge_groups {
         for compat in [19, 22] {
@@ -34076,8 +34162,9 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                         "{label} compat {compat}: unexpected VarInit/ConstexprBody key:\n{dump}"
                     );
                     if key.kind == SubstKind::BaseClause
-                        && decl_name(key.template)
-                            .is_some_and(|n| n.starts_with("u_") || n.starts_with("use_"))
+                        && decl_name(key.template).is_some_and(|n| {
+                            n.starts_with("u_") || n.starts_with("use_") || n.starts_with("Use")
+                        })
                     {
                         assert!(
                             key.unaccounted().is_some_and(|u| u > 0),

@@ -1,20 +1,20 @@
 files=151
-spec-misses=54
-spec-misses by frame:  discarded-no-key 54
-withheld-run=219209
+spec-misses=0
+spec-misses by frame:  none
+withheld-run=219213
 inert-key-commits=5531
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unplaced 2  unrecorded-selection 30579  unswept:spec-replay 1000
 written-rows-under-declared-performer=1544
-kind=alias keys=75668 complete=75668 no-account=0 rows=48028 unkeyed=914 failed=9818 rejected=0 diverged=0
+kind=alias keys=75687 complete=75687 no-account=0 rows=48047 unkeyed=914 failed=9837 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 153
+  not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 172
   foreign: 0  expanded: 0
-kind=base-clause keys=109796 complete=109527 no-account=0 rows=63524 unkeyed=0
+kind=base-clause keys=109796 complete=109523 no-account=0 rows=63524 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 560  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 564  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 58  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=586 complete=586 no-account=0 rows=387 unkeyed=0
@@ -22,9 +22,9 @@ kind=constexpr-body keys=586 complete=586 no-account=0 rows=387 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=41488 complete=41427 no-account=0 rows=43708 unkeyed=0 failed=33418 rejected=8070 diverged=23
+kind=deduce keys=41497 complete=41481 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=16
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 38  delegation:alias 38  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=34655 complete=33367 no-account=0 rows=18739 unkeyed=914 failed=188 rejected=0 diverged=0
@@ -47,15 +47,11 @@ kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=var-init keys=191 complete=191 no-account=0 rows=191 unkeyed=0
+kind=var-init keys=187 complete=187 no-account=0 rows=187 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-spec-misses by template:
-  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::append
-  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::assign
-  misses=16 tus=3 frame=discarded-no-key template=llvm::function_ref::function_ref
 unaccounted leaves by template family:
   kind=default unaccounted=936 no-account=0 tus=39 template=llvm::support::detail::packed_endian_specific_integral
   kind=default unaccounted=308 no-account=0 tus=38 template=std::chrono::duration::__divide
@@ -68,14 +64,13 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::missingTraits
   kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::unvalidatedMappingTraits
   kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::validatedMappingTraits
-  kind=deduce unaccounted=19 no-account=0 tus=19 template=llvm::SmallVectorImpl::append
-  kind=deduce unaccounted=19 no-account=0 tus=19 template=llvm::SmallVectorImpl::assign
   kind=deduce unaccounted=10 no-account=0 tus=4 template=llvm::ErrorOr::ErrorOr<T>
-  kind=deduce unaccounted=8 no-account=0 tus=6 template=llvm::json::Value::Value
+  kind=base-clause unaccounted=4 no-account=0 tus=1 template=llvm::yaml::has_SequenceTraits
   kind=deduce unaccounted=4 no-account=0 tus=3 template=llvm::Expected::Expected<T>
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::json::Value::Value
   kind=deduce unaccounted=1 no-account=0 tus=1 template=std::_Optional_base::_Optional_base<_Tp, type-parameter-0-1, type-parameter-0-2>
 diverged keys by template:
   kind=deduce keys=10 tus=4 template=llvm::ErrorOr::ErrorOr<T>
-  kind=deduce keys=8 tus=6 template=llvm::json::Value::Value
   kind=deduce keys=4 tus=3 template=llvm::Expected::Expected<T>
+  kind=deduce keys=1 tus=1 template=llvm::json::Value::Value
   kind=deduce keys=1 tus=1 template=std::_Optional_base::_Optional_base<_Tp, type-parameter-0-1, type-parameter-0-2>
