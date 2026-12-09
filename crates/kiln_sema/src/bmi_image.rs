@@ -199,7 +199,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
 /// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
-pub(crate) const IMAGE_VERSION: u32 = 188;
+/// Version 189 (WP-5001) carries the passed `Deduction` step identities
+/// (`key_passes`) after the outer-bound records in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 189;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

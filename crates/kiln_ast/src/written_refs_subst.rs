@@ -39,6 +39,22 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+/// Whether a deduction step that substituted without failure contradicts
+/// the committed `Deduction` key with its identity (§18.14.12, WP-5001):
+/// every `Failed` key, and a `Rejected` key at the `Default` step (its
+/// parameter was not deduced in either run, so only its default decides).
+/// Any other `Rejected` key depends on the call or the target type, which
+/// the identity does not name.
+fn pass_contradicts(key: &SubstKey) -> bool {
+    match key.outcome {
+        SubstOutcome::Failed => true,
+        SubstOutcome::Rejected => {
+            key.deduction().is_some_and(|d| d.step == super::DeductionStep::Default)
+        }
+        _ => false,
+    }
+}
+
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
@@ -187,7 +203,60 @@ impl WrittenRefs {
         if is_attempt {
             self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
         }
+        // An earlier attempt passed the step this one failed or was
+        // rejected at (§18.14.12, WP-5001).
+        if kind == SubstKind::Deduction
+            && pass_contradicts(&self.subst.keys[id.index()])
+            && self.subst.deduction_passed.contains(&SubstDelegation {
+                kind,
+                template,
+                args,
+                extra,
+            })
+        {
+            self.mark_subst_diverged(id);
+        }
         Some(id)
+    }
+
+    /// Records that a function template deduction substituted the step
+    /// with this `Deduction` identity (`template`'s first declaration,
+    /// canonical `args`, [`DeductionExtra`] `extra`) without failure, and
+    /// marks a committed attempt key with that identity `diverged`
+    /// (§18.14.12, WP-5001). A key committed later with that identity is
+    /// marked when it is committed. Nothing when keys are off.
+    pub fn note_deduction_passed(&mut self, template: DeclId, args: ArgListId, extra: u32) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let pass = SubstDelegation { kind: SubstKind::Deduction, template, args, extra };
+        if !self.subst.deduction_passed.insert(pass) {
+            return;
+        }
+        if let Some(&id) = self.subst.index.get(&pass.identity())
+            && pass_contradicts(&self.subst.keys[id.index()])
+        {
+            self.mark_subst_diverged(id);
+        }
+    }
+
+    /// The passed `Deduction` step identities ([`Self::note_deduction_passed`]),
+    /// sorted (for snapshots and declaration images).
+    pub fn deduction_passed_sorted(&self) -> Vec<SubstDelegation> {
+        let mut v: Vec<SubstDelegation> = self.subst.deduction_passed.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether a function template deduction passed the step with this
+    /// `Deduction` identity ([`Self::note_deduction_passed`]).
+    pub fn deduction_passed(&self, template: DeclId, args: ArgListId, extra: u32) -> bool {
+        self.subst.deduction_passed.contains(&SubstDelegation {
+            kind: SubstKind::Deduction,
+            template,
+            args,
+            extra,
+        })
     }
 
     /// Records the parse-time entry-id region spans of written template
@@ -1327,6 +1396,9 @@ impl WrittenRefs {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
         let t = &mut self.subst;
+        // A passed `Deduction` step of a template the rollback drops goes
+        // with it (WP-5001).
+        t.deduction_passed.retain(|d| d.template.index() <= m.decls);
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
@@ -1668,6 +1740,7 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.deduction_passed.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
@@ -1695,6 +1768,7 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.deduction_passed.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
@@ -3182,6 +3256,69 @@ mod tests {
         assert_eq!(t.subst_key_of(pm, d_drop, args(2), 0), None);
         let k_noacc_after = t.subst_key_of(pm, DeclId::new(5), args(3), 0).unwrap();
         assert_eq!(t.subst_key(k_noacc_after).unaccounted(), None);
+    }
+
+    /// A passed `Deduction` step marks a committed key with its identity
+    /// `diverged` in either order: every `Failed` key, a `Rejected` key only
+    /// at `Default`; other identities and repeats stay untouched; a rollback
+    /// drops the passes of templates it drops (§18.14.12, WP-5001).
+    #[test]
+    fn passed_deduction_steps_mark_contradicted_keys() {
+        use crate::written_refs::{DeductionStep, FailReason};
+        let mut t = table(true);
+        let ft = DeclId::new(3);
+        let ex = |step, index| DeductionExtra::new(step, 1, index).encode();
+        let commit = |t: &mut WrittenRefs, outcome, a, extra| {
+            let failure = (outcome == SubstOutcome::Failed).then_some(SubstFail {
+                entry: None,
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            });
+            let account = SubstAccountCommit { unaccounted: 0, failure, ..Default::default() };
+            t.commit_subst_with_account(
+                SubstKind::Deduction,
+                outcome,
+                ft,
+                args(a),
+                extra,
+                &[],
+                &[],
+                account,
+            )
+            .unwrap()
+        };
+        let diverged = |t: &WrittenRefs, k| (t.subst_diverged(k), t.subst_key(k).unaccounted());
+        // Failed, then passed: marked once.
+        let failed = commit(&mut t, SubstOutcome::Failed, 1, ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(2), ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 2));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Signature, 0));
+        t.note_deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, failed), (false, Some(0)));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, failed), (true, Some(1)));
+        // Passed, then failed: marked when committed.
+        t.note_deduction_passed(ft, args(5), ex(DeductionStep::Post, 0));
+        let late = commit(&mut t, SubstOutcome::Failed, 5, ex(DeductionStep::Post, 0));
+        assert_eq!(diverged(&t, late), (true, Some(1)));
+        // `Rejected`: only at `Default`.
+        let deduce = commit(&mut t, SubstOutcome::Rejected, 6, ex(DeductionStep::Deduce, 0));
+        t.note_deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0));
+        assert_eq!(diverged(&t, deduce), (false, Some(0)));
+        t.note_deduction_passed(ft, args(7), ex(DeductionStep::Default, 1));
+        let default = commit(&mut t, SubstOutcome::Rejected, 7, ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, default), (true, Some(1)));
+        assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
+        assert_eq!(t.deduction_passed_sorted().len(), 8);
+        // A rollback drops the passes of templates created after its mark.
+        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0 });
+        assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
+        assert!(!t.deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1)));
+        // Keys off: nothing is recorded.
+        let mut off = table(false);
+        off.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        assert!(off.deduction_passed_sorted().is_empty());
     }
 
     /// PR1 carry-forward: `DeductionExtra::try_new` rejects `index > u16::MAX`

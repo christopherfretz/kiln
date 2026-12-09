@@ -77,6 +77,13 @@ struct DeductionScope {
     explicit_count: usize,
     lambdas: usize,
     outcome: Option<DeductionScopeOutcome>,
+    /// The steps that substituted without failure, as the `(args, step,
+    /// index)` a failure there would have closed the key with (§18.14.12,
+    /// WP-5001); recorded at close by [`Sema::note_deduction_passes`].
+    passes: Vec<(ArgListId, DeductionStep, usize)>,
+    /// Whether [`Self::pass`] records: `eligible` but for resolution
+    /// trials, whose substitutions are real evidence too.
+    passes_on: bool,
 }
 
 enum DeductionScopeOutcome {
@@ -124,6 +131,25 @@ impl DeductionScope {
 
     fn abort(&mut self) {
         self.outcome = Some(DeductionScopeOutcome::Aborted);
+    }
+
+    /// The step `(args, step, index)` substituted without failure
+    /// (§18.14.12, WP-5001): a committed key it contradicts is `diverged`.
+    fn pass(&mut self, args: ArgListId, step: DeductionStep, index: usize) {
+        if self.passes_on {
+            self.passes.push((args, step, index));
+        }
+    }
+
+    /// The identity this attempt ends at, when it failed or was rejected.
+    fn end(&self) -> Option<(ArgListId, DeductionStep, usize)> {
+        match self.outcome {
+            Some(
+                DeductionScopeOutcome::Failed { args, step, index, .. }
+                | DeductionScopeOutcome::Rejected { args, step, index, .. },
+            ) => Some((args, step, index)),
+            Some(DeductionScopeOutcome::Aborted) | None => None,
+        }
     }
 }
 
@@ -544,11 +570,11 @@ impl Sema<'_, '_> {
         let written_lookup = self.begin_written_substitution_attempt(ft, caller);
         let default_attempt = self.begin_deduced_default_attempt();
         let ft_first = self.ast.first(ft);
-        let eligible = self.ast.written_refs.subst_keys_on()
+        let passes_on = self.ast.written_refs.subst_keys_on()
             && written_lookup
             && self.kind_of(ft_first) == DeclKind::FunctionTemplate
-            && !self.in_written_resolution_trial()
             && self.key_scopes.image_builds == 0;
+        let eligible = passes_on && !self.in_written_resolution_trial();
         let mut dscope = DeductionScope {
             ft: ft_first,
             eligible,
@@ -556,12 +582,18 @@ impl Sema<'_, '_> {
             explicit_count: 0,
             lambdas: self.ast.exprs.lambdas.len(),
             outcome: None,
+            passes: Vec::new(),
+            passes_on,
         };
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
         self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if !dscope.passes.is_empty() {
+            let end = if r.is_ok() { None } else { dscope.end() };
+            self.note_deduction_passes(dscope.ft, dscope.explicit_count, &dscope.passes, end);
+        }
         if let Some(k) = key {
             self.note_selection_attempt_key(k);
         }
@@ -1237,6 +1269,15 @@ impl Sema<'_, '_> {
                         );
                         return Err(f);
                     }
+                    // With every argument explicit, the early constraint
+                    // check shares this identity: it records the pass
+                    // once it holds (WP-5001).
+                    if dscope.passes_on
+                        && !(self.clang_compat >= 22 && explicit_checked == d.args.len())
+                    {
+                        let explicit_args = self.ast.types.arg_list(&d.args[..explicit_checked]);
+                        dscope.pass(explicit_args, DeductionStep::Deduce, 0);
+                    }
                     if t.len() == tys.len() {
                         nondep = t
                             .iter()
@@ -1580,7 +1621,7 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((true, Ok(()))) => {}
+                        Some((true, Ok(()))) => dscope.pass(shown, DeductionStep::Default, j),
                         Some((_, failed)) => {
                             // Shown without the deduced arguments, as
                             // clang does.
@@ -1638,7 +1679,12 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((Ok(()), Ok(()))) => {}
+                        Some((Ok(()), Ok(()))) => {
+                            if dscope.passes_on {
+                                let with_j = self.ast.types.arg_list(&d.args[..=j]);
+                                dscope.pass(with_j, DeductionStep::Default, j);
+                            }
+                        }
                         Some((_, failed)) => {
                             let diag = failed.err().flatten();
                             let with_j = self.ast.types.arg_list(&d.args[..=j]);
@@ -1696,7 +1742,7 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((Ok(_), Ok(()))) => {}
+                        Some((Ok(_), Ok(()))) => dscope.pass(shown, DeductionStep::Default, j),
                         Some((_, failed)) => {
                             let diag = failed.err().flatten();
                             dscope.fail(
@@ -1745,6 +1791,7 @@ impl Sema<'_, '_> {
                     return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                 }
                 Some((Ok(a), Ok(()))) => {
+                    dscope.pass(shown, DeductionStep::Default, j);
                     d.args[j] = a;
                     defaulted = true;
                 }
@@ -1834,6 +1881,9 @@ impl Sema<'_, '_> {
             }
             return Err(f);
         }
+        if early {
+            dscope.pass(sugared, DeductionStep::Deduce, 0);
+        }
         if deferred {
             for &(i, p) in &nondeduced {
                 if !self.nondep_may_use_udc(&args[i], p) {
@@ -1882,6 +1932,7 @@ impl Sema<'_, '_> {
                 Err(f)
             }
             Some((Ok(spec), Ok(()))) => {
+                dscope.pass(sugared, DeductionStep::Signature, 0);
                 // [temp.deduct.general]/5: the associated constraints
                 // ([temp.constr.decl]/3) are checked once the function
                 // type has been substituted without failure, so a
@@ -2028,6 +2079,7 @@ impl Sema<'_, '_> {
                     f.args = Some(sugared);
                     return Err(f);
                 }
+                dscope.pass(sugared, DeductionStep::Post, 0);
                 self.keep_deduction_warnings(spec, fresh, held);
                 self.templ.explicit_nondep = nondep;
                 if let Some(el) = explicit

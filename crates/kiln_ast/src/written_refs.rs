@@ -1883,6 +1883,11 @@ struct SubstTable {
     attempt_limit_override: Option<u32>,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
+    /// The `Deduction` step identities some attempt substituted without
+    /// failure (§18.14.12, WP-5001), as delegation records. A committed
+    /// attempt key one of them contradicts is `diverged`, whichever ran
+    /// first. Carried in snapshots and declaration images; never dumped.
+    deduction_passed: FxHashSet<SubstDelegation>,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,

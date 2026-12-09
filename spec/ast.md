@@ -12191,7 +12191,7 @@ Where each kind's scope opens and closes:
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
-| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
+| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`), recording the steps it passed; discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
 | `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or function template outside its own `Deduction` scope (including calls with explicitly specified template arguments) | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
 
 #### 18.14.4 Row order
@@ -13031,6 +13031,42 @@ When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of
 the miss; absent or non-matching identities retain the ordinary miss.
+
+A same-identity `Deduction` attempt that gets past the failing step is a
+repeat too, although it commits nothing (WP-5001). Every step a deduction
+substitutes without failure is recorded as a passed identity: the
+`(template, canonical args, extra)` a failure there would have closed the
+key with. These are the deduction of the explicit arguments into the
+function parameters (`Deduce`, index 0, the explicit arguments), each
+non-deduced parameter's default template argument and its checks
+(`Default`, index `j`, the arguments before `j` or through `j` as the
+failure would show them), the associated constraints checked before the
+non-deduced conversions (`Deduce`, index 0), the signature substitution
+(`Signature`) and the final checks (`Post`). A committed `Failed` key with
+a passed identity, or a `Rejected` key at a `Default` step, is marked
+`diverged`, in either order: a pass after the key marks it at once
+(`WrittenRefs::note_deduction_passed`), and a key committed after a pass
+is marked when it commits. Any other `Rejected` key is not contradicted,
+because a call's arity and conversions, or a target type, decide it and
+the identity names neither. An `Explicit` step is never recorded as
+passed, because the identity does not name the written argument it
+checked. A pass at the identity its own attempt ended at is left to that
+attempt's repeat comparison. With every argument explicit under
+`-fclang-compat` 22 and later, the explicit-argument pass shares its
+identity with the associated constraint check that follows, so only that
+check records it. A resolution trial commits no key but records its
+passes, which are real substitutions. Shadow replays, image builds and
+dependent arguments record no pass. So a failed attempt whose
+cause a later declaration removes (a function made `constexpr`, an `auto`
+function defined, a default argument or an overload that makes a call
+viable) diverges whether the later deduction fails differently or
+succeeds, and so does a successful one followed by a failure (a new
+overload that makes the call ambiguous). Passed identities are carried in
+PCH snapshots (`subst_deduction_passed`, `FORMAT_VERSION` 294) and native
+declaration images (`key_passes`, `IMAGE_VERSION` 189), so a split at
+any point marks the same keys as the whole unit. An image pass the
+importer cannot build counts as a key left out. Passed identities are
+never dumped. Tests: `tests/conformance/written_refs/attempt-pass-*.cpp`.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope

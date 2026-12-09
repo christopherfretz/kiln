@@ -334,6 +334,10 @@ pub(super) struct RefsRec {
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
     key_outer_bounds: Vec<OuterBoundRec>,
+    /// The `Deduction` step identities the unit passed (§18.14.12, WP-5001),
+    /// as delegation records of kind `Deduction`; one the image cannot carry
+    /// is counted in `keys_left_out`.
+    key_passes: Vec<DelegRec>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -1405,6 +1409,23 @@ impl Writer<'_, '_, '_> {
                 out.key_outer_bounds.push(OuterBoundRec { decl: dw, entries: out_entries });
             }
         }
+        // Carry the passed `Deduction` steps (WP-5001): one the image cannot
+        // name leaves the importer's keys incomplete, like a key left out.
+        for d in t.deduction_passed_sorted() {
+            let rec = (|| {
+                Some(DelegRec {
+                    kind: SubstKind::Deduction as u8,
+                    accounted_attempt: false,
+                    template: self.ref_word(d.template)?,
+                    args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
+                    extra: d.deduction()?.encode(),
+                })
+            })();
+            match rec {
+                Some(rec) => out.key_passes.push(rec),
+                None => out.keys_left_out[0] += 1,
+            }
+        }
         key_map
     }
 
@@ -2094,6 +2115,12 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(spec);
         }
     }
+    b.len(t.key_passes.len());
+    for d in &t.key_passes {
+        b.u32(d.template);
+        b.args(&d.args);
+        b.u32(d.extra);
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -2458,6 +2485,15 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             entries.push([r.u32()?, r.u32()?]);
         }
         t.key_outer_bounds.push(OuterBoundRec { decl, entries });
+    }
+    for _ in 0..r.count(4 + 4 + 4)? {
+        t.key_passes.push(DelegRec {
+            kind: SubstKind::Deduction as u8,
+            accounted_attempt: false,
+            template: r.u32()?,
+            args: r.args_with_holes(false)?,
+            extra: r.u32()?,
+        });
     }
     Ok(())
 }
@@ -3095,11 +3131,19 @@ fn keys_ok(
                 && !ob.entries.is_empty()
                 && ob.entries.iter().all(|&[e, spec]| e < ne && word_ok(spec))
         })
+        && t.key_passes.iter().all(|d| {
+            d.kind == SubstKind::Deduction as u8
+                && !d.accounted_attempt
+                && word_ok(d.template)
+                && list_ok(&d.args, false)
+                && key_extra_ok(img, SubstKind::Deduction, d.template, d.extra, word_ok)
+        })
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
                 && t.key_regions.is_empty()
-                && t.key_outer_bounds.is_empty()))
+                && t.key_outer_bounds.is_empty()
+                && t.key_passes.is_empty()))
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -3917,6 +3961,22 @@ impl Sema<'_, '_> {
                 refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
+        // The exporter's passed `Deduction` steps (§18.14.12, WP-5001): an
+        // imported failed key one of them contradicts, or the importer's
+        // own, is `diverged`.
+        for d in &t.key_passes {
+            let pass = (|| {
+                let template = self.ast.first(dec(d.template)?);
+                let args = self.image_key_args(img, tys, cx.ids, &d.args, false)?;
+                Some((template, args))
+            })();
+            match pass {
+                Some((template, args)) => {
+                    self.ast.written_refs.note_deduction_passed(template, args, d.extra);
+                }
+                None => left_keys += 1,
+            }
+        }
         if left_keys != 0 {
             let u = Unrecorded::ModuleKeysLeftOut {
                 module: img.module.clone(),
@@ -4423,6 +4483,15 @@ mod tests {
             args: partial_args,
             extra: 0,
         });
+        // A passed `Deduction` step (WP-5001).
+        let pass = &t.keys[3];
+        t.key_passes.push(DelegRec {
+            kind: SubstKind::Deduction as u8,
+            accounted_attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
+        });
         img
     }
 
@@ -4474,6 +4543,15 @@ mod tests {
             ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
             ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
+            ("unknown passed deduction step", |t| t.key_passes[0].extra = 0),
+            ("passed step of a non-template", |t| t.key_passes[0].template = LEX_TU),
+            ("passed step with keys off", |t| {
+                t.keys.clear();
+                t.key_rows.clear();
+                t.key_regions.clear();
+                t.key_outer_bounds.clear();
+                t.keys_on = false;
+            }),
         ];
         for (what, corrupt) in corrupt {
             let mut img = with_attempt_keys();

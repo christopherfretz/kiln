@@ -2912,6 +2912,49 @@ impl Sema<'_, '_> {
         key
     }
 
+    /// Records the steps a function template deduction of `template` (its
+    /// first declaration) substituted without failure (§18.14.12, WP-5001):
+    /// each is the `(args, step, index)` a failure there would have closed
+    /// its `Deduction` key with. A committed `Failed` key with one of those
+    /// identities (or a `Rejected` one at a `Default` step) is marked
+    /// `diverged` now, and one committed later is marked when it commits
+    /// ([`WrittenRefs::note_deduction_passed`]), so a failed attempt and a
+    /// passing one disagree in either order. `end` is the identity the
+    /// attempt itself failed or was rejected at: its own repeat comparison
+    /// covers it, so a pass with that identity is not recorded. A shadow
+    /// replay or an image build records nothing.
+    pub(crate) fn note_deduction_passes(
+        &mut self,
+        template: DeclId,
+        explicit_count: usize,
+        passes: &[(ArgListId, DeductionStep, usize)],
+        end: Option<(ArgListId, DeductionStep, usize)>,
+    ) {
+        if !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.shadow_alias_replays != 0
+            || self.key_scopes.image_builds != 0
+        {
+            return;
+        }
+        let identity = |s: &mut Self, (args, step, index): (ArgListId, DeductionStep, usize)| {
+            let extra = DeductionExtra::try_new(step, explicit_count, index)?.encode();
+            let canonical = s.ast.types.canonical_args(args);
+            let dependent = s
+                .ast
+                .types
+                .arg_list_flags(canonical)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+            (!dependent).then_some((canonical, extra))
+        };
+        let end = end.and_then(|e| identity(self, e));
+        for &pass in passes {
+            let Some(id) = identity(self, pass) else { continue };
+            if Some(id) != end {
+                self.ast.written_refs.note_deduction_passed(template, id.0, id.1);
+            }
+        }
+    }
+
     fn flattened_arg_count(&self, args: ArgListId) -> usize {
         let mut count = 0usize;
         for arg in self.ast.types.args(args) {

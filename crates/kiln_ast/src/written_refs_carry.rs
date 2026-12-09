@@ -26,6 +26,7 @@
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
+//! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
@@ -116,6 +117,9 @@ pub struct WrittenRefsSection {
     subst_key_failures: Vec<(SubstKeyId, SubstFail)>,
     /// Keys whose recorded attempts diverged, sorted by key id.
     subst_key_diverged: Vec<SubstKeyId>,
+    /// `Deduction` step identities some attempt substituted without failure,
+    /// strictly sorted (§18.14.12, WP-5001).
+    subst_deduction_passed: Vec<SubstDelegation>,
     /// After-failure suffix lengths of not-reached runs, sorted by key id.
     subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
@@ -295,6 +299,7 @@ impl WrittenRefs {
                 keys.sort_unstable();
                 keys
             },
+            subst_deduction_passed: self.deduction_passed_sorted(),
             subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
@@ -591,6 +596,7 @@ impl WrittenRefs {
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
             key_failures: s.subst_key_failures.drain(..).collect(),
             key_diverged: s.subst_key_diverged.drain(..).collect(),
+            deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
@@ -1412,6 +1418,16 @@ impl Ast {
         });
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
+        }
+        let passed = &s.subst_deduction_passed;
+        if (!s.keys_on && !passed.is_empty())
+            || !passed.windows(2).all(|w| w[0] < w[1])
+            || !passed.iter().all(|d| {
+                d.kind == SubstKind::Deduction
+                    && self.check_deduction_extra(d.template, d.deduction())
+            })
+        {
+            return Err("a passed deduction step out of order or out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
             (x.reserved() == 0 || x.tag == RootTag::NotReached)
@@ -2565,6 +2581,8 @@ mod tests {
             .unwrap();
         refs.mark_subst_diverged(rejected);
         refs.mark_subst_diverged(rejected);
+        let passed = DeductionExtra::new(DeductionStep::Signature, 1, 0).encode();
+        refs.note_deduction_passed(template, args, passed);
 
         let bytes = put(&ast);
         let (mut back, _, _) = with_deduction_template();
@@ -2591,6 +2609,8 @@ mod tests {
         assert_eq!(restored.subst_fail(rejected), None);
         assert!(restored.subst_diverged(rejected));
         assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));
+        assert!(restored.deduction_passed(template, args, passed));
+        assert_eq!(restored.deduction_passed_sorted().len(), 1);
         assert_eq!(put(&back), bytes);
 
         let section = ast.written_refs.section();
@@ -2599,6 +2619,7 @@ mod tests {
 
     fn corrupt_attempt_evidence(ast: &Ast, section: &WrittenRefsSection) {
         type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        type CorruptPass = (&'static str, fn(&mut WrittenRefsSection, SubstDelegation));
         let cases: &[Corrupt] = &[
             ("missing failure point", |s| s.subst_key_failures.clear()),
             ("wrong outcome", |s| s.subst_keys[1].outcome = SubstOutcome::Rejected),
@@ -2627,6 +2648,28 @@ mod tests {
         let mut bad = section.clone();
         bad.subst_keys[2].template = ast.tu;
         assert!(ast.check_subst_extras(&bad).is_err());
+        // Passed `Deduction` steps (WP-5001).
+        assert!(ast.check_subst_extras(section).is_ok());
+        let pass = section.subst_deduction_passed[0];
+        let passes: &[CorruptPass] = &[
+            ("repeated pass", |s, p| s.subst_deduction_passed.push(p)),
+            ("pass of another kind", |s, p| {
+                s.subst_deduction_passed[0] = SubstDelegation { kind: SubstKind::Alias, ..p };
+            }),
+            ("pass without a step", |s, p| {
+                s.subst_deduction_passed[0] = SubstDelegation { extra: 0, ..p };
+            }),
+            ("pass of a non-template", |s, p| {
+                s.subst_deduction_passed[0] =
+                    SubstDelegation { template: DeclId::new(ast_tu_index()), ..p };
+            }),
+            ("pass with keys off", |s, _| s.keys_on = false),
+        ];
+        for (name, corrupt) in passes {
+            let mut bad = section.clone();
+            corrupt(&mut bad, pass);
+            assert!(ast.check_subst_extras(&bad).is_err(), "{name}");
+        }
     }
 
     /// §18.14.5: every check of a carried keyed table.
