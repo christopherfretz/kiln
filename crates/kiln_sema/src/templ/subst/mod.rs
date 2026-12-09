@@ -392,7 +392,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// specifier `nns` given its already-resolved `WrittenKey::Nns(nns)` location
     /// `nns_loc` (unshifting `nns_start` recorded under clang 22 compat).
     pub(crate) fn nns_component_head(&self, nns: NnsId, nns_loc: Loc) -> Loc {
+        if matches!(self.sema.ast.types.nns_view(nns), Nns::Identifier { .. }) {
+            return nns_loc;
+        }
         self.sema.templ.nns_component_locs.get(&(nns, nns_loc)).copied().unwrap_or(nns_loc)
+    }
+
+    /// Returns the trailing `::` location of dependent identifier NNS component
+    /// `nns` (recorded alongside `WrittenKey::Nns(nns)` at parse time), falling
+    /// back to `nns_loc` when unavailable.
+    pub(crate) fn nns_cc_loc(&self, nns: NnsId, nns_loc: Loc) -> Loc {
+        if matches!(self.sema.ast.types.nns_view(nns), Nns::Identifier { .. }) {
+            self.sema.templ.nns_component_locs.get(&(nns, nns_loc)).copied().unwrap_or(nns_loc)
+        } else {
+            nns_loc
+        }
     }
 
     /// Runs `f` with `nns_qual_entry` seeded to the qualifier entry of `node`
@@ -2399,7 +2413,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
         self.sema.key_scopes.last_failed_nns_found = None;
         let trapped = self.sema.sfinae_errors();
-        let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(ctx), name, nl) else {
+        let Some((c, spelled, suppress_avail)) =
+            self.sema.act_on_nested_name_spelled_avail(Some(ctx), name, nl)
+        else {
             let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
             self.note_failed_nns_found(pat_nl, Some(p), found_decl);
             return Err(SubstFail);
@@ -2407,7 +2423,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
             self.sema.note_written_attempt_failure_at_loc(pat_nl);
         }
-        Ok(self.sema.nns_component(Some(p), c, spelled))
+        let rebuilt = self.sema.nns_component(Some(p), c, spelled);
+        let cc = self.nns_cc_loc(n, nl);
+        self.sema.act_on_nns_component_use(rebuilt, cc, suppress_avail);
+        Ok(rebuilt)
     }
 
     /// Returns the pattern class that `c` was instantiated from, if any

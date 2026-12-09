@@ -12972,7 +12972,21 @@ impl Sema<'_, '_> {
                     self.diag_wrong_tag(sym_str(self, n), loc, p);
                     if use_ == TagUse::Reference {
                         // clang's recovery: the tag found is the one named.
+                        // When both tags are records (`struct`/`class`/`union`),
+                        // clang recovers to `p` and still diagnoses access and
+                        // availability (`ActOnTag`); enum mismatches stop early.
                         self.mark_type_referenced(p);
+                        if !is_enum && self.ast.decls.record(p).is_some() {
+                            self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
+                            let injected = self.clang_compat < 22
+                                && self.is_injected_class_name_use_as(
+                                    n,
+                                    qualifier,
+                                    p,
+                                    LookupKind::Tag,
+                                );
+                            self.diagnose_type_name_use(p, nloc, injected);
+                        }
                         return p;
                     }
                     // clang's recovery (`ActOnTag`): a declaration with the
@@ -13510,6 +13524,10 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                if !non_tag && !ambiguous && self.ast.decls.record(p).is_some() {
+                    let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
+                }
                 let via = self.ast.shadow_using(raw);
                 self.prepare_friend_tag_binding(
                     rule,
@@ -13520,6 +13538,10 @@ impl Sema<'_, '_> {
                 return p;
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
+            if !ambiguous && self.ast.decls.record(p).is_some() {
+                let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                self.diagnose_type_name_use(p, nloc, injected);
+            }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
@@ -18598,19 +18620,33 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<(DeclId, DeclId)> {
         self.act_on_nested_name_written(prefix.map(|q| (q, None)), name, loc, true)
+            .map(|(c, d, _)| (c, d))
+    }
+
+    /// [`Sema::act_on_nested_name_spelled`], also returning whether availability
+    /// diagnostics on the component are suppressed (found via a using-shadow or
+    /// as an injected-class-name).
+    pub(crate) fn act_on_nested_name_spelled_avail(
+        &mut self,
+        prefix: Option<DeclId>,
+        name: Symbol,
+        loc: Loc,
+    ) -> Option<(DeclId, DeclId, bool)> {
+        self.act_on_nested_name_written(prefix.map(|q| (q, None)), name, loc, true)
     }
 
     /// [`Sema::act_on_nested_name_spelled`] after a prefix given with its
     /// specifier as written, if known (for the diagnostics that print it).
     /// `require_complete` is false when `::` is followed by `*` (a
     /// pointer-to-member declarator; [dcl.mptr]/1, [temp.inst]/2, WP-3931).
+    /// Returns `(context, spelled, suppress_avail)`.
     pub(crate) fn act_on_nested_name_written(
         &mut self,
         prefix: Option<(DeclId, Option<kiln_ast::ids::NnsId>)>,
         name: Symbol,
         loc: Loc,
         require_complete: bool,
-    ) -> Option<(DeclId, DeclId)> {
+    ) -> Option<(DeclId, DeclId, bool)> {
         let found = match prefix {
             Some((q, _)) => self.lookup_qualified(q, name, LookupKind::Nested),
             None => self.lookup_name(name, LookupKind::Nested),
@@ -18618,7 +18654,7 @@ impl Sema<'_, '_> {
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
         if prefix.is_none()
-            && let Some((_, d)) = resolved
+            && let Some((_, d, _)) = resolved
             && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
         {
             self.remember_written_namespace_walk(name, LookupKind::Nested, loc, Some(&found));
@@ -18626,7 +18662,7 @@ impl Sema<'_, '_> {
         resolved
     }
 
-    /// [`Sema::act_on_nested_name_spelled`] once lookup of `name` (after
+    /// [`Sema::act_on_nested_name_spelled_avail`] once lookup of `name` (after
     /// `prefix`) found `found`.
     pub(crate) fn nested_name_from_found(
         &mut self,
@@ -18634,7 +18670,7 @@ impl Sema<'_, '_> {
         name: Symbol,
         found: &crate::lookup::Found,
         loc: Loc,
-    ) -> Option<(DeclId, DeclId)> {
+    ) -> Option<(DeclId, DeclId, bool)> {
         self.nested_name_from_found_inner(
             prefix.map(|q| (q, None)),
             name,
@@ -18653,7 +18689,7 @@ impl Sema<'_, '_> {
         name: Symbol,
         found: &crate::lookup::Found,
         loc: Loc,
-    ) -> Option<(DeclId, DeclId)> {
+    ) -> Option<(DeclId, DeclId, bool)> {
         self.nested_name_from_found_inner(None, name, found, false, loc, true)
     }
 
@@ -18710,7 +18746,7 @@ impl Sema<'_, '_> {
         found: &crate::lookup::Found,
         loc: Loc,
         require_complete: bool,
-    ) -> Option<(DeclId, DeclId)> {
+    ) -> Option<(DeclId, DeclId, bool)> {
         self.nested_name_from_found_inner(
             written,
             name,
@@ -18729,7 +18765,7 @@ impl Sema<'_, '_> {
         unqualified: bool,
         loc: Loc,
         require_complete: bool,
-    ) -> Option<(DeclId, DeclId)> {
+    ) -> Option<(DeclId, DeclId, bool)> {
         let prefix = written.map(|w| w.0);
         if self.diagnose_nested_name_ambiguity(found, name, unqualified, loc) {
             return None;
@@ -18842,7 +18878,9 @@ impl Sema<'_, '_> {
         } else if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
             self.key_scopes.last_failed_nns_found = found.found.first().copied().or(Some(d));
         }
-        ctx.map(|c| (c, d))
+        let suppress_avail = found.shadow(0).is_some()
+            || found.naming.is_some_and(|naming| self.injected_class(d, naming).is_some());
+        ctx.map(|c| (c, d, suppress_avail))
     }
 
     /// The class or enumeration context named by non-dependent typedef/alias

@@ -3483,13 +3483,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     !if stop { self.peek_is(1, Punct::Star) } else { self.at(Punct::Star) };
                 self.s.nns_start = Some(start);
                 let collecting = self.s.push_attempt_collector();
-                let q = self.s.act_on_nested_name_component(qual, name, loc, require_complete);
+                let q = self.s.act_on_nested_name_component(qual, name, loc, cc, require_complete);
                 self.s.nns_start = None;
                 let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
-                let Some(q) = q else {
+                let Some((q_ctx, q_nns, suppress_avail)) = q else {
                     self.s.propagate_selection_attempts(attempts);
                     return Err(());
                 };
+                let q = (q_ctx, q_nns);
                 let prev_link = link;
                 if self.s.records_written_refs() {
                     link = self.s.note_written_nns(name_span, q.1, None, link);
@@ -3525,7 +3526,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                         return Err(());
                     }
                 }
-                self.s.act_on_nns_component_use(q.1, cc);
+                self.s.act_on_nns_component_use(q.1, cc, suppress_avail);
                 qual = Some(q);
                 if stop {
                     break;

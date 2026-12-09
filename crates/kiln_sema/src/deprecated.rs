@@ -107,11 +107,16 @@ impl Sema<'_, '_> {
             return Some(info.from);
         }
         self.ast.decls.record(d)?;
-        let (_, info) = self.ast.spec_info(d)?;
-        if info.kind != SpecKind::Undeclared {
-            return None;
+        if let Some((_, info)) = self.ast.spec_info(d) {
+            if info.kind != SpecKind::Undeclared {
+                return None;
+            }
+            return self.pattern_of(info.template);
         }
-        self.pattern_of(info.template)
+        // A member class of a class template specialization has its pattern's
+        // availability attributes (clang `InstantiateAttrs` in
+        // `TemplateDeclInstantiator::VisitCXXRecordDecl`).
+        self.ast.instantiated_from(d).or_else(|| self.ast.instantiated_from(self.ast.first(d)))
     }
 
     /// Whether `d` is a `Friend` declaration whose befriended function or
@@ -601,11 +606,35 @@ impl Sema<'_, '_> {
     }
 
     /// The nested-name-specifier component `n` just formed, its `::` at
-    /// `cc`: a namespace it names is used there (clang's
-    /// `BuildCXXNestedNameSpecifier` diagnoses at the `::`).
-    pub fn act_on_nns_component_use(&mut self, n: kiln_ast::ids::NnsId, cc: Loc) {
-        if let kiln_ast::types::Nns::Namespace { ns, .. } = self.ast.types.nns_view(n) {
-            self.act_on_namespace_name_use(ns, cc);
+    /// `cc`: a namespace, class, enumeration, typedef or alias it names is
+    /// used there (clang's `BuildCXXNestedNameSpecifier` diagnoses at the
+    /// `::`), unless `suppress_avail` (found through a using-declaration
+    /// shadow or as an injected-class-name).
+    pub fn act_on_nns_component_use(
+        &mut self,
+        n: kiln_ast::ids::NnsId,
+        cc: Loc,
+        suppress_avail: bool,
+    ) {
+        if suppress_avail {
+            return;
+        }
+        match self.ast.types.nns_view(n) {
+            kiln_ast::types::Nns::Namespace { ns, .. } => {
+                self.act_on_namespace_name_use(ns, cc);
+            }
+            kiln_ast::types::Nns::Type { ty, template_kw: false, .. } => {
+                let d = match self.ast.types.view(ty.ty()) {
+                    kiln_ast::types::TypeView::Record(d)
+                    | kiln_ast::types::TypeView::Enum(d)
+                    | kiln_ast::types::TypeView::Typedef { decl: d, .. } => Some(d),
+                    _ => None,
+                };
+                if let Some(d) = d {
+                    self.diagnose_type_name_use(d, cc, false);
+                }
+            }
+            _ => {}
         }
     }
 
