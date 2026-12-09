@@ -57,10 +57,13 @@ options:
                       oracles, xfail ignored (spec/harness.md \"Debug-info sweep\")
   --written-ref-keys-sweep
                       written-reference keys sweep (kiln only): compile each
-                      valid conformance test with -fsyntax-only
-                      -fkiln-written-ref-keys and KILN_VERIFY_WRITTEN_REFS=1;
-                      any crash, ICE, or internal verifier failure fails; no
-                      oracles, xfail skipped
+                      non-preprocessor conformance test (and prebuilt header
+                      units, modules, and PCHs) with -fsyntax-only
+                      -fkiln-written-ref-keys -fkiln-decl-extents and
+                      KILN_VERIFY_WRITTEN_REFS=1, and again with keys off in a
+                      separate scratch directory; any crash, ICE, internal
+                      verifier failure, or producer/consumer diagnostic drift
+                      fails; no oracles, xfail skipped
   --pch-diff <how>    PCH differential: kiln compiles each test that opens with
                       #includes without a PCH and with -include-pch of a PCH of
                       them, read by `replay` (-fno-kiln-pch-snapshot) or
@@ -669,6 +672,7 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         pch_synthetic: opts.pch_synthetic.then(runner::SyntheticPchs::default),
         pch_extra_dir: opts.pch_extra_dir,
         pch_producers: runner::ProducerShapes::default(),
+        keys_sweep_census: Mutex::new(crate::written_refs::CensusReport::default()),
     };
     let jobs = opts
         .jobs
@@ -710,7 +714,75 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
         text.push_str(&report::format_pch_accounting(mode, &results));
         text.push_str(&cfg.pch_producers.format());
     }
+    let mut keys_sweep_ratchet_errs = Vec::new();
+    if opts.written_ref_keys_sweep {
+        let rep = cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned").clone();
+        if rep.files != 0 {
+            let parts: Vec<String> = rep
+                .place_incomplete_by_reason
+                .iter()
+                .filter(|(_, n)| **n != 0)
+                .map(|(r, n)| format!("{r} {n}"))
+                .collect();
+            let summary = if parts.is_empty() { "none".to_owned() } else { parts.join("  ") };
+            let _ = writeln!(
+                text,
+                "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
+                rep.files, rep.written_rows_under_declared_performer
+            );
+            let conf_root = cfg.root.join("tests/conformance");
+            let resolve = |p: &Path| {
+                let abs = if p.is_absolute() { p.to_path_buf() } else { cfg.root.join(p) };
+                std::fs::canonicalize(&abs).unwrap_or(abs)
+            };
+            let conf_canon = std::fs::canonicalize(&conf_root).unwrap_or(conf_root);
+            let is_full_conf = opts.shard.is_none()
+                && opts.filter.is_none()
+                && (opts.paths.is_empty()
+                    || (opts.paths.len() == 1 && resolve(&opts.paths[0]) == conf_canon));
+            let is_under_conf = opts.paths.is_empty()
+                || opts.paths.iter().all(|p| resolve(p).starts_with(&conf_canon));
+            let has_failures = results.iter().any(|r| {
+                matches!(
+                    r.status,
+                    runner::Status::Fail | runner::Status::Error | runner::Status::Killed
+                )
+            });
+            if is_full_conf && !has_failures {
+                match crate::written_refs::UnsweptRatchet::load(&cfg.root) {
+                    Ok(ratchet) => {
+                        keys_sweep_ratchet_errs = ratchet
+                            .check_suite(crate::written_refs::CONFORMANCE_KEYS_SWEEP_SUITE, &rep);
+                    }
+                    Err(e) => keys_sweep_ratchet_errs.push(e),
+                }
+            } else if is_under_conf {
+                match crate::written_refs::UnsweptRatchet::load(&cfg.root) {
+                    Ok(ratchet) => {
+                        keys_sweep_ratchet_errs = ratchet.check_suite_partial(
+                            crate::written_refs::CONFORMANCE_KEYS_SWEEP_SUITE,
+                            &rep,
+                        );
+                    }
+                    Err(e) => keys_sweep_ratchet_errs.push(e),
+                }
+            } else {
+                let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
+                if unplaced != 0 {
+                    keys_sweep_ratchet_errs.push(format!(
+                        "written-ref-keys-sweep: observed {unplaced} `unplaced` key(s) (must be 0)"
+                    ));
+                }
+            }
+        }
+    }
     print!("{text}");
+    if !keys_sweep_ratchet_errs.is_empty() {
+        return Err(format!(
+            "written-ref-keys-sweep unswept ratchet failed:\n  {}",
+            keys_sweep_ratchet_errs.join("\n  ")
+        ));
+    }
     if let Some(path) = &opts.report_parity {
         let path = if path.is_absolute() { path.clone() } else { cfg.root.join(path) };
         let header = report::ParityHeader {

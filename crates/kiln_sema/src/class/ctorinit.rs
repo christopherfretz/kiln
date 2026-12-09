@@ -401,6 +401,9 @@ impl Sema<'_, '_> {
         {
             return Ok(PatternMemInitId::Member(m));
         }
+        if self.diagnose_ambiguous_name(name, None, info.loc) {
+            return Err(PatternMemInitId::Ident(name));
+        }
         let ty = match self.mem_init_class_member_type(def, name) {
             Some(ty) => Some(ty),
             None => match self.classify_name(name, None) {
@@ -672,8 +675,11 @@ impl Sema<'_, '_> {
             m
         };
         let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
+        let field_place = self.performer_from_type_head(info.head);
         self.ctor_entity = Some((InitEntity::Field(field), ConstructionKind::Complete));
-        let e = self.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info));
+        let e = self.with_selection_place(field_place, |s| {
+            s.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info))
+        });
         self.ctor_entity = None;
         self.check_bit_field_init(field, e, info.loc);
         // [class.base.init]/8, clang's `-Wdangling-field` (spec/sema-class.md §5.6).
@@ -1325,6 +1331,7 @@ impl Sema<'_, '_> {
             }
             s.reject_self_typed_var_specs();
             s.report_no_builtin_declarations();
+            s.flush_dangling_expr_attempts_at_eof();
         });
     }
 

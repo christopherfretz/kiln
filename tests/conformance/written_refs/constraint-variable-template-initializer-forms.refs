@@ -154,8 +154,12 @@ keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 root[0]=typename Field::Type
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=0 failed
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> fail=constraint
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> place=spec-entry:expr@constraint-variable-template-initializer-forms.h:70:44 in=can_end<Bad>@constraint-variable-template-initializer-forms.h:70:34
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> place=unplaced reason=unrecorded-selection
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> root[0]=Bad
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> rows=0 unaccounted=0
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> place=spec-entry:expr@constraint-variable-template-initializer-forms.h:70:44 in=can_end<Good>@constraint-variable-template-initializer-forms.h:70:34
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> place=unplaced reason=unrecorded-selection
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> root[0]=Good
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> rows=0 unaccounted=1 unsatisfied
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> root[0]=another_call

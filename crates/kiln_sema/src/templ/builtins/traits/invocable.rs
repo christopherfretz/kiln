@@ -19,6 +19,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::conv::bases::is_derived_from;
+use crate::performer::{Performer, SiteKind};
 use crate::templ::stack::FrameKind;
 
 impl Sema<'_, '_> {
@@ -53,10 +54,14 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let e = s.build_invoke(args, loc);
-            s.exit_unevaluated();
-            e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
+            let expr_mark = s.ast.exprs.len();
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let e = s.build_invoke(args, loc);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
+            })
         });
         self.ctx = saved;
         Some(matches!(r, Some((true, Ok(())))))
@@ -141,7 +146,32 @@ impl Sema<'_, '_> {
     /// tN)`; for a pointer to data member the same object with `.*f`
     /// (exactly two arguments); otherwise `f(t1, ..., tN)`. The argument
     /// count errors are clang's at the call. `None` after a diagnostic.
+    ///
+    /// The selections the rewritten expression makes (the callable's
+    /// `operator()`, an object's `operator*`) have no token of their own,
+    /// and the rewrite creates no row recording them: the `__builtin_invoke`
+    /// name's row records the builtin, not the selection, so it cannot
+    /// perform them. Their keys are refused as `unswept:hook` (spec/ast.md
+    /// §18.14.12).
     pub(crate) fn builtin_invoke(
+        &mut self,
+        callee: ExprId,
+        args: &[ExprId],
+        rparen: Loc,
+    ) -> Option<ExprId> {
+        let expr_mark = self.ast.exprs.len();
+        let r = self.builtin_invoke_expr(callee, args, rparen);
+        if self.ast.written_refs.subst_keys_on() {
+            let mut attempts = Vec::new();
+            self.drain_expr_attempts_since(expr_mark, &mut attempts);
+            if !attempts.is_empty() {
+                self.attach_selection_attempts(Performer::unswept(SiteKind::Hook), attempts);
+            }
+        }
+        r
+    }
+
+    fn builtin_invoke_expr(
         &mut self,
         callee: ExprId,
         args: &[ExprId],

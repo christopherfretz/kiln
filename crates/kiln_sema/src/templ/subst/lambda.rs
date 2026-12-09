@@ -147,11 +147,15 @@ impl Substituter<'_, '_, '_> {
             let vars: Vec<kiln_ast::DeclId> = news.by_ref().take(n.unwrap_or(1)).collect();
             match n {
                 Some(_) => {
+                    for &x in &vars {
+                        self.sema.note_verified_inst_pattern(x, v);
+                    }
                     let l = self.sema.ast.lists.push(&vars);
                     self.locals.insert(v, DeclOrPack::Pack(l));
                 }
                 None => {
                     if let Some(&x) = vars.first() {
+                        self.sema.note_verified_inst_pattern(x, v);
                         self.locals.insert(v, DeclOrPack::Decl(x));
                     }
                 }
@@ -181,6 +185,7 @@ impl Substituter<'_, '_, '_> {
         };
         self.locals.insert(call_op, DeclOrPack::Decl(new_op));
         self.sema.note_written_tl_pattern(new_op, call_op);
+        self.sema.note_verified_inst_pattern(new_op, call_op);
         // The pattern call operator's attributes (`always_inline`,
         // `noinline`, `flatten`, `cold`, ...), as for any instantiated
         // function (clang `TransformLambdaExpr` → `InstantiateAttrs`): the

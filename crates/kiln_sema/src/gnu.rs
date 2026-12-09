@@ -29,6 +29,7 @@ use crate::lookup::LookupKind;
 #[derive(Debug)]
 pub struct StmtExprScope {
     odr: Vec<ExprId>,
+    tid_uses: Vec<crate::class::PendingTidUse>,
     imm: crate::consteval::SavedImm,
     cleanup: crate::class::CleanupState,
 }
@@ -69,6 +70,7 @@ impl Sema<'_, '_> {
     pub fn act_on_start_stmt_expr(&mut self) -> StmtExprScope {
         StmtExprScope {
             odr: std::mem::take(&mut self.pending_odr),
+            tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             imm: self.take_immediate_state(false),
             cleanup: std::mem::take(&mut self.cleanup),
         }
@@ -102,7 +104,25 @@ impl Sema<'_, '_> {
         // A class glvalue is copied by its copy (or move) constructor
         // into the result object (clang `InitializeStmtExprResult`).
         let to = conv::strip_cv(self, ty);
-        self.convert_for_init(e, to, ConvCtx::Initialization)
+        let at = self.begin_loc(e);
+        let collecting = self.push_attempt_collector();
+        let res =
+            self.with_selection_place(None, |s| s.convert_for_init(e, to, ConvCtx::Initialization));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(udc) = self.udc_performer_of_expr(res, e) {
+                    self.attach_selection_attempts_held(udc, attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        at,
+                        kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                        attempts,
+                    );
+                }
+            }
+        }
+        res
     }
 
     /// `( compound-statement )` (a GNU statement expression; clang's
@@ -120,6 +140,8 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let inner = std::mem::replace(&mut self.pending_odr, scope.odr);
         self.pending_odr.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, scope.tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.restore_immediate_state(scope.imm);
         // clang's `PopExpressionEvaluationContext`: `Cleanup.mergeFrom(
         // ParentCleanup)` (the statements' own full-expressions have
