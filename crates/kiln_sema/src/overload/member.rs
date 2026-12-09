@@ -120,6 +120,13 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether `e` is the recovery expression of an ambiguous member lookup
+    /// whose candidate set contained a member template (clears the transient
+    /// marker either way).
+    pub fn take_ambiguous_member_template(&mut self, e: ExprId) -> bool {
+        self.ovl.ambiguous_member_template.take() == Some(e)
+    }
+
     /// The one non-template member the member access `e` names (clang's
     /// `MemberExpr`, not an overload set or a dependent access), which a
     /// `<` after may have been meant to follow a template name
@@ -269,11 +276,14 @@ impl Sema<'_, '_> {
             // non-dependent base to that base at definition time (WP-4802).
             let b = crate::conv::decay_dependent(self, this);
             let e = self.builder().dependent_member(Some(b), true, name, false, nns, targs, loc);
-            if nns.is_none() {
-                let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
-                if let Some(owner) = self.bound_non_dependent_base_owner(class, &via) {
-                    self.ast.note_dependent_using_owner(e, owner);
-                }
+            let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
+            if nns.is_none()
+                && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            if self.is_being_defined(class) && self.found_all_direct_in(class, &via) {
+                self.ast.note_dependent_member_found(e, &via);
             }
             return Some(e);
         }

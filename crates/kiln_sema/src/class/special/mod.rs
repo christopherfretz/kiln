@@ -42,7 +42,7 @@ pub(crate) use define::{
 };
 pub(crate) use deletion::Selected;
 pub(crate) use excspec::ImplicitThrows;
-use uses::PendingDeleted;
+pub(crate) use uses::PendingDeleted;
 
 /// The six special member functions ([special]/1), in clang's
 /// `CXXSpecialMemberKind` order, which is also the `%select` index of the
@@ -182,6 +182,33 @@ impl SpecialKind {
     }
 }
 
+/// A provisional odr-use of an early-resolved function template-id
+/// ([`Sema::resolve_single_template_id`], WP-4832).
+///
+/// Keyed by the template-id's `UnresolvedLookupExpr` (`ule`, found via
+/// [`Sema::overload_set_of`]), so it survives parentheses, `&`, and
+/// `rebuild_over`, and keeps the entries of `&S::m<int>` as one unit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PendingTidUse {
+    /// The template-id's `UnresolvedLookupExpr`.
+    pub ule: ExprId,
+    /// The reference node recorded by the immediate-function check (and
+    /// partitioned by `setting_aside_uses_outside`).
+    pub at: ExprId,
+    /// The early specialization.
+    pub decl: DeclId,
+    /// The use location passed to [`Sema::mark_function_referenced`].
+    pub loc: Loc,
+    /// `Some(exempt)` where the non-deferred path called
+    /// `note_immediate_ref` after `mark_function_referenced` (`exempt` =
+    /// `immediate_exempt()` sampled at the build); `None` otherwise.
+    pub imm: Option<bool>,
+    /// `at` is a shared pattern node from `mark_shared_expr_referenced`:
+    /// escalating an instantiation on it must not mutate `at`'s
+    /// `ExprFlags::IMMEDIATE_ESCALATING` bit (other instantiations share `at`).
+    pub shared: bool,
+}
+
 /// The special-member state of [`Sema`] (spec/sema-class.md §8.3).
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub(crate) struct SpecialState {
@@ -197,6 +224,15 @@ pub(crate) struct SpecialState {
     /// them ([`Sema::template_id_no_match`]); the entry follows the
     /// enclosing parentheses and `&` as [`PendingDeleted`] does.
     pub pending_tid_warnings: Vec<(ExprId, DeclId, Vec<kiln_diag::Diag>)>,
+    /// Function template-ids resolved early whose provisional use effects
+    /// ([`Sema::mark_function_referenced`], then the immediate-function
+    /// check) wait for their use point (`commit_template_id_use` /
+    /// `commit_pending_template_id_uses`) unless retargeted
+    /// ([`Sema::retarget_template_id`]) or rejected with no match
+    /// ([`Sema::template_id_no_match`]). Transient (empty outside an
+    /// expression being analysed).
+    #[snap(skip)]
+    pub pending_tid_uses: Vec<PendingTidUse>,
     /// Specializations whose held-back warnings an initialization that
     /// found no match handed back ([`Sema::drop_template_id_warnings`]),
     /// with that use's location: from clang 22 on their context notes
@@ -235,9 +271,11 @@ pub(crate) struct SpecialState {
 
 impl SpecialState {
     /// Whether a use named by the expression being analysed waits for
-    /// its context (a deleted function, a template-id's warnings).
+    /// its context (a deleted function, a template-id's warnings or odr-use).
     pub(crate) fn has_pending(&self) -> bool {
-        !self.pending_deleted.is_empty() || !self.pending_tid_warnings.is_empty()
+        !self.pending_deleted.is_empty()
+            || !self.pending_tid_warnings.is_empty()
+            || !self.pending_tid_uses.is_empty()
     }
 }
 

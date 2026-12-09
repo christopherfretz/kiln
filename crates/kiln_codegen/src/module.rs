@@ -1685,6 +1685,9 @@ impl<'a> Cg<'a> {
     /// clang `EmitGlobal` for a variable.
     fn emit_global_var(&mut self, d: DeclId) -> R<()> {
         let ast = self.ast;
+        if ast.decls.get(d).misc().expl_inst_directive() {
+            return Ok(());
+        }
         let Some(v) = ast.decls.var(d) else { return Ok(()) };
         // A directive-only explicit instantiation redeclaration (`[extern]
         // template T v<args>;` / `[extern] template T C<args>::m;`) is never a
