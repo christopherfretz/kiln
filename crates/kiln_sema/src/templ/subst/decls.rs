@@ -224,6 +224,7 @@ impl Substituter<'_, '_, '_> {
         let ty = self.named_decl_ty(d, t, loc);
         self.ctad_typename = outer;
         let ty = self.sema.apply_pattern_mode(d, ty?);
+        let var_place = self.sema.decl_type_performer(d);
         self.var_function_type(ty, loc, ctx)?;
         let ds = self.pattern_declspec(d, ty);
         let mut dr = self.pattern_declarator(d, ctx)?;
@@ -235,7 +236,14 @@ impl Substituter<'_, '_, '_> {
         {
             dr.init_style = Some(x.spec.init_style());
         }
-        let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else { return Err(SubstFail) };
+        let Some(v) =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr))
+        else {
+            return Err(SubstFail);
+        };
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
+        }
         self.copy_local_index(v, d);
         self.copy_begin_loc(d, v, ty);
         self.copy_deduced_written_type(d, v, t, loc);
@@ -246,11 +254,15 @@ impl Substituter<'_, '_, '_> {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
             // `C<int>::x`; clang `InstantiateAttrs`).
+            let pushed = self.sema.push_selection_place(Some(var_place));
             self.class_attrs(v, d);
+            self.sema.pop_selection_place(pushed);
         } else {
+            let pushed = self.sema.push_selection_place(Some(var_place));
             self.var_align_attrs(v, d);
+            self.sema.pop_selection_place(pushed);
         }
-        self.var_init(d, v)?;
+        self.var_init_with_place(d, v, Some(var_place))?;
         self.sema.diagnose_unused_inst_var(d, v);
         Ok(v)
     }
@@ -391,17 +403,24 @@ impl Substituter<'_, '_, '_> {
         let loc = self.sema.ast.decls.get(d).loc();
         let t = self.decl_ty(d);
         let ty = self.named_decl_ty(d, t, loc)?;
+        let var_place = self.sema.decl_type_performer(d);
         self.var_function_type(ty, loc, DeclaratorContext::Member)?;
         let mut ds = self.pattern_declspec(d, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(d, DeclaratorContext::Member)?;
         let saved = std::mem::replace(&mut self.sema.inst.deferring_init, true);
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved;
         let Some(v) = v else { return Err(SubstFail) };
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
+        }
         self.copy_begin_loc(d, v, ty);
         self.locals.insert(d, DeclOrPack::Decl(v));
+        let pushed = self.sema.push_selection_place(Some(var_place));
         self.class_attrs(v, d);
+        self.sema.pop_selection_place(pushed);
         if self.sema.kind_of(v) == DeclKind::Var {
             self.sema.inst.deferred_inits.insert(v);
             // A `constexpr` member before C++17 is not inline: its
@@ -467,6 +486,15 @@ impl Substituter<'_, '_, '_> {
 
     /// Initializes `v` as pattern variable `d` is.
     pub(crate) fn var_init(&mut self, d: DeclId, v: DeclId) -> SubstResult<()> {
+        self.var_init_with_place(d, v, None)
+    }
+
+    fn var_init_with_place(
+        &mut self,
+        d: DeclId,
+        v: DeclId,
+        place_hint: Option<crate::performer::Performer>,
+    ) -> SubstResult<()> {
         let Some(data) = self.sema.ast.decls.var(d).copied() else { return Ok(()) };
         if self.sema.kind_of(v) != DeclKind::Var {
             return Ok(());
@@ -480,11 +508,24 @@ impl Substituter<'_, '_, '_> {
         if let Some(&l) = self.sema.templ.ctad_var_type_locs.get(&d) {
             let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
         }
+        let var_place = place_hint
+            .filter(|p| p.is_placed())
+            .or_else(|| {
+                let p = self.sema.decl_type_performer(v);
+                p.is_placed().then_some(p)
+            })
+            .or_else(|| {
+                let p = self.sema.decl_type_performer(d);
+                p.is_placed().then_some(p)
+            });
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
             }
-            self.sema.act_on_uninit(v);
+            let uninit_place = var_place.unwrap_or(crate::performer::Performer::unswept(
+                crate::performer::SiteKind::TypeHead,
+            ));
+            self.sema.with_selection_place(Some(uninit_place), |s| s.act_on_uninit(v));
             return Ok(());
         };
         let style = data.spec.init_style();
@@ -506,10 +547,10 @@ impl Substituter<'_, '_, '_> {
         if let Ok(i) = i {
             // The initialization's conversions are the initializer's too.
             let claimant = self.sema.enter_written_tl_claimant(v);
-            match i {
-                Some(i) => self.sema.act_on_init(v, i),
-                None => self.sema.act_on_uninit(v),
-            }
+            self.sema.with_selection_place(var_place, |s| match i {
+                Some(i) => s.act_on_init(v, i),
+                None => s.act_on_uninit(v),
+            });
             self.sema.written_tl_claimant = claimant;
             Ok(())
         } else if let Some((d, ty)) = recovered
@@ -1165,11 +1206,11 @@ impl Substituter<'_, '_, '_> {
             let dependent_nns = form.filter(|&(n, _, deferred)| {
                 deferred && self.sema.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT)
             });
-            dr.qualifier = if let Some((n, qloc, _)) = dependent_nns {
+            dr.qualifier = if let Some((orig_n, qloc, _)) = dependent_nns {
                 // A method friend matched at instantiation (WP-1110): the
                 // class its substituted specifier names (its row's
                 // qualifier, spec/ast.md §23).
-                let n = self.nns(n, qloc)?;
+                let n = self.nns(orig_n, qloc)?;
                 if self.nns_still_dependent(n) {
                     // Still dependent (a local class of a generic lambda
                     // in the template being instantiated): deferred again,
@@ -1178,7 +1219,18 @@ impl Substituter<'_, '_, '_> {
                     dr.qualifier_nns = Some(n);
                     Some(self.sema.decltype_scope_marker())
                 } else {
-                    Some(self.nns_context(n, qloc)?)
+                    let nns_loc =
+                        self.written(crate::templ::written::WrittenKey::Nns(orig_n), qloc);
+                    let nns_head = self.nns_component_head(orig_n, nns_loc);
+                    let nns_place = self
+                        .sema
+                        .pattern_qualifier_performer(
+                            kiln_ast::written_refs::PatternNode::DeclType(self.sema.ast.first(d)),
+                            nns_head,
+                            loc,
+                        )
+                        .or_else(|| Some(self.sema.decl_type_performer(d)));
+                    Some(self.nns_context_with_place(n, qloc, nns_place)?)
                 }
             } else {
                 // The namespace or class its qualifier names.
@@ -2203,6 +2255,7 @@ impl Substituter<'_, '_, '_> {
         // is still declared, invalid, so lookup finds it and its uses are
         // silent; the specialization is invalid ([temp.inst]/3, §4.3).
         let ty = self.named_decl_ty(d, t, loc);
+        let field_place = self.sema.decl_type_performer(d);
         // clang `VisitFieldDecl`: a field whose type substitutes to a
         // function type is declared invalid ([dcl.meaning.general]/5).
         let to_function = ty.is_ok_and(|t| self.sema.ast.types.is_function(t));
@@ -2219,7 +2272,10 @@ impl Substituter<'_, '_, '_> {
         let ds = self.pattern_declspec(d, ty);
         let mut dr = self.pattern_declarator(d, DeclaratorContext::Member)?;
         if failed {
-            let f = self.sema.act_on_declarator(&ds, ty, &dr).ok_or(SubstFail)?;
+            let f = self
+                .sema
+                .with_selection_place(Some(field_place), |s| s.act_on_declarator(&ds, ty, &dr))
+                .ok_or(SubstFail)?;
             self.sema.invalidate(f);
             return Ok(f);
         }
@@ -2236,10 +2292,18 @@ impl Substituter<'_, '_, '_> {
         if let Some(x) = fd.filter(|x| x.init.is_some()) {
             dr.init_style = Some(x.init_style());
         }
-        let f = self.sema.act_on_declarator(&ds, ty, &dr).ok_or(SubstFail)?;
+        let f = self
+            .sema
+            .with_selection_place(Some(field_place), |s| s.act_on_declarator(&ds, ty, &dr))
+            .ok_or(SubstFail)?;
+        if field_place.is_placed() {
+            self.sema.note_decl_type_place(f, Some(field_place));
+        }
         // Its attributes (`[[no_unique_address]]`, `alignas`, ...) as for
         // the class (clang `InstantiateAttrs`).
+        let pushed = self.sema.push_selection_place(Some(field_place));
         self.class_attrs(f, d);
+        self.sema.pop_selection_place(pushed);
         // Where the declaration begins ("declared here" for its default
         // member initializer).
         if let Some(&b) = self.sema.ast.decls.cold.begin_loc.get(d) {
@@ -2754,8 +2818,8 @@ impl Substituter<'_, '_, '_> {
         let after = self.sema.decl_count();
         let record = self.sema.current_class().map(|c| c.record).ok_or(SubstFail)?;
         let ty = self.ty(ty, loc)?;
-        let class = if let Some(n) = row.qualifier {
-            let n = self.nns(n, loc)?;
+        let class = if let Some(orig_n) = row.qualifier {
+            let n = self.nns(orig_n, loc)?;
             if self.nns_still_dependent(n) {
                 // Still dependent (a local class of a generic lambda in
                 // the template being instantiated): matched at the
@@ -2767,7 +2831,17 @@ impl Substituter<'_, '_, '_> {
                 self.adopt_subst_friend_params(after, record, Some(fd));
                 return Ok(Some(fd));
             }
-            self.nns_context(n, loc)?
+            let nns_loc = self.written(crate::templ::written::WrittenKey::Nns(orig_n), loc);
+            let nns_head = self.nns_component_head(orig_n, nns_loc);
+            let nns_place = self
+                .sema
+                .pattern_qualifier_performer(
+                    kiln_ast::written_refs::PatternNode::DeclType(self.sema.ast.first(d)),
+                    nns_head,
+                    loc,
+                )
+                .or_else(|| Some(self.sema.decl_type_performer(d)));
+            self.nns_context_with_place(n, loc, nns_place)?
         } else {
             // A friend written with no qualifier names no special member;
             // its candidate's class is the one meant.

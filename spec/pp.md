@@ -1784,6 +1784,127 @@ exists); `Stack` reads live in `stack_reads_pool` / `stack_read_ranges` (zero
 allocation when no stack event has reads). All tables are carried in PCH
 snapshots (`FORMAT_VERSION` 218).
 
+**Fates (WP-4967, KM-1).** `fates(sm, at) -> impl ExactSizeIterator<Item
+= (Option<ExpIx>, Fate)>` lists what became of every copy of the token
+written at `at`: a token of a file (main file, inclusion, forced include,
+predefines), of argument text, or of a replacement list of a recorded
+definition. `Fate` is
+`Delivered { at }` (the client received the token at `at`),
+`Stringized { made }` (its spelling went into the string literal made at
+`made` by `#x` or `#__VA_OPT__( )`),
+`Pasted { made }` (`##` joined it into the token made at `made`),
+`Dropped { exp, arg }` (substituted nowhere in expansion `exp`: argument
+`arg` carried it and no use of that parameter is in the result; `arg:
+None` for a replacement-list token not in the result, inside a
+`__VA_OPT__` not taken or the GNU `, ## __VA_ARGS__` comma removed with
+an omitted variadic argument),
+`Invoked { exp }` (the name, `(`, a `,` or the `)` of invocation `exp`, or
+an operand of builtin `exp`, on pre-expansion or rescan),
+`Directive { exp }` (consumed by a directive: a condition, an `#include`
+operand, a `#pragma` line, the operand of `_Pragma`; `exp` is the
+expansion whose result carried it there, `None` when written on the
+directive's line), and `Unrecorded` (the walk is not exact here). For a
+replacement-list token every fate carries the expansion of its
+definition it belongs to; the others carry `None`.
+`fates_of_made(sm, made)` gives the fates of a token made at `made` (a
+location `made()` answers for, at its base) the same way.
+
+The walk follows a token through the streams preprocessing reads: the
+top level (what the client receives), a directive's line, and the
+pre-expansion of one argument of one invocation (the stream of an
+expansion is its parent's argument when its name was collected in one,
+else its parent's stream). In its stream a token is collected as an
+argument of an invocation, is an operand of a made token, is the name
+or punctuation of an invocation, or reaches the end of the stream: it is
+delivered (top level, and a directive's `#embed` `prefix`, `suffix` and
+`if_empty`), consumed (a directive), or put in the pre-expanded
+argument, where each plain use of the parameter copies it and the copy
+is followed in the invocation's stream (no plain use: `Dropped`). A
+collected argument token is followed through each use of its parameter
+in the result, in replacement-list order: `#x` gives `Stringized`, an
+operand of `##` gives the copy, followed, and the plain uses give the
+pre-expansion walk once (a token consumed in the pre-expansion,
+`Invoked`, is reported once however many uses copy the result). A copy
+is found by its parameter token's location and its spelling in the
+source manager's argument entries; nothing is stored per token.
+
+Invariants (checked by `check_fates` and the tests below):
+
+- F1 (closed world). Unless an `Unrecorded` is listed, the list is every
+  fate of the token; every location `l` the client received whose
+  `spelled_in` is `File(at)`, `Arg(at)` or `Body(_, at)` is exactly one
+  `Delivered { at: l }` of `fates(at)`, and `fates(at)` delivers nothing
+  else. `check_fates(sm, received) -> FateCheck` checks this against the
+  locations a client received (`received`, `written`, `unrecorded`,
+  `mismatches`).
+- F2. A copy forwarded into a nested invocation is followed to its own
+  fates there (an argument of an argument, any depth, through any
+  number of pre-expansions and rescans).
+- F3. A paste with a placemarker joins nothing: its non-empty operand is
+  followed as a copy. Only the operands joined are `Pasted`: a token
+  inside a pasted argument other than its first or last is copied and
+  followed. The rejected operand of an invalid paste is followed (it is
+  delivered after the paste's result).
+- F4. A made token ends the walk (`Pasted`, `Stringized`);
+  `fates_of_made(made)` continues from it, with the same answer a
+  written token would get there.
+- F5. Per expansion, a replacement-list token not in the result is
+  `Dropped { exp, arg: None }`. Every expansion of a definition gives
+  at least one fate for each copied replacement-list token; a
+  definition never expanded gives none. Parameters, `#` and `##`
+  operators, and `__VA_OPT__` with its parentheses are not copied into a
+  result and have no fates (their arguments' tokens do).
+- F6. Deterministic, in preprocessing order (expansions in the order
+  entered, uses in replacement-list order). Recording changes no token,
+  diagnostic or `Loc`; the logs and the index count in `bytes()`.
+
+No fates: a location that is no written token's start, text in a
+skipped group, a definition's operators and parameters, a macro
+location (use `fates_of_made`), a `Structure` record. `Unrecorded`
+covers a `REGROUPED` invocation's arguments, a definition of source
+`Restored` (restored or imported), the record's gaps `RESTORED`,
+`LOC_SPACE_EXHAUSTED` and `TRUNCATED` (appended to every list), a copy
+the source manager's entries do not show (including an expansion whose
+entry was spelled from another copy of the same text, such as a
+definition imported again from a header unit built in the same run), a top-level token neither
+received nor consumed (the tokens an `-imacros` file discards), and a
+walk deeper than 512 steps.
+
+Recorded for it, in `Full` scope only, while preprocessing: the runs of
+delivered tokens (`Preprocessor::next_item`; a run is one buffer range
+or expansion entry with only white space between its tokens), the `(`
+and each argument-ending `,` of every function-like invocation, whether
+each expansion that tested `__VA_OPT__` took it, and each directive's
+`#` and end of line. The rest comes from the tables above and the
+source manager's argument entries, in an index built on the first query
+and rebuilt when the record has grown. Not carried by a PCH snapshot
+(the field is `#[snap(skip)]`, `FORMAT_VERSION` 294 for the schema): a
+prefix restored without a record is `RESTORED`, so every list ends with
+`Unrecorded`; a record carried with the snapshot keeps its tables but
+not the prefix's logs, so a walk through the prefix's delivered tokens,
+punctuation or `__VA_OPT__` ends in `Unrecorded` (the prefix's tokens are
+not received in the consuming run).
+Cost on the all-headers unit (every libc++ header, `-std=c++26
+-stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
+19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
+120.9 MiB (+1.9%). On `<bits/stdc++.h>` (libstdc++, C++26): `bytes()`
+13,899,383 to 16,782,967 (+2.9 MB, +20.7%), peak RSS about 107.3 to
+108.8 MiB (+1.4%). The index adds about 6.1 MB on `<bits/stdc++.h>`
+once the first query builds it; nothing is spent on it otherwise.
+
+Dump: `-fkiln-dump-pp-record=fates` (with `-E`) prints the dump, then
+`fate <at> <text> [exp <exp-key>] <fate>` per fate of every argument
+token written in a file and every copied replacement-list token of a
+definition written in a file that was expanded, by location, where
+`<fate>` is `delivered <loc>`, `stringized <loc>`, `pasted <loc>`,
+`dropped <exp-key> [a<i>]`, `invoked <exp-key>`, `directive
+[<exp-key>]` or `unrecorded`; then `fates-check received <n> written <n>
+unrecorded <n> mismatches <n>` for the tokens `-E` received (`received`
+counts those with a written place; `written` counts the places checked:
+those places, every argument token and every copied replacement-list
+token of a file-source definition that was expanded), with a
+`fates-mismatch <at> <loc>` line per mismatch (`PpRecord::dump_fates`).
+
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
 with the same options gives the same record, index for index, and
@@ -2235,7 +2356,11 @@ unit's definitions, a named module imported from its image answers
 `pp_record_header_unit_import` (an `Imported` row, complete); the dump
 goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.include/record` (including `skipped-group.cpp`) and
-`cpp.embed/record`.
+`cpp.embed/record`; fates (WP-4967): `crates/kiln_pp/tests/pp_record_fates.rs`
+(F1 on a mixed unit, per construct and on `<bits/stdc++.h>`, F2 to F6,
+`Unrecorded` on a regrouped invocation and a restored state, structure
+scope) and the goldens under `tests/conformance/cpp.replace/fates` (one
+per KM-1 case).
 
 ### Shadow preprocessing (WP-3906)
 

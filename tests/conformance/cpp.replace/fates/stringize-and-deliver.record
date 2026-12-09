@@ -1,0 +1,45 @@
+tok ( stringize-and-deliver.cpp:482:b0
+tok ( stringize-and-deliver.cpp:482:b1
+tok L stringize-and-deliver.cpp:482:a0@b2[0]<stringize-and-deliver.cpp:488
+tok :: stringize-and-deliver.cpp:482:a0@b2[1]<stringize-and-deliver.cpp:489
+tok ok stringize-and-deliver.cpp:482:a0@b2[2]<stringize-and-deliver.cpp:491
+tok ( stringize-and-deliver.cpp:482:a0@b2[3]<stringize-and-deliver.cpp:493
+tok x stringize-and-deliver.cpp:482:a0@b2[4]<stringize-and-deliver.cpp:494
+tok ) stringize-and-deliver.cpp:482:a0@b2[5]<stringize-and-deliver.cpp:495
+tok ) stringize-and-deliver.cpp:482:b3
+tok ? stringize-and-deliver.cpp:482:b4
+tok 0 stringize-and-deliver.cpp:482:b5
+tok : stringize-and-deliver.cpp:482:b6
+tok fail stringize-and-deliver.cpp:482:b7
+tok ( stringize-and-deliver.cpp:482:b8
+tok "L::ok(x)" stringize-and-deliver.cpp:482:str(b9..b10)
+tok ) stringize-and-deliver.cpp:482:b11
+tok ) stringize-and-deliver.cpp:482:b12
+def stringize-and-deliver.cpp:430 CHECK(c) file dir stringize-and-deliver.cpp:422..stringize-and-deliver.cpp:459 = ( ( c ) ? 0 : fail ( # c ) )
+param stringize-and-deliver.cpp:430 0 c stringize-and-deliver.cpp:436 uses b2:plain b10:str
+exp stringize-and-deliver.cpp:482 CHECK def stringize-and-deliver.cpp:430 end stringize-and-deliver.cpp:496 args a0=stringize-and-deliver.cpp:488..stringize-and-deliver.cpp:496/6
+made stringize-and-deliver.cpp:482:str(b9..b10) "L::ok(x)" arg 0
+record complete
+fate stringize-and-deliver.cpp:439 ( exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b0
+fate stringize-and-deliver.cpp:440 ( exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b1
+fate stringize-and-deliver.cpp:442 ) exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b3
+fate stringize-and-deliver.cpp:444 ? exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b4
+fate stringize-and-deliver.cpp:446 0 exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b5
+fate stringize-and-deliver.cpp:448 : exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b6
+fate stringize-and-deliver.cpp:450 fail exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b7
+fate stringize-and-deliver.cpp:454 ( exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b8
+fate stringize-and-deliver.cpp:457 ) exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b11
+fate stringize-and-deliver.cpp:458 ) exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:b12
+fate stringize-and-deliver.cpp:488 L delivered stringize-and-deliver.cpp:482:a0@b2[0]<stringize-and-deliver.cpp:488
+fate stringize-and-deliver.cpp:488 L stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fate stringize-and-deliver.cpp:489 :: delivered stringize-and-deliver.cpp:482:a0@b2[1]<stringize-and-deliver.cpp:489
+fate stringize-and-deliver.cpp:489 :: stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fate stringize-and-deliver.cpp:491 ok delivered stringize-and-deliver.cpp:482:a0@b2[2]<stringize-and-deliver.cpp:491
+fate stringize-and-deliver.cpp:491 ok stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fate stringize-and-deliver.cpp:493 ( delivered stringize-and-deliver.cpp:482:a0@b2[3]<stringize-and-deliver.cpp:493
+fate stringize-and-deliver.cpp:493 ( stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fate stringize-and-deliver.cpp:494 x delivered stringize-and-deliver.cpp:482:a0@b2[4]<stringize-and-deliver.cpp:494
+fate stringize-and-deliver.cpp:494 x stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fate stringize-and-deliver.cpp:495 ) delivered stringize-and-deliver.cpp:482:a0@b2[5]<stringize-and-deliver.cpp:495
+fate stringize-and-deliver.cpp:495 ) stringized stringize-and-deliver.cpp:482:str(b9..b10)
+fates-check received 46 written 46 unrecorded 0 mismatches 0

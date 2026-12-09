@@ -1,0 +1,21 @@
+tok ( invoked.cpp:386/1:b0
+tok 1 invoked.cpp:386/1:a0@b1[0]<invoked.cpp:386:b2
+tok ) invoked.cpp:386/1:b2
+tok + invoked.cpp:386:b4
+tok G invoked.cpp:386:a0@b5[0]<invoked.cpp:391
+def invoked.cpp:344 G(n) file dir invoked.cpp:336..invoked.cpp:352 = ( n )
+param invoked.cpp:344 0 n invoked.cpp:346 uses b1:plain
+def invoked.cpp:361 CALL(f) file dir invoked.cpp:353..invoked.cpp:377 = f ( 1 ) + f
+param invoked.cpp:361 0 f invoked.cpp:366 uses b0:plain b5:plain
+exp invoked.cpp:386 CALL def invoked.cpp:361 end invoked.cpp:392 args a0=invoked.cpp:391..invoked.cpp:392/1
+exp invoked.cpp:386/1 G def invoked.cpp:344 name invoked.cpp:386:a0@b0[0]<invoked.cpp:391 parent invoked.cpp:386 end invoked.cpp:386:b3 args a0=invoked.cpp:386:b2..invoked.cpp:386:b3/1
+record complete
+fate invoked.cpp:349 ( exp invoked.cpp:386/1 delivered invoked.cpp:386/1:b0
+fate invoked.cpp:351 ) exp invoked.cpp:386/1 delivered invoked.cpp:386/1:b2
+fate invoked.cpp:370 ( exp invoked.cpp:386 invoked invoked.cpp:386/1
+fate invoked.cpp:371 1 exp invoked.cpp:386 delivered invoked.cpp:386/1:a0@b1[0]<invoked.cpp:386:b2
+fate invoked.cpp:372 ) exp invoked.cpp:386 invoked invoked.cpp:386/1
+fate invoked.cpp:374 + exp invoked.cpp:386 delivered invoked.cpp:386:b4
+fate invoked.cpp:391 G invoked invoked.cpp:386/1
+fate invoked.cpp:391 G delivered invoked.cpp:386:a0@b5[0]<invoked.cpp:391
+fates-check received 12 written 14 unrecorded 0 mismatches 0

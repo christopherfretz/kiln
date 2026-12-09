@@ -58,9 +58,11 @@ macro_rules! record_methods {
 }
 
 mod carry;
+mod fates;
 mod shadow;
 mod stage3;
 pub use carry::RecordCarry;
+pub use fates::{Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
@@ -1262,6 +1264,11 @@ pub struct PpRecord {
     /// not carried by a snapshot.
     #[snap(skip)]
     shadow: Option<Box<RecShadow>>,
+    /// What became of each written token ([`PpRecord::fates`]): the
+    /// delivered runs, invocation punctuation, `__VA_OPT__` outcomes and
+    /// directive lines, with their index; not carried by a snapshot.
+    #[snap(skip)]
+    fates: fates::FateLog,
 }
 
 /// A conditional's kind and outcome bits.
@@ -1319,6 +1326,7 @@ record_methods! {
             main_file: None,
             s3: stage3::Stage3::default(),
             shadow: None,
+            fates: fates::FateLog::default(),
         }
     }
 
@@ -2264,6 +2272,7 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
+            + self.fates.bytes()
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
             });

@@ -1304,15 +1304,22 @@ impl Substituter<'_, '_, '_> {
                 }
                 let constexpr =
                     self.sema.ast.decls.var(data.decl).is_some_and(|v| v.spec.is_constexpr());
-                if self.sema.expansion_iterable(e, colon) {
-                    let (p, el) =
-                        self.sema.expansion_iterating(e, constexpr, colon).ok_or(SubstFail)?;
-                    (ExpansionForm::Iterating, p, el)
+                let collecting =
+                    !self.sema.has_local_attempt_sink() && self.sema.push_attempt_collector();
+                let res = if self.sema.expansion_iterable(e, colon) {
+                    self.sema
+                        .expansion_iterating(e, constexpr, colon)
+                        .map(|(p, el)| (ExpansionForm::Iterating, p, el))
                 } else {
-                    let (p, el) =
-                        self.sema.expansion_destructuring(e, constexpr, colon).ok_or(SubstFail)?;
-                    (ExpansionForm::Destructuring, p, el)
+                    self.sema
+                        .expansion_destructuring(e, constexpr, colon)
+                        .map(|(p, el)| (ExpansionForm::Destructuring, p, el))
+                };
+                if collecting {
+                    let attempts = self.sema.pop_attempt_collector();
+                    self.sema.finish_decl_init_attempts(Some(data.decl), colon, attempts);
                 }
+                res.ok_or(SubstFail)?
             }
         };
         let mut out = Vec::with_capacity(elems.len());
@@ -1377,6 +1384,7 @@ impl Substituter<'_, '_, '_> {
             let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
             self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
         });
+        let pushed_place = false;
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);
@@ -1410,6 +1418,7 @@ impl Substituter<'_, '_, '_> {
         let failed_init_use = child.failed_init_use;
         let failed_locals = std::mem::take(&mut child.failed_locals);
         drop(child);
+        self.sema.pop_selection_place(pushed_place);
         if let Some(prev) = wkey {
             self.sema.ast.written_refs.set_spec_key(prev);
         }

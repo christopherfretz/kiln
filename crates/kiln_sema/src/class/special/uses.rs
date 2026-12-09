@@ -192,6 +192,7 @@ impl Sema<'_, '_> {
     /// Commits all provisional use entries belonging to template-id `e`
     /// (keyed by its `UnresolvedLookupExpr` via [`Sema::overload_set_of`]).
     pub(crate) fn commit_template_id_use(&mut self, e: ExprId) {
+        self.confirm_written_template_id_routes(e);
         if self.special.pending_tid_uses.is_empty() {
             return;
         }
@@ -373,6 +374,8 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        let var_place = self.decl_type_performer(v);
+        let pushed_place = self.push_selection_place(Some(var_place));
         let mut ok = true;
         {
             let e = if let Selected::Missing =
@@ -381,7 +384,12 @@ impl Sema<'_, '_> {
                 // No usable default constructor: clang's "no matching
                 // constructor for initialization" with the candidates of
                 // [over.match.ctor] for no arguments, kept in `ovl.failed`.
+                let collecting = self.push_attempt_collector();
                 let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
+                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                if !attempts.is_empty() {
+                    self.propagate_selection_attempts(attempts);
+                }
                 let call = CtorCall::new(&[]);
                 let sites = DiagSites { access: loc, deleted: loc, deleted_as: DeletedAs::Call };
                 self.use_ctor(
@@ -431,6 +439,7 @@ impl Sema<'_, '_> {
                 ok = false;
             }
         }
+        self.pop_selection_place(pushed_place);
         if ok
             && self.ast.types.effective_quals(ty).is_const()
             && !self.defn_bits(class).contains(DefinitionBits::CAN_CONST_DEFAULT_INIT)

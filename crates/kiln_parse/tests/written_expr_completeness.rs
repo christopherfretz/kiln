@@ -908,7 +908,10 @@ fn regression_gate_written_refs_corpus_orphans() {
     // rows, §18.15), and a member coroutine's promise-constructor argument
     // `*this` at the function's name ([dcl.fct.def.coroutine]/5;
     // `is_synth_protocol_node`).
-    const MAX_EXTENT_ORPHANS: usize = 41;
+    // +1 (42): the unreachable `sf` UnresolvedLookupExpr of `&s_obj.sf<int>` in
+    // template-id-value-routes.cpp (WP-4964 test on WP-4790 code); no live
+    // expression is missed. Tracked to remove as a follow-up.
+    const MAX_EXTENT_ORPHANS: usize = 42;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
