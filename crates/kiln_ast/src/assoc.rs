@@ -18,37 +18,49 @@ use kiln_source::symbol::Symbol;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum AssocIncompleteReason {
-    /// Type, template-argument, pack, nested-name-specifier, or enclosing-
-    /// context recursion exceeded [`MAX_ASSOC_DEPTH`].
+    /// Type, template-argument, pack, nested-name-specifier, base-class
+    /// lookup, or enclosing-context recursion exceeded [`MAX_ASSOC_DEPTH`].
     DepthLimit = 1 << 0,
     /// A `std::meta::info` type was reached ([basic.lookup.argdep]/3.1),
     /// but `std::meta` was not found by the resolver (not declared in the
     /// unit, or only reachable via a using-directive not followed by
     /// [`std_meta`]).
     MissingStdMeta = 1 << 1,
-    /// An associated class template specialization (or member class of a
-    /// specialization) had no definition in the AST because it was never
-    /// instantiated, so its base classes and what they associate are missing.
+    /// An associated non-explicit class template specialization (or member
+    /// class of a specialization) had no definition in the AST because it was
+    /// never instantiated, so its base classes and what they associate are
+    /// missing.
     UninstantiatedSpecialization = 1 << 2,
-    /// An associated class, forward-declared explicit specialization, or
-    /// dependent-qualifier class/template pattern (or visible specialization
-    /// checked for dependent-member conflicts) had no definition in the unit,
-    /// so its base classes or members could not be inspected.
+    /// An undefined primary class template, member class pattern, partial
+    /// specialization, explicit specialization, or incomplete base class
+    /// prevented dependent-member lookup or specialization-conflict checking.
+    /// Plain never-defined non-template classes and forward-declared explicit
+    /// specializations queried directly as associated classes are exact and do
+    /// not set this reason.
     IncompleteClass = 1 << 3,
     /// An invalid or error-recovery type (`TypeView::Invalid` or
     /// `BuiltinType::Error`) was reached while walking the type, its
-    /// dependent qualifiers, or its concrete base specifiers.
+    /// dependent qualifiers, or its base specifiers.
     InvalidType = 1 << 4,
+    /// A dependent member type or template (`typename O<T>::I`,
+    /// `typename O<T>::template M<...>`, or an intermediate dependent qualifier
+    /// segment) on a known class template could not be resolved without
+    /// instantiating `O` (e.g., `O` has a dependent base, declares the member
+    /// as a dependent alias, dependent alias template, or unresolved
+    /// using-declaration, or inherits the member ambiguously from multiple
+    /// bases).
+    UnresolvedDependentMember = 1 << 5,
 }
 
 impl AssocIncompleteReason {
     /// All [`AssocIncompleteReason`] variants in bit order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::DepthLimit,
         Self::MissingStdMeta,
         Self::UninstantiatedSpecialization,
         Self::IncompleteClass,
         Self::InvalidType,
+        Self::UnresolvedDependentMember,
     ];
 }
 
@@ -65,13 +77,16 @@ impl AssocIncompleteReasons {
     pub const DEPTH_LIMIT: Self = Self(AssocIncompleteReason::DepthLimit as u8);
     /// `std::meta::info` was reached but `std::meta` was not found.
     pub const MISSING_STD_META: Self = Self(AssocIncompleteReason::MissingStdMeta as u8);
-    /// An associated class template specialization was never instantiated.
+    /// An associated non-explicit class template specialization was never instantiated.
     pub const UNINSTANTIATED_SPECIALIZATION: Self =
         Self(AssocIncompleteReason::UninstantiatedSpecialization as u8);
-    /// An associated or inspected class / template pattern had no definition.
+    /// An undefined template pattern, specialization, or base prevented dependent-member inspection.
     pub const INCOMPLETE_CLASS: Self = Self(AssocIncompleteReason::IncompleteClass as u8);
     /// An invalid or error-recovery type was reached.
     pub const INVALID_TYPE: Self = Self(AssocIncompleteReason::InvalidType as u8);
+    /// A dependent member on a known class template could not be resolved without instantiation.
+    pub const UNRESOLVED_DEPENDENT_MEMBER: Self =
+        Self(AssocIncompleteReason::UnresolvedDependentMember as u8);
 
     /// The raw bitmask.
     #[inline]
@@ -366,15 +381,6 @@ struct Assoc<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum DepMemberKind {
-    ClassOrEnum,
-    ClassTemplate,
-    /// A type template ([temp.arg.template]/1, [basic.lookup.argdep]/3.3):
-    /// a class template or alias template.
-    TypeTemplate,
-}
-
-#[derive(Clone, Copy)]
 enum DepStep {
     Member(Symbol),
     MemberTemplate(Symbol),
@@ -383,6 +389,41 @@ enum DepStep {
 struct DepNnsClass {
     def: DeclId,
     root_ct: Option<(DeclId, Vec<DepStep>)>,
+}
+
+/// What visible specializations must agree on at the leaf of a dependent
+/// member path (`check_template_conflicts` / `check_scope_conflicts`).
+#[derive(Clone, Copy)]
+enum ExpectedMember {
+    /// A templated nested class or enum declared inside the template hierarchy
+    /// (specializations must declare a class/enum in the same namespace `ns`).
+    TemplatedClassOrEnum { ns: Option<DeclId> },
+    /// A specific concrete class or enum entity (first decl), e.g., inherited
+    /// from a non-dependent base or brought in via a using-declaration.
+    ConcreteDecl(DeclId),
+    /// A specific non-dependent canonical type (from a non-dependent alias,
+    /// typedef, or non-dependent alias template).
+    ConcreteType(QualType),
+    /// A templated member class template in namespace `ns`.
+    TemplatedClassTemplate { ns: Option<DeclId> },
+    /// A specific concrete-owner member class template (first decl).
+    ConcreteClassTemplate(DeclId),
+    /// A type template (class template or alias template) for a type template
+    /// template argument: either exact concrete-owner template `exact`, or any
+    /// member type template in namespace `ns`.
+    TypeTemplate { ns: Option<DeclId>, exact: Option<DeclId> },
+}
+
+enum MemberLookup {
+    /// Found declaration(s) (with `UsingShadow` stripped) from a single
+    /// unambiguous declaring scope.
+    Found(Vec<DeclId>),
+    /// Proven absent across the class and all of its complete non-dependent
+    /// bases.
+    NotFound,
+    /// Lookup could not be completed (dependent/incomplete/uninstantiated/
+    /// invalid base, ambiguous multi-base match, or depth limit).
+    Incomplete(AssocIncompleteReasons),
 }
 
 #[derive(Clone, Copy)]
@@ -417,41 +458,84 @@ impl Assoc<'_> {
         )
     }
 
-    /// Records the incomplete reason when class `c` (first decl `f`) has no
-    /// definition in the AST: [`AssocIncompleteReason::UninstantiatedSpecialization`]
-    /// for an uninstantiated class template specialization or member class of a
-    /// specialization, and [`AssocIncompleteReason::IncompleteClass`] for a
-    /// forward-declared non-template class or forward-declared explicit
-    /// specialization.
-    fn mark_missing_class_def(&self, c: DeclId, f: DeclId, out: &mut AssocSet) {
+    fn is_unresolved_using_kind(k: DeclKind) -> bool {
+        matches!(
+            k,
+            DeclKind::UnresolvedUsingTypename
+                | DeclKind::UnresolvedUsingValue
+                | DeclKind::UnresolvedUsingIfExists
+        )
+    }
+
+    /// True when class `c` (first decl `f`) is a non-explicit class template
+    /// specialization or member class of a specialization whose body could be
+    /// instantiated once required (`[temp.inst]/3`). Plain forward-declared
+    /// non-template classes and forward-declared explicit specializations
+    /// return `false`: they have no bases anywhere in the finished unit, so
+    /// their associated set is exact.
+    fn is_uninstantiated_spec(&self, c: DeclId, f: DeclId) -> bool {
         let ast = self.ast;
         if let Some((_, s)) =
             ast.spec_info(c).or_else(|| (f != c).then(|| ast.spec_info(f)).flatten())
         {
-            let reason = if s.kind == SpecKind::ExplicitSpecialization {
-                AssocIncompleteReason::IncompleteClass
-            } else {
-                AssocIncompleteReason::UninstantiatedSpecialization
-            };
-            out.mark_incomplete(reason);
-            return;
+            return s.kind != SpecKind::ExplicitSpecialization;
         }
         if let Some((_, m)) =
             ast.member_spec_info(c).or_else(|| (f != c).then(|| ast.member_spec_info(f)).flatten())
         {
-            let reason = if m.kind == SpecKind::ExplicitSpecialization {
-                AssocIncompleteReason::IncompleteClass
-            } else {
-                AssocIncompleteReason::UninstantiatedSpecialization
-            };
-            out.mark_incomplete(reason);
-            return;
+            return m.kind != SpecKind::ExplicitSpecialization;
         }
-        if ast.instantiated_from(c).is_some() || (f != c && ast.instantiated_from(f).is_some()) {
-            out.mark_incomplete(AssocIncompleteReason::UninstantiatedSpecialization);
-        } else {
-            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+        ast.instantiated_from(c).is_some() || (f != c && ast.instantiated_from(f).is_some())
+    }
+
+    /// True when template `t` is declared inside a templated context (a member
+    /// template of a class template or partial specialization), rather than at
+    /// namespace scope or inside a concrete non-templated class.
+    fn is_template_in_templated_ctx(&self, t: DeclId, out: &mut AssocSet) -> bool {
+        self.ast.decls.get(t).ctx().is_some_and(|p| self.is_templated_entity(p, out))
+    }
+
+    /// Non-dependent underlying type of a `TypeAlias` or `Typedef` declaration,
+    /// returning `Some(Ok(ty))` when non-dependent, `Some(Err(()))` when
+    /// dependent, or `None` when `d` is not a typedef/alias.
+    fn alias_underlying(&self, d: DeclId) -> Option<Result<QualType, ()>> {
+        if !matches!(self.kind_of(d), DeclKind::TypeAlias | DeclKind::Typedef) {
+            return None;
         }
+        let u = self.ast.decls.typedef(d)?.underlying;
+        Some(if self.ast.types.is_dependent(u) { Err(()) } else { Ok(u) })
+    }
+
+    /// Non-dependent underlying type of a `TypeAliasTemplate` declaration,
+    /// returning `Some(Ok(ty))` when non-dependent, `Some(Err(()))` when
+    /// dependent or missing, or `None` when `d` is not a `TypeAliasTemplate`.
+    fn alias_template_underlying(&self, d: DeclId) -> Option<Result<QualType, ()>> {
+        if self.kind_of(d) != DeclKind::TypeAliasTemplate {
+            return None;
+        }
+        let Some(pat) = self.ast.template_info(self.ast.first(d)).and_then(|i| i.pattern) else {
+            return Some(Err(()));
+        };
+        let Some(u) = self.ast.decls.typedef(pat).map(|td| td.underlying) else {
+            return Some(Err(()));
+        };
+        Some(if self.ast.types.is_dependent(u) { Err(()) } else { Ok(u) })
+    }
+
+    /// Adds a concrete (non-templated) enumeration `d` ([basic.lookup.argdep]/3.4,
+    /// C++23 /3.3): its innermost enclosing namespace and enclosing class.
+    fn add_concrete_enum(&self, d: DeclId, out: &mut AssocSet) {
+        let ast = self.ast;
+        if let Some(p) = ast.decls.get(d).ctx()
+            && is_class_kind(self.kind_of(p))
+        {
+            self.add_class_only(p, out);
+        }
+        let f = ast.first(d);
+        if !out.enums.contains(&f) {
+            out.enums.push(f);
+        }
+        self.add_entity_ns(d, f, out);
     }
 
     fn add_namespace(&self, ns: DeclId, bringer: Option<DeclId>, out: &mut AssocSet) {
@@ -540,8 +624,8 @@ impl Assoc<'_> {
             out.bases_expanded.push(f);
             if let Some(def) = ast.definition(c) {
                 stack.push(def);
-            } else {
-                self.mark_missing_class_def(c, f, out);
+            } else if self.is_uninstantiated_spec(c, f) {
+                out.mark_incomplete(AssocIncompleteReason::UninstantiatedSpecialization);
             }
         }
         while let Some(x) = stack.pop() {
@@ -554,8 +638,10 @@ impl Assoc<'_> {
                             out.bases_expanded.push(bf);
                             if let Some(def) = ast.definition(b) {
                                 stack.push(def);
-                            } else {
-                                self.mark_missing_class_def(b, bf, out);
+                            } else if self.is_uninstantiated_spec(b, bf) {
+                                out.mark_incomplete(
+                                    AssocIncompleteReason::UninstantiatedSpecialization,
+                                );
                             }
                         }
                     }
@@ -600,15 +686,7 @@ impl Assoc<'_> {
                 self.add_entity_ns(d, ast.first(d), out);
             }
             TemplateName::DependentIdentifier { nns, name } if self.include_dependent => {
-                if let Some(member_tt) = self.resolve_guaranteed_member_template(
-                    nns,
-                    name,
-                    DepMemberKind::TypeTemplate,
-                    out,
-                    depth + 1,
-                ) {
-                    self.add_entity_ns(member_tt, ast.first(member_tt), out);
-                }
+                self.add_dependent_type_template_arg(nns, name, out, depth + 1);
             }
             TemplateName::SubstTemplateTemplateParmPack { args, .. } if self.include_dependent => {
                 self.add_args(args, out, depth + 1);
@@ -677,12 +755,14 @@ impl Assoc<'_> {
     /// class/enum inside a lambda in a template context such as a
     /// variable-template initializer, function-template default argument,
     /// template-parameter default argument, or alias template).
-    fn is_templated_entity(&self, mut d: DeclId, out: &mut AssocSet) -> bool {
+    /// Like [`Self::is_templated_entity`], returning `Err(())` when the context
+    /// walk exceeds [`MAX_ASSOC_DEPTH`].
+    fn is_templated_entity_bounded(&self, mut d: DeclId) -> Result<bool, ()> {
         let ast = self.ast;
         for _ in 0..MAX_ASSOC_DEPTH {
             let k = self.kind_of(d);
             if matches!(k, DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return false;
+                return Ok(false);
             }
             let f = ast.first(d);
             if ast.described_template(d).is_some()
@@ -696,7 +776,7 @@ impl Assoc<'_> {
                 || (f != d && ast.partial_spec_info(f).is_some())
                 || crate::templates::is_template_kind(k)
             {
-                return true;
+                return Ok(true);
             }
             // A closure type in a template initializer, default argument,
             // template-parameter default, alias template, or requires-clause
@@ -708,7 +788,7 @@ impl Assoc<'_> {
             // reaches the outer closure.
             if ast.closure_lambda(d).is_some() {
                 if self.is_templated_closure(d) {
-                    return true;
+                    return Ok(true);
                 }
                 if let Some(owner) = ast.closure_owner(f)
                     && self.kind_of(owner) == DeclKind::ParmVar
@@ -735,11 +815,19 @@ impl Assoc<'_> {
             } else {
                 ast.decls.get(d).ctx()
             };
-            let Some(p) = next else { return false };
+            let Some(p) = next else { return Ok(false) };
             d = p;
         }
-        out.mark_incomplete(AssocIncompleteReason::DepthLimit);
-        false
+        Err(())
+    }
+
+    fn is_templated_entity(&self, d: DeclId, out: &mut AssocSet) -> bool {
+        if let Ok(v) = self.is_templated_entity_bounded(d) {
+            v
+        } else {
+            out.mark_incomplete(AssocIncompleteReason::DepthLimit);
+            false
+        }
     }
 
     /// The primary template declaration (first decl) if `d` is a template
@@ -805,13 +893,165 @@ impl Assoc<'_> {
         })
     }
 
-    fn matches_dep_member_kind(&self, d: DeclId, expected: DepMemberKind) -> bool {
+    /// Collects declarations named `name` directly in `def`, stripping
+    /// `UsingShadow` / `ConstructorUsingShadow` to their targets.
+    fn lookup_local_stripped(&self, def: DeclId, name: Symbol) -> Vec<DeclId> {
+        self.ast
+            .lookup_local(def, DeclName::ident(name))
+            .iter()
+            .map(|d| self.ast.strip_shadow(d))
+            .collect()
+    }
+
+    /// Canonical entity-identity set (`first` decls, sorted and deduplicated)
+    /// used to distinguish diamond inheritance of the same declaration from an
+    /// ambiguous multi-base match.
+    fn decl_identity_set(&self, decls: &[DeclId]) -> Vec<DeclId> {
+        let mut ids: Vec<DeclId> = decls.iter().map(|&d| self.ast.first(d)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Looks up `name` in record definition `def` and, when not declared
+    /// directly in `def`, recursively across `def`'s non-dependent concrete
+    /// bases ([class.member.lookup]). Strips `UsingShadow` declarations and
+    /// fails closed on dependent/incomplete/uninstantiated/invalid bases,
+    /// ambiguous multi-base matches, or depth truncation.
+    fn lookup_in_record_and_bases(&self, def: DeclId, name: Symbol, depth: u32) -> MemberLookup {
+        let local = self.lookup_local_stripped(def, name);
+        if !local.is_empty() {
+            return MemberLookup::Found(local);
+        }
+        let mut visited = Vec::new();
+        let mut found: Option<(Vec<DeclId>, Vec<DeclId>)> = None;
+        let mut incomplete = AssocIncompleteReasons::NONE;
+        self.search_bases(def, name, depth, &mut visited, &mut found, &mut incomplete);
+        if !incomplete.is_empty() {
+            return MemberLookup::Incomplete(incomplete);
+        }
+        match found {
+            Some((_, decls)) => MemberLookup::Found(decls),
+            None => MemberLookup::NotFound,
+        }
+    }
+
+    fn search_bases(
+        &self,
+        cur_def: DeclId,
+        name: Symbol,
+        depth: u32,
+        visited: &mut Vec<DeclId>,
+        found: &mut Option<(Vec<DeclId>, Vec<DeclId>)>,
+        incomplete: &mut AssocIncompleteReasons,
+    ) {
+        if depth > MAX_ASSOC_DEPTH {
+            incomplete.insert(AssocIncompleteReason::DepthLimit);
+            return;
+        }
+        let ast = self.ast;
+        for b in ast.decls.bases(cur_def, &ast.lists) {
+            if self.is_invalid_or_error_type(b.ty) {
+                incomplete.insert(AssocIncompleteReason::InvalidType);
+                continue;
+            }
+            if ast.types.is_dependent(b.ty) {
+                incomplete.insert(AssocIncompleteReason::UnresolvedDependentMember);
+                continue;
+            }
+            let Some(base_rec) = ast.types.as_record(b.ty) else {
+                incomplete.insert(AssocIncompleteReason::UnresolvedDependentMember);
+                continue;
+            };
+            match self.is_templated_entity_bounded(base_rec) {
+                Ok(true) => {
+                    incomplete.insert(AssocIncompleteReason::UnresolvedDependentMember);
+                    continue;
+                }
+                Err(()) => {
+                    incomplete.insert(AssocIncompleteReason::DepthLimit);
+                    continue;
+                }
+                Ok(false) => {}
+            }
+            let bf = ast.first(base_rec);
+            if visited.contains(&bf) {
+                continue;
+            }
+            visited.push(bf);
+            let Some(base_def) = ast.definition(base_rec) else {
+                if self.is_uninstantiated_spec(base_rec, bf) {
+                    incomplete.insert(AssocIncompleteReason::UninstantiatedSpecialization);
+                } else {
+                    incomplete.insert(AssocIncompleteReason::IncompleteClass);
+                }
+                continue;
+            };
+            let local = self.lookup_local_stripped(base_def, name);
+            if local.is_empty() {
+                self.search_bases(base_def, name, depth + 1, visited, found, incomplete);
+            } else {
+                let ids = self.decl_identity_set(&local);
+                match found {
+                    None => *found = Some((ids, local)),
+                    Some((prev_ids, _)) if *prev_ids == ids => {}
+                    Some(_) => {
+                        incomplete.insert(AssocIncompleteReason::UnresolvedDependentMember);
+                    }
+                }
+            }
+        }
+    }
+
+    fn matches_expected_member(&self, d: DeclId, expected: ExpectedMember) -> bool {
+        let ast = self.ast;
         let k = self.kind_of(d);
         match expected {
-            DepMemberKind::ClassOrEnum => is_class_kind(k) || k == DeclKind::Enum,
-            DepMemberKind::ClassTemplate => k == DeclKind::ClassTemplate,
-            DepMemberKind::TypeTemplate => {
-                matches!(k, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+            ExpectedMember::TemplatedClassOrEnum { ns } => {
+                (is_class_kind(k) || k == DeclKind::Enum) && ast.innermost_namespace(d) == ns
+            }
+            ExpectedMember::ConcreteDecl(expected_first) => {
+                if (is_class_kind(k) || k == DeclKind::Enum) && ast.first(d) == expected_first {
+                    return true;
+                }
+                if let Some(Ok(u)) = self.alias_underlying(d) {
+                    return match ast.types.canonical_view(u) {
+                        TypeView::Record(r) | TypeView::Enum(r) => ast.first(r) == expected_first,
+                        _ => false,
+                    };
+                }
+                false
+            }
+            ExpectedMember::ConcreteType(expected_canon) => {
+                if let Some(Ok(u)) = self.alias_underlying(d) {
+                    return ast.types.canonical(u) == expected_canon;
+                }
+                if let Some(Ok(u)) = self.alias_template_underlying(d) {
+                    return ast.types.canonical(u) == expected_canon;
+                }
+                if is_class_kind(k) || k == DeclKind::Enum {
+                    return match ast.types.canonical_view(expected_canon) {
+                        TypeView::Record(r) | TypeView::Enum(r) => ast.first(r) == ast.first(d),
+                        _ => false,
+                    };
+                }
+                false
+            }
+            ExpectedMember::TemplatedClassTemplate { ns } => {
+                k == DeclKind::ClassTemplate && ast.innermost_namespace(d) == ns
+            }
+            ExpectedMember::ConcreteClassTemplate(expected_first) => {
+                k == DeclKind::ClassTemplate && ast.first(d) == expected_first
+            }
+            ExpectedMember::TypeTemplate { ns, exact } => {
+                if !matches!(k, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate) {
+                    return false;
+                }
+                if let Some(ef) = exact {
+                    ast.first(d) == ef
+                } else {
+                    ast.innermost_namespace(d) == ns
+                }
             }
         }
     }
@@ -825,7 +1065,7 @@ impl Assoc<'_> {
         &self,
         ct: DeclId,
         path: &[DepStep],
-        expected: DepMemberKind,
+        expected: ExpectedMember,
         is_specialized: bool,
         depth: u32,
     ) -> ConflictCheck {
@@ -902,7 +1142,7 @@ impl Assoc<'_> {
         &self,
         cur_def: DeclId,
         path: &[DepStep],
-        expected: DepMemberKind,
+        expected: ExpectedMember,
         is_specialized: bool,
         depth: u32,
     ) -> ConflictCheck {
@@ -916,16 +1156,13 @@ impl Assoc<'_> {
         let name = match step {
             DepStep::Member(s) | DepStep::MemberTemplate(s) => s,
         };
-        let found = ast.lookup_local(cur_def, DeclName::ident(name));
-        if found.is_empty() {
-            return if is_specialized && ast.decls.bases(cur_def, &ast.lists).next().is_some() {
-                ConflictCheck::DefiniteConflict
-            } else {
-                ConflictCheck::NoConflict
-            };
-        }
+        let found = match self.lookup_in_record_and_bases(cur_def, name, depth + 1) {
+            MemberLookup::Found(decls) => decls,
+            MemberLookup::NotFound => return ConflictCheck::NoConflict,
+            MemberLookup::Incomplete(reasons) => return ConflictCheck::Incomplete(reasons),
+        };
         if rest.is_empty() {
-            return if found.iter().any(|d| self.matches_dep_member_kind(d, expected)) {
+            return if found.iter().any(|&d| self.matches_expected_member(d, expected)) {
                 ConflictCheck::NoConflict
             } else {
                 ConflictCheck::DefiniteConflict
@@ -933,30 +1170,83 @@ impl Assoc<'_> {
         }
         match step {
             DepStep::Member(_) => {
-                let Some(member) = found.iter().find(|&d| is_class_kind(self.kind_of(d))) else {
-                    return ConflictCheck::DefiniteConflict;
-                };
-                let explicit_member = ast
-                    .member_spec_info(ast.first(member))
-                    .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization);
-                let specialized_next = is_specialized || explicit_member;
-                if let Some(m_def) = ast.definition(member) {
-                    self.check_scope_conflicts(m_def, rest, expected, specialized_next, depth + 1)
-                } else if specialized_next {
-                    ConflictCheck::Incomplete(AssocIncompleteReasons::INCOMPLETE_CLASS)
-                } else {
-                    ConflictCheck::NoConflict
+                if let Some(&member) = found.iter().find(|&&d| is_class_kind(self.kind_of(d))) {
+                    let explicit_member = ast
+                        .member_spec_info(ast.first(member))
+                        .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization);
+                    let specialized_next = is_specialized || explicit_member;
+                    return if let Some(m_def) = ast.definition(member) {
+                        self.check_scope_conflicts(
+                            m_def,
+                            rest,
+                            expected,
+                            specialized_next,
+                            depth + 1,
+                        )
+                    } else if specialized_next {
+                        ConflictCheck::Incomplete(AssocIncompleteReasons::INCOMPLETE_CLASS)
+                    } else {
+                        ConflictCheck::NoConflict
+                    };
                 }
+                if let Some(Ok(u)) = found.iter().find_map(|&d| self.alias_underlying(d))
+                    && let Some(r) = ast.types.as_record(u)
+                {
+                    return if let Some(r_def) = ast.definition(r) {
+                        self.check_scope_conflicts(r_def, rest, expected, is_specialized, depth + 1)
+                    } else {
+                        let reason = if self.is_uninstantiated_spec(r, ast.first(r)) {
+                            AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+                        } else {
+                            AssocIncompleteReasons::INCOMPLETE_CLASS
+                        };
+                        ConflictCheck::Incomplete(reason)
+                    };
+                }
+                ConflictCheck::DefiniteConflict
             }
             DepStep::MemberTemplate(_) => {
-                let Some(member_ct) =
-                    found.iter().find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
-                else {
-                    return ConflictCheck::DefiniteConflict;
-                };
-                self.check_template_conflicts(member_ct, rest, expected, is_specialized, depth + 1)
+                if let Some(&member_ct) =
+                    found.iter().find(|&&d| self.kind_of(d) == DeclKind::ClassTemplate)
+                {
+                    return self.check_template_conflicts(
+                        member_ct,
+                        rest,
+                        expected,
+                        is_specialized,
+                        depth + 1,
+                    );
+                }
+                if let Some(Ok(u)) = found.iter().find_map(|&d| self.alias_template_underlying(d))
+                    && let Some(r) = ast.types.as_record(u)
+                {
+                    return if let Some(r_def) = ast.definition(r) {
+                        self.check_scope_conflicts(r_def, rest, expected, is_specialized, depth + 1)
+                    } else {
+                        let reason = if self.is_uninstantiated_spec(r, ast.first(r)) {
+                            AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+                        } else {
+                            AssocIncompleteReasons::INCOMPLETE_CLASS
+                        };
+                        ConflictCheck::Incomplete(reason)
+                    };
+                }
+                ConflictCheck::DefiniteConflict
             }
         }
+    }
+
+    fn resolve_record_member_def(&self, r: DeclId, out: &mut AssocSet) -> Option<DeclId> {
+        if let Some(def) = self.ast.definition(r) {
+            return Some(def);
+        }
+        let reason = if self.is_uninstantiated_spec(r, self.ast.first(r)) {
+            AssocIncompleteReason::UninstantiatedSpecialization
+        } else {
+            AssocIncompleteReason::IncompleteClass
+        };
+        out.mark_incomplete(reason);
+        None
     }
 
     fn resolve_dependent_member_class(
@@ -971,15 +1261,36 @@ impl Assoc<'_> {
         if let Some((_, path)) = &mut parent.root_ct {
             path.push(DepStep::Member(inner_name));
         }
-        let mid = ast
-            .lookup_local(parent.def, DeclName::ident(inner_name))
-            .iter()
-            .find(|&d| is_class_kind(self.kind_of(d)))?;
-        let Some(mid_def) = ast.definition(mid) else {
-            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
-            return None;
+        let found = match self.lookup_in_record_and_bases(parent.def, inner_name, depth + 1) {
+            MemberLookup::Found(decls) => decls,
+            MemberLookup::NotFound => return None,
+            MemberLookup::Incomplete(reasons) => {
+                out.incomplete |= reasons;
+                return None;
+            }
         };
-        Some(DepNnsClass { def: mid_def, root_ct: parent.root_ct })
+        if let Some(&mid) = found.iter().find(|&&d| is_class_kind(self.kind_of(d))) {
+            let mid_def = self.resolve_record_member_def(mid, out)?;
+            return Some(DepNnsClass { def: mid_def, root_ct: parent.root_ct });
+        }
+        if let Some(alias) = found.iter().find_map(|&d| self.alias_underlying(d)) {
+            return if let Ok(u) = alias {
+                if self.is_invalid_or_error_type(u) {
+                    out.mark_incomplete(AssocIncompleteReason::InvalidType);
+                    return None;
+                }
+                let r = ast.types.as_record(u)?;
+                let r_def = self.resolve_record_member_def(r, out)?;
+                Some(DepNnsClass { def: r_def, root_ct: parent.root_ct })
+            } else {
+                out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                None
+            };
+        }
+        if found.iter().any(|&d| Self::is_unresolved_using_kind(self.kind_of(d))) {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        }
+        None
     }
 
     /// Resolves a dependent nested-name-specifier `nns` rooted at a known class
@@ -1029,24 +1340,50 @@ impl Assoc<'_> {
                     if let Some((_, path)) = &mut parent.root_ct {
                         path.push(DepStep::MemberTemplate(inner_name));
                     }
-                    let inner_ct = ast
-                        .lookup_local(parent.def, DeclName::ident(inner_name))
-                        .iter()
-                        .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)?;
-                    let pat = ast.template_info(inner_ct).and_then(|i| i.pattern)?;
-                    let Some(pat_def) = ast.definition(pat) else {
-                        out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
-                        return None;
-                    };
-                    let root_ct =
-                        parent.root_ct.or_else(|| Some((ast.first(inner_ct), Vec::new())));
-                    Some(DepNnsClass { def: pat_def, root_ct })
+                    let found =
+                        match self.lookup_in_record_and_bases(parent.def, inner_name, depth + 1) {
+                            MemberLookup::Found(decls) => decls,
+                            MemberLookup::NotFound => return None,
+                            MemberLookup::Incomplete(reasons) => {
+                                out.incomplete |= reasons;
+                                return None;
+                            }
+                        };
+                    if let Some(&inner_ct) =
+                        found.iter().find(|&&d| self.kind_of(d) == DeclKind::ClassTemplate)
+                    {
+                        let pat = ast.template_info(inner_ct).and_then(|i| i.pattern)?;
+                        let Some(pat_def) = ast.definition(pat) else {
+                            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+                            return None;
+                        };
+                        let root_ct =
+                            parent.root_ct.or_else(|| Some((ast.first(inner_ct), Vec::new())));
+                        return Some(DepNnsClass { def: pat_def, root_ct });
+                    }
+                    if let Some(alias) =
+                        found.iter().find_map(|&d| self.alias_template_underlying(d))
+                    {
+                        return if let Ok(u) = alias {
+                            if self.is_invalid_or_error_type(u) {
+                                out.mark_incomplete(AssocIncompleteReason::InvalidType);
+                                return None;
+                            }
+                            let r = ast.types.as_record(u)?;
+                            let r_def = self.resolve_record_member_def(r, out)?;
+                            Some(DepNnsClass { def: r_def, root_ct: parent.root_ct })
+                        } else {
+                            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                            None
+                        };
+                    }
+                    if found.iter().any(|&d| Self::is_unresolved_using_kind(self.kind_of(d))) {
+                        out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                    }
+                    None
                 }
                 TypeView::Record(r) => {
-                    let Some(def) = ast.definition(r) else {
-                        self.mark_missing_class_def(r, ast.first(r), out);
-                        return None;
-                    };
+                    let def = self.resolve_record_member_def(r, out)?;
                     let root_ct = self.templated_root_of(def, out);
                     Some(DepNnsClass { def, root_ct })
                 }
@@ -1144,76 +1481,174 @@ impl Assoc<'_> {
         }
     }
 
-    /// [basic.lookup.argdep]/3.2–/3.3 for a dependent member type
-    /// `typename Outer<T>::Inner` (or `Outer<T>::Mid::Inner`): contributes its
-    /// namespace only when `Outer` is a known class template whose pattern
-    /// declares `Inner` as a nested class or enum (not a typedef/alias) and no
-    /// visible specialization redefines any path segment otherwise. Does not
-    /// expand `Outer`'s template arguments.
+    /// Runs the specialization-conflict check on `owner.root_ct` after pushing
+    /// `step`. Returns `true` when no conflict exists; on an incomplete check,
+    /// propagates the incomplete reasons into `out` and returns `false`.
+    fn verify_dep_member_conflicts(
+        &self,
+        owner: &mut DepNnsClass,
+        step: DepStep,
+        expected: ExpectedMember,
+        out: &mut AssocSet,
+    ) -> bool {
+        if let Some((ct, path)) = &mut owner.root_ct {
+            path.push(step);
+            match self.check_template_conflicts(*ct, path, expected, false, 0) {
+                ConflictCheck::NoConflict => {}
+                ConflictCheck::DefiniteConflict => return false,
+                ConflictCheck::Incomplete(reasons) => {
+                    out.incomplete |= reasons;
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// [basic.lookup.argdep]/3.2–/3.4 for a dependent member type
+    /// `typename Outer<T>::Inner` (or `Outer<T>::Mid::Inner`): resolves through
+    /// the pattern's local declarations (stripping `UsingShadow`), non-dependent
+    /// concrete bases, and non-dependent alias/typedef members when no visible
+    /// specialization conflicts along the path. Fails closed on dependent or
+    /// incomplete bases, dependent aliases, unresolved using-declarations, or
+    /// ambiguous multi-base matches. Does not expand `Outer`'s template
+    /// arguments.
     fn add_dependent_name(&self, nns: NnsId, name: Symbol, out: &mut AssocSet, depth: u32) {
         let ast = self.ast;
         let Some(mut owner) = self.resolve_dependent_nns_class(nns, out, depth) else {
             return;
         };
-        let Some(member) = ast
-            .lookup_local(owner.def, DeclName::ident(name))
-            .iter()
-            .find(|&d| self.matches_dep_member_kind(d, DepMemberKind::ClassOrEnum))
-        else {
-            return;
+        let found = match self.lookup_in_record_and_bases(owner.def, name, depth + 1) {
+            MemberLookup::Found(decls) => decls,
+            MemberLookup::NotFound => return,
+            MemberLookup::Incomplete(reasons) => {
+                out.incomplete |= reasons;
+                return;
+            }
         };
-        if let Some((ct, path)) = &mut owner.root_ct {
-            path.push(DepStep::Member(name));
-            match self.check_template_conflicts(*ct, path, DepMemberKind::ClassOrEnum, false, 0) {
-                ConflictCheck::NoConflict => {}
-                ConflictCheck::DefiniteConflict => return,
-                ConflictCheck::Incomplete(reasons) => {
-                    out.incomplete |= reasons;
+        if let Some(&member) = found.iter().find(|&&d| {
+            let k = self.kind_of(d);
+            is_class_kind(k) || k == DeclKind::Enum
+        }) {
+            if self.is_templated_entity(member, out) {
+                let expected =
+                    ExpectedMember::TemplatedClassOrEnum { ns: ast.innermost_namespace(member) };
+                if !self.verify_dep_member_conflicts(
+                    &mut owner,
+                    DepStep::Member(name),
+                    expected,
+                    out,
+                ) {
                     return;
                 }
+                self.add_entity_ns(member, ast.first(member), out);
+                let enclosing_bringer = self
+                    .templated_owner_template(owner.def)
+                    .unwrap_or_else(|| ast.first(owner.def));
+                self.add_entity_ns(owner.def, enclosing_bringer, out);
+            } else {
+                let expected = ExpectedMember::ConcreteDecl(ast.first(member));
+                if !self.verify_dep_member_conflicts(
+                    &mut owner,
+                    DepStep::Member(name),
+                    expected,
+                    out,
+                ) {
+                    return;
+                }
+                if is_class_kind(self.kind_of(member)) {
+                    self.add_class(member, out, depth + 1);
+                } else {
+                    self.add_concrete_enum(member, out);
+                }
             }
+            return;
         }
-        self.add_entity_ns(member, ast.first(member), out);
-        let enclosing_bringer =
-            self.templated_owner_template(owner.def).unwrap_or_else(|| ast.first(owner.def));
-        self.add_entity_ns(owner.def, enclosing_bringer, out);
+        if let Some(alias) = found.iter().find_map(|&d| self.alias_underlying(d)) {
+            match alias {
+                Ok(u) => {
+                    let expected = ExpectedMember::ConcreteType(ast.types.canonical(u));
+                    if self.verify_dep_member_conflicts(
+                        &mut owner,
+                        DepStep::Member(name),
+                        expected,
+                        out,
+                    ) {
+                        self.add_type(u, out, depth + 1, false);
+                    }
+                }
+                Err(()) => {
+                    out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                }
+            }
+            return;
+        }
+        if found.iter().any(|&d| Self::is_unresolved_using_kind(self.kind_of(d))) {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        }
     }
 
-    /// Resolves `nns::template name` to its guaranteed member template of
-    /// `expected` kind when `nns` is rooted at a known class template and no
-    /// visible specialization conflicts along the path.
-    fn resolve_guaranteed_member_template(
+    /// [basic.lookup.argdep]/3.3 (C++23 /3.2; P2841R7) for a dependent type
+    /// template template argument `nns::template name` (e.g.
+    /// `WT<Outer<T>::template Nested, T>`): resolves through the pattern's
+    /// local declarations and non-dependent bases, failing closed on dependent
+    /// or incomplete bases, unresolved using-declarations, or ambiguous lookup.
+    fn add_dependent_type_template_arg(
         &self,
         nns: NnsId,
         name: Symbol,
-        expected: DepMemberKind,
         out: &mut AssocSet,
         depth: u32,
-    ) -> Option<DeclId> {
+    ) {
         let ast = self.ast;
-        let mut owner = self.resolve_dependent_nns_class(nns, out, depth)?;
-        let member = ast
-            .lookup_local(owner.def, DeclName::ident(name))
-            .iter()
-            .find(|&d| self.matches_dep_member_kind(d, expected))?;
-        if let Some((ct, path)) = &mut owner.root_ct {
-            path.push(DepStep::MemberTemplate(name));
-            match self.check_template_conflicts(*ct, path, expected, false, 0) {
-                ConflictCheck::NoConflict => {}
-                ConflictCheck::DefiniteConflict => return None,
-                ConflictCheck::Incomplete(reasons) => {
-                    out.incomplete |= reasons;
-                    return None;
-                }
+        let Some(mut owner) = self.resolve_dependent_nns_class(nns, out, depth) else {
+            return;
+        };
+        let found = match self.lookup_in_record_and_bases(owner.def, name, depth + 1) {
+            MemberLookup::Found(decls) => decls,
+            MemberLookup::NotFound => return,
+            MemberLookup::Incomplete(reasons) => {
+                out.incomplete |= reasons;
+                return;
             }
+        };
+        if let Some(&member_tt) = found.iter().find(|&&d| {
+            matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+        }) {
+            let exact =
+                (!self.is_template_in_templated_ctx(member_tt, out)).then(|| ast.first(member_tt));
+            let expected =
+                ExpectedMember::TypeTemplate { ns: ast.innermost_namespace(member_tt), exact };
+            if !self.verify_dep_member_conflicts(
+                &mut owner,
+                DepStep::MemberTemplate(name),
+                expected,
+                out,
+            ) {
+                return;
+            }
+            if let Some(p) = ast.decls.get(member_tt).ctx()
+                && is_class_kind(self.kind_of(p))
+                && !self.is_templated_entity(p, out)
+            {
+                self.add_class_only(p, out);
+            }
+            self.add_entity_ns(member_tt, ast.first(member_tt), out);
+            return;
         }
-        Some(member)
+        if found.iter().any(|&d| Self::is_unresolved_using_kind(self.kind_of(d))) {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        }
     }
 
     /// [basic.lookup.argdep]/3.3 (C++23 /3.2) for
-    /// `typename Outer<T>::template Nested<U>` when `Nested` is a member class
-    /// template of known class template `Outer`. Contributes `Nested`'s
-    /// namespace and `Nested`'s own template arguments (not `Outer`'s).
+    /// `typename Outer<T>::template Nested<U>`: resolves through the pattern's
+    /// local declarations and non-dependent bases for member class templates
+    /// (contributing `Nested`'s concrete enclosing class if any, `Nested`'s
+    /// namespace, and `Nested`'s own template arguments) and non-dependent
+    /// member alias templates, failing closed on dependent alias templates,
+    /// dependent/incomplete bases, unresolved using-declarations, or ambiguous
+    /// lookup.
     fn add_dependent_template_spec(
         &self,
         nns: NnsId,
@@ -1222,15 +1657,57 @@ impl Assoc<'_> {
         out: &mut AssocSet,
         depth: u32,
     ) {
-        if let Some(member_ct) = self.resolve_guaranteed_member_template(
-            nns,
-            name,
-            DepMemberKind::ClassTemplate,
-            out,
-            depth,
-        ) {
-            self.add_entity_ns(member_ct, self.ast.first(member_ct), out);
-            self.add_args(args, out, depth + 1);
+        let ast = self.ast;
+        let Some(mut owner) = self.resolve_dependent_nns_class(nns, out, depth) else {
+            return;
+        };
+        let found = match self.lookup_in_record_and_bases(owner.def, name, depth + 1) {
+            MemberLookup::Found(decls) => decls,
+            MemberLookup::NotFound => return,
+            MemberLookup::Incomplete(reasons) => {
+                out.incomplete |= reasons;
+                return;
+            }
+        };
+        if let Some(&member_ct) =
+            found.iter().find(|&&d| self.kind_of(d) == DeclKind::ClassTemplate)
+        {
+            let expected = if self.is_template_in_templated_ctx(member_ct, out) {
+                ExpectedMember::TemplatedClassTemplate { ns: ast.innermost_namespace(member_ct) }
+            } else {
+                ExpectedMember::ConcreteClassTemplate(ast.first(member_ct))
+            };
+            if self.verify_dep_member_conflicts(
+                &mut owner,
+                DepStep::MemberTemplate(name),
+                expected,
+                out,
+            ) {
+                self.add_class_template(member_ct, args, out, depth);
+            }
+            return;
+        }
+        if let Some(alias) = found.iter().find_map(|&d| self.alias_template_underlying(d)) {
+            match alias {
+                Ok(u) => {
+                    let expected = ExpectedMember::ConcreteType(ast.types.canonical(u));
+                    if self.verify_dep_member_conflicts(
+                        &mut owner,
+                        DepStep::MemberTemplate(name),
+                        expected,
+                        out,
+                    ) {
+                        self.add_type(u, out, depth + 1, false);
+                    }
+                }
+                Err(()) => {
+                    out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                }
+            }
+            return;
+        }
+        if found.iter().any(|&d| Self::is_unresolved_using_kind(self.kind_of(d))) {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
         }
     }
 
@@ -1502,18 +1979,7 @@ impl Assoc<'_> {
                         self.add_templated_enum(d, out);
                     }
                 } else {
-                    // /3.3: the innermost enclosing namespace; the class of
-                    // which it is a member.
-                    if let Some(p) = ast.decls.get(d).ctx()
-                        && is_class_kind(self.kind_of(p))
-                    {
-                        self.add_class_only(p, out);
-                    }
-                    let f = ast.first(d);
-                    if !out.enums.contains(&f) {
-                        out.enums.push(f);
-                    }
-                    self.add_entity_ns(d, f, out);
+                    self.add_concrete_enum(d, out);
                 }
             }
             TypeView::TemplateSpecialization { name, args, alias: false, .. }
@@ -1767,7 +2233,8 @@ mod tests {
         assert!(s_conc.is_incomplete());
         assert_eq!(s_conc.incomplete_reasons(), AssocIncompleteReasons::INVALID_TYPE);
 
-        // Forward-declared record (no definition) marks `IncompleteClass`.
+        // Plain forward-declared non-template record (never defined in the unit)
+        // has no bases anywhere in the unit, so its associated set is exact.
         let fwd_ns = AstBuilder::new(&mut ast).namespace(
             DeclHead::new(tu, name("fwd"), Loc::INVALID),
             false,
@@ -1782,8 +2249,8 @@ mod tests {
         let s_fwd = associated_entities_with_bringers(&ast, fwd_ty);
         assert_eq!(s_fwd.namespaces, vec![fwd_ns]);
         assert_eq!(s_fwd.classes, vec![fwd_rec]);
-        assert!(s_fwd.is_incomplete());
-        assert_eq!(s_fwd.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
+        assert!(s_fwd.is_complete());
+        assert_eq!(s_fwd.incomplete_reasons(), AssocIncompleteReasons::NONE);
 
         // `MetaInfo` without `std::meta` marks `MissingStdMeta` in both modes.
         let meta_ty = BuiltinType::MetaInfo.qual_type();
