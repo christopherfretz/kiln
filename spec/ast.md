@@ -8711,11 +8711,14 @@ classification for the supported patterns.
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   Occurrences carrying an unexpanded pack or lying inside a
-  `PackExpansionExpr` pattern or a `CXXFoldExpr`'s pack-bearing operand are
-  exempt only when an enclosing specialization's active argument list
-  (`from_args` for a partial specialization, else `args`) binds an empty pack
-  (WP-4989); sibling non-pack occurrences and a binary fold's `init` operand
-  remain verified.
+  `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
+  `TypeView::PackExpansion` are exempt only when one of the specific
+  parameter packs expanded by that expansion (or named unexpanded by the
+  occurrence) binds empty in the enclosing specialization chain's active
+  argument lists (`from_args` for a partial specialization, else `args`,
+  matched by written `(depth, index)`; WP-4989); sibling non-pack
+  occurrences, a binary fold's `init` operand, and expansions of non-empty
+  packs remain verified even when an unrelated pack binds empty.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last

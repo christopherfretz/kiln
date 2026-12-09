@@ -5,28 +5,72 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprDeps, ExprKind};
-use kiln_ast::templates::SpecKind;
+use kiln_ast::templates::{SpecInfo, SpecKind};
 use kiln_ast::types::{ArgView, TypeFlags, TypeView};
-use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId};
-use kiln_ast::{ArgListId, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId, WrittenRefs};
+use kiln_ast::{DeclId, ExprId, QualType, StmtId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
+use crate::templ::pack_empty::{PackCollector, PackHit};
 use crate::templ::written::token_cmp;
+
+/// Parameter pack identity tracked by the instantiation verifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PackId {
+    /// Template parameter pack at `(depth, index)` in the written pattern's
+    /// template parameter lists.
+    TemplateParm(u16, u16),
+    /// Already-substituted outer pack whose bound length is 0.
+    SubstEmpty,
+}
 
 #[derive(Clone, Copy)]
 struct PatternOcc {
     wid: WrittenRefId,
     at: Loc,
-    unexpanded_pack: bool,
+    pack_start: u32,
+    pack_len: u16,
     is_expr: bool,
+}
+
+struct PackRange {
+    lo: Loc,
+    hi: Loc,
+    packs: Vec<PackId>,
+}
+
+struct PackExpandedExprs {
+    exprs: FxHashMap<ExprId, Vec<PackId>>,
+    ranges: Vec<PackRange>,
+    prefix_max_hi: Vec<Loc>,
+}
+
+impl PackExpandedExprs {
+    fn packs_at(&self, sm: &kiln_source::SourceManager, at: Loc, out: &mut Vec<PackId>) {
+        if self.ranges.is_empty() || !at.is_valid() {
+            return;
+        }
+        let end = self.ranges.partition_point(|r| !token_cmp(sm, at, r.lo).is_lt());
+        for i in (0..end).rev() {
+            if token_cmp(sm, self.prefix_max_hi[i], at).is_lt() {
+                break;
+            }
+            if !token_cmp(sm, self.ranges[i].hi, at).is_lt() {
+                for &p in &self.ranges[i].packs {
+                    Sema::push_pack_id(out, p);
+                }
+            }
+        }
+    }
 }
 
 struct InstVerifyIndex {
     by_pattern: FxHashMap<DeclId, Vec<PatternOcc>>,
     by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>>,
+    pack_pool: Vec<PackId>,
     live_spec_rows: FxHashSet<(WrittenRefId, DeclId)>,
     keyed_entries: FxHashSet<WrittenRefId>,
     miss_locs: FxHashSet<Loc>,
@@ -60,14 +104,64 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn pattern_node_loc_and_packs(
+        &self,
+        node: PatternNode,
+        range_lo: Loc,
+        pack_expanded: &PackExpandedExprs,
+        occ_packs: &mut Vec<PackId>,
+    ) -> Option<(Loc, bool)> {
+        let ast = &self.ast;
+        let sm = self.diags.sm();
+        occ_packs.clear();
+        match node {
+            PatternNode::Type(pat_ty, at) => {
+                if ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK) {
+                    self.collect_type_pack_ids(pat_ty, at, occ_packs);
+                }
+                pack_expanded.packs_at(sm, at, occ_packs);
+                Some((at, false))
+            }
+            PatternNode::Template(tn, at) => {
+                if ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK) {
+                    self.collect_template_name_pack_ids(tn, at, occ_packs);
+                }
+                pack_expanded.packs_at(sm, at, occ_packs);
+                Some((at, false))
+            }
+            PatternNode::Expr(e) => {
+                if ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK) {
+                    self.collect_expr_pack_ids(e, occ_packs);
+                }
+                if let Some(ep) = pack_expanded.exprs.get(&e) {
+                    for &p in ep {
+                        Self::push_pack_id(occ_packs, p);
+                    }
+                }
+                pack_expanded.packs_at(sm, range_lo, occ_packs);
+                Some((range_lo, true))
+            }
+            // WP-4790's place tags alias an entry already reached through
+            // its own node.
+            PatternNode::Decl(_)
+            | PatternNode::Oper(_, _)
+            | PatternNode::DeclType(_)
+            | PatternNode::ExprType(_)
+            | PatternNode::ExprRow(_)
+            | PatternNode::Base(..)
+            | PatternNode::MemInit(..) => None,
+        }
+    }
+
     fn build_inst_verify_index(&self) -> InstVerifyIndex {
         let ast = &self.ast;
         let refs = &ast.written_refs;
         let mut by_pattern: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
         let mut by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
+        let mut pack_pool: Vec<PackId> = Vec::new();
         let mut seen_entry: FxHashSet<(DeclId, WrittenRefId)> = FxHashSet::default();
-        let (pack_exprs, pack_ranges) = self.collect_pack_expanded_exprs();
-        let sm = self.diags.sm();
+        let pack_expanded = self.collect_pack_expanded_exprs();
+        let mut occ_packs: Vec<PackId> = Vec::new();
 
         for (node, wid) in refs.pattern_nodes() {
             let r = refs.get(wid);
@@ -81,38 +175,16 @@ impl Sema<'_, '_> {
             if !Self::is_verified_decl_kind(okind) {
                 continue;
             }
-            let (at, unexpanded_pack, is_expr) = match node {
-                PatternNode::Type(pat_ty, at) => (
-                    at,
-                    ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK)
-                        || Self::loc_in_ranges(sm, &pack_ranges, at),
-                    false,
-                ),
-                PatternNode::Template(tn, at) => (
-                    at,
-                    ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK)
-                        || Self::loc_in_ranges(sm, &pack_ranges, at),
-                    false,
-                ),
-                PatternNode::Expr(e) => {
-                    let at = r.range.lo;
-                    let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK)
-                        || pack_exprs.contains(&e)
-                        || Self::loc_in_ranges(sm, &pack_ranges, at);
-                    (at, pack, true)
-                }
-                // WP-4790's place tags alias an entry already reached through
-                // its own node.
-                PatternNode::Decl(_)
-                | PatternNode::Oper(_, _)
-                | PatternNode::DeclType(_)
-                | PatternNode::ExprType(_)
-                | PatternNode::ExprRow(_)
-                | PatternNode::Base(..)
-                | PatternNode::MemInit(..) => continue,
+            let Some((at, is_expr)) =
+                self.pattern_node_loc_and_packs(node, r.range.lo, &pack_expanded, &mut occ_packs)
+            else {
+                continue;
             };
             if seen_entry.insert((owner, wid)) {
-                let occ = PatternOcc { wid, at, unexpanded_pack, is_expr };
+                let pack_start = u32::try_from(pack_pool.len()).unwrap_or(u32::MAX);
+                let pack_len = u16::try_from(occ_packs.len()).unwrap_or(u16::MAX);
+                pack_pool.extend_from_slice(&occ_packs[..usize::from(pack_len)]);
+                let occ = PatternOcc { wid, at, pack_start, pack_len, is_expr };
                 if proto_owner.is_some()
                     && okind == DeclKind::CXXMethod
                     && self.lambda_of_call_op(owner).is_some()
@@ -152,6 +224,7 @@ impl Sema<'_, '_> {
         InstVerifyIndex {
             by_pattern,
             by_lambda_proto_owner,
+            pack_pool,
             live_spec_rows,
             keyed_entries,
             miss_locs,
@@ -244,8 +317,10 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let has_empty_pack = specs.iter().any(|&s| self.spec_has_empty_pack(s));
-        if has_empty_pack && pat_ty_decl.is_some_and(|t| self.type_has_pack_expansion(t)) {
+        let empty_packs = self.collect_spec_empty_packs(&specs);
+        if !empty_packs.is_empty()
+            && pat_ty_decl.is_some_and(|t| self.type_has_empty_pack_expansion(t, &empty_packs))
+        {
             return;
         }
 
@@ -255,7 +330,7 @@ impl Sema<'_, '_> {
             is_fn,
             leading_locs.map(Vec::as_slice),
             lambda_ret_range,
-            has_empty_pack,
+            &empty_packs,
             direct_entries,
             lambda_proto_entries,
             &specs,
@@ -282,7 +357,7 @@ impl Sema<'_, '_> {
         is_fn: bool,
         leading_locs: Option<&[Loc]>,
         lambda_ret_range: Option<(Loc, Loc)>,
-        has_empty_pack: bool,
+        empty_packs: &FxHashSet<(u16, u16)>,
         direct_entries: &[PatternOcc],
         lambda_proto_entries: &[PatternOcc],
         specs: &[DeclId],
@@ -305,7 +380,7 @@ impl Sema<'_, '_> {
         // `if constexpr` branches) as declared-type occurrences.
         if !is_fn || leading_locs.is_some() {
             for &occ in direct_entries {
-                if occ.unexpanded_pack && has_empty_pack {
+                if Self::occ_has_empty_pack(occ, index, empty_packs) {
                     continue;
                 }
                 let in_scope = if let Some(locs) = leading_locs {
@@ -328,7 +403,7 @@ impl Sema<'_, '_> {
             }
         }
         for &occ in lambda_proto_entries {
-            if occ.unexpanded_pack && has_empty_pack {
+            if Self::occ_has_empty_pack(occ, index, empty_packs) {
                 continue;
             }
             let in_scope = if let Some((arrow, ret_end)) = lambda_ret_range {
@@ -688,22 +763,108 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn type_has_pack_expansion(&self, ty: QualType) -> bool {
+    fn push_pack_id(out: &mut Vec<PackId>, id: PackId) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+
+    fn resolve_pack_hits(&self, col: &PackCollector, out: &mut Vec<PackId>, depth: u32) {
+        if depth > 8 {
+            return;
+        }
+        for hit in &col.hits {
+            match *hit {
+                PackHit::TemplateParm { depth: pd, index, .. } => {
+                    Self::push_pack_id(out, PackId::TemplateParm(pd, index));
+                }
+                PackHit::KeptOuter { len: 0, .. } => {
+                    Self::push_pack_id(out, PackId::SubstEmpty);
+                }
+                PackHit::KeptOuter { .. } => {}
+                PackHit::LocalPack { decl, loc } => {
+                    if let Some(ty) = self.ast.decls.get(decl).ty()
+                        && let TypeView::PackExpansion { pattern, .. } =
+                            self.ast.types.view(ty.ty())
+                    {
+                        let mut sub = PackCollector::default();
+                        self.collect_type_packs(pattern, loc, &mut sub, 0);
+                        self.resolve_pack_hits(&sub, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_type_pack_ids(&self, ty: QualType, loc: Loc, out: &mut Vec<PackId>) {
+        let mut col = PackCollector::default();
+        self.collect_type_packs(ty, loc, &mut col, 0);
+        self.resolve_pack_hits(&col, out, 0);
+    }
+
+    fn collect_template_name_pack_ids(
+        &self,
+        tn: kiln_ast::TemplateNameId,
+        loc: Loc,
+        out: &mut Vec<PackId>,
+    ) {
+        let mut col = PackCollector::default();
+        self.collect_template_name_packs(tn, loc, &mut col, 0);
+        self.resolve_pack_hits(&col, out, 0);
+    }
+
+    fn collect_expr_pack_ids(&self, e: ExprId, out: &mut Vec<PackId>) {
+        let mut col = PackCollector::default();
+        self.collect_expr_packs(e, &mut col, 0);
+        self.resolve_pack_hits(&col, out, 0);
+    }
+
+    fn packs_has_empty(packs: &[PackId], empty_packs: &FxHashSet<(u16, u16)>) -> bool {
+        packs.iter().any(|&p| match p {
+            PackId::TemplateParm(depth, index) => empty_packs.contains(&(depth, index)),
+            PackId::SubstEmpty => true,
+        })
+    }
+
+    fn occ_has_empty_pack(
+        occ: PatternOcc,
+        index: &InstVerifyIndex,
+        empty_packs: &FxHashSet<(u16, u16)>,
+    ) -> bool {
+        if occ.pack_len == 0 {
+            return false;
+        }
+        let start = occ.pack_start as usize;
+        let end = start + usize::from(occ.pack_len);
+        Self::packs_has_empty(&index.pack_pool[start..end], empty_packs)
+    }
+
+    fn type_has_empty_pack_expansion(
+        &self,
+        ty: QualType,
+        empty_packs: &FxHashSet<(u16, u16)>,
+    ) -> bool {
         let mut stack = vec![ty.ty()];
         let mut seen = FxHashSet::default();
+        let mut packs = Vec::new();
         while let Some(t) = stack.pop() {
             if !seen.insert(t) {
                 continue;
             }
             match self.ast.types.view(t) {
-                TypeView::PackExpansion { .. } => return true,
+                TypeView::PackExpansion { pattern, .. } => {
+                    packs.clear();
+                    self.collect_type_pack_ids(pattern, Loc::INVALID, &mut packs);
+                    if Self::packs_has_empty(&packs, empty_packs) {
+                        return true;
+                    }
+                    stack.push(pattern.ty());
+                }
                 TypeView::Pointer(p)
                 | TypeView::LValueRef(p)
                 | TypeView::RValueRef(p)
                 | TypeView::Paren(p)
                 | TypeView::Atomic(p)
-                | TypeView::Elaborated { named: p, .. }
-                | TypeView::Decayed { original: p, .. }
                 | TypeView::Attributed { equivalent: p, .. } => stack.push(p.ty()),
                 TypeView::MemberPointer { pointee, class } => {
                     stack.push(pointee.ty());
@@ -724,7 +885,6 @@ impl Sema<'_, '_> {
                     for &a in self.ast.types.args(args) {
                         match a.view() {
                             ArgView::Type(q) => stack.push(q.ty()),
-                            ArgView::TemplateExpansion { .. } => return true,
                             ArgView::Pack(p) => {
                                 for &pa in self.ast.types.args(p) {
                                     if let ArgView::Type(q) = pa.view() {
@@ -742,35 +902,50 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// Collects all `ExprId`s and merged source ranges `[lo, hi]` lying inside
-    /// a `PackExpansionExpr` pattern or the pack-bearing operand of a
-    /// `CXXFoldExpr`. Those sub-occurrences are not substituted when the
-    /// expanded pack is empty, even if the sub-occurrence itself does not carry
+    /// Maps every `ExprId` and source range `[lo, hi]` lying inside a
+    /// `PackExpansionExpr` pattern or the pack-bearing operand of a
+    /// `CXXFoldExpr` to the specific parameter packs expanded by that
+    /// expansion. Those sub-occurrences are not substituted when an expanded
+    /// pack binds empty, even if the sub-occurrence itself does not carry
     /// `UNEXPANDED_PACK` (e.g. `T::helper` in `T::helper(Params)...` or
     /// `typename T::X` in `static_cast<typename T::X>(Params)...`), while
-    /// keeping sibling non-pack occurrences (including a binary fold's `init`
-    /// operand) strictly verified.
-    fn collect_pack_expanded_exprs(&self) -> (FxHashSet<ExprId>, Vec<(Loc, Loc)>) {
+    /// keeping sibling non-pack occurrences, a binary fold's `init` operand,
+    /// and expansions of non-empty packs strictly verified even when an
+    /// unrelated pack in the enclosing specialization binds empty.
+    fn collect_pack_expanded_exprs(&self) -> PackExpandedExprs {
         let ast = &self.ast;
-        let mut seeds = Vec::new();
+        let mut seeds: Vec<(ExprId, Vec<PackId>)> = Vec::new();
         let count = u32::try_from(ast.exprs.len()).unwrap_or(u32::MAX);
+        let mut ops = Vec::new();
         for raw in 1..=count {
             let e = ExprId::new(raw);
             match ast.exprs.get(e).kind() {
                 ExprKind::PackExpansionExpr => {
                     if let Some(pat) = ast.exprs.first_child(e, &ast.lists) {
-                        seeds.push(pat);
+                        let mut packs = Vec::new();
+                        self.collect_expr_pack_ids(pat, &mut packs);
+                        if !packs.is_empty() {
+                            seeds.push((pat, packs));
+                        }
                     }
                 }
                 ExprKind::CXXFoldExpr => {
-                    let mut ops = Vec::new();
+                    ops.clear();
                     ast.exprs.children_into(e, &ast.lists, &mut ops);
                     if ops.len() == 1 {
-                        seeds.push(ops[0]);
+                        let mut packs = Vec::new();
+                        self.collect_expr_pack_ids(ops[0], &mut packs);
+                        if !packs.is_empty() {
+                            seeds.push((ops[0], packs));
+                        }
                     } else {
-                        for op in ops {
+                        for &op in &ops {
                             if ast.exprs.get(op).deps().contains(ExprDeps::UNEXPANDED_PACK) {
-                                seeds.push(op);
+                                let mut packs = Vec::new();
+                                self.collect_expr_pack_ids(op, &mut packs);
+                                if !packs.is_empty() {
+                                    seeds.push((op, packs));
+                                }
                             }
                         }
                     }
@@ -779,83 +954,98 @@ impl Sema<'_, '_> {
             }
         }
         if seeds.is_empty() {
-            return (FxHashSet::default(), Vec::new());
+            return PackExpandedExprs {
+                exprs: FxHashMap::default(),
+                ranges: Vec::new(),
+                prefix_max_hi: Vec::new(),
+            };
         }
         let sm = self.diags.sm();
         let mut ranges = Vec::with_capacity(seeds.len());
-        let mut exprs = FxHashSet::default();
+        let mut exprs: FxHashMap<ExprId, Vec<PackId>> = FxHashMap::default();
+        let mut seen = FxHashSet::default();
         let mut work = Vec::new();
         let mut kids = Vec::new();
-        for root in seeds {
+        for (root, packs) in seeds {
             let lo = ast.begin_loc(root);
             let hi = ast.end_loc(root);
             if lo.is_valid() && hi.is_valid() && !token_cmp(sm, hi, lo).is_lt() {
-                ranges.push((lo, hi));
+                ranges.push(PackRange { lo, hi, packs: packs.clone() });
             }
-            if exprs.insert(root) {
+            seen.clear();
+            work.clear();
+            if seen.insert(root) {
                 work.push(root);
             }
-        }
-        while let Some(cur) = work.pop() {
-            kids.clear();
-            ast.exprs.children_into(cur, &ast.lists, &mut kids);
-            for &k in &kids {
-                if exprs.insert(k) {
-                    work.push(k);
+            while let Some(cur) = work.pop() {
+                let entry = exprs.entry(cur).or_default();
+                for &p in &packs {
+                    Self::push_pack_id(entry, p);
+                }
+                kids.clear();
+                ast.exprs.children_into(cur, &ast.lists, &mut kids);
+                for &k in &kids {
+                    if seen.insert(k) {
+                        work.push(k);
+                    }
                 }
             }
         }
-        ranges.sort_by(|a, b| token_cmp(sm, a.0, b.0).then_with(|| token_cmp(sm, a.1, b.1)));
-        let mut merged: Vec<(Loc, Loc)> = Vec::with_capacity(ranges.len());
-        for (lo, hi) in ranges {
-            if let Some(last) = merged.last_mut()
-                && !token_cmp(sm, last.1, lo).is_lt()
+        ranges.sort_by(|a, b| token_cmp(sm, a.lo, b.lo).then_with(|| token_cmp(sm, a.hi, b.hi)));
+        let mut prefix_max_hi = Vec::with_capacity(ranges.len());
+        let mut max_hi = Loc::INVALID;
+        for r in &ranges {
+            if !max_hi.is_valid() || token_cmp(sm, max_hi, r.hi).is_lt() {
+                max_hi = r.hi;
+            }
+            prefix_max_hi.push(max_hi);
+        }
+        PackExpandedExprs { exprs, ranges, prefix_max_hi }
+    }
+
+    fn spec_written_depth(&self, info: &SpecInfo) -> u16 {
+        if info.from_args.is_some() {
+            let written_from = WrittenRefs::subst_written_decl(&self.ast, info.from);
+            if let Some((_, p)) = self.ast.partial_spec_info(written_from) {
+                return self.ast.templates.param_list(p.params).depth;
+            }
+        }
+        let written_tmpl = WrittenRefs::subst_written_decl(&self.ast, info.template);
+        if let Some(tinfo) = self.ast.template_info(written_tmpl) {
+            if let Some(pat) = tinfo.pattern
+                && let Some((wpat, _)) = self.written_pattern_and_specs_for(pat)
+                && let Some(wtmpl) = self.ast.described_template(wpat)
             {
-                if token_cmp(sm, last.1, hi).is_lt() {
-                    last.1 = hi;
+                return self.template_param_depth(wtmpl);
+            }
+            return self.ast.templates.param_list(tinfo.params).depth;
+        }
+        0
+    }
+
+    fn collect_spec_empty_packs(&self, specs: &[DeclId]) -> FxHashSet<(u16, u16)> {
+        let mut empty = FxHashSet::default();
+        for &spec in specs {
+            let mut cur = Some(spec);
+            for _ in 0..16 {
+                let Some(d) = cur else { break };
+                if let Some((_, info)) = self.ast.spec_info(d) {
+                    let args = info.from_args.unwrap_or(info.args);
+                    let depth = self.spec_written_depth(info);
+                    for (idx, &a) in self.ast.types.args(args).iter().enumerate() {
+                        if matches!(
+                            a.view(),
+                            ArgView::Pack(p) if self.ast.types.args(p).is_empty()
+                        ) && let Ok(index) = u16::try_from(idx)
+                        {
+                            empty.insert((depth, index));
+                        }
+                    }
                 }
-            } else {
-                merged.push((lo, hi));
+                cur = self.ast.decls.get(d).ctx();
             }
         }
-        (exprs, merged)
-    }
-
-    fn loc_in_ranges(sm: &kiln_source::SourceManager, ranges: &[(Loc, Loc)], at: Loc) -> bool {
-        if ranges.is_empty() || !at.is_valid() {
-            return false;
-        }
-        let idx = ranges.partition_point(|&(lo, _)| !token_cmp(sm, at, lo).is_lt());
-        idx > 0 && !token_cmp(sm, ranges[idx - 1].1, at).is_lt()
-    }
-
-    fn spec_has_empty_pack(&self, spec: DeclId) -> bool {
-        let has_empty = |args: ArgListId| {
-            self.ast.types.args(args).iter().any(|&a| {
-                matches!(
-                    a.view(),
-                    ArgView::Pack(p) if self.ast.types.args(p).is_empty()
-                )
-            })
-        };
-        let mut cur = Some(spec);
-        for _ in 0..16 {
-            let Some(d) = cur else { break };
-            if let Some((_, info)) = self.ast.spec_info(d)
-                && has_empty(info.from_args.unwrap_or(info.args))
-            {
-                return true;
-            }
-            cur = self
-                .ast
-                .decls
-                .cold
-                .closure_owner
-                .get(d)
-                .copied()
-                .or_else(|| self.ast.decls.get(d).ctx());
-        }
-        false
+        empty
     }
 
     fn enclosing_template_decl(&self, pat: DeclId) -> Option<DeclId> {
@@ -1761,7 +1951,7 @@ mod tests {
     }
 
     #[test]
-    fn wp4989_spec_has_empty_pack_uses_partial_from_args() {
+    fn wp4989_collect_spec_empty_packs_uses_partial_from_args() {
         use kiln_ast::decl::{DeclKind, TagKind};
         use kiln_ast::types::TemplateArg;
 
@@ -1795,8 +1985,8 @@ mod tests {
             s.ast.templates.update_spec(i, |info| info.from_args = Some(args));
         };
 
-        // 1. Primary `args` has no pack (`[void()]`), partial `from_args` has empty pack (`[void, <>]`):
-        //    must report empty pack.
+        // 1. Primary `args` has no pack (`[void()]`), partial `from_args` has empty pack at
+        //    index 1 (`[void, <>]`): must record only `(0, 1)`.
         let fn_ty = s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
         let primary_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(fn_ty)]);
         let partial_empty_pack =
@@ -1804,18 +1994,32 @@ mod tests {
         let spec_partial_empty =
             s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
         set_from_args(&mut s, spec_partial_empty, partial_empty_pack);
-        assert!(s.spec_has_empty_pack(spec_partial_empty));
+        let got = s.collect_spec_empty_packs(&[spec_partial_empty]);
+        assert_eq!(got.len(), 1);
+        assert!(got.contains(&(0, 1)));
 
-        // 2. Partial `from_args` has non-empty pack (`[void, <int>]`): must NOT report empty pack.
+        // 2. Partial `from_args` has empty pack at index 1 and non-empty pack at index 2
+        //    (`[void, <>, <int>]`): must record `(0, 1)` and NOT `(0, 2)`.
+        let partial_mixed =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), empty_pack, non_empty_pack]);
+        let spec_partial_mixed =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from_args(&mut s, spec_partial_mixed, partial_mixed);
+        let got = s.collect_spec_empty_packs(&[spec_partial_mixed]);
+        assert_eq!(got.len(), 1);
+        assert!(got.contains(&(0, 1)));
+        assert!(!got.contains(&(0, 2)));
+
+        // 3. Partial `from_args` has non-empty pack (`[void, <int>]`): must be empty.
         let partial_non_empty =
             s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), non_empty_pack]);
         let spec_partial_non_empty =
             s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
         set_from_args(&mut s, spec_partial_non_empty, partial_non_empty);
-        assert!(!s.spec_has_empty_pack(spec_partial_non_empty));
+        assert!(s.collect_spec_empty_packs(&[spec_partial_non_empty]).is_empty());
 
-        // 3. Primary `args` has empty pack (`[int, <>]`), partial `from_args` has no pack (`[int]`):
-        //    must NOT falsely report empty pack.
+        // 4. Primary `args` has empty pack (`[int, <>]`), partial `from_args` has no pack (`[int]`):
+        //    must NOT falsely record an empty pack.
         let primary_empty_pack =
             s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT), empty_pack]);
         let partial_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
@@ -1826,6 +2030,6 @@ mod tests {
             TagKind::Class,
         );
         set_from_args(&mut s, spec_primary_only_empty, partial_no_pack);
-        assert!(!s.spec_has_empty_pack(spec_primary_only_empty));
+        assert!(s.collect_spec_empty_packs(&[spec_primary_only_empty]).is_empty());
     }
 }
