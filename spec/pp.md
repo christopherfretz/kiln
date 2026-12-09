@@ -1102,11 +1102,14 @@ things happened:
   `Provenance::EMPTY`.
 - **Parameter uses** (`param_uses(d, p)`): each body token naming
   parameter `p`, as `Use { tok, kind, in_va_opt }` with kind `Plain`,
-  `Stringized` (operand of `#`, or inside `#__VA_OPT__(...)`) or
-  `PasteOperand` (next to a `##` paste operator). The classifier is
-  `expand.rs`'s, by the same rules as substitution (a parameter directly
-  inside `__VA_OPT__( )` is `Plain`; the `##` before a `__VA_OPT__` pastes
-  its first result token).
+  `Stringized` (operand of `#` — even if also adjacent to `##` — or a
+  non-paste parameter inside `#__VA_OPT__(...)`) or `PasteOperand` (next
+  to a `##` or `%:%:` paste operator, including inside `#__VA_OPT__(...)`,
+  WP-5003). The classifier is `expand.rs`'s, by the same rules as
+  substitution (a parameter directly inside `__VA_OPT__( )` is `Plain`;
+  a non-paste parameter inside `#__VA_OPT__( )` is `Stringized`,
+  substituted pre-expanded before stringizing; the `##` before a
+  `__VA_OPT__` pastes its first result token).
 - **Expansions** (`exps()`, `exp(e)`): one per expansion, the empty ones
   and the builtin ones included. Per expansion: `def`; `name`, the name
   token's location; `end`, the location of the `)` (the name, for an
@@ -1826,8 +1829,10 @@ argument, where each plain use of the parameter copies it and the copy
 is followed in the invocation's stream (no plain use: `Dropped`). A
 collected argument token is followed through each use of its parameter
 in the result, in replacement-list order: `#x` gives `Stringized`, an
-operand of `##` gives the copy, followed, and the plain uses give the
-pre-expansion walk once (a token consumed in the pre-expansion,
+operand of `##` (`PasteOperand`, including inside `#__VA_OPT__( )`,
+WP-5003) gives the unexpanded copy, followed, and the plain uses
+(including non-paste `Stringized` uses inside `#__VA_OPT__( )`) give
+the pre-expansion walk once (a token consumed in the pre-expansion,
 `Invoked`, is reported once however many uses copy the result). A copy
 is found by its parameter token's location and its spelling in the
 source manager's argument entries; nothing is stored per token.

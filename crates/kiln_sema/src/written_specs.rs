@@ -709,9 +709,10 @@ impl Sema<'_, '_> {
 
     /// Records the instantiation-time resolution (or failure) of the dependent
     /// field designator at `loc` (WP-4256): a `SpecRef` and/or `SubstRef` row
-    /// when `field` is resolved, an unresolved row (or SFINAE key-scope poison)
-    /// when `field` is `None`, or a `SpecMiss` when the pattern entry is
-    /// missing.
+    /// when `field` is resolved, an unresolved row when `field` is `None` (in
+    /// SFINAE, an unresolved row in the failed attempt's key, so the attempt
+    /// commits rather than being dropped; WP-4979), or a `SpecMiss` when the
+    /// pattern entry is missing.
     pub(crate) fn note_written_spec_designator(
         &mut self,
         loc: Loc,
@@ -751,7 +752,7 @@ impl Sema<'_, '_> {
             }
             None if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_poison(k);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming_class, None);
                 }
             }
             None => {
@@ -986,6 +987,15 @@ impl Sema<'_, '_> {
             (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
         };
         let Some(qid) = target else {
+            // The template arguments of a component the definition already
+            // bound failed (`::lib::id<typename C::iterator>::type`,
+            // `O::In<...>::type`): that component and every one to its left
+            // name what they named at the definition, so the attempt owes no
+            // prefix row, and the failure is the argument's own lookup row.
+            // Poisoning here dropped the attempt's key (WP-4979).
+            if stop_loc.is_some() && !mark_unresolved && self.qualifier_chain_bound(w, prefix) {
+                return;
+            }
             self.poison_failed_lookup_prefix();
             return;
         };
@@ -1013,6 +1023,38 @@ impl Sema<'_, '_> {
         } else if key.is_none() && mark_unresolved {
             self.note_skip_failed_lookup(qid);
         }
+    }
+
+    /// True when no qualifier entry of `w` can take a row from a failed
+    /// substitution of its prefix `prefix`
+    /// ([`Self::note_written_spec_qualifiers`] rows only dependent entries
+    /// and components formed again from an object's class): every written
+    /// qualifier was bound at the definition (fail-closed on a
+    /// `decltype(...)::` or splice head).
+    fn qualifier_chain_bound(&self, w: WrittenRefId, prefix: Option<NnsId>) -> bool {
+        let refs = &self.ast.written_refs;
+        let mut link = refs.get(w).qualifier;
+        for _ in 0..64 {
+            let QualLink::Entry(qid) = link.link() else { break };
+            let q = refs.get(qid);
+            if q.entity.is_none() || q.flags & REF_DEPENDENT != 0 {
+                return false;
+            }
+            link = q.qualifier;
+        }
+        // A `decltype(...)::` or splice head's operand is not walked here.
+        if matches!(link.link(), QualLink::Entry(_) | QualLink::Specifier) {
+            return false;
+        }
+        let mut cur = prefix;
+        for _ in 0..64 {
+            let Some(c) = cur else { return true };
+            if self.templ.relooked_nns.contains(&c) {
+                return false;
+            }
+            cur = self.ast.types.nns_prefix(c);
+        }
+        false
     }
 
     /// True when `nns` contains any still-dependent or unsubstituted

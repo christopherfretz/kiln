@@ -632,8 +632,8 @@ impl Walk<'_> {
             let sub = match u.kind {
                 ParamUse::Stringized if hashed => Sub::Str,
                 ParamUse::PasteOperand => Sub::Paste,
-                // Inside `#__VA_OPT__( )` the pre-expanded argument is
-                // substituted and its copies stringized.
+                // Inside `#__VA_OPT__( )`, non-paste parameters are
+                // substituted pre-expanded and their copies stringized.
                 _ => Sub::Plain,
             };
             v.push((u.tok, sub));

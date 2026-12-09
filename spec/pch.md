@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 295)
+u32 FORMAT_VERSION                      little-endian (now 296)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -384,6 +384,10 @@ locations, so a span in a restored prefix taking one in is `Made`). The
 query tables (`written`) are not written (`#[snap(skip)]`). WP-4975 makes
 `MacroDef`'s flags and `PpRecord::flags` atomics and shares definitions
 as `Arc`s.
+
+Version 296 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+`RegionPart::BaseClause` spans in `WrittenRefsSection` (spec/ast.md §18.14)
+and bumps `SATISFACTION_KEY_POLICY` to `"13"`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
