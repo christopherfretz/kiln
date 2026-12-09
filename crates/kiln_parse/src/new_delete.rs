@@ -58,16 +58,13 @@ impl Parser<'_, '_> {
     fn parse_new_expr(&mut self, global: bool, start: Loc) -> PExpr {
         let kw = self.bump().span;
         let mut placement = None;
-        let mut ty_place = None;
+        let mut ty_head = None;
         let tid = if self.at(Punct::LParen) {
             let open = self.loc();
             if self.paren_is_type_id(self.pos() + 1) {
                 self.bump();
-                let ty_mark = self.s.written_place_mark();
-                let tid = self.parse_paren_new_type_id(open)?;
-                if !self.s.base_type_has_no_written_type_ref(tid.base) {
-                    ty_place = self.s.written_type_place_since(ty_mark);
-                }
+                let (tid, head) = self.parse_paren_new_type_id(open)?;
+                ty_head = head;
                 Some(tid)
             } else {
                 self.bump();
@@ -86,22 +83,17 @@ impl Parser<'_, '_> {
             Some(t) => t,
             None if placement.is_some() && self.at(Punct::LParen) => {
                 let open = self.bump().span.lo;
-                let ty_mark = self.s.written_place_mark();
-                let t = self.parse_paren_new_type_id(open)?;
-                if !self.s.base_type_has_no_written_type_ref(t.base) {
-                    ty_place = self.s.written_type_place_since(ty_mark);
-                }
+                let (t, head) = self.parse_paren_new_type_id(open)?;
+                ty_head = head;
                 t
             }
             None => {
-                let ty_mark = self.s.written_place_mark();
-                let t = self.parse_new_type_id()?;
-                if !self.s.base_type_has_no_written_type_ref(t.base) {
-                    ty_place = self.s.written_type_place_since(ty_mark);
-                }
+                let (t, head) = self.parse_new_type_id()?;
+                ty_head = head;
                 t
             }
         };
+        let ty_place = self.s.performer_from_type_head(ty_head);
         let mut end = self.tok_at(self.pos().saturating_sub(1)).span.lo;
         let init = if self.at(Punct::LParen) {
             let open = self.bump().span.lo;
@@ -305,7 +297,10 @@ impl Parser<'_, '_> {
 
     /// `( type-id )` after the `(`: an ordinary abstract declarator (its
     /// first array bound, if any, is still the allocated array's bound).
-    fn parse_paren_new_type_id(&mut self, open: Loc) -> Option<NewTypeId> {
+    fn parse_paren_new_type_id(
+        &mut self,
+        open: Loc,
+    ) -> Option<(NewTypeId, Option<kiln_sema::performer::TypeHead>)> {
         let loc = self.loc();
         // A class definition here is parsed, then rejected by the
         // declarator (clang's `CXXNew` context, [dcl.type.general]/3).
@@ -323,11 +318,11 @@ impl Parser<'_, '_> {
         let base = if ds.tag_rejected { QualType::ERROR } else { self.s.type_from_declspec(&ds) };
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
         let loc = ds.type_loc.unwrap_or(loc);
-        Some(NewTypeId { base, declarator: d, loc, parenthesized: true })
+        Some((NewTypeId { base, declarator: d, loc, parenthesized: true }, ds.type_head))
     }
 
     /// new-type-id: type-specifier-seq new-declarator(opt).
-    fn parse_new_type_id(&mut self) -> Option<NewTypeId> {
+    fn parse_new_type_id(&mut self) -> Option<(NewTypeId, Option<kiln_sema::performer::TypeHead>)> {
         let loc = self.loc();
         // A type-specifier-seq here admits no class-specifier: `new
         // struct S {}` allocates `S` with an initializer.
@@ -343,7 +338,7 @@ impl Parser<'_, '_> {
         let base = self.s.type_from_declspec(&ds);
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
         let loc = ds.type_loc.unwrap_or(loc);
-        Some(NewTypeId { base, declarator: d, loc, parenthesized: false })
+        Some((NewTypeId { base, declarator: d, loc, parenthesized: false }, ds.type_head))
     }
 
     /// new-declarator: ptr-operator new-declarator(opt) |

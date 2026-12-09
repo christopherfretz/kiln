@@ -500,7 +500,7 @@ impl Sema<'_, '_> {
             .collect();
         let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
         for b in bases {
-            let bplace = self.base_type_place(c, b);
+            let bplace = self.base_type_performer(c, b);
             if !self.with_selection_place(bplace, |s| {
                 s.special_member_is_constexpr(b, k, rhs, Quals::NONE)
             }) {
@@ -1507,7 +1507,7 @@ impl Sema<'_, '_> {
             let sel = if let Some(f) = field {
                 self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs))
             } else {
-                let place = self.base_type_place(d, c);
+                let place = self.base_type_performer(d, c);
                 self.with_selection_place(place, |s| s.select_special(c, k, rhs, lhs))
             };
             match sel {

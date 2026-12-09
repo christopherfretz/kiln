@@ -443,7 +443,7 @@ impl Sema<'_, '_> {
             && let Some(c) = res
             && !self.is_err_expr(c)
         {
-            self.note_token_less_converting_ctor(c, c)
+            self.note_token_less_converting_ctor(c, c).map(|id| (id, self.ast.exprs.get(c).loc()))
         } else {
             None
         };
@@ -455,7 +455,7 @@ impl Sema<'_, '_> {
         &mut self,
         collecting: bool,
         direct_at: Option<Loc>,
-        tl_id: Option<kiln_ast::written_refs::TokenLessId>,
+        tl_id: Option<(kiln_ast::written_refs::TokenLessId, Loc)>,
     ) {
         if !collecting {
             return;
@@ -465,9 +465,9 @@ impl Sema<'_, '_> {
             self.recycle_attempt_vec(attempts);
             return;
         }
-        if let Some(id) = tl_id {
+        if let Some((id, head)) = tl_id {
             self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+                crate::performer::Performer::conversion(id, head),
                 attempts,
             );
         } else {
@@ -1637,17 +1637,7 @@ impl Sema<'_, '_> {
         }
         if self.field_has_nsdmi(f) {
             let ctx = self.context();
-            let place = self.current_selection_place();
-            let collecting = self.push_attempt_collector();
             let res = self.default_member_init(f, ctx, at);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-            if !attempts.is_empty() {
-                if let Some(p) = place {
-                    self.attach_selection_attempts(p, attempts);
-                } else {
-                    self.propagate_selection_attempts(attempts);
-                }
-            }
             if let Some(e) = res {
                 self.note_default_use(e, f, at);
                 return e;

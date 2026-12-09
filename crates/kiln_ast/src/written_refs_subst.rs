@@ -18,12 +18,12 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     AdlSet, AttemptOwner, DeductionExtra, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RegionPart, RegionSpan, RootSlot,
-    RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind, SubstAccountCommit,
-    SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, TOKEN_LESS_DEAD, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
-    dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -885,7 +885,7 @@ impl WrittenRefs {
             }
             (AttemptOwner::Entity { entity, synth_class }, SelectionPlace::TokenLess(tl)) => {
                 let row = self.token_less(tl);
-                if row.role == super::TokenLessRole::DefaultedCmpMember
+                if row.role == TokenLessRole::DefaultedCmpMember
                     && matches!(
                         row.cause,
                         super::TokenLessCause::Decl(d) if first(d) == first(entity)
@@ -893,7 +893,7 @@ impl WrittenRefs {
                 {
                     true
                 } else if let Some(cls) = synth_class
-                    && row.role == super::TokenLessRole::LambdaCapture
+                    && row.role == TokenLessRole::LambdaCapture
                     && matches!(
                         row.cause,
                         super::TokenLessCause::Decl(d)
@@ -940,10 +940,150 @@ impl WrittenRefs {
         }
     }
 
+    /// True when `place` is a row that records its selected outcome (a call,
+    /// member, operator, or ud-suffix row with a resolved entity or builtin
+    /// flag; a token-less row that records a selected function/builtin rather
+    /// than an on-demand site anchor or tuple-trait type; or an enclosing
+    /// substitution key). Type rows, `SpecEntry` places, and on-demand site
+    /// rows with `entity=(none)` return `false` (§18.14.12).
+    #[must_use]
+    pub fn place_records_selection(&self, place: SelectionPlace) -> bool {
+        if !self.is_selection_place_live(place) {
+            return false;
+        }
+        match place {
+            SelectionPlace::Written(id) => {
+                let r = self.get(id);
+                matches!(
+                    r.role,
+                    RefRole::Expr | RefRole::Member | RefRole::Operator | RefRole::UdSuffix
+                ) && (r.entity.is_some() || r.flags & REF_BUILTIN != 0)
+            }
+            SelectionPlace::Spec(sid) => {
+                let sr = self.spec(sid);
+                let r = self.get(sr.entry);
+                matches!(
+                    r.role,
+                    RefRole::Expr | RefRole::Member | RefRole::Operator | RefRole::UdSuffix
+                ) && (sr.entity.is_some() || sr.flags & SPEC_BUILTIN != 0)
+            }
+            SelectionPlace::SpecEntry { .. } => false,
+            SelectionPlace::TokenLess(tl) => {
+                let row = self.token_less(tl);
+                if matches!(row.role, TokenLessRole::TupleSize | TokenLessRole::TupleElement) {
+                    return false;
+                }
+                if row.entity.is_some() {
+                    return true;
+                }
+                matches!(
+                    row.role,
+                    TokenLessRole::BuiltinConversion | TokenLessRole::DefaultedCmpMember
+                )
+            }
+            SelectionPlace::Subst(_) => true,
+        }
+    }
+
+    /// Checks whether `place`'s row location matches `head` (accepting either
+    /// `range.lo` or `expr_lo` when `written_range` normalized a cross-space
+    /// macro range). Returns `Some(row_loc)` on mismatch, `None` on match or
+    /// for `SelectionPlace::Subst`.
+    #[must_use]
+    pub fn selection_place_head_mismatch(&self, place: SelectionPlace, head: Loc) -> Option<Loc> {
+        if !self.is_selection_place_live(place) {
+            return None;
+        }
+        match place {
+            SelectionPlace::Written(id) | SelectionPlace::SpecEntry { entry: id, .. } => {
+                let row_loc = self.get(id).range.lo;
+                (row_loc != head && self.expr_lo(id) != Some(head)).then_some(row_loc)
+            }
+            SelectionPlace::Spec(sid) => {
+                let id = self.spec(sid).entry;
+                let row_loc = self.get(id).range.lo;
+                (row_loc != head && self.expr_lo(id) != Some(head)).then_some(row_loc)
+            }
+            SelectionPlace::TokenLess(tl) => {
+                let row_loc = self.token_less(tl).loc;
+                (row_loc != head).then_some(row_loc)
+            }
+            SelectionPlace::Subst(_) => None,
+        }
+    }
+
+    /// Records a link rejected because the linked row's location disagreed
+    /// with the performer's head location (`KILN_VERIFY_WRITTEN_REFS=1`;
+    /// §18.14.12), failing closed to [`PlaceIncomplete::Unplaced`].
+    pub fn note_misheaded_attempt(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        head: Loc,
+        row_loc: Loc,
+    ) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
+        self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+    }
+
+    /// Links rejected by the verifier head check (`(place, key, head, row_loc)`).
+    #[inline]
+    pub fn misheaded_attempt_links(&self) -> &[(SelectionPlace, SubstKeyId, Loc, Loc)] {
+        &self.subst.misheaded_attempt_links
+    }
+
+    /// Records the AST/token head location for a carried pattern-place node
+    /// (written only from a `Performer`'s head location, never from a row).
+    #[inline]
+    pub fn note_pattern_head(&mut self, node: PatternNode, head: Loc) {
+        if self.subst_keys_on() && head.is_valid() {
+            self.subst.pattern_heads.insert(node, head);
+        }
+    }
+
+    /// The carried AST/token head location recorded for `node`, if any.
+    #[inline]
+    pub fn pattern_head(&self, node: PatternNode) -> Option<Loc> {
+        self.subst.pattern_heads.get(&node).copied()
+    }
+
+    /// All carried `(PatternNode, Loc)` head entries sorted by node, for carriage.
+    pub fn sorted_pattern_heads(&self) -> Vec<(PatternNode, Loc)> {
+        let mut out: Vec<_> = self.subst.pattern_heads.iter().map(|(&n, &l)| (n, l)).collect();
+        out.sort_unstable_by_key(|&(n, _)| n);
+        out
+    }
+
+    /// Increments the measurement counter of written rows created while a
+    /// declared performer was open in the same home.
+    #[inline]
+    pub fn note_written_row_under_declared_performer(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.written_rows_under_declared_performer =
+                self.subst.written_rows_under_declared_performer.saturating_add(1);
+        }
+    }
+
+    /// Count of written rows created while a declared performer was open in
+    /// the same home.
+    #[inline]
+    pub fn written_rows_under_declared_performer(&self) -> u64 {
+        self.subst.written_rows_under_declared_performer
+    }
+
     /// Marks `Deduction`/`PartialMatch` key `key` as `PLACE_INCOMPLETE` with
-    /// `reason` (§18.14.12, WP-4790 D2–D4), keeping the strongest severity
-    /// (`Unplaced < ConstEval < DeductionGuide`) so an exemption never hides a
-    /// non-exempt failure.
+    /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
+    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+    /// so an exemption never hides a stronger reason.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
@@ -965,24 +1105,50 @@ impl WrittenRefs {
             .or_insert(reason);
     }
 
-    /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any (D2–D4).
+    /// The `PLACE_INCOMPLETE` reason for `key`, if any (§18.14.12).
+    ///
+    /// Combines explicit per-key flags (`Unplaced`, `Unswept*`, `ConstEval`,
+    /// `DeductionGuide`, or carried `UnrecordedSelection`) with the derived
+    /// `UnrecordedSelection` check (a key whose linked places are all rows
+    /// that record no selected function is flagged `UnrecordedSelection`,
+    /// whereas linking any outcome-recording row clears `UnrecordedSelection`).
     #[inline]
     pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
-        self.subst.key_place_incomplete.get(&key).copied()
+        let explicit = self.subst.key_place_incomplete.get(&key).copied();
+        let places = self.subst_attempt_places(key);
+        if places.is_empty() {
+            return explicit;
+        }
+        if places.iter().any(|&p| self.place_records_selection(p)) {
+            if explicit == Some(PlaceIncomplete::UnrecordedSelection) { None } else { explicit }
+        } else {
+            let derived = PlaceIncomplete::UnrecordedSelection;
+            Some(match explicit {
+                Some(e) if e < derived => e,
+                _ => derived,
+            })
+        }
     }
 
-    /// True when `key` carries `PLACE_INCOMPLETE` (D2–D4).
+    /// True when `key` carries `PLACE_INCOMPLETE` (§18.14.12).
     #[inline]
     pub fn is_subst_place_incomplete(&self, key: SubstKeyId) -> bool {
-        self.subst.key_place_incomplete.contains_key(&key)
+        self.subst_place_incomplete(key).is_some()
     }
 
     /// All `(SubstKeyId, PlaceIncomplete)` flags sorted by key id for
     /// deterministic serialization.
     pub fn sorted_place_incomplete(&self) -> Vec<(SubstKeyId, PlaceIncomplete)> {
-        let mut out: Vec<_> =
-            self.subst.key_place_incomplete.iter().map(|(&k, &r)| (k, r)).collect();
-        out.sort_unstable_by_key(|&(k, _)| k);
+        let mut out = Vec::new();
+        for (idx, k) in self.subst.keys.iter().enumerate() {
+            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                continue;
+            }
+            let kid = SubstKeyId::from_index(idx);
+            if let Some(reason) = self.subst_place_incomplete(kid) {
+                out.push((kid, reason));
+            }
+        }
         out
     }
 
@@ -1041,6 +1207,11 @@ impl WrittenRefs {
             .entry(key)
             .and_modify(|s| s.push_unchecked(place))
             .or_insert(SmallIds::One(place));
+        if self.subst.key_place_incomplete.get(&key) == Some(&PlaceIncomplete::UnrecordedSelection)
+            && self.place_records_selection(place)
+        {
+            self.subst.key_place_incomplete.remove(&key);
+        }
     }
 
     /// Removes all candidate-attempt links attached to dropped `place`.
@@ -1359,6 +1530,7 @@ impl WrittenRefs {
         debug_assert!(t.keys.iter().all(|k| k.template.index() <= m.decls));
         let nodes = &self.spec_nodes;
         t.expanded_nodes.retain(|x| nodes.get(x).is_some_and(|id| id.index() < n));
+        t.pattern_heads.retain(|x, _| nodes.get(x).is_some_and(|id| id.index() < n));
         if !self.subst.attempts_by_place.is_empty()
             && (key_remap.is_some() || entries_truncated || tl_truncated)
         {
@@ -2275,7 +2447,32 @@ impl WrittenRefs {
             self.subst_dependent_no_account_commits()
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
+        self.dump_place_incomplete_census(&mut out);
+        let _ = writeln!(
+            out,
+            "census-written-rows-under-declared-performer {}",
+            self.written_rows_under_declared_performer()
+        );
         out
+    }
+
+    fn dump_place_incomplete_census(&self, out: &mut String) {
+        let mut counts = [0u64; PlaceIncomplete::ALL.len()];
+        for (id, k) in self.subst_keys() {
+            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                continue;
+            }
+            if let Some(reason) = self.subst_place_incomplete(id) {
+                counts[reason as usize] += 1;
+            }
+        }
+        for reason in PlaceIncomplete::ALL {
+            let n = counts[reason as usize];
+            if n != 0 {
+                let label = reason.reason_spelling().unwrap_or("unplaced");
+                let _ = writeln!(out, "census-place-incomplete {label} {n}");
+            }
+        }
     }
 
     fn dump_spec_miss_census(&self, out: &mut String) {
@@ -3484,11 +3681,13 @@ mod tests {
         ));
         assert!(t.rejected_attempt_links().is_empty());
 
-        // Case 19: linking a Unit Written place under Entity(other_entity) is
-        // rejected, sets PlaceIncomplete::Unplaced, and does not insert.
+        // Linking only a type row leaves the key non-proving (`UnrecordedSelection`),
+        // which outranks weaker exemptions (`DeductionGuide`), and a rejected link
+        // escalates to `Unplaced` without inserting.
         let entity_owner = AttemptOwner::Entity { entity: other_entity, synth_class: None };
+        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::UnrecordedSelection));
         t.note_place_incomplete(pm, PlaceIncomplete::DeductionGuide);
-        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::DeductionGuide));
+        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::UnrecordedSelection));
         assert!(!t.link_attempt(
             SelectionPlace::Written(e_unit),
             pm,

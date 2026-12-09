@@ -1150,11 +1150,12 @@ static_assert(__is_same(P<S>::Result, int));\n";
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
-        assert_eq!(lines.len(), 7, "{}", out.stdout);
+        assert_eq!(lines.len(), 8, "{}", out.stdout);
         assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
         assert!(lines[3].starts_with(&format!("keys  {key} place=")), "{}", lines[3]);
+        assert_eq!(lines[4], format!("keys  {key} place=unplaced reason=unrecorded-selection"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
-            assert_eq!(lines[4 + i], format!("keys  {key} root[{i}]={root}"));
+            assert_eq!(lines[5 + i], format!("keys  {key} root[{i}]={root}"));
         }
         lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
     };
@@ -10029,12 +10030,13 @@ fn wp4790_addendum_d10_exemptions_and_new_expr_pch_bmi_round_trip() {
     let d4_decls = "\
 template <class T> struct SP { using type = int; };
 template <class T> struct SP<T*> { using type = long; };
-template <class X, class Y> struct Pair { Pair(X, typename SP<Y*>::type); };
+template <class X, class Y> struct Pair { Pair(X); };
+template <class X, class Y> Pair(X, Y, typename SP<Y*>::type) -> Pair<X, Y>;
 template <class U> using A = Pair<U, int>;
 ";
-    let d4_hdr = format!("{d4_decls}inline void d4_preuse() {{ A a0(1, 2L); (void)a0; }}\n");
+    let d4_hdr = format!("{d4_decls}inline void d4_preuse() {{ A a0(1); (void)a0; }}\n");
     let d4_empty = "inline int d4_empty() { return 0; }\n";
-    let d4_main = "inline void d4_use() { A a1(3, 4L); (void)a1; }\n";
+    let d4_main = "inline void d4_use() { A a1(3); (void)a1; }\n";
     std::fs::write(dir.join("d4.h"), &d4_hdr).unwrap();
     std::fs::write(dir.join("d4_empty.cpp"), d4_empty).unwrap();
     std::fs::write(dir.join("d4_main.cpp"), d4_main).unwrap();
@@ -10863,6 +10865,266 @@ void use() { t2(); }
             stdlib.stdout.contains(needle),
             "stdlib dump missing `{needle}`:\n{}",
             stdlib.stdout
+        );
+    }
+}
+
+/// Addendum 2 PCH and BMI carriage for:
+/// - test (a): four decoy shapes across textual include, PCH, and BMI (head rows preserved, never decoy `Q`)
+/// - test (d): key touched at both a keyed site and an unswept site (`reason=unswept:type-head` carried across PCH & BMI)
+/// - `UnrecordedSelection`: `M x(a);` with only a type-row link (`reason=unrecorded-selection` carried across PCH & BMI),
+///   while `function_ref` call + conversion stays unflagged across PCH & BMI.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers PCH and BMI carriage for decoy shapes, unswept, and unrecorded-selection"
+)]
+fn selection_place_addendum2_pch_and_bmi_carry() {
+    let dir = scratch("wp4790-addendum2-carry");
+    let run23 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++23", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+
+    // 1. Test (a): decoy shapes in header/module template + consumer instantiation.
+    let a_decls = "\
+struct A {};
+struct Q { int x; };
+struct M {
+  M() = default;
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+template <class T> struct SP { int v; };
+template <class T> struct SP<T*> { int v; int w; };
+template <class T>
+void tmpl(A a) {
+  M __attribute__((aligned(sizeof(Q)))) y = a;
+  M __attribute__((aligned(sizeof(Q)))) z(a);
+  (void)sizeof(SP<T*>[sizeof(SP<T**>)]);
+  (void)alignof(SP<T*>[sizeof(Q)]);
+  auto* p1 = new SP<T*>[sizeof(Q)];
+  auto* p2 = new M[sizeof(Q)]{a};
+  (void)y; (void)z; (void)p1; (void)p2;
+}
+";
+    let a_main = "\
+void use_a(A a) {
+  M __attribute__((aligned(sizeof(Q)))) y = a;
+  (void)sizeof(SP<int*>[sizeof(Q)]);
+  auto* p1 = new SP<long*>[sizeof(Q)];
+  auto* p2 = new M[sizeof(Q)]{a};
+  tmpl<char>(a);
+  (void)y; (void)p1; (void)p2;
+}
+";
+    std::fs::write(dir.join("a.h"), format!("\n\n{a_decls}")).unwrap();
+    std::fs::write(
+        dir.join("a_mod.cppm"),
+        format!("export module a_mod;\nexport {{\n{a_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("a_text.cpp"), format!("\n{a_main}")).unwrap();
+    std::fs::write(dir.join("a_imp.cpp"), format!("import a_mod;\n{a_main}")).unwrap();
+
+    let a_text =
+        run23(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "a.h", "a_text.cpp"]);
+    run23(&["-x", "c++-header", "a.h", "-o", "a.pch"]);
+    let a_pch = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "a.pch",
+        "a_text.cpp",
+    ]);
+    assert!(
+        a_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        a_pch.stderr
+    );
+    assert_eq!(a_pch.stdout, a_text.stdout, "test (a) PCH must match textual include");
+
+    run23(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "a_mod.cppm",
+        "-o",
+        "a_mod.pcm",
+    ]);
+    let a_bmi = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=a_mod=a_mod.pcm",
+        "a_imp.cpp",
+    ]);
+    for (label, out) in [("text", &a_text.stdout), ("pch", &a_pch.stdout), ("bmi", &a_bmi.stdout)] {
+        assert!(!out.contains("reason=unplaced"), "test (a) {label} has Unplaced:\n{out}");
+        assert!(
+            out.contains("key=partial:SP@") && out.contains("<char *> place=spec-entry:template@"),
+            "test (a) {label} missing SP<char*> spec-entry head:\n{out}"
+        );
+        assert!(
+            out.contains("<char **> place=spec-entry:template@"),
+            "test (a) {label} missing SP<char**> spec-entry head:\n{out}"
+        );
+        assert!(
+            out.contains("key=partial:SP@") && out.contains("<int *> place=written:template@"),
+            "test (a) {label} missing SP<int*> written head:\n{out}"
+        );
+        assert!(
+            out.contains("key=partial:SP@") && out.contains("<long *> place=written:template@"),
+            "test (a) {label} missing SP<long*> written head:\n{out}"
+        );
+    }
+
+    // 2. Test (d): key touched at keyed + unswept site carries `reason=unswept:type-head`
+    //    identically across textual include, PCH, and BMI.
+    let d_decls = "\
+template <class T> struct Check { using type = int; int x; };
+template <class T> struct Check<T*> { using type = long; int x; int y; };
+struct FuncRef {
+  template <class F, class = typename Check<F*>::type>
+  FuncRef(const F&);
+};
+void take_ref(FuncRef);
+struct Tag {};
+inline void keyed_site(Tag t) { take_ref(t); }
+struct UnsweptSite {
+  alignas(Check<Tag*>) unsigned char buf[sizeof(Check<Tag*>)];
+};
+";
+    let d_empty = "inline int d_use() { return 0; }\n";
+    std::fs::write(dir.join("d.h"), d_decls).unwrap();
+    std::fs::write(dir.join("d_empty.cpp"), d_empty).unwrap();
+    std::fs::write(
+        dir.join("d_mod.cppm"),
+        format!("export module d_mod;\nexport {{\n{d_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("d_imp.cpp"), format!("import d_mod;\n{d_empty}")).unwrap();
+
+    let d_text =
+        run23(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d.h", "d_empty.cpp"]);
+    run23(&["-x", "c++-header", "d.h", "-o", "d.pch"]);
+    let d_pch = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d.pch",
+        "d_empty.cpp",
+    ]);
+    assert!(
+        d_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        d_pch.stderr
+    );
+    assert_eq!(d_pch.stdout, d_text.stdout, "test (d) PCH must match textual include");
+    assert!(
+        d_pch.stdout.contains("place=unplaced reason=unswept:type-head"),
+        "test (d) PCH must carry `reason=unswept:type-head`:\n{}",
+        d_pch.stdout
+    );
+
+    run23(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "d_mod.cppm",
+        "-o",
+        "d_mod.pcm",
+    ]);
+    let d_bmi = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d_mod=d_mod.pcm",
+        "d_imp.cpp",
+    ]);
+    assert!(
+        d_bmi.stdout.contains("place=unplaced reason=unswept:type-head"),
+        "test (d) BMI must carry `reason=unswept:type-head`:\n{}",
+        d_bmi.stdout
+    );
+
+    // 3. `UnrecordedSelection` carriage across PCH & BMI:
+    //    `M x(a);` carries `reason=unrecorded-selection`, while `function_ref`
+    //    call + conversion stays unflagged.
+    let ur_decls = "\
+struct A {};
+struct M {
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+inline void make_m(A a) { M x(a); (void)x; }
+template <class T> struct FFail {};
+struct FRef {
+  template <class F, class = typename FFail<F>::type> FRef(F&&);
+  template <class F> FRef(const F&);
+};
+struct Fn { void operator()() const; };
+void take_fref(FRef);
+inline void call_fref(Fn f) { take_fref(f); }
+";
+    let ur_empty = "inline int ur_use() { return 0; }\n";
+    std::fs::write(dir.join("ur.h"), ur_decls).unwrap();
+    std::fs::write(dir.join("ur_empty.cpp"), ur_empty).unwrap();
+    std::fs::write(
+        dir.join("ur_mod.cppm"),
+        format!("export module ur_mod;\nexport {{\n{ur_decls}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("ur_imp.cpp"), format!("import ur_mod;\n{ur_empty}")).unwrap();
+
+    let ur_text =
+        run23(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "ur.h", "ur_empty.cpp"]);
+    run23(&["-x", "c++-header", "ur.h", "-o", "ur.pch"]);
+    let ur_pch = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "ur.pch",
+        "ur_empty.cpp",
+    ]);
+    assert!(
+        ur_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        ur_pch.stderr
+    );
+    assert_eq!(ur_pch.stdout, ur_text.stdout, "UnrecordedSelection PCH must match textual include");
+
+    run23(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "ur_mod.cppm",
+        "-o",
+        "ur_mod.pcm",
+    ]);
+    let ur_bmi = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=ur_mod=ur_mod.pcm",
+        "ur_imp.cpp",
+    ]);
+    for (label, out) in
+        [("text", &ur_text.stdout), ("pch", &ur_pch.stdout), ("bmi", &ur_bmi.stdout)]
+    {
+        assert!(
+            out.lines().any(|l| {
+                l.contains("key=deduce:M::M(")
+                    && l.contains("place=unplaced reason=unrecorded-selection")
+            }),
+            "UnrecordedSelection {label}: M x(a) must carry reason=unrecorded-selection:\n{out}"
+        );
+        assert!(
+            !out.lines()
+                .any(|l| { l.contains("key=deduce:FRef::FRef(") && l.contains("place=unplaced") }),
+            "UnrecordedSelection {label}: FRef call+conversion must stay unflagged:\n{out}"
         );
     }
 }

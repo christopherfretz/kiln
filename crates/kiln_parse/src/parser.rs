@@ -2769,7 +2769,6 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return true;
         }
         let is_pack_index = self.ident().is_some();
-        let pack_mark = if is_pack_index { self.s.written_place_mark() } else { 0 };
         let (ty, link) = if is_pack_index {
             self.parse_pack_index_scope(loc)
         } else {
@@ -2781,7 +2780,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let require_complete = !self.peek_is(1, Punct::Star);
         let qual = if is_pack_index {
-            let qual_place = self.s.written_type_place_since(pack_mark);
+            let qual_place = match link.link() {
+                kiln_ast::written_refs::QualLink::Entry(id) => {
+                    Some(kiln_sema::performer::Performer::written_type(id, loc))
+                }
+                _ => None,
+            };
             ty.and_then(|t| {
                 self.s.with_selection_place(qual_place, |s| {
                     s.act_on_nested_name_decltype(t, loc, require_complete)
@@ -3477,7 +3481,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 let nns_place = (link != prev_link)
                     .then(|| match link.link() {
                         kiln_ast::written_refs::QualLink::Entry(id) => {
-                            Some(kiln_ast::written_refs::SelectionPlace::Written(id))
+                            Some(kiln_sema::performer::Performer::written_type(id, name_span.lo))
                         }
                         _ => None,
                     })
@@ -3604,9 +3608,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     };
                     let nns_place = (err_link != prev_link)
                         .then(|| match err_link.link() {
-                            kiln_ast::written_refs::QualLink::Entry(id) => {
-                                Some(kiln_ast::written_refs::SelectionPlace::Written(id))
-                            }
+                            kiln_ast::written_refs::QualLink::Entry(id) => Some(
+                                kiln_sema::performer::Performer::written_type(id, name_span.lo),
+                            ),
                             _ => None,
                         })
                         .flatten();
@@ -3630,7 +3634,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 let nns_place = (link != prev_link)
                     .then(|| match link.link() {
                         kiln_ast::written_refs::QualLink::Entry(id) => {
-                            Some(kiln_ast::written_refs::SelectionPlace::Written(id))
+                            Some(kiln_sema::performer::Performer::written_type(id, name_span.lo))
                         }
                         _ => None,
                     })

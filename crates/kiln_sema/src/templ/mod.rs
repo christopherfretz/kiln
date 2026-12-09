@@ -545,6 +545,11 @@ pub struct TemplState {
     /// Where each dependent type and nested-name-specifier component was
     /// written, sorted (§5.8; [`Sema::written_loc`]).
     pub(crate) written_locs: kiln_source::fx::FxHashMap<written::WrittenKey, Vec<Loc>>,
+    /// For multi-component template-id nested-name-specifiers whose
+    /// `WrittenKey::Nns(n)` location was shifted to the specifier start under
+    /// clang 22 compat (`std::remove_reference<T>::`), maps `(n, start_loc)`
+    /// to the component's own name token location (`remove_reference`).
+    pub(crate) nns_component_locs: kiln_source::fx::FxHashMap<(kiln_ast::NnsId, Loc), Loc>,
     /// Lazily-built expansion-order index of `written_locs` per key
     /// (`(raw_len, sorted)`), so expansion-order lookups with macro locations
     /// binary-search in `O(log N)` instead of scanning `written_locs` (WP-4477).

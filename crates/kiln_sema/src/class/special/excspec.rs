@@ -283,7 +283,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
-            let bplace = self.base_type_place(class, bc);
+            let bplace = self.base_type_performer(class, bc);
             if !self.with_selection_place(bplace, |s| {
                 s.visit_exc_subobject(bc, k, rhs, Quals::NONE, at, visit)
             }) {

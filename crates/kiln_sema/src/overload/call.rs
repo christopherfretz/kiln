@@ -278,19 +278,15 @@ impl Sema<'_, '_> {
         let r = self.resolve_unresolved_call_inner(callee, args, braced, &mut facts, explain);
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if let Some(w) = wref {
+            let head = self.ast.exprs.get(named).loc();
+            let perf = crate::performer::Performer::written_expr(w, head);
             if r.is_none() {
                 self.written_call_failed(w);
             }
             self.note_written_call_lookup(w, named, name, facts.as_ref());
-            self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Written(w),
-                attempts,
-            );
+            self.attach_selection_attempts(perf, attempts);
             if let Some((built_callee, _)) = r {
-                self.note_expr_row_place(
-                    built_callee,
-                    Some(kiln_ast::written_refs::SelectionPlace::Written(w)),
-                );
+                self.note_expr_row_place(built_callee, Some(perf));
             }
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;

@@ -267,8 +267,7 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let var_place =
-            if self.current_selection_place().is_none() { self.decl_type_place(v) } else { None };
+        let var_place = self.decl_type_performer(v);
         let pushed_place = self.push_selection_place(var_place);
         let mut ok = true;
         {

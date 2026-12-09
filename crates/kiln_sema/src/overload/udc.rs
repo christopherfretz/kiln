@@ -67,7 +67,6 @@ impl Sema<'_, '_> {
             return None;
         }
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let a = self.arg_info(e);
         let out = match self.try_implicit_conversion(&a, to, opts) {
             // An aggregate's [over.ics.list]/8 conversion is a list
@@ -84,8 +83,12 @@ impl Sema<'_, '_> {
         };
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
-                self.attach_selection_attempts(place, attempts);
+            let perf = out
+                .as_ref()
+                .and_then(|r| r.as_ref().ok().copied())
+                .and_then(|res| self.udc_performer_of_expr(res, e));
+            if let Some(perf) = perf {
+                self.attach_selection_attempts(perf, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);
             }

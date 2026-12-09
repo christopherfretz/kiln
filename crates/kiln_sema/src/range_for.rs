@@ -1190,8 +1190,7 @@ impl Sema<'_, '_> {
         if head.begin.is_none() {
             self.note_dependent_range_for_opers(stmt, head.loc, head.oper_set, head.pattern_stmt);
         } else if self.records_written_refs() {
-            let tl_mark = self.written_token_less_len();
-            self.note_token_less_range_for(
+            let begin_id = self.note_token_less_range_for(
                 stmt,
                 head.pattern_stmt,
                 head.loc,
@@ -1207,15 +1206,15 @@ impl Sema<'_, '_> {
             );
             if !head.range_attempts.is_empty() {
                 use kiln_ast::written_refs::TokenLessRole;
-                let place = self
-                    .written_token_less_place_since(tl_mark, |r| r == TokenLessRole::RangeBegin)
+                let perf = begin_id
+                    .map(|id| crate::performer::Performer::hook(id, head.loc))
                     .or_else(|| {
-                        self.existing_token_less_place(head.colon, TokenLessRole::RangeBegin)
+                        self.existing_token_less_performer(head.colon, TokenLessRole::RangeBegin)
                     })
                     .or_else(|| {
-                        self.existing_token_less_place(head.loc, TokenLessRole::RangeBegin)
+                        self.existing_token_less_performer(head.loc, TokenLessRole::RangeBegin)
                     });
-                if let Some(p) = place {
+                if let Some(p) = perf {
                     self.attach_selection_attempts(p, head.range_attempts);
                 } else {
                     self.finish_decl_init_attempts(

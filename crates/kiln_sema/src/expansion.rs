@@ -1369,7 +1369,6 @@ impl Substituter<'_, '_, '_> {
         // the per-expansion resolutions to the enclosing function
         // (spec/ast.md §18.9.2, WP-4313).
         let inst_depth = self.sema.inst.stack.len() as u32;
-        let outer_place = self.sema.current_selection_place();
         let wkey = (self.sema.records_written_refs()
             && self.sema.ast.written_refs.spec_key().is_none()
             && self.sema.alias_guide_scope.is_none()
@@ -1385,14 +1384,7 @@ impl Substituter<'_, '_, '_> {
             let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
             self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
         });
-        let projected_place = if wkey.is_some()
-            && let Some(kiln_ast::written_refs::SelectionPlace::Written(w)) = outer_place
-        {
-            self.sema.place_for_pattern_entry(w)
-        } else {
-            None
-        };
-        let pushed_place = self.sema.push_selection_place(projected_place);
+        let pushed_place = false;
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);

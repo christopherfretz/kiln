@@ -1464,22 +1464,24 @@ impl Sema<'_, '_> {
         let gro_ty = self.ety(gro);
         let mut result_decl = None;
         let mut return_stmt = None;
-        let ret_place = self.decl_type_place(f);
+        let ret_place = self.decl_type_performer(f);
         let gro_collecting = self.push_attempt_collector();
-        let gro_tl_mark = self.written_token_less_len();
+        let mut gro_conv_perf = None;
         let gro_ok: Option<ExprId> = (|| {
             if self.ast.types.is_void(ret) {
                 Some(self.act_on_full_expr(gro))
             } else if self.ast.types.is_void(gro_ty) {
-                let _ = self.with_selection_place(ret_place, |s| {
+                let c = self.with_selection_place(ret_place, |s| {
                     s.convert_for_init(gro, ret, ConvCtx::Return)
                 });
+                gro_conv_perf = self.udc_performer_of_expr(c, gro);
                 self.note_gro_declared(gro);
                 None
             } else if self.ast.types.same_type(gro_ty, ret) {
                 let v = self.with_selection_place(ret_place, |s| {
                     s.convert_for_init(gro, ret, ConvCtx::Return)
                 });
+                gro_conv_perf = self.udc_performer_of_expr(v, gro);
                 if self.is_err_expr(v) {
                     self.note_gro_declared(gro);
                     return None;
@@ -1525,6 +1527,7 @@ impl Sema<'_, '_> {
                     return None;
                 };
                 self.release(stash, Vec::new());
+                gro_conv_perf = self.udc_performer_of_expr(conv, r);
                 result_decl = Some(v);
                 return_stmt = Some(self.builder().return_stmt(Some(conv), None, floc));
                 Some(gro)
@@ -1532,8 +1535,7 @@ impl Sema<'_, '_> {
         })();
         let gro_attempts = if gro_collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !gro_attempts.is_empty() {
-            if let Some(place) = self.written_udc_token_less_place_since(gro_tl_mark).or(ret_place)
-            {
+            if let Some(place) = gro_conv_perf.or(ret_place) {
                 self.attach_selection_attempts(place, gro_attempts);
             } else {
                 self.finish_token_less_site_attempts(
@@ -1571,7 +1573,6 @@ impl Sema<'_, '_> {
                 return None;
             }
             let af_collecting = self.push_attempt_collector();
-            let af_tl_mark = self.written_token_less_len();
             let v = if self.ast.types.is_void(ret) {
                 call
             } else {
@@ -1581,9 +1582,7 @@ impl Sema<'_, '_> {
             };
             let af_attempts = if af_collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !af_attempts.is_empty() {
-                if let Some(place) =
-                    self.written_udc_token_less_place_since(af_tl_mark).or(ret_place)
-                {
+                if let Some(place) = self.udc_performer_of_expr(v, call).or(ret_place) {
                     self.attach_selection_attempts(place, af_attempts);
                 } else {
                     self.finish_token_less_site_attempts(

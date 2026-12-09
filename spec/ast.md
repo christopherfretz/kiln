@@ -13141,6 +13141,34 @@ special-member, type-trait, and partial-specialization match attempts:
   leak outward to the caller, requester, or an enclosing scope. Debug assertion
   I5 verifies in the note path that when no home boundary separates a collector
   from the current point, the collector's home equals the current home.
+- **Head-or-refuse invariant, `Performer`, and `TypeHead`:** every link's place
+  is the **head row** of the construct that performed the selection — never a
+  row inside an operand, array bound, attribute argument, or template argument
+  of that construct — obtained from a handle returned by the creator of that
+  row (directly, or via a node-keyed map written from such a handle). No
+  function derives a place by scanning a range of a row table or by reading an
+  ambient declared place outside the routing module.
+  - A `Performer` value (private fields `{ place, head, kind }`, constructed
+    only in `crates/kiln_sema/src/performer.rs`) carries the optional
+    `SelectionPlace`, the performing AST node or token location `head` (always
+    read from the AST/token, never from the row), and its `SiteKind`.
+  - A `TypeHead { row, name_loc }` is populated by the type-specifier parser
+    when it records that specifier's row and carried as a field on `DeclSpec`,
+    `ParsedTypeId`, `BaseSpecInfo`, and `MemInitInfo` (never ambient parser or
+    sema state).
+  - Conversions (`note_token_less_converting_ctor`,
+    `note_token_less_conversion_fn`) return the `TokenLessId` they created so
+    callers build a `Performer` directly from that id and the construct's head
+    `Loc`.
+  - Collectors, declared places, and node-keyed recorders take a `Performer`. A
+    construct that does not yet carry a handle passes
+    `Performer::unswept(kind)` (`place = None`), which flags every attempted
+    key with its `Unswept*` reason rather than guessing a row.
+  - Template instantiations carry pattern-head locations alongside
+    `PatternNode` entries (`pattern_heads`) and dependent NNS component token
+    locations (`Templates::nns_component_locs`) across PCH and BMI so
+    replayed `Spec` / `SpecEntry` performers carry the exact pattern head
+    `Loc` without reading from any row.
 - **Routing rules (R1–R5):**
   - *R1 (direct note):* attempts noted in `Exempt(r)` mark `PLACE_INCOMPLETE(r)`;
     attempts in `Key(s)` go to the innermost collector in `s` or `s.attempt_keys`;
@@ -13189,14 +13217,15 @@ special-member, type-trait, and partial-specialization match attempts:
     alongside `M(const M&)`):
     - `return e;` and `return {...};` (plus GNU statement-expression result
       copy-initialization `({ ...; e; })`): the conversion's UDC `TokenLess`
-      row (`written_udc_token_less_place_since`) when a user-defined conversion
-      occurs, else an on-demand `TokenLessRole::ReturnInit` row at the `return`
-      keyword (or at the result expression's start for GNU statement
-      expressions), emitted only when substitution keys are enabled and an
-      attempt occurs. Inside instantiations, `e` is substituted before the
-      return's copy-init runs (R5), so `return new T(x);` and `return new auto(x);`
-      keep their `new`-expression initialization on `new`'s type/`NewInit`
-      place and allocation on `new`'s operator place (D9).
+      row (from the `TokenLessId` returned by the conversion recorder) when a
+      user-defined conversion occurs, else an on-demand `TokenLessRole::ReturnInit`
+      row at the `return` keyword (or at the result expression's start for GNU
+      statement expressions), emitted only when substitution keys are enabled
+      and an attempt occurs. Inside instantiations, `e` is substituted before
+      the return's copy-init runs (R5), so `return new T(x);` and
+      `return new auto(x);` keep their `new`-expression initialization on
+      `new`'s type/`NewInit` place and allocation on `new`'s operator place
+      (D9).
     - `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`,
       and type-query / type-trait operands without a written type ref (such as
       `sizeof(decltype(e))`, `typeid(decltype(e))`, or `__is_trivially_copyable(decltype(e))`):
@@ -13329,15 +13358,53 @@ special-member, type-trait, and partial-specialization match attempts:
     for `Alias`/`DefaultArg`/`Satisfaction`, and — when `outer_key` is itself a
     `Deduction` or `PartialMatch` key — recursively the selections at all of
     `outer_key`'s own linked places).
-- **Completeness and `PLACE_INCOMPLETE` rule:** every `Deduction` or
-  `PartialMatch` key that carries `PLACE_INCOMPLETE` (whether `Unplaced`,
-  `ConstEval` for constant evaluation outside any frame, or `DeductionGuide` for
-  implicit deduction-guide building), or that has no linked place, **proves
+- **Completeness, `PLACE_INCOMPLETE`, and consumer contract:** every
+  `Deduction` or `PartialMatch` key carries a per-key completeness mark read via
+  `WrittenRefs::subst_place_incomplete(key) -> Option<PlaceIncomplete>` (and
+  printed in the dump as `place=unplaced` or `place=unplaced reason=<reason>`).
+  `PlaceIncomplete` variants are ordered strictly by precedence (lower numeric
+  tag wins on merge; any unknown reason byte read from a PCH or BMI image fails
+  closed to `Unplaced`):
+  1. `Unplaced` (tag `0`, dump `place=unplaced`): no performer was open, a link
+     was rejected by the sink, or a head check failed (`"misheaded link"`).
+     Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+  2. `UnsweptTypeHead` (tag `1`, dump `place=unplaced reason=unswept:type-head`):
+     a type-headed construct whose type specifier did not hand over a handle.
+  3. `UnsweptSpecReplay` (tag `2`, dump `place=unplaced reason=unswept:spec-replay`):
+     an instantiation replay whose pattern head is not keyed.
+  4. `UnsweptHook` (tag `3`, dump `place=unplaced reason=unswept:hook`):
+     a compiler-initiated hook whose row id is not handed over.
+  5. `UnsweptAmbient` (tag `4`, dump `place=unplaced reason=unswept:ambient`):
+     a selection that would otherwise have borrowed an ambient declared place.
+  6. `UnrecordedSelection` (tag `5`, dump `place=unplaced reason=unrecorded-selection`):
+     a key that has linked places and no higher-precedence flag, but whose
+     linked places are **only** rows that record no selected function/builtin
+     (type/NNS/template rows, `SpecEntry` rows, and on-demand `TokenLess` rows
+     whose `entity` is `None`, such as `decl-init`, `return-init`, `throw-init`,
+     `new-init`, `lambda-capture`, `decltype-scope`, `type-query`, or
+     `conditional-arm` without a recorded function). If the key also links at
+     **any** row that records a selected function/builtin (a resolved call,
+     operator, converting constructor, conversion function, or hook row) or at
+     `Subst(outer_key)`, `UnrecordedSelection` does not apply and the key stays
+     proving (`None`).
+  7. `ConstEval` (tag `6`, dump `place=unplaced reason=const-eval`): constant
+     evaluation outside any instantiation/synth frame.
+  8. `DeductionGuide` (tag `7`, dump `place=unplaced reason=deduction-guide`):
+     alias-template CTAD guide building.
+
+  Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
+  is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
+  `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
+  `unswept:ambient`, and `unrecorded-selection`, which consumers map to a
+  non-waivable fail-closed cause), or that has no linked place, **proves
   nothing** — any difference in such a key must be treated as a real change.
-  When a `Deduction` or `PartialMatch` key has no `PLACE_INCOMPLETE` flag and
-  multiple linked places in `subst_attempt_places(key)`, a consumer accepting a
-  difference in that attempt key **must** verify that the selection compares
-  equal at **all** linked places — never at only one place.
+  The `unswept:*` mark belongs to the key and is sticky: one unswept site makes
+  the key non-proving at all of its sites (outranking `UnrecordedSelection`,
+  `ConstEval`, and `DeductionGuide`), and its remaining links are not evidence.
+  When a `Deduction` or `PartialMatch` key has `subst_place_incomplete(key) ==
+  None` and multiple linked places in `subst_attempt_places(key)`, a consumer
+  accepting a difference in that attempt key **must** verify that the selection
+  compares equal at **all** linked places — never at only one place.
 - **Bidirectional O(1) lookup and storage:** links and `place_incomplete` flags
   are stored inside `SubstTable` (two `FxHashMap`s indexed by `SelectionPlace`
   and `SubstKeyId` using inline-one `SmallIds` payloads, plus a sparse
@@ -13370,26 +13437,40 @@ special-member, type-trait, and partial-specialization match attempts:
   place, sorted deterministically by place (`written:<role>@<pos>[(exp=<exp>)]`,
   `spec:<role>@<pos> in=<spec>`, `spec-entry:<role>@<pos> in=<spec>`,
   `tokenless:<role>[#<index>]@<pos>[ in=<spec>]`, or `subst:<header>`), plus
-  `place=unplaced` / `place=unplaced reason=const-eval` /
-  `place=unplaced reason=deduction-guide` when `PLACE_INCOMPLETE` is set.
+  `place=unplaced` (for `Unplaced`) or `place=unplaced reason=<reason>` (for
+  `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
+  `unswept:ambient`, `unrecorded-selection`, `const-eval`, or
+  `deduction-guide`) when `subst_place_incomplete(key)` is `Some(_)`.
   Non-keys dumps (`-fkiln-dump-written-refs` without `-fkiln-written-ref-keys`)
-  are unchanged.
-- **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`):** verifies (1) bidirectional
-  consistency between `subst_attempts_at` and `subst_attempt_places`, live and
-  in-bounds places, `Deduction`/`PartialMatch` key kind restriction, and
-  absence of self-links (`SelectionPlace::Subst(k) -> k`); (2) owner agreement
-  (zero rejected links from `sink_attempt` / `link_attempt`, verified in
-  isolation via the hidden `fault_no_boundary` test hook); (3) zero dangling
-  `expr_attempts` hand-overs at home exit or end-of-TU; and (4) completeness
-  (every committed `Deduction` and `PartialMatch` key has either at least one
-  linked selection place with no `Unplaced` flag, or an explicit
-  `ConstEval`/`DeductionGuide` exemption when `subst_keys_complete()`).
-- **Carriage:** PCH snapshots (`FORMAT_VERSION = 279`, `subst_place_attempts`,
-  `subst_place_incomplete`, and
+  are unchanged. Under `-fkiln-dump-written-ref-census`, `dump_subst_census`
+  also prints per-reason `census-place-incomplete <reason> <count>` counts and
+  `census-written-rows-under-declared-performer <count>`.
+- **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
+  bidirectional consistency between `subst_attempts_at` and
+  `subst_attempt_places`, live and in-bounds places, `Deduction`/`PartialMatch`
+  key kind restriction, and absence of self-links
+  (`SelectionPlace::Subst(k) -> k`); (2) owner agreement (zero rejected links
+  from `sink_attempt` / `link_attempt`, verified in isolation via the hidden
+  `fault_no_boundary` test hook); (3) **head agreement**: whenever `sink_attempt`
+  links a `Performer` with a concrete place, the linked row's location must
+  equal `performer.head`; any mismatch records a `"misheaded link"`, refuses
+  the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification;
+  (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
+  (5) completeness (every committed `Deduction` and `PartialMatch` key has
+  either at least one linked selection place with no `Unplaced` flag, or an
+  accepted non-`Unplaced` reason — `Unswept*`, `UnrecordedSelection`,
+  `ConstEval`, or `DeductionGuide` — when `subst_keys_complete()`). Per-suite
+  ceilings on `unswept:*` and `unrecorded-selection` keys are tracked in
+  `tests/written_refs_census/unswept-ratchet.txt` and enforced by
+  `cargo xtask written-refs census --check` (a count may only fall, an unlisted
+  reason with count > 0 fails, and a reason that reaches zero is removed).
+- **Carriage:** PCH snapshots (`FORMAT_VERSION = 282`, `subst_place_attempts`,
+  `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
-  module declaration images (`IMAGE_VERSION = 187`, `place_attempts`,
-  `place_incomplete`, and `nodes` tags `5`–`9`) carry, remap, and validate all
-  live links and incomplete flags.
+  module declaration images (`IMAGE_VERSION = 190`, `place_attempts`,
+  `place_incomplete` with tags `0`–`7` failing closed on unknown bytes,
+  `pattern_heads`, `Key::NnsHead` tag `4`, and `nodes` tags `5`–`9`) carry,
+  remap, and validate all live links and incomplete flags.
 
 ### 18.15 Token-less selections (WP-3706)
 

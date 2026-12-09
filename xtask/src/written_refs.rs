@@ -125,6 +125,11 @@ pub(crate) struct CensusReport {
     pub inert_key_commits: u64,
     pub dependent_no_account_commits: u64,
     pub failed_run_no_remark: u64,
+    /// Counts of `PLACE_INCOMPLETE` keys grouped by reason label
+    /// (`unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
+    pub place_incomplete_by_reason: BTreeMap<String, u64>,
+    /// Number of written rows pushed while a declared performer was open in the same home.
+    pub written_rows_under_declared_performer: u64,
     pub kinds: BTreeMap<String, KindStats>,
     /// Grouped by `(template, frame)`.
     pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
@@ -136,6 +141,150 @@ pub(crate) struct CensusReport {
 
 const SPEC_MISS_FRAMES: [&str; 5] =
     ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+
+/// File name of the per-suite upper-bound ratchet under `tests/written_refs_census/`.
+const UNSWEPT_RATCHET_FILE: &str = "unswept-ratchet.txt";
+
+/// `PLACE_INCOMPLETE` reason labels tracked by the ratchet (non-proving
+/// `unswept:*` site kinds plus `unrecorded-selection`).
+const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
+    "unswept:type-head",
+    "unswept:spec-replay",
+    "unswept:hook",
+    "unswept:ambient",
+    "unrecorded-selection",
+];
+
+/// Committed per-suite ceilings for `unswept:*` and `unrecorded-selection`
+/// place-incomplete keys.
+///
+/// Format:
+/// ```text
+/// [suite-name]
+/// unswept:spec-replay = 17
+/// unrecorded-selection = 729
+/// ```
+/// Rules:
+/// - A count may only stay equal or fall; rising above the ceiling fails.
+/// - An unlisted reason with observed count > 0 fails (implicit ceiling 0).
+/// - A listed reason with ceiling 0 fails (a kind that reaches zero must be removed).
+/// - Any observed `unplaced` key (> 0) always fails.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnsweptRatchet {
+    pub suites: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+impl UnsweptRatchet {
+    pub(crate) fn parse_text(text: &str) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut cur_suite: Option<String> = None;
+        for (idx, raw) in text.lines().enumerate() {
+            let lineno = idx + 1;
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                let name = rest.trim();
+                if name.is_empty() {
+                    return Err(format!("unswept ratchet line {lineno}: empty suite header"));
+                }
+                cur_suite = Some(name.to_owned());
+                out.suites.entry(name.to_owned()).or_default();
+                continue;
+            }
+            let Some(suite) = &cur_suite else {
+                return Err(format!("unswept ratchet line {lineno}: entry outside [suite] header"));
+            };
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(format!("unswept ratchet line {lineno}: expected `reason = count`"));
+            };
+            let reason = k.trim();
+            if !RATCHETED_PLACE_INCOMPLETE_REASONS.contains(&reason) {
+                return Err(format!(
+                    "unswept ratchet line {lineno}: unknown ratcheted reason `{reason}`"
+                ));
+            }
+            let count: u64 = v.trim().parse().map_err(|e| {
+                format!("unswept ratchet line {lineno}: bad count `{}`: {e}", v.trim())
+            })?;
+            if count == 0 {
+                return Err(format!(
+                    "unswept ratchet line {lineno}: `{suite}` lists `{reason} = 0`; remove kinds that have reached zero"
+                ));
+            }
+            out.suites.entry(suite.clone()).or_default().insert(reason.to_owned(), count);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn format_text(&self) -> String {
+        let mut out = String::from(
+            "# Per-suite upper bounds on non-proving place-incomplete keys\n\
+             # (`unswept:*` and `unrecorded-selection`).\n\
+             # A count may only fall; an unlisted reason with count > 0 fails;\n\
+             # a reason that reaches zero must be removed.\n",
+        );
+        for (suite, reasons) in &self.suites {
+            let _ = writeln!(out, "\n[{suite}]");
+            for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+                if let Some(&n) = reasons.get(reason)
+                    && n != 0
+                {
+                    let _ = writeln!(out, "{reason} = {n}");
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn update_suite(&mut self, suite: &str, rep: &CensusReport) {
+        let mut entry = BTreeMap::new();
+        for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+            let n = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            if n != 0 {
+                entry.insert(reason.to_owned(), n);
+            }
+        }
+        self.suites.insert(suite.to_owned(), entry);
+    }
+
+    pub(crate) fn check_suite(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
+        let mut errs = Vec::new();
+        let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
+        if unplaced != 0 {
+            errs.push(format!("{suite}: observed {unplaced} `unplaced` key(s) (must be 0)"));
+        }
+        let Some(ceilings) = self.suites.get(suite) else {
+            errs.push(format!("{suite}: missing suite entry in {UNSWEPT_RATCHET_FILE}"));
+            return errs;
+        };
+        for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+            let got = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            let ceiling = ceilings.get(reason).copied().unwrap_or(0);
+            if got > ceiling {
+                if ceiling == 0 {
+                    errs.push(format!(
+                        "{suite}: unlisted place-incomplete reason `{reason}` has count {got} (ratchet ceiling is 0)"
+                    ));
+                } else {
+                    errs.push(format!(
+                        "{suite}: place-incomplete reason `{reason}` rose from {ceiling} to {got}"
+                    ));
+                }
+            }
+        }
+        for (reason, &got) in &rep.place_incomplete_by_reason {
+            if got != 0
+                && reason.starts_with("unswept:")
+                && !RATCHETED_PLACE_INCOMPLETE_REASONS.contains(&reason.as_str())
+            {
+                errs.push(format!("{suite}: unknown unswept reason `{reason}` has count {got}"));
+            }
+        }
+        errs
+    }
+}
 
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
@@ -251,6 +400,19 @@ impl CensusReport {
             }
             if let Some(count) = line.strip_prefix("census-shadow-repeat-mismatches ") {
                 self.shadow_repeat_mismatches += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-place-incomplete ")
+                && let Some((reason, count)) = rest.split_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.place_incomplete_by_reason.entry(reason.to_owned()).or_default() += n;
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-written-rows-under-declared-performer ")
+            {
+                self.written_rows_under_declared_performer += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
@@ -382,6 +544,24 @@ impl CensusReport {
         let _ = writeln!(out, "inert-key-commits={}", self.inert_key_commits);
         let _ = writeln!(out, "dependent-no-account-commits={}", self.dependent_no_account_commits);
         let _ = writeln!(out, "failed-run-no-remark={}", self.failed_run_no_remark);
+        if !self.place_incomplete_by_reason.is_empty() {
+            let parts: Vec<String> = self
+                .place_incomplete_by_reason
+                .iter()
+                .filter(|(_, n)| **n != 0)
+                .map(|(r, n)| format!("{r} {n}"))
+                .collect();
+            if !parts.is_empty() {
+                let _ = writeln!(out, "place-incomplete:  {}", parts.join("  "));
+            }
+        }
+        if self.written_rows_under_declared_performer != 0 {
+            let _ = writeln!(
+                out,
+                "written-rows-under-declared-performer={}",
+                self.written_rows_under_declared_performer
+            );
+        }
         for (kind, st) in &self.kinds {
             let _ = write!(
                 out,
@@ -617,6 +797,12 @@ impl CensusReport {
             } else if let Some(v) = line.strip_prefix("failed-run-no-remark=") {
                 rep.failed_run_no_remark =
                     v.parse().map_err(|e| format!("bad failed-run-no-remark count `{v}`: {e}"))?;
+            } else if let Some(rest) = line.strip_prefix("place-incomplete:") {
+                Self::parse_miss_frames(rest, &mut rep.place_incomplete_by_reason)?;
+            } else if let Some(v) = line.strip_prefix("written-rows-under-declared-performer=") {
+                rep.written_rows_under_declared_performer = v.parse().map_err(|e| {
+                    format!("bad written-rows-under-declared-performer count `{v}`: {e}")
+                })?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -1015,6 +1201,37 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
     }
 
     let mut regressions = Vec::new();
+    let ratchet_path = baseline_dir.join(UNSWEPT_RATCHET_FILE);
+    let mut ratchet = if opts.update {
+        match std::fs::read_to_string(&ratchet_path) {
+            Ok(s) => match UnsweptRatchet::parse_text(&s) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => UnsweptRatchet::default(),
+            Err(e) => {
+                eprintln!("error: cannot read {}: {e}", ratchet_path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    } else if opts.check {
+        match std::fs::read_to_string(&ratchet_path)
+            .map_err(|e| format!("cannot read ratchet {}: {e}", ratchet_path.display()))
+            .and_then(|s| UnsweptRatchet::parse_text(&s))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        UnsweptRatchet::default()
+    };
+
     for (name, rep) in &named_reports {
         let text = rep.format_text();
         println!("=== {name} ===\n{text}");
@@ -1026,6 +1243,7 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
                 eprintln!("error: failed to write {}: {e}", path.display());
                 return ExitCode::FAILURE;
             }
+            ratchet.update_suite(name, rep);
         } else if opts.check {
             match std::fs::read_to_string(&path)
                 .map_err(|e| format!("cannot read baseline {}: {e}", path.display()))
@@ -1037,7 +1255,16 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
+            regressions.extend(ratchet.check_suite(name, rep));
         }
+    }
+    if opts.update
+        && !named_reports.is_empty()
+        && let Err(e) = std::fs::create_dir_all(&baseline_dir)
+            .and_then(|()| std::fs::write(&ratchet_path, ratchet.format_text()))
+    {
+        eprintln!("error: failed to write {}: {e}", ratchet_path.display());
+        return ExitCode::FAILURE;
     }
     if !regressions.is_empty() {
         eprintln!("written-refs census regression(s):");
@@ -2030,5 +2257,71 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             let _ = std::fs::remove_dir_all(&dir);
             assert!(err.contains("timed out"), "unexpected error: {err}");
         }
+    }
+
+    #[test]
+    fn unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal() {
+        let mut rep = CensusReport::default();
+        rep.ingest(
+            "census-place-incomplete unswept:spec-replay 17\n\
+             census-place-incomplete unswept:hook 2\n\
+             census-place-incomplete unrecorded-selection 729\n\
+             census-written-rows-under-declared-performer 58\n",
+        );
+        assert_eq!(rep.place_incomplete_by_reason.get("unswept:spec-replay"), Some(&17));
+        assert_eq!(rep.place_incomplete_by_reason.get("unswept:hook"), Some(&2));
+        assert_eq!(rep.place_incomplete_by_reason.get("unrecorded-selection"), Some(&729));
+        assert_eq!(rep.written_rows_under_declared_performer, 58);
+
+        // format_text / parse_text round-trip preserves place-incomplete and declared-performer count.
+        let parsed_rep = CensusReport::parse_text(&rep.format_text()).expect("round-trip");
+        assert_eq!(parsed_rep.place_incomplete_by_reason, rep.place_incomplete_by_reason);
+        assert_eq!(parsed_rep.written_rows_under_declared_performer, 58);
+
+        let mut ratchet = UnsweptRatchet::default();
+        ratchet.update_suite("libstdcxx-cxx23", &rep);
+        let serialized = ratchet.format_text();
+        assert!(
+            !serialized.contains("unswept:type-head"),
+            "zero kinds must be omitted:\n{serialized}"
+        );
+        assert!(
+            !serialized.contains("unswept:ambient"),
+            "zero kinds must be omitted:\n{serialized}"
+        );
+        let parsed = UnsweptRatchet::parse_text(&serialized).expect("parse ratchet");
+        assert_eq!(parsed, ratchet);
+        assert!(parsed.check_suite("libstdcxx-cxx23", &rep).is_empty());
+
+        // Count falling is allowed.
+        let mut lower = rep.clone();
+        lower.place_incomplete_by_reason.insert("unswept:spec-replay".to_owned(), 10);
+        assert!(parsed.check_suite("libstdcxx-cxx23", &lower).is_empty());
+
+        // Listed count rising fails.
+        let mut rose = rep.clone();
+        rose.place_incomplete_by_reason.insert("unswept:spec-replay".to_owned(), 18);
+        let errs = parsed.check_suite("libstdcxx-cxx23", &rose);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("unswept:spec-replay") && errs[0].contains("rose from 17 to 18"));
+
+        // Unlisted kind appearing (> 0) fails.
+        let mut unlisted = rep.clone();
+        unlisted.place_incomplete_by_reason.insert("unswept:type-head".to_owned(), 1);
+        let uerrs = parsed.check_suite("libstdcxx-cxx23", &unlisted);
+        assert_eq!(uerrs.len(), 1);
+        assert!(uerrs[0].contains("unlisted") && uerrs[0].contains("unswept:type-head"));
+
+        // Any `unplaced` count > 0 fails.
+        let mut unplaced = rep.clone();
+        unplaced.place_incomplete_by_reason.insert("unplaced".to_owned(), 1);
+        let perrs = parsed.check_suite("libstdcxx-cxx23", &unplaced);
+        assert_eq!(perrs.len(), 1);
+        assert!(perrs[0].contains("unplaced"));
+
+        // Zero entry in ratchet file is rejected on parse.
+        let zero_err = UnsweptRatchet::parse_text("[libstdcxx-cxx23]\nunswept:hook = 0\n")
+            .expect_err("zero entry must fail");
+        assert!(zero_err.contains("remove kinds that have reached zero"));
     }
 }

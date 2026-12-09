@@ -668,15 +668,8 @@ impl Substituter<'_, '_, '_> {
         }
         let loc = n.loc();
         let pat_ty = self.sema.ast.decls.written_decl_type(d).unwrap_or_else(|| self.decl_ty(d));
-        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(d, pat_ty, loc)?;
-        let ds_place = (!self.sema.base_type_has_no_written_type_ref(pat_ty))
-            .then(|| {
-                self.sema
-                    .written_spec_type_place_since(spec_mark)
-                    .or_else(|| self.sema.decl_type_place(d))
-            })
-            .flatten();
+        let ds_place = self.sema.decl_type_performer(d);
         let type_loc = self.sema.handler_type_locs.get(&d).copied().unwrap_or(loc);
         let mut ds = DeclSpec::new(type_loc);
         ds.base = TypeSpecKind::Named;
@@ -925,12 +918,8 @@ impl Substituter<'_, '_, '_> {
             } else {
                 let vloc = self.sema.ast.decls.get(lv).loc();
                 let t = self.decl_ty(lv);
-                let spec_mark = self.sema.written_spec_len();
                 let ty = self.named_decl_ty(lv, t, vloc)?;
-                let var_place = self
-                    .sema
-                    .written_spec_type_place_since(spec_mark)
-                    .or_else(|| self.sema.decl_type_place(lv));
+                let var_place = self.sema.decl_type_performer(lv);
                 let ds = self.pattern_declspec(lv, ty);
                 let dr = self.pattern_declarator(lv, DeclaratorContext::ForInit)?;
                 let Some(v) = self
@@ -1061,8 +1050,13 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(Some(x));
         }
-        let nns_place =
-            self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Decl(d));
+        let nns_loc = self.written(crate::templ::written::WrittenKey::Nns(pnns), qloc);
+        let nns_head = self.nns_component_head(pnns, nns_loc);
+        let nns_place = self.sema.pattern_qualifier_performer(
+            kiln_ast::written_refs::PatternNode::Decl(d),
+            nns_head,
+            loc,
+        );
         let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
         // A using-declaration whose lookup finds nothing survives in the
         // pattern only with `using_if_exists` (the qualifier is not

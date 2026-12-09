@@ -109,12 +109,8 @@ impl Substituter<'_, '_, '_> {
         let Some(new_tmpl) = self.sema.template_of(new_pattern) else { return Err(SubstFail) };
         let loc = self.sema.ast.decls.get(m).loc();
         let t = self.decl_ty(m);
-        let spec_mark = self.sema.written_spec_len();
         let ty = self.named_decl_ty(m, t, loc)?;
-        let var_place = self
-            .sema
-            .written_spec_type_place_since(spec_mark)
-            .or_else(|| self.sema.decl_type_place(m));
+        let var_place = self.sema.decl_type_performer(m);
         let args = self.args(info.args, loc)?;
         let args = self.sema.ast.types.args(args).to_vec();
         let defer = self.defers_inline_member_init(m);
@@ -660,14 +656,10 @@ impl Substituter<'_, '_, '_> {
     fn member_var_template_pattern(&mut self, p: DeclId) -> SubstResult<DeclId> {
         let loc = self.sema.ast.decls.get(p).loc();
         let t = self.decl_ty(p);
-        let spec_mark = self.sema.written_spec_len();
         // At its own written occurrence (§5.8).
         let scope = self.decl_written_scope(p, loc);
         let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
-        let var_place = self
-            .sema
-            .written_spec_type_place_since(spec_mark)
-            .or_else(|| self.sema.decl_type_place(p));
+        let var_place = self.sema.decl_type_performer(p);
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(p, DeclaratorContext::Member)?;

@@ -59,6 +59,8 @@ pub struct BaseSpecInfo {
     pub pack_expansion: bool,
     /// Attributes appertaining to the base-specifier.
     pub attrs: Vec<AttrId>,
+    /// Written row handle and name token location of the base class name.
+    pub type_head: Option<crate::performer::TypeHead>,
 }
 
 /// The mem-initializer-id of one mem-initializer ([class.base.init]/2).
@@ -89,6 +91,8 @@ pub struct MemInitInfo {
     pub init: Initializer,
     /// `B(args)...` (WP-070).
     pub pack_expansion: bool,
+    /// Written row handle and name token location of the mem-initializer-id.
+    pub head: Option<crate::performer::TypeHead>,
 }
 
 /// Per class being defined, innermost last in [`Sema`]'s `classes`
@@ -429,14 +433,13 @@ impl Sema<'_, '_> {
         // [dcl.fct.default]/1, as `act_on_param_default_init`.
         let ploc = self.ast.decls.get(p).loc();
         if eq.is_valid() {
-            let param_place = self.decl_type_place(p);
+            let param_place = self.decl_type_performer(p);
             let collecting = self.push_attempt_collector();
-            let tl_mark = self.written_token_less_len();
             let bad =
                 self.with_selection_place(param_place, |s| s.incomplete_class_rejected(pty, ploc));
             if collecting {
                 let attempts = self.pop_attempt_collector();
-                self.finish_param_default_attempts(Some(p), ploc, param_place, tl_mark, attempts);
+                self.finish_param_default_attempts(Some(p), ploc, param_place, None, attempts);
             }
             if bad {
                 self.invalidate(p);
@@ -495,9 +498,8 @@ impl Sema<'_, '_> {
         }
         let loc = self.ast.decls.get(p).loc();
         let note = Some(self.param_decl_note(p));
-        let param_place = self.decl_type_place(p);
+        let param_place = self.decl_type_performer(p);
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let e = self.with_selection_place(param_place, |s| {
             s.defer_default_arg_uses(|s| {
                 let e = s.init_list_entity(pty, l, loc, crate::conv::ConvCtx::Argument, note);
@@ -507,7 +509,8 @@ impl Sema<'_, '_> {
         });
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.finish_param_default_attempts(Some(p), loc, param_place, tl_mark, attempts);
+            let udc = self.udc_performer_of_new_expr(e);
+            self.finish_param_default_attempts(Some(p), loc, param_place, udc, attempts);
         }
         let _ = self.ast.decls.set_default_arg(p, e);
     }
@@ -789,7 +792,7 @@ impl Sema<'_, '_> {
             let e = self.act_on_full_expr(e);
             let _ = self.ast.decls.set_field_init(field, e);
         } else {
-            let place = self.decl_type_place(field);
+            let place = self.decl_type_performer(field);
             let e = self.with_selection_place(place, |s| {
                 s.with_init_entity(crate::init::entity::MEMBER, |s| {
                     s.perform_init(fty, init, loc, direct)

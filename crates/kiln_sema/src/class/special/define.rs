@@ -1161,12 +1161,14 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let sel = if self.current_selection_place().is_none()
+        let sel = if !self.has_open_declared_performer()
             && let InitEntity::Field(f) = entity
         {
             self.with_field_selection_place(f, |s| s.select_special(class, k, rq, Quals::NONE))
         } else {
-            let field_place = if self.current_selection_place().is_none() {
+            let field_place = if self.has_open_declared_performer() {
+                None
+            } else {
                 match entity {
                     InitEntity::Base { .. } => self
                         .synth
@@ -1175,11 +1177,9 @@ impl Sema<'_, '_> {
                         .or_else(|| {
                             self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx())
                         })
-                        .and_then(|owner| self.base_type_place(owner, class)),
+                        .and_then(|owner| self.base_type_performer(owner, class)),
                     InitEntity::Field(_) | InitEntity::Var => None,
                 }
-            } else {
-                None
             };
             self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE))
         };
@@ -1664,7 +1664,7 @@ impl Sema<'_, '_> {
                 ValueCategory::LValue,
                 Some(path),
             );
-            let base_place = self.base_type_place(class, base_rec);
+            let base_place = self.base_type_performer(class, base_rec);
             match self
                 .with_selection_place(base_place, |s| s.assign_subobject(spec.ty, to, from, loc))
             {

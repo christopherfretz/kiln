@@ -264,28 +264,33 @@ pub(super) enum NodeRec {
     DeclType {
         entry: u32,
         decl: u32,
+        head: u32,
     },
     /// Written type entry of an expression construct (`PatternNode::ExprType`, WP-4790).
     ExprType {
         entry: u32,
         expr: u32,
+        head: u32,
     },
     /// Written operand/operator/callee row of an expression (`PatternNode::ExprRow`, WP-4790).
     ExprRow {
         entry: u32,
         expr: u32,
+        head: u32,
     },
     /// Base-specifier entry of a class pattern (`PatternNode::Base`, WP-4790).
     Base {
         entry: u32,
         decl: u32,
         loc: u32,
+        head: u32,
     },
     /// Mem-initializer entry of a constructor (`PatternNode::MemInit`, WP-4790).
     MemInit {
         entry: u32,
         decl: u32,
         loc: u32,
+        head: u32,
     },
 }
 
@@ -1590,25 +1595,30 @@ impl Writer<'_, '_, '_> {
                 }
                 PatternNode::DeclType(d) => {
                     let Some(decl) = self.ref_word(d) else { continue };
-                    NodeRec::DeclType { entry, decl }
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::DeclType { entry, decl, head }
                 }
                 PatternNode::ExprType(e) => {
                     let Ok(expr) = self.expr_word(e) else { continue };
-                    NodeRec::ExprType { entry, expr }
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::ExprType { entry, expr, head }
                 }
                 PatternNode::ExprRow(e) => {
                     let Ok(expr) = self.expr_word(e) else { continue };
-                    NodeRec::ExprRow { entry, expr }
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::ExprRow { entry, expr, head }
                 }
                 PatternNode::Base(d, l) => {
                     let Some(decl) = self.ref_word(d) else { continue };
                     let Ok(loc) = self.ref_loc(l) else { continue };
-                    NodeRec::Base { entry, decl, loc }
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::Base { entry, decl, loc, head }
                 }
                 PatternNode::MemInit(d, l) => {
                     let Some(decl) = self.ref_word(d) else { continue };
                     let Ok(loc) = self.ref_loc(l) else { continue };
-                    NodeRec::MemInit { entry, decl, loc }
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::MemInit { entry, decl, loc, head }
                 }
             });
         }
@@ -1673,32 +1683,37 @@ fn encode_node(b: &mut Wr, n: &NodeRec) {
             b.u32(ty);
             b.u32(loc);
         }
-        NodeRec::DeclType { entry, decl } => {
+        NodeRec::DeclType { entry, decl, head } => {
             b.u8(5);
             b.u32(entry);
             b.u32(decl);
+            b.u32(head);
         }
-        NodeRec::ExprType { entry, expr } => {
+        NodeRec::ExprType { entry, expr, head } => {
             b.u8(6);
             b.u32(entry);
             b.u32(expr);
+            b.u32(head);
         }
-        NodeRec::Base { entry, decl, loc } => {
+        NodeRec::Base { entry, decl, loc, head } => {
             b.u8(7);
             b.u32(entry);
             b.u32(decl);
             b.u32(loc);
+            b.u32(head);
         }
-        NodeRec::MemInit { entry, decl, loc } => {
+        NodeRec::MemInit { entry, decl, loc, head } => {
             b.u8(8);
             b.u32(entry);
             b.u32(decl);
             b.u32(loc);
+            b.u32(head);
         }
-        NodeRec::ExprRow { entry, expr } => {
+        NodeRec::ExprRow { entry, expr, head } => {
             b.u8(9);
             b.u32(entry);
             b.u32(expr);
+            b.u32(head);
         }
     }
 }
@@ -2159,6 +2174,7 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 
 /// Reads the section; `want`: the importer records (otherwise the
 /// section is skipped undecoded).
+#[allow(clippy::too_many_lines, reason = "decodes all written-ref sub-tables in sequence")]
 pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     let n = r.count(1)?;
     if n == 0 {
@@ -2192,11 +2208,13 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
             3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
             4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
-            5 => NodeRec::DeclType { entry: r.u32()?, decl: r.u32()? },
-            6 => NodeRec::ExprType { entry: r.u32()?, expr: r.u32()? },
-            7 => NodeRec::Base { entry: r.u32()?, decl: r.u32()?, loc: r.u32()? },
-            8 => NodeRec::MemInit { entry: r.u32()?, decl: r.u32()?, loc: r.u32()? },
-            9 => NodeRec::ExprRow { entry: r.u32()?, expr: r.u32()? },
+            5 => NodeRec::DeclType { entry: r.u32()?, decl: r.u32()?, head: r.u32()? },
+            6 => NodeRec::ExprType { entry: r.u32()?, expr: r.u32()?, head: r.u32()? },
+            7 => NodeRec::Base { entry: r.u32()?, decl: r.u32()?, loc: r.u32()?, head: r.u32()? },
+            8 => {
+                NodeRec::MemInit { entry: r.u32()?, decl: r.u32()?, loc: r.u32()?, head: r.u32()? }
+            }
+            9 => NodeRec::ExprRow { entry: r.u32()?, expr: r.u32()?, head: r.u32()? },
             _ => return bad("bad written-reference pattern node"),
         });
     }
@@ -2639,11 +2657,11 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let nx = img.bodies.exprs.len() as u32;
     let ok_nodes = t.nodes.iter().all(|n| match *n {
         NodeRec::Expr { entry, expr }
-        | NodeRec::ExprType { entry, expr }
-        | NodeRec::ExprRow { entry, expr } => entry < ne && expr < nx,
+        | NodeRec::ExprType { entry, expr, .. }
+        | NodeRec::ExprRow { entry, expr, .. } => entry < ne && expr < nx,
         NodeRec::Type { entry, ty, .. } => entry < ne && qref_ok(ty),
         NodeRec::Decl { entry, decl }
-        | NodeRec::DeclType { entry, decl }
+        | NodeRec::DeclType { entry, decl, .. }
         | NodeRec::Base { entry, decl, .. }
         | NodeRec::MemInit { entry, decl, .. } => entry < ne && word_ok(decl),
         NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
@@ -2771,13 +2789,13 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         });
     let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
         && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
-        && t.place_incomplete.iter().all(|&(key, reason)| {
+        && t.place_incomplete.iter().all(|&(key, _)| {
             t.keys.get(key as usize).is_some_and(|k| {
                 matches!(
                     SubstKind::from_u8(k.kind),
                     Some(SubstKind::Deduction | SubstKind::PartialMatch)
                 )
-            }) && PlaceIncomplete::from_u8(reason).is_some()
+            })
         });
     if ok_sets_routes
         && ok_entries
@@ -3259,8 +3277,11 @@ impl Sema<'_, '_> {
         self.image_spec_misses(t, &dec, &loc);
         self.mark_imported_specs(&spec_ids);
         for n in &t.nodes {
-            if let Some((entry, node)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
+            if let Some((entry, node, head)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
                 self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+                if let Some(h) = head {
+                    self.ast.written_refs.note_pattern_head(node, h);
+                }
             }
         }
         for &[entry, d, u] in &t.udirs {
@@ -3307,9 +3328,8 @@ impl Sema<'_, '_> {
             }
         }
         for &(key, reason) in &t.place_incomplete {
-            if let Some(kid) = key_ids.get(key as usize).copied().flatten()
-                && let Some(r) = PlaceIncomplete::from_u8(reason)
-            {
+            if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
+                let r = PlaceIncomplete::from_u8_fail_closed(reason);
                 self.ast.written_refs.note_place_incomplete(kid, r);
             }
         }
@@ -3332,28 +3352,35 @@ impl Sema<'_, '_> {
         cx: &RefsCtx<'_>,
         n: NodeRec,
         (dec, loc): NodeMaps<'_>,
-    ) -> Option<(u32, PatternNode)> {
+    ) -> Option<(u32, PatternNode, Option<Loc>)> {
+        let opt_head = |h: u32| (h != NONE).then(|| loc(h));
         Some(match n {
-            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
+            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr)), None),
             NodeRec::Type { entry, ty, loc: l } => {
-                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)))
+                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)), None)
             }
-            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?)),
+            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?), None),
             NodeRec::Oper { entry, expr, slot } => {
-                (entry, PatternNode::Oper(cx.built.expr(expr), slot))
+                (entry, PatternNode::Oper(cx.built.expr(expr), slot), None)
             }
             NodeRec::Template { entry, ty, loc: l } => {
                 let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
-                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)))
+                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)), None)
             }
-            NodeRec::DeclType { entry, decl } => (entry, PatternNode::DeclType(dec(decl)?)),
-            NodeRec::ExprType { entry, expr } => {
-                (entry, PatternNode::ExprType(cx.built.expr(expr)))
+            NodeRec::DeclType { entry, decl, head } => {
+                (entry, PatternNode::DeclType(dec(decl)?), opt_head(head))
             }
-            NodeRec::ExprRow { entry, expr } => (entry, PatternNode::ExprRow(cx.built.expr(expr))),
-            NodeRec::Base { entry, decl, loc: l } => (entry, PatternNode::Base(dec(decl)?, loc(l))),
-            NodeRec::MemInit { entry, decl, loc: l } => {
-                (entry, PatternNode::MemInit(dec(decl)?, loc(l)))
+            NodeRec::ExprType { entry, expr, head } => {
+                (entry, PatternNode::ExprType(cx.built.expr(expr)), opt_head(head))
+            }
+            NodeRec::ExprRow { entry, expr, head } => {
+                (entry, PatternNode::ExprRow(cx.built.expr(expr)), opt_head(head))
+            }
+            NodeRec::Base { entry, decl, loc: l, head } => {
+                (entry, PatternNode::Base(dec(decl)?, loc(l)), opt_head(head))
+            }
+            NodeRec::MemInit { entry, decl, loc: l, head } => {
+                (entry, PatternNode::MemInit(dec(decl)?, loc(l)), opt_head(head))
             }
         })
     }
@@ -5608,8 +5635,13 @@ mod tests {
         table(&mut bad).place_incomplete = vec![(1, PlaceIncomplete::Unplaced as u8)];
         check_bad("place_incomplete non-attempt key", bad);
 
-        let mut bad = img.clone();
-        table(&mut bad).place_incomplete = vec![(2, 9)];
-        check_bad("place_incomplete bad reason tag", bad);
+        // Unknown reason byte is accepted by decode and fails closed to `Unplaced` at load time.
+        let mut unknown = img.clone();
+        table(&mut unknown).place_incomplete = vec![(2, 250)];
+        let mut decoded = decode(&encode(&unknown)).expect("unknown reason byte must decode");
+        assert_eq!(
+            PlaceIncomplete::from_u8_fail_closed(table(&mut decoded).place_incomplete[0].1),
+            PlaceIncomplete::Unplaced
+        );
     }
 }

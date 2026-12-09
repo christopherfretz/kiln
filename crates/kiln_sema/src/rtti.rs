@@ -51,13 +51,24 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        self.act_on_typeid_with_place(operand, loc, rparen, None)
+    }
+
+    /// [`Self::act_on_typeid`] with an explicit selection performer for
+    /// type-headed `typeid(T)` (`None` emits an on-demand `TypeQuery` row).
+    pub fn act_on_typeid_with_place(
+        &mut self,
+        operand: Result<ExprId, QualType>,
+        loc: Loc,
+        rparen: Loc,
+        performer: Option<crate::performer::Performer>,
+    ) -> ExprId {
         let expr_form = operand.is_ok();
-        let collecting = (expr_form || self.current_selection_place().is_none())
-            && self.push_attempt_collector();
+        let collecting = (expr_form || performer.is_none()) && self.push_attempt_collector();
         let res = if expr_form {
             self.with_selection_place(None, |s| s.build_typeid(operand, loc, rparen))
         } else {
-            self.build_typeid(operand, loc, rparen)
+            self.with_selection_place(performer, |s| s.build_typeid(operand, loc, rparen))
         };
         if collecting {
             let attempts = self.pop_attempt_collector();

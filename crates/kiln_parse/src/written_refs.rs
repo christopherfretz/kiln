@@ -45,11 +45,11 @@ impl Parser<'_, '_> {
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
-        let mut recorded_id = None;
+        let mut recorded = None;
         if let Some((range, q, tilde)) = self.wname.take()
             && let Some(id) = self.s.note_written_name(r, range, role, q, member)
         {
-            recorded_id = Some(id);
+            recorded = Some((id, range.lo));
             if tilde.is_valid() {
                 self.s.ast.written_refs.set_tilde(id, tilde);
                 self.s.note_written_dtor_type(r, id, range, q, tilde);
@@ -58,9 +58,9 @@ impl Parser<'_, '_> {
         if collecting {
             let attempts = self.s.pop_attempt_collector();
             if !attempts.is_empty() {
-                if let Some(id) = recorded_id {
+                if let Some((id, head)) = recorded {
                     self.s.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                        kiln_sema::performer::Performer::written_expr(id, head),
                         attempts,
                     );
                 } else {
@@ -84,17 +84,24 @@ impl Parser<'_, '_> {
         ty: Option<QualType>,
         tmpl: Option<DeclId>,
         role: RefRole,
-    ) {
+    ) -> Option<kiln_sema::performer::TypeHead> {
         if let Some(id) = self.s.note_written_type(name, ty, tmpl, role, q) {
             self.last_tname = Some(id);
+            return Some(kiln_sema::performer::TypeHead::written(id, name.lo));
         }
+        None
     }
 
     /// Records the unqualified type name at `name` (role `type`).
-    pub(crate) fn note_unqualified_type_name(&mut self, name: Span, ty: QualType) {
+    pub(crate) fn note_unqualified_type_name(
+        &mut self,
+        name: Span,
+        ty: QualType,
+    ) -> Option<kiln_sema::performer::TypeHead> {
         if self.s.records_written_refs() {
-            self.note_type_name(name, RefQualifier::NONE, Some(ty), None, RefRole::Type);
+            return self.note_type_name(name, RefQualifier::NONE, Some(ty), None, RefRole::Type);
         }
+        None
     }
 
     /// The outermost type name recorded since `m` becomes the name of a
@@ -129,7 +136,7 @@ impl Parser<'_, '_> {
         &mut self,
         decl: Option<DeclId>,
         d: &Declarator,
-    ) -> Option<WrittenRefId> {
+    ) -> Option<kiln_sema::performer::TypeHead> {
         if !self.s.records_written_refs() {
             return None;
         }
@@ -141,11 +148,15 @@ impl Parser<'_, '_> {
         id
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "records declarator-id written refs across conversion, operator, destructor, and template names"
+    )]
     fn note_declarator_ref_entry(
         &mut self,
         decl: Option<DeclId>,
         d: &Declarator,
-    ) -> Option<WrittenRefId> {
+    ) -> Option<kiln_sema::performer::TypeHead> {
         let instantiation = self.s.explicit_inst_named();
         if d.id_recorded {
             // A template-id's template name, recorded with lookup's first
@@ -153,11 +164,12 @@ impl Parser<'_, '_> {
             // the one it matched (a friend's is patched by sema, which
             // matches it).
             let id = d.id_ref?;
+            let head = kiln_sema::performer::TypeHead::written(id, d.id_ref_loc);
             if let Some(declared) = decl.or(instantiation) {
                 self.s.ast.written_refs.set_declared(id, declared);
             }
             if d.friend {
-                return Some(id);
+                return Some(head);
             }
             let t = self.s.ast.written_refs.take_inst_target(d.name_loc()).or_else(|| {
                 let x = decl?;
@@ -166,18 +178,21 @@ impl Parser<'_, '_> {
             if let Some(t) = t {
                 self.s.note_written_spec_template(id, t);
             }
-            return Some(id);
+            return Some(head);
         }
         let range = match d.special {
             Some((SpecialName::DeductionGuide(t), l)) => {
                 let r = self.token_span_at(l);
-                return self.s.note_written_decl_name(
-                    r,
-                    Some(t),
-                    RefRole::Template,
-                    RefQualifier::NONE,
-                    false,
-                );
+                return self
+                    .s
+                    .note_written_decl_name(
+                        r,
+                        Some(t),
+                        RefRole::Template,
+                        RefQualifier::NONE,
+                        false,
+                    )
+                    .map(|id| kiln_sema::performer::TypeHead::written(id, r.lo));
             }
             Some((SpecialName::Constructor(_), l)) => self.token_span_at(l),
             Some((SpecialName::Destructor(_), _)) if d.dtor_name.is_valid() => {
@@ -211,7 +226,7 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_declared(id, declared);
             }
             self.note_decl_tilde(id, tilde);
-            return id;
+            return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
         }
         let Some(decl) = decl else {
             // A qualified declarator-id that named nothing (diagnosed).
@@ -220,7 +235,7 @@ impl Parser<'_, '_> {
                 let id =
                     self.s.note_written_decl_name(range, None, RefRole::Redecl, d.id_link, dep);
                 self.note_decl_tilde(id, tilde);
-                return id;
+                return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
             }
             return None;
         };
@@ -228,7 +243,9 @@ impl Parser<'_, '_> {
         let target = if ast.decls.get(decl).kind() == DeclKind::Friend {
             match self.friend_declarator_target(decl, d, range, tilde) {
                 Ok(t) => t,
-                Err(id) => return id,
+                Err(id) => {
+                    return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
+                }
             }
         } else {
             decl
@@ -250,7 +267,7 @@ impl Parser<'_, '_> {
             self.s.ast.written_refs.set_declared(id, decl);
         }
         self.note_decl_tilde(id, tilde);
-        id
+        id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo))
     }
 
     /// The declaration the declarator-id of friend `decl` (declarator

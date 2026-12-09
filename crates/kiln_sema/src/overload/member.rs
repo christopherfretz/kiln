@@ -587,14 +587,16 @@ impl Sema<'_, '_> {
         if wspec {
             self.ast.written_refs.unwatch_spec_last(x);
         }
-        if let Some(place) = wref.map(kiln_ast::written_refs::SelectionPlace::Written).or(place) {
-            self.attach_selection_attempts(place, attempts);
+        let head = self.ast.exprs.get(x).loc();
+        let perf = wref.map(|w| crate::performer::Performer::written_expr(w, head)).or(place);
+        if let Some(perf) = perf {
+            self.attach_selection_attempts(perf, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
         let e = self.finish_member_winner(&m, d, f, loc);
         if let Some(w) = wref {
-            self.note_expr_row_place(e, Some(kiln_ast::written_refs::SelectionPlace::Written(w)));
+            self.note_expr_row_place(e, Some(crate::performer::Performer::written_expr(w, head)));
         }
         self.keep_template_id_end(x, e);
         self.ovl.resolved_member = Some(e);

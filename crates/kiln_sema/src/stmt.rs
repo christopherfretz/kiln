@@ -2089,7 +2089,6 @@ impl Sema<'_, '_> {
                     // on-demand `ReturnInit` row at the `return` keyword
                     // (spec/ast.md §18.14.12, §18.15.2).
                     let ret_collecting = self.push_attempt_collector();
-                    let tl_mark = self.written_token_less_len();
                     let (cand, final_e) = self.with_selection_place(None, |s| {
                         let cand = s.copy_elision_candidate(e, ret);
                         let e = s.return_operand(e, ret, fdecl, loc);
@@ -2113,7 +2112,7 @@ impl Sema<'_, '_> {
                     let ret_attempts =
                         if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
                     if !ret_attempts.is_empty() {
-                        if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                        if let Some(place) = self.udc_performer_of_expr(final_e, e) {
                             self.attach_selection_attempts(place, ret_attempts);
                         } else {
                             self.finish_token_less_site_attempts(

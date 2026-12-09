@@ -750,7 +750,7 @@ impl Sema<'_, '_> {
         r: DeclId,
         specs: &[BaseSpecInfo],
         inst: &[Vec<kiln_ast::AnnId>],
-        places: &[Option<kiln_ast::written_refs::SelectionPlace>],
+        places: &[Option<crate::performer::Performer>],
     ) -> bool {
         if specs.is_empty() {
             return true;
@@ -808,8 +808,8 @@ impl Sema<'_, '_> {
                 .get(si)
                 .copied()
                 .flatten()
-                .or_else(|| self.base_place(r, s.loc))
-                .or_else(|| self.base_type_place(r, b));
+                .or_else(|| self.base_performer(r, s.loc))
+                .or_else(|| self.base_type_performer(r, b));
             // clang `CheckBaseSpecifier`'s `RequireCompleteType`: a base
             // whose instantiation fails here is dropped, quietly; lookup
             // in the derived class does not find its members.
@@ -953,9 +953,8 @@ impl Sema<'_, '_> {
     pub(crate) fn attach_default_arg(&mut self, p: DeclId, e: kiln_ast::ExprId) {
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let ploc = self.ast.decls.get(p).loc();
-        let param_place = self.decl_type_place(p);
+        let param_place = self.decl_type_performer(p);
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let c = self.with_selection_place(param_place, |s| {
             s.defer_default_arg_uses(|s| {
                 let c = if s.is_dependent_class_param(pty) {
@@ -975,7 +974,8 @@ impl Sema<'_, '_> {
         });
         if collecting {
             let attempts = self.pop_attempt_collector();
-            self.finish_param_default_attempts(Some(p), ploc, param_place, tl_mark, attempts);
+            let udc = self.udc_performer_of_expr(c, e);
+            self.finish_param_default_attempts(Some(p), ploc, param_place, udc, attempts);
         }
         if !self.check_default_arg_locals(c) {
             self.invalidate(p);

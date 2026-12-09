@@ -221,7 +221,6 @@ impl Sema<'_, '_> {
             return self.builder().return_stmt(Some(e), None, loc);
         }
         let ret_collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let e = self.with_selection_place(None, |s| {
             let e = s.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
             // clang `checkExprLifetime` for a return: a returned
@@ -232,7 +231,7 @@ impl Sema<'_, '_> {
         });
         let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !ret_attempts.is_empty() {
-            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+            if let Some(place) = self.udc_performer_of_new_expr(e) {
                 self.attach_selection_attempts(place, ret_attempts);
             } else {
                 self.finish_token_less_site_attempts(

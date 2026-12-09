@@ -250,11 +250,10 @@ impl Sema<'_, '_> {
             && self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
         {
             // CWG2327: the conversion function initializes the object.
-            let tl_mark = self.written_token_less_len();
             let res = self.call_conversion_function(*arg, f, f, site.sites.access);
             if !attempts.is_empty() {
-                if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
-                    self.attach_selection_attempts(place, attempts);
+                if let Some(perf) = self.udc_performer_of_expr(res, *arg) {
+                    self.attach_selection_attempts(perf, attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
                 }
@@ -403,12 +402,10 @@ impl Sema<'_, '_> {
         } else {
             DeletedAs::Call
         };
-        let tl_mark = self.written_token_less_len();
-        let x = self.construct_converted(e, to, ctx, at, deleted_as);
-        let place = self.written_udc_token_less_place_since(tl_mark);
-        let x = x?;
+        let x = self.construct_converted(e, to, ctx, at, deleted_as)?;
+        let perf = self.udc_performer_of_expr(x, e);
         Some(
-            self.with_selection_place(place, |s| s.check_temp_copy(x, to, ctx, at, copy_as))
+            self.with_selection_place(perf, |s| s.check_temp_copy(x, to, ctx, at, copy_as))
                 .unwrap_or(x),
         )
     }
@@ -522,8 +519,9 @@ impl Sema<'_, '_> {
         };
         if !attempts.is_empty() {
             if let Some(id) = tl_id {
+                let head = self.ast.exprs.get(x).loc();
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+                    crate::performer::Performer::conversion(id, head),
                     attempts,
                 );
             } else {

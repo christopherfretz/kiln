@@ -39,6 +39,7 @@ struct ParsedTypeId {
     ty: QualType,
     declared_tag: Option<DeclId>,
     anon_tag: Option<(DeclId, TagKeyword)>,
+    type_head: Option<kiln_sema::performer::TypeHead>,
 }
 
 /// True for a keyword that can begin a type-specifier-seq ([dcl.type]).
@@ -1574,7 +1575,8 @@ impl Parser<'_, '_> {
                 Kw::Typename => {
                     self.typename_pack_index = None;
                     let previous_type_name = self.last_tname;
-                    let ty = self.parse_typename_specifier_in(Some(ctx));
+                    let (ty, type_head) = self.parse_typename_specifier_in(Some(ctx));
+                    ds.type_head = type_head;
                     if std::mem::take(&mut self.typename_failed) {
                         if ctx == DeclaratorContext::Block
                             && let Some(n) = self.ident()
@@ -2027,7 +2029,9 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_typeof_specifier(&mut self, unqual: bool) -> Option<QualType> {
         let loc = self.bump().span.lo;
         match self.parse_trait_operand(false)? {
-            crate::expr::TraitOperand::Type(ty, _) => Some(self.s.act_on_typeof_type(ty, unqual)),
+            crate::expr::TraitOperand::Type(ty, _, _) => {
+                Some(self.s.act_on_typeof_type(ty, unqual))
+            }
             crate::expr::TraitOperand::Expr(e) => self.s.act_on_typeof_expr(e?, loc, unqual),
         }
     }
@@ -2093,6 +2097,7 @@ impl Parser<'_, '_> {
             )
         {
             self.last_tname = Some(id);
+            ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
         }
         if let Err(e) = ds.set_base(TypeSpecKind::Named, Some(ty), loc) {
             ds.invalid = true;
@@ -2130,7 +2135,8 @@ impl Parser<'_, '_> {
     ) {
         let scanned = self.scan_name_at(start).and_then(|(end, split, ..)| (!split).then_some(end));
         let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
-        let ty = self.parse_template_type_name(ctx, via);
+        let (ty, head) = self.parse_template_type_name(ctx, via);
+        ds.type_head = head;
         if ty.is_none() {
             // An invalid qualifier (`X<A>::type` where the instantiation
             // of `X<A>` fails here) still spans the scanned name: the
@@ -2168,7 +2174,7 @@ impl Parser<'_, '_> {
             let name_span = self.bump().span;
             self.s.mark_type_referenced(d);
             let ty = self.s.elaborated_tag_type(d, TagKeyword::None);
-            self.note_unqualified_type_name(name_span, ty);
+            ds.type_head = self.note_unqualified_type_name(name_span, ty);
             self.set_named_base(ds, Some(ty), loc);
         }
     }
@@ -2222,7 +2228,7 @@ impl Parser<'_, '_> {
                     let name_span = self.bump().span;
                     self.s.diagnose_ambiguous_name(name, None, loc);
                     let ty = self.s.elaborated_tag_type(d, TagKeyword::None);
-                    self.note_unqualified_type_name(name_span, ty);
+                    ds.type_head = self.note_unqualified_type_name(name_span, ty);
                     self.set_named_base(ds, Some(ty), loc);
                 }
                 true
@@ -2319,14 +2325,15 @@ impl Parser<'_, '_> {
     /// A qualified type-name (`N::T`, `X<A>::type`): the qualifier is
     /// formed (and kept as sugar) by the parse proper.
     fn qualified_type_name_spec(&mut self, ds: &mut DeclSpec, ctx: DeclaratorContext, loc: Loc) {
-        let ty = match self.parse_nested_name_nns() {
+        let (ty, head) = match self.parse_nested_name_nns() {
             Ok(Some(q)) => {
                 self.check_missing_typename_in_class(q, ctx, loc);
                 let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
                 self.parse_qualified_type_rest(q, TagKeyword::None, via)
             }
-            _ => None,
+            _ => (None, None),
         };
+        ds.type_head = head;
         if ty.is_none() {
             ds.invalid = true;
         }
@@ -2378,6 +2385,7 @@ impl Parser<'_, '_> {
             )
         {
             self.last_tname = Some(id);
+            ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
         }
         self.set_named_base(ds, Some(ty), loc);
     }
@@ -2418,7 +2426,8 @@ impl Parser<'_, '_> {
         let name_span = self.bump().span;
         let ty = self.s.injected_class_type(d);
         if self.s.records_written_refs() {
-            self.note_type_name(name_span, RefQualifier::NONE, ty, None, RefRole::Type);
+            ds.type_head =
+                self.note_type_name(name_span, RefQualifier::NONE, ty, None, RefRole::Type);
         }
         self.set_named_base(ds, ty, loc);
     }
@@ -2523,7 +2532,8 @@ impl Parser<'_, '_> {
         let name_span = self.bump().span;
         if self.s.records_written_refs() {
             // A type name lookup did not find (spec/ast.md §18.4).
-            self.note_type_name(name_span, RefQualifier::NONE, None, None, RefRole::Type);
+            ds.type_head =
+                self.note_type_name(name_span, RefQualifier::NONE, None, None, RefRole::Type);
         }
         ds.invalid = true;
         ds.type_error = true;
@@ -2680,7 +2690,8 @@ impl Parser<'_, '_> {
             return false;
         }
         let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
-        let ty = self.parse_template_type_name(ctx, via);
+        let (ty, head) = self.parse_template_type_name(ctx, via);
+        ds.type_head = head;
         if ty.is_none() {
             ds.invalid = true;
         }
@@ -2745,7 +2756,8 @@ impl Parser<'_, '_> {
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
             let previous_type_name = self.last_tname;
             let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
-            let ty = self.parse_qualified_type_rest(q, keyword, via);
+            let (ty, head) = self.parse_qualified_type_rest(q, keyword, via);
+            ds.type_head = head;
             self.s.note_tag_keyword_loc(name_loc, kw_loc);
             ds.dependent_tag_name = Some(name_loc);
             if ty.is_none() {
@@ -3300,13 +3312,16 @@ impl Parser<'_, '_> {
         {
             self.dependent_tag_reference(ds, q.nns, (n, nloc), keyword, kw_loc);
             if use_ == TagUse::Reference && self.s.records_written_refs() {
-                self.note_type_name(name_span, link, ds.named, None, RefRole::Type);
+                ds.type_head = self.note_type_name(name_span, link, ds.named, None, RefRole::Type);
             } else if self.s.records_written_refs() {
                 // `friend class T::X;`: found at instantiation, each
                 // specialization's row on its pattern node (§18.9.4).
                 let id =
                     self.s.note_written_decl_name(name_span, None, RefRole::Elaborated, link, true);
                 ds.friend_written_ref = id;
+                if let Some(id) = id {
+                    ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
+                }
                 if let (Some(id), Some(t)) = (id, ds.named) {
                     self.s.note_written_type_node(id, t, name_span.lo);
                 }
@@ -3361,7 +3376,7 @@ impl Parser<'_, '_> {
         {
             if d.index() <= m.decls {
                 let ty = self.s.elaborated_tag_type(d, keyword);
-                self.note_type_name(name_span, link, Some(ty), None, RefRole::Type);
+                ds.type_head = self.note_type_name(name_span, link, Some(ty), None, RefRole::Type);
             } else if self.s.ast.prev(d).is_some() {
                 // An elaborated type specifier can redeclare a tag first
                 // introduced by a hidden friend, even in a parameter type.
@@ -3374,6 +3389,7 @@ impl Parser<'_, '_> {
                     false,
                 ) {
                     self.s.ast.written_refs.set_declared(id, d);
+                    ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
                 }
             }
         } else if let Some(m) = wmark
@@ -3396,6 +3412,9 @@ impl Parser<'_, '_> {
             };
             if let Some(role) = role {
                 let id = self.s.note_written_decl_name(name_span, existed, role, link, false);
+                if let Some(id) = id {
+                    ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
+                }
                 if use_ == TagUse::Friend {
                     ds.friend_written_ref = id;
                 } else if let Some(id) = id {
@@ -3708,6 +3727,9 @@ impl Parser<'_, '_> {
             let lookup = lookup.and_then(|(n, q)| n.map(|n| (n, q)));
             let range = self.token_span_at(name_loc);
             let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
+            if let Some(id) = id {
+                ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));
+            }
             if role == RefRole::Elaborated {
                 ds.friend_written_ref = id;
             } else if role == RefRole::SpecTarget
@@ -4851,6 +4873,7 @@ impl Parser<'_, '_> {
             let role = if d.friend { RefRole::Elaborated } else { RefRole::SpecTarget };
             let range = self.token_span_at(loc);
             d.id_ref = self.s.note_written_decl_name(range, Some(t), role, d.id_link, false);
+            d.id_ref_loc = range.lo;
             d.id_recorded = true;
             // A friend's template arguments are kept nowhere else when
             // its match waits for the instantiation (§18.11.2).
@@ -5351,11 +5374,9 @@ impl Parser<'_, '_> {
             // Record the parameter's written type place BEFORE parsing any
             // default argument so default-argument expressions can never
             // shadow the parameter's type ref and default-arg conversion
-            // immediately resolves `decl_type_place(p.decl)`.
-            if let (Some(decl), Some(m)) = (p.decl, wmark)
-                && !self.s.base_type_has_no_written_type_ref(p.ty)
-            {
-                let place = self.s.written_type_place_since(m.entries as usize);
+            // immediately resolves `decl_type_performer(p.decl)`.
+            if let Some(decl) = p.decl {
+                let place = self.s.performer_from_type_head(ds.type_head);
                 self.s.note_decl_type_place(decl, place);
             }
             if self.at(Punct::Equal) {
@@ -5838,12 +5859,22 @@ impl Parser<'_, '_> {
         self.parse_type_id_into(None, DeclSite::Plain)
     }
 
+    /// [`Self::parse_type_id`] together with the type-specifier's [`TypeHead`].
+    pub(crate) fn parse_type_id_headed(
+        &mut self,
+    ) -> Option<(QualType, Option<kiln_sema::performer::TypeHead>)> {
+        self.parse_type_id_into_headed(None, DeclSite::Plain)
+    }
+
     /// A type-id whose class or enumeration definition is parsed and then
     /// rejected by its declarator (`sizeof`, `alignof`, a C-style cast:
-    /// clang parses these with `DSC_normal`; [`TagSite::TypeId`]).
-    pub(crate) fn parse_type_id_checked(&mut self) -> Option<QualType> {
+    /// clang parses these with `DSC_normal`; [`TagSite::TypeId`]), together
+    /// with the type-specifier's [`TypeHead`].
+    pub(crate) fn parse_type_id_checked_headed(
+        &mut self,
+    ) -> Option<(QualType, Option<kiln_sema::performer::TypeHead>)> {
         self.next_tag_site = Some(TagSite::TypeId);
-        self.parse_type_id_into(None, DeclSite::Plain)
+        self.parse_type_id_into_headed(None, DeclSite::Plain)
     }
 
     /// A type-id where clang's parser forms no placeholder for a deduced
@@ -5867,6 +5898,15 @@ impl Parser<'_, '_> {
         site: DeclSite,
     ) -> Option<QualType> {
         self.parse_type_id_full(out, site).map(|p| p.ty)
+    }
+
+    /// [`Self::parse_type_id_into`] together with the type-specifier's [`TypeHead`].
+    pub(crate) fn parse_type_id_into_headed(
+        &mut self,
+        out: Option<&mut Vec<AttrId>>,
+        site: DeclSite,
+    ) -> Option<(QualType, Option<kiln_sema::performer::TypeHead>)> {
+        self.parse_type_id_full(out, site).map(|p| (p.ty, p.type_head))
     }
 
     fn parse_type_id_full(
@@ -5923,7 +5963,12 @@ impl Parser<'_, '_> {
             // "unknown type name" or "cannot be defined in" was reported:
             // the type-id is clang's invalid type, so a cast or trait of it
             // says nothing more (WP-186, WP-946).
-            return Some(ParsedTypeId { ty: QualType::ERROR, declared_tag: None, anon_tag: None });
+            return Some(ParsedTypeId {
+                ty: QualType::ERROR,
+                declared_tag: None,
+                anon_tag: None,
+                type_head: None,
+            });
         }
         // Set after the declarator's own type-ids were parsed.
         self.type_id_spec_loc = ds.type_loc.unwrap_or(Loc::INVALID);
@@ -5951,7 +5996,7 @@ impl Parser<'_, '_> {
                     && ty.quals().is_empty()
             })
             .map(|t| (t, ds.keyword));
-        Some(ParsedTypeId { ty, declared_tag, anon_tag })
+        Some(ParsedTypeId { ty, declared_tag, anon_tag, type_head: ds.type_head })
     }
 
     /// Whether the current token starts a name qualified by a
@@ -6030,7 +6075,7 @@ impl Parser<'_, '_> {
         &mut self,
         d: &Declarator,
         v: Option<DeclId>,
-        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) -> Result<(), ()> {
         // The initializer of a qualified declarator-id is in the scope of
         // its qualifier ([basic.scope.class]/1).
@@ -6083,7 +6128,7 @@ impl Parser<'_, '_> {
         d: &Declarator,
         v: Option<DeclId>,
         init: Result<Option<Initializer>, ()>,
-        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) -> Result<(), ()> {
         match init {
             Ok(init) => {
@@ -6256,9 +6301,8 @@ impl Parser<'_, '_> {
         // Each declarator claims the written names of the declaration
         // (spec/ast.md §18.3).
         let wmark = self.s.written_ref_mark();
-        let ds_mark = self.s.written_place_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
-        let ds_place = self.s.written_type_place_since(ds_mark);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(start);
         let mut tmpl_group = self.template_group(tmpl_kind);
         let mut decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
@@ -6399,8 +6443,10 @@ impl Parser<'_, '_> {
             if !self.at(Punct::Semi) {
                 self.explicit_inst_with_definition(tmpl_kind, &d, false);
             }
-            let decl_place =
-                d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+            let decl_place = d
+                .id_ref
+                .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                .or(ds_place);
             let collecting = decl_place.is_none() && self.s.push_attempt_collector();
             let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
             let decl_attempts =
@@ -6426,9 +6472,9 @@ impl Parser<'_, '_> {
             self.ext_locus_with_bindings(v, decl_locus);
             let decl_ref = self.note_declarator_ref(v, &d);
             if !decl_attempts.is_empty() {
-                if let Some(id) = decl_ref {
+                if let Some(head) = decl_ref {
                     self.s.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(id),
+                        kiln_sema::performer::Performer::from_type_head(head),
                         decl_attempts,
                     );
                 } else {
@@ -6748,7 +6794,7 @@ impl Parser<'_, '_> {
     fn parse_function_definition_after_declarator(
         &mut self,
         ds: &DeclSpec,
-        (base, ds_place): (QualType, Option<kiln_ast::written_refs::SelectionPlace>),
+        (base, ds_place): (QualType, Option<kiln_sema::performer::Performer>),
         d: &mut Declarator,
         decls: &mut Vec<DeclId>,
         level: usize,
@@ -6759,7 +6805,10 @@ impl Parser<'_, '_> {
             self.s.warn_gnu_attrs_on_definition(&d.attrs);
         }
         self.s.act_function_def_next(true);
-        let decl_place = d.id_ref.map(kiln_ast::written_refs::SelectionPlace::Written).or(ds_place);
+        let decl_place = d
+            .id_ref
+            .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+            .or(ds_place);
         let f = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(ds, base, d));
         self.s.act_function_def_next(false);
         self.s.end_delayed_access_to(level, f);

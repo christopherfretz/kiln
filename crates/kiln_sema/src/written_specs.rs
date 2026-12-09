@@ -2277,6 +2277,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        let head = self.ast.exprs.get(x).loc();
         let attempts = self.take_expr_attempts(x);
         if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
@@ -2284,7 +2285,7 @@ impl Sema<'_, '_> {
         {
             self.note_written_call_lookup(w, x, name, facts);
             self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Written(w),
+                crate::performer::Performer::written_expr(w, head),
                 attempts,
             );
             return;
@@ -2311,7 +2312,7 @@ impl Sema<'_, '_> {
         }
         if let Some(id) = p.spec {
             self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Spec(id),
+                crate::performer::Performer::spec_expr(id, head),
                 attempts,
             );
         } else {
@@ -2470,7 +2471,8 @@ impl Sema<'_, '_> {
         naming: DeclId,
         name: DeclName,
         unqual_implicit: bool,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
+    ) -> Option<crate::performer::Performer> {
+        let head = self.ast.exprs.get(x).loc();
         let pending_entry = self.pending_written_ref(x);
         self.resolve_written_ref(x, d, Some(f), Some(naming));
         if let Some(w) = pending_entry {
@@ -2486,7 +2488,7 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
-            return Some(kiln_ast::written_refs::SelectionPlace::Written(w));
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
         if unqual_implicit
             && name != DeclName::EMPTY
@@ -2504,7 +2506,7 @@ impl Sema<'_, '_> {
                 let rs = self.implicit_member_entry_routes(d, Some(f), name);
                 self.ast.written_refs.set_routes(w, rs);
             }
-            return Some(kiln_ast::written_refs::SelectionPlace::Written(w));
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
         let spec = self.ast.written_refs.take_spec_last(x);
         let key = self.ast.written_refs.take_subst_last(x);
@@ -2513,7 +2515,7 @@ impl Sema<'_, '_> {
         } else {
             spec
         };
-        spec.map(kiln_ast::written_refs::SelectionPlace::Spec)
+        spec.map(|id| crate::performer::Performer::spec_expr(id, head))
     }
 
     /// Attaches the implicit-`this` member-call route set to a resolved
@@ -2546,6 +2548,8 @@ impl Sema<'_, '_> {
             let id = self.ast.written_refs.update_spec(old, |r| {
                 r.routes = Some(rs);
             });
+            let updated = *self.ast.written_refs.spec(id);
+            self.note_spec_row_for_entry(updated.spec, updated.entry, id);
             self.rekey_scope_twin(old, id);
             self.capture_written_memo_row(id);
             out_spec = Some(id);
@@ -2570,6 +2574,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         unqual_implicit: bool,
     ) {
+        let head = self.ast.exprs.get(x).loc();
         let attempts = self.take_expr_attempts(x);
         if let Some(w) = self.pending_written_ref(x) {
             self.written_call_failed(w);
@@ -2586,7 +2591,7 @@ impl Sema<'_, '_> {
                 }
             }
             self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Written(w),
+                crate::performer::Performer::written_expr(w, head),
                 attempts,
             );
             return;
@@ -2605,7 +2610,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.written_refs.take_subst_last(x);
             if let Some(id) = p.spec {
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Spec(id),
+                    crate::performer::Performer::spec_expr(id, head),
                     attempts,
                 );
             } else {
@@ -2828,6 +2833,7 @@ impl Sema<'_, '_> {
                 row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
+            self.note_spec_row_for_entry(row.spec, row.entry, id);
             if let Some(kind) = keys.template_kind
                 && row.unkeyed == 0
                 && (entity.is_some() || builtin)

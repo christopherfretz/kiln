@@ -212,16 +212,13 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn shared_vararg_call_place(
-        &self,
-        call_e: ExprId,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        self.expr_row_place(call_e).or_else(|| {
+    fn shared_vararg_call_place(&self, call_e: ExprId) -> Option<crate::performer::Performer> {
+        self.expr_row_performer(call_e).or_else(|| {
             matches!(
                 self.ast.exprs.get(call_e).kind(),
                 ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
             )
-            .then(|| self.expr_row_place(self.ast.exprs.callee(call_e)))
+            .then(|| self.expr_row_performer(self.ast.exprs.callee(call_e)))
             .flatten()
         })
     }

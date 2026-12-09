@@ -4549,13 +4549,20 @@ impl Sema<'_, '_> {
         let res =
             self.try_overloaded_operator(OperForm::Binary(op), &[l, r], &br, loc, Loc::INVALID);
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let unswept_builtin = (!self.has_open_declared_performer()
+            && !self.has_local_attempt_sink())
+        .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::Hook));
         let out = match res {
             OperResult::Done(e) => e,
-            OperResult::Builtin => self.builtin_binary(op, l, r, loc),
-            OperResult::Converted(v) => self.builtin_binary(op, v[0], v[1], loc),
+            OperResult::Builtin => {
+                self.with_selection_place(unswept_builtin, |s| s.builtin_binary(op, l, r, loc))
+            }
+            OperResult::Converted(v) => self
+                .with_selection_place(unswept_builtin, |s| s.builtin_binary(op, v[0], v[1], loc)),
             OperResult::BuiltinNotes(notes) => {
                 *self.trailing_notes.borrow_mut() = notes;
-                let e = self.builtin_binary(op, l, r, loc);
+                let e =
+                    self.with_selection_place(unswept_builtin, |s| s.builtin_binary(op, l, r, loc));
                 self.trailing_notes.borrow_mut().clear();
                 e
             }
@@ -4895,17 +4902,10 @@ impl Sema<'_, '_> {
         self.check_null_indirection(l);
         let lt = self.ety(l);
         let to = conv::strip_cv(self, lt);
-        let assign_place = if self.current_selection_place().is_none() {
-            self.expr_row_place(l).or_else(|| self.expr_row_place(r))
-        } else {
-            None
+        let conv = match conv::atomic_class_assign(self, to, r) {
+            Some(x) => Ok(x),
+            None => conv::implicit_convert(self, r, to, ConvCtx::Assignment),
         };
-        let conv = self.with_selection_place(assign_place, |s| {
-            match conv::atomic_class_assign(s, to, r) {
-                Some(x) => Ok(x),
-                None => conv::implicit_convert(s, r, to, ConvCtx::Assignment),
-            }
-        });
         let r2 = match conv {
             Ok(x) => x,
             Err(err) => {
@@ -5731,13 +5731,18 @@ impl Sema<'_, '_> {
     /// prefers `arm`'s own operand row (`ExprRow`/`Expr`/`Oper`), then its
     /// type place (for temporary objects/casts). Never falls back to the other
     /// arm or the enclosing function's return type.
-    fn cond_arm_place(&self, arm: ExprId) -> Option<kiln_ast::written_refs::SelectionPlace> {
+    fn cond_arm_place(&self, arm: ExprId) -> Option<crate::performer::Performer> {
         let p = self.ignore_paren_casts(arm);
-        self.expr_row_place(arm)
-            .or_else(|| self.expr_type_place(arm))
-            .or_else(|| (p != arm).then(|| self.expr_row_place(p)).flatten())
-            .or_else(|| (p != arm).then(|| self.expr_type_place(p)).flatten())
-            .or_else(|| self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(p)))
+        self.expr_row_performer(arm)
+            .or_else(|| self.expr_type_performer(arm))
+            .or_else(|| (p != arm).then(|| self.expr_row_performer(p)).flatten())
+            .or_else(|| (p != arm).then(|| self.expr_type_performer(p)).flatten())
+            .or_else(|| {
+                self.pattern_node_performer(
+                    kiln_ast::written_refs::PatternNode::Expr(p),
+                    crate::performer::SiteKind::ExprRow,
+                )
+            })
     }
 
     /// True if `e` (unwrapping outer implicit casts) is a user-defined
@@ -5766,15 +5771,16 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_arguments, reason = "conditional-arm conversion place context")]
     fn finish_cond_arm_conversion(
         &mut self,
+        orig_arm: ExprId,
         conv_expr: ExprId,
         loc: Loc,
         arm_index: u32,
-        raw_tl_mark: usize,
-        arm_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        has_new_tl: bool,
+        arm_place: Option<crate::performer::Performer>,
         mut attempts: crate::written_keys::AttemptBuf,
         always_cond_row: bool,
     ) {
-        use kiln_ast::written_refs::{SelectionPlace, TokenLessRole};
+        use kiln_ast::written_refs::TokenLessRole;
         let is_ctor_expr = {
             let mut inner = conv_expr;
             while self.ast.exprs.get(inner).kind() == ExprKind::CXXBindTemporaryExpr {
@@ -5782,18 +5788,15 @@ impl Sema<'_, '_> {
             }
             self.ast.exprs.get(inner).kind() == ExprKind::CXXConstructExpr
         };
-        let has_new_tl =
-            self.records_written_refs() && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
         let tl_place = if !always_cond_row && !is_ctor_expr && has_new_tl {
-            self.written_udc_token_less_place_since(raw_tl_mark)
-                .or_else(|| self.written_any_token_less_place_since(raw_tl_mark))
+            self.token_less_performer_of_expr(conv_expr, Some(orig_arm))
         } else if !always_cond_row && !is_ctor_expr && self.is_udc_cast_expr(conv_expr) {
             None
         } else if self.records_written_refs() {
             self.note_token_less_conditional_arm(conv_expr, loc, arm_index)
-                .map(SelectionPlace::TokenLess)
+                .map(|id| crate::performer::Performer::hook(id, loc))
                 .or_else(|| {
-                    self.existing_token_less_place_indexed(
+                    self.existing_token_less_performer_indexed(
                         loc,
                         TokenLessRole::ConditionalArm,
                         arm_index,
@@ -5864,11 +5867,14 @@ impl Sema<'_, '_> {
         self.merge_attempts(&mut try_attempts, conv_attempts);
         match res {
             Ok(x) if !self.is_err_expr(x) => {
+                let has_new_tl = self.records_written_refs()
+                    && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
                 self.finish_cond_arm_conversion(
+                    arm,
                     x,
                     loc,
                     arm_index,
-                    raw_tl_mark,
+                    has_new_tl,
                     arm_place,
                     try_attempts,
                     false,
@@ -5941,7 +5947,6 @@ impl Sema<'_, '_> {
         use crate::overload::{OvlOutcome, SetKind};
         let CondOps { c, t, f, loc, .. } = o;
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let mut set = self.begin_set(SetKind::Normal, loc);
         set.object = Some(self.arg_info(t));
         let mark = self.push_call_args(&mut set, &[f], &[]);
@@ -5986,8 +5991,8 @@ impl Sema<'_, '_> {
                 self.merge_attempts(&mut carried_attempts, ovl_attempts);
                 if !carried_attempts.is_empty() {
                     if let Some(place) = self
-                        .written_udc_token_less_place_since(tl_mark)
-                        .or_else(|| self.written_any_token_less_place_since(tl_mark))
+                        .token_less_performer_of_expr(out[0], Some(t))
+                        .or_else(|| self.token_less_performer_of_expr(out[1], Some(f)))
                         .or_else(|| self.cond_arm_place(t))
                         .or_else(|| self.cond_arm_place(f))
                     {
@@ -6199,14 +6204,10 @@ impl Sema<'_, '_> {
                     // `InitializeTemporary`), for a glvalue arm's copy as
                     // for the elidable copy of a prvalue arm.
                     Ok(x) if !self.is_err_expr(x) => {
+                        let has_new_tl = self.records_written_refs()
+                            && self.ast.written_refs.token_less_len_raw() > raw_tl_mark;
                         self.finish_cond_arm_conversion(
-                            x,
-                            loc,
-                            i as u32,
-                            raw_tl_mark,
-                            arm_place,
-                            attempts,
-                            true,
+                            a, x, loc, i as u32, has_new_tl, arm_place, attempts, true,
                         );
                         *slot = if x == a { x } else { self.maybe_bind_temporary(x) };
                     }
@@ -6760,7 +6761,7 @@ impl Sema<'_, '_> {
             }
             self.note_implicit_this_of_dependent_call(callee);
             let callee_place =
-                (!self.has_local_attempt_sink()).then(|| self.expr_row_place(callee)).flatten();
+                (!self.has_local_attempt_sink()).then(|| self.expr_row_performer(callee)).flatten();
             return self.with_selection_place(callee_place, |s| {
                 s.dependent_call(callee, &args, loc, rparen)
             });
@@ -6812,11 +6813,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let call_place = if self.current_selection_place().is_none() {
-            self.expr_row_place(callee)
-        } else {
-            None
-        };
+        let call_place = self.expr_row_performer(callee);
         if let Some(e) = self.with_selection_place(call_place, |s| {
             s.try_member_call(callee, args, &mut braced, loc, rparen)
         }) {
@@ -6936,7 +6933,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&kids, loc);
         }
         let callee_place =
-            (!self.has_local_attempt_sink()).then(|| self.expr_row_place(callee)).flatten();
+            (!self.has_local_attempt_sink()).then(|| self.expr_row_performer(callee)).flatten();
         let conv_args = self.with_selection_place(callee_place, |s| {
             s.convert_call_args(callee_info, callee, args, &mut braced, &proto, loc, rparen)
         });
@@ -7193,7 +7190,7 @@ impl Sema<'_, '_> {
                             if !probe_attempts.is_empty() {
                                 if self.has_local_attempt_sink() {
                                     self.propagate_selection_attempts(probe_attempts);
-                                } else if let Some(p) = self.expr_row_place(callee) {
+                                } else if let Some(p) = self.expr_row_performer(callee) {
                                     self.attach_selection_attempts(p, probe_attempts);
                                 } else {
                                     self.propagate_selection_attempts(probe_attempts);
@@ -7208,15 +7205,16 @@ impl Sema<'_, '_> {
                         None => crate::class::DeletedAs::Call,
                     };
                     let at = self.begin_loc(a);
-                    let tl_mark = self.written_token_less_len();
                     let callee_place = self
-                        .expr_row_place(callee)
+                        .expr_row_performer(callee)
                         .or_else(|| {
                             let c = self.ignore_paren_casts(callee);
-                            self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
+                            self.pattern_node_performer(
+                                kiln_ast::written_refs::PatternNode::Expr(c),
+                                crate::performer::SiteKind::ExprRow,
+                            )
                         })
-                        .or_else(|| self.current_selection_place())
-                        .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)));
+                        .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_performer(p)));
                     let built = if self.ast.types.as_record(self.ety(a)).is_some() {
                         self.with_selection_place(callee_place, |s| {
                             s.construct_from_class(a, to, ConvCtx::Argument, at, note)
@@ -7228,7 +7226,7 @@ impl Sema<'_, '_> {
                     };
                     if let Some(x) = built {
                         if !probe_attempts.is_empty() {
-                            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                            if let Some(place) = self.udc_performer_of_expr(x, a) {
                                 self.attach_selection_attempts(place, probe_attempts);
                             } else if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
@@ -7268,7 +7266,7 @@ impl Sema<'_, '_> {
                         if !probe_attempts.is_empty() {
                             if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
-                            } else if let Some(p) = self.expr_row_place(callee) {
+                            } else if let Some(p) = self.expr_row_performer(callee) {
                                 self.attach_selection_attempts(p, probe_attempts);
                             } else {
                                 self.propagate_selection_attempts(probe_attempts);
@@ -7283,24 +7281,30 @@ impl Sema<'_, '_> {
                 if named.is_some_and(|c| c.overloadable) {
                     self.rerun_template_id_resolution(a, to);
                 }
-                let tl_mark = self.written_token_less_len();
                 let arg_place = self
-                    .expr_row_place(callee)
+                    .expr_row_performer(callee)
                     .or_else(|| {
                         let c = self.ignore_paren_casts(callee);
-                        self.pattern_node_place(kiln_ast::written_refs::PatternNode::Expr(c))
+                        self.pattern_node_performer(
+                            kiln_ast::written_refs::PatternNode::Expr(c),
+                            crate::performer::SiteKind::ExprRow,
+                        )
                     })
-                    .or_else(|| self.current_selection_place())
                     .or_else(|| {
                         (!self.has_local_attempt_sink())
-                            .then(|| pdecls.get(i).and_then(|&p| self.decl_type_place(p)))
+                            .then(|| pdecls.get(i).and_then(|&p| self.decl_type_performer(p)))
                             .flatten()
                     });
                 let conv_res = self.with_selection_place(arg_place, |s| {
                     conv::implicit_convert(s, a, to, ConvCtx::Argument)
                 });
                 if !probe_attempts.is_empty() {
-                    if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                    let udc = conv_res
+                        .as_ref()
+                        .ok()
+                        .copied()
+                        .and_then(|x| self.udc_performer_of_expr(x, a));
+                    if let Some(place) = udc {
                         self.attach_selection_attempts(place, probe_attempts);
                     } else if self.has_local_attempt_sink() {
                         self.propagate_selection_attempts(probe_attempts);
@@ -7915,7 +7919,7 @@ impl Sema<'_, '_> {
             if !attempts.is_empty() {
                 if self.has_local_attempt_sink() {
                     self.propagate_selection_attempts(attempts);
-                } else if let Some(p) = self.expr_row_place(base) {
+                } else if let Some(p) = self.expr_row_performer(base) {
                     self.attach_selection_attempts(p, attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
@@ -8161,8 +8165,21 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        self.act_on_trait_type_with_place(kind, ty, loc, rparen, None)
+    }
+
+    /// [`Self::act_on_trait_type`] with an explicit selection performer for
+    /// type-headed operands (`None` emits an on-demand `TypeQuery` row).
+    pub fn act_on_trait_type_with_place(
+        &mut self,
+        kind: TraitKind,
+        ty: QualType,
+        loc: Loc,
+        rparen: Loc,
+        performer: Option<crate::performer::Performer>,
+    ) -> ExprId {
         let range = self.paren_type_range(loc, rparen);
-        self.trait_type_in(kind, ty, loc, rparen, range)
+        self.trait_type_in(kind, ty, loc, rparen, range, performer)
     }
 
     /// [`Self::act_on_trait_type`] rebuilt by template instantiation:
@@ -8174,9 +8191,10 @@ impl Sema<'_, '_> {
         ty: QualType,
         loc: Loc,
         rparen: Loc,
+        performer: Option<crate::performer::Performer>,
     ) -> ExprId {
         let range = kiln_source::Span::new(loc, self.token_end(rparen).unwrap_or(rparen));
-        self.trait_type_in(kind, ty, loc, rparen, Some(range))
+        self.trait_type_in(kind, ty, loc, rparen, Some(range), performer)
     }
 
     fn trait_type_in(
@@ -8186,15 +8204,18 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
         range: Option<kiln_source::Span>,
+        performer: Option<crate::performer::Performer>,
     ) -> ExprId {
-        let collecting = self.current_selection_place().is_none() && self.push_attempt_collector();
-        let res = if self.check_trait_operand(kind, ty, loc, range) {
-            self.note_vla_type_use(ty);
-            let st = self.size_type();
-            self.builder().trait_of_type(kind, ty, st, loc, rparen)
-        } else {
-            self.recover_err(&[], loc)
-        };
+        let collecting = performer.is_none() && self.push_attempt_collector();
+        let res = self.with_selection_place(performer, |s| {
+            if s.check_trait_operand(kind, ty, loc, range) {
+                s.note_vla_type_use(ty);
+                let st = s.size_type();
+                s.builder().trait_of_type(kind, ty, st, loc, rparen)
+            } else {
+                s.recover_err(&[], loc)
+            }
+        });
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {
@@ -9025,10 +9046,13 @@ impl Sema<'_, '_> {
         let cast_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let id = match ics {
             Ics::UserDefined(u) if !u.func.is_some_and(|f| self.ovl_deleted(f)) => {
-                let tl_mark = self.written_token_less_len();
                 let res = self.user_convert(e, to, ConvCtx::Cast, loc);
                 if !cast_attempts.is_empty() {
-                    if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
+                    let udc = res
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok().copied())
+                        .and_then(|x| self.udc_performer_of_expr(x, e));
+                    if let Some(place) = udc {
                         self.attach_selection_attempts(place, cast_attempts);
                     } else {
                         self.propagate_selection_attempts(cast_attempts);

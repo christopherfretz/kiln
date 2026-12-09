@@ -936,8 +936,15 @@ impl Substituter<'_, '_, '_> {
                 }
                 let nns_loc = self.written(WrittenKey::Nns(nns), loc);
                 let type_loc = self.written(WrittenKey::Type(q), loc);
-                let nns_place = self.sema.pattern_qualifier_place(
+                let qual_nns_loc = self
+                    .sema
+                    .last_written_before(WrittenKey::Nns(nns), type_loc)
+                    .unwrap_or(nns_loc);
+                let nns_head = self.nns_component_head(nns, qual_nns_loc);
+                let nns_place = self.sema.pattern_qualifier_performer(
                     kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                    nns_head,
+                    type_loc,
                 );
                 let Ok(ctx) = self.nns_context_with_place(n, nns_loc, nns_place) else {
                     if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
@@ -1370,8 +1377,15 @@ impl Substituter<'_, '_, '_> {
                 // A non-class qualifier is diagnosed at the `T` (§5.8).
                 let nns_loc = self.written(WrittenKey::Nns(nns), loc);
                 let type_loc = self.written(WrittenKey::Type(q), loc);
-                let nns_place = self.sema.pattern_qualifier_place(
+                let qual_nns_loc = self
+                    .sema
+                    .last_written_before(WrittenKey::Nns(nns), type_loc)
+                    .unwrap_or(nns_loc);
+                let nns_head = self.nns_component_head(nns, qual_nns_loc);
+                let nns_place = self.sema.pattern_qualifier_performer(
                     kiln_ast::written_refs::PatternNode::Type(q.without_quals(), type_loc),
+                    nns_head,
+                    type_loc,
                 );
                 let Ok(ctx) = self.nns_context_with_place(n, nns_loc, nns_place) else {
                     if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {

@@ -3499,6 +3499,10 @@ impl Sema<'_, '_> {
         p.default_arg = DefaultArg::None;
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "checks default-argument conversion, pack/placeholder diagnostics, and selection places"
+    )]
     pub fn act_on_param_default_init(&mut self, p: &mut ParamInfo, init: Initializer) {
         let roots: Vec<ExprId> = match &init {
             Initializer::Expr(e) => vec![*e],
@@ -3537,9 +3541,8 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let param_place = p.decl.and_then(|d| self.decl_type_place(d));
+        let param_place = p.decl.and_then(|d| self.decl_type_performer(d));
         let def_collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         // [dcl.fct.default]/1, after the argument's checks (clang
         // `ConvertParamDefaultArgument`): the argument initializes the
         // parameter, whose class type must be complete.
@@ -3558,13 +3561,17 @@ impl Sema<'_, '_> {
         if p.invalid || self.is_error_type(p.ty) {
             if def_collecting {
                 let attempts = self.pop_attempt_collector();
-                self.finish_param_default_attempts(p.decl, p.loc, param_place, tl_mark, attempts);
+                self.finish_param_default_attempts(p.decl, p.loc, param_place, None, attempts);
             }
             if let Initializer::Expr(e) = init {
                 p.default_arg = DefaultArg::Parsed(e);
             }
             return;
         }
+        let orig_expr = match &init {
+            Initializer::Expr(e) => Some(*e),
+            _ => None,
+        };
         let pi: &ParamInfo = p;
         let e = self.with_selection_place(param_place, |s| {
             s.defer_default_arg_uses(|s| {
@@ -3604,7 +3611,11 @@ impl Sema<'_, '_> {
         });
         if def_collecting {
             let attempts = self.pop_attempt_collector();
-            self.finish_param_default_attempts(p.decl, p.loc, param_place, tl_mark, attempts);
+            let udc = match orig_expr {
+                Some(orig) => self.udc_performer_of_expr(e, orig),
+                None => self.udc_performer_of_new_expr(e),
+            };
+            self.finish_param_default_attempts(p.decl, p.loc, param_place, udc, attempts);
         }
         if !self.check_default_arg_locals(e) {
             p.invalid = true;
@@ -3867,15 +3878,15 @@ impl Sema<'_, '_> {
         &mut self,
         decl: Option<DeclId>,
         ploc: Loc,
-        param_place: Option<kiln_ast::written_refs::SelectionPlace>,
-        tl_mark: usize,
+        param_place: Option<crate::performer::Performer>,
+        udc: Option<crate::performer::Performer>,
         attempts: crate::written_keys::AttemptBuf,
     ) {
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
             return;
         }
-        if let Some(place) = self.written_udc_token_less_place_since(tl_mark).or(param_place) {
+        if let Some(place) = udc.or(param_place) {
             self.attach_selection_attempts(place, attempts);
         } else {
             self.finish_decl_init_attempts(decl, ploc, attempts);
@@ -9759,11 +9770,11 @@ impl Sema<'_, '_> {
         {
             init = Initializer::Expr(self.complete_expr_array_bound(e));
         }
-        let fallback_place =
-            if self.current_selection_place().is_none() { self.decl_type_place(v) } else { None };
+        let fallback_place = self.decl_type_performer(v);
         let pushed_place = self.push_selection_place(fallback_place);
-        let collecting_decl_init = self.current_selection_place().is_none()
+        let collecting_decl_init = fallback_place.is_none()
             && !self.has_local_attempt_sink()
+            && !self.has_open_declared_performer()
             && self.push_attempt_collector();
         let deduces = self.ast.modules.active
             && self.ast.decls.get(v).ty().is_some_and(|t| self.contains_undeduced_auto(t));
@@ -11619,7 +11630,7 @@ impl Sema<'_, '_> {
         // is complete ([dcl.fct.def.general]/2), checked before the
         // parameters. `auto f() -> struct S {}` names `S` without defining
         // it, so its body meets an incomplete type.
-        let ret_place = self.decl_type_place(f);
+        let ret_place = self.decl_type_performer(f);
         if !self.ast.decls.get(f).has(DeclFlags::INVALID)
             && !self.ast.types.is_dependent(ret)
             && !self.ast.types.is_void(ret)
@@ -11672,7 +11683,7 @@ impl Sema<'_, '_> {
             }
             // clang `CheckParmsForFunctionDef`: a parameter whose class
             // template specialization fails to instantiate is invalid.
-            let param_place = self.decl_type_place(p);
+            let param_place = self.decl_type_performer(p);
             if self.with_selection_place(param_place, |s| {
                 s.invalid_by_failed_spec(p, pty, s.ast.decls.get(p).loc())
             }) {
@@ -19483,12 +19494,19 @@ impl Sema<'_, '_> {
                 }
                 // [dcl.align]/3: as `alignas(alignof(type-id))`, so the
                 // type is complete (clang `CheckAlignasTypeArgument`).
-                self.check_trait_operand_named(
-                    kiln_ast::expr::TraitKind::AlignOf,
-                    "alignas",
-                    t,
-                    begin,
-                    None,
+                self.with_selection_place(
+                    Some(crate::performer::Performer::unswept(
+                        crate::performer::SiteKind::TypeHead,
+                    )),
+                    |s| {
+                        s.check_trait_operand_named(
+                            kiln_ast::expr::TraitKind::AlignOf,
+                            "alignas",
+                            t,
+                            begin,
+                            None,
+                        )
+                    },
                 )
                 .then_some(arg)
             }

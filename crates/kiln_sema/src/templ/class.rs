@@ -3334,19 +3334,14 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         spec: DeclId,
         def: DeclId,
-    ) -> (
-        Vec<BaseSpecInfo>,
-        Vec<Vec<AnnId>>,
-        Vec<Option<kiln_ast::written_refs::SelectionPlace>>,
-        bool,
-    ) {
+    ) -> (Vec<BaseSpecInfo>, Vec<Vec<AnnId>>, Vec<Option<crate::performer::Performer>>, bool) {
         // Base classes ([temp.inst]/3: the base-clause is instantiated
         // with the class).
         let bases: Vec<kiln_ast::decl::BaseSpec> =
             self.sema.ast.decls.bases(def, &self.sema.ast.lists).copied().collect();
         let mut specs = Vec::with_capacity(bases.len());
         let mut anns: Vec<Vec<AnnId>> = Vec::new();
-        let mut base_places: Vec<Option<kiln_ast::written_refs::SelectionPlace>> = Vec::new();
+        let mut base_places: Vec<Option<crate::performer::Performer>> = Vec::new();
         let mut failed = false;
         let pat_bases = self
             .sema
@@ -3418,7 +3413,7 @@ impl Substituter<'_, '_, '_> {
                     differs = true;
                 }
                 for (k, (ty, es)) in elems.into_iter().enumerate() {
-                    let bplace = self.sema.base_place(def, b.loc);
+                    let bplace = self.sema.base_performer(def, b.loc);
                     if let Some(pat) = &pat_bases
                         && let Some(&item) = pat.items.get(bi)
                     {
@@ -3431,6 +3426,7 @@ impl Substituter<'_, '_, '_> {
                         access: b.access,
                         pack_expansion: kept,
                         attrs: Vec::new(),
+                        type_head: None,
                     });
                     base_places.push(bplace);
                     let copies = if k == 0 { mine.clone() } else { self.sema.copy_annots(&mine) };
@@ -3462,15 +3458,11 @@ impl Substituter<'_, '_, '_> {
             let scope = written::WrittenScope::expansion(b.loc);
             let cwg1558 = self.sema.is_instantiation_dependent_type(b.ty)
                 && !self.sema.ast.types.is_dependent(b.ty);
-            let spec_mark = self.sema.written_spec_len();
             let base_res = self.with_cwg1558_clang_note("base-specifier", b.loc, cwg1558, |s| {
                 s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
             });
             if let Ok(ty) = base_res {
-                let bplace = self
-                    .sema
-                    .written_spec_type_place_since(spec_mark)
-                    .or_else(|| self.sema.base_place(def, b.loc));
+                let bplace = self.sema.base_performer(def, b.loc);
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {
@@ -3483,6 +3475,7 @@ impl Substituter<'_, '_, '_> {
                     access: b.access,
                     pack_expansion: false,
                     attrs: Vec::new(),
+                    type_head: None,
                 });
                 base_places.push(bplace);
                 anns.push(mine);
@@ -3810,6 +3803,10 @@ impl Substituter<'_, '_, '_> {
     /// A class-scope using-declaration of the pattern (`using B<T>::f;`,
     /// `using __base::__base;`), redone in the instantiation with its
     /// qualifier substituted (WP-114).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes class-member using-declarations with written-ref replay"
+    )]
     fn member_using(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let pnns = self.sema.ast.using_qualifier(m).ok_or(SubstFail)?;
         let dn = self.sema.ast.decls.get(m).name();
@@ -3907,8 +3904,13 @@ impl Substituter<'_, '_, '_> {
                 last = r.or(last);
                 continue;
             }
-            let nns_place =
-                self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Decl(m));
+            let nns_loc = self.written(written::WrittenKey::Nns(pnns), qloc);
+            let nns_head = self.nns_component_head(pnns, nns_loc);
+            let nns_place = self.sema.pattern_qualifier_performer(
+                kiln_ast::written_refs::PatternNode::Decl(m),
+                nns_head,
+                loc,
+            );
             let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
             let q = crate::using::Qualifier { ctx, nns, loc: qloc };
             let resolved = self.sema.kind_of(m) == DeclKind::Using;
@@ -3961,8 +3963,13 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(Some(r));
         }
-        let nns_place =
-            self.sema.pattern_qualifier_place(kiln_ast::written_refs::PatternNode::Decl(m));
+        let nns_loc = self.written(written::WrittenKey::Nns(pnns), qloc);
+        let nns_head = self.nns_component_head(pnns, nns_loc);
+        let nns_place = self.sema.pattern_qualifier_performer(
+            kiln_ast::written_refs::PatternNode::Decl(m),
+            nns_head,
+            loc,
+        );
         let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
         let q = crate::using::Qualifier { ctx, nns, loc: qloc };
         self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);

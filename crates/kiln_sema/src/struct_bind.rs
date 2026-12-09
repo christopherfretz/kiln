@@ -919,10 +919,9 @@ impl Sema<'_, '_> {
         let mut ts_attempts = ts_attempts;
         let mut ts_place = None;
         if self.records_written_refs() {
-            let tl_mark = self.written_token_less_len();
-            self.note_token_less_tuple_size(v, ts_class);
-            ts_place = self.written_any_token_less_place_since(tl_mark).or_else(|| {
-                self.existing_token_less_place(
+            let ts_id = self.note_token_less_tuple_size(v, ts_class);
+            ts_place = ts_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                self.existing_token_less_performer(
                     vloc,
                     kiln_ast::written_refs::TokenLessRole::TupleSize,
                 )
@@ -1090,14 +1089,15 @@ impl Sema<'_, '_> {
         let vloc = self.ast.decls.get(v).loc();
         let mut te_attempts = te_attempts;
         if self.records_written_refs() {
-            let tl_mark = self.written_token_less_len();
-            self.note_token_less_tuple_element(v, i as u32, te_class);
-            let te_place = self.written_any_token_less_place_since(tl_mark).or_else(|| {
-                self.existing_token_less_place(
-                    vloc,
-                    kiln_ast::written_refs::TokenLessRole::TupleElement,
-                )
-            });
+            let te_id = self.note_token_less_tuple_element(v, i as u32, te_class);
+            let te_place =
+                te_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                    self.existing_token_less_performer_indexed(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleElement,
+                        i as u32,
+                    )
+                });
             if !te_attempts.is_empty() {
                 if let Some(place) = te_place {
                     self.attach_selection_attempts(place, te_attempts);
@@ -1126,15 +1126,16 @@ impl Sema<'_, '_> {
             return Some(false);
         }
         if self.records_written_refs() {
-            let tl_mark = self.written_token_less_len();
-            self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
+            let get_id =
+                self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
             let mut attempts = self.take_expr_attempts(call);
             if !attempts.is_empty() {
                 if let Some(place) =
-                    self.written_any_token_less_place_since(tl_mark).or_else(|| {
-                        self.existing_token_less_place(
+                    get_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                        self.existing_token_less_performer_indexed(
                             vloc,
                             kiln_ast::written_refs::TokenLessRole::Get,
+                            i as u32,
                         )
                     })
                 {

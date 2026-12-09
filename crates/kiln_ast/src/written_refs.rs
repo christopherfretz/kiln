@@ -1903,15 +1903,26 @@ struct SubstTable {
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
     /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
-    /// (§18.14.12, WP-4790 D2–D4). Sparse: empty when all keys are placed.
+    /// (§18.14.12, WP-4790). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
+    /// Carried AST/token head locations for pattern-place nodes
+    /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
+    /// only from the performer's token/node head location (§18.14.12, WP-4790).
+    pattern_heads: FxHashMap<PatternNode, Loc>,
     /// Links rejected by [`WrittenRefs::link_attempt`] due to home-owner
     /// mismatch or stale/invalid attempt home (transient, never carried;
     /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
     rejected_attempt_links: Vec<(Option<SelectionPlace>, SubstKeyId, AttemptOwner)>,
+    /// Links rejected by the sink because the linked row's location disagreed
+    /// with the performer's head location (transient, never carried;
+    /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    misheaded_attempt_links: Vec<(SelectionPlace, SubstKeyId, Loc, Loc)>,
     /// Unconsumed hand-over attempt keys left when a home ended (transient,
     /// never carried; verified under `KILN_VERIFY_WRITTEN_REFS=1`).
     dangling_handovers: Vec<(Loc, SubstKeyId)>,
+    /// Count of written rows created while a declared performer was open in
+    /// the same home (transient measurement; reported in census output).
+    written_rows_under_declared_performer: u64,
 }
 
 /// A key scope of the substituter (spec/ast.md §18.14.3) as the
@@ -2361,44 +2372,97 @@ pub enum SelectionPlace {
 }
 
 /// Why a `Deduction` or `PartialMatch` key carries `PLACE_INCOMPLETE`
-/// (spec/ast.md §18.14.12, WP-4790 D2–D4).
+/// (spec/ast.md §18.14.12, WP-4790).
 ///
 /// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
 /// and a difference in it is a real change. Ordered from strongest to weakest
-/// severity (`Unplaced < ConstEval < DeductionGuide`) so an exemption never
-/// masks a non-exempt missing or rejected link.
+/// severity (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+/// so an exemption never masks a non-exempt placement failure, an unswept site,
+/// or an unrecorded-selection key.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub enum PlaceIncomplete {
-    /// Non-exempt: a link was rejected by the sink owner check or reached no
-    /// selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+    /// Non-exempt: a link was rejected by the sink owner check, was misheaded,
+    /// or reached no selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
     Unplaced = 0,
+    /// Unswept: a type-headed construct whose type specifier did not hand over its row.
+    UnsweptTypeHead = 1,
+    /// Unswept: an instantiation replay whose pattern head is not keyed.
+    UnsweptSpecReplay = 2,
+    /// Unswept: a compiler-initiated hook whose row id is not handed over.
+    UnsweptHook = 3,
+    /// Unswept: a selection that would have borrowed the currently declared place.
+    UnsweptAmbient = 4,
+    /// All linked places of this key are rows that record no selected function
+    /// (type rows, `SpecEntry` places, or on-demand site rows with `entity=(none)`).
+    UnrecordedSelection = 5,
     /// D3 exemption: attempt made during constant evaluation outside any
     /// instantiation or synthesis frame.
-    ConstEval = 1,
+    ConstEval = 6,
     /// D4 exemption: attempt made while synthesizing deduction guides
     /// (`BuildingDeductionGuides`).
-    DeductionGuide = 2,
+    DeductionGuide = 7,
 }
 
 impl PlaceIncomplete {
-    /// Decodes a wire discriminant from a module image.
+    /// All variants in severity order.
+    pub const ALL: [Self; 8] = [
+        Self::Unplaced,
+        Self::UnsweptTypeHead,
+        Self::UnsweptSpecReplay,
+        Self::UnsweptHook,
+        Self::UnsweptAmbient,
+        Self::UnrecordedSelection,
+        Self::ConstEval,
+        Self::DeductionGuide,
+    ];
+
+    /// Decodes a wire discriminant from an image (`None` for unknown bytes).
     #[must_use]
     pub const fn from_u8(b: u8) -> Option<Self> {
         match b {
             0 => Some(Self::Unplaced),
-            1 => Some(Self::ConstEval),
-            2 => Some(Self::DeductionGuide),
+            1 => Some(Self::UnsweptTypeHead),
+            2 => Some(Self::UnsweptSpecReplay),
+            3 => Some(Self::UnsweptHook),
+            4 => Some(Self::UnsweptAmbient),
+            5 => Some(Self::UnrecordedSelection),
+            6 => Some(Self::ConstEval),
+            7 => Some(Self::DeductionGuide),
             _ => None,
         }
     }
 
-    /// True when this reason is one of the stated D3–D4 exemptions rather than
-    /// a non-exempt placement failure.
+    /// Decodes a wire discriminant from a PCH or BMI image, failing closed to
+    /// [`Self::Unplaced`] for any unknown byte (§18.14.12).
+    #[inline]
+    #[must_use]
+    pub const fn from_u8_fail_closed(b: u8) -> Self {
+        match Self::from_u8(b) {
+            Some(r) => r,
+            None => Self::Unplaced,
+        }
+    }
+
+    /// True when this reason is accepted by `KILN_VERIFY_WRITTEN_REFS=1`
+    /// (everything except non-exempt [`Self::Unplaced`]).
     #[inline]
     #[must_use]
     pub const fn is_exempt(self) -> bool {
         !matches!(self, Self::Unplaced)
+    }
+
+    /// True when this reason is one of the four `unswept:*` site kinds.
+    #[inline]
+    #[must_use]
+    pub const fn is_unswept(self) -> bool {
+        matches!(
+            self,
+            Self::UnsweptTypeHead
+                | Self::UnsweptSpecReplay
+                | Self::UnsweptHook
+                | Self::UnsweptAmbient
+        )
     }
 
     /// Optional dump `reason=<...>` suffix (`None` for non-exempt `Unplaced`).
@@ -2406,6 +2470,11 @@ impl PlaceIncomplete {
     pub const fn reason_spelling(self) -> Option<&'static str> {
         match self {
             Self::Unplaced => None,
+            Self::UnsweptTypeHead => Some("unswept:type-head"),
+            Self::UnsweptSpecReplay => Some("unswept:spec-replay"),
+            Self::UnsweptHook => Some("unswept:hook"),
+            Self::UnsweptAmbient => Some("unswept:ambient"),
+            Self::UnrecordedSelection => Some("unrecorded-selection"),
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
         }

@@ -25998,7 +25998,10 @@ fn wp4790_selection_place_matrix_cases_1_to_7_and_10_to_18() {
             out_places = dump
                 .lines()
                 .filter(|l| {
-                    l.starts_with("keys  key=") && l.contains(needle) && l.contains(" place=")
+                    l.starts_with("keys  key=")
+                        && l.contains(needle)
+                        && l.contains(" place=")
+                        && !l.contains(" place=unplaced")
                 })
                 .map(|l| l.split_once(" place=").unwrap().1.to_owned())
                 .collect();
@@ -26259,12 +26262,20 @@ void caller() { mk<M>(); mk<N>(); }
         let dump = refs.dump(ast, sm, None);
         let m_places: Vec<String> = dump
             .lines()
-            .filter(|l| l.contains("key=deduce:M::M(") && l.contains(" place="))
+            .filter(|l| {
+                l.contains("key=deduce:M::M(")
+                    && l.contains(" place=")
+                    && !l.contains(" place=unplaced")
+            })
             .map(|l| l.split_once(" place=").unwrap().1.to_owned())
             .collect();
         let n_places: Vec<String> = dump
             .lines()
-            .filter(|l| l.contains("key=deduce:N::N(") && l.contains(" place="))
+            .filter(|l| {
+                l.contains("key=deduce:N::N(")
+                    && l.contains(" place=")
+                    && !l.contains(" place=unplaced")
+            })
             .map(|l| l.split_once(" place=").unwrap().1.to_owned())
             .collect();
         assert_eq!(m_places.len(), 2, "case 18 M expected 2 SpecEntry places:\n{dump}");
@@ -26314,9 +26325,10 @@ fn wp4790_deduction_guide_exemption_flag_and_dump() {
     let src = "\
 template <class T> struct SP { using type = int; };
 template <class T> struct SP<T*> { using type = long; };
-template <class X, class Y> struct Pair { Pair(X, typename SP<Y*>::type); };
+template <class X, class Y> struct Pair { Pair(X); };
+template <class X, class Y> Pair(X, Y, typename SP<Y*>::type) -> Pair<X, Y>;
 template <class U> using A = Pair<U, int>;
-A a(1, 2L);
+A a(1);
 ";
     with_ast_options(src, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -26454,7 +26466,10 @@ bool operator==(const S&, const S&); bool operator==(const R&, const R&);
                 let mut ps: Vec<String> = dump
                     .lines()
                     .filter(|l| {
-                        l.starts_with("keys  key=") && l.contains(needle) && l.contains(" place=")
+                        l.starts_with("keys  key=")
+                            && l.contains(needle)
+                            && l.contains(" place=")
+                            && !l.contains(" place=unplaced")
                     })
                     .map(|l| l.split_once(" place=").unwrap().1.to_owned())
                     .collect();
@@ -26684,7 +26699,7 @@ fn wp4790_no_boundary_fault_is_rejected() {
             format!(
                 "{sp_prefix}\
                  template <class T> struct Box {{ int m = SP<T*>::v; }};\n\
-                 void caller() {{ Box<int> x{{}}; Box<int> y{{}}; (void)x; (void)y; }}\n"
+                 Box<int> caller() {{ return {{}}; }}\n"
             ),
         ),
         (
@@ -27174,10 +27189,13 @@ fn wp4790_selection_places_cover_declarator_init_delete_expand_and_error_paths()
         let dump = refs.dump(&tu.ast, &sm, None);
         for (kid, k) in refs.subst_keys() {
             if matches!(k.kind, SubstKind::PartialMatch | SubstKind::Deduction) {
-                assert_eq!(
-                    refs.subst_place_incomplete(kid),
-                    None,
-                    "{name}: key {kid:?} incomplete:\n{dump}"
+                assert!(
+                    matches!(
+                        refs.subst_place_incomplete(kid),
+                        None | Some(kiln_ast::written_refs::PlaceIncomplete::UnrecordedSelection)
+                    ),
+                    "{name}: key {kid:?} unexpectedly incomplete ({:?}):\n{dump}",
+                    refs.subst_place_incomplete(kid)
                 );
                 assert!(
                     !tu.ast.subst_attempt_places(kid).is_empty(),
@@ -27387,10 +27405,13 @@ fn wp4790_exact_selection_places_with_decoy_operands() {
             if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
                 continue;
             }
-            assert_eq!(
-                refs.subst_place_incomplete(kid),
-                None,
-                "{name}: key {kid:?} incomplete:\n{dump}"
+            assert!(
+                matches!(
+                    refs.subst_place_incomplete(kid),
+                    None | Some(kiln_ast::written_refs::PlaceIncomplete::UnrecordedSelection)
+                ),
+                "{name}: key {kid:?} unexpectedly incomplete ({:?}):\n{dump}",
+                refs.subst_place_incomplete(kid)
             );
             let places = tu.ast.subst_attempt_places(kid);
             assert!(!places.is_empty(), "{name}: key {kid:?} has no places:\n{dump}");
@@ -27757,8 +27778,12 @@ fn wp4790_return_type_query_throw_new_auto_defarg_and_audited_places() {
                     continue;
                 }
                 assert!(
-                    refs.subst_place_incomplete(kid).is_none(),
-                    "[{label}] unexpected place_incomplete on {kid:?}:\n{dump}"
+                    matches!(
+                        refs.subst_place_incomplete(kid),
+                        None | Some(kiln_ast::written_refs::PlaceIncomplete::UnrecordedSelection)
+                    ),
+                    "[{label}] unexpected place_incomplete ({:?}) on {kid:?}:\n{dump}",
+                    refs.subst_place_incomplete(kid)
                 );
                 for &p in ast.subst_attempt_places(kid) {
                     let e = match p {
@@ -28080,5 +28105,551 @@ void use(M& r) {{
             Expected::SpecEntry { line: 11, col: 44 },
         ],
         &[(7, 31), (8, 52), (10, 37), (11, 58)],
+    );
+}
+
+/// Addendum 2 test (a): four decoy shapes across non-template, template
+/// instantiation, and explicit instantiation under `verify_written_refs: true`.
+/// Every key must link to the construct's head row (never the decoy `Q` or
+/// inner `SP<T**>`) or carry an explicit `unswept:*` reason, never `Unplaced`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn selection_place_decoy_shapes_head_or_refuse() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace};
+
+    let src = "\
+struct A {};
+struct Q { int x; };
+struct M {
+  M() = default;
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+template <class T> struct SP { int v; };
+template <class T> struct SP<T*> { int v; int w; };
+
+void non_tmpl(A a) {
+  M __attribute__((aligned(sizeof(Q)))) y = a;
+  M __attribute__((aligned(sizeof(Q)))) z(a);
+  (void)sizeof(SP<int*>[sizeof(Q)]);
+  (void)alignof(SP<short*>[sizeof(Q)]);
+  auto* p1 = new SP<long*>[sizeof(Q)];
+  auto* p2 = new M[sizeof(Q)]{a};
+  (void)y; (void)z; (void)p1; (void)p2;
+}
+
+template <class T>
+void tmpl(A a) {
+  M __attribute__((aligned(sizeof(Q)))) y = a;
+  M __attribute__((aligned(sizeof(Q)))) z(a);
+  (void)sizeof(SP<T*>[sizeof(SP<T**>)]);
+  (void)alignof(SP<T*>[sizeof(Q)]);
+  auto* p1 = new SP<T*>[sizeof(Q)];
+  auto* p2 = new M[sizeof(Q)]{a};
+  (void)y; (void)z; (void)p1; (void)p2;
+}
+template void tmpl<char>(A);
+void call_tmpl(A a) { tmpl<unsigned char>(a); }
+";
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx23,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.misheaded_attempt_links().is_empty(), "unexpected misheaded links:\n{dump}");
+
+        // Forbidden decoy locations: every `Q` on lines 12-17 and 23-28.
+        let decoy_q_locs: &[(u32, u32)] = &[
+            (12, 35),
+            (13, 35),
+            (14, 32),
+            (15, 35),
+            (16, 35),
+            (17, 27),
+            (23, 35),
+            (24, 35),
+            (26, 31),
+            (27, 32),
+            (28, 27),
+        ];
+
+        for (kid, _) in refs.subst_keys() {
+            assert_ne!(
+                refs.subst_place_incomplete(kid),
+                Some(PlaceIncomplete::Unplaced),
+                "key {kid:?} must never be Unplaced:\n{dump}"
+            );
+            for &p in ast.subst_attempt_places(kid) {
+                let loc = match p {
+                    SelectionPlace::Written(w) => refs.get(w).range.lo,
+                    SelectionPlace::Spec(s) => refs.get(refs.spec(s).entry).range.lo,
+                    SelectionPlace::SpecEntry { entry, .. } => refs.get(entry).range.lo,
+                    SelectionPlace::TokenLess(tl) => refs.token_less(tl).loc,
+                    SelectionPlace::Subst(_) => continue,
+                };
+                let lc = sm.line_col(loc).unwrap();
+                assert!(
+                    !decoy_q_locs.contains(&(lc.line, lc.col)),
+                    "key {kid:?} linked to decoy Q at {}:{}:\n{dump}",
+                    lc.line,
+                    lc.col
+                );
+            }
+        }
+
+        // Verify exact head rows for non-template, explicit instantiation (<char>),
+        // and implicit instantiation (<unsigned char>):
+        for expected in [
+            "key=partial:SP@t.cpp:9:27<int *> place=written:template@t.cpp:14:16",
+            "key=partial:SP@t.cpp:9:27<short *> place=written:template@t.cpp:15:17",
+            "key=partial:SP@t.cpp:9:27<long *> place=written:template@t.cpp:16:18",
+            "key=partial:SP@t.cpp:9:27<char *> place=spec-entry:template@t.cpp:25:16 in=tmpl<char>",
+            "key=partial:SP@t.cpp:9:27<char *> place=spec-entry:template@t.cpp:26:17 in=tmpl<char>",
+            "key=partial:SP@t.cpp:9:27<char *> place=spec-entry:template@t.cpp:27:18 in=tmpl<char>",
+            "key=partial:SP@t.cpp:9:27<char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<char>",
+            "key=partial:SP@t.cpp:9:27<unsigned char *> place=spec-entry:template@t.cpp:25:16 in=tmpl<unsigned char>",
+            "key=partial:SP@t.cpp:9:27<unsigned char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<unsigned char>",
+            "place=written:type@t.cpp:13:3",
+            "place=tokenless:converting-ctor@t.cpp:12:45",
+            "place=tokenless:converting-ctor@t.cpp:17:31",
+            "place=spec-entry:type@t.cpp:23:3 in=tmpl<char>",
+            "place=spec-entry:type@t.cpp:24:3 in=tmpl<char>",
+            "place=spec-entry:type@t.cpp:28:18 in=tmpl<char>",
+        ] {
+            assert!(dump.contains(expected), "missing expected head link `{expected}`:\n{dump}");
+        }
+        // Outer SP<char*> must NEVER link to inner SP<char**> at 25:30.
+        assert!(
+            !dump.contains(
+                "key=partial:SP@t.cpp:9:27<char *> place=spec-entry:template@t.cpp:25:30"
+            ),
+            "outer SP<char*> must not link to inner SP<char**>:\n{dump}"
+        );
+    });
+}
+
+/// Addendum 2 test (b): `function_ref`-style class with a template converting
+/// constructor constrained by a default template argument across all 8
+/// conversion contexts (1-overload arg, 2-overload arg, failing candidate,
+/// copy-init, return, default arg, mem-initializer, aggregate element).
+/// Keys link to their exact call / conversion / mem-init rows and remain
+/// completely unflagged (`subst_place_incomplete == None`).
+#[test]
+fn selection_place_function_ref_all_contexts_unflagged() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "\
+template <class T> struct Check { using type = int; };
+template <class T> struct Check<T*> { using type = long; };
+template <class T> struct Fail {};
+
+struct FuncRef {
+  FuncRef() = default;
+  template <class F, class = typename Fail<F>::type>
+  FuncRef(F&&);
+  template <class F, class = typename Check<F*>::type>
+  FuncRef(const F&);
+};
+
+struct Fn1 { void operator()() const; };
+struct Fn2 { void operator()() const; void operator()(int) const; };
+struct Other {};
+
+void take_ref(FuncRef);
+void take_ov(FuncRef);
+void take_ov(Other);
+
+void test_b(Fn1 f1, Fn2 f2, Other o) {
+  take_ref(f1);
+  take_ref(f2);
+  take_ov(o);
+  FuncRef copy_init = f1;
+  (void)copy_init;
+}
+FuncRef ret_fn(Fn1 f1) { return f1; }
+void def_arg(FuncRef r = Fn1{}) { (void)r; }
+struct HasMember {
+  FuncRef r;
+  HasMember(Fn1 f1) : r(f1) {}
+};
+struct Agg { FuncRef r; };
+void agg_use(Fn1 f1) { Agg a{f1}; (void)a; }
+";
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx23,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.misheaded_attempt_links().is_empty(), "unexpected misheaded links:\n{dump}");
+
+        let mut checked = 0usize;
+        for (kid, k) in refs.subst_keys() {
+            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                checked += 1;
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "function_ref key {kid:?} must stay unflagged:\n{dump}"
+                );
+                assert!(
+                    !ast.subst_attempt_places(kid).is_empty(),
+                    "function_ref key {kid:?} must have concrete places:\n{dump}"
+                );
+            }
+        }
+        assert!(checked >= 7, "expected >= 7 Deduction/PartialMatch keys, got {checked}:\n{dump}");
+
+        for expected in [
+            "place=tokenless:converting-ctor@t.cpp:22:12",
+            "place=tokenless:converting-ctor@t.cpp:23:12",
+            "place=written:expr@t.cpp:24:3",
+            "place=tokenless:converting-ctor@t.cpp:25:23",
+            "place=tokenless:converting-ctor@t.cpp:28:33",
+            "place=tokenless:converting-ctor@t.cpp:29:26",
+            "place=written:mem-init@t.cpp:32:23",
+            "place=tokenless:converting-ctor@t.cpp:35:30",
+        ] {
+            assert!(dump.contains(expected), "missing expected place `{expected}`:\n{dump}");
+        }
+    });
+}
+
+/// Addendum 2 test (c): nested braced conversion `f({"m", 5})` links the outer
+/// conversion's template attempt at the outer converting-ctor row (`{`) and
+/// call row, never at the inner `"m"` conversion row, and remains unflagged.
+#[test]
+fn selection_place_nested_braced_conversion_outer_row() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "\
+template <class T> struct Fail {};
+struct Str {
+  template <class T, class = typename Fail<T>::type> Str(T);
+  Str(const char*);
+};
+struct Outer {
+  template <class A, class B, class = typename Fail<A>::type> Outer(A, B);
+  Outer(Str, int);
+};
+void f(Outer);
+void test_c() {
+  f({\"m\", 5});
+}
+";
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx23,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.misheaded_attempt_links().is_empty(), "unexpected misheaded links:\n{dump}");
+        for (kid, k) in refs.subst_keys() {
+            if k.kind == SubstKind::Deduction {
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "nested braced conversion key {kid:?} must stay unflagged:\n{dump}"
+                );
+            }
+        }
+        assert!(
+            dump.lines().any(|l| l.contains("key=deduce:Outer::Outer(")
+                && l.contains("place=tokenless:converting-ctor@t.cpp:12:5")),
+            "outer key must link to outer converting-ctor row at 12:5:\n{dump}"
+        );
+        assert!(
+            !dump.lines().any(|l| l.contains("key=deduce:Outer::Outer(")
+                && l.contains("place=tokenless:converting-ctor@t.cpp:12:6")),
+            "outer key must NOT link to inner Str converting-ctor row at 12:6:\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| l.contains("key=deduce:Str::Str(")
+                && l.contains("place=tokenless:converting-ctor@t.cpp:12:6")),
+            "inner key must link to inner converting-ctor row at 12:6:\n{dump}"
+        );
+    });
+}
+
+/// Addendum 2 test (d): a key touched at BOTH a keyed (including proving) site
+/// and an unswept site is flagged `PLACE_INCOMPLETE` with the `unswept:*`
+/// reason and dumps `place=unplaced reason=unswept:<kind>` alongside its
+/// keyed links, while passing `verify_written_refs: true`.
+#[test]
+fn selection_place_keyed_plus_unswept_is_flagged() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let src = "\
+template <class T> struct Check { using type = int; int x; };
+template <class T> struct Check<T*> { using type = long; int x; int y; };
+struct FuncRef {
+  template <class F, class = typename Check<F*>::type>
+  FuncRef(const F&);
+};
+void take_ref(FuncRef);
+struct Tag {};
+void keyed_site(Tag t) { take_ref(t); }
+struct UnsweptSite {
+  alignas(Check<Tag*>) unsigned char buf[sizeof(Check<Tag*>)];
+};
+";
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx23,
+        ..ParseOptions::default()
+    };
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.misheaded_attempt_links().is_empty(), "unexpected misheaded links:\n{dump}");
+        let pm = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::PartialMatch)
+            .map(|(id, _)| id)
+            .expect("expected partial:Check<Tag*> key");
+        assert!(
+            !ast.subst_attempt_places(pm).is_empty(),
+            "key must retain its keyed site links:\n{dump}"
+        );
+        assert_eq!(
+            refs.subst_place_incomplete(pm),
+            Some(PlaceIncomplete::UnsweptTypeHead),
+            "key touched at both a keyed proving site and an unswept site must be flagged UnsweptTypeHead:\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.contains("key=partial:Check@")
+                    && l.contains("<Tag *>")
+                    && l.contains("place=unplaced reason=unswept:type-head")
+            }),
+            "dump must contain `place=unplaced reason=unswept:type-head`:\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.contains("key=partial:Check@")
+                    && l.contains("<Tag *>")
+                    && l.contains("place=tokenless:converting-ctor@t.cpp:9:35")
+            }),
+            "dump must also show the keyed converting-ctor site:\n{dump}"
+        );
+    });
+}
+
+/// Non-proving vs proving key classification (`PlaceIncomplete::UnrecordedSelection`):
+/// `M x(a);` with only a type-row link is flagged `UnrecordedSelection`
+/// (`place=unplaced reason=unrecorded-selection`), whereas adding a proving
+/// link (such as a converting-ctor row or `function_ref` call + conversion)
+/// leaves the key unflagged (`None`).
+#[test]
+fn selection_place_unrecorded_selection_non_proving_vs_proving() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std: kiln_lex::Std::Cxx23,
+        ..ParseOptions::default()
+    };
+
+    // 1. `M x(a);` links ONLY to a type row (`written:type`) -> `UnrecordedSelection`.
+    let only_type_row = "\
+struct A {};
+struct M {
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+void f(A a) { M x(a); (void)x; }
+";
+    with_ast_options(only_type_row, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::Deduction)
+            .map(|(id, _)| id)
+            .expect("expected M::M<A&> Deduction key");
+        assert!(!ast.subst_attempt_places(ded).is_empty(), "M x(a) must link to type row:\n{dump}");
+        assert_eq!(
+            refs.subst_place_incomplete(ded),
+            Some(PlaceIncomplete::UnrecordedSelection),
+            "type-row-only key must be flagged UnrecordedSelection:\n{dump}"
+        );
+        assert!(
+            dump.contains("place=unplaced reason=unrecorded-selection"),
+            "dump must spell `place=unplaced reason=unrecorded-selection`:\n{dump}"
+        );
+    });
+
+    // 2. Adding a proving converting-ctor row (`void g(M); g(a);`) keeps the key unflagged.
+    let type_plus_proving = "\
+struct A {};
+struct M {
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+void g(M);
+void f(A a) { M x(a); g(a); (void)x; }
+";
+    with_ast_options(type_plus_proving, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::Deduction)
+            .map(|(id, _)| id)
+            .expect("expected M::M<A&> Deduction key");
+        assert_eq!(
+            refs.subst_place_incomplete(ded),
+            None,
+            "key with both type-row and proving converting-ctor link must stay unflagged:\n{dump}"
+        );
+        assert!(
+            !dump.contains("reason=unrecorded-selection"),
+            "proving key must not dump reason=unrecorded-selection:\n{dump}"
+        );
+    });
+}
+
+/// Addendum 2 test (f): source census across `crates/*/src/` enforcing the
+/// head-or-refuse structural boundary:
+/// - zero occurrences of removed range-search helpers or `fn *_place_since`
+/// - zero uses of `current_selection_place` outside `written_keys.rs`
+/// - zero non-test constructions of `SelectionPlace::{Written, Spec, SpecEntry, TokenLess}`
+///   in `kiln_sema` / `kiln_parse` outside `crates/kiln_sema/src/performer.rs`
+///   and the BMI image loader (`crates/kiln_sema/src/bmi_image/refs.rs`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn selection_place_head_or_refuse_source_census() {
+    const REMOVED_HELPERS: &[&str] = &[
+        "written_type_place_since",
+        "written_spec_type_place_since",
+        "written_spec_place_since",
+        "written_udc_token_less_place_since",
+        "written_any_token_less_place_since",
+        "written_token_less_place_since",
+        "written_mem_init_place_since",
+        "base_type_has_no_written_type_ref",
+    ];
+    const PLACE_VARIANTS: &[&str] = &[
+        "SelectionPlace::Written",
+        "SelectionPlace::Spec",
+        "SelectionPlace::SpecEntry",
+        "SelectionPlace::TokenLess",
+    ];
+
+    fn walk_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        if !dir.is_dir() {
+            return;
+        }
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk_rs(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates dir");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(crates_dir).expect("read crates dir") {
+        let src_dir = entry.expect("crate entry").path().join("src");
+        walk_rs(&src_dir, &mut files);
+    }
+    files.sort();
+
+    let mut violations = Vec::new();
+    for path in &files {
+        let rel =
+            path.strip_prefix(crates_dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(path).expect("read source");
+        let non_test = text.split("#[cfg(test)]").next().unwrap_or(&text);
+
+        // 1. Removed helpers and `fn *_place_since` anywhere in `crates/*/src/`.
+        for (idx, line) in text.lines().enumerate() {
+            let lineno = idx + 1;
+            for &banned in REMOVED_HELPERS {
+                if line.contains(banned) {
+                    violations.push(format!("{rel}:{lineno}: removed helper `{banned}`"));
+                }
+            }
+            if let Some(after_fn) = line.split("fn ").nth(1) {
+                let name: String = after_fn
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if name.ends_with("_place_since") {
+                    violations.push(format!("{rel}:{lineno}: forbidden `fn {name}`"));
+                }
+            }
+        }
+
+        // 2. `current_selection_place` forbidden outside `kiln_sema/src/written_keys.rs`.
+        if rel != "kiln_sema/src/written_keys.rs" {
+            for (idx, line) in non_test.lines().enumerate() {
+                if line.contains("current_selection_place") {
+                    violations.push(format!(
+                        "{rel}:{}: `current_selection_place` outside written_keys.rs",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+
+        // 3. `SelectionPlace::{Written, Spec, SpecEntry, TokenLess}` construction in
+        //    non-test `kiln_sema` and `kiln_parse` code strictly limited to
+        //    `kiln_sema/src/performer.rs` (plus BMI loader `kiln_sema/src/bmi_image/refs.rs`).
+        let is_sema_or_parse =
+            rel.starts_with("kiln_sema/src/") || rel.starts_with("kiln_parse/src/");
+        if is_sema_or_parse
+            && rel != "kiln_sema/src/performer.rs"
+            && rel != "kiln_sema/src/bmi_image/refs.rs"
+        {
+            for (idx, line) in non_test.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                for &variant in PLACE_VARIANTS {
+                    if !trimmed.contains(variant) {
+                        continue;
+                    }
+                    // Pattern matches (`if let ... =`, `Some(p @ ...) =>`, match arms)
+                    // are allowed; any value construction is forbidden.
+                    let is_pattern = trimmed.starts_with("if let ")
+                        || trimmed.contains(" @ ")
+                        || trimmed.contains("=>");
+                    if !is_pattern {
+                        violations.push(format!(
+                            "{rel}:{}: `{variant}` constructed outside performer.rs: {trimmed}",
+                            idx + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "head-or-refuse source census violations:\n{}",
+        violations.join("\n")
     );
 }

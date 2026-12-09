@@ -1,0 +1,25 @@
+# Per-suite upper bounds on non-proving place-incomplete keys
+# (`unswept:*` and `unrecorded-selection`).
+# A count may only fall; an unlisted reason with count > 0 fails;
+# a reason that reaches zero must be removed.
+
+[conformance-written-refs]
+unrecorded-selection = 255
+
+[libcxx-cxx20]
+unswept:spec-replay = 5
+unrecorded-selection = 276
+
+[libcxx-cxx23]
+unswept:spec-replay = 5
+unrecorded-selection = 182
+
+[libstdcxx-cxx20]
+unswept:spec-replay = 17
+unswept:hook = 2
+unrecorded-selection = 682
+
+[libstdcxx-cxx23]
+unswept:spec-replay = 17
+unswept:hook = 2
+unrecorded-selection = 729

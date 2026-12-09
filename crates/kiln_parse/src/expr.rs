@@ -94,8 +94,8 @@ fn binop(p: Punct) -> Option<(u8, Option<BinaryOp>)> {
 
 /// The operand of `sizeof`/`alignof`/`typeof` ([`Parser::parse_trait_operand`]).
 pub(crate) enum TraitOperand {
-    /// `( type-id )`, with the `)`.
-    Type(QualType, Loc),
+    /// `( type-id )`, with the `)` and optional type-head handle.
+    Type(QualType, Loc, Option<kiln_sema::performer::TypeHead>),
     /// A unary-expression; `None` when it failed to parse (an `alignof`
     /// still warns, as clang).
     Expr(Option<ExprId>),
@@ -997,13 +997,11 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_c_style_cast`] after the `(` at `open`.
     fn parse_c_style_cast_rest(&mut self, open: Loc) -> PExpr {
-        let ty_mark = self.s.written_place_mark();
-        let ty = self.parse_type_id_checked();
-        let ty_place = self.s.written_type_place_since(ty_mark);
-        let Some(ty) = ty else {
+        let Some((ty, head)) = self.parse_type_id_checked_headed() else {
             self.skip_until(&[Punct::RParen], false, true);
             return None;
         };
+        let ty_place = self.s.performer_from_type_head(head);
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
         if self.at(Punct::LBrace) {
             // GNU/C99 compound literal `( type-id ) braced-init-list`, a
@@ -1071,15 +1069,10 @@ impl Parser<'_, '_> {
         if kind == TraitKind::SizeOf && self.at(Punct::Ellipsis) {
             return self.parse_sizeof_pack(loc);
         }
-        let op_mark = self.s.written_place_mark();
         match self.parse_trait_operand(true)? {
-            TraitOperand::Type(ty, rparen) => {
-                let place = (!self.s.base_type_has_no_written_type_ref(ty))
-                    .then(|| self.s.written_type_place_since(op_mark))
-                    .flatten();
-                let r = self
-                    .s
-                    .with_selection_place(place, |s| s.act_on_trait_type(kind, ty, loc, rparen));
+            TraitOperand::Type(ty, rparen, head) => {
+                let place = self.s.performer_from_type_head(head);
+                let r = self.s.act_on_trait_type_with_place(kind, ty, loc, rparen, place);
                 self.s.note_expr_type_place(r, place);
                 Some(r)
             }
@@ -1110,12 +1103,12 @@ impl Parser<'_, '_> {
         self.s.exit_unevaluated();
         if let Some((open, is_type, _)) = scoped {
             if is_type {
-                let Some(ty) = self.parse_type_id_checked() else {
+                let Some((ty, head)) = self.parse_type_id_checked_headed() else {
                     self.skip_until(&[Punct::RParen], false, true);
                     return None;
                 };
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                return Some(self.trait_type_or_literal(ty, open, rparen, literal));
+                return Some(self.trait_type_or_literal(ty, head, open, rparen, literal));
             }
             self.s.enter_unevaluated();
             let e = self
@@ -1128,12 +1121,12 @@ impl Parser<'_, '_> {
             && self.is_cxx_type_id_at(self.pos() + 1, TypeIdContext::InParens).0
         {
             let open = self.bump().span.lo;
-            let Some(ty) = self.parse_type_id_checked() else {
+            let Some((ty, head)) = self.parse_type_id_checked_headed() else {
                 self.skip_until(&[Punct::RParen], false, true);
                 return None;
             };
             let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-            return Some(self.trait_type_or_literal(ty, open, rparen, literal));
+            return Some(self.trait_type_or_literal(ty, head, open, rparen, literal));
         }
         self.s.enter_unevaluated();
         let e = self.parse_cast_expr();
@@ -1148,16 +1141,18 @@ impl Parser<'_, '_> {
     fn trait_type_or_literal(
         &mut self,
         ty: QualType,
+        head: Option<kiln_sema::performer::TypeHead>,
         open: Loc,
         rparen: Loc,
         literal: bool,
     ) -> TraitOperand {
         if !literal || !self.at(Punct::LBrace) {
-            return TraitOperand::Type(ty, rparen);
+            return TraitOperand::Type(ty, rparen, head);
         }
+        let place = self.s.performer_from_type_head(head);
         self.s.enter_unevaluated();
         let e = self.parse_init_list().ok().and_then(|l| {
-            let e = self.s.act_on_compound_literal(ty, &l, open);
+            let e = self.s.with_selection_place(place, |s| s.act_on_compound_literal(ty, &l, open));
             self.parse_postfix_suffix(e)
         });
         self.s.exit_unevaluated();
@@ -1210,14 +1205,19 @@ impl Parser<'_, '_> {
                 self.s.build_array_type_trait(t, ty, dim, loc, rparen)
             }
             _ => {
-                let mark = self.s.written_place_mark();
                 let mut args = Vec::new();
+                let mut first_head = None;
                 loop {
                     let at = self.loc();
-                    let Some(mut ty) = self.parse_type_id_into(None, DeclSite::TemplateArg) else {
+                    let Some((mut ty, head)) =
+                        self.parse_type_id_into_headed(None, DeclSite::TemplateArg)
+                    else {
                         self.skip_until(&[Punct::RParen], true, true);
                         return self.s.act_on_error_expr(&[], loc);
                     };
+                    if first_head.is_none() {
+                        first_head = head;
+                    }
                     if let Some(l) = self.eat(Punct::Ellipsis) {
                         ty = self.s.act_pack_expansion_type(ty, l);
                     }
@@ -1226,13 +1226,9 @@ impl Parser<'_, '_> {
                         break;
                     }
                 }
-                let place =
-                    (!args.iter().all(|(ty, _)| self.s.base_type_has_no_written_type_ref(*ty)))
-                        .then(|| self.s.written_type_place_since(mark))
-                        .flatten();
+                let place = self.s.performer_from_type_head(first_head);
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                let r =
-                    self.s.with_selection_place(place, |s| s.act_type_trait(t, &args, loc, rparen));
+                let r = self.s.act_type_trait_with_place(t, &args, loc, rparen, place);
                 self.s.note_expr_type_place(r, place);
                 r
             }
@@ -1273,16 +1269,13 @@ impl Parser<'_, '_> {
         };
         if self.is_cxx_type_id(TypeIdContext::InParens).0 {
             // clang matches the `)` before looking at the type.
-            let mark = self.s.written_place_mark();
-            let ty = self.parse_type_id();
+            let ty_head = self.parse_type_id_headed();
             let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
             // An invalid type-id (`typeid(auto)`) ends it (clang
             // `ParseCXXTypeid`), before the `<typeinfo>` check.
-            let ty = ty.filter(|&t| !self.s.is_error_type(t))?;
-            let place = (!self.s.base_type_has_no_written_type_ref(ty))
-                .then(|| self.s.written_type_place_since(mark))
-                .flatten();
-            let r = self.s.with_selection_place(place, |s| s.act_on_typeid(Err(ty), loc, rparen));
+            let (ty, head) = ty_head.filter(|&(t, _)| !self.s.is_error_type(t))?;
+            let place = self.s.performer_from_type_head(head);
+            let r = self.s.act_on_typeid_with_place(Err(ty), loc, rparen, place);
             self.s.note_expr_type_place(r, place);
             return Some(r);
         }
@@ -3466,9 +3459,8 @@ impl Parser<'_, '_> {
         let loc = self.bump().span.lo;
         self.expect(Punct::Less)?;
         self.named_cast_type_id = true;
-        let ty_mark = self.s.written_place_mark();
-        let ty = self.parse_type_id()?;
-        let ty_place = self.s.written_type_place_since(ty_mark);
+        let (ty, head) = self.parse_type_id_headed()?;
+        let ty_place = self.s.performer_from_type_head(head);
         self.expect(Punct::Greater)?;
         let open = self.expect(Punct::LParen)?;
         let Some(e) = self.parse_expression() else {
@@ -3484,9 +3476,8 @@ impl Parser<'_, '_> {
     /// `T(e)` ([expr.type.conv]) with one operand.
     fn parse_functional_cast(&mut self) -> PExpr {
         let loc = self.name_begin();
-        let ty_mark = self.s.written_place_mark();
         let ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
-        let ty_place = self.s.written_type_place_since(ty_mark);
+        let ty_place = self.s.performer_from_type_head(ds.type_head);
         let ty: QualType = self.s.type_from_declspec(&ds);
         if self.at(Punct::LBrace) {
             let l = self.parse_init_list().ok()?;

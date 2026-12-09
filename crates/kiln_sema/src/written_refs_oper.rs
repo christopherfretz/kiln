@@ -94,6 +94,7 @@ impl Sema<'_, '_> {
     fn finish_written_oper_attempts(
         &mut self,
         before: usize,
+        head: Loc,
         mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
     ) {
@@ -107,15 +108,15 @@ impl Sema<'_, '_> {
         }
         let after = self.ast.written_refs.len();
         if before < after {
-            let places: Vec<_> = (before..after)
+            let performers: Vec<_> = (before..after)
                 .filter_map(|i| {
                     self.ast
                         .written_refs
                         .entry_id_at(i)
-                        .map(|(id, _)| kiln_ast::written_refs::SelectionPlace::Written(id))
+                        .map(|(id, _)| crate::performer::Performer::written_expr(id, head))
                 })
                 .collect();
-            self.attach_selection_attempts_to_places(&places, attempts);
+            self.attach_selection_attempts_to_places(&performers, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
@@ -128,6 +129,7 @@ impl Sema<'_, '_> {
     fn finish_spec_oper_attempts(
         &mut self,
         before: usize,
+        head: Loc,
         mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
         fallback_entry: Option<WrittenRefId>,
@@ -141,22 +143,24 @@ impl Sema<'_, '_> {
             return;
         }
         let after = self.ast.written_refs.spec_len_raw();
-        let places: Vec<_> = (before..after)
+        let performers: Vec<_> = (before..after)
             .filter_map(|i| {
                 self.ast
                     .written_refs
                     .spec_id_at(i)
-                    .map(|(sid, _)| kiln_ast::written_refs::SelectionPlace::Spec(sid))
+                    .map(|(sid, _)| crate::performer::Performer::spec_expr(sid, head))
             })
             .collect();
-        if places.is_empty()
+        if performers.is_empty()
             && !self.has_local_attempt_sink()
-            && let Some(p) = fallback_entry.and_then(|w| self.place_for_pattern_entry(w))
+            && let Some(p) = fallback_entry.and_then(|w| {
+                self.performer_for_pattern_entry(w, head, crate::performer::SiteKind::ExprRow)
+            })
         {
             self.attach_selection_attempts(p, attempts);
             return;
         }
-        self.attach_selection_attempts_to_places(&places, attempts);
+        self.attach_selection_attempts_to_places(&performers, attempts);
     }
 
     pub fn note_written_operator(
@@ -178,7 +182,7 @@ impl Sema<'_, '_> {
             if self.written_oper_may_select(x, close, operands) {
                 self.push_written_dependent_oper(x, 0, tok, close, None);
             }
-            self.finish_written_oper_attempts(before, attempts, x);
+            self.finish_written_oper_attempts(before, tok.lo, attempts, x);
             return;
         }
         match n.kind() {
@@ -210,13 +214,13 @@ impl Sema<'_, '_> {
             && before < self.ast.written_refs.len()
             && let Some((id, _)) = self.ast.written_refs.entry_id_at(before)
         {
-            let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-            self.note_expr_row_place(e, place);
+            let perf = Some(crate::performer::Performer::written_expr(id, tok.lo));
+            self.note_expr_row_place(e, perf);
             if x != e {
-                self.note_expr_row_place(x, place);
+                self.note_expr_row_place(x, perf);
             }
         }
-        self.finish_written_oper_attempts(before, attempts, x);
+        self.finish_written_oper_attempts(before, tok.lo, attempts, x);
     }
 
     /// Records the `->` at `tok` of the class member access `e` whose
@@ -264,7 +268,7 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_routes(id, rs);
             }
             let attempts = self.take_expr_attempts(base);
-            self.finish_written_oper_attempts(before, attempts, e);
+            self.finish_written_oper_attempts(before, tok.lo, attempts, e);
             return;
         }
         // The outermost call is the last applied.
@@ -272,7 +276,7 @@ impl Sema<'_, '_> {
             let before = self.ast.written_refs.len();
             self.push_written_oper_call(c, tok, Loc::INVALID, 0, OO::Arrow, &[]);
             let attempts = self.take_expr_attempts(c);
-            self.finish_written_oper_attempts(before, attempts, base);
+            self.finish_written_oper_attempts(before, tok.lo, attempts, base);
         }
     }
 
@@ -356,7 +360,7 @@ impl Sema<'_, '_> {
             };
             Some((rs, None))
         };
-        let before = self.ast.written_refs.len();
+        let mut performers = Vec::new();
         for &range in suffixes {
             let r = self.push_written_ref(
                 range,
@@ -366,16 +370,23 @@ impl Sema<'_, '_> {
                 RefQualifier::NONE,
                 flags,
             );
-            if let (Some(id), Some((rs, udir))) = (r, routes) {
-                self.ast.written_refs.set_routes(id, rs);
-                if let Some(udir) = udir {
-                    self.set_written_udir(id, udir);
+            if let Some(id) = r {
+                performers.push(crate::performer::Performer::written_expr(id, range.lo));
+                if let Some((rs, udir)) = routes {
+                    self.ast.written_refs.set_routes(id, rs);
+                    if let Some(udir) = udir {
+                        self.set_written_udir(id, udir);
+                    }
                 }
             }
             debug_assert!(r.is_some(), "recording is on");
         }
-        let attempts = self.take_expr_attempts(e);
-        self.finish_written_oper_attempts(before, attempts, x);
+        let mut attempts = self.take_expr_attempts(e);
+        let more = self.take_expr_attempts(x);
+        if !more.is_empty() {
+            self.merge_attempts(&mut attempts, more);
+        }
+        self.attach_selection_attempts_to_places(&performers, attempts);
     }
 
     /// Records the keyword of the new- or delete-expression `e` the parser
@@ -402,7 +413,7 @@ impl Sema<'_, '_> {
         let mut kids = Vec::new();
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
         if kids.iter().any(|&k| self.contains_errors(k)) {
-            self.finish_written_oper_attempts(before, attempts, x);
+            self.finish_written_oper_attempts(before, tok.lo, attempts, x);
             return;
         }
         let q = match colon {
@@ -411,7 +422,7 @@ impl Sema<'_, '_> {
         };
         if self.is_err_expr(x) {
             self.push_written_ref(tok, None, None, RefRole::Operator, q, REF_UNRESOLVED);
-            self.finish_written_oper_attempts(before, attempts, x);
+            self.finish_written_oper_attempts(before, tok.lo, attempts, x);
             return;
         }
         match self.written_alloc_fn(x) {
@@ -422,10 +433,10 @@ impl Sema<'_, '_> {
                 if let Some(id) = id {
                     self.ast.written_refs.set_how(id, RefLookup::Qualified);
                     self.ast.written_refs.set_using_directive(id, None);
-                    let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-                    self.note_expr_row_place(e, place);
+                    let perf = Some(crate::performer::Performer::written_expr(id, tok.lo));
+                    self.note_expr_row_place(e, perf);
                     if x != e {
-                        self.note_expr_row_place(x, place);
+                        self.note_expr_row_place(x, perf);
                     }
                 }
             }
@@ -433,12 +444,14 @@ impl Sema<'_, '_> {
                 if let Some(id) =
                     self.push_written_ref(tok, None, None, RefRole::Operator, q, REF_DEPENDENT)
                 {
-                    self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
+                    let node = PatternNode::Oper(x, 0);
+                    self.ast.written_refs.note_pattern_node(node, id);
+                    self.ast.written_refs.note_pattern_head(node, tok.lo);
                 }
             }
             _ => {}
         }
-        self.finish_written_oper_attempts(before, attempts, x);
+        self.finish_written_oper_attempts(before, tok.lo, attempts, x);
     }
 
     /// Records the `co_await` keyword `tok` of the await-expression `e`
@@ -469,7 +482,7 @@ impl Sema<'_, '_> {
             ExprKind::DependentCoawaitExpr => {
                 let o = self.ast.exprs.coawait_operand(x, &self.ast.lists);
                 if self.contains_errors(o) {
-                    self.finish_written_oper_attempts(before, attempts, x);
+                    self.finish_written_oper_attempts(before, tok.lo, attempts, x);
                     return;
                 }
                 let Some(id) = self.push_written_ref(
@@ -480,10 +493,12 @@ impl Sema<'_, '_> {
                     RefQualifier::NONE,
                     REF_DEPENDENT,
                 ) else {
-                    self.finish_written_oper_attempts(before, attempts, x);
+                    self.finish_written_oper_attempts(before, tok.lo, attempts, x);
                     return;
                 };
-                self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, 0), id);
+                let node = PatternNode::Oper(x, 0);
+                self.ast.written_refs.note_pattern_node(node, id);
+                self.ast.written_refs.note_pattern_head(node, tok.lo);
                 self.note_written_oper_found(id, x);
                 self.note_written_dependent_search(id, x, Some(OO::Coawait));
             }
@@ -536,7 +551,7 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
-        self.finish_written_oper_attempts(before, attempts, x);
+        self.finish_written_oper_attempts(before, tok.lo, attempts, x);
     }
 
     /// The `operator co_await` call of the resolved await-expression `x`
@@ -871,7 +886,12 @@ impl Sema<'_, '_> {
         }
         let attempts = self.take_expr_attempts(rebuilt);
         let extra = self.written_oper_peel(rebuilt);
-        self.finish_spec_oper_attempts(before, attempts, extra, Some(w));
+        let head = self
+            .ast
+            .written_refs
+            .pattern_head(PatternNode::Oper(pattern, 0))
+            .unwrap_or_else(|| self.ast.exprs.get(pattern).loc());
+        self.finish_spec_oper_attempts(before, head, attempts, extra, Some(w));
         if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
@@ -913,7 +933,12 @@ impl Sema<'_, '_> {
         }
         let attempts = self.take_expr_attempts(r);
         let extra = self.written_oper_peel(r);
-        self.finish_spec_oper_attempts(before, attempts, extra, Some(w0));
+        let head = self
+            .ast
+            .written_refs
+            .pattern_head(PatternNode::Oper(pattern, 0))
+            .unwrap_or_else(|| self.ast.exprs.get(pattern).loc());
+        self.finish_spec_oper_attempts(before, head, attempts, extra, Some(w0));
         if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 

@@ -986,9 +986,8 @@ impl Parser<'_, '_> {
         let ctx = DeclaratorContext::Condition;
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
-        let ds_mark = self.s.written_place_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
-        let ds_place = self.s.written_type_place_since(ds_mark);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         // [stmt.pre]: only type-specifiers and `constexpr`.
         self.reject_type_name_specifiers(&mut ds, true);
@@ -1053,7 +1052,7 @@ impl Parser<'_, '_> {
         style: Option<InitStyle>,
         name_loc: Loc,
         typos: Option<usize>,
-        ds_place: Option<kiln_ast::written_refs::SelectionPlace>,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) -> Option<Cond> {
         let init = self.parse_initializer(style, false);
         let typos = match (typos, v) {
@@ -1146,7 +1145,6 @@ impl Parser<'_, '_> {
             self.next_tag_site = Some(kiln_sema::TagSite::TypeId);
             let begin = self.loc();
             let specs_pos = self.pos();
-            let ds_mark = self.s.written_place_mark();
             let mut ds = self.parse_decl_specifiers(ctx);
             let specs_end = self.ext_specs_end(specs_pos);
             // A type-specifier-seq: no storage class.
@@ -1159,9 +1157,7 @@ impl Parser<'_, '_> {
             self.in_exception_decl = false;
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
-            let ds_place = (!self.s.base_type_has_no_written_type_ref(base))
-                .then(|| self.s.written_type_place_since(ds_mark))
-                .flatten();
+            let ds_place = self.s.performer_from_type_head(ds.type_head);
             let collecting = ds_place.is_none() && self.s.push_attempt_collector();
             let v =
                 self.s.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, base, &d));
@@ -1572,9 +1568,8 @@ impl Parser<'_, '_> {
         }
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
-        let ds_mark = self.s.written_place_mark();
         let ds = self.parse_decl_specifiers(ctx);
-        let ds_place = self.s.written_type_place_since(ds_mark);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             // `for (expr : r)`: clang `err_for_range_expected_decl` at the
@@ -1762,9 +1757,8 @@ impl Parser<'_, '_> {
         };
         let ctx = DeclaratorContext::ForInit;
         let (begin, specs_pos) = (self.loc(), self.pos());
-        let ds_mark = self.s.written_place_mark();
         let ds = self.parse_decl_specifiers(ctx);
-        let ds_place = self.s.written_type_place_since(ds_mark);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             let _ = self.parse_expression();

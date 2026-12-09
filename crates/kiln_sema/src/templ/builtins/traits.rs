@@ -71,6 +71,19 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        self.act_type_trait_with_place(t, args, loc, rparen, None)
+    }
+
+    /// [`Self::act_type_trait`] with an explicit selection performer for a
+    /// type-headed operand (`None` emits an on-demand `TypeQuery` row).
+    pub fn act_type_trait_with_place(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+        performer: Option<crate::performer::Performer>,
+    ) -> ExprId {
         // clang 22 also deprecates `__is_trivially_relocatable` in favour
         // of the P2786 `__builtin_is_cpp_trivially_relocatable`, and
         // `__reference_binds_to_temporary` in favour of
@@ -89,7 +102,11 @@ impl Sema<'_, '_> {
             let d = self.diag(DiagId::sema_deprecated_builtin, loc).arg(t.spelling()).arg(rep);
             self.emit(d.per_instantiation());
         }
-        let collecting = self.current_selection_place().is_none() && self.push_attempt_collector();
+        if let Some(p) = performer {
+            return self
+                .with_selection_place(Some(p), |s| s.build_type_trait(t, args, loc, rparen));
+        }
+        let collecting = self.push_attempt_collector();
         let res = self.build_type_trait(t, args, loc, rparen);
         if collecting {
             let attempts = self.pop_attempt_collector();

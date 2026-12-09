@@ -1918,7 +1918,7 @@ impl Parser<'_, '_> {
     /// `typename nested-name-specifier template? name (< args >)?`
     /// ([temp.res.general]/3) at `typename`.
     pub(crate) fn parse_typename_specifier(&mut self) -> Option<QualType> {
-        self.parse_typename_specifier_in(None)
+        self.parse_typename_specifier_in(None).0
     }
 
     /// [`Self::parse_typename_specifier`] in the decl-specifier-seq of a
@@ -1927,7 +1927,7 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_typename_specifier_in(
         &mut self,
         ctx: Option<DeclaratorContext>,
-    ) -> Option<QualType> {
+    ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         self.bump();
         if self.at_splice() && self.typename_splice_scope_end().is_some() {
             // `typename [: r :] < args > :: name`: after `typename` the
@@ -1950,14 +1950,14 @@ impl Parser<'_, '_> {
             let previous_type_name = self.last_tname;
             let ty = self.parse_splice_type();
             self.last_tname = previous_type_name;
-            return ty;
+            return (ty, None);
         }
         let Ok(qual) = self.parse_nested_name_nns() else {
             // clang annotates the whole (invalid) typename-specifier: the
             // components after a qualifier that failed (an incomplete
             // class, [temp.inst]/2) are consumed without a second error.
             self.skip_after_failed_qualifier();
-            return None;
+            return (None, None);
         };
         let Some(q) = qual else {
             let at = self.loc();
@@ -1965,7 +1965,7 @@ impl Parser<'_, '_> {
             self.emit(d);
             if self.ident().is_none() {
                 self.typename_failed = ctx.is_some();
-                return None;
+                return (None, None);
             }
             let pack_index = self.peek_is(1, Punct::Ellipsis) && self.peek_is(2, Punct::LSquare);
             if ctx == Some(DeclaratorContext::Prototype)
@@ -1979,20 +1979,22 @@ impl Parser<'_, '_> {
                     self.emit(d.allow_duplicate());
                 }
                 self.param_abort = true;
-                return None;
+                return (None, None);
             }
             if !pack_index && ctx.is_some() {
                 // clang recovers by skipping the `typename` when the name
                 // is a type; otherwise the name is left for the
                 // declarator and the decl-specifier-seq ends
                 // (`template <typename static U>`: "expected ',' or '>'").
-                let n = self.ident()?;
+                let Some(n) = self.ident() else {
+                    return (None, None);
+                };
                 if let NameClass::Type(ty, _) = self.s.classify_name(n, None) {
                     self.bump();
-                    return Some(ty);
+                    return (Some(ty), None);
                 }
                 self.typename_failed = true;
-                return None;
+                return (None, None);
             }
             self.bump();
             if pack_index {
@@ -2016,7 +2018,7 @@ impl Parser<'_, '_> {
                 }
                 self.typename_pack_index = Some((at, self.expected_loc()));
             }
-            return None;
+            return (None, None);
         };
         self.parse_qualified_type_rest(q, TagKeyword::Typename, None)
     }
@@ -2029,9 +2031,9 @@ impl Parser<'_, '_> {
         q: Qualifier,
         kw: TagKeyword,
         friend_via: Option<&mut Option<DeclId>>,
-    ) -> Option<QualType> {
+    ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         if !self.s.records_written_refs() {
-            return self.parse_qualified_type_rest_inner(q, kw, friend_via);
+            return (self.parse_qualified_type_rest_inner(q, kw, friend_via), None);
         }
         // The name after the qualifier, and its qualifier link (the
         // qualifier was parsed just before; spec/ast.md §18.4).
@@ -2043,6 +2045,7 @@ impl Parser<'_, '_> {
         let span = self.tok_at(at).span;
         let less = self.next_is_less(at + 1);
         let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via);
+        let mut head = None;
         if self.pos() > at
             && let Some(name) = name
         {
@@ -2052,9 +2055,10 @@ impl Parser<'_, '_> {
             let lookup = Some((name, Some(q.ctx)));
             if let Some(id) = self.s.note_written_type_found(span, ty, None, role, link, lookup) {
                 self.last_tname = Some(id);
+                head = Some(kiln_sema::performer::TypeHead::written(id, span.lo));
             }
         }
-        ty
+        (ty, head)
     }
 
     #[allow(clippy::too_many_lines, reason = "the qualified type-name forms in one place")]
@@ -2421,12 +2425,16 @@ impl Parser<'_, '_> {
         &mut self,
         ctx: DeclaratorContext,
         friend_via: Option<&mut Option<DeclId>>,
-    ) -> Option<QualType> {
+    ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         let start = self.name_begin();
-        let q = self.parse_nested_name_nns().ok()?;
+        let Ok(q) = self.parse_nested_name_nns() else {
+            return (None, None);
+        };
         match q {
             None => {
-                let name = self.ident()?;
+                let Some(name) = self.ident() else {
+                    return (None, None);
+                };
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = self.s.classify_name(name, None);
@@ -2439,6 +2447,7 @@ impl Parser<'_, '_> {
                     _ => None,
                 };
                 let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                let mut head = None;
                 let mut place = None;
                 if self.s.records_written_refs() {
                     let tmpl = match class {
@@ -2454,7 +2463,9 @@ impl Parser<'_, '_> {
                         Some((name, None)),
                     ) {
                         self.last_tname = Some(id);
-                        place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
+                        head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
+                        place =
+                            Some(kiln_sema::performer::Performer::written_type(id, name_span.lo));
                     }
                 }
                 if !attempts.is_empty() {
@@ -2464,7 +2475,7 @@ impl Parser<'_, '_> {
                         self.s.propagate_selection_attempts(attempts);
                     }
                 }
-                ty
+                (ty, head)
             }
             Some(q) => {
                 if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_qualifier(q.ctx)
@@ -2483,11 +2494,13 @@ impl Parser<'_, '_> {
     /// [`Self::parse_template_type_name`] for the class name of a
     /// base-specifier or mem-initializer, where `typename` is never needed
     /// ([temp.res.general]/4 before P0634 too).
-    pub(crate) fn parse_base_type_name(&mut self) -> Option<QualType> {
+    pub(crate) fn parse_base_type_name(
+        &mut self,
+    ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         let saved = std::mem::replace(&mut self.base_type_name, true);
-        let ty = self.parse_template_type_name(DeclaratorContext::TypeName, None);
+        let res = self.parse_template_type_name(DeclaratorContext::TypeName, None);
         self.base_type_name = saved;
-        ty
+        res
     }
 
     pub(crate) fn typename_required(&self, ctx: DeclaratorContext) -> bool {

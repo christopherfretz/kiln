@@ -286,12 +286,12 @@ impl Sema<'_, '_> {
             resolved_dep_node,
             range.lo,
         );
-        self.note_template_name_place(id, e, peeled_expr);
+        self.note_template_name_place(id, e, peeled_expr, range.lo);
         if let Some(ex) = e {
             let attempts = self.take_expr_attempts(ex);
             if !attempts.is_empty() {
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(id),
+                    crate::performer::Performer::written_expr(id, range.lo),
                     attempts,
                 );
             }
@@ -304,16 +304,17 @@ impl Sema<'_, '_> {
         id: WrittenRefId,
         e: Option<ExprId>,
         peeled_expr: Option<ExprId>,
+        head: Loc,
     ) {
         if self.ast.written_refs.subst_keys_on()
             && let Some(ex) = e
         {
-            let place = Some(kiln_ast::written_refs::SelectionPlace::Written(id));
-            self.note_expr_row_place(ex, place);
+            let perf = Some(crate::performer::Performer::written_expr(id, head));
+            self.note_expr_row_place(ex, perf);
             if let Some(px) = peeled_expr
                 && px != ex
             {
-                self.note_expr_row_place(px, place);
+                self.note_expr_row_place(px, perf);
             }
         }
     }
@@ -2051,6 +2052,19 @@ impl Sema<'_, '_> {
                 format!(
                     "selection attempt link ({place:?}, key {}) rejected by sink for owner {owner:?}",
                     key.index()
+                ),
+            );
+        }
+
+        for &(place, key, head, row_loc) in wr.misheaded_attempt_links() {
+            let at = sm.spelling_loc(if head.is_valid() { head } else { row_loc });
+            emit_err(
+                at,
+                format!(
+                    "misheaded link: selection attempt ({place:?}, key {}) row loc {:?} != performer head {:?}",
+                    key.index(),
+                    sm.spelling_loc(row_loc),
+                    sm.spelling_loc(head),
                 ),
             );
         }
@@ -5375,6 +5389,9 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        if self.has_open_declared_performer() {
+            self.ast.written_refs.note_written_row_under_declared_performer();
+        }
         if range.lo != written_lo {
             // The expression keeps its own location for the join
             // (spec/ast.md §18.11.1).

@@ -619,7 +619,7 @@ impl Sema<'_, '_> {
                     s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
                 })
             } else {
-                let sub_place = self.base_type_place(w.class, rec);
+                let sub_place = self.base_type_performer(w.class, rec);
                 self.with_selection_place(sub_place, |s| {
                     s.select_special(rec, w.kind, rhs & Quals::CV, lhs & Quals::CV)
                 })

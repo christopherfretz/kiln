@@ -531,7 +531,7 @@ impl Sema<'_, '_> {
                     cap_idx,
                 ) {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl),
+                        crate::performer::Performer::hook(tl, init_at),
                         attempts,
                     );
                 } else {
@@ -1736,7 +1736,7 @@ impl Sema<'_, '_> {
                         index as u32,
                     ) {
                         self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::TokenLess(tl),
+                            crate::performer::Performer::hook(tl, loc),
                             attempts,
                         );
                     } else {
@@ -2153,7 +2153,7 @@ impl Sema<'_, '_> {
     /// on demand only when attempts actually occur.
     fn init_lambda_capture_field<R>(
         &mut self,
-        existing: Option<kiln_ast::written_refs::SelectionPlace>,
+        existing: Option<crate::performer::Performer>,
         field: DeclId,
         at: Loc,
         cap_idx: u32,
@@ -2173,7 +2173,7 @@ impl Sema<'_, '_> {
                     cap_idx,
                 ) {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::TokenLess(tl),
+                        crate::performer::Performer::hook(tl, at),
                         attempts,
                     );
                 } else {
@@ -2192,8 +2192,8 @@ impl Sema<'_, '_> {
         field: DeclId,
         at: Loc,
         cap_idx: u32,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        use kiln_ast::written_refs::{SelectionPlace, TokenLessCause, TokenLessRole};
+    ) -> Option<crate::performer::Performer> {
+        use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
         if !self.ast.written_refs.subst_keys_on() || !self.records_written_refs() {
             return None;
         }
@@ -2210,15 +2210,15 @@ impl Sema<'_, '_> {
                 .map(|(id, _)| id);
             if let Some(tl) = existing {
                 let tl = self.ast.written_refs.replace_token_less_cause_by_id(tl, field_cause);
-                return Some(SelectionPlace::TokenLess(tl));
+                return Some(crate::performer::Performer::hook(tl, at));
             }
         }
-        if let Some(SelectionPlace::TokenLess(tl)) =
-            self.existing_token_less_place_indexed(at, TokenLessRole::LambdaCapture, cap_idx)
+        if let Some(tl) =
+            self.existing_token_less_id_indexed(at, TokenLessRole::LambdaCapture, cap_idx)
             && self.ast.written_refs.token_less(tl).cause == TokenLessCause::None
         {
             let tl = self.ast.written_refs.replace_token_less_cause_by_id(tl, field_cause);
-            return Some(SelectionPlace::TokenLess(tl));
+            return Some(crate::performer::Performer::hook(tl, at));
         }
         None
     }

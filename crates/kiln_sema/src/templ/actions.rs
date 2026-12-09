@@ -579,6 +579,9 @@ impl Sema<'_, '_> {
         if self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             let at = if self.clang_compat >= 22 { self.nns_start.unwrap_or(loc) } else { loc };
             self.note_written_loc(WrittenKey::Nns(n), at);
+            if at != loc && loc.is_valid() {
+                self.templ.nns_component_locs.insert((n, at), loc);
+            }
         }
         if let Some(p) = self.current_instantiation(tmpl, ty) {
             return Some((p, n));

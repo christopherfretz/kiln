@@ -371,8 +371,8 @@ impl Sema<'_, '_> {
         let cands = self.set_candidates(ule);
         let place = self
             .pending_written_ref(ule)
-            .map(kiln_ast::written_refs::SelectionPlace::Written)
-            .or_else(|| self.expr_row_place(ule));
+            .map(|w| crate::performer::Performer::written_expr(w, loc))
+            .or_else(|| self.expr_row_performer(ule));
         self.with_collected_selection_place(place, |s| {
             s.template_candidates(cands, explicit, loc, target)
         })
@@ -789,10 +789,11 @@ impl Sema<'_, '_> {
             && self
                 .referenced_decl_of_callee(r)
                 .is_some_and(|d| !self.address_matches(d, (fnty, member)));
+        let ule_loc = self.ast.exprs.get(ule).loc();
         let rerun_place = self
             .pending_written_ref(ule)
-            .map(kiln_ast::written_refs::SelectionPlace::Written)
-            .or_else(|| self.expr_row_place(ule));
+            .map(|w| crate::performer::Performer::written_expr(w, ule_loc))
+            .or_else(|| self.expr_row_performer(ule));
         let run = |s: &mut Self| {
             s.with_collected_selection_place(rerun_place, |s| {
                 s.holding_pending_uses(|s| {
@@ -972,7 +973,7 @@ impl Sema<'_, '_> {
                 let r = self.finish_overload_ref(d, f, Some(naming), loc, nns, x, false);
                 if let Some(w) = wref {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(w),
+                        crate::performer::Performer::written_expr(w, loc),
                         attempts,
                     );
                 } else if wspec {
@@ -981,7 +982,7 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.unwatch_spec_last(x);
                     if let Some(id) = sid {
                         self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::Spec(id),
+                            crate::performer::Performer::spec_expr(id, loc),
                             attempts,
                         );
                     } else {
@@ -998,8 +999,9 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.unwatch_spec_last(x);
             }
             if let Some(w) = wref {
+                let loc = self.ast.exprs.get(x).loc();
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(w),
+                    crate::performer::Performer::written_expr(w, loc),
                     attempts,
                 );
             } else {
@@ -1053,7 +1055,7 @@ impl Sema<'_, '_> {
                 self.address_operand = saved;
                 if let Some(w) = wref {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(w),
+                        crate::performer::Performer::written_expr(w, loc),
                         attempts,
                     );
                 } else if wspec {
@@ -1062,7 +1064,7 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.unwatch_spec_last(ule);
                     if let Some(id) = sid {
                         self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::Spec(id),
+                            crate::performer::Performer::spec_expr(id, loc),
                             attempts,
                         );
                     } else {
@@ -1090,8 +1092,9 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.unwatch_spec_last(ule);
             }
             if let Some(w) = wref {
+                let loc = self.ast.exprs.get(ule).loc();
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(w),
+                    crate::performer::Performer::written_expr(w, loc),
                     attempts,
                 );
             } else {
@@ -1166,10 +1169,11 @@ impl Sema<'_, '_> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let mut failed: Vec<(Loc, Diag)> = Vec::new();
         if detailed {
+            let ule_loc = self.ast.exprs.get(ule).loc();
             let note_place = self
                 .pending_written_ref(ule)
-                .map(kiln_ast::written_refs::SelectionPlace::Written)
-                .or_else(|| self.expr_row_place(ule));
+                .map(|w| crate::performer::Performer::written_expr(w, ule_loc))
+                .or_else(|| self.expr_row_performer(ule));
             self.with_collected_selection_place(note_place, |s| {
                 for &(d, _) in cands {
                     if s.kind_of(d) != DeclKind::FunctionTemplate {
@@ -1373,7 +1377,7 @@ impl Sema<'_, '_> {
                 }
                 if let Some(w) = wref {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Written(w),
+                        crate::performer::Performer::written_expr(w, loc),
                         attempts,
                     );
                 } else {
@@ -1390,7 +1394,7 @@ impl Sema<'_, '_> {
             self.resolve_written_ref(x, d, Some(f), Some(m.naming));
             if let Some(w) = wref {
                 self.attach_selection_attempts(
-                    kiln_ast::written_refs::SelectionPlace::Written(w),
+                    crate::performer::Performer::written_expr(w, loc),
                     attempts,
                 );
             } else if wspec {
@@ -1399,7 +1403,7 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.unwatch_spec_last(x);
                 if let Some(id) = sid {
                     self.attach_selection_attempts(
-                        kiln_ast::written_refs::SelectionPlace::Spec(id),
+                        crate::performer::Performer::spec_expr(id, loc),
                         attempts,
                     );
                 } else {
@@ -1417,7 +1421,7 @@ impl Sema<'_, '_> {
         }
         if let Some(w) = wref {
             self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::Written(w),
+                crate::performer::Performer::written_expr(w, loc),
                 attempts,
             );
         } else {
