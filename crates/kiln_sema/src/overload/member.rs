@@ -184,7 +184,14 @@ impl Sema<'_, '_> {
     /// The qualified overloaded member name `x` (an implicit `this->C::f`)
     /// as the `UnresolvedLookupExpr` `C::f` it was written as.
     pub(crate) fn member_overload_as_lookup(&mut self, x: ExprId) -> Option<ExprId> {
-        let nns = self.ovl.members.get(&x)?.nns?;
+        let m = self.ovl.members.get(&x)?;
+        let implicit = m.implicit
+            || (self.ast.exprs.get(m.base).kind() == ExprKind::CXXThisExpr
+                && self.ast.exprs.this_is_implicit(m.base));
+        if !implicit {
+            return None;
+        }
+        let nns = m.nns?;
         let m = self.ovl.members.remove(&x)?;
         let loc = self.ast.exprs.get(x).loc();
         let ule = self.build_overload_ref(
@@ -196,6 +203,11 @@ impl Sema<'_, '_> {
             Some(nns),
             loc,
         );
+        if let Some(targs) = m.targs
+            && self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr
+        {
+            let _ = self.ast.templates.expr_targs.insert(ule, targs);
+        }
         // The set keeps its qualifier's begin and its name's end
         // (spec/ast.md §21): `&B::f` begins at `B`.
         if let Some(&b) = self.ast.templates.expr_begin.get(x)
@@ -486,6 +498,10 @@ impl Sema<'_, '_> {
     /// Resolves the call of the overloaded member access `callee`
     /// (possibly parenthesized) with `args`: the member access naming the
     /// best viable function, or `None` after diagnosing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "resolves overloaded member calls and attaches candidate attempt links"
+    )]
     pub(crate) fn resolve_member_call(
         &mut self,
         callee: ExprId,
@@ -494,6 +510,9 @@ impl Sema<'_, '_> {
     ) -> Option<ExprId> {
         let x = self.member_overload(callee)?;
         let m = self.ovl.members.remove(&x)?;
+        let wref = self.pending_written_ref(x);
+        let wspec = wref.is_none() && self.pending_written_spec(x);
+        let collecting = self.push_attempt_collector();
         let loc = self.ast.exprs.get(x).loc();
         let name = m.name;
         let quals = self.ast.types.effective_quals(m.obj_ty);
@@ -566,13 +585,38 @@ impl Sema<'_, '_> {
             (c.func(), c.found)
         });
         self.end_set(set);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let Some((d, f)) = won else {
             self.discard_explicit_nttp_resolutions(m.targs);
+            self.stash_expr_attempts(x, attempts);
             self.fail_written_member_call(x, name, m.implicit && m.nns.is_none());
             return None;
         };
-        self.resolve_written_member_call(x, d, f, m.naming, name, m.implicit && m.nns.is_none());
+        if wspec {
+            self.ast.written_refs.watch_spec_last(x);
+        }
+        let place = self.resolve_written_member_call(
+            x,
+            d,
+            f,
+            m.naming,
+            name,
+            m.implicit && m.nns.is_none(),
+        );
+        if wspec {
+            self.ast.written_refs.unwatch_spec_last(x);
+        }
+        let head = self.ast.exprs.get(x).loc();
+        let perf = wref.map(|w| crate::performer::Performer::written_expr(w, head)).or(place);
+        if let Some(perf) = perf {
+            self.attach_selection_attempts(perf, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
         let e = self.finish_member_winner(&m, d, f, loc);
+        if let Some(w) = wref {
+            self.note_expr_row_place(e, Some(crate::performer::Performer::written_expr(w, head)));
+        }
         self.keep_template_id_end(x, e);
         self.ovl.resolved_member = Some(e);
         Some(e)
@@ -651,7 +695,7 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs_in_list(targs);
             }
         }
-        if m.nns.is_some() && !self.is_err_expr(e) {
+        if m.implicit && m.nns.is_some() && !self.is_static_method(d) && !self.is_err_expr(e) {
             self.member_refs
                 .insert(e, MemberRef { decl: d, error: false, qualified: true, begin: None });
         }

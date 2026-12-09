@@ -73,6 +73,7 @@ fn class_features_once_stubbed_are_silent() {
             end: L,
             init: Initializer::Paren(vec![one], L, L),
             pack_expansion: false,
+            head: None,
         };
         // WP-067b: ctor-initializers are implemented; `x` names nothing.
         s.act_on_mem_initializers(f, &[init], Some(L));
@@ -122,6 +123,7 @@ fn class_features_landed_in_066b() {
             access: Access::None,
             pack_expansion: false,
             attrs: Vec::new(),
+            type_head: None,
         };
         s.act_on_base_specifiers(r, &[base]);
         assert_eq!(messages(sink), vec!["error: base specifier must name a class".to_string()]);

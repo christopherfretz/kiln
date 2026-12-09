@@ -13,7 +13,7 @@ use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefRole,
     WrittenRef, WrittenRefId,
 };
-use kiln_lex::{Punct, TokKind, Token};
+use kiln_lex::{Punct, TokFlags, TokKind, Token};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -83,6 +83,11 @@ pub struct MemberDeclaratorEdit {
     pub declarator_id: Span,
     /// For a trailing return, replace this original type with `auto`
     /// and insert its original spelling after ` -> ` at the given location.
+    /// The span ends after any ptr-operators written before a namespace
+    /// declarator-id (WP-4968), so `R &ns::f(...)` becomes
+    /// `auto ::ns::f(...) -> R &`; when no space separates them from the
+    /// declarator-id, the caller may write `auto ` with a space (`auto` and
+    /// `::` are separate tokens either way).
     /// Always `None` when `unchanged` is `Some(...)`.
     pub trailing_return: Option<(Span, Loc)>,
     /// Typed positive certificate when the declarator stays verbatim as
@@ -217,12 +222,12 @@ pub(super) fn declarator_edit(
     let member_decl = session.ast.decls.get(declaration);
     let variable = member_decl.kind() == DeclKind::Var;
     if !matches!(member_decl.kind(), DeclKind::Var | DeclKind::Function | DeclKind::CXXMethod)
-        || extent.own.lo != extent.qual
         || extent.name.lo != row.range.lo
-        || member_decl.name().as_ident().is_none()
+        || !rooted_declarator_name(member_decl.kind(), member_decl.name())
     {
         return Err(R::UnsupportedForm);
     }
+    let ptr_operators = ptr_operators(session, declaration, extent)?;
     let suffix = if variable {
         if form == MemberDeclaratorForm::TrailingReturn {
             return Err(R::TrailingReturnForm);
@@ -251,9 +256,153 @@ pub(super) fn declarator_edit(
         }
     } else {
         let at = trailing_return_site(session, &suffix)?;
-        trailing_return = Some((returning(at)?, at));
+        check_moved_ptr_operators(session, &ptr_operators, at)?;
+        let mut moved = returning(at)?;
+        if let Some(last) = ptr_operators.last() {
+            // `R &ns::f(...)` becomes `auto ::ns::f(...) -> R &`.
+            moved.hi = last.span.hi;
+        }
+        trailing_return = Some((moved, at));
     }
     Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return, unchanged: None })
+}
+
+/// Names whose rooted spellings are certified. An identifier always is. A
+/// namespace-scope function's operator-function-id or literal-operator-id
+/// (`[over.oper]`, `[over.literal]`) is too (WP-4963): its tokens stay
+/// verbatim inside the parentheses or after `auto`, and the namespace and
+/// return-type checks are the identifier's. A class member's operator,
+/// conversion function, constructor, destructor or deduction guide is
+/// refused with `UnsupportedForm`.
+fn rooted_declarator_name(kind: DeclKind, name: DeclName) -> bool {
+    name.as_ident().is_some()
+        || (kind == DeclKind::Function
+            && (name.as_operator().is_some() || name.as_literal_operator().is_some()))
+}
+
+/// The ptr-operators written between the decl-specifier-seq and a namespace
+/// declarator's qualified declarator-id (`[dcl.decl.general]`,
+/// `[dcl.ptr]`, `[dcl.ref]`; WP-4968): each `*` with its attributes and
+/// cv-qualifiers, `&` or `&&` with its attributes, as in `R &ns::f(...)`,
+/// `R *const ns::f(...)` or `R &[[attr]] ns::f(...)`. Empty when the
+/// declarator starts at its declarator-id. A class member's declarator, a
+/// pointer to member (`R X::*ns::f()`), a parenthesized declarator (a
+/// function returning a pointer to function or to an array,
+/// `R (*ns::f())(int)`), an alternative token (`bitand`) or a
+/// vendor qualifier refuse with `UnsupportedForm`; a comment or macro
+/// expansion between them refuses as in the declarator-id.
+fn ptr_operators(
+    session: &RequalSession<'_, '_>,
+    declaration: DeclId,
+    extent: DeclExtent,
+) -> Result<Vec<Token>, RequalReason> {
+    use RequalReason as R;
+    if extent.own.lo == extent.qual {
+        return Ok(Vec::new());
+    }
+    let ast = session.ast;
+    let decl = ast.decls.get(declaration);
+    if decl.kind() == DeclKind::CXXMethod
+        || decl.ctx().is_none_or(|owner| ast.decls.record(owner).is_some())
+    {
+        return Err(R::UnsupportedForm);
+    }
+    if !extent.own.lo.is_file() {
+        return Err(R::InsideMacroInvocation);
+    }
+    if extent.own.lo > extent.qual {
+        return Err(R::UnsupportedForm);
+    }
+    let tokens = lex_written_name(session, Span::new(extent.own.lo, extent.qual), extent.qual)?;
+    let cv = |token: &Token| {
+        matches!(token.kind, TokKind::Identifier(word)
+            if matches!(word.as_str(ast.symbols()), "const" | "volatile"))
+    };
+    let mut rest = tokens.as_slice();
+    while let [operator, tail @ ..] = rest {
+        let pointer = match operator.kind {
+            TokKind::Punct(Punct::Star) => true,
+            TokKind::Punct(Punct::Amp | Punct::AmpAmp) => false,
+            _ => return Err(R::UnsupportedForm),
+        };
+        rest = tail;
+        while let Some(after) = attribute_specifier(rest)? {
+            rest = after;
+        }
+        if pointer {
+            rest = &rest[rest.iter().take_while(|token| cv(token)).count()..];
+        }
+    }
+    if tokens.is_empty() {
+        return Err(R::UnsupportedForm);
+    }
+    Ok(tokens)
+}
+
+/// Splits one `[[...]]` attribute-specifier from the front of `tokens`.
+fn attribute_specifier(tokens: &[Token]) -> Result<Option<&[Token]>, RequalReason> {
+    let square = |token: &Token, punct: Punct| token.kind == TokKind::Punct(punct);
+    let [open, inner, rest @ ..] = tokens else { return Ok(None) };
+    if !square(open, Punct::LSquare) || !square(inner, Punct::LSquare) {
+        return Ok(None);
+    }
+    let mut depth = 0usize;
+    for (index, token) in rest.iter().enumerate() {
+        match token.kind {
+            TokKind::Punct(Punct::LSquare | Punct::LParen | Punct::LBrace) => depth += 1,
+            TokKind::Punct(Punct::RSquare | Punct::RParen | Punct::RBrace) if depth > 0 => {
+                depth -= 1;
+            }
+            TokKind::Punct(Punct::RSquare) => {
+                return match rest.get(index + 1) {
+                    Some(close) if square(close, Punct::RSquare) => Ok(Some(&rest[index + 2..])),
+                    _ => Err(RequalReason::UnsupportedForm),
+                };
+            }
+            TokKind::Punct(Punct::RParen | Punct::RBrace) => {
+                return Err(RequalReason::UnsupportedForm);
+            }
+            _ => {}
+        }
+    }
+    Err(RequalReason::UnsupportedForm)
+}
+
+/// A trailing return moves the ptr-operators after the parameters, into
+/// the scope of the parameters and the declarator's namespace
+/// (`[basic.scope.param]`, `[basic.lookup.unqual]`). `*`, `&`, `&&` and
+/// cv-qualifiers bind nothing, and an attribute's tokens are not looked up
+/// outside its argument clause, so each moved word is checked only for a
+/// macro at the insertion point. An argument clause that holds a name, a
+/// pp-number or a literal with a ud-suffix (either could bind differently,
+/// as `[[clang::annotate_type("t", N)]]` does once a parameter `N` is in
+/// scope) refuses with `TrailingReturnLookup`; plain string and character
+/// literals move.
+fn check_moved_ptr_operators(
+    session: &RequalSession<'_, '_>,
+    tokens: &[Token],
+    at: Loc,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let mut depth = 0usize;
+    for token in tokens {
+        match token.kind {
+            TokKind::Punct(Punct::LParen | Punct::LBrace) => depth += 1,
+            TokKind::Punct(Punct::RParen | Punct::RBrace) => depth = depth.saturating_sub(1),
+            TokKind::Identifier(_) | TokKind::PpNumber if depth > 0 => {
+                return Err(R::TrailingReturnLookup);
+            }
+            TokKind::Identifier(word) => check_macro(session, word, at)?,
+            TokKind::CharLit(_) | TokKind::StringLit(_) | TokKind::RawStringLit(_) if depth > 0 => {
+                if token.has(TokFlags::UD_SUFFIX) {
+                    return Err(R::TrailingReturnLookup);
+                }
+            }
+            TokKind::Punct(_) => {}
+            _ => return Err(R::TrailingReturnForm),
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn check_macro(
@@ -358,7 +507,10 @@ pub(super) fn check_return_type(
 ) -> Result<Span, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    let prefix = lex_written_name(session, Span::new(extent.full.lo, extent.qual), extent.qual)?;
+    // The decl-specifier-seq ends where the declarator starts, before any
+    // ptr-operator (WP-4968).
+    let prefix =
+        lex_written_name(session, Span::new(extent.full.lo, extent.own.lo), extent.own.lo)?;
     let tokens = return_tokens(session, &prefix)?;
     let start = tokens.first().ok_or(R::TrailingReturnForm)?.span.lo;
     let end = tokens.last().ok_or(R::TrailingReturnForm)?.span.hi;

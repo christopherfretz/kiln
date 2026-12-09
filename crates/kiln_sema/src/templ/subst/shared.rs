@@ -148,7 +148,7 @@ impl Sema<'_, '_> {
         kind: ExprKind,
         loc: Loc,
         kids: &[ExprId],
-        varargs: &mut Vec<(ExprId, u8)>,
+        varargs: &mut Vec<(ExprId, ExprId, u8)>,
         diagnose_ifs: &mut Vec<ExprId>,
     ) {
         let at = match kind {
@@ -161,8 +161,9 @@ impl Sema<'_, '_> {
         };
         let Some(at) = at else { return };
         if !self.vararg_recheck.is_empty() && kind != ExprKind::InitListExpr {
-            varargs
-                .extend(kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (*k, c))));
+            varargs.extend(
+                kids.iter().filter_map(|k| self.vararg_recheck.get(k).map(|&c| (x, *k, c))),
+            );
         }
         if !self.diagnose_if_recheck.is_empty() && kind != ExprKind::InitListExpr {
             diagnose_ifs
@@ -339,7 +340,7 @@ impl Sema<'_, '_> {
         &mut self,
         derefs: &[ExprId],
         compares: &[ExprId],
-        varargs: &[(ExprId, u8)],
+        varargs: &[(ExprId, ExprId, u8)],
         diagnose_ifs: &[ExprId],
     ) {
         if !derefs.is_empty() {
@@ -348,12 +349,24 @@ impl Sema<'_, '_> {
         if !compares.is_empty() {
             self.reissue_null_compares(compares);
         }
-        for &(a, kind) in varargs {
-            self.check_variadic_args(&[a], kind);
+        for &(call_e, a, kind) in varargs {
+            let place = self.shared_vararg_call_place(call_e);
+            self.with_selection_place(place, |s| s.check_variadic_args(&[a], kind));
         }
         for &a in diagnose_ifs {
             self.recheck_diagnose_if(a);
         }
+    }
+
+    fn shared_vararg_call_place(&self, call_e: ExprId) -> Option<crate::performer::Performer> {
+        self.expr_row_performer(call_e).or_else(|| {
+            matches!(
+                self.ast.exprs.get(call_e).kind(),
+                ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+            )
+            .then(|| self.expr_row_performer(self.ast.exprs.callee(call_e)))
+            .flatten()
+        })
     }
 
     /// Replays defaults in an unevaluated operand and tells the reference
