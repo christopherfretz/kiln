@@ -2556,9 +2556,12 @@ impl View<'_, '_> {
     /// unambiguously denotes its original target namespace at its exact point
     /// of declaration (or paste site when `added_dest` is `Some`) per
     /// `[namespace.udir]`/`[basic.lookup.unqual]`/`[basic.lookup.qual]`.
-    /// Returns `None` when exact verification does not apply (unplaced view,
-    /// in-place rename, or non-namespace qualifier), so callers fall back to
-    /// the coarse name-touch check.
+    /// Returns `None` when exact verification does not apply (no exact-site
+    /// view `self.exact.is_none()`, in-place rename, or non-namespace
+    /// qualifier), so callers fall back to the coarse name-touch check. Under
+    /// an exact-site view, an unplaced added declaration makes
+    /// `exact_written_site` return `None` and this method returns
+    /// `Some(false)` (a fail-closed refusal matching `spec/ast.md` §4.3.1).
     pub(super) fn written_verified_exact(
         &self,
         d: DeclId,
