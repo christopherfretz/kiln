@@ -20,7 +20,19 @@
 // - q9: a hidden friend redeclared at namespace scope is found by another
 //   route (`adl-friend` then `adl-ns`);
 // - q10: a second `using m::v;` is another using-shadow, compared by
-//   identity.
+//   identity;
+// - q11: a redeclaration of an undeduced `auto` function adds a default
+//   argument: the first run fails by arity, the second at the use before
+//   deduction, and kiln records one failure reason for both, so only the
+//   found declarations' default arguments tell the runs apart;
+// - q12: an out-of-line definition of a private static member function
+//   adds a default argument: the first run fails by arity, the second by
+//   access;
+// - q13: a redeclaration adds a default argument that still leaves `k` not
+//   viable for one argument: both runs fail at `k` alike, but a default
+//   argument added between the runs is a difference whatever it changes;
+// - q14: an attribute added by a redeclaration (`deprecated` here; an
+//   `unavailable` or `enable_if` one can change viability) is a difference.
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: attempt-redecl-repeat-diverge.refs
@@ -131,3 +143,35 @@ namespace q10n { using q10m::v; }
 bool j1 = q10<q10n::K>(0);
 namespace q10n { using q10m::v; }
 bool j2 = q10<q10n::K>(0);
+
+namespace q11n { struct K {}; auto f(const K &, int); }
+template <class T, class = decltype(f(*(const T *)nullptr))> constexpr bool q11(int) { return true; }
+template <class T> constexpr bool q11(...) { return false; }
+bool k1 = q11<q11n::K>(0);
+namespace q11n { auto f(const K &, int = 0); }
+bool k2 = q11<q11n::K>(0);
+
+struct q12K {};
+struct q12W { private: static int k(const q12K &, int); };
+template <class T, class = decltype(T::k(q12K{}))> constexpr bool q12(int) { return true; }
+template <class T> constexpr bool q12(...) { return false; }
+bool l1 = q12<q12W>(0);
+int q12W::k(const q12K &, int = 0) { return 0; }
+bool l2 = q12<q12W>(0);
+
+namespace q13n {
+struct K {};
+int k(const K &, int, int);
+}
+template <class T, class = decltype(k(*(const T *)nullptr))> constexpr bool q13(int) { return true; }
+template <class T> constexpr bool q13(...) { return false; }
+bool m1 = q13<q13n::K>(0);
+namespace q13n { int k(const K &, int, int = 0); }
+bool m2 = q13<q13n::K>(0);
+
+namespace q14n { struct K {}; int g(const K &); }
+template <class T, class = decltype(g(*(const T *)nullptr), fail(*(const T *)nullptr))> constexpr bool q14(int) { return true; }
+template <class T> constexpr bool q14(...) { return false; }
+bool n1 = q14<q14n::K>(0);
+namespace q14n { [[deprecated]] int g(const K &); }
+bool n2 = q14<q14n::K>(0);

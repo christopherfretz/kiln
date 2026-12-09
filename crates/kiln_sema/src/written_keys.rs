@@ -819,14 +819,12 @@ fn rows_cover_written_binding(
 
 /// Whether `a` and `b` name the same function or function template and
 /// differ at most in which of its redeclarations lookup or overload
-/// resolution reached (spec/ast.md §18.14.12, WP-4985). A repeat of a
-/// committed identity made after a redeclaration names the declaration
-/// visible at that point. That choice says nothing about the substitution:
-/// what a redeclaration can change (a default argument, a default template
-/// argument, a definition that deduces a return type or makes a call
-/// constant, a hidden friend made visible) shows up in the outcome, the
-/// failure point, the selected entity, a route's kind or another row,
-/// which stay compared exactly. A using-shadow and every other kind of
+/// resolution reached, with nothing between the two that can change a
+/// substitution (spec/ast.md §18.14.12, WP-4985). A repeat of a committed
+/// identity made after a redeclaration names the declaration visible at
+/// that point; the two compare equal only when [`redecl_states_agree`]:
+/// what the earlier and the later declaration each carry, merged along the
+/// chain up to it, is the same. A using-shadow and every other kind of
 /// declaration compare by identity.
 fn same_fn_modulo_redecl(ast: &Ast, a: DeclId, b: DeclId) -> bool {
     if a == b {
@@ -836,7 +834,116 @@ fn same_fn_modulo_redecl(ast: &Ast, a: DeclId, b: DeclId) -> bool {
         let kind = ast.decls.get(d).kind();
         kind.is_function() || kind == DeclKind::FunctionTemplate
     };
-    is_fn(a) && is_fn(b) && ast.first(a) == ast.first(b)
+    if !is_fn(a) || !is_fn(b) || ast.first(a) != ast.first(b) {
+        return false;
+    }
+    let (early, late) = if ast.self_and_prev(b).any(|r| r == a) {
+        (a, b)
+    } else if ast.self_and_prev(a).any(|r| r == b) {
+        (b, a)
+    } else {
+        return false;
+    };
+    redecl_states_agree(ast, early, late)
+}
+
+/// Whether the later redeclaration `late` of a function or function
+/// template carries the same substitution-relevant state as the earlier
+/// `early`. The recorded failure reason cannot vouch for it (one reason can
+/// be recorded for runs that failed for different causes), so the
+/// declarations must. What a redeclaration can add, and how each is
+/// compared:
+/// - default arguments ([dcl.fct.default]/4, merged into each
+///   redeclaration): compared parameter by parameter, as the default each
+///   declaration's parameter carries (or awaits), so a default that
+///   changes arity or viability is a difference;
+/// - default template arguments ([temp.param]/12, inherited): compared by
+///   the parameter that owns each visible default;
+/// - a definition, when a call needs it: a deduced return type
+///   ([dcl.spec.auto.general]/11), a `constexpr` or `consteval` function
+///   ([expr.const]/5.3), an explicitly defaulted function (its
+///   `constexpr`ness and exception specification come from the
+///   definition); compared by whether each declaration sees one;
+/// - attributes (an added `unavailable`, `enable_if`, `diagnose_if` or
+///   `deprecated` can change a use): any attribute on a redeclaration
+///   after `early` up to `late` is a difference;
+/// - `noexcept`, `= delete`, `constexpr`, `consteval`, `explicit`, a
+///   requires-clause and the return type (other than a placeholder) cannot
+///   change: a redeclaration must repeat them or may not give them
+///   ([except.spec]/4, [dcl.fct.def.delete]/4, [dcl.constexpr]/1,
+///   [temp.over.link], [dcl.fct]/1); a redeclaration that differs is
+///   ill-formed, not a repeat to compare.
+///
+/// A plain declaration, or a definition of any other function, agrees.
+fn redecl_states_agree(ast: &Ast, early: DeclId, late: DeclId) -> bool {
+    let function_of = |d: DeclId| {
+        if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+            ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d)
+        } else {
+            d
+        }
+    };
+    let (fe, fl) = (function_of(early), function_of(late));
+    let params = |f: DeclId| -> Vec<DeclId> {
+        ast.decls
+            .function(f)
+            .map(|x| ast.lists.iter::<DeclId>(x.params).collect())
+            .unwrap_or_default()
+    };
+    let default_of = |p: DeclId| {
+        ast.decls
+            .param(p)
+            .map(|x| (x.default_arg, x.flags & kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING != 0))
+    };
+    let (pe, pl) = (params(fe), params(fl));
+    if pe.len() != pl.len() || pe.iter().zip(&pl).any(|(&x, &y)| default_of(x) != default_of(y)) {
+        return false;
+    }
+    let template_params = |t: DeclId| -> Vec<DeclId> {
+        ast.template_info(t)
+            .map(|i| ast.lists.iter::<DeclId>(ast.templates.param_list(i.params).params).collect())
+            .unwrap_or_default()
+    };
+    let default_owner = |p: DeclId| {
+        if ast.templates.defaults.contains(p) {
+            Some(p)
+        } else {
+            ast.templates.inherited_defaults.get(p).copied()
+        }
+    };
+    let (te, tl) = (template_params(early), template_params(late));
+    if te.len() != tl.len()
+        || te.iter().zip(&tl).any(|(&x, &y)| default_owner(x) != default_owner(y))
+    {
+        return false;
+    }
+    let between = || ast.self_and_prev(late).take_while(|&r| r != early);
+    if between().any(|r| {
+        ast.attrs.of_decl(r) != ListId::EMPTY || ast.attrs.of_decl(function_of(r)) != ListId::EMPTY
+    }) {
+        return false;
+    }
+    let needs_definition = ast.self_and_prev(fl).any(|r| {
+        let ty_undeduced = ast
+            .decls
+            .get(r)
+            .ty()
+            .is_some_and(|t| ast.types.flags(t.ty()).intersects(TypeFlags::UNDEDUCED));
+        ast.decls.function(r).is_some_and(|x| {
+            ty_undeduced
+                || x.spec.return_deduced()
+                || x.spec.constexpr_kind() != ConstexprKind::None
+                || x.spec.defaulted() != kiln_ast::decl::Defaulted::No
+        })
+    });
+    if needs_definition {
+        let definition = ast.definition(fl);
+        let sees_definition = |f: DeclId| ast.self_and_prev(f).any(|r| Some(r) == definition);
+        if sees_definition(fe) != sees_definition(fl) {
+            return false;
+        }
+    }
+    true
 }
 
 fn same_opt_fn_modulo_redecl(ast: &Ast, a: Option<DeclId>, b: Option<DeclId>) -> bool {
