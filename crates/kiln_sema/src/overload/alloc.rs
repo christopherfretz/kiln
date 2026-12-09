@@ -48,6 +48,9 @@ pub(crate) struct AllocFns {
     /// through a using-declaration: access is checked on the shadow
     /// ([namespace.udecl]/19, clang's `FoundDecl`).
     pub via: Vec<(DeclId, DeclId)>,
+    /// True when class-scope lookup found the name in multiple base classes
+    /// and already diagnosed the lookup ambiguity (`[class.member.lookup]/6`).
+    pub ambiguous: bool,
 }
 
 impl AllocFns {
@@ -141,7 +144,14 @@ impl Sema<'_, '_> {
                 .map(|(&t, &s)| (t, s))
                 .collect();
             if !found.decls.is_empty() {
-                return AllocFns { fns, templates, in_class: true, naming: Some(def), via };
+                return AllocFns {
+                    fns,
+                    templates,
+                    in_class: true,
+                    naming: Some(def),
+                    via,
+                    ambiguous: found.ambiguity.is_some(),
+                };
             }
         }
         let found = self.global_op_lookup(name);
@@ -156,31 +166,30 @@ impl Sema<'_, '_> {
             .into_iter()
             .filter(|&d| self.ast.decls.get(d).kind() == DeclKind::FunctionTemplate)
             .collect();
-        AllocFns { fns, templates, in_class: false, naming: None, via: Vec::new() }
+        AllocFns {
+            fns,
+            templates,
+            in_class: false,
+            naming: None,
+            via: Vec::new(),
+            ambiguous: false,
+        }
     }
 
-    /// The usual deallocation function among `fns` ([basic.stc.dynamic.
-    /// deallocation]/5, [expr.delete]/10): the alignment parameter must
-    /// match `aligned` when one that does exists; then a class-scope
-    /// lookup prefers the unsized function, a global one the sized one
-    /// when `sized` (and `-fsized-deallocation`). With `destroying` (a delete-expression or a deleting
-    /// destructor, not a new-expression's cleanup), a destroying operator
-    /// delete `operator delete(C*, std::destroying_delete_t, ...)` is
-    /// usual too, and when one is found only those are considered
-    /// ([expr.delete]/10.1). Returns the function and whether it takes
-    /// the size.
-    #[allow(
-        clippy::fn_params_excessive_bools,
-        reason = "clang's resolveDeallocationOverload flags"
-    )]
-    pub(crate) fn usual_delete(
+    /// The best usual deallocation functions among `fns` ([basic.stc.dynamic.
+    /// deallocation]/5, [expr.delete]/10, [dcl.fct.def.coroutine]/12):
+    /// destroying ones first (when `destroying`), then alignment matching
+    /// `aligned` when one exists, then size matching `want_size` when one
+    /// exists. Returns every tied candidate (deduplicated by canonical
+    /// declaration) so callers can diagnose ambiguity rather than silently
+    /// picking the first declared one.
+    pub(crate) fn usual_delete_all(
         &mut self,
         fns: &[DeclId],
-        in_class: bool,
         aligned: bool,
-        sized: bool,
+        want_size: bool,
         destroying: bool,
-    ) -> Option<(DeclId, bool)> {
+    ) -> Vec<(DeclId, bool)> {
         let vp = self.ast.types.pointer_to(QualType::VOID);
         let size_t = self.size_type();
         let al = self.global_ops.align_val_t;
@@ -216,16 +225,17 @@ impl Sema<'_, '_> {
                 usual.clear();
                 any_destroying = true;
             }
-            usual.push((f, has_size, has_align));
+            if !usual.iter().any(|u| self.ast.first(u.0) == self.ast.first(f)) {
+                usual.push((f, has_size, has_align));
+            }
         }
         if usual.iter().any(|u| u.2 == aligned) {
             usual.retain(|u| u.2 == aligned);
         }
-        // `-fno-sized-deallocation`: a global sized function is never
-        // preferred, even when declared (clang 19).
-        let want_size = !in_class && sized && self.sized_deallocation;
-        let pick = usual.iter().find(|u| u.1 == want_size).or_else(|| usual.first())?;
-        Some((pick.0, pick.1))
+        if usual.iter().any(|u| u.1 == want_size) {
+            usual.retain(|u| u.1 == want_size);
+        }
+        usual.into_iter().map(|u| (u.0, u.1)).collect()
     }
 
     /// clang `UsualDeallocFnInfo`: `found` (a function, or a function
@@ -260,7 +270,11 @@ impl Sema<'_, '_> {
             want.extend_from_slice(&ps[1..]);
             let info = FuncInfo::default();
             let expected = self.ast.types.function(QualType::VOID, &want, info, ExcSpec::None);
-            self.deduce_decl(found, None, expected, loc).ok()?
+            let collecting = self.push_attempt_collector();
+            let res = self.deduce_decl(found, None, expected, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            self.propagate_selection_attempts(attempts);
+            res.ok()?
         } else {
             found
         };
@@ -311,12 +325,16 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Vec<UsualDealloc> {
         let mut infos: Vec<UsualDealloc> = Vec::new();
+        let mut seen: Vec<DeclId> = Vec::new();
         for &d in found {
-            if self.kind_of(d) != DeclKind::FunctionTemplate
-                && self.ast.decls.get(d).has(DeclFlags::INVALID)
-            {
+            if self.ast.decls.get(d).has(DeclFlags::INVALID) {
                 continue;
             }
+            let first = self.ast.first(d);
+            if seen.contains(&first) {
+                continue;
+            }
+            seen.push(first);
             // A type-aware one is not looked at for an untyped want (its
             // `std::type_identity<T>` is never built, clang
             // `UsualDeallocFnInfo` under `PassTypeIdentity::No`).
@@ -342,7 +360,9 @@ impl Sema<'_, '_> {
             if (u.typed && !want.typed) || (u.destroying && !destroying) {
                 continue;
             }
-            infos.push(u);
+            if !infos.iter().any(|x| self.ast.first(x.f) == self.ast.first(u.f)) {
+                infos.push(u);
+            }
         }
         let key = |u: &UsualDealloc| {
             (

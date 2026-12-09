@@ -2195,8 +2195,10 @@ int f2() { return z.v; }
 ";
     let src2 = r"
 void fn();
+struct P1 {}; struct P2;
 template<void* P> struct Y { static constexpr int v = P != nullptr; };
 constexpr Y<(void*)&fn> y{};
+constexpr int pad[] = {1, 2, 3, 4, 5, 6, 7, 8};
 int f() { return y.v; }
 ";
     let (mut ast1, int1) = parse_ast_compat(src1, Std::Cxx20, 19, true);
@@ -2204,6 +2206,10 @@ int f() { return y.v; }
     let e1_a = return_expr_of(&ast1, &int1, "f1");
     let e1_b = return_expr_of(&ast1, &int1, "f2");
     let e2 = return_expr_of(&ast2, &int2, "f");
+    // An `Oven` serves one `Ast`, so its thunk cache is keyed by `ExprId` alone; only
+    // `type_rej_cache` is per `Ast` instance, which is what step 3 checks. `pad` keeps `e2` off
+    // the `ExprId` that step 2 compiles on `ast1`.
+    assert_ne!(e2, e1_b, "fixture: ast2's folded expr must not reuse ast1's thunk ExprId");
 
     let mut oven = Oven::new(kiln_oven::Budget::default());
     oven.set_clang_compat(19);
@@ -2238,6 +2244,26 @@ int f() { return y.v; }
         count_before,
         "test setup requires equal entry count across ast1 and ast2"
     );
+    // Equal generations leave the `Ast` instance as the only part of the cache key that differs.
+    let x2 = ast2.eval_rejected_exprs().next().unwrap().0;
+    ast2.note_expr_eval_rejected(x2, FoldFlags::LAX_READ.bits());
+    assert_eq!(
+        ast1.eval_rejected_cache_key().1,
+        ast2.eval_rejected_cache_key().1,
+        "test setup requires equal eval_rejected generations across ast1 and ast2"
+    );
+    // `P1`/`P2` align `ast2`'s `TypeId`s so that `y.v`'s walk hits one that `ast1` cached with
+    // `ENUM_RANGE`: a cache kept across the two instances would leak it.
+    {
+        let mut stale = kiln_source::fx::FxHashMap::default();
+        ast1.member_eval_rejected_cached(ast1.exprs.operand(e1_b), &mut stale);
+        assert_ne!(
+            ast2.member_eval_rejected_cached(ast2.exprs.operand(e2), &mut stale)
+                & FoldFlags::ENUM_RANGE.bits(),
+            0,
+            "fixture: a stale ast1 type cache must taint ast2's walk"
+        );
+    }
     {
         let mut b2 = ClientBridge { ast: &mut ast2, cxx_year: 2020 };
         let fv2 = oven.try_fold_checked(&mut b2, e2, FoldPolicy::Report).unwrap();
