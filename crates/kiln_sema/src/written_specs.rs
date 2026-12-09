@@ -103,14 +103,6 @@ pub(crate) struct WrittenLookupAttempt {
     has_child_attempt: bool,
 }
 
-impl WrittenLookupAttempt {
-    /// Whether the attempt reached a written name: a lookup occurrence, a
-    /// missed one, or a nested attempt.
-    pub(crate) fn reached_written(&self) -> bool {
-        !self.occurrences.is_empty() || !self.missed_locs.is_empty() || self.has_child_attempt
-    }
-}
-
 /// The only covered substitutions that can finish without a resolution row
 /// or a miss. An unresolved recovery row may still exist for a hard error.
 #[derive(Clone, Copy, Debug)]

@@ -244,8 +244,10 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
-        let opened = key.is_some();
-        let evidence = key.is_some_and(|k| self.key_scope_has_evidence(k));
+        let droppable = key.is_some_and(|k| {
+            let stable = self.ast.exprs.lambdas.len() == lambdas;
+            self.key_scope_droppable(k, stable, Some(canonical))
+        });
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -281,13 +283,8 @@ impl Sema<'_, '_> {
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
-            let dropped = opened
+            let dropped = droppable
                 && key.is_none()
-                && self.key_scopes.shadow_alias_replays == 0
-                && (evidence
-                    || lookup
-                        .as_ref()
-                        .is_some_and(crate::written_specs::WrittenLookupAttempt::reached_written))
                 && self
                     .ast
                     .written_refs

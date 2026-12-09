@@ -580,9 +580,9 @@ pub(crate) struct KeyScopes {
     /// discarded attempts (WP-4670 PR 5).
     pub(crate) non_attempt_spec_misses: Option<FxHashSet<(DeclId, Loc)>>,
     /// Verifier-only ledger of failed function template deductions and
-    /// partial specialization matches that reached written names but
-    /// committed no key and had no enclosing key to charge (WP-4979): the
-    /// attempt is lost.
+    /// partial specialization matches that buffered evidence but lost their
+    /// key to a recording gap and had no enclosing key to charge (WP-4979):
+    /// the attempt is lost.
     pub(crate) dropped_attempts: Option<Vec<DroppedAttempt>>,
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
@@ -1232,6 +1232,36 @@ impl Sema<'_, '_> {
             .scopes
             .get(id.0 as usize)
             .is_some_and(|s| !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+    }
+
+    /// Whether open scope `id` can lose its key only to a recording gap
+    /// (WP-4979): it buffered evidence, and none of the reasons that make an
+    /// attempt's result unfit for a key applies — a new closure (`!stable`),
+    /// a diagnosed error, the instantiation depth limit, dependent `args`, a
+    /// shadow replay, or the attempt-key table limit (§18.14.12). Such an
+    /// attempt that still commits no key must charge its caller.
+    pub(crate) fn key_scope_droppable(
+        &self,
+        id: KeyScopeId,
+        stable: bool,
+        args: Option<ArgListId>,
+    ) -> bool {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
+        let dependent = args.is_some_and(|a| {
+            self.ast
+                .types
+                .arg_list_flags(a)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        });
+        has_evidence
+            && stable
+            && !dependent
+            && !s.shadow_dependent
+            && !self.inst.fatal
+            && self.diags.error_count() == s.errors
+            && self.key_scopes.shadow_alias_replays == 0
+            && !self.ast.written_refs.subst_attempt_limit_reached()
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -5640,8 +5670,8 @@ impl Sema<'_, '_> {
     }
 
     /// A failed `kind` attempt (`Deduction` or `PartialMatch`) of
-    /// `template` at `loc` reached written names but committed no key
-    /// (§18.14.12): its caller's answer depends on a run nobody can read, so
+    /// `template` at `loc` buffered evidence but lost its key to a recording
+    /// gap (§18.14.12): its caller's answer depends on a run nobody can read, so
     /// the caller is charged a miss. With no recording caller the attempt is
     /// lost, a verifier fault (WP-4979).
     pub(crate) fn note_dropped_attempt(

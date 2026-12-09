@@ -2631,10 +2631,11 @@ impl Sema<'_, '_> {
     }
 
     /// WP-4979: a failed function template deduction or partial
-    /// specialization match that reached written names commits its key or
-    /// charges the key whose answer depended on it. One that did neither is
-    /// lost: no key, no miss on an enclosing key, and the unit's keys still
-    /// claim to be complete.
+    /// specialization match whose scope buffered evidence and whose key was
+    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// the key whose answer depended on it. One that did neither is lost: no
+    /// key, no miss on an enclosing key, and the unit's keys still claim to be
+    /// complete.
     fn verify_dropped_attempts(&self) {
         let Some(dropped) = &self.key_scopes.dropped_attempts else { return };
         let sm = self.diags.sm();
@@ -2645,7 +2646,7 @@ impl Sema<'_, '_> {
                 _ => "deduction",
             };
             let msg = format!(
-                "failed {what} attempt of '{name}' reached written names but committed no key and charged no enclosing key"
+                "failed {what} attempt of '{name}' buffered evidence but committed no key and charged no enclosing key"
             );
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
                 .arg(msg)
