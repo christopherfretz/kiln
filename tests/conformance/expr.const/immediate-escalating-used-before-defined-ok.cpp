@@ -107,3 +107,30 @@ bool use_tnceq_use_first(TemplNonConstexprEqUseFirst<int> a, TemplNonConstexprEq
 }
 template <class T>
 bool TemplNonConstexprEqUseFirst<T>::operator==(const TemplNonConstexprEqUseFirst &) const = default;
+
+struct MEqReadOk {
+  int v;
+  consteval bool operator==(const MEqReadOk &o) const { return v == o.v; }
+};
+struct NonConstexprReadEqAfter {
+  MEqReadOk m;
+  bool operator==(const NonConstexprReadEqAfter &) const;
+};
+bool NonConstexprReadEqAfter::operator==(const NonConstexprReadEqAfter &) const = default;
+bool use_ncreq_after(NonConstexprReadEqAfter a, NonConstexprReadEqAfter b) { return a == b; }
+
+struct NonConstexprFriendEqAfter {
+  MEqOk m;
+  friend bool operator==(const NonConstexprFriendEqAfter &, const NonConstexprFriendEqAfter &);
+};
+bool operator==(const NonConstexprFriendEqAfter &, const NonConstexprFriendEqAfter &) = default;
+bool use_ncfeq_after(NonConstexprFriendEqAfter a, NonConstexprFriendEqAfter b) { return a == b; }
+
+// 7. External, non-inline out-of-line defaulted constructor used before its
+//    definition: the use is not tracked (matches clang 19/22 and GCC).
+struct ExtOutOfLineCtor {
+  int x = sq(g);
+  ExtOutOfLineCtor();
+};
+ExtOutOfLineCtor make_ext_ctor() { return ExtOutOfLineCtor(); }
+ExtOutOfLineCtor::ExtOutOfLineCtor() = default;

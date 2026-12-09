@@ -215,6 +215,23 @@ pub(crate) struct SavedImm {
     immediate: Option<u32>,
 }
 
+/// How a function interacts with P2564 immediate escalation ([expr.const]/18-20).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EscClass {
+    /// Not immediate-escalating: a non-constant immediate invocation in the
+    /// body is an error ([expr.const]/19).
+    No,
+    /// Immediate-escalating: a non-constant immediate invocation promotes the
+    /// function to an immediate function ([expr.const]/20.3).
+    Promote,
+    /// Non-`constexpr` comparison operator defaulted after its first
+    /// declaration: accepts a non-constant immediate invocation in its
+    /// synthesized body and records the reason (for used-before-defined
+    /// diagnostics), without promoting the function to an immediate function,
+    /// matching clang 19 and 22.
+    Tolerate,
+}
+
 impl Sema<'_, '_> {
     /// Whether `f` is an immediate function: `consteval`, or escalated
     /// ([expr.const]/20).
@@ -224,33 +241,64 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether `f` is an immediate-escalating function ([expr.const]/18):
-    /// a lambda call operator, a defaulted special member function, or a
-    /// specialization of a templated constexpr function, none declared
-    /// `consteval`.
-    pub(crate) fn is_immediate_escalating(&self, f: DeclId) -> bool {
-        let Some(x) = self.ast.decls.function(f) else { return false };
-        match x.spec.constexpr_kind() {
-            ConstexprKind::Consteval => false,
-            _ if self.is_lambda_call_op(f) => true,
-            _ if x.spec.defaulted() != Defaulted::No => true,
-            ConstexprKind::Constexpr => {
-                self.ast.spec_info(f).is_some_and(|(_, s)| {
-                    matches!(
-                        s.kind,
-                        SpecKind::ImplicitInstantiation
-                            | SpecKind::ExplicitInstantiationDeclaration
-                            | SpecKind::ExplicitInstantiationDefinition
-                    )
-                }) || self.ast.member_spec_info(f).is_some()
-                    || self.ast.templates.instantiated_from_map(f).is_some()
-                    // A function template being defined (its pattern); not
-                    // a member of a class template's pattern (clang's
-                    // `TK_NonTemplate`), whose instantiations escalate.
-                    || self.ast.described_template(self.ast.first(f)).is_some()
-            }
-            ConstexprKind::None => false,
+    /// How `f` interacts with P2564 immediate escalation ([expr.const]/18-20).
+    ///
+    /// 1. `consteval` -> `No`.
+    /// 2. Lambda call operator -> `Promote` ([expr.const]/18.1).
+    /// 3. Defaulted comparison operator (`is_defaulted_cmp`): `constexpr` or
+    ///    defaulted on its first declaration -> `Promote`; otherwise (non-`constexpr`
+    ///    and defaulted after its first declaration, including instantiated
+    ///    out-of-line defaulted comparisons) -> `Tolerate`.
+    /// 4. Defaulted special member (`spec.defaulted() != Defaulted::No`: implicit,
+    ///    in-class `= default`, or non-template out-of-line `= default`) ->
+    ///    `Promote` ([expr.const]/18.2).
+    /// 5. `constexpr` and templated -> `Promote` ([expr.const]/18.3).
+    /// 6. Anything else (including an instantiated non-`constexpr` out-of-line
+    ///    defaulted special member of a class template) -> `No`.
+    fn escalation_class(&self, f: DeclId) -> EscClass {
+        let Some(x) = self.ast.decls.function(f) else { return EscClass::No };
+        if x.spec.constexpr_kind() == ConstexprKind::Consteval {
+            return EscClass::No;
         }
+        if self.is_lambda_call_op(f) {
+            return EscClass::Promote;
+        }
+        if self.is_defaulted_cmp(f) {
+            return if x.spec.constexpr_kind() == ConstexprKind::Constexpr
+                || self.fn_spec(self.ast.first(f)).defaulted() != Defaulted::No
+            {
+                EscClass::Promote
+            } else {
+                EscClass::Tolerate
+            };
+        }
+        if x.spec.defaulted() != Defaulted::No {
+            return EscClass::Promote;
+        }
+        if x.spec.constexpr_kind() == ConstexprKind::Constexpr
+            && (self.ast.spec_info(f).is_some_and(|(_, s)| {
+                matches!(
+                    s.kind,
+                    SpecKind::ImplicitInstantiation
+                        | SpecKind::ExplicitInstantiationDeclaration
+                        | SpecKind::ExplicitInstantiationDefinition
+                )
+            }) || self.ast.member_spec_info(f).is_some()
+                || self.ast.templates.instantiated_from_map(f).is_some()
+                // A function template being defined (its pattern); not
+                // a member of a class template's pattern (clang's
+                // `TK_NonTemplate`), whose instantiations escalate.
+                || self.ast.described_template(self.ast.first(f)).is_some())
+        {
+            return EscClass::Promote;
+        }
+        EscClass::No
+    }
+
+    /// Whether `f` is an immediate-escalating function ([expr.const]/18):
+    /// `Promote` or `Tolerate` per [`Sema::escalation_class`].
+    pub(crate) fn is_immediate_escalating(&self, f: DeclId) -> bool {
+        self.escalation_class(f) != EscClass::No
     }
 
     /// Whether the expression being built is in an immediate function
@@ -2136,37 +2184,22 @@ impl Sema<'_, '_> {
         self.begin_loc(c)
     }
 
-    /// Whether a defaulted function `g` may be promoted to an immediate
-    /// function: clang 19 and 22 escalate defaulted functions declared on
-    /// their first declaration (in-class `= default` or implicit) and
-    /// `constexpr` out-of-line defaulted functions, but do not promote a
-    /// non-`constexpr` out-of-line `= default` definition to `immediate`.
-    fn defaulted_promotes_to_immediate(&self, g: DeclId) -> bool {
-        let Some(x) = self.ast.decls.function(g) else { return true };
-        match x.spec.defaulted() {
-            Defaulted::No | Defaulted::Implicit => true,
-            Defaulted::Explicit => {
-                x.spec.constexpr_kind() == ConstexprKind::Constexpr
-                    || (self.ast.first(g) == g
-                        && self.ast.instantiated_from(g).is_none_or(|p| {
-                            self.fn_spec(self.ast.first(p)).defaulted() != Defaulted::No
-                        }))
-            }
-        }
-    }
-
     fn escalate(&mut self, g: DeclId, why: Escalation) {
-        if !self.defaulted_promotes_to_immediate(g) {
+        let class = self.escalation_class(g);
+        if class == EscClass::No {
             return;
         }
         let first = self.ast.first(g);
-        self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
-        if first != g {
-            self.ast.decls.mark_function(first, FnSpec::new().with_escalated(true));
-        }
         self.imm.reasons.entry(g).or_insert(why);
         if first != g {
             self.imm.reasons.entry(first).or_insert(why);
+        }
+        if class == EscClass::Tolerate {
+            return;
+        }
+        self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
+        if first != g {
+            self.ast.decls.mark_function(first, FnSpec::new().with_escalated(true));
         }
     }
 
@@ -2177,9 +2210,13 @@ impl Sema<'_, '_> {
     /// (WP-4977).
     pub(crate) fn check_escalated_used_before_defined(&mut self, g: DeclId) {
         let first = self.ast.first(g);
-        if !self.fn_spec(g).escalated()
+        let escalated = self.fn_spec(g).escalated()
+            || (self.escalation_class(g) == EscClass::Tolerate
+                && self.imm.reasons.contains_key(&g));
+        if !escalated
             || self.ast.described_template(first).is_some()
             || !self.undefined_used_seen.contains(&first)
+            || !self.undefined_use_tracked(first)
         {
             return;
         }

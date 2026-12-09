@@ -2091,7 +2091,16 @@ a port of the clang 19 function it names.
   explicit object parameter the object parameter is the first of the two
   compared ones, so `(this C, C)` by value is valid like
   `(this const C&, const C&)` and a mixed pair is the "must have the same
-  type" error (clang 22; WP-1537, `explicit-object-by-value.cpp`).
+  type" error (clang 22; WP-1537, `explicit-object-by-value.cpp`). For an
+  instantiated out-of-line defaulted comparison operator of a class
+  template, `first_defaulted` consults the pattern's first declaration
+  (`instantiated_from(f)`), so if the operator would be implicitly deleted
+  it is diagnosed with `sema_defaulted_cmp_non_first_deletes` at the
+  out-of-line definition with the deletion and instantiation notes
+  ([dcl.fct.def.default]/5; `docs/status/deviations.md`), and it is not
+  implicitly marked `constexpr` ([dcl.fct.def.default]/3;
+  `class.compare.default/template-non-first-{deletes,not-constexpr}.cpp`,
+  WP-4977).
 - **Deletedness, category deduction, `constexpr`** (`analyze.rs`, clang
   `DefaultedComparisonAnalyzer`). Overload resolution for each subobject
   comparison `xi @ xi` (opaque lvalues) runs with the defaulted function

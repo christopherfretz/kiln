@@ -203,11 +203,28 @@ impl Sema<'_, '_> {
         if self.in_std_tree(d) {
             return None;
         }
+        self.undefined_used_classification(d)
+    }
+
+    /// Whether first declaration `first` is an entity whose undefined odr-use
+    /// clang tracks in `UndefinedButUsed`: inline, external with a no-linkage
+    /// type, or not externally visible (`mangle::is_internal_symbol`).
+    pub(crate) fn undefined_use_tracked(&self, first: DeclId) -> bool {
+        self.undefined_used_classification(first).is_some()
+    }
+
+    /// Classifies `d` by linkage and inline-ness (the tail of clang's
+    /// `checkUndefinedButUsed` / `UndefinedButUsed` tracking).
+    fn undefined_used_classification(&self, d: DeclId) -> Option<Undefined> {
+        let n = *self.ast.decls.get(d);
+        let is_var = n.kind() == DeclKind::Var;
         let inline = if is_var {
-            redecls.iter().any(|&r| self.ast.decls.var(r).is_some_and(|v| v.spec.is_inline()))
+            self.ast
+                .redecls_of(d)
+                .any(|r| self.ast.decls.var(r).is_some_and(|v| v.spec.is_inline()))
         } else {
-            redecls.iter().all(|&r| self.find_attr(r, AttrKind::GNU_INLINE).is_none())
-                && redecls.iter().any(|&r| {
+            self.ast.redecls_of(d).all(|r| self.find_attr(r, AttrKind::GNU_INLINE).is_none())
+                && self.ast.redecls_of(d).any(|r| {
                     self.ast.decls.function(r).is_some_and(|x| {
                         x.spec.is_inline()
                             || x.spec.implicit_inline()

@@ -10342,43 +10342,76 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   `pointer|reference to a consteval declaration is not a constant
   expression` at the invocation's callee, then `declared here`
   ([expr.const]/22; WP-137).
-- **Escalation** (P2564, [expr.const]/18-20). Immediate-escalating:
-  a lambda call operator, a defaulted special member, a `constexpr`
-  function instantiated from a templated entity, and a `constexpr`
-  function template while its definition is parsed (not a member of a
-  class template's pattern, clang's `TK_NonTemplate`: its failed
-  invocation is an error at the definition; WP-227). In one, a failed invocation
-  or a bad reference makes the function immediate (`FnSpec::escalated`)
-  instead of an error: the failed `ConstantExpr` loses its wrapper and
-  its callee `DeclRefExpr` (or the `CXXConstructExpr`) is flagged
-  `immediate-escalating` (dumped), and the reason is kept for the note
-  `'f' is an immediate function because its body contains a call to ...`
-  on a later failed call of `f`. Successful invocations in it are still
-  wrapped and folded. A specialization starts non-escalated whatever
-  its pattern is; refs already flagged are skipped. A lambda whose call
-  operator escalates gets an escalated `__invoke`, and its conversion
-  function to a function pointer is escalated too
-  ([expr.prim.lambda.closure]/10; clang 19 instead rejects every use of
-  the conversion of a consteval lambda). When an immediate-escalating
-  function (a `constexpr` function template specialization, class
-  template member function, or out-of-line defaulted special member or
-  comparison operator) is odr-used before it is defined (recorded in
-  `undefined_used` while neither defined nor under instantiation on
-  `inst.stack`) and then escalates to an immediate function when its
-  definition is finished (`check_escalated_used_before_defined`, clang
-  `CheckImmediateEscalatingFunctionDefinition`), it is diagnosed at its
-  first use (`sema_immediate_fn_used_before_defined`: `immediate function
-  '...' used before it is defined`) with `'...' defined here` and the
-  escalation reason note (all using unqualified names matching clang 19
-  and 22; `CXXOperatorCallExpr` escalations — overloaded binary, unary,
-  subscript, call, and synthesized comparison operators — report
-  `evaluates the address of` at the operator token, or the object begin
-  for `[]`/`()`, and out-of-line non-`constexpr` defaulted functions do
-  not promote to immediate functions; default member initializers defer
-  their uses via `begin_default_arg_uses` / `queue_default_arg_uses` like
-  default arguments so an unused NSDMI or one first used after the
-  definition is not flagged;
-  `expr.const/immediate-escalating-used-before-defined-{neg,ok}.cpp`,
+- **Escalation** (P2564, [expr.const]/18-20). `Sema::escalation_class`
+  classifies every function into one of three classes (`EscClass::{No,
+  Promote, Tolerate}`), evaluated in order:
+  1. `consteval` -> `No`.
+  2. Lambda call operator -> `Promote` ([expr.const]/18.1).
+  3. Defaulted comparison operator (`is_defaulted_cmp`): declared
+     `constexpr`, or defaulted on its first declaration
+     (`fn_spec(first(g)).defaulted() != Defaulted::No`) -> `Promote`;
+     otherwise (non-`constexpr` and defaulted after its first declaration:
+     out-of-line member, out-of-line friend, or instantiation of either
+     from a class template) -> `Tolerate`.
+  4. Defaulted special member (`spec.defaulted() != Defaulted::No`:
+     implicit, in-class `= default`, or non-template out-of-line
+     `= default`, `constexpr` or not) -> `Promote` ([expr.const]/18.2).
+  5. `constexpr` and templated (a `constexpr` function instantiated from a
+     templated entity, or a `constexpr` function template while its
+     definition is parsed; not a member of a class template's pattern,
+     clang's `TK_NonTemplate`, whose failed invocation is an error at the
+     definition; WP-227) -> `Promote` ([expr.const]/18.3).
+  6. Anything else -> `No` (including an instantiated non-`constexpr`
+     out-of-line defaulted special member of a class template, whose
+     specialization keeps `Defaulted::No` so it stays user-provided; as a
+     pre-existing gap, such a specialization instantiated but never called,
+     e.g. `template struct A<int>;`, is rejected by kiln even though
+     [expr.const]/18.2 makes it well-formed).
+  `is_immediate_escalating` is `escalation_class(f) != EscClass::No`. In a
+  `Promote` function, a failed invocation or a bad reference makes the
+  function immediate (`FnSpec::escalated` on `g` and `first(g)`) instead of
+  an error: the failed `ConstantExpr` loses its wrapper and its callee
+  `DeclRefExpr` (or the `CXXConstructExpr`) is flagged
+  `immediate-escalating` (dumped), and the reason is kept in `imm.reasons`
+  for the note `'f' is an immediate function because its body contains a
+  call to ...` on a later failed call of `f`. In a `Tolerate` function,
+  the escalating branch is likewise taken and the reason is recorded in
+  `imm.reasons`, but `FnSpec::escalated` is not set so the function is
+  never promoted to an immediate function and later calls remain ordinary
+  calls (matching clang 19 and 22; `docs/status/deviations.md`).
+  Successful invocations in either class are still wrapped and folded. A
+  specialization starts non-escalated whatever its pattern is; refs already
+  flagged are skipped. A lambda whose call operator escalates gets an
+  escalated `__invoke`, and its conversion function to a function pointer
+  is escalated too ([expr.prim.lambda.closure]/10; clang 19 instead rejects
+  every use of the conversion of a consteval lambda). When a function that
+  escalates (either `FnSpec::escalated()`, or `EscClass::Tolerate` with an
+  entry in `imm.reasons`) is not a described template, was odr-used before
+  it was defined (recorded in `undefined_used` while neither defined nor
+  under instantiation on `inst.stack`), and its use is tracked
+  (`undefined_use_tracked`: inline, internal linkage / not externally
+  visible, or external with a no-linkage type, extracted from
+  `undefined_used_kind` to match clang's `UndefinedButUsed`),
+  `check_escalated_used_before_defined` (clang
+  `CheckImmediateEscalatingFunctionDefinition`) diagnoses it at its first
+  use (`sema_immediate_fn_used_before_defined`: `immediate function '...'
+  used before it is defined`) with `'...' defined here` and the escalation
+  reason note (all using unqualified names matching clang 19 and 22;
+  `CXXOperatorCallExpr` escalations — overloaded binary, unary, subscript,
+  call, and synthesized comparison operators — report `evaluates the
+  address of` at the operator token, or the object begin for `[]`/`()`).
+  Default member initializers defer their uses via
+  `begin_default_arg_uses` / `queue_default_arg_uses` like default
+  arguments so an unused NSDMI or default argument, or one first used after
+  the definition, is not flagged. Because `undefined_used`,
+  `undefined_used_seen`, `imm.reasons`, and `FnSpec::escalated` are
+  persisted in the PCH snapshot, a use in a precompiled header and an
+  escalating definition in the consumer is diagnosed identically to a
+  textual include (clang 19 and 22 load AST-file `UndefinedButUsed` entries
+  only at the end of the TU and do not diagnose across a PCH split).
+  (`expr.const/immediate-escalating-used-before-defined-{neg,ok,defaulted,defaults,pch}.cpp`,
+  `expr.const/out-of-line-defaulted-escalation.cpp`,
+  `expr.const/out-of-line-defaulted-template-special-member.cpp`,
   `expr.const/escalation-reason-operator-calls.cpp`,
   `basic.def.odr/undefined-but-used-nsdmi.cpp`, WP-4977).
 - **Templates.** A template definition's non-dependent invocations are
