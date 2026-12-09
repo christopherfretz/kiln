@@ -33063,9 +33063,13 @@ long after = probe(Tag{{}});
 
 /// WP-4999 (`spec/ast.md` §18.9.3): a deep recursive keyless instantiation
 /// chain (`N=400`) where every level runs a failed SFINAE deduction must stay
-/// fast (no superlinear `keyless_inst_given` / edge-dedup blow-up) and carry
+/// fast (no superlinear replay / edge-dedup blow-up) and carry
 /// all 400 delegations cleanly to a subsequent deduction that reuses `R<400>`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers deep chain, fan chain, and direct keyed equivalence"
+)]
 fn wp4999_deep_keyless_instantiation_chain_perf() {
     let handle = std::thread::Builder::new()
         .stack_size(64 << 20)
@@ -33119,6 +33123,94 @@ void use(opt& r) { r = 0; }
                     "opt::operator= must receive all 400 delegations from R<400>"
                 );
             });
+
+            // Fan shape (`S<N>` reuses `R<N>` then recurses to `S<N-1>`): serial
+            // interval coverage avoids cubic replay work while preserving all 400
+            // delegations on `S<400>` identically to direct `R<400>` reuse.
+            let fan_src = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+static_assert(!S<400>::v, \"\");
+struct opt {
+  opt(int);
+  template<class U>
+  typename enable_if<S<400 + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+};
+void use(opt& r) { r = 0; }
+";
+            let direct_src = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+struct opt {
+  opt(int);
+  template<class U>
+  typename enable_if<S<400 + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+};
+void use(opt& r) { r = 0; }
+";
+            let fan_start = std::time::Instant::now();
+            let mut fan_delegs = Vec::new();
+            with_ast_options(fan_src, &opts, 0, |ast, sm| {
+                let elapsed = fan_start.elapsed();
+                assert!(
+                    elapsed < std::time::Duration::from_secs(10),
+                    "N=400 fan keyless recursion took {elapsed:?} (expected < 10s)"
+                );
+                let dump = ast.written_refs.dump(ast, sm, None);
+                assert!(!dump.contains(" diverged"), "unexpected divergence in fan");
+                fan_delegs = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=deduce:opt::operator=")
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+            });
+            assert_eq!(
+                fan_delegs.len(),
+                400,
+                "opt::operator= must receive all 400 delegations from S<400>"
+            );
+            let mut direct_delegs = Vec::new();
+            with_ast_options(direct_src, &opts, 0, |ast, sm| {
+                let dump = ast.written_refs.dump(ast, sm, None);
+                assert!(!dump.contains(" diverged"), "unexpected divergence in direct");
+                direct_delegs = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=deduce:opt::operator=")
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+            });
+            assert_eq!(
+                fan_delegs, direct_delegs,
+                "fan keyless S<400> delegations must match direct keyed S<400> byte-for-byte"
+            );
         })
         .expect("spawn");
     handle.join().expect("join");

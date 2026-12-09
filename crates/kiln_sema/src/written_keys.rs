@@ -278,7 +278,7 @@ pub(crate) struct KeyScopeMark {
 /// The reach of an instantiation frame whose caller events a reuse replays
 /// (§18.9.3, WP-4987): a class (or member class) or variable template
 /// specialization's definition, an initializer, or a function definition.
-fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
+pub(crate) fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
     match kind {
         FrameKind::ClassInstantiation
         | FrameKind::MemberClass
@@ -544,6 +544,26 @@ impl KeyScope {
     }
 }
 
+/// Serial interval of a completed instantiation frame `(entity, reach)`
+/// (WP-4999). `Multiple` fails closed if the same `(entity, reach)` ever
+/// completes more than once.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InstInterval {
+    Once { lo: u64, hi: u64, depth: usize },
+    Multiple,
+}
+
+/// One covered serial interval on an open keyless instantiation frame
+/// (WP-4999), kept sorted by `(lo, Reverse(hi))` with `prefix_max_hi` for
+/// O(log I) containment checks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CoveredInterval {
+    lo: u64,
+    hi: u64,
+    depth: usize,
+    prefix_max_hi: u64,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -582,6 +602,15 @@ pub(crate) struct KeyScopes {
     /// (WP-4999), preventing duplicate `Miss` events on repeated reuse within
     /// the same frame. Removed in O(1) when the frame pops in `pop_inst_frame`.
     pub(crate) keyless_inst_replayed: FxHashMap<u64, FxHashSet<(DeclId, InstReach)>>,
+    /// Serial intervals `[enter_serial, exit_serial]` and stack depth of
+    /// completed instantiations with caller events (WP-4999), so replaying an
+    /// outer completed instantiation covers any nested instantiation that ran
+    /// inside it without an intervening key scope or suspension shield.
+    pub(crate) completed_inst_intervals: FxHashMap<(DeclId, InstReach), InstInterval>,
+    /// Per-open-frame (`InstFrame::serial`) sorted covered intervals of
+    /// completed instantiations already replayed into that frame (WP-4999).
+    /// Removed in O(1) when the frame pops in `pop_inst_frame`.
+    pub(crate) keyless_inst_intervals: FxHashMap<u64, Vec<CoveredInterval>>,
     /// Monotonic counter of keyless `CallerEvent::Miss` captures, mirroring
     /// `KeyScope::misses` so an outer unkeyed failed attempt does not
     /// double-charge a miss already captured by a nested failed attempt
@@ -5854,6 +5883,50 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the serial interval `[lo, hi]` and stack `depth` of a completed
+    /// instantiation `key` that captured caller events (WP-4999). Fails closed
+    /// to [`InstInterval::Multiple`] if `key` ever completes more than once.
+    pub(crate) fn note_completed_inst_interval(
+        &mut self,
+        key: (DeclId, InstReach),
+        lo: u64,
+        hi: u64,
+        depth: usize,
+    ) {
+        self.key_scopes
+            .completed_inst_intervals
+            .entry(key)
+            .and_modify(|e| *e = InstInterval::Multiple)
+            .or_insert(InstInterval::Once { lo, hi, depth });
+    }
+
+    fn intervals_cover(ivs: &[CoveredInterval], m_lo: u64, m_hi: u64, m_live_floor: usize) -> bool {
+        let mut idx = ivs.partition_point(|iv| iv.lo <= m_lo);
+        while idx > 0 {
+            idx -= 1;
+            let iv = ivs[idx];
+            if iv.prefix_max_hi < m_hi {
+                break;
+            }
+            if iv.hi >= m_hi && m_live_floor <= iv.depth {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn insert_covered_interval(ivs: &mut Vec<CoveredInterval>, lo: u64, hi: u64, depth: usize) {
+        ivs.retain(|iv| !(lo <= iv.lo && iv.hi <= hi && iv.depth <= depth));
+        let pos = ivs
+            .partition_point(|iv| (iv.lo, std::cmp::Reverse(iv.hi)) < (lo, std::cmp::Reverse(hi)));
+        ivs.insert(pos, CoveredInterval { lo, hi, depth, prefix_max_hi: 0 });
+        let mut max_hi = if pos == 0 { 0 } else { ivs[pos - 1].prefix_max_hi };
+        for iv in &mut ivs[pos..] {
+            max_hi = max_hi.max(iv.hi);
+            iv.prefix_max_hi = max_hi;
+        }
+    }
+
     /// A reuse of `entity`, already instantiated, at `reach`: gives the
     /// current caller key (or enclosing keyless instantiation frames; WP-4999)
     /// the attempt events the instantiation captured, once per caller scope or
@@ -5900,6 +5973,10 @@ impl Sema<'_, '_> {
         let Some(floor) = self.inst_caller_floor(None) else { return };
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
         let live = self.key_scopes.keyless_inst_live.get(&key).copied();
+        let k_iv = match self.key_scopes.completed_inst_intervals.get(&key) {
+            Some(&InstInterval::Once { lo, hi, depth }) => Some((lo, hi, depth)),
+            _ => None,
+        };
         let targets: Vec<(u64, (DeclId, InstReach))> = frames
             .iter()
             .enumerate()
@@ -5914,23 +5991,34 @@ impl Sema<'_, '_> {
                     .keyless_inst_replayed
                     .get(&f.serial)
                     .is_some_and(|set| set.contains(&key));
-                (!received_live && !already_replayed).then_some((f.serial, k))
+                let covered_by_interval =
+                    k_iv.zip(live).is_some_and(|((m_lo, m_hi, _), (live_floor, _))| {
+                        self.key_scopes
+                            .keyless_inst_intervals
+                            .get(&f.serial)
+                            .is_some_and(|ivs| Self::intervals_cover(ivs, m_lo, m_hi, live_floor))
+                    });
+                (!received_live && !already_replayed && !covered_by_interval)
+                    .then_some((f.serial, k))
             })
             .collect();
         if targets.is_empty() {
             return;
         }
         let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
-        let mut had_miss = false;
+        let had_miss = events.iter().any(|e| matches!(e, CallerEvent::Miss));
         for &(serial, target) in &targets {
-            for &event in &events {
-                self.ast.written_refs.note_inst_caller_event(target.0, target.1, event);
-                if matches!(event, CallerEvent::Miss) {
-                    had_miss = true;
-                }
-            }
+            self.ast.written_refs.note_inst_caller_events_bulk(target.0, target.1, &events);
             self.key_scopes.keyless_inst_live.insert(target, (floor, serial));
             self.key_scopes.keyless_inst_replayed.entry(serial).or_default().insert(key);
+            if let Some((k_lo, k_hi, k_depth)) = k_iv {
+                Self::insert_covered_interval(
+                    self.key_scopes.keyless_inst_intervals.entry(serial).or_default(),
+                    k_lo,
+                    k_hi,
+                    k_depth,
+                );
+            }
         }
         if had_miss {
             self.key_scopes.keyless_inst_misses =
@@ -11718,8 +11806,8 @@ mod tests {
     /// WP-4999 (`spec/ast.md` §18.9.3): keyless instantiation caller-event
     /// capture respects `key_scope_suspend` and intervening `Skip` scopes,
     /// deduplicates nested misses via `keyless_inst_misses`, propagates on
-    /// keyless reuse without duplicating `Miss`, prunes `keyless_inst_given`
-    /// on frame pop, and allocates nothing when keys are off.
+    /// keyless reuse without duplicating `Miss`, prunes per-frame keyless
+    /// replay state on frame pop, and allocates nothing when keys are off.
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -11850,6 +11938,151 @@ mod tests {
             assert_eq!(
                 s.ast.written_refs.inst_caller_events(inside_skip, R::Definition),
                 &[E::Edge(edge)]
+            );
+        });
+    }
+
+    /// WP-4999 (`spec/ast.md` §18.9.3): replaying a completed outer
+    /// instantiation covers any nested instantiation that ran inside its
+    /// serial interval without an intervening key scope or suspension shield
+    /// (no duplicate `Miss`), while an intervening recording key scope raises
+    /// the inner entity's `live_floor` above the outer entity's depth so it is
+    /// never falsely skipped.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "positive serial-interval coverage plus shielded negative control"
+    )]
+    fn keyless_inst_serial_interval_coverage_and_negative_control() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation};
+
+        with_sema(|s| {
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let mk_edge = |s: &mut Sema<'_, '_>| {
+                let t = dummy_fn_template(s, 1);
+                SubstDelegation { kind: SubstKind::PartialMatch, template: t, args, extra: 0 }
+            };
+
+            // (1) Positive case: `outer_k` encloses `inner_m` directly (same floor).
+            let outer_k = dummy_fn_template(s, 1);
+            let inner_m = dummy_fn_template(s, 1);
+            let e_inner = mk_edge(s);
+            let e_outer = mk_edge(s);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                outer_k,
+                outer_k,
+                Loc::INVALID
+            ));
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                inner_m,
+                inner_m,
+                Loc::INVALID
+            ));
+            s.note_attempt_edge(None, e_inner.kind, e_inner.template, e_inner.args, e_inner.extra);
+            let m0 = s.key_scopes.keyless_inst_misses;
+            s.note_rejected_deduction_miss(None, m0);
+            s.pop_inst_frame();
+            s.note_attempt_edge(None, e_outer.kind, e_outer.template, e_outer.args, e_outer.extra);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(inner_m, R::Definition),
+                &[E::Edge(e_inner), E::Miss]
+            );
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(outer_k, R::Definition),
+                &[E::Edge(e_inner), E::Miss, E::Edge(e_outer)]
+            );
+
+            // Replaying `outer_k` then `inner_m` into a fresh keyless frame must
+            // skip `inner_m` via `outer_k`'s serial interval (no duplicate Miss).
+            let consumer = dummy_fn_template(s, 1);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                consumer,
+                consumer,
+                Loc::INVALID
+            ));
+            s.replay_inst_caller_events(outer_k, R::Definition);
+            assert!(!s.key_scopes.keyless_inst_intervals.is_empty());
+            s.replay_inst_caller_events(inner_m, R::Definition);
+            s.pop_inst_frame();
+            assert!(s.key_scopes.keyless_inst_intervals.is_empty());
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(consumer, R::Definition),
+                &[E::Edge(e_inner), E::Miss, E::Edge(e_outer)]
+            );
+
+            // (2) Negative control: a recording key scope between `outer_shield`
+            // and `inner_shielded` intercepts `inner_shielded`'s events, so
+            // `outer_shield`'s interval must NOT cover `inner_shielded`.
+            let outer_shield = dummy_fn_template(s, 1);
+            let inner_shielded = dummy_fn_template(s, 1);
+            let ks_tmpl = dummy_fn_template(s, 1);
+            let e_sh_outer = mk_edge(s);
+            let e_sh_inner = mk_edge(s);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                outer_shield,
+                outer_shield,
+                Loc::INVALID
+            ));
+            s.note_attempt_edge(
+                None,
+                e_sh_outer.kind,
+                e_sh_outer.template,
+                e_sh_outer.args,
+                e_sh_outer.extra,
+            );
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, ks_tmpl, ks_tmpl, Loc::INVALID));
+            let ks = s.key_scope_open(SubstKind::Alias, ks_tmpl, args, 0, None).unwrap();
+            let ks_mark = s.deduction_caller_mark();
+            assert!(ks_mark.is_some());
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                inner_shielded,
+                inner_shielded,
+                Loc::INVALID
+            ));
+            s.note_attempt_edge(
+                ks_mark,
+                e_sh_inner.kind,
+                e_sh_inner.template,
+                e_sh_inner.args,
+                e_sh_inner.extra,
+            );
+            s.note_rejected_deduction_miss(ks_mark, 0);
+            s.pop_inst_frame();
+            let _ = s.key_scope_close(ks, true);
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(outer_shield, R::Definition),
+                &[E::Edge(e_sh_outer)]
+            );
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(inner_shielded, R::Definition),
+                &[E::Edge(e_sh_inner), E::Miss]
+            );
+
+            // Replaying `outer_shield` then `inner_shielded` must deliver BOTH!
+            let consumer2 = dummy_fn_template(s, 1);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                consumer2,
+                consumer2,
+                Loc::INVALID
+            ));
+            s.replay_inst_caller_events(outer_shield, R::Definition);
+            s.replay_inst_caller_events(inner_shielded, R::Definition);
+            s.pop_inst_frame();
+            assert!(s.key_scopes.keyless_inst_intervals.is_empty());
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(consumer2, R::Definition),
+                &[E::Edge(e_sh_outer), E::Edge(e_sh_inner), E::Miss]
             );
         });
     }

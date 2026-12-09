@@ -656,6 +656,20 @@ impl Sema<'_, '_> {
         if !self.key_scopes.keyless_inst_replayed.is_empty() {
             self.key_scopes.keyless_inst_replayed.remove(&f.serial);
         }
+        if !self.key_scopes.keyless_inst_intervals.is_empty() {
+            self.key_scopes.keyless_inst_intervals.remove(&f.serial);
+        }
+        if self.ast.written_refs.subst_keys_on() {
+            self.key_scopes.next_frame_serial = self.key_scopes.next_frame_serial.wrapping_add(1);
+            let exit_serial = self.key_scopes.next_frame_serial;
+            if let Some(reach) = crate::written_keys::inst_reach_of(f.kind) {
+                let key = (self.ast.first(f.entity), reach);
+                if !self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty() {
+                    let depth = self.inst.stack.len();
+                    self.note_completed_inst_interval(key, f.serial, exit_serial, depth);
+                }
+            }
+        }
         self.check_dangling_expr_attempts_on_home_exit();
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)
             && !self.inst.anon_window.open_windows.is_empty()

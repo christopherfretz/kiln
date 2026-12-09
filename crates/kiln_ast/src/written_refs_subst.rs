@@ -1125,6 +1125,29 @@ impl WrittenRefs {
         events.push(event);
     }
 
+    /// Appends a slice of already-deduplicated caller events (from another
+    /// `inst_caller_events` entry) to `(entity, reach)` (§18.9.3, WP-4999).
+    /// When the destination is empty, bulk-copies without hashing; otherwise
+    /// deduplicates each edge through [`Self::note_inst_caller_event`].
+    pub fn note_inst_caller_events_bulk(
+        &mut self,
+        entity: DeclId,
+        reach: InstReach,
+        events: &[CallerEvent],
+    ) {
+        if !self.subst_keys_on() || events.is_empty() {
+            return;
+        }
+        let dst = self.subst.inst_caller_events.entry((entity, reach)).or_default();
+        if dst.is_empty() {
+            dst.extend_from_slice(events);
+            return;
+        }
+        for &event in events {
+            self.note_inst_caller_event(entity, reach, event);
+        }
+    }
+
     /// Every instantiation's caller events, sorted by `(entity, reach)`,
     /// for carriage (§18.10.1, WP-4987).
     pub fn sorted_inst_caller_events(&self) -> Vec<((DeclId, InstReach), Vec<CallerEvent>)> {
