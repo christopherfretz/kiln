@@ -11859,3 +11859,91 @@ void c(box &r, const char *v) { r = v; }
         }
     }
 }
+
+/// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): a keyless first
+/// instantiation (`static_assert`) in a PCH header or module interface
+/// captures and carries its caller events, so deductions in the main TU
+/// produce the exact same written-refs dump through the PCH as with `-include`
+/// under `KILN_VERIFY_WRITTEN_REFS=1` (and receive the same delegations from a
+/// BMI image), matching order-independent compilation without the
+/// `static_assert`.
+#[test]
+fn keyless_first_instantiation_carries_caller_events() {
+    let dir = scratch("wp4999-keyless-carry");
+    let header = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class B> struct and_ : decltype(and_fn<B>(0)) {};
+template<class B> constexpr bool and_v = and_<B>::value;
+template<class T> struct is_int : bool_c<false> {};
+template<class B> struct wrap { static constexpr bool value = and_<B>::value; };
+struct opt {
+  opt(const char *);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt &>::type operator=(U &&);
+};
+struct vopt {
+  vopt(int *);
+  template<class U> typename enable_if<and_v<is_int<U *>>, vopt &>::type operator=(U *);
+};
+struct wopt {
+  wopt(const char *);
+  template<class U> typename enable_if<wrap<is_int<U>>::value, wopt &>::type operator=(U &&);
+};
+static_assert(!and_<is_int<const char *&>>::value, \"\");
+static_assert(!and_v<is_int<int *>>, \"\");
+static_assert(!wrap<is_int<const char *&>>::value, \"\");
+";
+    let main = "\
+void a(opt &r, const char *v) { r = v; }
+void b(opt &r, const char *v) { r = v; }
+void va(vopt &r, int *v) { r = v; }
+void vb(vopt &r, int *v) { r = v; }
+void wa(wopt &r, const char *v) { r = v; }
+void wb(wopt &r, const char *v) { r = v; }
+";
+    std::fs::write(dir.join("h.hpp"), header).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+    std::fs::write(dir.join("km.cppm"), format!("export module km;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import km;\n{main}")).unwrap();
+
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let keys = [compat, "-fkiln-written-ref-keys"];
+        let run = |std: &str, args: &[&str]| {
+            let out = kiln_verified(&dir, &[&[std][..], &keys, args].concat());
+            assert_eq!(out.code, 0, "compat={compat} args={args:?}\n{}", out.stderr);
+            out
+        };
+        let pch_file = format!("p{}.pch", &compat[compat.len() - 2..]);
+        let module_file = format!("km{}.pcm", &compat[compat.len() - 2..]);
+        let text = run("-std=c++17", &[&dump[..], &["-include", "h.hpp", "m.cpp"]].concat());
+        run("-std=c++17", &["-fkiln-written-refs", "-x", "c++-header", "h.hpp", "-o", &pch_file]);
+        let pch = run("-std=c++17", &[&dump[..], &["-include-pch", &pch_file, "m.cpp"]].concat());
+        assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+        assert_eq!(
+            pch.stdout, text.stdout,
+            "compat={compat}: PCH dump differs from textual include"
+        );
+
+        let image = ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+        run("-std=c++20", &[&image[..], &["km.cppm", "-o", &module_file]].concat());
+        let mod_arg = format!("-fmodule-file=km={module_file}");
+        let bmi = run("-std=c++20", &[&dump[..], &[mod_arg.as_str(), "imp.cpp"]].concat());
+        for (label, out) in [("text", &text.stdout), ("pch", &pch.stdout), ("bmi", &bmi.stdout)] {
+            assert!(!out.contains(" diverged"), "{compat} {label}: unexpected divergence\n{out}");
+            for class in ["opt", "vopt", "wopt"] {
+                assert!(
+                    out.lines().any(|l| {
+                        l.starts_with(&format!("keys  key=deduce:{class}::operator="))
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    }),
+                    "{compat} {label}: `{class}::operator=` lacks delegation:\n{out}"
+                );
+            }
+        }
+    }
+}

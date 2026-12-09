@@ -9085,22 +9085,32 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   specialization, the initializer of a variable template specialization
   or static data member, or the definition of a function template
   specialization or member function, also bypasses the attempts its
-  instantiation ran (WP-4987): the caller's key receives the delegations
-  and misses that the instantiation gave the key of the substitution that
-  first required it, once per caller key, where the caller requires the
-  entity again (completion linking, `link_completion`, for a class and for
-  a variable template specialization's declaration; for an initializer, a
-  reference that would instantiate it, or a repeated request for its
-  definition; for a function's definition, a repeated request for it or an
-  odr-use that would instantiate it at the use: constexpr, or a deduced
-  return type).
+  instantiation ran (WP-4987, WP-4999): the caller's key receives the
+  delegations and misses that the instantiation's own attempts produced
+  (whether the first instantiation ran under a recording key scope or
+  with no active recording key, such as a `static_assert`, variable
+  definition, or function body; WP-4999), once per caller key, where the
+  caller requires the entity again (completion linking, `link_completion`,
+  for a class and for a variable template specialization's declaration;
+  for an initializer, a reference that would instantiate it, or a
+  repeated request for its definition; for a function's definition, a
+  repeated request for it or an odr-use that would instantiate it at the
+  use: constexpr, or a deduced return type). Reusing an already
+  instantiated entity or partial selection inside a keyless enclosing
+  instantiation propagates those events to the enclosing instantiation as
+  well (once per open instantiation frame, shielded by any intervening
+  key scope or `key_scope_suspend` depth), so substitution keys are
+  independent of whether the first instantiation ran under a recording
+  key.
   These caller events are kept per entity (its first declaration) and
   reach for the translation unit, in the order given (an edge once, each
-  miss counted), only while keys are recorded, and are carried
+  miss counted), only while keys are recorded (zero allocation when keys
+  are off), and are carried
   (WP-4987): a PCH snapshot writes them all with the substitution keys
   (`subst_inst_caller_events`, §18.10.1, `FORMAT_VERSION` 294), so an
-  entity the prefix instantiated gives its reuse after the restore what
-  it gives with the prefix as `-include`; a module image writes those of
+  entity the prefix instantiated (keyed or keyless) gives its reuse after
+  the restore what it gives with the prefix as `-include`; a module image
+  writes those of
   the instantiations it carries as records (`inst_caller_events` in
   `refs`, §18.10.2, `IMAGE_VERSION` 189; one with an event the image or
   the importer cannot map is left out whole, and its reuse gives none). A
@@ -13026,13 +13036,15 @@ root (or `PartialMatch` canonical deduced arguments), and failure point
 uncovered bindings, canonical root mismatches, and their first failed
 lookup entry and child delegation, and shadow / `Deduction` repeats
 compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged (WP-4665). A repeat that reuses a class or
+committed key as diverged (WP-4665). A deduction or repeat that reuses a class or
 variable template specialization, an initializer, or a function definition
-its first run instantiated receives that instantiation's delegations and
-misses from the reuse (§18.9.3, WP-4987), so it records the same
-delegations in the same order, the same failure point and outcome, and is
-not diverged for that reuse alone; a repeat whose own substitution differs
-still is. When a
+instantiated earlier (whether that first instantiation ran under a
+recording key scope or keyless, such as in a `static_assert`) receives
+that instantiation's delegations and misses from the reuse (§18.9.3,
+WP-4987, WP-4999), so substitution keys are independent of instantiation
+order: a caller records the same delegations in the same order, the same
+failure point and outcome, and a repeat is not diverged for that reuse
+alone; a repeat whose own substitution differs still is. When a
 replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of

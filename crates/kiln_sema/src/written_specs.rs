@@ -100,6 +100,7 @@ pub(crate) struct WrittenLookupAttempt {
     /// F7, WP-4761).
     pub(crate) carried_lookups: Vec<crate::written_keys::CarriedLookupCheck>,
     caller: Option<crate::written_keys::KeyScopeMark>,
+    keyless_inst_misses: u64,
     has_child_attempt: bool,
 }
 
@@ -1170,6 +1171,7 @@ impl Sema<'_, '_> {
             verifier_surplus_rows: 0,
             carried_lookups: Vec::new(),
             caller,
+            keyless_inst_misses: self.key_scopes.keyless_inst_misses,
             has_child_attempt: false,
         });
         true
@@ -1192,6 +1194,7 @@ impl Sema<'_, '_> {
             verifier_surplus_rows: 0,
             carried_lookups: Vec::new(),
             caller: None,
+            keyless_inst_misses: self.key_scopes.keyless_inst_misses,
             has_child_attempt: false,
         });
     }
@@ -1287,6 +1290,7 @@ impl Sema<'_, '_> {
             carried_bound_quals,
             carried_lookups,
             caller,
+            keyless_inst_misses,
             has_child_attempt,
             ..
         }) = attempt
@@ -1319,7 +1323,7 @@ impl Sema<'_, '_> {
                 || !missed_locs.is_empty()
                 || memo_missed)
         {
-            self.note_rejected_deduction_miss(caller);
+            self.note_rejected_deduction_miss(caller, keyless_inst_misses);
         }
         let frame = if memo_hit || was_repeat {
             SpecMissFrame::CommittedRepeat
@@ -1364,7 +1368,10 @@ impl Sema<'_, '_> {
         use kiln_ast::templates::SpecKind;
         use kiln_ast::written_refs::Unrecorded;
 
-        let Some(caller) = self.deduction_caller_mark() else { return };
+        let caller = self.deduction_caller_mark();
+        if caller.is_none() && !self.has_inst_caller_target(None) {
+            return;
+        }
         let Some((_, info)) = self.ast.spec_info(spec) else { return };
         let ast = &self.ast;
         let refs = &ast.written_refs;
@@ -1425,10 +1432,14 @@ impl Sema<'_, '_> {
             }
         }
         for partial in keys {
-            self.note_partial_attempt_edge(Some(caller), partial, canonical);
+            self.note_partial_attempt_edge(caller, partial, canonical);
         }
         if may_have_missed {
-            self.note_cached_deduction_miss(caller);
+            if let Some(caller) = caller {
+                self.note_cached_deduction_miss(caller);
+            } else {
+                self.note_keyless_cached_deduction_miss();
+            }
         }
     }
 

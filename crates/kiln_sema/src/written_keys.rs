@@ -568,6 +568,18 @@ pub(crate) struct KeyScopes {
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,
+    /// For keyless instantiations (no recording `KeyScope` between the
+    /// instantiation frame and the attempt), records `(frame_depth, (entity, reach))`
+    /// pairs that have already delivered their caller events to that open
+    /// instantiation frame, so reusing the same nested entity twice within one
+    /// keyless instantiation does not duplicate `Miss` events (WP-4999).
+    /// Pruned when frames pop in `pop_inst_frame`.
+    pub(crate) keyless_inst_given: Vec<(usize, (DeclId, InstReach))>,
+    /// Monotonic counter of keyless `CallerEvent::Miss` captures, mirroring
+    /// `KeyScope::misses` so an outer unkeyed failed attempt does not
+    /// double-charge a miss already captured by a nested failed attempt
+    /// (WP-4999).
+    pub(crate) keyless_inst_misses: u64,
     /// Active verifier-only shadow re-substitutions of cached dependent alias
     /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
     /// verification must not commit new keys or bump parse-local census
@@ -5644,15 +5656,30 @@ impl Sema<'_, '_> {
     }
 
     /// The rejected deduction's evidence cannot commit with its own key.
-    /// Charge its caller once unless another miss already reached that key.
-    pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
-        let Some(mark) = mark else { return };
-        if self.key_scope_records(KeyScopeId(mark.index)) {
-            let scope = &mut self.key_scopes.scopes[mark.index as usize];
-            if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
-                scope.misses = scope.misses.saturating_add(1);
-                self.capture_inst_caller_event(KeyScopeId(mark.index), CallerEvent::Miss);
+    /// Charge its caller once unless another miss already reached that key;
+    /// when there is no recording caller scope, still capture the miss on any
+    /// enclosing instantiation frames above the floor unless a nested keyless
+    /// attempt already captured one (`keyless_misses`; WP-4999).
+    pub(crate) fn note_rejected_deduction_miss(
+        &mut self,
+        mark: Option<KeyScopeMark>,
+        keyless_misses: u64,
+    ) {
+        if let Some(mark) = mark {
+            if self.key_scope_records(KeyScopeId(mark.index)) {
+                let scope = &mut self.key_scopes.scopes[mark.index as usize];
+                if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
+                    scope.misses = scope.misses.saturating_add(1);
+                    self.capture_inst_caller_event(Some(KeyScopeId(mark.index)), CallerEvent::Miss);
+                }
             }
+            return;
+        }
+        if self.key_scopes.keyless_inst_misses == keyless_misses
+            && self.capture_inst_caller_event(None, CallerEvent::Miss)
+        {
+            self.key_scopes.keyless_inst_misses =
+                self.key_scopes.keyless_inst_misses.wrapping_add(1);
         }
     }
 
@@ -5673,55 +5700,161 @@ impl Sema<'_, '_> {
         args: ArgListId,
         extra: u32,
     ) {
-        let Some(mark) = mark else { return };
-        let id = KeyScopeId(mark.index);
-        if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
-            && self.key_scope_records(id)
-        {
-            self.key_scope_delegate_to(id, kind, template, args, extra);
-            let extra = if matches!(
-                kind,
-                SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
-            ) {
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType) {
                 extra
             } else {
                 0
             };
-            let edge = SubstDelegation { kind, template, args, extra };
-            self.capture_inst_caller_event(id, CallerEvent::Edge(edge));
+        let edge = SubstDelegation { kind, template, args, extra };
+        if let Some(mark) = mark {
+            let id = KeyScopeId(mark.index);
+            if self
+                .key_scopes
+                .scopes
+                .get(mark.index as usize)
+                .is_some_and(|s| s.serial == mark.serial)
+                && self.key_scope_records(id)
+            {
+                self.key_scope_delegate_to(id, kind, template, args, extra);
+                self.capture_inst_caller_event(Some(id), CallerEvent::Edge(edge));
+            }
+            return;
         }
+        self.capture_inst_caller_event(None, CallerEvent::Edge(edge));
     }
 
-    /// Records `event`, just given to caller scope `caller`, on every class,
-    /// variable or function instantiation ([`inst_reach_of`]) between that
-    /// scope's frame and the innermost frame, so a later reuse of the
-    /// instantiated entity gives its own caller the same event (§18.14.12,
-    /// WP-4987). Nested instantiations each keep it: a reuse can reach any of
-    /// them.
-    fn capture_inst_caller_event(&mut self, caller: KeyScopeId, event: CallerEvent) {
-        let Some(s) = self.key_scopes.scopes.get(caller.0 as usize) else { return };
-        let floor = if s.frame == u32::MAX { 0 } else { s.frame as usize + 1 };
+    /// The lowest instantiation-stack index whose instantiation frames can
+    /// receive caller events from the current attempt (spec/ast.md §18.9.3,
+    /// WP-4987, WP-4999).
+    ///
+    /// When `caller` is `Some(id)`, starts immediately above `id`'s owning
+    /// frame. When `caller` is `None` (no recording caller scope — e.g. a
+    /// keyless `static_assert`, variable initializer, or function body, or a
+    /// `Skip` / suspended enclosing scope), starts above the innermost frame
+    /// that owns any live key scope (so an intervening `Skip` scope still
+    /// shields instantiations outside it) and never below an active
+    /// `key_scope_suspend` depth (so a suspended trial or empty pack sweep
+    /// cannot leak events into instantiations outside it).
+    /// Returns `None` when keys are off, while building a BMI image, or while
+    /// replaying an alias root.
+    fn inst_caller_floor(&self, caller: Option<KeyScopeId>) -> Option<usize> {
+        if !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.image_builds != 0
+            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.shadow_alias_replays != 0
+        {
+            return None;
+        }
+        let scope_floor = if let Some(id) = caller {
+            let s = self.key_scopes.scopes.get(id.0 as usize)?;
+            if s.frame == u32::MAX { 0 } else { s.frame as usize + 1 }
+        } else {
+            self.key_scopes
+                .scopes
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|&(i, s)| {
+                    self.inst
+                        .stack
+                        .frames
+                        .get(s.frame as usize)
+                        .is_some_and(|f| f.key_scope as usize == i + 1)
+                })
+                .map_or(0, |(_, s)| s.frame as usize + 1)
+        };
+        let suspend_floor = self.key_scopes.suspend.last().map_or(0, |&(_, depth, _)| depth);
+        Some(scope_floor.max(suspend_floor))
+    }
+
+    /// Whether any open instantiation frame above the floor can capture
+    /// caller events for `caller` (WP-4999).
+    pub(crate) fn has_inst_caller_target(&self, caller: Option<KeyScopeId>) -> bool {
+        let Some(floor) = self.inst_caller_floor(caller) else { return false };
+        self.inst
+            .stack
+            .frames
+            .get(floor..)
+            .is_some_and(|fs| fs.iter().any(|f| inst_reach_of(f.kind).is_some()))
+    }
+
+    /// Records `event` on every class, variable or function instantiation
+    /// ([`inst_reach_of`]) between the caller floor and the innermost frame,
+    /// so a later reuse of the instantiated entity gives its own caller the
+    /// same event (§18.9.3, §18.14.12, WP-4987, WP-4999). Nested
+    /// instantiations each keep it: a reuse can reach any of them. Returns
+    /// `true` when at least one instantiation frame recorded the event.
+    fn capture_inst_caller_event(
+        &mut self,
+        caller: Option<KeyScopeId>,
+        event: CallerEvent,
+    ) -> bool {
+        let Some(floor) = self.inst_caller_floor(caller) else { return false };
+        let Some(frames) = self.inst.stack.frames.get(floor..) else { return false };
+        let crossed: Vec<(usize, (DeclId, InstReach))> = frames
+            .iter()
+            .enumerate()
+            .filter_map(|(off, f)| {
+                inst_reach_of(f.kind).map(|r| (floor + off, (self.ast.first(f.entity), r)))
+            })
+            .collect();
+        if crossed.is_empty() {
+            return false;
+        }
+        for &(_, key) in &crossed {
+            self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
+        }
+        if let Some(id) = caller {
+            let given = &mut self.key_scopes.scopes[id.0 as usize].inst_given;
+            for &(_, key) in &crossed {
+                if !given.contains(&key) {
+                    given.push(key);
+                }
+            }
+        } else {
+            for (i, &(outer_depth, _)) in crossed.iter().enumerate() {
+                for &(_, inner_key) in &crossed[i + 1..] {
+                    let pair = (outer_depth, inner_key);
+                    if !self.key_scopes.keyless_inst_given.contains(&pair) {
+                        self.key_scopes.keyless_inst_given.push(pair);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Keyless counterpart of [`Self::note_cached_deduction_miss`] (WP-4999):
+    /// records a miss on each enclosing instantiation frame above the floor
+    /// that does not already carry one.
+    pub(crate) fn note_keyless_cached_deduction_miss(&mut self) {
+        let Some(floor) = self.inst_caller_floor(None) else { return };
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
-        let crossed: Vec<(DeclId, InstReach)> = frames
+        let targets: Vec<(DeclId, InstReach)> = frames
             .iter()
             .filter_map(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
             .collect();
-        for key in crossed {
-            self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
-            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
-            if !given.contains(&key) {
-                given.push(key);
+        let mut noted = false;
+        for (entity, reach) in targets {
+            if !self.ast.written_refs.inst_caller_events(entity, reach).contains(&CallerEvent::Miss)
+            {
+                self.ast.written_refs.note_inst_caller_event(entity, reach, CallerEvent::Miss);
+                noted = true;
             }
+        }
+        if noted {
+            self.key_scopes.keyless_inst_misses =
+                self.key_scopes.keyless_inst_misses.wrapping_add(1);
         }
     }
 
     /// A reuse of `entity`, already instantiated, at `reach`: gives the
-    /// current caller key the attempt events the instantiation gave its own
-    /// caller, once per caller scope (§18.14.12, WP-4987). The first run's
-    /// caller received them live; a repeated attempt that reuses the entity
-    /// thus records the same delegations, in the same place, and misses.
+    /// current caller key (or enclosing keyless instantiation frames; WP-4999)
+    /// the attempt events the instantiation captured, once per caller scope or
+    /// open keyless instantiation frame (§18.9.3, §18.14.12, WP-4987, WP-4999).
     pub(crate) fn replay_inst_caller_events(&mut self, entity: DeclId, reach: InstReach) {
-        if !self.ast.written_refs.has_inst_caller_events() || self.key_scopes.scopes.is_empty() {
+        if !self.ast.written_refs.has_inst_caller_events() {
             return;
         }
         let key = (self.ast.first(entity), reach);
@@ -5735,27 +5868,66 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let Some(mark) = self.deduction_caller_mark() else { return };
-        let caller = KeyScopeId(mark.index);
-        if self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+        if let Some(mark) = self.deduction_caller_mark() {
+            let caller = KeyScopeId(mark.index);
+            if self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+                return;
+            }
+            let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
+            for event in events {
+                match event {
+                    CallerEvent::Edge(d) => {
+                        self.note_attempt_edge(Some(mark), d.kind, d.template, d.args, d.extra);
+                    }
+                    CallerEvent::Miss => {
+                        let scope = &mut self.key_scopes.scopes[caller.0 as usize];
+                        scope.misses = scope.misses.saturating_add(1);
+                        self.capture_inst_caller_event(Some(caller), CallerEvent::Miss);
+                    }
+                }
+            }
+            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+            if !given.contains(&key) {
+                given.push(key);
+            }
+            return;
+        }
+        let Some(floor) = self.inst_caller_floor(None) else { return };
+        let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
+        let targets: Vec<(usize, (DeclId, InstReach))> = frames
+            .iter()
+            .enumerate()
+            .filter_map(|(off, f)| {
+                let d = floor + off;
+                let k = (self.ast.first(f.entity), inst_reach_of(f.kind)?);
+                (!self.key_scopes.keyless_inst_given.contains(&(d, key))).then_some((d, k))
+            })
+            .collect();
+        if targets.is_empty() {
             return;
         }
         let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
-        for event in events {
-            match event {
-                CallerEvent::Edge(d) => {
-                    self.note_attempt_edge(Some(mark), d.kind, d.template, d.args, d.extra);
+        let mut had_miss = false;
+        for &(depth, target) in &targets {
+            for &event in &events {
+                self.ast.written_refs.note_inst_caller_event(target.0, target.1, event);
+                if matches!(event, CallerEvent::Miss) {
+                    had_miss = true;
                 }
-                CallerEvent::Miss => {
-                    let scope = &mut self.key_scopes.scopes[caller.0 as usize];
-                    scope.misses = scope.misses.saturating_add(1);
-                    self.capture_inst_caller_event(caller, CallerEvent::Miss);
+            }
+            self.key_scopes.keyless_inst_given.push((depth, key));
+        }
+        for (i, &(outer_depth, _)) in targets.iter().enumerate() {
+            for &(_, inner_target) in &targets[i + 1..] {
+                let pair = (outer_depth, inner_target);
+                if !self.key_scopes.keyless_inst_given.contains(&pair) {
+                    self.key_scopes.keyless_inst_given.push(pair);
                 }
             }
         }
-        let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
-        if !given.contains(&key) {
-            given.push(key);
+        if had_miss {
+            self.key_scopes.keyless_inst_misses =
+                self.key_scopes.keyless_inst_misses.wrapping_add(1);
         }
     }
 
@@ -5763,7 +5935,7 @@ impl Sema<'_, '_> {
     /// key has a miss, another projection is unnecessary for completeness.
     pub(crate) fn note_cached_deduction_miss(&mut self, mark: KeyScopeMark) {
         if mark.misses == 0 {
-            self.note_rejected_deduction_miss(Some(mark));
+            self.note_rejected_deduction_miss(Some(mark), 0);
         }
     }
 
@@ -11531,6 +11703,122 @@ mod tests {
                 }
             }
             assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+        });
+    }
+
+    /// WP-4999 (`spec/ast.md` §18.9.3): keyless instantiation caller-event
+    /// capture respects `key_scope_suspend` and intervening `Skip` scopes,
+    /// deduplicates nested misses via `keyless_inst_misses`, propagates on
+    /// keyless reuse without duplicating `Miss`, prunes `keyless_inst_given`
+    /// on frame pop, and allocates nothing when keys are off.
+    #[test]
+    fn keyless_inst_caller_events_isolation_and_dedup() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation};
+
+        with_sema(|s| {
+            let outer = dummy_fn_template(s, 1);
+            let inner = dummy_fn_template(s, 1);
+            let mid = dummy_fn_template(s, 1);
+            let target = dummy_fn_template(s, 1);
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let edge =
+                SubstDelegation { kind: SubstKind::PartialMatch, template: target, args, extra: 0 };
+
+            // (1) Keys off: nothing captured or allocated.
+            s.ast.written_refs.set_keys_on(false);
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, inner, inner, Loc::INVALID));
+            s.note_attempt_edge(None, edge.kind, edge.template, edge.args, edge.extra);
+            s.note_rejected_deduction_miss(None, s.key_scopes.keyless_inst_misses);
+            s.pop_inst_frame();
+            assert!(!s.ast.written_refs.has_inst_caller_events());
+            assert!(s.key_scopes.keyless_inst_given.is_empty());
+            s.ast.written_refs.set_keys_on(true);
+
+            // (2) Keyless instantiation captures Edge and deduplicates nested Miss.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, inner, inner, Loc::INVALID));
+            let outer_attempt_misses = s.key_scopes.keyless_inst_misses;
+            s.note_attempt_edge(None, edge.kind, edge.template, edge.args, edge.extra);
+            // Nested attempt fails without a key -> captures one Miss.
+            s.note_rejected_deduction_miss(None, outer_attempt_misses);
+            // Enclosing attempt also fails without a key -> same mark, no duplicate Miss.
+            s.note_rejected_deduction_miss(None, outer_attempt_misses);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(inner, R::Definition),
+                &[E::Edge(edge), E::Miss]
+            );
+
+            // (3) Keyless outer reuses `inner` twice -> gets `[Edge, Miss]` once;
+            // `keyless_inst_given` is pruned on pop.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer, outer, Loc::INVALID));
+            s.replay_inst_caller_events(inner, R::Definition);
+            s.replay_inst_caller_events(inner, R::Definition);
+            assert!(!s.key_scopes.keyless_inst_given.is_empty());
+            s.pop_inst_frame();
+            assert!(s.key_scopes.keyless_inst_given.is_empty());
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(outer, R::Definition),
+                &[E::Edge(edge), E::Miss]
+            );
+
+            // (4) Suspension shields instantiations below the suspension depth
+            // while allowing instantiations pushed inside the suspension to
+            // capture their own events.
+            let shielded = dummy_fn_template(s, 1);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                shielded,
+                shielded,
+                Loc::INVALID
+            ));
+            s.key_scope_suspend();
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, mid, mid, Loc::INVALID));
+            s.note_attempt_edge(None, edge.kind, edge.template, edge.args, edge.extra);
+            s.pop_inst_frame();
+            s.key_scope_resume();
+            s.pop_inst_frame();
+            assert!(s.ast.written_refs.inst_caller_events(shielded, R::Definition).is_empty());
+            assert_eq!(s.ast.written_refs.inst_caller_events(mid, R::Definition), &[E::Edge(edge)]);
+
+            // (5) An intervening `Skip` key scope shields instantiations outside it.
+            let skip_shielded = dummy_fn_template(s, 1);
+            let inside_skip = dummy_fn_template(s, 1);
+            let skip_tmpl = dummy_fn_template(s, 1);
+            // Commit an Alias key so reopening it runs in `KeyMode::Skip`.
+            let k_first = s.key_scope_open(SubstKind::Alias, skip_tmpl, args, 0, None).unwrap();
+            let _ = s.key_scope_close(k_first, true).unwrap();
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                skip_shielded,
+                skip_shielded,
+                Loc::INVALID
+            ));
+            assert!(s.push_inst_frame(
+                FrameKind::AliasTemplate,
+                skip_tmpl,
+                skip_tmpl,
+                Loc::INVALID
+            ));
+            let skip_scope = s.key_scope_open(SubstKind::Alias, skip_tmpl, args, 0, None).unwrap();
+            assert_eq!(s.key_scopes.scopes[skip_scope.0 as usize].mode, KeyMode::Skip);
+            assert!(s.push_inst_frame(
+                FrameKind::ClassInstantiation,
+                inside_skip,
+                inside_skip,
+                Loc::INVALID
+            ));
+            s.note_attempt_edge(None, edge.kind, edge.template, edge.args, edge.extra);
+            s.pop_inst_frame();
+            let _ = s.key_scope_close(skip_scope, true);
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+            assert!(s.ast.written_refs.inst_caller_events(skip_shielded, R::Definition).is_empty());
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(inside_skip, R::Definition),
+                &[E::Edge(edge)]
+            );
         });
     }
 }
