@@ -1697,12 +1697,7 @@ impl WrittenRefs {
                 ),
             });
         let (rlive, rres) = self.regions_mem();
-        let caller_slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
-        let caller_event = size_of::<CallerEvent>() as u64;
-        let (caller_live, caller_res) =
-            t.inst_caller_events.values().fold((0u64, 0u64), |(l, r), v| {
-                (l + v.len() as u64 * caller_event, r + v.capacity() as u64 * caller_event)
-            });
+        let (caller_live, caller_res) = self.inst_caller_events_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
             + t.index.len() as u64 * slot
@@ -1729,7 +1724,6 @@ impl WrittenRefs {
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
             + place_many_live
             + attempt_many_live
-            + t.inst_caller_events.len() as u64 * caller_slot
             + caller_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
@@ -1758,10 +1752,19 @@ impl WrittenRefs {
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
             + place_many_res
             + attempt_many_res
-            + t.inst_caller_events.capacity() as u64 * caller_slot
             + caller_res
             + rres;
         (live, reserved)
+    }
+
+    /// Live and reserved bytes of the instantiations' caller events (WP-4987).
+    fn inst_caller_events_mem(&self) -> (u64, u64) {
+        let t = &self.subst.inst_caller_events;
+        let slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
+        let event = size_of::<CallerEvent>() as u64;
+        t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
+            (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
+        })
     }
 
     /// The memory rows `written_refs.subst.regions` (count: region spans) and
