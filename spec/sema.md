@@ -9754,7 +9754,7 @@ and aggregate element types.
   (`Ast::is_destroying_operator_delete`: a member named `operator
   delete` whose second parameter is the class `std::destroying_delete_t`)
   is preferred: once one is viable only destroying candidates are kept
-  (`usual_delete(.., destroying)`; the new-expression's matching
+  (`usual_delete_all(.., destroying)`; the new-expression's matching
   deallocation never takes one). Without a virtual destructor the operand
   is converted to the first parameter's type. Codegen calls it with an
   empty tag temporary and runs no destructor; the destructor is still
@@ -9820,7 +9820,27 @@ and aggregate element types.
     note. The lookup for an array of class type is in the element class.
     A delete-expression, a deleting destructor and a new-expression's
     cleanup choose among typed usual deallocation functions first
-    (`typed_usual_delete`). The cleanup must be typed exactly when the
+    (`typed_usual_delete`). In both class scope and the global namespace,
+    a tie among equally preferred usual deallocation functions (for
+    example, equally specialized or unordered-concept type-aware
+    `operator delete` / `operator delete[]` templates, or tied
+    constrained untyped class-scope `operator delete` functions) is
+    diagnosed as ambiguous (`sema_ambiguous_suitable_delete_member`,
+    suppressing a duplicate error when base-class lookup already
+    diagnosed `AllocFns::ambiguous`) and causes a defaulted virtual
+    destructor to be defined as deleted (`[expr.delete]/10`,
+    `[basic.stc.dynamic.deallocation]`, `[over.match.best]`,
+    `[temp.func.order]`, `[class.dtor]/7.3`; WP-4853). Redeclarations
+    of global allocation/deallocation function templates link through
+    normal template redeclaration lookup and are deduplicated by
+    canonical declaration so a forward declaration plus definition never
+    ties with itself. Deliberate divergence from clang 22: clang 22
+    diagnoses class-scope ties, `operator new` ties, and global
+    `new`-cleanup ties (`-Wambiguous-delete`), but silently selects the
+    last-declared template on a global `delete` / `delete[]` tie (even
+    for unrelated concepts or partial-ordering ties); kiln diagnoses
+    global ties as ill-formed per the standard. The cleanup must be typed
+    exactly when the
     `operator new` is, with the same placement form
     (`sema_mismatching_type_aware_cleanup_deallocator`). A global cleanup
     prefers the sized form, and the aligned form only for an over-aligned
@@ -9914,7 +9934,7 @@ and aggregate element types.
   delete(p, n)` without a declaration is `no matching function`; and a
   global usual-deallocation lookup (delete-expression, deleting
   destructor, new-expression cleanup, coroutine frame) never prefers a
-  sized function, even a user-declared one (`usual_delete`, as clang
+  sized function, even a user-declared one (`usual_delete_all`, as clang
   19). A class's own lookup is unchanged: its only `operator
   delete(void*, std::size_t)` still gets the size. Without either flag
   sized deallocation is on from C++14 only, clang's default (WP-1460):
@@ -14766,10 +14786,20 @@ coroutine's body Sema replaces the body with a `CoroutineBodyStmt`
   '::operator new(size_t, nothrow_t)'`, `<new> is required to have a
   non-throwing noexcept specification`), and the failure path returns
   `P::get_return_object_on_allocation_failure()`. A class `operator new`
-  that fits neither form is `'operator new' provided by <P> is not
-  usable with the function signature of '<f>'`;
-- the deallocation: the promise class's usual `operator delete`, else
-  the global one, the sized form `(ptr, size)` preferred. Both lookups
+  that fits neither form (including an overload ambiguity on the chosen
+  form) is `'operator new' provided by <P> is not
+  usable with the function signature of '<f>'`; multiple-base lookup
+  ambiguity stops at the lookup diagnostic without retrying or emitting
+  an extra unusable-new error (WP-4863);
+- the deallocation ([dcl.fct.def.coroutine]/12): the promise class's
+  usual `operator delete`, else the global one (`usual_delete_all`). In
+  promise scope the sized `(void*, size_t)` form is preferred even under
+  `-fno-sized-deallocation`; in global scope `-f[no-]sized-deallocation`
+  governs preference. Multiple equally preferred usual deallocation
+  functions are diagnosed as ambiguous (`multiple suitable 'operator
+  delete' functions in <P>` via `diagnose_ambiguous_usual_delete`,
+  WP-4863), while multiple-base lookup ambiguity stops at the lookup
+  diagnostic. Both lookups
   compare parameter types without top-level cv ([dcl.fct]/5), so
   `operator new(const std::size_t)` and `operator delete(void *, const
   std::size_t)` are the plain and sized forms (WP-812,

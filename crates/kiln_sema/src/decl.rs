@@ -913,7 +913,7 @@ impl Sema<'_, '_> {
             return match sp {
                 SpecialName::Constructor(n) => sym_str(self, n),
                 SpecialName::Destructor(n) => format!("~{}", sym_str(self, n)),
-                SpecialName::Operator(op) => format!("operator{}", op.spelling()),
+                SpecialName::Operator(op) => self.decl_name_str(DeclName::operator(op)),
                 SpecialName::LiteralOperator(x) => format!("operator\"\"{}", sym_str(self, x)),
                 SpecialName::Conversion(t) => format!("operator {}", self.ty_arg(t)),
                 SpecialName::DeductionGuide(t) => self.decl_name_str(self.ast.decls.get(t).name()),
@@ -4509,11 +4509,20 @@ impl Sema<'_, '_> {
         // function's are `act_on_function`'s (`drop_invalid_fn_quals`).
         false
     }
-    /// [temp.explicit]/1 (clang `ActOnExplicitInstantiation`): an
-    /// explicit instantiation cannot be `inline`, and that of a function
-    /// cannot be `constexpr` or `consteval`. Diagnosed; the instantiation
-    /// proceeds.
-    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, ty: QualType) {
+    /// [temp.explicit]/1, [dcl.stc]/1 (clang `ActOnExplicitInstantiation`):
+    /// an explicit instantiation cannot have a storage class, cannot be
+    /// `inline`, and that of a function cannot be `constexpr` or `consteval`.
+    /// Diagnosed; the instantiation proceeds.
+    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, d: &Declarator, ty: QualType) {
+        if let Some((storage, at)) = ds.storage
+            && storage != StorageSpec::Typedef
+        {
+            let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
+            let msg = self
+                .diag(DiagId::sema_explicit_inst_storage_class, d.name_loc())
+                .range(Span::new(at, at.with_offset(len)));
+            self.emit(msg);
+        }
         if let Some(l) = ds.inline {
             let msg = self
                 .diag(DiagId::sema_explicit_inst_inline, l)
@@ -4915,9 +4924,21 @@ impl Sema<'_, '_> {
             self.templ.cur = None;
             return None;
         }
-        if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head() {
-            self.check_explicit_inst_specifiers(ds, ty);
-        }
+        let ds_inst;
+        let ds = if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head()
+        {
+            self.check_explicit_inst_specifiers(ds, d, ty);
+            if ds.storage.is_some_and(|(s, _)| s != StorageSpec::Typedef) {
+                let mut c = ds.clone();
+                c.storage = None;
+                ds_inst = c;
+                &ds_inst
+            } else {
+                ds
+            }
+        } else {
+            ds
+        };
         // WP-810: a non-default `target_version` version is hidden, as
         // clang hides it without the `fmv` target feature (src/fmv.rs).
         if !ds.is_typedef() && self.ast.types.is_function(ty) {
@@ -4966,6 +4987,27 @@ impl Sema<'_, '_> {
                 // No template to specialize: a plain, invalid function.
                 Err(()) => invalid = true,
             }
+        }
+        if let Some(op) = d.op_name
+            && (ds.is_typedef() || !self.ast.types.is_function(ty))
+        {
+            // [over.oper.general]/6: an operator function is a function.
+            self.templ.cur = None;
+            if self.at_explicit_head() {
+                self.templ.explicit_spec = None;
+                self.templ.explicit_inst = None;
+            }
+            if !invalid {
+                if ds.is_typedef() {
+                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
+                } else {
+                    let m = self
+                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
+                        .arg(self.decl_name_str(DeclName::operator(op)));
+                    self.emit(m);
+                }
+            }
+            return None;
         }
         if let Some((ext, template_loc)) =
             self.templ.explicit_inst.filter(|_| self.at_explicit_head())
@@ -5081,23 +5123,6 @@ impl Sema<'_, '_> {
             };
             attrs.push(self.ast.attrs.push(node));
         }
-        if let Some(op) = d.op_name
-            && (ds.is_typedef() || !self.ast.types.is_function(ty))
-        {
-            // [over.oper.general]/6: an operator function is a function.
-            self.templ.cur = None;
-            if !invalid {
-                if ds.is_typedef() {
-                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
-                } else {
-                    let m = self
-                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
-                        .arg(format!("operator{}", op.spelling()));
-                    self.emit(m);
-                }
-            }
-            return None;
-        }
         if ds.is_typedef() || !self.ast.types.is_function(ty) {
             // `explicit` was reported by `unsupported_declarator`.
             self.function_specifiers_on_object(ds, d, false);
@@ -5124,7 +5149,7 @@ impl Sema<'_, '_> {
         let decl = if ds.is_typedef() {
             self.act_on_typedef(ds, ty, d, name, false)
         } else if self.ast.types.is_function(ty) {
-            self.act_on_function(ds, ty, d, name, false)
+            self.act_on_function(ds, ty, d, name, false, invalid)
         } else if d.ctx == DeclaratorContext::Member
             && !matches!(ds.storage, Some((StorageSpec::Static, _)))
         {
@@ -6342,6 +6367,7 @@ impl Sema<'_, '_> {
         d: &Declarator,
         name: Symbol,
         friend: bool,
+        invalid: bool,
     ) -> DeclId {
         let (ctx, lexical) = self.decl_contexts(d);
         let ctx = if friend && d.qualifier.is_none() {
@@ -6360,7 +6386,7 @@ impl Sema<'_, '_> {
         let dep_member_friend = friend && d.qualifier.is_some() && self.is_dependent_ctx(ctx);
         let mut spec = FnSpec::new();
         let block = self.in_local_scope();
-        let mut invalid_decl = false;
+        let mut invalid_decl = invalid;
         match ds.storage {
             Some((StorageSpec::Static, loc)) if method && !in_class => {
                 self.error(DiagId::sema_static_out_of_class, loc);
@@ -6427,12 +6453,13 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        // [except.spec]/9: a class-specific deallocation function without
-        // an exception specification is non-throwing (C++11 on: C++03
-        // has no such rule, clang gates it on C++11 as well).
+        // [except.spec]/9: a deallocation function without an exception
+        // specification is non-throwing (C++11 on: C++03 has no such rule,
+        // clang gates it on C++11 as well).
         let ty = match d.op_name {
             Some(OverloadedOperator::Delete | OverloadedOperator::ArrayDelete)
-                if method
+                if (method
+                    || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace)
                     && self.std >= kiln_lex::Std::Cxx11
                     && self.written_exc_spec(ty) == ExcSpec::None =>
             {
@@ -6590,17 +6617,19 @@ impl Sema<'_, '_> {
             None => self.decl_name_str(dname),
         };
         // A replaceable global allocation or deallocation function
-        // redeclares the implicit one ([new.delete]/2).
+        // redeclares the implicit one ([new.delete]/2). A function template
+        // never redeclares an implicit non-template one and matches prior
+        // template declarations through `find_prev_function` (WP-4813).
         let global_new_delete = !method
             && !friend
+            && self.templ.cur.is_none()
             && self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace
             && is_global_alloc_op(d.op_name);
-        // A friend naming a global `operator new`/`delete` redeclares the
-        // implicit ones too ([basic.stc.dynamic.general]/2): they are
-        // declared before its redeclaration lookup, as clang does
-        // (WP-2540; a friend in a templated class still redeclares
-        // nothing until instantiated).
-        if friend
+        // A friend or template naming a global `operator new`/`delete`
+        // declares the implicit ones first ([basic.stc.dynamic.general]/2),
+        // as clang does (WP-2540; a friend in a templated class still
+        // redeclares nothing until instantiated).
+        if (friend || self.templ.cur.is_some())
             && !method
             && is_global_alloc_op(d.op_name)
             && self.kind_of(self.ast.redecl_context(ctx)) == DeclKind::TranslationUnit
@@ -7742,7 +7771,7 @@ impl Sema<'_, '_> {
                 // [basic.stc.dynamic.deallocation]/1-2 (`alloc_decl`).
                 if !friend
                     && !self.ast.decls.get(f).flags().contains(DeclFlags::INVALID)
-                    && (self.check_new_delete_scope(f, &fname)
+                    && (self.check_new_delete_scope(f, &fname, false)
                         || !self.check_new_delete_signature(f, op, new_fn.head.is_some(), &fname))
                 {
                     self.invalidate(f);

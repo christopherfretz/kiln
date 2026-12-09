@@ -659,6 +659,13 @@ impl Sema<'_, '_> {
         let name_loc = d.name_loc();
         if inst.is_none() {
             self.warn_explicit_spec_storage(ds, d);
+            if d.id_span.is_valid()
+                && ds.friend.is_none()
+                && let Some((crate::declspec::StorageSpec::Static, at)) = ds.storage
+                && d.qualifier.is_some_and(|q| self.kind_of(q) == DeclKind::CXXRecord)
+            {
+                self.error(DiagId::sema_static_out_of_class, at);
+            }
         }
         // [temp.expl.spec]/2, [temp.dep.general]: a class-scope explicit
         // specialization in a dependent class with no member function
@@ -690,9 +697,12 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return Err(());
         }
-        if own_header == Some(false) && d.spec_id.is_some() {
-            // `template<> void A<int>::f<int>(int)`: the one header went
-            // to `A<int>`.
+        if d.spec_id.is_some()
+            && (own_header == Some(false) || (!head && self.inst.stack.is_empty()))
+        {
+            // `template<> void A<int>::f<int>(int)` (the one header went
+            // to `A<int>`) or `void operator delete<Tag>(...)` with no
+            // `template<>` header ([temp.expl.spec]/1).
             self.error(DiagId::sema_template_spec_needs_header, name_loc);
             return Ok(None);
         }
@@ -757,6 +767,24 @@ impl Sema<'_, '_> {
             );
             return Ok(None);
         }
+        // [except.spec]/9: an explicit specialization of `operator delete` /
+        // `operator delete[]` without a written exception specification is
+        // implicitly non-throwing (C++11+).
+        let ty = match d.op_name {
+            Some(
+                kiln_ast::names::OverloadedOperator::Delete
+                | kiln_ast::names::OverloadedOperator::ArrayDelete,
+            ) if self.std >= kiln_lex::Std::Cxx11 && self.written_exc_spec(ty) == ExcSpec::None => {
+                let (ctx, _) = self.decl_contexts(d);
+                let method = self.kind_of(ctx) == DeclKind::CXXRecord;
+                if method || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace {
+                    self.with_basic_noexcept(ty)
+                } else {
+                    ty
+                }
+            }
+            _ => ty,
+        };
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
     }
 
@@ -1268,7 +1296,28 @@ impl Sema<'_, '_> {
         } else {
             (s, self.declare_first_function_spec(s, lexical, name_loc, ty, fspec))
         };
-        Some(self.finish_explicit_spec_decl(f, ds, d, matched_params))
+        let f = self.finish_explicit_spec_decl(f, ds, d, matched_params);
+        if d.op_name.is_some_and(|op| {
+            matches!(
+                op,
+                kiln_ast::names::OverloadedOperator::New
+                    | kiln_ast::names::OverloadedOperator::ArrayNew
+                    | kiln_ast::names::OverloadedOperator::Delete
+                    | kiln_ast::names::OverloadedOperator::ArrayDelete
+            )
+        }) {
+            let written_static = d.id_span.is_valid()
+                && ds.friend.is_none()
+                && matches!(ds.storage, Some((crate::declspec::StorageSpec::Static, _)));
+            let fname = self.decl_name_str(self.ast.decls.get(f).name());
+            if self.check_new_delete_scope(f, &fname, written_static) {
+                self.invalidate(f);
+                if f != s {
+                    self.invalidate(s);
+                }
+            }
+        }
+        Some(f)
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument

@@ -3085,10 +3085,21 @@ specifications with `check_inst_exc_spec` (allowing omitted `noexcept` per
 `[except.spec]/4`; WP-3972, tests
 `temp.explicit/defaulted-special-member-{ok,errors}.cpp`,
 `tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). An
-explicit instantiation may not be `inline` ("explicit instantiation cannot
-be 'inline'"), nor `constexpr`/`consteval` when it names a function
-("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
-the instantiation proceeds (clang `ActOnExplicitInstantiation`).
+explicit instantiation may not specify a storage class ([dcl.stc]/1,
+[temp.explicit], WP-4907; "explicit instantiation cannot have a storage
+class" at the declarator name with the storage-class keyword's range, for
+`static`, `extern`, `register`, `mutable`, or C++98 `auto`, covering
+function templates, allocation/deallocation operator templates, member
+functions, special members, variable templates, and static data members;
+`extern template ...` puts `extern` before `template` and carries no
+storage class on its `DeclSpec`, and `thread_local` is not a storage
+class here, matching clang), may not be `inline` ("explicit instantiation
+cannot be 'inline'"), nor `constexpr`/`consteval` when it names a function
+("explicit instantiation cannot be 'constexpr'"); each is diagnosed and
+the instantiation proceeds with any rejected storage class cleared
+(clang `ActOnExplicitInstantiation`). Tests:
+`temp.explicit/storage-class-specifiers*.cpp`,
+`temp.explicit/inline-constexpr-specifiers.cpp`.
 
 **An explicit instantiation definition of a function or static data
 member whose template is not yet defined** (clang

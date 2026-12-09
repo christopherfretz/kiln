@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 284)
+u32 FORMAT_VERSION                      little-endian (now 285)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -348,6 +348,9 @@ member whose in-class initializer is being parsed (`spec/sema.md`
 "Deprecation warnings").
 
 Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
+
+Version 285 (WP-4907) adds `DiagId::sema_explicit_inst_storage_class` and
+`DiagId::sema_friend_function_spec_def`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
