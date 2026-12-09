@@ -10,8 +10,8 @@ use kiln_ast::AttrId;
 use kiln_ast::attr::AttrSyntax;
 use kiln_diag::DiagId;
 use kiln_lex::{Punct, TokKind};
-use kiln_sema::Declarator;
 use kiln_sema::decl::AttrArg;
+use kiln_sema::{Declarator, DeclaratorContext};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
@@ -536,6 +536,18 @@ impl Parser<'_, '_> {
     /// C++11/`alignas` attributes and drop them), so they are parsed for
     /// syntax and parse-time argument checks only.
     pub(crate) fn parse_attributed_using(&mut self) -> Vec<kiln_ast::DeclId> {
+        self.parse_attributed_using_in(DeclaratorContext::File)
+    }
+
+    /// [`Parser::parse_attributed_using`] in declarator context `ctx`.
+    /// In class scope (`DeclaratorContext::Member`), a `using namespace`
+    /// directive is rejected with `'using namespace' is not allowed in classes`
+    /// at `using` (discarding held unknown-attribute warnings and skipping to
+    /// `;`), matching clang's `ParseUsingDirectiveOrDeclaration`.
+    pub(crate) fn parse_attributed_using_in(
+        &mut self,
+        ctx: DeclaratorContext,
+    ) -> Vec<kiln_ast::DeclId> {
         let using_pos = self.using_after_attrs(true);
         let is_alias = using_pos.is_some_and(|u| self.at_using_alias_at(u));
         let is_enum = using_pos.is_some_and(|u| self.kw_of(self.tok_at(u + 1)) == Some(Kw::Enum));
@@ -567,6 +579,7 @@ impl Parser<'_, '_> {
         }
         let mut at = self.loc();
         let held = self.s.hold_unknown_attrs();
+        let mark = self.s.held_attr_diag_mark();
         let mut attrs = Vec::new();
         if self.at_kw(Kw::Attribute) {
             self.parse_gnu_attr_seq(&mut attrs);
@@ -575,7 +588,17 @@ impl Parser<'_, '_> {
             }
         }
         self.parse_attributes(&mut attrs);
+        let is_class_using_dir =
+            ctx == DeclaratorContext::Member && self.kw_of(self.peek(1)) == Some(Kw::Namespace);
+        if is_class_using_dir {
+            self.s.discard_held_attr_diags_from(mark);
+        }
         self.s.release_unknown_attrs(held);
+        if is_class_using_dir {
+            self.error_here(DiagId::parse_using_namespace_in_class);
+            self.skip_to_semi();
+            return Vec::new();
+        }
         self.parse_using_leading(&attrs, Some(at))
     }
 

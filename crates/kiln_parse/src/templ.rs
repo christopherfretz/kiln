@@ -650,12 +650,16 @@ impl Parser<'_, '_> {
         false
     }
 
-    /// A `using` declaration after a template head ([temp.pre]/2): only an
-    /// alias-declaration (`using A = ...;`) can be templated; a
-    /// using-directive (`using namespace N;`), using-declaration (`using
-    /// N::x;`), or using-enum-declaration (`using enum E;`) is rejected with
-    /// clang's `cannot template a using directive/declaration` at `using`.
-    /// Returns whether an alias template was parsed.
+    /// A `using` declaration after a template head ([temp.pre]/2,
+    /// [namespace.udir]/1, [class.mem.general]/1): only an alias-declaration
+    /// (`using A = ...;`) can be templated; a class-scope using-directive
+    /// (`using namespace N;`) is rejected first with clang's `'using namespace'
+    /// is not allowed in classes` at `using`; a namespace-scope using-directive,
+    /// using-declaration (`using N::x;`), or using-enum-declaration
+    /// (`using enum E;`) is rejected with clang's `cannot template a using
+    /// directive/declaration` at `using`. Returns whether delayed deprecation
+    /// diagnostics from the template head should be discarded (matching clang's
+    /// `ParseDeclarationStartingWithTemplate` + `ParseUsingDirectiveOrDeclaration`).
     fn parse_templated_using(
         &mut self,
         ctx: DeclaratorContext,
@@ -669,17 +673,18 @@ impl Parser<'_, '_> {
         let using_loc = self.loc();
         let next = self.peek(1);
         if self.kw_of(next) == Some(Kw::Namespace) {
-            let d = self
-                .s
-                .diag(DiagId::parse_templated_using_directive_declaration, using_loc)
-                .arg(0u32);
-            self.emit(d);
             if ctx == DeclaratorContext::Member {
+                self.s.error(DiagId::parse_using_namespace_in_class, using_loc);
                 self.skip_to_semi();
             } else {
+                let d = self
+                    .s
+                    .diag(DiagId::parse_templated_using_directive_declaration, using_loc)
+                    .arg(0u32);
+                self.emit(d);
                 self.parse_using_leading(attrs, at);
             }
-            return false;
+            return true;
         }
         for &a in attrs {
             let node = *self.s.ast.attrs.get(a);
@@ -695,7 +700,7 @@ impl Parser<'_, '_> {
         } else {
             self.skip_templated_using_declarator();
         }
-        false
+        true
     }
 
     /// `template<...> [[...]] / __attribute__((...)) using ...`: parses the
@@ -718,6 +723,9 @@ impl Parser<'_, '_> {
     /// locations for placement warnings on non-alias using-declarations); only
     /// namespace-scope templated using-directives run semantic checks on
     /// C++11/`alignas` attributes after `cannot template a using directive`.
+    /// At class scope, a templated using-directive goes to
+    /// [`Self::parse_templated_using`], which rejects it with `'using namespace'
+    /// is not allowed in classes` without checking its (dropped) attributes.
     fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
         let allow_gnu = ctx != DeclaratorContext::Member;
         let keep_cxx11 = allow_gnu
@@ -748,7 +756,7 @@ impl Parser<'_, '_> {
         }
         let is_alias = self.at_using_alias();
         let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
-        if is_alias {
+        if is_alias || (is_directive && ctx == DeclaratorContext::Member) {
             self.s.release_unknown_attrs(held);
             return self.parse_templated_using(ctx, &attrs, cxx11_at);
         }
@@ -764,12 +772,8 @@ impl Parser<'_, '_> {
             self.s.diag(DiagId::parse_templated_using_directive_declaration, using_loc).arg(0u32);
         self.emit(d);
         self.s.release_unknown_attrs(held);
-        if ctx == DeclaratorContext::Member {
-            self.skip_to_semi();
-        } else {
-            self.parse_using_leading(&attrs, cxx11_at);
-        }
-        false
+        self.parse_using_leading(&attrs, cxx11_at);
+        true
     }
 
     /// Skips the first declarator of an invalid templated using-declaration
@@ -2322,20 +2326,24 @@ impl Parser<'_, '_> {
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
             if let NameClass::TypeTemplate(d) = class {
-                // Class templates of two namespaces (`W::S<int>` with an
-                // `S` in `W` and in an inline namespace of `W`):
-                // ambiguous, recovering with the first (WP-3856).
-                let namespace = matches!(
-                    self.s.ast.decls.get(q.ctx).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                );
+                // Ambiguous template-name lookup across namespaces
+                // (`W::S<int>` with an `S` in `W` and in an inline
+                // namespace of `W`, WP-3856) or distinct base classes
+                // (`[class.member.lookup]/6`, except injected-class-names
+                // of specializations of one template, `[temp.local]/4`),
+                // recovering with the first.
+                let check_ambig =
+                    matches!(
+                        self.s.ast.decls.get(q.ctx).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) || self.s.ambiguous_injected_class_in(name, Some(q.ctx)).is_none();
                 if let Some(via) = friend_via {
-                    *via = if namespace {
+                    *via = if check_ambig {
                         self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc)
                     } else {
                         self.s.friend_type_name_via(name, Some(q.ctx), d)
                     };
-                } else if namespace {
+                } else if check_ambig {
                     self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
                 }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);

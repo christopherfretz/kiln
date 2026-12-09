@@ -359,7 +359,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
 /// Version 285 (WP-4907) adds `DiagId::sema_explicit_inst_storage_class` and
 /// `DiagId::sema_friend_function_spec_def`.
-pub(crate) const FORMAT_VERSION: u32 = 285;
+/// Version 286 (WP-4858) adds `DiagId::sema_explicit_inst_not_instantiation`.
+/// Version 287 (WP-4901) adds `OverloadScratch::ambiguous_member_template`.
+/// Version 288 (WP-4931) adds `DiagId::parse_using_namespace_in_class`.
+pub(crate) const FORMAT_VERSION: u32 = 288;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

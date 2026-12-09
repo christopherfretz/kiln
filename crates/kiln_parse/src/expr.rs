@@ -2087,6 +2087,7 @@ impl Parser<'_, '_> {
             return Some(r);
         }
         let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
+        let ambig_tmpl = self.s.take_ambiguous_member_template(e);
         if let Some(ty) = conv_written {
             self.s.note_conv_written_type(e, ty);
         }
@@ -2100,6 +2101,9 @@ impl Parser<'_, '_> {
             if self.s.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
                 self.s.set_template_id_end(e, r_angle);
             }
+        } else if self.at(Punct::Less) && ambig_tmpl {
+            let _ = self.parse_template_arg_list();
+            return Some(e);
         } else if self.at(Punct::Less)
             && self.s.dependent_member_names_template(e, qual.map(|q| q.ctx))
         {
@@ -2681,8 +2685,10 @@ impl Parser<'_, '_> {
         (begin, start): (Loc, usize),
         template_loc: Option<Loc>,
     ) -> ExprId {
-        if matches!(class, NameClass::VarTemplate(_))
-            && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
+        if matches!(
+            class,
+            NameClass::VarTemplate(_) | NameClass::FunctionTemplate(_) | NameClass::Concept(_)
+        ) && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
         {
             let _ = self.parse_template_arg_list();
             return self.s.act_on_error_expr(&[], nl);

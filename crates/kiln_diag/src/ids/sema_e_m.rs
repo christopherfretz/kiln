@@ -51,6 +51,9 @@ sema_explicit_inst_must_be_global = Error (1) "explicit instantiation of '{0}' m
 // constraints are not satisfied ([temp.explicit]/10, [over.match.viable]/3).
 sema_explicit_inst_no_candidate = Error (1) "no viable candidate for explicit instantiation of '{0}'";
 sema_explicit_inst_nontemplate_type = Error (1) "explicit instantiation of non-templated type '{0}'";
+// [temp.explicit]/4 (clang `err_explicit_instantiation_nontemplate_member` /
+// `err_explicit_instantiation_member_not_instantiation`).
+sema_explicit_inst_not_instantiation = Error (2) "explicit instantiation refers to {0:member function|static data member} '{1}' that is not an instantiation";
 sema_explicit_inst_not_known = Error (1) "explicit instantiation of '{0}' does not refer to a function template, variable template, member function, member class, or static data member";
 // [expr.prim.id.qual]/3 (clang `err_explicit_instantiation_out_of_scope`).
 sema_explicit_inst_out_of_scope = Error (2) "explicit instantiation of '{0}' not in a namespace enclosing '{1}'";

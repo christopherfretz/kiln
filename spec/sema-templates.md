@@ -3084,7 +3084,50 @@ synthesizes out-of-line defaulted comparisons (`weak_odr`), and
 specifications with `check_inst_exc_spec` (allowing omitted `noexcept` per
 `[except.spec]/4`; WP-3972, tests
 `temp.explicit/defaulted-special-member-{ok,errors}.cpp`,
-`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). An
+`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). Under
+`[temp.explicit]/4`, an explicit instantiation of a member function without an
+explicit template-argument-list matches a non-template direct member of the
+nominated class before considering member function templates (skipping
+class-scope explicit specializations of member templates); when the matched
+member function (or static data member) is not an instantiation of a member of
+a class template—a member of a non-template class, an explicit class template
+specialization, or an implicitly declared special member—sema validates any
+written exception specification first and otherwise rejects it with
+`sema_explicit_inst_not_instantiation` ("explicit instantiation refers to
+{member function|static data member} '...' that is not an instantiation",
+noting the latest declaration), while an explicit template-argument-list
+(including `<>`) on `operator=` skips non-template matching and instantiates
+the member function template specialization with the written arguments
+(WP-4858, tests `temp.explicit/member-not-an-instantiation.cpp`,
+`temp.explicit/member-explicit-args-instantiates-template.cpp`,
+`temp.explicit/member-template-vs-nontemplate-run.cpp`). Qualified member lookup
+for an explicit instantiation naming a class member—static data member, ordinary
+or static member function, overloaded operator, conversion function, or member
+function template—searches the nominated class and its base classes per
+`[class.member.lookup]` without access checking (`[temp.explicit]/13`),
+diagnosing base-class ambiguities (`diagnose_member_ambiguity`), unwrapping
+`using`-declarations only for static data members (matching clang), and
+resolving instantiated base class-template members to the base specialization's
+symbol while diagnosing non-template base members with
+`sema_explicit_inst_not_instantiation` (WP-4871, tests
+`temp.explicit/derived-base-member-{ir,run,errors}.cpp`). Explicit
+specializations (`template<>`) continue to search only direct members of the
+nominated class. Under
+`[temp.explicit]/12`, an explicit instantiation that follows an explicit
+specialization of the same static data member, special member function
+(constructor, destructor, conversion function, `operator=`), ordinary member
+function, function template specialization, or variable template specialization
+has no effect: sema inspects the member's first declaration for
+`instantiated_from`/`member_spec_info` (so out-of-line explicit specializations
+still resolve to the instantiated member), warns on explicit instantiation
+definitions with `sema_explicit_inst_after_spec_ignored`
+(`-Winstantiation-after-specialization`, using the unqualified specialization
+name and noting the previous explicit specialization), silently ignores
+`extern template` declarations after checking any written exception
+specification, and codegen skips directive-only variable redeclarations
+(`expl_inst_directive`) so the explicit specialization's single definition (or
+declaration-only status) is preserved unchanged (WP-4870, tests
+`temp.explicit/instantiation-after-specialization{,-errors,-run,-ir}.cpp`). An
 explicit instantiation may not specify a storage class ([dcl.stc]/1,
 [temp.explicit], WP-4907; "explicit instantiation cannot have a storage
 class" at the declarator name with the storage-class keyword's range, for
