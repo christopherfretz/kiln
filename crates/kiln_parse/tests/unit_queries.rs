@@ -3165,13 +3165,17 @@ fn associated_entities_incomplete_classes_and_dependent_members() {
     assert!(s_fwd_tmpl.is_incomplete());
     assert_eq!(s_fwd_tmpl.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
 
-    // Dependent member suppressed by forward-declared explicit member spec: `IncompleteClass`.
+    // Dependent member suppressed by forward-declared explicit member spec:
+    // both `IncompleteClass` and `SpecializedTemplate`.
     let s_outer_fwd = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 1));
     assert_eq!(u.format_assoc(&s_outer_fwd), (vec![], vec![], vec![]));
     assert!(s_outer_fwd.is_incomplete());
-    assert_eq!(s_outer_fwd.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
+    assert_eq!(
+        s_outer_fwd.incomplete_reasons(),
+        AssocIncompleteReasons::INCOMPLETE_CLASS | AssocIncompleteReasons::SPECIALIZED_TEMPLATE
+    );
 
-    // Dependent member suppressed by *defined* conflicting member spec: fails closed with `UnresolvedDependentMember`.
+    // Dependent member suppressed by *defined* conflicting member spec: fails closed.
     let s_outer_redef =
         associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 2));
     assert_eq!(u.format_assoc(&s_outer_redef), (vec![], vec![], vec![]));
@@ -3179,6 +3183,7 @@ fn associated_entities_incomplete_classes_and_dependent_members() {
     assert_eq!(
         s_outer_redef.incomplete_reasons(),
         AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER
+            | AssocIncompleteReasons::SPECIALIZED_TEMPLATE
     );
 
     // Dependent member with no conflicts: guaranteed `{dep_mem}`, complete.
@@ -3191,7 +3196,8 @@ fn associated_entities_incomplete_classes_and_dependent_members() {
 /// marks `UnresolvedDependentMember` for inherited members, aliases/typedefs/
 /// using-declarations, injected-class-names, shared-namespace and disjoint
 /// specialization conflicts, redeclaring specializations, and absent members,
-/// while keeping direct template-id controls exact and unmarked.
+/// while marking base-having `const o::O<T>&` with `DependentBases` and keeping
+/// base-less unspecialized `const o::Q<T>&` exact and unmarked.
 #[test]
 fn associated_entities_dependent_member_fail_closed_repros() {
     let u = parse(
@@ -3252,7 +3258,8 @@ fn associated_entities_dependent_member_fail_closed_repros() {
            typename o::DirectRedecl<T>::I,\n\
            typename o::DirectPartialRedecl<T>::I,\n\
            typename o::Empty<T>::Absent,\n\
-           typename o::DepBase<T>::I\n\
+           typename o::DepBase<T>::I,\n\
+           const o::Q<T>&\n\
          );\n",
     );
 
@@ -3267,19 +3274,167 @@ fn associated_entities_dependent_member_fail_closed_repros() {
         );
     }
 
-    // Matching-kind redeclarations (`DirectRedecl`, `DirectPartialRedecl`) still keep `{o}`
-    // alongside the `UnresolvedDependentMember` mark.
+    // Matching-kind redeclarations (`DirectRedecl`, `DirectPartialRedecl`) keep `{o}`
+    // and carry both `UnresolvedDependentMember` and `SpecializedTemplate`.
     for idx in [17, 18] {
         let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", idx));
         assert_eq!(u.format_assoc(&s), (strs(&["o"]), vec![], vec![]), "redecl[{idx}]");
-        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER);
+        assert_eq!(
+            s.incomplete_reasons(),
+            AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER
+                | AssocIncompleteReasons::SPECIALIZED_TEMPLATE
+        );
     }
 
-    // Control `const o::O<T>&` (idx 10): exact `{o}` and unmarked.
-    let s_ctrl = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", 10));
+    // `const o::O<T>&` (idx 10) has base `n2::Base`: marked `DependentBases`.
+    let s_o = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", 10));
+    assert_eq!(u.format_assoc(&s_o), (strs(&["o"]), vec![], vec![]));
+    assert!(s_o.is_incomplete());
+    assert_eq!(s_o.incomplete_reasons(), AssocIncompleteReasons::DEPENDENT_BASES);
+
+    // Base-less unspecialized control `const o::Q<T>&` (idx 21): exact `{o}` and unmarked.
+    let s_ctrl = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", 21));
     assert_eq!(u.format_assoc(&s_ctrl), (strs(&["o"]), vec![], vec![]));
     assert!(s_ctrl.is_complete());
     assert_eq!(s_ctrl.incomplete_reasons(), AssocIncompleteReasons::NONE);
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): dependent-class allow-list marks any
+/// dependent class template, member class, member class template, or enclosing
+/// template pattern with base specifiers (`DependentBases`), partial/explicit
+/// specializations (`SpecializedTemplate`), or missing definitions
+/// (`IncompleteClass`), while base-less unspecialized templates remain unmarked
+/// even when ordinary implicit instantiations exist.
+#[test]
+fn associated_entities_dependent_allowlist_bases_and_specializations() {
+    let u = parse(
+        "namespace a { struct A {}; }\n\
+         namespace n2 { struct Base {}; }\n\
+         namespace n9 { struct X {}; template<class T> struct W {}; }\n\
+         namespace o {\n\
+           template<class T> struct O : n2::Base {};\n\
+           template<class T> struct D {\n\
+             struct I : n2::Base {};\n\
+             template<class U> struct M : n9::X {};\n\
+           };\n\
+           template<class T> struct DW { struct I : n9::W<T> {}; };\n\
+           template<class T> struct S {};\n\
+           template<> struct S<int> : n9::X {};\n\
+           template<class T> struct SPlain {};\n\
+           template<> struct SPlain<int> {};\n\
+           template<class T> struct PS {};\n\
+           template<class T> struct PS<T*> : n9::X {};\n\
+           template<class T> struct BaseOuter : n2::Base { struct I {}; };\n\
+           template<class T> struct SpecOuter { struct I {}; };\n\
+           template<> struct SpecOuter<int> {};\n\
+           template<class T> struct InBody : n2::Base { void f_inbody(const InBody&); };\n\
+           template<class T> struct FwdT;\n\
+           template<class T> struct P {};\n\
+           P<long> p_implicit;\n\
+           template<class T> struct Q { struct I {}; template<class U> struct M {}; };\n\
+           Q<long> q_implicit;\n\
+           Q<long>::M<int> qm_implicit;\n\
+         }\n\
+         template<class T> void f_allow(\n\
+           const o::O<T>&,\n\
+           typename o::D<T>::I,\n\
+           typename o::D<T>::template M<int>,\n\
+           const o::S<T>&,\n\
+           const o::SPlain<T>&,\n\
+           const o::PS<T>&,\n\
+           typename o::DW<T>::I,\n\
+           typename o::BaseOuter<T>::I,\n\
+           typename o::SpecOuter<T>::I,\n\
+           const o::FwdT<T>&,\n\
+           const o::P<T>&,\n\
+           typename o::Q<T>::I,\n\
+           typename o::Q<T>::template M<a::A>\n\
+         );\n",
+    );
+
+    // Base-having templates/members/enclosing templates -> `DependentBases`.
+    for idx in [0, 1, 2, 6, 7] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_allow", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["o"]), vec![], vec![]), "base[{idx}]");
+        assert!(s.is_incomplete(), "base[{idx}]");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::DEPENDENT_BASES, "base[{idx}]");
+    }
+    let s_inbody = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_inbody", 0));
+    assert_eq!(u.format_assoc(&s_inbody), (strs(&["o"]), vec![], vec![]));
+    assert_eq!(s_inbody.incomplete_reasons(), AssocIncompleteReasons::DEPENDENT_BASES);
+
+    // Specialized templates / enclosing specialized templates -> `SpecializedTemplate`.
+    for idx in [3, 4, 5, 8] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_allow", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["o"]), vec![], vec![]), "spec[{idx}]");
+        assert!(s.is_incomplete(), "spec[{idx}]");
+        assert_eq!(
+            s.incomplete_reasons(),
+            AssocIncompleteReasons::SPECIALIZED_TEMPLATE,
+            "spec[{idx}]"
+        );
+    }
+
+    // Forward-declared class template -> `IncompleteClass`.
+    let s_fwd = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_allow", 9));
+    assert_eq!(u.format_assoc(&s_fwd), (strs(&["o"]), vec![], vec![]));
+    assert_eq!(s_fwd.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
+
+    // Base-less unspecialized controls with implicit instantiations -> unmarked.
+    for (idx, exp_ns, exp_cls) in
+        [(10, &["o"][..], &[][..]), (11, &["o"][..], &[][..]), (12, &["a", "o"][..], &["A"][..])]
+    {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_allow", idx));
+        assert_eq!(u.format_assoc(&s), (strs(exp_ns), strs(exp_cls), vec![]), "ctrl[{idx}]");
+        assert!(s.is_complete(), "ctrl[{idx}]");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "ctrl[{idx}]");
+    }
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): explicit member class specializations,
+/// explicit member class template specializations, partial/explicit
+/// specializations of member class templates, and intermediate explicit member
+/// specializations all mark `SpecializedTemplate`.
+#[test]
+fn associated_entities_dependent_allowlist_member_specializations() {
+    let u = parse(
+        "namespace n9 { struct X {}; }\n\
+         namespace o {\n\
+           template<class T> struct E { struct I {}; };\n\
+           template<> struct E<int>::I {};\n\
+           template<class T> struct EB { struct I {}; };\n\
+           template<> struct EB<int>::I : n9::X {};\n\
+           template<class T> struct D { template<class U> struct M {}; };\n\
+           template<> template<class U> struct D<int>::M : n9::X {};\n\
+           template<class T> struct DM { template<class U> struct M {}; };\n\
+           template<> template<> struct DM<int>::M<long> : n9::X {};\n\
+           template<class T> struct DP { template<class U> struct M {}; };\n\
+           template<class T> template<class U> struct DP<T>::M<U*> : n9::X {};\n\
+           template<class T> struct C { struct I {}; };\n\
+           template<> struct C<int> { struct I {}; };\n\
+           template<class T> struct Outer { struct Mid { struct Inner {}; }; };\n\
+           template<> struct Outer<int>::Mid {};\n\
+         }\n\
+         template<class T> void f_memspec(\n\
+           typename o::E<T>::I,\n\
+           typename o::EB<T>::I,\n\
+           typename o::D<T>::template M<long>,\n\
+           typename o::DM<T>::template M<long>,\n\
+           typename o::DP<T>::template M<long>,\n\
+           typename o::C<T>::I,\n\
+           typename o::Outer<T>::Mid::Inner\n\
+         );\n",
+    );
+
+    for idx in 0..=6 {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_memspec", idx));
+        assert!(s.is_incomplete(), "f_memspec[{idx}] must be incomplete");
+        assert!(
+            s.incomplete_reasons().contains(AssocIncompleteReason::SpecializedTemplate),
+            "f_memspec[{idx}] must contain SpecializedTemplate, got {:?}",
+            s.incomplete_reasons()
+        );
+    }
 }
 
 /// WP-5009 (`spec/ast.md` §29.2): direct nested classes, enums, and member

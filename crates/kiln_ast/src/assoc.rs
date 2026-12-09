@@ -51,17 +51,29 @@ pub enum AssocIncompleteReason {
     /// an alias/typedef/using-declaration, or absent — or redeclared by a
     /// visible partial or explicit specialization).
     UnresolvedDependentMember = 1 << 5,
+    /// A class template pattern, member class pattern, or enclosing class
+    /// template pattern reached through a dependent type has one or more base
+    /// specifiers (dependent or non-dependent), so its associated set across
+    /// specializations may include base-class entities.
+    DependentBases = 1 << 6,
+    /// A class template, member class, member class template, or enclosing
+    /// class template along a dependent type's path has a visible partial
+    /// specialization, explicit specialization, or explicit member
+    /// specialization in the unit.
+    SpecializedTemplate = 1 << 7,
 }
 
 impl AssocIncompleteReason {
     /// All [`AssocIncompleteReason`] variants in bit order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::DepthLimit,
         Self::MissingStdMeta,
         Self::UninstantiatedSpecialization,
         Self::IncompleteClass,
         Self::InvalidType,
         Self::UnresolvedDependentMember,
+        Self::DependentBases,
+        Self::SpecializedTemplate,
     ];
 }
 
@@ -81,13 +93,17 @@ impl AssocIncompleteReasons {
     /// An associated non-explicit class template specialization was never instantiated.
     pub const UNINSTANTIATED_SPECIALIZATION: Self =
         Self(AssocIncompleteReason::UninstantiatedSpecialization as u8);
-    /// An undefined template pattern, specialization, or base prevented dependent-member inspection.
+    /// An undefined template pattern or specialization prevented inspection.
     pub const INCOMPLETE_CLASS: Self = Self(AssocIncompleteReason::IncompleteClass as u8);
     /// An invalid or error-recovery type was reached.
     pub const INVALID_TYPE: Self = Self(AssocIncompleteReason::InvalidType as u8);
-    /// A dependent member on a known class template could not be resolved without instantiation.
+    /// A dependent member on a known class template could not be resolved directly.
     pub const UNRESOLVED_DEPENDENT_MEMBER: Self =
         Self(AssocIncompleteReason::UnresolvedDependentMember as u8);
+    /// A dependent class or enclosing template pattern has base specifiers.
+    pub const DEPENDENT_BASES: Self = Self(AssocIncompleteReason::DependentBases as u8);
+    /// A class template or member along a dependent path has a visible specialization.
+    pub const SPECIALIZED_TEMPLATE: Self = Self(AssocIncompleteReason::SpecializedTemplate as u8);
 
     /// The raw bitmask.
     #[inline]
@@ -1114,12 +1130,237 @@ impl Assoc<'_> {
         }
     }
 
+    /// Allow-list check for a record definition `r` (not a template root):
+    /// must be defined (else `IncompleteClass`) and have zero base specifiers
+    /// (else `DependentBases`).
+    fn check_record_pattern_allowlist(&self, r: DeclId, out: &mut AssocSet) {
+        if let Some(def) = self.ast.definition(r) {
+            if self.ast.decls.bases(def, &self.ast.lists).next().is_some() {
+                out.mark_incomplete(AssocIncompleteReason::DependentBases);
+            }
+        } else {
+            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+        }
+    }
+
+    /// Allow-list check for a dependent class template `ct` and every
+    /// enclosing templated class/template up to the outermost class template
+    /// root (spec/ast.md §29.2, WP-5009).
+    fn check_dependent_template_allowlist(&self, ct: DeclId, out: &mut AssocSet) {
+        let first_ct = self.ast.first(ct);
+        let Some(pat) = self.ast.template_info(first_ct).and_then(|i| i.pattern) else {
+            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+            return;
+        };
+        if let Some((root_ct, path)) = self.templated_root_of(pat, out) {
+            self.check_template_allowlist(root_ct, &path, out, 0);
+        } else {
+            self.check_template_allowlist(first_ct, &[], out, 0);
+        }
+    }
+
+    /// Allow-list check for class template `ct` and every member step along
+    /// `path`: (a) every pattern along the path is defined and has zero base
+    /// specifiers; (b) the TU has no partial specialization, explicit
+    /// specialization, or explicit member / member-template specialization of
+    /// `ct` or any step along `path`. Ordinary implicit instantiations with no
+    /// explicit member specializations inside them do not mark.
+    fn check_template_allowlist(
+        &self,
+        ct: DeclId,
+        path: &[DepStep],
+        out: &mut AssocSet,
+        depth: u32,
+    ) {
+        if depth > MAX_ASSOC_DEPTH {
+            out.mark_incomplete(AssocIncompleteReason::DepthLimit);
+            return;
+        }
+        let ast = self.ast;
+        let first_ct = ast.first(ct);
+
+        // (a) Primary pattern must be defined and have no base specifiers.
+        let pat_def = ast.template_info(first_ct).and_then(|i| i.pattern).and_then(|p| {
+            let def = ast.definition(p);
+            if let Some(d) = def
+                && ast.decls.bases(d, &ast.lists).next().is_some()
+            {
+                out.mark_incomplete(AssocIncompleteReason::DependentBases);
+            }
+            def
+        });
+        if pat_def.is_none() {
+            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+        }
+
+        // (b) No partial specializations or explicit specializations of `ct`.
+        if !ast.templates.partials_of(first_ct).is_empty() {
+            out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+        }
+        for &spec in ast.templates.specs_of(first_ct) {
+            let sf = ast.first(spec);
+            if ast
+                .spec_info(spec)
+                .or_else(|| (sf != spec).then(|| ast.spec_info(sf)).flatten())
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+            {
+                out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+            }
+        }
+
+        if !path.is_empty() {
+            if let Some(def) = pat_def {
+                self.check_pattern_scope_allowlist(def, path, out, depth + 1);
+            }
+            for &spec in ast.templates.specs_of(first_ct) {
+                if let Some(spec_def) = ast.definition(spec) {
+                    self.check_inst_scope_for_member_specs(spec_def, path, out, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// Walks `path` through primary pattern record definition `cur_def` to
+    /// verify rule (a) (defined, zero base specifiers) and rule (b) on any
+    /// nested member class template along `path`.
+    fn check_pattern_scope_allowlist(
+        &self,
+        cur_def: DeclId,
+        path: &[DepStep],
+        out: &mut AssocSet,
+        depth: u32,
+    ) {
+        if depth > MAX_ASSOC_DEPTH {
+            out.mark_incomplete(AssocIncompleteReason::DepthLimit);
+            return;
+        }
+        let Some((&step, rest)) = path.split_first() else {
+            return;
+        };
+        let ast = self.ast;
+        match step {
+            DepStep::Member(name) => {
+                if let Some(m) = ast
+                    .lookup_local(cur_def, DeclName::ident(name))
+                    .iter()
+                    .find(|&d| is_class_kind(self.kind_of(d)) && ast.first(d) != ast.first(cur_def))
+                {
+                    if let Some(m_def) = ast.definition(m) {
+                        if ast.decls.bases(m_def, &ast.lists).next().is_some() {
+                            out.mark_incomplete(AssocIncompleteReason::DependentBases);
+                        }
+                        if !rest.is_empty() {
+                            self.check_pattern_scope_allowlist(m_def, rest, out, depth + 1);
+                        }
+                    } else {
+                        out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+                    }
+                }
+            }
+            DepStep::MemberTemplate(name) => {
+                if let Some(m_ct) = ast
+                    .lookup_local(cur_def, DeclName::ident(name))
+                    .iter()
+                    .find(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+                {
+                    self.check_template_allowlist(m_ct, rest, out, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// Scans an instantiated/specialized enclosing class `inst_def` along
+    /// `path` for any explicit member class specialization, explicit member
+    /// class template specialization, or partial/explicit specialization of an
+    /// instantiated member class template.
+    fn check_inst_scope_for_member_specs(
+        &self,
+        inst_def: DeclId,
+        path: &[DepStep],
+        out: &mut AssocSet,
+        depth: u32,
+    ) {
+        if depth > MAX_ASSOC_DEPTH {
+            out.mark_incomplete(AssocIncompleteReason::DepthLimit);
+            return;
+        }
+        let Some((&step, rest)) = path.split_first() else {
+            return;
+        };
+        let ast = self.ast;
+        match step {
+            DepStep::Member(name) => {
+                for d in ast.lookup_local(inst_def, DeclName::ident(name)).iter() {
+                    let df = ast.first(d);
+                    if ast
+                        .member_spec_info(df)
+                        .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                    {
+                        out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+                    }
+                    if !rest.is_empty()
+                        && is_class_kind(self.kind_of(d))
+                        && let Some(m_def) = ast.definition(d)
+                    {
+                        self.check_inst_scope_for_member_specs(m_def, rest, out, depth + 1);
+                    }
+                }
+            }
+            DepStep::MemberTemplate(name) => {
+                for d in ast.lookup_local(inst_def, DeclName::ident(name)).iter() {
+                    if !matches!(
+                        self.kind_of(d),
+                        DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate
+                    ) {
+                        continue;
+                    }
+                    let df = ast.first(d);
+                    // Explicit specialization of a member class template
+                    // (`template<> template<class U> struct D<int>::M {};`)
+                    // clears `instantiated_from` via `specialize_member_template`.
+                    let pat_explicit =
+                        ast.template_info(df).and_then(|i| i.pattern).is_some_and(|p| {
+                            ast.member_spec_info(ast.first(p))
+                                .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                        });
+                    if ast.instantiated_from(df).is_none()
+                        || ast
+                            .member_spec_info(df)
+                            .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+                        || pat_explicit
+                    {
+                        out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+                    }
+                    if !ast.templates.partials_of(df).is_empty() {
+                        out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+                    }
+                    for &mspec in ast.templates.specs_of(df) {
+                        let mf = ast.first(mspec);
+                        if ast
+                            .spec_info(mspec)
+                            .or_else(|| (mf != mspec).then(|| ast.spec_info(mf)).flatten())
+                            .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+                        {
+                            out.mark_incomplete(AssocIncompleteReason::SpecializedTemplate);
+                        }
+                        if !rest.is_empty()
+                            && let Some(ms_def) = ast.definition(mspec)
+                        {
+                            self.check_inst_scope_for_member_specs(ms_def, rest, out, depth + 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// [basic.lookup.argdep]/3.2 for a dependent specialization of class
     /// template `ct`: every specialization shares `ct`'s innermost enclosing
     /// namespace (with `ct` as bringer) and, if `ct` is a member of a concrete
     /// non-templated enclosing class, that enclosing class.
     fn add_class_template(&self, ct: DeclId, args: ArgListId, out: &mut AssocSet, depth: u32) {
         let ast = self.ast;
+        self.check_dependent_template_allowlist(ct, out);
         if let Some(p) = ast.decls.get(ct).ctx()
             && is_class_kind(self.kind_of(p))
             && !self.is_templated_entity(p, out)
@@ -1161,6 +1402,7 @@ impl Assoc<'_> {
             .or_else(|| (f != d).then(|| ast.described_template(f)).flatten())
         {
             let ct = ast.first(ct);
+            self.check_dependent_template_allowlist(ct, out);
             if let Some(p) = ast.decls.get(ct).ctx()
                 && is_class_kind(self.kind_of(p))
                 && !self.is_templated_entity(p, out)
@@ -1169,6 +1411,11 @@ impl Assoc<'_> {
             }
             self.add_entity_ns(ct, ct, out);
             return;
+        }
+        if let Some((root_ct, path)) = self.templated_root_of(d, out) {
+            self.check_template_allowlist(root_ct, &path, out, 0);
+        } else {
+            self.check_record_pattern_allowlist(d, out);
         }
         self.add_entity_ns(d, f, out);
         if let Some(p) = ast.decls.get(d).ctx()
@@ -1198,41 +1445,51 @@ impl Assoc<'_> {
         }
     }
 
-    /// Runs the specialization-conflict check on `owner.root_ct` after pushing
-    /// `step`. Returns `true` when the primary's guaranteed namespace still
-    /// holds (marking `UnresolvedDependentMember` on `MatchingRedecl`), or
-    /// `false` after recording suppression reasons into `out`.
+    /// Runs the specialization-conflict check AND the dependent-class
+    /// allow-list on `owner.root_ct` after pushing `step`. Returns `true` when
+    /// the primary's guaranteed namespace still holds, or `false` after
+    /// recording suppression reasons into `out`.
     fn verify_dep_member_conflicts(
         &self,
         owner: &mut DepNnsClass,
         step: DepStep,
         expected: DepMemberKind,
+        leaf: DeclId,
         out: &mut AssocSet,
     ) -> bool {
         if let Some((ct, path)) = &mut owner.root_ct {
             path.push(step);
-            match self.check_template_conflicts(*ct, path, expected, false, 0) {
-                ConflictCheck::Clean => {}
+            let keep = match self.check_template_conflicts(*ct, path, expected, false, 0) {
+                ConflictCheck::Clean => true,
                 ConflictCheck::MatchingRedecl => {
                     out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                    true
                 }
                 ConflictCheck::Suppress(reasons) => {
                     out.incomplete |= reasons;
-                    return false;
+                    false
                 }
+            };
+            self.check_template_allowlist(*ct, path, out, 0);
+            keep
+        } else {
+            self.check_record_pattern_allowlist(owner.def, out);
+            if is_class_kind(self.kind_of(leaf)) {
+                self.check_record_pattern_allowlist(leaf, out);
+            } else if self.kind_of(leaf) == DeclKind::ClassTemplate {
+                self.check_template_allowlist(leaf, &[], out, 0);
             }
+            true
         }
-        true
     }
 
     /// [basic.lookup.argdep]/3.2–/3.4 for a dependent member type
     /// `typename Outer<T>::Inner` (or `Outer<T>::Mid::Inner`): resolves ONLY
     /// direct nested classes or enumerations declared locally in the pattern
-    /// (`lookup_local`) with no conflicting specialization. Fails closed with
-    /// [`AssocIncompleteReason::UnresolvedDependentMember`] in every other case
-    /// (inherited members, injected-class-names, aliases/typedefs/using-
-    /// declarations, absent names, or any specialization redeclaring the
-    /// member). Does not expand `Outer`'s template arguments.
+    /// (`lookup_local`) with no conflicting specialization, and leaves `out`
+    /// unmarked ONLY when the allow-list holds across every enclosing class
+    /// template and the leaf itself. Does not expand `Outer`'s template
+    /// arguments.
     fn add_dependent_name(&self, nns: NnsId, name: Symbol, out: &mut AssocSet, depth: u32) {
         let ast = self.ast;
         let Some(mut owner) = self.resolve_dependent_nns_class(nns, out, depth) else {
@@ -1249,6 +1506,7 @@ impl Assoc<'_> {
             &mut owner,
             DepStep::Member(name),
             DepMemberKind::ClassOrEnum,
+            member,
             out,
         ) {
             return;
@@ -1264,8 +1522,8 @@ impl Assoc<'_> {
     /// `WT<Outer<T>::template Nested, T>`): resolves ONLY direct member class
     /// or alias templates declared locally in the pattern, leaving direct
     /// non-type templates (`VarTemplate`, `Concept`) unmarked per Note 3 and
-    /// failing closed with [`AssocIncompleteReason::UnresolvedDependentMember`]
-    /// for all other cases or any specialization redeclaring the member.
+    /// applying the dependent-class allow-list to all enclosing templates and
+    /// specializations along the path.
     fn add_dependent_type_template_arg(
         &self,
         nns: NnsId,
@@ -1285,6 +1543,7 @@ impl Assoc<'_> {
                 &mut owner,
                 DepStep::MemberTemplate(name),
                 DepMemberKind::TypeTemplate,
+                member_tt,
                 out,
             ) {
                 return;
@@ -1306,11 +1565,9 @@ impl Assoc<'_> {
     /// [basic.lookup.argdep]/3.3 (C++23 /3.2) for
     /// `typename Outer<T>::template Nested<U>`: resolves ONLY a direct member
     /// class template declared locally in the pattern (contributing `Nested`'s
-    /// namespace and `Nested`'s own template arguments, not `Outer`'s), failing
-    /// closed with [`AssocIncompleteReason::UnresolvedDependentMember`] in
-    /// every other case (inherited templates, alias templates, using-
-    /// declarations, absent names, or any specialization redeclaring the
-    /// member).
+    /// namespace and `Nested`'s own template arguments, not `Outer`'s),
+    /// leaving `out` unmarked ONLY when the allow-list holds across every
+    /// enclosing class template and `Nested` itself.
     fn add_dependent_template_spec(
         &self,
         nns: NnsId,
@@ -1335,6 +1592,7 @@ impl Assoc<'_> {
             &mut owner,
             DepStep::MemberTemplate(name),
             DepMemberKind::ClassTemplate,
+            member_ct,
             out,
         ) {
             return;

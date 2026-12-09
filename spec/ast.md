@@ -17788,20 +17788,39 @@ multiple reasons in one walk are all preserved):
   explicit specialization that redeclares the member (whether conflicting or
   matching kind, or inheriting from a base without declaring the member
   locally).
+- `AssocIncompleteReason::DependentBases`: a class template pattern, member
+  class pattern, member class template pattern, or enclosing class template
+  pattern reached through a dependent type has one or more base specifiers
+  (dependent or non-dependent).
+- `AssocIncompleteReason::SpecializedTemplate`: a class template, member class,
+  member class template, or enclosing class template along a dependent type's
+  path has a visible partial specialization, explicit specialization, or
+  explicit member / member-template specialization in the unit (including
+  `template<> struct E<int>::I`, `template<> template<class U> struct D<int>::M`,
+  and `template<> template<> struct DM<int>::M<long>`). Ordinary implicit
+  instantiations with no explicit member specializations inside them do not set
+  this reason.
 
-**When a set is unmarked (`is_complete() == true`):** every concrete walk whose
-associated specializations are defined (plus plain never-defined non-template
-classes, forward-declared explicit specializations, and opaque enumerations),
-every `std::meta::info` walk when `std::meta` is found, every dependent
-specialization of a known class template (`Box<T>`, `const O<T>&`), every
-top-level pack expansion (`const Box<Ts>&...`), every direct dependent member
-class/enum/member-class-template declared locally in a defined pattern with no
-visible partial or explicit specialization redeclaring the member (ordinary
-implicit instantiations do not mark), bare template parameters (`T`), non-type/
-variable/concept template arguments, nested unexpanded pack expansions,
-dependent `decltype`/`typeof(expr)`, and unknown-root dependent names
-(`typename T::Inner`), provided none exceeds `MAX_ASSOC_DEPTH` or encounters an
-invalid/error type.
+**Allow-list for unmarked dependent classes (`is_complete() == true`):** a
+class reached through a dependent type (`const O<T>&`, `typename D<T>::I`,
+`typename D<T>::template M<U>`, a templated pattern/member record inside a
+class template, or anything nested in one) is left unmarked **ONLY** when ALL
+THREE hold for that class's pattern AND every enclosing class template / member
+class along its path: (a) every pattern is defined and has zero base specifiers
+(dependent or non-dependent); (b) the unit contains no partial specialization,
+explicit specialization, or explicit member / member-template specialization of
+that template, member, or any enclosing template along the path (ordinary
+implicit instantiations are permitted); and (c) every dependent member name is
+resolved via direct `lookup_local` on the pattern (direct nested class/enum,
+excluding injected-class-names, or direct member class template). Outside
+dependent classes, a walk is unmarked for concrete walks whose associated
+non-explicit specializations are defined (including plain never-defined
+non-template classes, forward-declared explicit specializations, and opaque
+enumerations), `std::meta::info` when `std::meta` is found, bare template
+parameters (`T`), non-type/variable/concept template arguments, nested
+unexpanded pack expansions, dependent `decltype`/`typeof(expr)`, and
+unknown-root dependent names (`typename T::Inner`), provided recursion stays
+within `MAX_ASSOC_DEPTH` and no invalid/error type is reached.
 
 Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls
 `add_type_associated_concrete` (the concrete-type subset, matching clang's
@@ -17916,6 +17935,8 @@ results.
 `associated_entities_incomplete_uninstantiated_specializations`,
 `associated_entities_incomplete_classes_and_dependent_members`,
 `associated_entities_dependent_member_fail_closed_repros`,
+`associated_entities_dependent_allowlist_bases_and_specializations`,
+`associated_entities_dependent_allowlist_member_specializations`,
 `associated_entities_dependent_member_direct_positive_controls`,
 `associated_entities_incomplete_combined_reasons_and_complete_controls`,
 `visibility_default_hidden_class_member`
