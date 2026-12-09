@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 293)
+u32 FORMAT_VERSION                      little-endian (now 294)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -369,6 +369,10 @@ substitution (never written to the snapshot).
 
 Version 292 (WP-4899) marks the transient `ManglingState::journal` as
 `#[snap(skip)]`; it is empty at every snapshot boundary.
+
+Version 294 (WP-4967) adds `PpRecord::fates`, the preprocessing record's
+fate logs; the field is `#[snap(skip)]` (not carried) and is named by the
+schema.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

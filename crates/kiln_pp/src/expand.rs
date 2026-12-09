@@ -38,6 +38,8 @@ pub(crate) struct Args {
     /// The preprocessing record's index of this invocation (`u32::MAX`:
     /// not recording).
     pub(crate) rec: u32,
+    /// The invocation's `(` (spec/pp.md "Fates").
+    pub(crate) lparen: Loc,
 }
 
 impl Args {
@@ -211,6 +213,8 @@ impl Preprocessor<'_, '_> {
                     let hi = raw.last().map_or(a.eof(i).tok.span.lo, |t| t.tok.span.hi);
                     r.arg(raw.iter().map(|t| t.tok.span.lo), hi);
                 }
+                let commas = (0..n).map(|i| a.eof(i).tok.span.lo).filter(|&l| l != end);
+                r.fate_puncts(e, std::iter::once(a.lparen).chain(commas));
             }
         }
         e
@@ -417,6 +421,9 @@ impl Preprocessor<'_, '_> {
                 let old = std::mem::replace(&mut self.rec_cur, rec);
                 next_gets_space = self.expand_args(&toks, &mut out, def, &mut a, &cx);
                 self.rec_cur = old;
+                if let (Some(v), Some(r)) = (a.va_nonempty, self.record.as_deref_mut()) {
+                    r.fate_va_opt(a.rec, v);
+                }
                 self.give_buf(std::mem::replace(&mut toks, out));
             }
             self.free_args(Some(a));
@@ -528,6 +535,7 @@ impl Preprocessor<'_, '_> {
         while tok.kind() == TokKind::Comment {
             tok = self.lex_unexpanded();
         }
+        let lparen = tok.tok.span.lo;
         let mut toks = self.take_buf();
         let (mut bounds, mut pre) = self.arg_pool.pop().unwrap_or_default();
         let mut found_elided_comma = false;
@@ -622,7 +630,7 @@ impl Preprocessor<'_, '_> {
         bounds.push(toks.len());
         pre.resize_with(nparams, || None);
         Ok((
-            Args { toks, bounds, pre, elided, va_nonempty: None, regrouped, rec: u32::MAX },
+            Args { toks, bounds, pre, elided, va_nonempty: None, regrouped, rec: u32::MAX, lparen },
             tok.tok.span,
         ))
     }

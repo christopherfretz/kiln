@@ -375,7 +375,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and `pattern_heads`, `Templates::nns_component_locs`, and
 /// `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit,
 /// TypeQuery, ThrowInit, NewInit}` in written references.
-pub(crate) const FORMAT_VERSION: u32 = 293;
+/// Version 294 (WP-4967) adds `PpRecord::fates` (not carried: `#[snap(skip)]`,
+/// named by the schema).
+pub(crate) const FORMAT_VERSION: u32 = 294;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -441,6 +443,7 @@ fn excluded(args: &Args) -> Args {
         pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
+        dump_pp_record_fates: d.dump_pp_record_fates,
         // Shadow preprocessing is the consumer's own: a restored prefix
         // is `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing").
         pp_shadow_volatile: d.pp_shadow_volatile,

@@ -86,6 +86,7 @@ record_methods! {
             }
         }
         self.s3.narrow_to_structure();
+        self.fates = super::fates::FateLog::default();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its
