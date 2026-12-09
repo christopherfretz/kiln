@@ -42,6 +42,14 @@ pub(crate) struct IdNumber {
     reached: u32,
 }
 
+/// Snapshot of the enclosing full-expression's pending uses taken around a
+/// speculative trial ([`Sema::take_pending_uses`]).
+pub(crate) struct PendingUsesGuard {
+    deleted: Vec<crate::class::PendingDeleted>,
+    warnings: Vec<(ExprId, DeclId, Vec<Diag>)>,
+    uses: Vec<crate::class::PendingTidUse>,
+}
+
 impl Sema<'_, '_> {
     /// The `UnresolvedLookupExpr` an expression of overloaded-function
     /// type names (through parentheses and one `&`), and whether it is
@@ -886,22 +894,52 @@ impl Sema<'_, '_> {
 
     /// Runs `f`, a re-resolution of a template-id the enclosing
     /// full-expression already holds, with that full-expression's pending
-    /// uses (a deleted specialization, held-back warnings) set aside: an
-    /// explicit non-type argument's conversion completes a constant
-    /// full-expression ([`Sema::act_on_constant_full_expr`]), which would
-    /// otherwise report them inside the deduction's SFINAE trap, losing
-    /// them. They are reported at the enclosing full-expression's end.
+    /// uses (a deleted specialization, held-back warnings, provisional
+    /// template-id uses) set aside: an explicit non-type argument's
+    /// conversion completes a constant full-expression
+    /// ([`Sema::act_on_constant_full_expr`]), which would otherwise report
+    /// them inside the deduction's SFINAE trap, losing them. They are
+    /// reported at the enclosing full-expression's end.
     pub(crate) fn holding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let deleted = std::mem::take(&mut self.special.pending_deleted);
-        let warnings = std::mem::take(&mut self.special.pending_tid_warnings);
-        let uses = std::mem::take(&mut self.special.pending_tid_uses);
+        let saved = self.take_pending_uses();
         let r = f(self);
-        let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
+        let inner = std::mem::replace(&mut self.special.pending_deleted, saved.deleted);
         self.special.pending_deleted.extend(inner);
-        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
+        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, saved.warnings);
         self.special.pending_tid_warnings.extend(inner);
-        let inner = std::mem::replace(&mut self.special.pending_tid_uses, uses);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.uses);
         self.special.pending_tid_uses.extend(inner);
+        r
+    }
+
+    /// Takes the enclosing full-expression's pending uses so a speculative
+    /// trial cannot consume, drop, or leak them. Pair with
+    /// [`Self::restore_pending_uses_discarding`].
+    pub(crate) fn take_pending_uses(&mut self) -> PendingUsesGuard {
+        PendingUsesGuard {
+            deleted: std::mem::take(&mut self.special.pending_deleted),
+            warnings: std::mem::take(&mut self.special.pending_tid_warnings),
+            uses: std::mem::take(&mut self.special.pending_tid_uses),
+        }
+    }
+
+    /// Restores the pending uses saved by [`Self::take_pending_uses`],
+    /// discarding any provisional entries queued during the speculative trial.
+    pub(crate) fn restore_pending_uses_discarding(&mut self, saved: PendingUsesGuard) {
+        self.special.pending_deleted = saved.deleted;
+        self.special.pending_tid_warnings = saved.warnings;
+        self.special.pending_tid_uses = saved.uses;
+    }
+
+    /// Runs a speculative trial `f` whose result is discarded: sets aside the
+    /// enclosing full-expression's pending uses before `f` and restores them
+    /// afterwards (discarding anything `f` queued), so the trial can neither
+    /// consume nor leak provisional template-id uses, warnings, or deleted
+    /// diagnostics.
+    pub(crate) fn discarding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.take_pending_uses();
+        let r = f(self);
+        self.restore_pending_uses_discarding(saved);
         r
     }
 
@@ -1431,7 +1469,7 @@ impl Sema<'_, '_> {
 
     /// `e` with its overload set `ule` replaced by `r` (parentheses and
     /// `&` rebuilt around it).
-    fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
+    pub(crate) fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
         if e == ule {
             return r;
         }

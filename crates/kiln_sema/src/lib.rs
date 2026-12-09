@@ -486,7 +486,7 @@ pub struct Sema<'a, 'sm> {
     /// default on; WP-808): off, the sized global `operator delete` and
     /// `operator delete[]` are not declared implicitly, and a global
     /// deallocation lookup never prefers a sized one
-    /// ([`Sema::usual_delete`]).
+    /// ([`Sema::usual_delete_all`]).
     pub sized_deallocation: bool,
     /// Aligned allocation (clang `LangOptions::AlignedAllocation`, on from
     /// C++17; `-f[no-]aligned-allocation`, `-f[no-]aligned-new`; WP-1487):
@@ -1099,6 +1099,10 @@ pub struct Sema<'a, 'sm> {
     /// The null dereferences warned about per instantiation context
     /// (`queue_null_deref`).
     pub(crate) null_deref_seen: kiln_source::fx::FxHashSet<(ExprId, u64)>,
+    /// Pre-C++20 references to non-addressable `std` functions already warned
+    /// about (`diagnose_non_addressable_std_fn`), avoiding duplicate warnings
+    /// when a single expression is checked at both conversion and decay.
+    pub(crate) std_non_addr_warned: kiln_source::fx::FxHashSet<ExprId>,
     /// The warnings of the list being checked in a template definition,
     /// collected for `designator_rewarn`.
     pub(crate) designator_pending: Option<Vec<Diag>>,
@@ -1139,10 +1143,14 @@ pub struct Sema<'a, 'sm> {
     /// (spec/sema.md "Deprecation warnings").
     pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
     /// The open deprecation delay points: the context each was opened in.
-    pub(crate) depr_points: Vec<DeclId>,
+    pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
     /// in that declaration's context for deprecation.
     pub(crate) depr_init: Option<DeclId>,
+    /// The static data member whose in-class initializer is being parsed:
+    /// suppresses deprecation/availability warnings in its context without
+    /// making the class member a module-exposure owner ([basic.link]/15.1.2).
+    pub(crate) member_depr_init: Option<DeclId>,
     /// The next delay point drops its checks (the declaration of an
     /// explicit instantiation or specialization; [`Sema::exempt_next_delayed_access`]).
     pub(crate) exempt_next_delay: bool,
@@ -1871,6 +1879,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             any_diagnose_if: false,
             diagnose_if_recheck: kiln_source::fx::FxHashMap::default(),
             null_deref_seen: kiln_source::fx::FxHashSet::default(),
+            std_non_addr_warned: kiln_source::fx::FxHashSet::default(),
             designator_pending: None,
             designated_depth: 0,
             written_lists: kiln_source::fx::FxHashMap::default(),
@@ -1884,6 +1893,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_deprecations: Vec::new(),
             depr_points: Vec::new(),
             depr_init: None,
+            member_depr_init: None,
             exempt_next_delay: false,
             explicit_conv: false,
             cast_ignores_base_access: false,

@@ -482,27 +482,3 @@ fn fail(d: &mut Declarator) -> Option<ExprId> {
     d.invalid = true;
     None
 }
-
-impl Parser<'_, '_> {
-    /// The operator-function-ids `operator new`, `operator delete`,
-    /// `operator new[]` and `operator delete[]` ([over.oper.general]) as a
-    /// declarator-id, at `operator`.
-    pub(crate) fn parse_new_delete_operator_id(&mut self, d: &mut Declarator) {
-        use kiln_ast::names::OverloadedOperator as O;
-        let loc = self.bump().span.lo;
-        let is_new = self.at_kw(Kw::New);
-        self.bump();
-        let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
-        if array {
-            self.bump();
-            self.bump();
-        }
-        d.op_name = Some(match (is_new, array) {
-            (true, false) => O::New,
-            (true, true) => O::ArrayNew,
-            (false, false) => O::Delete,
-            (false, true) => O::ArrayDelete,
-        });
-        d.name = Some((self.s.intern("operator"), loc));
-    }
-}

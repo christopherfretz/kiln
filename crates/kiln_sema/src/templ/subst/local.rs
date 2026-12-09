@@ -331,7 +331,7 @@ impl Substituter<'_, '_, '_> {
             self.map_params(&ps, &fs);
             let method = self.sema.is_implicit_object_member(f);
             let this = self.sema.act_on_start_this_scope(method, pp.info().this_quals());
-            if let Ok(e) = self.expr(expr) {
+            if let Ok(e) = self.constant_operand(expr) {
                 spec = self.sema.act_on_noexcept_spec(e, at, start);
                 failed = false;
             }

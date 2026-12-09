@@ -187,7 +187,7 @@ impl Sema<'_, '_> {
                 return None;
             }
         };
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_const(c, EvalContext::converted(at)) {
             Ok(v) => {
                 let rej = self.last_eval_rejected();
@@ -352,9 +352,14 @@ impl Sema<'_, '_> {
         let e = self.resolve_single_overload_candidate(e);
         // [expr.ref]/7.3.2: a bound member function (or builtin function)
         // operand can only be called (clang's `CheckPlaceholderExpr`).
+        // A function template-id naming a non-addressable `std` builtin is
+        // accepted in `noexcept(...)` (clang does not re-run placeholder
+        // checking after resolving the single template specialization).
+        let skip_std_tid = self.ovl.template_id_refs.contains_key(&self.ignore_parens(e))
+            && self.is_non_addressable_std_fn_ref(e);
         if self.is_err_expr(e)
             || self.reject_objectless_method(e)
-            || self.check_builtin_fn_use(e)
+            || (!skip_std_tid && self.check_builtin_fn_use(e))
             || self.check_overload_use(e)
         {
             return self.recover_err(&[e], loc);
@@ -1131,7 +1136,7 @@ impl Sema<'_, '_> {
                     // Substitution keeps each requirement's lexical body
                     // for closures formed while checking it.
                     let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
-                    let e = sub.expr(expr);
+                    let e = sub.constant_operand(expr);
                     sub.sema.ctx = saved_ctx;
                     let at = sub.sema.ast.exprs.get(expr).loc();
                     let start = sub.sema.begin_loc(expr);

@@ -9,8 +9,8 @@ use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::types::{ExcSpec, Quals, RefQual, TagKeyword, TypeAttrKind};
 use kiln_ast::{AttrId, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
-use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, Span};
 
 /// A storage-class specifier ([dcl.stc]), or `typedef` (which clang
 /// keeps in the same slot).
@@ -213,6 +213,10 @@ pub struct HeldAttrDiag {
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one decl-specifier-seq")]
 pub struct DeclSpec {
+    /// Set only by `kiln_parse` for a parsed decl-specifier-seq; `false` for
+    /// every sema-synthesized `DeclSpec` (`Sema::assign_local_index`,
+    /// spec/ast.md §4.2, WP-4833).
+    pub from_parser: bool,
     /// Storage class (or `typedef`) and where it was written.
     pub storage: Option<(StorageSpec, Loc)>,
     /// `constexpr` written at.
@@ -842,6 +846,8 @@ pub struct Declarator {
     /// The template-id after the qualifier is introduced by `template`
     /// (`friend void Bq<8>::template t<1>();`, [temp.names]/4).
     pub template_kw: bool,
+    /// Span of the `template` keyword when [`Self::template_kw`] is set.
+    pub template_kw_span: Option<Span>,
     /// The operators, innermost (closest to the name) first; the type is
     /// built from the last.
     pub chunks: Vec<Chunk>,
@@ -862,7 +868,7 @@ pub struct Declarator {
     /// its nested-name-specifier starts (invalid when unqualified): the
     /// declaration-extent table's name range (spec/ast.md §19). Set by
     /// the parser; invalid until then.
-    pub id_span: kiln_source::Span,
+    pub id_span: Span,
     /// See `id_span`.
     pub id_qual: Loc,
     /// The name of the last component of the declarator-id's
@@ -914,7 +920,7 @@ pub struct Declarator {
     /// The GNU asm label (`asm("name")` after the declarator, [dcl.asm]
     /// extension): an ordinary, non-empty `StringLiteral` expression and
     /// the extent of its tokens.
-    pub asm_label: Option<(ExprId, kiln_source::Span)>,
+    pub asm_label: Option<(ExprId, Span)>,
     /// A constructor, destructor, conversion-function or operator-function
     /// declarator-id and where it was written (`name` is `None` then).
     pub special: Option<(SpecialName, Loc)>,
@@ -1015,6 +1021,10 @@ pub struct Declarator {
     ///
     /// [`Sema::act_on_specialization_declarator_id`]: crate::Sema::act_on_specialization_declarator_id
     pub spec_id: Option<crate::templ::spec::SpecDeclaratorId>,
+    /// A specialization template-id declarator written without a preceding
+    /// `template<>` header (e.g., `int operator""_x<'1'>()`): diagnosed by
+    /// Sema after qualified-declaration checks (`sema_template_spec_needs_header`).
+    pub missing_spec_header: bool,
     /// A structured binding declaration's `[ identifier-list ]`
     /// ([dcl.struct.bind], [dcl.pre]/6): the declarator has no name then
     /// (a ref-qualifier is its only chunk).
@@ -1188,7 +1198,7 @@ impl Declarator {
             attrs: Vec::new(),
             loc,
             after: Loc::INVALID,
-            id_span: kiln_source::Span::INVALID,
+            id_span: Span::INVALID,
             id_qual: Loc::INVALID,
             qual_last: Loc::INVALID,
             id_link: kiln_ast::written_refs::RefQualifier::NONE,
@@ -1218,6 +1228,7 @@ impl Declarator {
             scope_params: Vec::new(),
             global_qualifier: false,
             template_kw: false,
+            template_kw_span: None,
             virt_override: None,
             virt_final: None,
             pure: None,
@@ -1243,6 +1254,7 @@ impl Declarator {
             attr_mark: (u32::MAX, 0),
             dropped: false,
             spec_id: None,
+            missing_spec_header: false,
             decomp: None,
             friend: false,
             typedef: false,

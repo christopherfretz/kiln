@@ -23,27 +23,60 @@ struct Rt {
   unsigned long size() const { return 1; }
   const char* data() const { return "x"; }
 };
+struct CeView {
+  consteval unsigned long size() const { throw 1; }
+  consteval const char* data() const { throw 1; }
+};
 consteval View thrower() { throw 1; }
+template <int N> consteval View dep_thrower() { throw N; }
+int gv = 1;
+consteval int sq(int x) { return x * x; }
+template <class T> constexpr View esc_view() { (void)sq(gv); return View{"x", 1}; }
 constexpr int deref(const int* p) { return *p; }
 constexpr View null_data() { return View{nullptr, 1}; }
 constexpr View null_size() { return View{"x", static_cast<unsigned long>(deref(nullptr))}; }
 static_assert(true, thrower());
+static_assert(true, (&thrower)());
+static_assert(true, (*&thrower)());
+static_assert(true, CeView{});
 static_assert(sizeof(int) > 0, null_data());
 static_assert(1 + 1 == 2, null_size());
 static_assert(true, Rt{});
 template <int N> void f() {
   static_assert(N > 0, thrower());
+  static_assert(N > 0, (&thrower)());
+  static_assert(N > 0, (*&thrower)());
+  static_assert(N > 0, dep_thrower<N>());
+  static_assert(N > 0, (&dep_thrower<N>)());
+  static_assert(N > 0, CeView{});
+  static_assert(N > 0, esc_view<int>());
+  static_assert(N > 0, (&esc_view<int>)());
   static_assert(N > 0, null_data());
   static_assert(N == 1, Rt{});
   static_assert(true, thrower());
+  static_assert(true, (&thrower)());
+  static_assert(true, (*&thrower)());
 }
 template <class T, class M> struct Holds {
   static_assert(sizeof(T) > 0, M{});
   static_assert(sizeof(T) >= 1, thrower());
+  static_assert(sizeof(T) >= 1, (&thrower)());
+  static_assert(sizeof(T) >= 1, (*&thrower)());
 };
+// An unevaluated static_assert message must not escalate an enclosing
+// immediate-escalating template specialization.
+template <class T> constexpr int no_esc() {
+  static_assert(true, esc_view<int>());
+  static_assert(true, (&esc_view<int>)());
+  static_assert(true, CeView{});
+  return 0;
+}
 // Never instantiated: the condition is not even evaluated.
 template <class T> void never() { static_assert(false, thrower()); }
 template void f<1>();
 Holds<int, Rt> h1;
 Holds<char, View> h2;
-int main() {}
+int main() {
+  int (*p)() = &no_esc<int>;
+  return p();
+}

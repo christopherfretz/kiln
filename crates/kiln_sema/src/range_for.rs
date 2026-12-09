@@ -795,10 +795,12 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
-        let ((b, e), _) = self.capturing(|s| {
-            let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
-            let e = s.begin_end_call(Bef::End, false, range, colon).0;
-            (b, e)
+        let ((b, e), _) = self.discarding_pending_uses(|s| {
+            s.capturing(|s| {
+                let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
+                let e = s.begin_end_call(Bef::End, false, range, colon).0;
+                (b, e)
+            })
         });
         self.rollback_token_less(tl);
         matches!((b, e), (Status::Success, Status::Success))
