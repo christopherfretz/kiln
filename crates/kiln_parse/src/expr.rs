@@ -1880,6 +1880,36 @@ impl Parser<'_, '_> {
         r
     }
 
+    /// Runs [`kiln_sema::Sema::rebuild_member_destructor`] for a computed
+    /// destructor name (`~decltype(...)`, `~typename [: r :]`) that has no
+    /// written member row, refusing any selection attempts it raises with
+    /// `Performer::unswept(SiteKind::TypeHead)` rather than letting them
+    /// escape unplaced or attach to an outer collector.
+    fn rebuild_member_destructor_unswept(
+        &mut self,
+        base: ExprId,
+        destroyed: QualType,
+        qualified: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        let collecting = self.s.push_attempt_collector();
+        let r = self.s.rebuild_member_destructor(base, destroyed, qualified, loc, op_loc, arrow);
+        if collecting {
+            let attempts = self.s.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.s.attach_selection_attempts(
+                    kiln_sema::performer::Performer::unswept(
+                        kiln_sema::performer::SiteKind::TypeHead,
+                    ),
+                    attempts,
+                );
+            }
+        }
+        r
+    }
+
     /// `p->~T()` / `x.~T()` / `p->~X<T>()` after `.`/`->`, at the `~`
     /// ([expr.prim.id.dtor]).
     fn parse_member_destructor_name(&mut self, e: ExprId, loc: Loc, arrow: bool) -> PExpr {
@@ -1894,7 +1924,7 @@ impl Parser<'_, '_> {
                 return None;
             }
             let ty = ty?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         if self.at_kw(Kw::Typename) && self.splice_end(self.pos() + 1).is_some() {
             // `x.~typename [: r :]()`: a splice-type-specifier is a
@@ -1905,7 +1935,7 @@ impl Parser<'_, '_> {
             self.bump();
             let dl = self.loc();
             let ty = self.parse_splice_type()?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_destructor_tilde_identifier);
@@ -1916,7 +1946,9 @@ impl Parser<'_, '_> {
         if self.at(Punct::Less) {
             // `p->~X<T>()`: the simple-template-id names the destroyed
             // class type.
-            let class = self.s.classify_member_destructor_template(e, arrow, None, name, nl);
+            let class = self.collect_wname_attempts(|p| {
+                p.s.classify_member_destructor_template(e, arrow, None, name, nl)
+            });
             if matches!(
                 class,
                 NameClass::Type(..)
@@ -1926,22 +1958,29 @@ impl Parser<'_, '_> {
             ) {
                 let args = self.parse_template_arg_list();
                 if let (NameClass::Undeclared, Some((args, ..))) = (class, &args)
-                    && let Some(r) =
-                        self.s.act_on_dependent_destructor_template(e, arrow, name, args, nl, loc)
+                    && let Some(r) = self.collect_wname_attempts(|p| {
+                        p.s.act_on_dependent_destructor_template(e, arrow, name, args, nl, loc)
+                    })
                 {
                     return Some(r);
                 }
                 self.s.diagnose_destructor_non_template(e, arrow, false, class, name, nl);
                 return None;
             }
-            return match self.parse_template_id_rest(class, name, nl) {
-                Ok(TemplateIdRef::Type(t)) => {
-                    Some(self.s.act_on_member_destructor_type_q(e, None, t, tl, nl, loc, arrow))
-                }
+            let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+            self.push_wname_attempts(attempts);
+            return match res {
+                Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
+                    p.s.act_on_member_destructor_type_q(e, None, t, tl, nl, loc, arrow)
+                })),
                 _ => None,
             };
         }
-        Some(self.s.act_on_member_destructor(e, name, tl, nl, loc, arrow))
+        Some(
+            self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor(e, name, tl, nl, loc, arrow)
+            }),
+        )
     }
 
     /// The member designator after `.`/`->` (the operator token at `loc`
@@ -2050,7 +2089,9 @@ impl Parser<'_, '_> {
             if self.at(Punct::Less) {
                 // `p->N::C<int>::~C<int>()`: the simple-template-id names
                 // the destroyed class type.
-                let class = self.s.classify_member_destructor_template(e, arrow, Some(q), name, nl);
+                let class = self.collect_wname_attempts(|p| {
+                    p.s.classify_member_destructor_template(e, arrow, Some(q), name, nl)
+                });
                 if matches!(
                     class,
                     NameClass::Type(..)
@@ -2062,7 +2103,9 @@ impl Parser<'_, '_> {
                     self.s.diagnose_destructor_non_template(e, arrow, true, class, name, nl);
                     return None;
                 }
-                return match self.parse_template_id_rest(class, name, nl) {
+                let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+                self.push_wname_attempts(attempts);
+                return match res {
                     Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
                         p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
                     })),
@@ -2234,30 +2277,7 @@ impl Parser<'_, '_> {
         } else {
             None
         };
-        let first = self.ident()?;
-        let fl = self.bump().span.lo;
-        let first_ty = if self.pos() < cc {
-            // `p->A<int>::~A<int>()`.
-            let t = self.parse_pseudo_dtor_template_id(qual, first, fl);
-            if t.is_none() {
-                // Diagnosed: recover past `:: ~ Q [<args>]`.
-                self.bump();
-                self.bump();
-                if self.ident().is_some() {
-                    self.bump();
-                    if self.at(Punct::Less) {
-                        let _ = self.parse_template_arg_list();
-                    }
-                }
-                return None;
-            }
-            t
-        } else {
-            None
-        };
-        if self.s.records_written_refs() {
-            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link);
-        }
+        let (first, fl, first_ty) = self.parse_pseudo_dtor_first(qual, cc, link)?;
         self.bump();
         let tl = self.bump().span.lo;
         if self.at_kw(Kw::Decltype) {
@@ -2270,7 +2290,7 @@ impl Parser<'_, '_> {
                 return None;
             }
             let ty = ty?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_destructor_tilde_identifier);
@@ -2280,34 +2300,87 @@ impl Parser<'_, '_> {
         // `Q`, recorded with the expression: the destroyed type.
         self.note_wname_dtor(tl, nl, link);
         let destroyed = if self.at(Punct::Less) {
-            Some(self.parse_pseudo_dtor_template_id(qual, name, nl)?)
+            let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, name, nl);
+            self.push_wname_attempts(attempts);
+            Some(t?)
         } else {
             None
         };
         if first_ty.is_some() || destroyed.is_some() {
-            return Some(self.s.act_on_pseudo_destructor_type_q(
-                e,
-                qual,
-                (first, fl),
-                first_ty,
-                name,
-                destroyed,
-                tl,
-                nl,
-                loc,
-                arrow,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_pseudo_destructor_type_q(
+                    e,
+                    qual,
+                    (first, fl),
+                    first_ty,
+                    name,
+                    destroyed,
+                    tl,
+                    nl,
+                    loc,
+                    arrow,
+                )
+            }));
         }
-        Some(self.s.act_on_member_destructor_q(
-            e,
-            qual,
-            Some((first, fl)),
-            name,
-            tl,
-            nl,
-            loc,
-            arrow,
-        ))
+        Some(self.collect_wname_attempts(|p| {
+            p.s.act_on_member_destructor_q(e, qual, Some((first, fl)), name, tl, nl, loc, arrow)
+        }))
+    }
+
+    /// Parses and records the first type-name `F` (possibly a
+    /// simple-template-id) of a pseudo-destructor-name `p->[S::]F::~Q`,
+    /// attaching any selection attempts raised by `F<args>` to `F`'s written
+    /// type row.
+    fn parse_pseudo_dtor_first(
+        &mut self,
+        qual: Option<kiln_sema::using::Qualifier>,
+        cc: usize,
+        link: RefQualifier,
+    ) -> Option<(kiln_source::symbol::Symbol, Loc, Option<QualType>)> {
+        let first = self.ident()?;
+        let fl = self.bump().span.lo;
+        let mut first_attempts = Vec::new();
+        let first_ty = if self.pos() < cc {
+            // `p->A<int>::~A<int>()`.
+            let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, first, fl);
+            if t.is_none() {
+                if !attempts.is_empty() {
+                    self.s.attach_selection_attempts(
+                        kiln_sema::performer::Performer::unswept(
+                            kiln_sema::performer::SiteKind::TypeHead,
+                        ),
+                        attempts,
+                    );
+                }
+                // Diagnosed: recover past `:: ~ Q [<args>]`.
+                self.bump();
+                self.bump();
+                if self.ident().is_some() {
+                    self.bump();
+                    if self.at(Punct::Less) {
+                        let _ = self.parse_template_arg_list();
+                    }
+                }
+                return None;
+            }
+            first_attempts = attempts;
+            t
+        } else {
+            None
+        };
+        let first_id = if self.s.records_written_refs() {
+            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link)
+        } else {
+            None
+        };
+        if !first_attempts.is_empty() {
+            let performer = first_id.map_or(
+                kiln_sema::performer::Performer::unswept(kiln_sema::performer::SiteKind::TypeHead),
+                |id| kiln_sema::performer::Performer::written_type(id, fl),
+            );
+            self.s.attach_selection_attempts(performer, first_attempts);
+        }
+        Some((first, fl, first_ty))
     }
 
     /// Records the first type-name `F` of a pseudo-destructor-name
@@ -2319,7 +2392,7 @@ impl Parser<'_, '_> {
         fl: Loc,
         first_ty: Option<QualType>,
         link: RefQualifier,
-    ) {
+    ) -> Option<kiln_ast::written_refs::WrittenRefId> {
         let ty = first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first));
         let span = self.token_span_at(fl);
         let lookup = qual
@@ -2329,7 +2402,9 @@ impl Parser<'_, '_> {
             self.s.note_written_type_found(span, ty, None, RefRole::Type, link, lookup)
         {
             self.last_tname = Some(id);
+            return Some(id);
         }
+        None
     }
 
     /// The simple-template-id `name<args>` of a pseudo-destructor-name
@@ -2338,35 +2413,44 @@ impl Parser<'_, '_> {
     /// the template is looked up in `S` (4.2), or where the expression is
     /// when there is no `S` (4.3); with a dependent `S` the type is
     /// `S::template name<args>`, resolved at instantiation (WP-1155).
-    /// `None` after a diagnostic.
+    /// Returns `(None, attempts)` after a diagnostic, carrying only the
+    /// template-id's own selection attempts (never attempts from its template
+    /// argument list).
     fn parse_pseudo_dtor_template_id(
         &mut self,
         qual: Option<kiln_sema::using::Qualifier>,
         name: kiln_source::symbol::Symbol,
         nl: Loc,
-    ) -> Option<QualType> {
+    ) -> (Option<QualType>, kiln_sema::AttemptBuf) {
         if let Some(q) = qual
             && self.s.is_dependent_ctx(q.ctx)
         {
-            let (args, _, _) = self.parse_template_arg_list()?;
+            let Some((args, _, _)) = self.parse_template_arg_list() else {
+                return (None, Vec::new());
+            };
             let l = self.s.ast.types.arg_list(&args);
-            return Some(self.s.act_dependent_name(
-                q.nns,
-                name,
-                Some(l),
-                kiln_ast::types::TagKeyword::None,
-            ));
+            return (
+                Some(self.s.act_dependent_name(
+                    q.nns,
+                    name,
+                    Some(l),
+                    kiln_ast::types::TagKeyword::None,
+                )),
+                Vec::new(),
+            );
         }
         let class = self.s.classify_pseudo_destructor_template(qual, name);
         if !matches!(class, NameClass::TypeTemplate(_)) {
             let _ = self.parse_template_arg_list();
             self.s.diagnose_pseudo_destructor_non_template(class, name, nl);
-            return None;
+            return (None, Vec::new());
         }
-        match self.parse_template_id_rest(class, name, nl) {
+        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+        let ty = match res {
             Ok(TemplateIdRef::Type(t)) => Some(t),
             _ => None,
-        }
+        };
+        (ty, attempts)
     }
 
     /// True at a nested-name-specifier after `.`/`->`: `::`, `N::`,
@@ -2945,16 +3029,9 @@ impl Parser<'_, '_> {
             let nl = self.bump().span.lo;
             self.note_wname_dtor(tl, nl, link);
             let this = self.s.act_on_implicit_this(begin);
-            return Some(self.s.act_on_member_destructor_q(
-                this,
-                Some(q),
-                None,
-                name,
-                tl,
-                nl,
-                begin,
-                true,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor_q(this, Some(q), None, name, tl, nl, begin, true)
+            }));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_expected_unqualified_id);

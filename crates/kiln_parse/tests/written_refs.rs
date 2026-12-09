@@ -29072,3 +29072,245 @@ void inst_nondep() { tmpl_nondep<int>(); }
         );
     });
 }
+
+/// Explicit member destructor calls (unqualified, qualified, dot/arrow,
+/// typedef/using-alias, alias template, class completed earlier, implicit
+/// `this`, `~decltype(...)`, and pseudo-destructor) attach their own class
+/// completion `PartialMatch` keys to the destructor's `written:member` row (or
+/// refuse `~decltype(...)` with `unswept:type-head`), while nested decoy
+/// template arguments inside a destructor template-id attach strictly to their
+/// own inner `written:template` row across C++17, C++20, and C++23.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn selection_place_member_destructor_calls_and_decoy_args() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let src = "\
+template <class T> struct SP { int a; };
+template <class T> struct SP<T*> { int a; int b; };
+template <class T> using AliasSP = SP<T>;
+template <class T, unsigned long N> struct P { int v = N; };
+template <class T, unsigned long N> struct P<T*, N> { int v = N; int w = 0; };
+template <unsigned long N> using IntN = int;
+struct T1 {}; struct T2 {}; struct T3 {}; struct T4 {}; struct T5 {};
+struct T6 {}; struct T7 {}; struct T8 {}; struct T9 {}; struct T10 {};
+struct T11 {}; struct T12 {}; struct T13 {}; struct T14 {}; struct T15 {};
+struct T16 {}; struct T17 {}; struct T18 {}; struct T19 {}; struct T20 {};
+
+using AliasUsing = SP<T8*>;
+typedef SP<T9*> AliasTypedef;
+SP<T10*> completed_earlier;
+SP<T12*> make_t12();
+
+void ptr_tid(SP<T1*>* p) { p->~SP<T1*>(); }
+void ptr_bare(SP<T2*>* p) { p->~SP(); }
+void ref_tid(SP<T3*>& r) { r.~SP<T3*>(); }
+void ref_bare(SP<T4*>& r) { r.~SP(); }
+void qual_ptr_tid(SP<T5*>* p) { p->SP<T5*>::~SP<T5*>(); }
+void qual_ptr_bare(SP<T6*>* p) { p->SP<T6*>::~SP(); }
+void qual_ref_tid(SP<T7*>& r) { r.SP<T7*>::~SP<T7*>(); }
+void alias_dtor(SP<T8*>* p, SP<T9*>& r) { p->~AliasUsing(); r.~AliasTypedef(); }
+void repeat_dtor(SP<T10*>* p) { p->~SP<T10*>(); }
+void alias_tpl_dtor(SP<T11*>* p) { p->~AliasSP<T11*>(); }
+void decltype_dtor(SP<T12*>* p) { p->~decltype(make_t12())(); }
+void decoy_unqual(P<T13*, 8>* p) { p->~P<T13*, sizeof(SP<T14*>)>(); }
+void decoy_qual(P<T15*, 8>* p) { p->P<T15*, sizeof(SP<T16*>)>::~P<T15*, sizeof(SP<T17*>)>(); }
+void decoy_pseudo(int* ip) { ip->IntN<sizeof(SP<T18*>)>::~IntN<sizeof(SP<T19*>)>(); }
+struct Derived : SP<T20*> { void f() { SP<T20*>::~SP(); } };
+";
+
+    let col_of = |line: u32, needle: &str| -> u32 {
+        let text = src.lines().nth((line - 1) as usize).expect("source line");
+        let idx = text.find(needle).unwrap_or_else(|| panic!("missing `{needle}` on line {line}"));
+        (idx + 1) as u32
+    };
+    let rcol_of = |line: u32, needle: &str| -> u32 {
+        let text = src.lines().nth((line - 1) as usize).expect("source line");
+        let idx = text.rfind(needle).unwrap_or_else(|| panic!("missing `{needle}` on line {line}"));
+        (idx + 1) as u32
+    };
+
+    for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            std,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                refs.misheaded_attempt_links().is_empty(),
+                "{std:?}: unexpected misheaded links:\n{dump}"
+            );
+            assert!(
+                !dump.lines().any(|l| l.ends_with("place=unplaced")),
+                "{std:?}: no member destructor key may be Unplaced:\n{dump}"
+            );
+            for (kid, k) in refs.subst_keys() {
+                if k.kind == SubstKind::PartialMatch {
+                    assert_ne!(
+                        refs.subst_place_incomplete(kid),
+                        Some(PlaceIncomplete::Unplaced),
+                        "{std:?}: key {kid:?} must never be Unplaced:\n{dump}"
+                    );
+                }
+            }
+
+            let places_for = |tmpl: &str, arg: &str| -> Vec<String> {
+                dump.lines()
+                    .filter_map(|l| {
+                        let rest = l.strip_prefix("keys  key=")?;
+                        let (k, p) = rest.split_once(" place=")?;
+                        (k.contains(tmpl) && k.contains(arg) && !p.starts_with("unplaced"))
+                            .then(|| p.to_owned())
+                    })
+                    .collect()
+            };
+
+            let expect_exact = |tmpl: &str, arg: &str, want: Vec<String>| {
+                let got = places_for(tmpl, arg);
+                assert_eq!(
+                    got, want,
+                    "{std:?}: {tmpl}{arg} places mismatch: got {got:?}, want {want:?}\n{dump}"
+                );
+            };
+
+            // Line 17: `void ptr_tid(SP<T1*>* p) { p->~SP<T1*>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T1 *>",
+                vec![format!("written:member@t.cpp:17:{}", col_of(17, "~SP") + 1)],
+            );
+            // Line 18: `void ptr_bare(SP<T2*>* p) { p->~SP(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T2 *>",
+                vec![format!("written:member@t.cpp:18:{}", col_of(18, "~SP") + 1)],
+            );
+            // Line 19: `void ref_tid(SP<T3*>& r) { r.~SP<T3*>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T3 *>",
+                vec![format!("written:member@t.cpp:19:{}", col_of(19, "~SP") + 1)],
+            );
+            // Line 20: `void ref_bare(SP<T4*>& r) { r.~SP(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T4 *>",
+                vec![format!("written:member@t.cpp:20:{}", col_of(20, "~SP") + 1)],
+            );
+            // Line 21: `void qual_ptr_tid(SP<T5*>* p) { p->SP<T5*>::~SP<T5*>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T5 *>",
+                vec![
+                    format!("written:member@t.cpp:21:{}", col_of(21, "~SP") + 1),
+                    format!("written:nns@t.cpp:21:{}", col_of(21, "->SP") + 2),
+                ],
+            );
+            // Line 22: `void qual_ptr_bare(SP<T6*>* p) { p->SP<T6*>::~SP(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T6 *>",
+                vec![
+                    format!("written:member@t.cpp:22:{}", col_of(22, "~SP") + 1),
+                    format!("written:nns@t.cpp:22:{}", col_of(22, "->SP") + 2),
+                ],
+            );
+            // Line 23: `void qual_ref_tid(SP<T7*>& r) { r.SP<T7*>::~SP<T7*>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T7 *>",
+                vec![
+                    format!("written:member@t.cpp:23:{}", col_of(23, "~SP") + 1),
+                    format!("written:nns@t.cpp:23:{}", col_of(23, ".SP") + 1),
+                ],
+            );
+            // Line 24: `void alias_dtor(SP<T8*>* p, SP<T9*>& r) { p->~AliasUsing(); r.~AliasTypedef(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T8 *>",
+                vec![format!("written:member@t.cpp:24:{}", col_of(24, "~AliasUsing") + 1)],
+            );
+            expect_exact(
+                "partial:SP@",
+                "<T9 *>",
+                vec![format!("written:member@t.cpp:24:{}", col_of(24, "~AliasTypedef") + 1)],
+            );
+            // Line 14 + Line 25: class completed earlier, then destructor called
+            expect_exact(
+                "partial:SP@",
+                "<T10 *>",
+                vec![
+                    format!("written:member@t.cpp:25:{}", col_of(25, "~SP") + 1),
+                    "written:template@t.cpp:14:1".to_owned(),
+                ],
+            );
+            // Line 26: `void alias_tpl_dtor(SP<T11*>* p) { p->~AliasSP<T11*>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T11 *>",
+                vec![format!("written:member@t.cpp:26:{}", col_of(26, "~AliasSP") + 1)],
+            );
+            // Line 27: `void decltype_dtor(SP<T12*>* p) { p->~decltype(make_t12())(); }`
+            assert!(
+                dump.lines()
+                    .any(|l| l.contains("<T12 *>") && l.contains("reason=unswept:type-head")),
+                "{std:?}: ~decltype(...) must refuse with unswept:type-head:\n{dump}"
+            );
+            // Line 28: `void decoy_unqual(P<T13*, 8>* p) { p->~P<T13*, sizeof(SP<T14*>)>(); }`
+            expect_exact(
+                "partial:P@",
+                "<T13 *, 8UL>",
+                vec![format!("written:member@t.cpp:28:{}", col_of(28, "~P") + 1)],
+            );
+            expect_exact(
+                "partial:SP@",
+                "<T14 *>",
+                vec![format!("written:template@t.cpp:28:{}", col_of(28, "SP<T14"))],
+            );
+            // Line 29: `void decoy_qual(P<T15*, 8>* p) { p->P<T15*, sizeof(SP<T16*>)>::~P<T15*, sizeof(SP<T17*>)>(); }`
+            expect_exact(
+                "partial:P@",
+                "<T15 *, 8UL>",
+                vec![
+                    format!("written:member@t.cpp:29:{}", col_of(29, "~P") + 1),
+                    format!("written:nns@t.cpp:29:{}", col_of(29, "->P") + 2),
+                ],
+            );
+            expect_exact(
+                "partial:SP@",
+                "<T16 *>",
+                vec![format!("written:template@t.cpp:29:{}", col_of(29, "SP<T16"))],
+            );
+            expect_exact(
+                "partial:SP@",
+                "<T17 *>",
+                vec![format!("written:template@t.cpp:29:{}", col_of(29, "SP<T17"))],
+            );
+            // Line 30: `void decoy_pseudo(int* ip) { ip->IntN<sizeof(SP<T18*>)>::~IntN<sizeof(SP<T19*>)>(); }`
+            expect_exact(
+                "partial:SP@",
+                "<T18 *>",
+                vec![format!("written:template@t.cpp:30:{}", col_of(30, "SP<T18"))],
+            );
+            expect_exact(
+                "partial:SP@",
+                "<T19 *>",
+                vec![format!("written:template@t.cpp:30:{}", col_of(30, "SP<T19"))],
+            );
+            // Line 31: `struct Derived : SP<T20*> { void f() { SP<T20*>::~SP(); } };`
+            expect_exact(
+                "partial:SP@",
+                "<T20 *>",
+                vec![
+                    format!("written:base@t.cpp:31:{}", col_of(31, "SP<T20")),
+                    format!("written:nns@t.cpp:31:{}", rcol_of(31, "SP<T20")),
+                ],
+            );
+        });
+    }
+}

@@ -40,13 +40,21 @@ impl Parser<'_, '_> {
         let res = f(self);
         if collecting {
             let attempts = self.s.pop_attempt_collector();
-            for a in attempts {
-                if !self.wname_attempts.contains(&a) {
-                    self.wname_attempts.push(a);
-                }
-            }
+            self.push_wname_attempts(attempts);
         }
         res
+    }
+
+    /// Appends already-collected selection attempts (for example from a
+    /// destructor template-id's own resolution) for attachment to the
+    /// enclosing [`Self::with_written_name`] row.
+    #[inline]
+    pub(crate) fn push_wname_attempts(&mut self, attempts: kiln_sema::AttemptBuf) {
+        for a in attempts {
+            if !self.wname_attempts.contains(&a) {
+                self.wname_attempts.push(a);
+            }
+        }
     }
 
     /// Runs `f` (an id-expression or member access parse) and records the
