@@ -30,12 +30,12 @@ use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
     PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
+    RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
     SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
     SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
     SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
+use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -336,6 +336,19 @@ pub(crate) struct CarriedLookupCheck {
     pub(crate) recorded: u32,
 }
 
+/// A failed deduction or partial specialization match that is neither
+/// committed as a key nor charged to an enclosing key (verifier-only,
+/// WP-4979).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DroppedAttempt {
+    /// `Deduction` or `PartialMatch`.
+    pub(crate) kind: SubstKind,
+    /// The function template or partial specialization (first declaration).
+    pub(crate) template: DeclId,
+    /// Where the attempt was made.
+    pub(crate) loc: Loc,
+}
+
 #[derive(Debug)]
 pub(crate) struct FailedAttemptCheck {
     pub(crate) owner: DeclId,
@@ -566,6 +579,11 @@ pub(crate) struct KeyScopes {
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
     /// discarded attempts (WP-4670 PR 5).
     pub(crate) non_attempt_spec_misses: Option<FxHashSet<(DeclId, Loc)>>,
+    /// Verifier-only ledger of failed function template deductions and
+    /// partial specialization matches that buffered evidence but lost their
+    /// key to a recording gap and had no enclosing key to charge (WP-4979):
+    /// the attempt is lost.
+    pub(crate) dropped_attempts: Option<Vec<DroppedAttempt>>,
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
@@ -802,6 +820,7 @@ fn deduction_delegations_cover(
 }
 
 fn rows_cover_written_binding(
+    ast: &Ast,
     rows: &[SubstRef],
     entry: WrittenRefId,
     entity: Option<DeclId>,
@@ -810,10 +829,196 @@ fn rows_cover_written_binding(
 ) -> bool {
     rows.iter().any(|row| {
         row.entry == entry
-            && row.entity == entity
-            && row.found == found
+            && same_opt_fn_modulo_redecl(ast, row.entity, entity)
+            && same_opt_fn_modulo_redecl(ast, row.found, found)
             && (row.flags & SPEC_BUILTIN != 0) == builtin
     })
+}
+
+/// Whether `a` and `b` name the same function or function template and
+/// differ at most in which of its redeclarations lookup or overload
+/// resolution reached, with nothing between the two that can change a
+/// substitution (spec/ast.md §18.14.12, WP-4985). A repeat of a committed
+/// identity made after a redeclaration names the declaration visible at
+/// that point; the two compare equal only when [`redecl_states_agree`]:
+/// what the earlier and the later declaration each carry, merged along the
+/// chain up to it, is the same. A using-shadow and every other kind of
+/// declaration compare by identity.
+fn same_fn_modulo_redecl(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    if a == b {
+        return true;
+    }
+    let is_fn = |d: DeclId| {
+        let kind = ast.decls.get(d).kind();
+        kind.is_function() || kind == DeclKind::FunctionTemplate
+    };
+    if !is_fn(a) || !is_fn(b) || ast.first(a) != ast.first(b) {
+        return false;
+    }
+    let (early, late) = if ast.self_and_prev(b).any(|r| r == a) {
+        (a, b)
+    } else if ast.self_and_prev(a).any(|r| r == b) {
+        (b, a)
+    } else {
+        return false;
+    };
+    redecl_states_agree(ast, early, late)
+}
+
+/// Whether the later redeclaration `late` of a function or function
+/// template carries the same substitution-relevant state as the earlier
+/// `early`. The recorded failure reason cannot vouch for it (one reason can
+/// be recorded for runs that failed for different causes), so the
+/// declarations must. What a redeclaration can add, and how each is
+/// compared:
+/// - default arguments ([dcl.fct.default]/4, merged into each
+///   redeclaration): compared parameter by parameter, as the default each
+///   declaration's parameter carries (or awaits), so a default that
+///   changes arity or viability is a difference;
+/// - default template arguments ([temp.param]/12, inherited): compared by
+///   the parameter that owns each visible default;
+/// - a definition, when a call needs it: a deduced return type
+///   ([dcl.spec.auto.general]/11), a `constexpr` or `consteval` function
+///   ([expr.const]/5.3), an explicitly defaulted function (its
+///   `constexpr`ness and exception specification come from the
+///   definition); compared by whether each declaration sees one;
+/// - attributes (an added `unavailable`, `enable_if`, `diagnose_if` or
+///   `deprecated` can change a use): any attribute on a redeclaration
+///   after `early` up to `late` is a difference;
+/// - `noexcept`, `= delete`, `constexpr`, `consteval`, `explicit`, a
+///   requires-clause and the return type (other than a placeholder) cannot
+///   change: a redeclaration must repeat them or may not give them
+///   ([except.spec]/4, [dcl.fct.def.delete]/4, [dcl.constexpr]/1,
+///   [temp.over.link], [dcl.fct]/1); a redeclaration that differs is
+///   ill-formed, not a repeat to compare.
+///
+/// A plain declaration, or a definition of any other function, agrees.
+fn redecl_states_agree(ast: &Ast, early: DeclId, late: DeclId) -> bool {
+    let function_of = |d: DeclId| {
+        if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+            ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d)
+        } else {
+            d
+        }
+    };
+    let (fe, fl) = (function_of(early), function_of(late));
+    let params = |f: DeclId| -> Vec<DeclId> {
+        ast.decls
+            .function(f)
+            .map(|x| ast.lists.iter::<DeclId>(x.params).collect())
+            .unwrap_or_default()
+    };
+    let default_of = |p: DeclId| {
+        ast.decls
+            .param(p)
+            .map(|x| (x.default_arg, x.flags & kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING != 0))
+    };
+    let (pe, pl) = (params(fe), params(fl));
+    if pe.len() != pl.len() || pe.iter().zip(&pl).any(|(&x, &y)| default_of(x) != default_of(y)) {
+        return false;
+    }
+    let template_params = |t: DeclId| -> Vec<DeclId> {
+        ast.template_info(t)
+            .map(|i| ast.lists.iter::<DeclId>(ast.templates.param_list(i.params).params).collect())
+            .unwrap_or_default()
+    };
+    let default_owner = |p: DeclId| {
+        if ast.templates.defaults.contains(p) {
+            Some(p)
+        } else {
+            ast.templates.inherited_defaults.get(p).copied()
+        }
+    };
+    let (te, tl) = (template_params(early), template_params(late));
+    if te.len() != tl.len()
+        || te.iter().zip(&tl).any(|(&x, &y)| default_owner(x) != default_owner(y))
+    {
+        return false;
+    }
+    let between = || ast.self_and_prev(late).take_while(|&r| r != early);
+    if between().any(|r| {
+        ast.attrs.of_decl(r) != ListId::EMPTY || ast.attrs.of_decl(function_of(r)) != ListId::EMPTY
+    }) {
+        return false;
+    }
+    let needs_definition = ast.self_and_prev(fl).any(|r| {
+        let ty_undeduced = ast
+            .decls
+            .get(r)
+            .ty()
+            .is_some_and(|t| ast.types.flags(t.ty()).intersects(TypeFlags::UNDEDUCED));
+        ast.decls.function(r).is_some_and(|x| {
+            ty_undeduced
+                || x.spec.return_deduced()
+                || x.spec.constexpr_kind() != ConstexprKind::None
+                || x.spec.defaulted() != kiln_ast::decl::Defaulted::No
+        })
+    });
+    if needs_definition {
+        let definition = ast.definition(fl);
+        let sees_definition = |f: DeclId| ast.self_and_prev(f).any(|r| Some(r) == definition);
+        if sees_definition(fe) != sees_definition(fl) {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_opt_fn_modulo_redecl(ast: &Ast, a: Option<DeclId>, b: Option<DeclId>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same_fn_modulo_redecl(ast, a, b),
+        _ => a == b,
+    }
+}
+
+/// Whether two interned route records hold the same looked-up names, flags
+/// and routes, a route's `found` compared by [`same_fn_modulo_redecl`] and
+/// its kind exactly. The routes are a set (§18.12.3: a redeclaration can
+/// move a candidate in the newest-first order), so they match as multisets.
+fn routes_equal_modulo_fn_redecl(ast: &Ast, a: Option<RouteSetId>, b: Option<RouteSetId>) -> bool {
+    let (Some(x), Some(y)) = (a, b) else { return a == b };
+    if x == y {
+        return true;
+    }
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() != ry.len()
+    {
+        return false;
+    }
+    let mut used = vec![false; ry.len()];
+    rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    })
+}
+
+/// Whether keyed rows `a` and `b` agree on every field, naming a found
+/// function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
+fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    if a == b {
+        return true;
+    }
+    let SubstRef { entry, entity, found, adl, udir, naming_class, routes, flags, how } = *a;
+    entry == b.entry
+        && adl == b.adl
+        && udir == b.udir
+        && naming_class == b.naming_class
+        && flags == b.flags
+        && how == b.how
+        && same_opt_fn_modulo_redecl(ast, entity, b.entity)
+        && same_opt_fn_modulo_redecl(ast, found, b.found)
+        && routes_equal_modulo_fn_redecl(ast, routes, b.routes)
+}
+
+/// [`subst_row_equal_modulo_fn_redecl`] over two row runs, in order.
+fn subst_rows_equal_modulo_fn_redecl(ast: &Ast, a: &[SubstRef], b: &[SubstRef]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| subst_row_equal_modulo_fn_redecl(ast, x, y))
 }
 
 /// Whether a shadow `Skip` repeat's buffered delegations are consistent with
@@ -892,6 +1097,7 @@ impl Sema<'_, '_> {
         self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
+        self.key_scopes.dropped_attempts = verify.then(Vec::new);
         if !verify {
             self.key_scopes.shadow_failed_repeats.clear();
         }
@@ -1213,6 +1419,36 @@ impl Sema<'_, '_> {
             .scopes
             .get(id.0 as usize)
             .is_some_and(|s| !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+    }
+
+    /// Whether open scope `id` can lose its key only to a recording gap
+    /// (WP-4979): it buffered evidence, and none of the reasons that make an
+    /// attempt's result unfit for a key applies — a new closure (`!stable`),
+    /// a diagnosed error, the instantiation depth limit, dependent `args`, a
+    /// shadow replay, or the attempt-key table limit (§18.14.12). Such an
+    /// attempt that still commits no key must charge its caller.
+    pub(crate) fn key_scope_droppable(
+        &self,
+        id: KeyScopeId,
+        stable: bool,
+        args: Option<ArgListId>,
+    ) -> bool {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
+        let dependent = args.is_some_and(|a| {
+            self.ast
+                .types
+                .arg_list_flags(a)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        });
+        has_evidence
+            && stable
+            && !dependent
+            && !s.shadow_dependent
+            && !self.inst.fatal
+            && self.diags.error_count() == s.errors
+            && self.key_scopes.shadow_alias_replays == 0
+            && !self.ast.written_refs.subst_attempt_limit_reached()
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -2974,8 +3210,10 @@ impl Sema<'_, '_> {
             let same_explicit =
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
-                let rows_covered =
-                    s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
+                let committed = self.ast.written_refs.subst_rows(existing);
+                let rows_covered = s.rows.iter().all(|r| {
+                    committed.iter().any(|c| subst_row_equal_modulo_fn_redecl(&self.ast, c, r))
+                });
                 let delegs_covered = s
                     .delegations
                     .iter()
@@ -3039,6 +3277,13 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
         {
+            // A row naming another redeclaration of the same found function
+            // or function template is the same row (WP-4985).
+            let rows_differ = !subst_rows_equal_modulo_fn_redecl(
+                &self.ast,
+                self.ast.written_refs.subst_rows(existing),
+                &s.rows,
+            );
             let refs = &mut self.ast.written_refs;
             let prev = *refs.subst_key(existing);
             let same_failure = match (failure, refs.subst_fail(existing)) {
@@ -3068,7 +3313,7 @@ impl Sema<'_, '_> {
                 || s.poisoned
                 || self.inst.fatal
                 || self.diags.error_count() != s.errors
-                || refs.subst_rows(existing) != s.rows.as_slice()
+                || rows_differ
                 || refs.subst_delegations(existing) != s.delegations.as_slice()
                 || !same_failure;
             if differs {
@@ -4685,7 +4930,8 @@ impl Sema<'_, '_> {
             return;
         }
         let refs = &self.ast.written_refs;
-        let rows_differ = refs.subst_rows(existing) != s.rows.as_slice();
+        let rows_differ =
+            !subst_rows_equal_modulo_fn_redecl(&self.ast, refs.subst_rows(existing), &s.rows);
         let delegations_differ = !shadow_repeat_delegations_consistent(
             refs.subst_delegations(existing),
             s.delegations.as_slice(),
@@ -4715,19 +4961,21 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            let refs = &mut self.ast.written_refs;
-            let previous = *refs.subst_key(existing);
+            let committed = self.ast.written_refs.subst_rows(existing);
             let binding_differs = s.rows.iter().any(|r| {
                 let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
                 concrete
                     && !rows_cover_written_binding(
-                        refs.subst_rows(existing),
+                        &self.ast,
+                        committed,
                         r.entry,
                         r.entity,
                         r.found,
                         r.flags & SPEC_BUILTIN != 0,
                     )
             });
+            let refs = &mut self.ast.written_refs;
+            let previous = *refs.subst_key(existing);
             if previous.outcome != SubstOutcome::Failed
                 || binding_differs
                 || (previous.unaccounted() == Some(0)
@@ -5006,6 +5254,7 @@ impl Sema<'_, '_> {
             let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
             concrete
                 && !rows_cover_written_binding(
+                    &self.ast,
                     previous,
                     r.entry,
                     r.entity,
@@ -5049,15 +5298,16 @@ impl Sema<'_, '_> {
         // arguments. Match Skip-mode coverage against the first run's key.
         for &event in &s.events {
             if let ScopeEvent::Twin(id, kind) = event {
-                let row = refs.spec(id);
+                let row = *self.ast.written_refs.spec(id);
                 if !rows_cover_written_binding(
-                    refs.subst_rows(existing),
+                    &self.ast,
+                    self.ast.written_refs.subst_rows(existing),
                     row.entry,
                     row.entity,
                     row.found,
                     row.flags & SPEC_BUILTIN != 0,
                 ) {
-                    refs.update_spec(id, |r| r.unkeyed |= kind.bit());
+                    self.ast.written_refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                 }
             }
         }
@@ -5618,6 +5868,28 @@ impl Sema<'_, '_> {
         })?;
         let id = KeyScopeId(u32::try_from(index).ok()?);
         self.key_scope_records(id).then(|| self.key_scope_mark_for(id))
+    }
+
+    /// A failed `kind` attempt (`Deduction` or `PartialMatch`) of
+    /// `template` at `loc` buffered evidence but lost its key to a recording
+    /// gap (§18.14.12): its caller's answer depends on a run nobody can read, so
+    /// the caller is charged a miss. With no recording caller the attempt is
+    /// lost, a verifier fault (WP-4979).
+    pub(crate) fn note_dropped_attempt(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        caller: Option<KeyScopeMark>,
+        loc: Loc,
+    ) {
+        let charged = caller.is_some_and(|m| {
+            self.key_scopes.scopes.get(m.index as usize).is_some_and(|s| s.serial == m.serial)
+                && self.key_scope_records(KeyScopeId(m.index))
+        });
+        self.note_rejected_deduction_miss(caller);
+        if !charged && let Some(v) = &mut self.key_scopes.dropped_attempts {
+            v.push(DroppedAttempt { kind, template, loc });
+        }
     }
 
     /// The rejected deduction's evidence cannot commit with its own key.
@@ -6273,6 +6545,7 @@ impl Sema<'_, '_> {
             return;
         };
         if !rows_cover_written_binding(
+            &self.ast,
             self.ast.written_refs.subst_rows(existing),
             entry,
             entity,
@@ -6674,7 +6947,7 @@ impl Sema<'_, '_> {
         // ordinary row is restored from the conversion check.
         if self.key_scope_records(owner)
             && !s.shadow_failed
-            && rows_cover_written_binding(&s.rows, entry, entity, found, builtin)
+            && rows_cover_written_binding(&self.ast, &s.rows, entry, entity, found, builtin)
         {
             return true;
         }
@@ -6682,7 +6955,7 @@ impl Sema<'_, '_> {
         let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
             return false;
         };
-        rows_cover_written_binding(t.subst_rows(key), entry, entity, found, builtin)
+        rows_cover_written_binding(&self.ast, t.subst_rows(key), entry, entity, found, builtin)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
@@ -6947,6 +7220,68 @@ mod tests {
                 extra: unit.raw(),
             };
             assert!(!s.is_errored_written_substitution(Some(other)));
+        });
+    }
+
+    /// WP-4979: a failed deduction or partial match that reached written
+    /// names but committed no key must be charged to a recording enclosing
+    /// key. With no caller (the old behaviour for a failure inside a qualified
+    /// dependent template-id) the verifier fails; a recording caller is
+    /// charged one miss instead and the verifier stays quiet.
+    #[test]
+    fn verifies_dropped_attempts_are_charged() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("d.cpp", "f(1);".to_owned()).unwrap();
+            let loc = s.diags.sm().loc(f, 0);
+            let loc2 = s.diags.sm().loc(f, 2);
+            let ft = dummy_fn_template(s, 1);
+            s.set_verify_written_substitutions(true);
+
+            // Neither committed nor charged: both kinds fault.
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, loc);
+            s.note_dropped_attempt(SubstKind::PartialMatch, ft, None, loc2);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "expected two dropped-attempt faults: {diags:?}");
+            assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(diags[0].message.contains("failed deduction attempt"), "{diags:?}");
+            assert!(diags[1].message.contains("failed partial specialization match"));
+            assert!(diags.iter().all(|d| d.message.contains("charged no enclosing key")));
+
+            // A recording enclosing key is charged exactly one miss per mark.
+            s.key_scopes.dropped_attempts = Some(Vec::new());
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, ft, ft, Loc::INVALID));
+            let outer = s.key_scope_open(SubstKind::PartialMatch, ft, args, 0, Some(args)).unwrap();
+            let mark = s.key_scope_mark();
+            assert!(mark.is_some());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            assert_eq!(s.key_scopes.scopes[outer.0 as usize].misses, 1);
+            let _ = s.key_scope_close(outer, false);
+            s.pop_inst_frame();
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty(), "a charged caller accounts the attempt");
+
+            // A stale mark (its scope closed) charges nothing, so it faults.
+            assert!(s.key_scopes.scopes.get(outer.0 as usize).is_none());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, s.diags.sm().loc(f, 4));
+            assert_eq!(s.key_scopes.dropped_attempts.as_ref().map(Vec::len), Some(1));
+            s.report_written_ref_faults();
+            assert_eq!(sink.take().len(), 1, "a stale caller mark must not hide a drop");
+        });
+
+        // Outside verifier mode nothing is collected.
+        with_diagnostics(|s, sink| {
+            let ft = dummy_fn_template(s, 1);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, Loc::INVALID);
+            assert!(s.key_scopes.dropped_attempts.is_none());
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
         });
     }
 
