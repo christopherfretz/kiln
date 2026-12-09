@@ -615,7 +615,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
                 }
             }
             if !on.lines().any(|l| {
-                keyed_row_covers_miss(on, l, at, owner)
+                keyed_row_covers_miss(off, on, l, at, owner)
                     || keyed_partial_accounts_for_miss(l, at, owner)
             }) {
                 return Err(format!(
@@ -633,7 +633,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool {
+fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &str) -> bool {
     if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
         return false;
     }
@@ -648,12 +648,18 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     // A still-dependent carry is a reached anchor with keys off only while a
     // bound lookup under it went unrecorded (`finish_still_dependent_carry`).
     // With keys on, that lookup is a concrete row of the same failed or
-    // rejected deduction key, which then leaves a `(dependent)` row here.
+    // rejected deduction key at the carry's qualifier (`q=`), which then
+    // leaves a `(dependent)` row here.
     let deduce_carry = attempt_deduce
         && target == "(dependent)"
-        && dump.lines().any(|l| {
-            l.split_once(" key=").is_some_and(|(r, k)| {
-                k == key && r.split_once(" -> ").is_some_and(|(_, t)| t != "(dependent)")
+        && still_dependent_carry_qualifier(off, at).is_some_and(|q| {
+            dump.lines().any(|l| {
+                l.strip_prefix(q).is_some_and(|after| after.starts_with('-'))
+                    && l.split_once(" key=").is_some_and(|(r, k)| {
+                        k == key
+                            && r.split_once(" -> ")
+                                .is_some_and(|(_, t)| t != "(dependent)" && t != "(unresolved)")
+                    })
             })
         });
     if (target == "(dependent)" && !deduce_carry)
@@ -721,6 +727,18 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
                 .collect();
             pattern == name
         })
+}
+
+/// The qualifier position of the keys-off still-dependent carry row at `at`
+/// (`-> (dependent) q=<pos>`), if the miss is such a carry.
+fn still_dependent_carry_qualifier<'a>(off: &'a str, at: &str) -> Option<&'a str> {
+    off.lines().find_map(|l| {
+        if !l.strip_prefix(at).is_some_and(|after| after.starts_with('-')) || l.contains(" key=") {
+            return None;
+        }
+        let (_, tail) = l.split_once(" -> (dependent) q=")?;
+        tail.split_whitespace().next()
+    })
 }
 
 fn keyed_partial_accounts_for_miss(line: &str, at: &str, owner: &str) -> bool {
@@ -881,29 +899,42 @@ fn keys_can_cover_only_a_matching_miss() {
     }
 
     // WP-4979: a failed deduction key accounts for a still-dependent carry
-    // with a `(dependent)` row when the same key records the bound lookup
-    // under it.
+    // with a `(dependent)` row when the same key records the bound lookup at
+    // the carry's qualifier (`q=`).
     let carry_off = "spec-miss  9:92 spec=du@9:33 frame=discarded-no-key\n\
                      9:92-9:96  type  'type' -> (dependent) q=9:66 in=(anonymous)@9:99\n";
     let key = "key=deduce:du(T &&) -> int template<U, T><int, int>#signature/e1";
     let carry = format!("9:92-9:96  type  'type' -> (dependent) {key} failed\n");
     let bound = format!("9:66-9:68  nns  'In' -> P<int>::In@5:29 {key} failed\n");
-    let summary = format!("keys  {key} rows=2 unaccounted=0 failed\n");
+    let failure = format!("9:81-9:89  type  'iterator' -> (unresolved) {key} failed\n");
+    let summary = format!("keys  {key} rows=3 unaccounted=0 failed\n");
     let carry_on = |rows: &str| {
         format!("9:92-9:96  type  'type' -> (dependent) q=9:66 in=(anonymous)@9:99\n{rows}")
     };
     assert_eq!(
-        compare_keys_dump(carry_off, &carry_on(&format!("{carry}{bound}{summary}"))),
+        compare_keys_dump(carry_off, &carry_on(&format!("{carry}{bound}{failure}{summary}"))),
         Ok(())
     );
+    let unbound = bound.replace("P<int>::In@5:29", "(dependent)");
     for unrelated in [
-        format!("{carry}{summary}"),
-        format!("{carry}{}{summary}", bound.replace("P<int>::In@5:29", "(dependent)")),
-        format!("{carry}{}{summary}", bound.replace("#signature/e1", "#signature/e2")),
-        format!("{carry}{bound}"),
-        format!("{}{bound}{summary}", carry.replace(" failed", "")),
+        format!("{carry}{failure}{summary}"),
+        format!("{carry}{unbound}{failure}{summary}"),
+        format!("{carry}{}{failure}{summary}", bound.replace("P<int>::In@5:29", "(unresolved)")),
+        format!("{carry}{}{failure}{summary}", bound.replace("#signature/e1", "#signature/e2")),
+        format!("{carry}{}{failure}{summary}", bound.replace("9:66-9:68", "9:51-9:52")),
+        format!("{carry}{bound}{failure}"),
+        format!("{}{bound}{failure}{summary}", carry.replace(" failed", "")),
     ] {
         assert!(compare_keys_dump(carry_off, &carry_on(&unrelated)).is_err(), "{unrelated}");
+    }
+    // A miss that is not a still-dependent carry is not covered this way.
+    for off_row in [
+        "9:92-9:96  type  'type' -> (dependent) in=(anonymous)@9:99\n",
+        "9:92-9:96  type  'type' -> (unresolved) q=9:66 in=(anonymous)@9:99\n",
+    ] {
+        let off = format!("spec-miss  9:92 spec=du@9:33 frame=discarded-no-key\n{off_row}");
+        let on = format!("{off_row}{carry}{bound}{failure}{summary}");
+        assert!(compare_keys_dump(&off, &on).is_err(), "{off_row}");
     }
 }
 
