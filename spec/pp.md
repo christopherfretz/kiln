@@ -913,6 +913,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     pub fn macros(&self) -> &MacroTable;
     pub fn attr_macros(&self) -> (u32, &[AttrMacro]); // WP-234, see below
     pub fn record(&self) -> Option<&PpRecord>;        // WP-2110, see below
+    pub fn take_record(&mut self) -> Option<Box<PpRecord>>; // WP-4966, see below
     pub fn callbacks(&mut self) -> &mut dyn PpCallbacks;
     pub fn source_manager(&self) -> &'a SourceManager;
     pub fn interner(&self) -> &'a Interner;
@@ -1060,7 +1061,10 @@ exists, and `#pragma pop_macro` and a restored prefix fire nothing.
 `PpOptions::pp_record_scope: PpRecordScope` (`Full` default, or
 `Structure`, WP-3729), read by `Preprocessor::new`.
 `Preprocessor::record()` is then `Some(&PpRecord)` (whose `scope()`
-reports which scope it holds); otherwise `None`. Recording off costs one
+reports which scope it holds); otherwise `None`.
+`Preprocessor::take_record()` moves the record out (WP-4966), for a
+client that keeps it after the preprocessor is gone: recording stops, and
+`record()` and `take_record()` are `None` from then on. Recording off costs one
 branch per site and changes nothing; on (in either scope) or off, the
 tokens, the diagnostics, the `-E` output and every `Loc` are the same
 (recording makes no source-manager entry and no buffer). The driver sets
@@ -2319,7 +2323,9 @@ or `Place::Body { def, toks: (first, last) }`.
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
-    a restored snapshot prefix (that is not `Directive`); a macro entry
+    a restored snapshot prefix (that is not `Directive` or `Made`: the
+    events of a prefix refuse a span after the restore as they do in the
+    compile without it); a macro entry
     the record did not see made.
 
   Order: `Unknown` for the record and span. Then step 1: move by move,
@@ -2390,9 +2396,11 @@ where it is written and to its parameter's use, until file locations
 (at most 256 steps; the outermost invocation is always kept). A span's
 file bytes take in the event exactly when they hold one of them: the
 bytes take in an invocation by holding its name. For a `_Pragma` the
-first byte of each is a row of the directive bytes (so carried by a
-snapshot); for a `__COUNTER__` each is kept in a sorted table, not
-carried (a span in a restored prefix is `Unknown` or `Directive`).
+first byte of each is a row of the directive bytes; for a `__COUNTER__`
+each is kept in a sorted table. Both are carried by a snapshot (spec/pch.md
+version 294) and by the record's own encoding, so a span taking in an
+event of a restored prefix is `Directive` or `Made` as it is live, never
+`Unknown` or `Ok`; restoring checks the table is sorted file locations.
 
 Cost: one entry lookup per end and move of rule 4, and, when step 1
 gives no place, one `editable_range` per level; per directive read, one
@@ -2400,12 +2408,12 @@ gives no place, one `editable_range` per level; per directive read, one
 consecutive directive lines are one row), carried by a snapshot; per
 `_Pragma` run, a row per file location (8 bytes, carried); per
 `__COUNTER__` expanded, a `Loc` per file location (4 bytes, kept sorted
-by insertion; not carried); and, built on the first query and rebuilt when the record
+by insertion; carried); and, built on the first query and rebuilt when the record
 grew, a sorted table of every expansion's name location (4 bytes an
 expansion; a replacement-list range must not hold an invocation) and the
 directive rows sorted and joined (8 bytes each); each table a binary
-search per query. All are counted in `bytes()`; the query tables and the
-`__COUNTER__` table are not carried by a snapshot (skipped fields).
+search per query. All are counted in `bytes()`; the query tables are not
+carried by a snapshot (a skipped field, rebuilt from the carried rows).
 Recording adds no work per output token.
 The query changes no token, diagnostic or `Loc`, and no existing query's
 answer. Tests: `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases
@@ -2421,8 +2429,14 @@ after a multi-line comment and after a non-breaking space in each
 spelling, a raw string literal holding `#`, `%:`, a splice before `#`,
 prefixed literals, `??/` in comments, skipped groups, the lines around a
 directive, a snapshot's prefix, `Made` only for an end, and scratch-space
-tokens in whole invocations; every `Ok` is checked against `spelled_in`)
-and `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
+tokens in whole invocations; every `Ok` is checked against `spelled_in`,
+every answer against the record encoded and decoded, and every span of
+the `_Pragma` and `__COUNTER__` sources too; a prefix with both, restored
+from a snapshot, refusing every span as the compile without it does;
+`take_record`), `crates/kiln_driver/src/pch_snapshot.rs`
+(`written_range_volatile_events_survive_real_pch_restore`: the same
+through a real `.pch` against `-include`) and
+`crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
 
 #### Thread safety (WP-4975)
 

@@ -1048,6 +1048,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.record.as_deref()
     }
 
+    /// Takes the preprocessing record out of the preprocessor, for a
+    /// client that keeps it after the preprocessor is gone (to answer
+    /// `written_range` and the other queries). Recording stops: from then
+    /// on [`Self::record`] is `None` and nothing more is recorded. `None`
+    /// when recording was off or the record was already taken.
+    pub fn take_record(&mut self) -> Option<Box<crate::record::PpRecord>> {
+        self.record.take()
+    }
+
     /// True when recording in [`crate::PpRecordScope::Full`] scope (macro and
     /// stage-3 tables active).
     #[inline]

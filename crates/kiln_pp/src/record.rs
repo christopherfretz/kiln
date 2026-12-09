@@ -1268,8 +1268,8 @@ pub struct PpRecord {
     shadow: Option<Box<RecShadow>>,
     /// Every file location where a `__COUNTER__` that was expanded is
     /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
-    /// sorted, without repeats; not carried by a snapshot.
-    #[snap(skip)]
+    /// sorted, without repeats; carried by a snapshot (a span of the
+    /// restored prefix taking one in is `Made`, as it is live).
     counter_at: Vec<Loc>,
     /// The bytes of every directive read (`Full` scope): from the start
     /// of its line through its line terminator, and every skipped group;

@@ -128,6 +128,7 @@ record_methods! {
                 || !self.skipped_macros.is_empty()
                 || !self.aliases.is_empty()
                 || !self.dir_bytes.is_empty()
+                || !self.counter_at.is_empty()
                 || self.incs.iter().any(|x| !x.provenance.is_empty())
                 || !self.s3.is_structure_clean())
         {
@@ -139,6 +140,11 @@ record_methods! {
     fn check_inclusions(&self, file: &dyn Fn(FileId) -> bool) -> Result<(), &'static str> {
         if self.dir_bytes.iter().any(|&(lo, hi)| !lo.is_file() || !hi.is_file() || lo > hi) {
             return Err("directive bytes not a file range");
+        }
+        if self.counter_at.iter().any(|l| !l.is_file())
+            || self.counter_at.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err("__COUNTER__ locations not sorted file locations");
         }
         let (nd, ne, nc, ni) =
             (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());

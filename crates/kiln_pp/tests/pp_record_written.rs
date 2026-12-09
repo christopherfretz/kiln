@@ -16,12 +16,20 @@ use kiln_pp::{
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
-/// One run's record and the tokens the parser got, `(span, spelling)`.
+/// One run's record, the same record encoded and decoded by its snapshot
+/// encoding (every answer is checked to agree with the live one), and the
+/// tokens the parser got, `(span, spelling)`.
 struct Run<'a> {
     sm: &'a SourceManager,
     interner: &'a Interner,
     rec: &'a PpRecord,
+    dec: PpRecord,
     toks: &'a [(Span, String)],
+}
+
+/// `rec` encoded and decoded.
+fn decoded(rec: &PpRecord) -> PpRecord {
+    from_bytes(&to_bytes(rec)).expect("the record decodes")
 }
 
 /// Runs `src` (main file `t.cpp`) with recording on, options adjusted by
@@ -40,7 +48,7 @@ fn with_opts<R>(src: &str, cfg: impl FnOnce(&mut PpOptions), f: impl FnOnce(&Run
     pp.enter_main_file(main);
     let toks = tokens(&sm, &mut pp);
     let rec = pp.record().expect("recording is on");
-    f(&Run { sm: &sm, interner: &interner, rec, toks: &toks })
+    f(&Run { sm: &sm, interner: &interner, rec, dec: decoded(rec), toks: &toks })
 }
 
 /// The tokens to the end of the main file, `(span, spelling)`.
@@ -77,13 +85,30 @@ impl Run<'_> {
     /// is checked against `spelled_in` (W4).
     fn written(&self, first: &str, nth: usize, count: usize) -> String {
         let (i, span) = self.span(first, nth, count);
-        let r = self.rec.written_range(self.sm, span);
+        let r = self.query(span);
         if let Ok(w) = r {
             for (t, s) in &self.toks[i..i + count] {
                 self.check_agrees(w, t.lo, s);
             }
         }
         self.show(r)
+    }
+
+    /// The written range of `span`, which the decoded record gives too.
+    fn query(&self, span: Span) -> Result<Written, NoWritten> {
+        let r = self.rec.written_range(self.sm, span);
+        assert_eq!(self.dec.written_range(self.sm, span), r, "decoded record, {span:?}");
+        r
+    }
+
+    /// Every span of the run's tokens (`first..=last`) has the same written
+    /// range in the decoded record as in the live one.
+    fn every_span_decodes(&self) {
+        for i in 0..self.toks.len() {
+            for j in i..self.toks.len() {
+                let _ = self.query(Span::new(self.toks[i].0.lo, self.toks[j].0.hi));
+            }
+        }
     }
 
     /// W4: the place agrees with `spelled_in` of a token at `at`, or (for
@@ -424,9 +449,9 @@ int u = B();
         let (sm, rec) = (r.sm, r.rec);
         let e = rec.exps().iter().position(|x| r.name(x.def) == "F").unwrap();
         let k = rec.args(kiln_pp::ExpIx::from_index(e)).next().unwrap().toks[0];
-        assert_eq!(r.show(rec.written_range(sm, Span::new(k, k.with_offset(1)))), "Directive");
+        assert_eq!(r.show(r.query(Span::new(k, k.with_offset(1)))), "Directive");
         let at = sm.loc(sm.offset_of(k).unwrap().0, src.rfind("k\n").unwrap() as u32);
-        assert_eq!(r.show(rec.written_range(sm, Span::new(at, at.with_offset(1)))), "Directive");
+        assert_eq!(r.show(r.query(Span::new(at, at.with_offset(1)))), "Directive");
     });
 }
 
@@ -446,9 +471,9 @@ fn refused_unknown() {
     let src = "int v;\n";
     with_record(src, |r| {
         let (_, span) = r.span("v", 0, 1);
-        assert_eq!(r.show(r.rec.written_range(r.sm, Span::empty(span.lo))), "Unknown");
-        assert_eq!(r.show(r.rec.written_range(r.sm, Span::new(Loc::INVALID, span.hi))), "Unknown");
-        assert_eq!(r.show(r.rec.written_range(r.sm, Span::new(span.hi, span.lo))), "Unknown");
+        assert_eq!(r.show(r.query(Span::empty(span.lo))), "Unknown");
+        assert_eq!(r.show(r.query(Span::new(Loc::INVALID, span.hi))), "Unknown");
+        assert_eq!(r.show(r.query(Span::new(span.hi, span.lo))), "Unknown");
         assert_eq!(r.written("v", 0, 1), "file `v`");
     });
     with_opts(
@@ -503,7 +528,7 @@ fn directive_line_after_comment_and_cr() {
     for src in ["/*\n*/ #ifdef FOO\n#endif\nint x;\n", "int a;\r#ifdef FOO\r#endif\rint x;\r"] {
         with_record(src, |r| {
             let foo = bytes_span(r, src, "FOO");
-            assert_eq!(r.show(r.rec.written_range(r.sm, foo)), "Directive");
+            assert_eq!(r.show(r.query(foo)), "Directive");
             assert_eq!(r.written("x", 0, 1), "file `x`");
         });
     }
@@ -603,7 +628,7 @@ fn skipped_group_bytes() {
         assert_eq!(r.written("d", 0, 1), "file `d`");
         for needle in ["z;", "Q", "y"] {
             let at = bytes_span(r, src, needle);
-            assert_eq!(r.show(r.rec.written_range(r.sm, at)), "Directive", "{needle}");
+            assert_eq!(r.show(r.query(at)), "Directive", "{needle}");
         }
     });
 }
@@ -622,7 +647,7 @@ fn directive_line_bounds() {
         assert_eq!(r.written("a", 0, 4), "Directive");
         for needle in ["  /* c", "c */", "\nint w"] {
             let at = bytes_span(r, src, needle);
-            assert_eq!(r.show(r.rec.written_range(r.sm, at)), "Directive", "{needle:?}");
+            assert_eq!(r.show(r.query(at)), "Directive", "{needle:?}");
         }
     });
 }
@@ -709,7 +734,7 @@ fn directive_bytes_carried_by_a_snapshot() {
     pp.enter_next_main_file(main).unwrap();
     toks.extend(tokens(&sm, &mut pp));
     let rec = pp.record().unwrap();
-    let r = Run { sm: &sm, interner: &interner, rec, toks: &toks };
+    let r = Run { sm: &sm, interner: &interner, rec, dec: decoded(rec), toks: &toks };
     assert_eq!(r.written("b", 0, 3), "Directive");
     assert_eq!(r.written("d", 0, 1), "Unknown");
     assert_eq!(r.written("f", 0, 3), "Directive");
@@ -757,12 +782,16 @@ fn refused_pragma_ran() {
         ),
     ] {
         let src = format!("{head}{body}{tail}");
-        with_record(&src, |r| assert_eq!(r.written("a", 1, 3), want, "{body}"));
+        with_record(&src, |r| {
+            assert_eq!(r.written("a", 1, 3), want, "{body}");
+            r.every_span_decodes();
+        });
     }
     let src = "#define M a _Pragma(\"message(\\\"m\\\")\") , b + 1\nint a, b;\nint v[] = {M};\n";
     with_record(src, |r| {
         assert_eq!(r.written("a", 1, 3), "Mixed");
         assert_eq!(r.written("a", 1, 5), "Directive");
+        r.every_span_decodes();
     });
 }
 
@@ -800,5 +829,135 @@ int w = __COUNTER__;
         assert_eq!(r.written("4", 0, 1), "Made");
         assert_eq!(r.written("w", 0, 1), "file `w`");
         assert_eq!(r.written("b", 1, 1), "file `b`");
+        r.every_span_decodes();
     });
+    // A tooling client's case: `(NEXT + 0)` is `Made` live and decoded.
+    with_record("#define NEXT __COUNTER__\nint v = (NEXT + 0);\n", |r| {
+        assert_eq!(r.written("(", 0, 5), "Made");
+        r.every_span_decodes();
+    });
+}
+
+/// W2 across a snapshot: a `__COUNTER__` expanded and a `_Pragma` that ran
+/// in the prefix refuse every span taking them in after the record is
+/// restored exactly as they do in the same compile without the snapshot,
+/// and so do those of the main file after it.
+#[test]
+fn volatile_events_carried_by_a_snapshot() {
+    let prefix = "\
+#define NEXT __COUNTER__
+#define X 1
+#define PU _Pragma(\"push_macro(\\\"X\\\")\")
+#define ID(x) x
+int a, b;
+int c = (NEXT + 0);
+int d[] = {a, __COUNTER__, b};
+int e[] = {a PU , b};
+int f[] = {ID(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};
+int g = a + b;
+";
+    let main = "int h = (NEXT + 0);\nint i[] = {a PU , b};\nint j = a + b;\n";
+    let opts = || {
+        let mut o = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut o.predefines);
+        o.main_is_header = true;
+        o.pp_record = true;
+        o
+    };
+    // The compile without the snapshot: the prefix, then the main file.
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts());
+    pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    pp.enter_main_file(sm.add_virtual("prefix.h", prefix.to_owned()).unwrap());
+    let mut toks = tokens(&sm, &mut pp);
+    let in_prefix = toks.len();
+    pp.end_main_file().unwrap();
+    let mut we = Writer::new();
+    engine.snap_put(&mut we).unwrap();
+    let mut w = Writer::new();
+    pp.snap_put(&mut w).unwrap();
+    pp.snap_put_record(&mut w);
+    let (snap_engine, snap_pp) = (we.into_bytes(), w.into_bytes());
+    let (snap_interner, snap_sm) = (to_bytes(&interner), to_bytes(&sm));
+    let mf = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+    pp.enter_next_main_file(mf).unwrap();
+    toks.extend(tokens(&sm, &mut pp));
+    let live = pp.record().unwrap();
+
+    // The snapshot restored, then the main file.
+    let interner2: Interner = from_bytes(&snap_interner).unwrap();
+    let sm2: SourceManager = from_bytes(&snap_sm).unwrap();
+    let mut engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+    engine2.snap_restore(&mut Reader::new(&snap_engine)).unwrap();
+    let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts());
+    pp2.set_include_resolver(Box::new(MemoryResolver::new()));
+    let mut r = Reader::new(&snap_pp);
+    pp2.snap_restore(&mut r).unwrap();
+    assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let mf2 = sm2.add_virtual("t.cpp", main.to_owned()).unwrap();
+    assert_eq!(mf2, mf);
+    pp2.enter_next_main_file(mf2).unwrap();
+    let main_toks = tokens(&sm2, &mut pp2);
+    assert_eq!(main_toks[..], toks[toks.len() - main_toks.len()..]);
+    let restored = pp2.record().unwrap();
+
+    // Every span: the prefix's tokens are not lexed again, but their
+    // locations are the same in the restored source manager. A span of
+    // the prefix refused `Made` or `Directive` live is refused so after
+    // the restore; any other may be `Unknown` there (W2), never more.
+    let mut volatile = [0, 0];
+    for i in 0..toks.len() {
+        for j in i..toks.len() {
+            let span = Span::new(toks[i].0.lo, toks[j].0.hi);
+            let (got, want) = (restored.written_range(&sm2, span), live.written_range(&sm, span));
+            let prefix = i < in_prefix;
+            match want {
+                Err(NoWritten::Made) if prefix => volatile[0] += 1,
+                Err(NoWritten::Directive) if prefix => volatile[1] += 1,
+                _ => {}
+            }
+            let unknown = !matches!(want, Err(NoWritten::Made | NoWritten::Directive))
+                && prefix
+                && got == Err(NoWritten::Unknown);
+            assert!(got == want || unknown, "{span:?}: {got:?} restored, {want:?} live");
+        }
+    }
+    assert!(volatile[0] > 0 && volatile[1] > 0, "{volatile:?}");
+    let run =
+        Run { sm: &sm2, interner: &interner2, rec: restored, dec: decoded(restored), toks: &toks };
+    assert_eq!(run.written("(", 0, 5), "Made");
+    assert_eq!(run.written("a", 1, 5), "Made");
+    assert_eq!(run.written("a", 2, 3), "Directive");
+    assert_eq!(run.written("a", 3, 3), "Directive");
+    // The prefix's bytes are not known after a restore (W2).
+    assert_eq!(run.written("a", 4, 3), "Unknown");
+    assert_eq!(run.written("(", 1, 5), "Made");
+    assert_eq!(run.written("a", 5, 3), "Directive");
+    assert_eq!(run.written("a", 6, 3), "file `a + b`");
+}
+
+/// A client keeps the record after the preprocessor: `take_record` gives
+/// it, and the preprocessor has none afterwards.
+#[test]
+fn take_record_gives_the_record() {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", "#define ONE 1\nint a = ONE;\n".to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    let toks = tokens(&sm, &mut pp);
+    let want = to_bytes(pp.record().unwrap());
+    let rec: Box<PpRecord> = pp.take_record().expect("recording is on");
+    assert!(pp.record().is_none());
+    assert!(pp.take_record().is_none());
+    drop(pp);
+    assert_eq!(to_bytes(&*rec), want);
+    let r = Run { sm: &sm, interner: &interner, rec: &rec, dec: decoded(&rec), toks: &toks };
+    assert_eq!(r.written("1", 0, 1), "body 0..0 of ONE `1`");
 }
