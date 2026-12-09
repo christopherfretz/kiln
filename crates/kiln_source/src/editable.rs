@@ -314,8 +314,9 @@ impl SourceManager {
     }
 
     /// [`Self::editable_range`] before the volatile-event (`_Pragma` /
-    /// `__COUNTER__`) check, for callers (such as `PpRecord::written_range`)
-    /// that apply their own typed refusal checks to the resulting file range.
+    /// `__COUNTER__`) check (rules 1–5 only), for callers that apply their own
+    /// typed refusal checks (`PpRecord::written_range`) or match clang's
+    /// diagnostic fix-it mapping (`Sema::file_fixits`, spec/sema.md §7.10.1).
     #[doc(hidden)]
     pub fn editable_range_raw(&self, range: Span) -> Option<Span> {
         let span = if range.lo == range.hi {

@@ -545,7 +545,10 @@ file ranges by it.
      on the source manager by `record_volatile_locs`, WP-4976), else
      `None`: replacing those bytes would drop a pragma effect (such as
      `push_macro` / `pop_macro`) or shift later `__COUNTER__` values
-     outside the span.
+     outside the span. Clang-parity diagnostic fix-it mapping
+     (`Sema::file_fixits`, spec/sema.md §7.10.1) uses
+     `editable_range_raw` (rules 1–5 only) and skips rule 6 to match
+     clang's `makeFileCharRange` / `edit::Commit`.
   An **empty range** is an insertion point: a location that passes the
   start rule moves to the invocation's start, then a `MacroArg` location
   moves to its immediate spelling (repeatedly) and the start rule applies
