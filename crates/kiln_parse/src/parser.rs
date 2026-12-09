@@ -163,8 +163,10 @@ pub struct Parser<'a, 'sm> {
     /// member name the innermost id-expression or member access being
     /// parsed consumed, with its qualifier link and the `~` of a
     /// destructor name (`Loc::INVALID` for any other), recorded once the
-    /// expression is built ([`crate::written_refs`]).
-    pub(crate) wname: Option<(Span, RefQualifier, Loc)>,
+    /// expression is built ([`crate::written_refs`]). The name is measured
+    /// when it is noted, before its template arguments or the rest of the
+    /// expression ([`kiln_sema::Sema::measure_written_name`], WP-4973).
+    pub(crate) wname: Option<(kiln_sema::MeasuredName, RefQualifier, Loc)>,
     /// The role of [`Parser::wname`] when it is not the site's own: a
     /// member named after `.template` is a template name (§18.4).
     pub(crate) wname_role: Option<kiln_ast::written_refs::RefRole>,

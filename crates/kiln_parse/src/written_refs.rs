@@ -16,11 +16,15 @@ use crate::parser::{PExpr, Parser};
 
 impl Parser<'_, '_> {
     /// The name being parsed began at `lo` and ended at the last token
-    /// consumed, after qualifier `q`.
+    /// consumed, after qualifier `q`. It is measured now, while its
+    /// tokens are the newest consumed: the entry is made once the
+    /// expression is built, after a template argument list that may be
+    /// long (`d::operator^<T>`, spec/ast.md §18.2.1, WP-4973).
     #[inline]
     pub(crate) fn note_wname(&mut self, lo: Loc, q: RefQualifier) {
         if self.s.records_written_refs() {
-            self.wname = Some((Span::new(lo, self.prev_end()), q, Loc::INVALID));
+            let at = self.s.measure_written_name(Span::new(lo, self.prev_end()));
+            self.wname = Some((at, q, Loc::INVALID));
         }
     }
 
@@ -28,7 +32,8 @@ impl Parser<'_, '_> {
     /// whose `~` is at `tilde` and class name at `lo` (spec/ast.md §18.11.2).
     pub(crate) fn note_wname_dtor(&mut self, tilde: Loc, lo: Loc, q: RefQualifier) {
         if self.s.records_written_refs() {
-            self.wname = Some((Span::new(lo, self.prev_end()), q, tilde));
+            let at = self.s.measure_written_name(Span::new(lo, self.prev_end()));
+            self.wname = Some((at, q, tilde));
         }
     }
 
@@ -45,12 +50,12 @@ impl Parser<'_, '_> {
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
-        if let Some((range, q, tilde)) = self.wname.take()
-            && let Some(id) = self.s.note_written_name(r, range, role, q, member)
+        if let Some((at, q, tilde)) = self.wname.take()
+            && let Some(id) = self.s.note_written_name(r, at, role, q, member)
             && tilde.is_valid()
         {
             self.s.ast.written_refs.set_tilde(id, tilde);
-            self.s.note_written_dtor_type(r, id, range, q, tilde);
+            self.s.note_written_dtor_type(r, id, at, q, tilde);
         }
         self.wname = outer;
         self.wname_role = outer_role;

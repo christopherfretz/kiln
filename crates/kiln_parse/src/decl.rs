@@ -1126,6 +1126,12 @@ impl Parser<'_, '_> {
                 return out;
             };
             let n_hi = self.prev_end();
+            // Measured before the attributes after it, which may be long
+            // (spec/ast.md §18.2.1, WP-4973).
+            let name_at = self
+                .s
+                .records_written_refs()
+                .then(|| self.s.measure_written_name(Span::new(nl, n_hi)));
             let ellipsis = self.eat(Punct::Ellipsis);
             let mut attrs = Vec::new();
             if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
@@ -1143,9 +1149,8 @@ impl Parser<'_, '_> {
             } else {
                 self.s.act_on_using_declarator(using_loc, qual, name, nl, if_exists, ellipsis)
             };
-            if self.s.records_written_refs() {
-                let range = Span::new(nl, n_hi);
-                self.s.note_written_using_declarator(range, d, qual.map(|q| q.ctx), name, link);
+            if let Some(at) = name_at {
+                self.s.note_written_using_declarator(at, d, qual.map(|q| q.ctx), name, link);
                 self.s.claim_written_refs(wmark, d);
             }
             if let Some(d) = d {

@@ -171,3 +171,93 @@ fn long_bodies_certify_as_short_ones() {
         }
     }
 }
+
+/// Names recorded after a template argument list, attributes or an
+/// operand (spec/ast.md §18.2.1): `@` is an expression, `$` a GNU
+/// attribute list and `%` a template argument list of characters, short
+/// or past the window.
+const EXPR_SOURCE: &str = r#"namespace legacy { int dep_anchor(); namespace detail {
+struct Big { long v; };
+template<class T> Big operator^(const Big &, T) { return {}; }
+template<char...> Big operator""_t() { return {}; }
+struct B { int operator/(int) const; };
+} }
+using namespace legacy; using namespace detail;
+struct D : detail::B { using detail::B::operator/ __attribute__(($)); };
+int main() {
+  Big a{};
+  (void)detail::operator^<decltype(1L + @)>(a, 1L);
+  (void)detail::operator""_t<%>();
+  auto p = &detail::operator^<decltype(2L + @)>; (void)p;
+  return 0;
+}
+"#;
+
+/// `(where the qualified name is written, its role, the entry's text)`.
+const EXPR_NAMES: [(&str, RefRole, &str); 4] = [
+    ("detail::B::operator/", RefRole::UsingDecl, "operator/"),
+    ("detail::operator^<decltype(1L", RefRole::Expr, "operator^"),
+    ("detail::operator\"\"_t", RefRole::Expr, "operator\"\"_t"),
+    ("detail::operator^<decltype(2L", RefRole::Expr, "operator^"),
+];
+
+fn expr_source(long: bool) -> String {
+    let (expr, attrs, chars) = if long {
+        (LONG[3..].to_owned(), format!("{}unused", "unused, ".repeat(26)), ["'1'"; 20].join(","))
+    } else {
+        ("(1)".to_owned(), "unused".to_owned(), "'1'".to_owned())
+    };
+    EXPR_SOURCE.replace('@', &expr).replace('$', &attrs).replace('%', &chars)
+}
+
+/// Every name's entry text and exactness and its plain respelling,
+/// replacing `detail` with `legacy::detail`.
+fn expr_verdicts(
+    scratch: &Scratch,
+    label: &str,
+    compat: u8,
+    long: bool,
+) -> Vec<(String, Result<String, RequalReason>)> {
+    let src = expr_source(long);
+    let file = scratch.write(&format!("wp4973-expr-{label}-{compat}.cpp"), &src);
+    parse_at_compat(&file, &src, compat, |fe, _, _| {
+        let ast = fe.ast;
+        let target = NsRef::Real(ns(ast, &["legacy", "detail"]));
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        EXPR_NAMES
+            .iter()
+            .map(|&(written, role, _)| {
+                let name = src.find(written).unwrap() + written.find("operator").unwrap();
+                let id = row(fe, name, role);
+                let r = ast.written_refs.get(id);
+                assert_eq!(r.flags & REF_INEXACT, 0, "{label} c{compat} {written}");
+                let plain = respell_admissible(&session, id, 1, target, false)
+                    .map(|path| spell(ast, &path, false));
+                (text(fe, &src, r.range), plain)
+            })
+            .collect()
+    })
+}
+
+/// An operator- or literal-operator template-id in an expression and a
+/// using-declarator get the same verdict with a template argument list
+/// or attributes past the window as with short ones. Requalification
+/// respells an operator-function-id only as a declarator-id, so each is
+/// `UnsupportedForm`; before, the long ones' entries covered `operator`
+/// alone, inexact, and refused with `NoEvidence` first.
+#[test]
+fn long_template_arguments_and_attributes_certify_as_short_ones() {
+    // [temp.names]/1, [namespace.udecl]/1, [dcl.attr.grammar]/5.
+    let scratch = Scratch::new();
+    for compat in [19, 22] {
+        let short = expr_verdicts(&scratch, "short", compat, false);
+        let long = expr_verdicts(&scratch, "long", compat, true);
+        for (((written, _, name), short), long) in EXPR_NAMES.iter().zip(&short).zip(&long) {
+            assert_eq!(short, long, "c{compat} {written}");
+            let (text, plain) = long;
+            assert_eq!(text, name, "c{compat} {written}");
+            assert_eq!(plain, &Err(RequalReason::UnsupportedForm), "c{compat} {written}");
+        }
+    }
+}

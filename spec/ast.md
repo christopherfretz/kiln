@@ -6877,7 +6877,21 @@ all of these hold, and inexact otherwise (it fails closed):
   follows the name never makes its entry inexact (`Big
   detail::operator+(const Big &a, long b) { ... }` with any body
   covers `operator+`, `written_refs/declarator-id-long-tail.cpp`).
-  Every other declarator-id entry is one token.
+  Every other declarator-id entry is one token. The same holds for
+  every other name recorded after the parser reads past it: an
+  expression or member name is measured when the parser notes it
+  (`Parser::note_wname`), before an operator or literal-operator
+  template-id's template arguments (`d::operator^<T>(a, b)`,
+  `s.operator()<T>(x)`, `p->template operator()<T>()`,
+  `&d::operator^<T>`, `d::operator""_t<'1'>()`); a using-declarator
+  before the attributes after it (`using d::B::operator/
+  __attribute__((...))`); `delete[]` before its operand
+  (`written_refs/expression-name-long-tail.cpp`). An operator recorded
+  after its right operand or its arguments is one token, measured by
+  `Sema::token_end` (`.*` and the digraphs `<:`, `:>`, `<%`, `%>`, `%:`,
+  `%:%:` are one token each, [lex.digraph]). A GNU attribute after a
+  conversion-type-id belongs to its type-specifier-seq, so it is part
+  of the name (`using B::operator int __attribute__((unused))`).
 - **Each gap is blank.** Between two neighbouring tokens,
   `SourceManager::gap_range` (spec/source.md "Ranges in one location
   space") must find one space holding both, in order, and the text

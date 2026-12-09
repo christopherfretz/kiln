@@ -110,7 +110,10 @@ impl Parser<'_, '_> {
         let e = self.s.act_on_cxx_new(global, start, placement, tid, init, end);
         // spec/ast.md §18.13.6: the `new` keyword names the allocation
         // function, `::` its lead.
-        self.s.note_written_new_delete(e, kw, global.then_some(start));
+        if self.s.records_written_refs() {
+            let kw = self.s.measure_written_name(kw);
+            self.s.note_written_new_delete(e, kw, global.then_some(start));
+        }
         Some(e)
     }
 
@@ -457,7 +460,10 @@ impl Parser<'_, '_> {
                 let operand = self.parse_postfix_suffix(lambda)?;
                 let cxx26 = self.std >= Std::Cxx26;
                 let e = self.s.act_on_cxx_delete(global, false, start, operand, cxx26);
-                self.s.note_written_new_delete(e, kw, global.then_some(start));
+                if self.s.records_written_refs() {
+                    let kw = self.s.measure_written_name(kw);
+                    self.s.note_written_new_delete(e, kw, global.then_some(start));
+                }
                 return Some(e);
             }
             let open = self.bump().span.lo;
@@ -467,12 +473,17 @@ impl Parser<'_, '_> {
             kw.hi = self.tok_at(self.pos().saturating_sub(1)).span.hi;
             array = true;
         }
+        // Measured before the operand, which may be long (spec/ast.md
+        // §18.2.1, WP-4973).
+        let kw = self.s.records_written_refs().then(|| self.s.measure_written_name(kw));
         let operand = self.parse_cast_expr()?;
         let cxx26 = self.std >= Std::Cxx26;
         let e = self.s.act_on_cxx_delete(global, array, start, operand, cxx26);
         // spec/ast.md §18.13.6: the keyword names the deallocation
         // function, `::` its lead.
-        self.s.note_written_new_delete(e, kw, global.then_some(start));
+        if let Some(kw) = kw {
+            self.s.note_written_new_delete(e, kw, global.then_some(start));
+        }
         Some(e)
     }
 }

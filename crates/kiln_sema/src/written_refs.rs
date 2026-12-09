@@ -181,13 +181,15 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the expression or member name written at `range`, which
-    /// built `e` (`None`: nothing was built), with qualifier `q`; `member`
-    /// when it was written after `.` or `->`.
+    /// Records the expression or member name the parser read at
+    /// `at.written` (measured when it finished the name,
+    /// [`Sema::measure_written_name`]), which built `e` (`None`: nothing
+    /// was built), with qualifier `q`; `member` when it was written after
+    /// `.` or `->`.
     pub fn note_written_name(
         &mut self,
         e: Option<ExprId>,
-        range: Span,
+        at: MeasuredName,
         role: RefRole,
         q: RefQualifier,
         member: bool,
@@ -195,6 +197,7 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return None;
         }
+        let range = at.written;
         let target = e.map_or(Target::Unresolved, |e| self.written_target(e));
         // A variable template-id with dependent arguments (`n::v<T>`):
         // lookup resolved the template name, and a variable template is
@@ -269,7 +272,6 @@ impl Sema<'_, '_> {
         } else {
             flags
         };
-        let at = self.measure_written_name(range);
         let id = self.push_written_ref_row(at, entity, found, role, q, flags)?;
         self.note_qualified_expr_routes(id, e, entity.is_some() || pending.is_some());
         if let Some(x) = pending
@@ -375,7 +377,7 @@ impl Sema<'_, '_> {
         &mut self,
         e: Option<ExprId>,
         member_id: WrittenRefId,
-        range: Span,
+        at: MeasuredName,
         q: RefQualifier,
         tilde: Loc,
     ) {
@@ -421,7 +423,7 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
         let Some(type_id) =
-            self.push_written_ref(range, entity, found, RefRole::Type, type_q, type_flags)
+            self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags)
         else {
             return;
         };
@@ -1586,8 +1588,10 @@ impl Sema<'_, '_> {
         refs.note_pattern_node(PatternNode::Decl(fd), id);
     }
 
-    /// Records the name of the using-declarator at `range` that declared
-    /// `d` (spec/ast.md §18.4): one entry whose entity is the first
+    /// Records the name of the using-declarator the parser read at
+    /// `at.written` (measured before the attributes after it,
+    /// [`Sema::measure_written_name`]) that declared `d` (spec/ast.md
+    /// §18.4): one entry whose entity is the first
     /// declaration it introduced (an inherited constructor for `using
     /// B::B;`), or, when it introduced none (all were introduced before),
     /// the first that qualified lookup of `name` in `qual` finds; a
@@ -1595,7 +1599,7 @@ impl Sema<'_, '_> {
     /// using-declaration is the declaration.
     pub fn note_written_using_declarator(
         &mut self,
-        range: Span,
+        at: MeasuredName,
         d: Option<DeclId>,
         qual: Option<DeclId>,
         name: DeclName,
@@ -1618,7 +1622,7 @@ impl Sema<'_, '_> {
             }
             None => (None, qual.is_some_and(|c| self.is_dependent_ctx(c))),
         };
-        let id = self.note_written_decl_name(range, entity, RefRole::UsingDecl, q, dependent);
+        let id = self.note_written_decl_name_at(at, entity, RefRole::UsingDecl, q, dependent);
         // The class template's instantiation redoes the declarator
         // (stage 4, spec/ast.md §18.9.4).
         if let (true, Some(id), Some(d)) = (dependent, id, d) {
