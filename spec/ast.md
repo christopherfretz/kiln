@@ -13031,13 +13031,16 @@ special-member, type-trait, and partial-specialization match attempts:
     `-fkiln-written-ref-keys` is enabled and at least one attempt attaches to
     an arm whose copy-initialization or unification conversion has no UDC or
     built-in conversion row of its own (such as same-class or derived-to-base
-    copy-initialization or a non-UDC unification arm), a
+    copy-initialization, a failed one-way `[expr.cond]/4` unification probe, or
+    a non-UDC unification arm), a
     `TokenLessRole::ConditionalArm` row (`conditional-arm[0]` for the true arm,
     `conditional-arm[1]` for the false arm) is recorded at the `?` token's
     location and the arm's attempts link to that `TokenLess` place (never to
     the other arm, `cond_arm_place` fallback in `[expr.cond]/6`, or the
-    enclosing function's declared return type). In keys-off mode, or when no
-    attempt links to an arm, no `ConditionalArm` row is emitted.
+    enclosing function's declared return type). Any unattributed `[expr.cond]/6`
+    overload attempt is never merged onto arm `0` (asserted empty in debug
+    builds and marked `PLACE_INCOMPLETE(Unplaced)` otherwise). In keys-off mode,
+    or when no attempt links to an arm, no `ConditionalArm` row is emitted.
   - *Defaulted comparisons (`==`, `<=>`, `!=`, `<`, `<=`, `>`, `>=`):*
     attempts from both analysis (`analyze_cmp`, `explain_cmp_not_constexpr`) and
     body synthesis (`build_cmp_body`, wrapped by `cmp_attempt_scope` so no

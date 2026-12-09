@@ -5929,8 +5929,8 @@ impl Sema<'_, '_> {
                 let Some(arms) = conv else {
                     let ovl_attempts =
                         if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
                     self.propagate_cond_arm_attempts(arm_attempts);
+                    self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
                 };
                 return self.finish_overload_class_arms(
@@ -5953,8 +5953,8 @@ impl Sema<'_, '_> {
         };
         self.end_set(set);
         let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
         self.propagate_cond_arm_attempts(arm_attempts);
+        self.propagate_selection_attempts(ovl_attempts);
         res
     }
 
@@ -5998,22 +5998,30 @@ impl Sema<'_, '_> {
                 Ok(_) => {
                     let ovl_attempts =
                         if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
                     self.propagate_cond_arm_attempts(arm_attempts);
+                    self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
                 }
                 Err(err) => {
                     let ovl_attempts =
                         if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                    self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
                     self.propagate_cond_arm_attempts(arm_attempts);
+                    self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.conv_failed(&err, t, f, loc));
                 }
             }
         }
         let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        if !ovl_attempts.is_empty() {
-            self.merge_attempts(&mut arm_attempts[0], ovl_attempts);
+        debug_assert!(
+            ovl_attempts.is_empty(),
+            "unexpected unattributed attempts in finish_overload_class_arms: {ovl_attempts:?}"
+        );
+        if ovl_attempts.is_empty() {
+            self.recycle_attempt_vec(ovl_attempts);
+        } else {
+            // Never link unattributed attempts to the opposite arm or an
+            // enclosing place; mark them unplaced so verification flags them.
+            self.mark_attempts_unplaced(ovl_attempts);
         }
         for (i, attempts) in arm_attempts.into_iter().enumerate() {
             if attempts.is_empty() {
