@@ -74,6 +74,13 @@ impl Sema<'_, '_> {
             DeclKind::Var => self.ast.redecls_of(first).any(|r| self.ast.is_var_definition(r)),
             k if k.is_function() => {
                 self.ast.definition(first).is_some()
+                    || self.inst.stack.frames.iter().any(|fr| {
+                        matches!(
+                            fr.kind,
+                            crate::templ::stack::FrameKind::FunctionSpec
+                                | crate::templ::stack::FrameKind::MemberFunction
+                        ) && self.ast.first(fr.entity) == first
+                    })
                     || self.ast.builtin_alias(first).is_some()
                     || self.ast.redecls_of(first).any(|r| {
                         self.ast.decls.function(r).is_some_and(|x| {

@@ -2402,6 +2402,10 @@ impl Sema<'_, '_> {
             // `= default` definition (clang `InstantiateFunctionDefinition`
             // relocates it there first).
             self.builder().relocate_to_pattern_definition(f, def);
+            self.ast.decls.mark_function(
+                f,
+                kiln_ast::decl::FnSpec::new().with_defaulted(kiln_ast::decl::Defaulted::Explicit),
+            );
             let at = self.ast.decls.get(def).loc();
             self.define_implicit_special(f, kind, at);
             self.pop_inst_frame();
@@ -2410,6 +2414,10 @@ impl Sema<'_, '_> {
                 return;
             }
             self.builder().relocate_to_pattern_definition(f, def);
+            self.ast.decls.mark_function(
+                f,
+                kiln_ast::decl::FnSpec::new().with_defaulted(kiln_ast::decl::Defaulted::Explicit),
+            );
             let pfirst = self.ast.first(pattern);
             let first = self.ast.first(f);
             let dl = self
@@ -3255,9 +3263,15 @@ impl Sema<'_, '_> {
         self.inst.default_arg_uses = saved;
     }
 
-    /// References recorded while parsing the default argument of `p`.
+    /// References recorded while parsing the default argument of parameter `p`
+    /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self.ast.decls.param(p)?.default_arg?;
+        let arg = self
+            .ast
+            .decls
+            .param(p)
+            .and_then(|x| x.default_arg)
+            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }

@@ -10385,7 +10385,28 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   operator escalates gets an escalated `__invoke`, and its conversion
   function to a function pointer is escalated too
   ([expr.prim.lambda.closure]/10; clang 19 instead rejects every use of
-  the conversion of a consteval lambda).
+  the conversion of a consteval lambda). When an immediate-escalating
+  function (a `constexpr` function template specialization, class
+  template member function, or out-of-line defaulted special member or
+  comparison operator) is odr-used before it is defined (recorded in
+  `undefined_used` while neither defined nor under instantiation on
+  `inst.stack`) and then escalates to an immediate function when its
+  definition is finished (`check_escalated_used_before_defined`, clang
+  `CheckImmediateEscalatingFunctionDefinition`), it is diagnosed at its
+  first use (`sema_immediate_fn_used_before_defined`: `immediate function
+  '...' used before it is defined`) with `'...' defined here` and the
+  escalation reason note (all using unqualified names matching clang 19
+  and 22; `CXXOperatorCallExpr` escalations — overloaded binary, unary,
+  subscript, call, and synthesized comparison operators — report
+  `evaluates the address of` at the operator token, or the object begin
+  for `[]`/`()`, and out-of-line non-`constexpr` defaulted functions do
+  not promote to immediate functions; default member initializers defer
+  their uses via `begin_default_arg_uses` / `queue_default_arg_uses` like
+  default arguments so an unused NSDMI or one first used after the
+  definition is not flagged;
+  `expr.const/immediate-escalating-used-before-defined-{neg,ok}.cpp`,
+  `expr.const/escalation-reason-operator-calls.cpp`,
+  `basic.def.odr/undefined-but-used-nsdmi.cpp`, WP-4977).
 - **Templates.** A template definition's non-dependent invocations are
   checked at the definition (they are shared with every instantiation),
   including those of a constructor's mem-initializers, which are not

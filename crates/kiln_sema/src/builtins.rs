@@ -4228,6 +4228,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         ctx: DeclId,
     ) {
+        self.queue_default_arg_uses(field);
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {
             if kinds & SRC_LOC_POS_MASK != 0 && self.ast.written_refs.records_ns_layout() {
