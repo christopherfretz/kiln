@@ -2316,7 +2316,7 @@ impl Sema<'_, '_> {
         None
     }
 
-    fn ensure_immediate_fn_checked(&mut self, f: DeclId, at: Loc) -> bool {
+    pub(crate) fn ensure_immediate_fn_checked(&mut self, f: DeclId, at: Loc) -> bool {
         let may_escalate = self.ast.decls.function(f).is_some_and(|x| {
             x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::Consteval
                 && !x.spec.escalated()

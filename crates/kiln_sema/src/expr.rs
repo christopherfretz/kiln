@@ -3371,7 +3371,11 @@ impl Sema<'_, '_> {
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
             self.exc_spec_needed(d, at);
-            if self.deferring_template_id_use.is_none() {
+            if let Some(ule) = self.deferring_template_id_use {
+                if self.unevaluated == 0 && self.in_template() {
+                    self.defer_template_def_id_use(ule, e, d, at, true);
+                }
+            } else {
                 self.note_immediate_ref(e, d);
             }
         } else if self.unevaluated == 0

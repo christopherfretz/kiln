@@ -1944,12 +1944,15 @@ Where the code differs from (or details) the design above:
     `check_noexcept_expr`, array designators) isolate outer uses via
     `setting_aside_uses_outside`, so trials can neither consume nor leak
     provisional entries while real unevaluated operands (`sizeof`, `decltype`,
-    `noexcept`, `typeid`) still never queue or instantiate. Inside an
-    uninstantiated template definition, skipping eager `note_immediate_ref`
-    for provisional template-ids leaves taking `&c<int>` of a `consteval`
-    template undiagnosed until instantiation (conforming IFNDR under
-    [temp.res.general]/6; clang diagnoses eagerly; pinned by
-    `tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`).
+    `noexcept`, `typeid`) still never queue or instantiate. Inside a template
+    definition (`in_template()`), provisional entries are tagged
+    `in_template: true`: committing one at a concrete non-dependent use point
+    checks immediate escalation and records an immediate-function reference
+    (without marking non-immediate functions odr-used), while entries left
+    uncommitted by dependent contexts are dropped at full-expression end to
+    wait for instantiation, matching clang 19/22
+    (`tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`,
+    `tests/conformance/temp.arg.nontype/immediate-function-arg-in-template-rejected.cpp`).
   - [temp.deduct.funcaddr]/2, [dcl.spec.auto] (WP-4841): when
     `resolve_single_template_id` finds a sole specialization whose return
     type still contains an undeduced placeholder (`auto`, `decltype(auto)`,

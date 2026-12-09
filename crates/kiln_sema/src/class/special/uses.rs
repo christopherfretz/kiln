@@ -142,7 +142,22 @@ impl Sema<'_, '_> {
         loc: Loc,
         check_imm: bool,
     ) {
-        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, false);
+        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, false, false);
+    }
+
+    /// [`Sema::defer_template_id_use`] inside a template definition: commits
+    /// only at concrete non-dependent use points to check immediate-function
+    /// legality; dropped at full-expression end when consumed by a dependent
+    /// context.
+    pub(crate) fn defer_template_def_id_use(
+        &mut self,
+        ule: ExprId,
+        at: ExprId,
+        decl: DeclId,
+        loc: Loc,
+        check_imm: bool,
+    ) {
+        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, false, true);
     }
 
     /// [`Sema::defer_template_id_use`] for a shared pattern node visited by
@@ -155,9 +170,10 @@ impl Sema<'_, '_> {
         loc: Loc,
         check_imm: bool,
     ) {
-        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, true);
+        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, true, false);
     }
 
+    #[allow(clippy::too_many_arguments, reason = "internal helper packing PendingTidUse fields")]
     fn defer_template_id_use_in(
         &mut self,
         ule: ExprId,
@@ -166,6 +182,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         check_imm: bool,
         shared: bool,
+        in_template: bool,
     ) {
         let imm = check_imm.then(|| self.immediate_exempt());
         self.special.pending_tid_uses.push(super::PendingTidUse {
@@ -175,10 +192,18 @@ impl Sema<'_, '_> {
             loc,
             imm,
             shared,
+            in_template,
         });
     }
 
     fn commit_one_tid_use(&mut self, u: super::PendingTidUse) {
+        if u.in_template {
+            if u.imm == Some(false) && self.std >= kiln_lex::Std::Cxx20 {
+                let _ = self.ensure_immediate_fn_checked(u.decl, u.loc);
+                self.note_immediate_ref_if_fn(u.at, u.decl);
+            }
+            return;
+        }
         self.mark_function_referenced(u.decl, u.loc);
         if u.imm == Some(false) {
             if u.shared {
@@ -211,13 +236,18 @@ impl Sema<'_, '_> {
     }
 
     /// Commits every provisional template-id use currently pending.
+    /// Entries recorded inside a template definition (`in_template`) that
+    /// were not committed at a concrete non-dependent use point belong to
+    /// dependent contexts and are dropped to wait for instantiation.
     pub(crate) fn commit_pending_template_id_uses(&mut self) {
         if self.special.pending_tid_uses.is_empty() {
             return;
         }
         let uses = std::mem::take(&mut self.special.pending_tid_uses);
         for u in uses {
-            self.commit_one_tid_use(u);
+            if !u.in_template {
+                self.commit_one_tid_use(u);
+            }
         }
     }
 
