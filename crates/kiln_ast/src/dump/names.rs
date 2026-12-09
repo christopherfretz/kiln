@@ -440,6 +440,10 @@ impl<'a> AstNames<'a> {
                 out.push_str("(anonymous namespace)");
             } else if tag {
                 self.write_unnamed_tag(d, out);
+            } else if self.subst_key_args
+                && let Some(idx) = self.ast.local_index(d)
+            {
+                let _ = write!(out, "local#{idx}");
             }
             return;
         }
@@ -451,6 +455,25 @@ impl<'a> AstNames<'a> {
                 self.ast.definition(d).unwrap_or_else(|| self.ast.first(d)),
                 out,
             );
+        }
+        if self.subst_key_args {
+            if let Some(idx) = self.ast.local_index(d) {
+                let _ = write!(out, "[local={idx}]");
+                return;
+            }
+            if kind == DeclKind::Binding
+                && let Some(decomp) = self.ast.decls.binding_decomp(d)
+                && let Some(idx) = self.ast.local_index(decomp)
+            {
+                if let Some(list) = self.ast.decls.decomp_bindings(decomp)
+                    && let Some(pos) = self.ast.lists.iter::<DeclId>(list).position(|b| b == d)
+                {
+                    let _ = write!(out, "[local={idx}.{pos}]");
+                } else {
+                    let _ = write!(out, "[local={idx}]");
+                }
+                return;
+            }
         }
         if tag || self.is_static_local(d) || kind == DeclKind::Label {
             let n = self.local_ordinal(d, tag, kind == DeclKind::Label);

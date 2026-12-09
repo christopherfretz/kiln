@@ -210,7 +210,7 @@ pub struct Parser<'a, 'sm> {
     /// its first inner token and of its `)`. A function template-id that
     /// is the whole of it stays an overload set for the call to resolve
     /// ([`Parser::template_id_is_callee`]).
-    pub(crate) paren_callee: Option<(usize, usize)>,
+    pub(crate) paren_callee: Option<(usize, usize, bool)>,
     /// The `(` of a C-style cast's parenthesized operand for the next
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
