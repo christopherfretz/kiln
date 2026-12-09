@@ -2264,33 +2264,48 @@ or `Place::Body { def, toks: (first, last) }`.
   bytes are the only written copy of the span's tokens.
 - **W2.** The span's tokens must be written in one place, as
   themselves. Refusals, `NoWritten`:
-  - `Made`: an end of the span is spelled in scratch space (a `#` or
-    `##` result, a builtin's, `_Pragma` text, `#embed` bytes), or a
-    replacement-list range holds a `#` or `##` operation (an operand or
-    operator of a paste, a `#` of a function-like macro). Checked before
-    `Mixed`.
+  - `Made`: a token of the span is spelled in scratch space (a `#` or
+    `##` result, a builtin's, `_Pragma` text, `#embed` bytes). Known
+    when an end is; when a replacement-list range holds a `#` or `##`
+    operation (an operand or operator of a paste, a `#` of a
+    function-like macro); and when an invocation written inside the
+    bytes, or in the file wholly between the invocations holding the
+    two ends, made a token in scratch space (in its result or in a
+    nested invocation's, all of which reach the span):
+    `{a, __LINE__, b}`, `a::CAT(x,y)::c`. Checked before `Mixed`. A
+    scratch token made by an invocation that holds an end of the span
+    may lie outside the span, so such a span is `Mixed` unless an end is
+    in scratch space.
   - `Mixed`: the tokens are not all written in one place (`legacy::T`
     with `T` a parameter; `NS::f` with `#define NS a`; the two uses of
     `TWICE(x) x + x`; argument tokens next to body tokens), or the bytes
     hold text that is none of the span's tokens: an invocation written
     inside them, whatever it expanded to (`a::ID(b)::c`, `d EMPTY e`), a
     parameter or `__VA_OPT__` markup of a replacement list, a macro
-    invoked on rescan of the body range. An invocation inside the bytes
-    is `Mixed` even when what it made is in scratch space.
+    invoked on rescan of the body range.
   - `NotAFile`: the bytes are not a source file's (the predefines and
     `<command line>`, a declaration image, a buffer whose text is not the
     file's, a definition that `spelled_in` gives `Outside` for).
-  - `Directive`: the bytes hold a directive line (a `#` or `%:` after
-    white space, comments included, holding a newline), a replacement-list
+  - `Directive`: the bytes meet a directive line ("Directive lines"
+    below: they hold its `#`, or they start on it), a replacement-list
     range holds a newline that is not a splice (a block comment across
-    lines), the first token's logical line is a directive line (a `#`
-    or `%:` first after blanks on it), or an argument hop or the body is
-    an expansion flagged `IN_DIRECTIVE`.
+    lines), or an argument hop or the body is an expansion flagged
+    `IN_DIRECTIVE`.
   - `Regrouped`: an argument hop goes through an expansion flagged
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
-    a restored snapshot prefix; a macro entry the record did not see made.
+    a restored snapshot prefix; a macro entry the record did not see made;
+    bytes of `File` or `Arg` text where the directive-line scan could not
+    tell (below).
+
+  Order: `Unknown` for the record and span; then, end by end and hop by
+  hop, `Made` or `Unknown` for an end, `Regrouped` and `Directive` for a
+  hop's expansion; then for file bytes `Made` (scratch space), `Mixed`
+  (ends in two file entries), `Unknown` (snapshot prefix), `NotAFile`,
+  `Directive` and `Unknown` of the directive-line scan, `Made`, `Mixed`
+  (an invocation in the bytes); for a body range
+  `NotAFile`, `Made`, `Mixed`, then `Directive` for a newline.
 - **W3.** `Arg.exp` is the innermost invocation written in that file
   whose argument holds the bytes: the last argument hop, whose argument
   is written in the file (`ID(ID(L::v))` gives the inner `ID`;
@@ -2302,16 +2317,52 @@ or `Place::Body { def, toks: (first, last) }`.
 - **W4.** The place agrees with `spelled_in` of every token of the span:
   `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes.
 
-Cost: one entry lookup per end and argument hop, and a binary search in
-a sorted table of every expansion's name location (4 bytes an
-expansion), built on the first query and rebuilt when expansions were
-added since; it is counted in `bytes()` and not carried by a snapshot
-(the field is skipped). The query changes no token, diagnostic or
-`Loc`, and no existing query's answer. Tests:
+**Directive lines.** Which bytes of a file are on a directive line is
+found by one scan of the whole file, as the lexer reads it
+(`record/written/lines.rs`), so that a logical line is known from its
+true start: a `#` after a block comment begun on an earlier line
+(`/*` newline `*/ #ifdef FOO`) starts a directive. Line terminators are
+LF, CR and CR LF; a splice is `\`, horizontal white space and a
+terminator (LF CR and CR LF count as one), everywhere but inside a raw
+string literal, including inside string and character literals and line
+comments; a literal ends at a terminator; only a block comment, a raw
+string literal and a splice carry a logical line past a terminator. A
+directive line runs from its `#` (or `%:`, `??=`, both counted as `#`;
+from the splices before it, where the lexer starts the token) to the
+terminator ending its logical line. Lexing depends on options the
+record does not keep: raw string literals (C++11, GNU C99, `$` `@` `` ` ``
+delimiters only in C++26), digit separators (C++14, C23), `//` in strict
+C89 (`//*` compiling, every `//` in `-E`), header-names after `include`,
+`include_next`, `import`, `embed`, `__has_include(` and `__has_embed(`,
+an unterminated or empty literal in assembler-with-cpp (its quote alone),
+`$` and non-ASCII characters (white space, or in an identifier or a
+pp-number). Where one of them could change what follows, every reading
+is followed (readings that meet again are joined), and a byte is on a
+directive line when it is in any reading. A `??/` (outside comments) or
+`??'` (outside comments and header-names), whose reading with trigraphs
+on differs, makes the rest of the file from the start of its logical
+line unknown, and so do more than 64 readings at once. The scan was
+checked against the lexer under eight option sets (C++26, C++11, C++03
+with trigraphs, strict C89 compiling and `-E`, GNU C99, C23,
+assembler-with-cpp) on random text built from the constructs above: no
+byte on a directive line was missed.
+
+Cost: one entry lookup per end and argument hop; a binary search in a
+sorted table of every expansion's name location and index (8 bytes an
+expansion) and a bit per expansion telling whether it or a nested one
+made a token in scratch space, built on the first query and rebuilt
+when expansions or entries were added since; and, per file queried, the
+directive lines (8 bytes each), scanned on its first query (linear in
+the file; a few ms a MB). All are counted in `bytes()` and not carried
+by a snapshot (the field is skipped). The query changes no token,
+diagnostic or `Loc`, and no existing query's answer. Tests:
 `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases 1–6, 13 and 14
 with the place printed, `ID(foo)`, `#define M() a::b::c`, a name split
-by a splice in a `#define`, an argument written in a body, and one test
-for each refusal; every `Ok` is checked against `spelled_in`).
+by a splice in a `#define`, an argument written in a body, one test for
+each refusal, directive lines after a literal continued by a splice
+with blanks or CR LF, after a lone CR and after a multi-line comment,
+the constructs above, and `Made` before `Mixed`; every `Ok` is checked
+against `spelled_in`) and the unit tests of `record/written/lines.rs`.
 
 ### Shadow preprocessing (WP-3906)
 

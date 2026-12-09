@@ -6,8 +6,14 @@
 use kiln_lex::Punct;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
-use super::{DefIx, ExpFlags, ExpIx, IncContext, Origin, PpRecord, RecordFlags};
+use kiln_source::fx::FxHashMap;
+
+use super::{
+    DefIx, EntryKind, ExpFlags, ExpIx, IX_MASK, IncContext, Origin, PpRecord, RecordFlags,
+};
 use crate::tok::PpTok;
+
+mod lines;
 
 /// Where the bytes of a [`Written`] range are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,18 +76,27 @@ pub enum NoWritten {
     Unknown,
 }
 
-/// The name locations of every expansion, sorted, built on first use (a
-/// span's bytes must not hold an invocation).
+/// The tables of [`PpRecord::written_range`], built on first use: every
+/// expansion's name location (a span's bytes must not hold an
+/// invocation), which expansions made a token in scratch space (theirs or
+/// a nested one's), and the directive lines of each file queried.
 #[derive(Debug, Default)]
 pub(super) struct NameIndex {
-    /// `exps.len()` when built.
-    upto: usize,
-    names: Vec<u32>,
+    /// `exps.len()` and `entries.len()` when `names` and `made` were built.
+    upto: (usize, usize),
+    /// Name location and `ExpIx`, sorted.
+    names: Vec<(u32, u32)>,
+    /// One bit per expansion.
+    made: Vec<u64>,
+    lines: FxHashMap<FileId, lines::Lines>,
 }
 
 impl NameIndex {
     pub(super) fn bytes(&self) -> usize {
-        self.names.capacity() * size_of::<u32>()
+        self.names.capacity() * size_of::<(u32, u32)>()
+            + self.made.capacity() * size_of::<u64>()
+            + self.lines.capacity() * (size_of::<(FileId, lines::Lines)>() + 1)
+            + self.lines.values().map(lines::Lines::bytes).sum::<usize>()
     }
 }
 
@@ -122,8 +137,8 @@ impl PpRecord {
             match (sm.is_macro_loc(lo), sm.is_macro_loc(hi)) {
                 (false, false) => return self.written_file(sm, lo, hi, arg),
                 (true, true) => {}
-                (true, false) => return Err(self.end_refusal(sm, lo)),
-                (false, true) => return Err(self.end_refusal(sm, hi)),
+                (true, false) => return Err(self.end_refusal(sm, lo, hi, lo)),
+                (false, true) => return Err(self.end_refusal(sm, lo, hi, hi)),
             }
             let (Some(a), Some(b)) = (sm.expansion_info(lo), sm.expansion_info(hi)) else {
                 return Err(NoWritten::Unknown);
@@ -139,8 +154,10 @@ impl PpRecord {
                         return Err(NoWritten::Unknown);
                     };
                     self.check_exp(exp)?;
-                    if a.base == b.base && self.named_in(lo, hi) {
-                        return Err(NoWritten::Mixed);
+                    if a.base == b.base
+                        && let Some(why) = self.invoked_in(lo, hi)
+                    {
+                        return Err(why);
                     }
                     lo = sm.immediate_spelling_loc(lo);
                     hi = sm.immediate_spelling_loc(hi);
@@ -149,10 +166,26 @@ impl PpRecord {
                 (ExpansionKind::Macro { .. }, ExpansionKind::Macro { .. }) if a.base == b.base => {
                     return self.written_body(sm, a.base, lo, hi);
                 }
-                _ => return Err(NoWritten::Mixed),
+                _ => return Err(self.mixed(sm, lo, hi)),
             }
         }
         Err(NoWritten::Unknown)
+    }
+
+    /// `Mixed`, or `Made` when an invocation written in the file wholly
+    /// between the invocations holding `lo` and `hi` made a token in
+    /// scratch space: those tokens are in the span. (Scratch tokens of the
+    /// invocations holding the ends may be outside it, so they are not
+    /// looked at.)
+    fn mixed(&self, sm: &SourceManager, lo: Loc, hi: Loc) -> NoWritten {
+        let flo = if lo.is_macro() { sm.expansion_span(lo).hi.with_offset(1) } else { lo };
+        let fhi = sm.expansion_loc(hi);
+        let made = flo.is_file()
+            && fhi.is_file()
+            && flo < fhi
+            && sm.same_entry_distance(flo, fhi).is_some()
+            && self.invoked_in(flo, fhi) == Some(NoWritten::Made);
+        if made { NoWritten::Made } else { NoWritten::Mixed }
     }
 
     /// `Made` or `Unknown` for an end in a made or unrecorded entry.
@@ -168,12 +201,15 @@ impl PpRecord {
         }
     }
 
-    /// Why a span with one end at the macro location `at` and the other in
-    /// a file has no range.
-    fn end_refusal(&self, sm: &SourceManager, at: Loc) -> NoWritten {
+    /// Why the span `[lo, hi)` with one end at the macro location `at` and
+    /// the other in a file has no range.
+    fn end_refusal(&self, sm: &SourceManager, lo: Loc, hi: Loc, at: Loc) -> NoWritten {
         match sm.expansion_info(at) {
             None => NoWritten::Unknown,
-            Some(i) => self.plain_end(i.kind, i.base).err().unwrap_or(NoWritten::Mixed),
+            Some(i) => match self.plain_end(i.kind, i.base) {
+                Err(why) => why,
+                Ok(()) => self.mixed(sm, lo, hi),
+            },
         }
     }
 
@@ -215,14 +251,17 @@ impl PpRecord {
             return Err(NoWritten::Unknown);
         };
         let text = sm.text(file);
-        let Some(bytes) = text.get(a as usize..b as usize) else {
+        if a >= b || text.len() < b as usize {
             return Err(NoWritten::Unknown);
-        };
-        if on_directive_line(text, a as usize) || holds_directive(bytes.as_bytes()) {
-            return Err(NoWritten::Directive);
         }
-        if self.named_in(lo, hi) {
-            return Err(NoWritten::Mixed);
+        self.written
+            .borrow_mut()
+            .lines
+            .entry(file)
+            .or_insert_with(|| lines::scan(text.as_bytes()))
+            .check(a, b)?;
+        if let Some(why) = self.invoked_in(lo, hi) {
+            return Err(why);
         }
         let place = match arg {
             None => Place::File,
@@ -260,11 +299,12 @@ impl PpRecord {
         if first > last || last >= mac.body.len() {
             return Err(NoWritten::Unknown);
         }
-        if let Some(why) = self.body_markup(mac, first, last) {
-            return Err(why);
-        }
-        if self.named_in(lo, hi) {
-            return Err(NoWritten::Mixed);
+        match (self.body_markup(mac, first, last), self.invoked_in(lo, hi)) {
+            (Some(NoWritten::Made), _) | (_, Some(NoWritten::Made)) => {
+                return Err(NoWritten::Made);
+            }
+            (Some(why), _) | (_, Some(why)) => return Err(why),
+            (None, None) => {}
         }
         let (Some((file, start)), Some((f2, end))) =
             (sm.offset_of(sm.spelling_loc(lo)), sm.offset_of(sm.spelling_loc(hi)))
@@ -336,35 +376,49 @@ impl PpRecord {
         mixed.then_some(NoWritten::Mixed)
     }
 
-    /// Whether an expansion's name is in `[lo, hi)` (one location space).
-    fn named_in(&self, lo: Loc, hi: Loc) -> bool {
+    /// `Made` when an expansion whose name is in `[lo, hi)` (one location
+    /// space) made a token in scratch space, or a nested one did; `Mixed`
+    /// when there is one; else `None`.
+    fn invoked_in(&self, lo: Loc, hi: Loc) -> Option<NoWritten> {
         let mut ix = self.written.borrow_mut();
-        if ix.upto != self.exps.len() {
-            let mut names: Vec<u32> =
-                self.exps.iter().filter(|x| x.name.is_valid()).map(|x| x.name.to_raw()).collect();
+        if ix.upto != (self.exps.len(), self.entries.len()) {
+            let mut names: Vec<(u32, u32)> = (self.exps.iter().enumerate())
+                .filter(|(_, x)| x.name.is_valid())
+                .map(|(i, x)| (x.name.to_raw(), i as u32))
+                .collect();
             names.sort_unstable();
             names.shrink_to_fit();
-            *ix = NameIndex { upto: self.exps.len(), names };
+            let mut made = vec![0u64; self.exps.len().div_ceil(64)];
+            for &(_, v) in &self.entries {
+                if EntryKind::from_bits(v >> 28).made().is_none() {
+                    continue;
+                }
+                let mut e = v & IX_MASK;
+                for _ in 0..MAX_HOPS {
+                    let (w, bit) = (e as usize / 64, 1u64 << (e % 64));
+                    if e == IX_MASK || w >= made.len() || made[w] & bit != 0 {
+                        break;
+                    }
+                    made[w] |= bit;
+                    e = self.exps[e as usize].parent & IX_MASK;
+                }
+            }
+            ix.names = names;
+            ix.made = made;
+            ix.upto = (self.exps.len(), self.entries.len());
         }
-        let p = ix.names.partition_point(|&n| n < lo.to_raw());
-        ix.names.get(p).is_some_and(|&n| n < hi.to_raw())
-    }
-}
-
-/// The length of a line splice at `i` (`\`, horizontal white space, a
-/// newline), or 0.
-fn splice_len(t: &[u8], i: usize) -> usize {
-    if t.get(i) != Some(&b'\\') {
-        return 0;
-    }
-    let mut k = i + 1;
-    while matches!(t.get(k), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
-        k += 1;
-    }
-    match (t.get(k), t.get(k + 1)) {
-        (Some(b'\r'), Some(b'\n')) => k + 2 - i,
-        (Some(b'\n' | b'\r'), _) => k + 1 - i,
-        _ => 0,
+        let p = ix.names.partition_point(|&(n, _)| n < lo.to_raw());
+        let mut why = None;
+        for &(n, e) in &ix.names[p..] {
+            if n >= hi.to_raw() {
+                break;
+            }
+            if ix.made.get(e as usize / 64).is_some_and(|w| w & (1 << (e % 64)) != 0) {
+                return Some(NoWritten::Made);
+            }
+            why = Some(NoWritten::Mixed);
+        }
+        why
     }
 }
 
@@ -372,7 +426,7 @@ fn splice_len(t: &[u8], i: usize) -> usize {
 fn only_spliced_newlines(t: &[u8]) -> bool {
     let mut i = 0;
     while i < t.len() {
-        let n = splice_len(t, i);
+        let n = lines::splice_len(t, i);
         if n > 0 {
             i += n;
         } else if matches!(t[i], b'\n' | b'\r') {
@@ -384,162 +438,15 @@ fn only_spliced_newlines(t: &[u8]) -> bool {
     true
 }
 
-/// Whether the logical line holding byte `at` of `text` starts with `#`
-/// or `%:` after blanks (white space, splices, comments ending on the
-/// line): `at` is in a directive.
-fn on_directive_line(text: &str, at: usize) -> bool {
-    let t = text.as_bytes();
-    let mut end = at.min(t.len());
-    let start = loop {
-        let Some(n) = t[..end].iter().rposition(|&c| c == b'\n') else { break 0 };
-        // A newline that ends a splice continues the line.
-        let mut k = n;
-        if k > 0 && t[k - 1] == b'\r' {
-            k -= 1;
-        }
-        while k > 0 && matches!(t[k - 1], b' ' | b'\t' | 0x0b | 0x0c) {
-            k -= 1;
-        }
-        if k > 0 && t[k - 1] == b'\\' {
-            end = k - 1;
-        } else {
-            break n + 1;
-        }
-    };
-    let line = &t[start..at.min(t.len())];
-    let mut i = 0;
-    loop {
-        let n = splice_len(line, i);
-        match line.get(i) {
-            _ if n > 0 => i += n,
-            Some(b' ' | b'\t' | 0x0b | 0x0c | b'\r') => i += 1,
-            Some(b'/') if line.get(i + 1) == Some(&b'*') => {
-                match line[i + 2..].windows(2).position(|w| w == b"*/") {
-                    Some(p) => i += p + 4,
-                    None => return false,
-                }
-            }
-            Some(b'#') => return true,
-            Some(b'%') => return line.get(i + 1) == Some(&b':'),
-            _ => return false,
-        }
-    }
-}
-
-/// Whether bytes that start at a token hold a directive: a `#` or `%:`
-/// after white space (comments included) holding a newline. String and
-/// character literals and comments are skipped; a raw string literal that
-/// does not end in the bytes counts as a directive (fails closed).
-fn holds_directive(t: &[u8]) -> bool {
-    let ident = |ch: u8| ch.is_ascii_alphanumeric() || ch == b'_' || ch >= 0x80;
-    let mut i = 0;
-    // A newline since the last token.
-    let mut nl = false;
-    while i < t.len() {
-        let splice = splice_len(t, i);
-        if splice > 0 {
-            i += splice;
-            continue;
-        }
-        let byte = t[i];
-        match byte {
-            b'\n' => {
-                nl = true;
-                i += 1;
-            }
-            b' ' | b'\t' | b'\r' | 0x0b | 0x0c => i += 1,
-            b'/' if t.get(i + 1) == Some(&b'*') => {
-                match t[i + 2..].windows(2).position(|w| w == b"*/") {
-                    Some(p) => {
-                        nl |= t[i + 2..i + 2 + p].contains(&b'\n');
-                        i += p + 4;
-                    }
-                    None => return true,
-                }
-            }
-            b'/' if t.get(i + 1) == Some(&b'/') => {
-                // To the newline that ends it (a splice continues it).
-                i += 2;
-                while i < t.len() && t[i] != b'\n' {
-                    i += splice_len(t, i).max(1);
-                }
-            }
-            b'#' => {
-                if nl {
-                    return true;
-                }
-                i += 1;
-            }
-            b'%' if t.get(i + 1) == Some(&b':') => {
-                if nl {
-                    return true;
-                }
-                i += 2;
-            }
-            b'"' | b'\'' => {
-                nl = false;
-                let run = t[..i].iter().rev().take_while(|&&ch| ident(ch)).count();
-                let prefix = &t[i - run..i];
-                if byte == b'\'' && prefix.first().is_some_and(u8::is_ascii_digit) {
-                    // A digit separator.
-                    i += 1;
-                    continue;
-                }
-                if byte == b'"' && matches!(prefix, b"R" | b"u8R" | b"uR" | b"UR" | b"LR") {
-                    let Some(open) = t[i + 1..].iter().position(|&ch| ch == b'(') else {
-                        return true;
-                    };
-                    let delim = &t[i + 1..i + 1 + open];
-                    let body = i + 2 + open;
-                    let found = t[body..].windows(delim.len() + 2).position(|w| {
-                        w[0] == b')' && &w[1..=delim.len()] == delim && w[delim.len() + 1] == b'"'
-                    });
-                    match found {
-                        Some(at) => i = body + at + delim.len() + 2,
-                        None => return true,
-                    }
-                    continue;
-                }
-                i += 1;
-                while i < t.len() && t[i] != byte && t[i] != b'\n' {
-                    i += if t[i] == b'\\' { 2 } else { 1 };
-                }
-                i += 1;
-            }
-            _ => {
-                nl = false;
-                i += 1;
-            }
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{holds_directive, on_directive_line, only_spliced_newlines};
+    use super::only_spliced_newlines;
 
     #[test]
-    fn directive_lines() {
-        assert!(!holds_directive(b"a::b"));
-        assert!(!holds_directive(b"a # b"));
-        assert!(holds_directive(b"a\n#if 1\nb"));
-        assert!(holds_directive(b"a\n  %: if 1\nb"));
-        assert!(holds_directive(b"a /*\n*/ #define X\nb"));
-        assert!(!holds_directive(b"a \\\n#b"));
-        assert!(!holds_directive(b"a \"\n#\" b"));
-        assert!(!holds_directive(b"a // x \n b"));
-        assert!(holds_directive(b"a // x \\\n y\n#if 1\n"));
-        assert!(!holds_directive(b"a R\"x(\n#)x\" b"));
-        assert!(holds_directive(b"a R\"x(\n# b"));
-        assert!(!holds_directive(b"1'000 '\\'' b"));
-        let text = "int a;\n  # if X\n#define Y \\\n Z\n/* c */ #x\nq";
-        assert!(on_directive_line(text, text.find('X').unwrap()));
-        assert!(on_directive_line(text, text.find('Z').unwrap()));
-        assert!(on_directive_line(text, text.find('x').unwrap()));
-        assert!(!on_directive_line(text, text.find('a').unwrap()));
-        assert!(!on_directive_line(text, text.find('q').unwrap()));
-        assert!(only_spliced_newlines(b"a::b \\\n ::c\\\r\nd"));
+    fn body_newlines() {
+        assert!(only_spliced_newlines(b"a::b \\\n ::c\\\r\nd\\ \n\re"));
         assert!(!only_spliced_newlines(b"a /*\n*/ b"));
+        assert!(!only_spliced_newlines(b"a /*\r*/ b"));
+        assert!(!only_spliced_newlines(b"a ??/\n b"));
     }
 }

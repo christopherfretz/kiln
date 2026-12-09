@@ -392,3 +392,100 @@ fn index_counted() {
         assert!(r.rec.bytes() > before);
     });
 }
+
+/// A span at `needle` in the main file (not a token the parser got).
+fn bytes_span(r: &Run<'_>, src: &str, needle: &str) -> Span {
+    let f = r.sm.offset_of(r.toks[0].0.lo).unwrap().0;
+    let at = r.sm.loc(f, src.find(needle).unwrap() as u32);
+    Span::new(at, at.with_offset(needle.len() as u32))
+}
+
+/// `Directive`: a directive line the lexer starts after a literal continued
+/// by a splice with blanks after its `\`, or by a CR LF splice, and after a
+/// lone CR (all line terminators the lexer reads).
+#[test]
+fn directive_after_literal_splice_and_cr() {
+    let src = "int f(const char*, int);\nint c;\nint v = f(\"a\\ \nb\"\n#define Q 1\n, c);\n";
+    with_record(src, |r| assert_eq!(r.written("f", 1, 6), "Directive"));
+    let src =
+        "int f(const char*, int);\r\nint c;\r\nint v = f(\"a\\\r\nb\"\r\n#define Q 1\r\n, c);\r\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("f", 1, 6), "Directive");
+        assert_eq!(r.written("c", 1, 1), "file `c`");
+    });
+    let src = "int v = a::\r#define Q 1\rb;\r";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 0, 3), "Directive");
+        assert_eq!(r.written("a", 0, 2), "file `a::`");
+    });
+}
+
+/// `Directive`: a span on a directive line whose `#` follows a block
+/// comment begun on an earlier line, or a lone CR.
+#[test]
+fn directive_line_after_comment_and_cr() {
+    for src in ["/*\n*/ #ifdef FOO\n#endif\nint x;\n", "int a;\r#ifdef FOO\r#endif\rint x;\r"] {
+        with_record(src, |r| {
+            let foo = bytes_span(r, src, "FOO");
+            assert_eq!(r.show(r.rec.written_range(r.sm, foo)), "Directive");
+            assert_eq!(r.written("x", 0, 1), "file `x`");
+        });
+    }
+}
+
+/// The directive-line scan against the constructs that carry or end a
+/// line: a raw string literal holding newlines and a `#` (its C reading
+/// is followed too), a line comment ending in a splice, a `%:` directive,
+/// a CR in a block comment, a splice right before `#`, prefixed literals.
+#[test]
+fn directive_lines_adversarial() {
+    let src = "const char* s = R\"(\n#define Q\n)\"; int a = b::c;\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("b", 0, 3), "file `b::c`");
+        // In C, `"(` is a literal to the line's end and the `#define` is
+        // a directive: refused.
+        assert_eq!(r.written("const", 0, 6), "Directive");
+    });
+    let src = "int a = 1; // c \\\n#define Q 1\nint v = Q;\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 0, 6), "file `a = 1; // c \\\n#define Q 1\nint v`");
+        assert_eq!(r.written("Q", 0, 1), "file `Q`");
+    });
+    let src = "int a = b\n%:define Q 1\n+ c;\n";
+    with_record(src, |r| assert_eq!(r.written("b", 0, 3), "Directive"));
+    let src = "int a = b /*\r#define Q\r*/ + c;\r";
+    with_record(src, |r| assert_eq!(r.written("b", 0, 3), "file `b /*\r#define Q\r*/ + c`"));
+    let src = "int a = b \\\n#define + c;\n";
+    with_record(src, |r| assert_eq!(r.written("b", 0, 5), "file `b \\\n#define + c`"));
+    let src = "auto s = {u8\"x\", L\"y\", u'z', U\"w\"\n#define Q\n};\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("u8\"x\"", 0, 7), "file `u8\"x\", L\"y\", u'z', U\"w\"`");
+        assert_eq!(r.written("u8\"x\"", 0, 8), "Directive");
+    });
+}
+
+/// W2 `Made` before `Mixed`: a token of the span in scratch space made by
+/// an invocation written inside the bytes (in the file, in a body), or
+/// wholly between the invocations holding the ends; not one made outside
+/// the span.
+#[test]
+fn made_before_mixed() {
+    let src = "int a, b;\nint v[] = {a, __LINE__, b};\n";
+    with_record(src, |r| assert_eq!(r.written("a", 1, 5), "Made"));
+    let src = "\
+#define CAT(a, b) a ## b
+#define N a::CAT(x,y)::c
+#define M a
+#define P CAT(x,y) a
+int v = a::CAT(x,y)::c + N;
+int w[] = {M, __LINE__, b};
+int u[] = {P, b};
+";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 0, 5), "Made");
+        assert_eq!(r.written("a", 1, 5), "Made");
+        assert_eq!(r.written("a", 1, 2), "body 0..1 of N `a::`");
+        assert_eq!(r.written("a", 2, 5), "Made");
+        assert_eq!(r.written("a", 3, 3), "Mixed");
+    });
+}
