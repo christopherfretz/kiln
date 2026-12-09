@@ -2,7 +2,7 @@
 //! [cpp.replace], [cpp.cond] structure, [cpp.include] requests,
 //! [cpp.line], [cpp.error], [cpp.null]). Pragmas live in `pragma.rs`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagId, SCRATCH_BUFFER_NAME};
 use kiln_lex::{Encoding, Interner, LexMode, Punct, Std, Symbol, TokFlags, TokKind, Token};
@@ -12,7 +12,7 @@ use crate::builtin::OPERATOR_NAMES;
 use crate::callbacks::FileChange;
 use crate::cond::{IfContext, IfEvaluator};
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
-use crate::macros::MacroDef;
+use crate::macros::{Flag, MacroDef};
 use crate::preprocessor::{Cond, Frame, Marker, ObservedDirectiveKind, Preprocessor};
 use crate::record::{
     CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
@@ -571,10 +571,10 @@ impl<'a> Preprocessor<'a, '_> {
                 );
             }
         }
-        let def = Rc::new(def);
+        let def = Arc::new(def);
         self.callbacks.macro_defined(name, &def);
         if self.opts.dump_defines {
-            self.queue(Marker::Define { def: Rc::clone(&def) });
+            self.queue(Marker::Define { def: Arc::clone(&def) });
         }
         self.note_macro_change(name, Some(&def), def.name_span.lo);
         self.record_macro_event(name, Some(&def), def.name_span.lo);
@@ -612,7 +612,7 @@ impl<'a> Preprocessor<'a, '_> {
     }
 
     /// Records the definition `def` that the `#define` being read makes.
-    fn rec_define(&mut self, def: &Rc<MacroDef>) {
+    fn rec_define(&mut self, def: &Arc<MacroDef>) {
         let mut source = self.rec_source(def.name_span.lo);
         let hash = self.dir_hash;
         let old = self.macros.get_rc(def.name).cloned();
@@ -808,9 +808,9 @@ impl<'a> Preprocessor<'a, '_> {
             def_start,
             def_len,
             builtin: None,
-            enabled: std::cell::Cell::new(true),
-            used: std::cell::Cell::new(false),
-            allow_redef: std::cell::Cell::new(false),
+            enabled: Flag::new(true),
+            used: Flag::new(false),
+            allow_redef: Flag::new(false),
         })
     }
 

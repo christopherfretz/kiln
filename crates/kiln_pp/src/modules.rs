@@ -8,6 +8,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagId};
 use kiln_lex::{Punct, TokKind, Token};
@@ -240,7 +241,7 @@ pub(crate) struct UnitSave {
     import_entered: FxHashSet<FileId>,
     guards: FxHashMap<FileId, Symbol>,
     poisoned: SymMap<Span>,
-    pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
+    pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     if_ndef: Option<Symbol>,
     include_depth: u32,
     first_hash: Option<Loc>,
@@ -271,7 +272,7 @@ pub(crate) struct ModState {
     /// Units being built, outermost first.
     pub(crate) building: Vec<String>,
     /// Units built, and the macros a header unit exports.
-    built: HashMap<String, Vec<Rc<MacroDef>>>,
+    built: HashMap<String, Vec<Arc<MacroDef>>>,
     /// Per-header-unit `(entered, once_files)` merged into importers on import
     /// (matching clang `HeaderSearch::ShouldEnterIncludeFile`, WP-3863).
     header_files_state: HashMap<String, (Vec<FileId>, Vec<FileId>)>,
@@ -2353,8 +2354,8 @@ impl Preprocessor<'_, '_> {
         image: Option<(Rc<bmi::ImageSection>, Span)>,
     ) {
         let save = *save;
-        let exported: Vec<Rc<MacroDef>> = if save.header {
-            let mut v: Vec<Rc<MacroDef>> = self
+        let exported: Vec<Arc<MacroDef>> = if save.header {
+            let mut v: Vec<Arc<MacroDef>> = self
                 .macros
                 .map
                 .values()
@@ -2440,7 +2441,7 @@ impl Preprocessor<'_, '_> {
     }
 
     /// [cpp.import]/5: the macros of a header unit become visible.
-    fn apply_header_macros(&mut self, defs: &[Rc<MacroDef>], at: Loc) {
+    fn apply_header_macros(&mut self, defs: &[Arc<MacroDef>], at: Loc) {
         // Macros read from a module file or an image were not seen made.
         if let Some(r) = &self.record
             && r.is_full()

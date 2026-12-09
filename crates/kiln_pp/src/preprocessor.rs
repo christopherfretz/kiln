@@ -4,6 +4,7 @@
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagEngine, DiagId, SCRATCH_BUFFER_NAME};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
@@ -377,7 +378,7 @@ pub enum Marker {
     /// (by `#define`, including the predefines buffer's).
     Define {
         /// The macro.
-        def: Rc<MacroDef>,
+        def: Arc<MacroDef>,
     },
     /// `-dD`: `#undef` of `name`.
     Undef {
@@ -541,7 +542,7 @@ pub(crate) struct MacroFrame {
     pub(crate) idx: usize,
     /// The macro (`None` for a token stream: pre-expanded argument, pushed
     /// back tokens).
-    pub(crate) def: Option<Rc<MacroDef>>,
+    pub(crate) def: Option<Arc<MacroDef>>,
     pub(crate) at_sol: bool,
     pub(crate) has_ls: bool,
     /// The expansion ended with an empty argument preceded by whitespace.
@@ -626,7 +627,7 @@ pub struct Preprocessor<'a, 'd> {
     /// The `X` of a `#if !defined(X)` just evaluated by `eval_if`.
     pub(crate) if_ndef: Option<Symbol>,
     pub(crate) poisoned: SymMap<Span>,
-    pub(crate) pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
+    pub(crate) pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     pub(crate) entered: FxHashSet<FileId>,
     /// Files entered in the current translation unit (and any imported header
     /// units, but isolated from named modules): consulted by `#import` so that
@@ -740,7 +741,7 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) rec_cur: u32,
     /// While recording: a builtin being expanded and its parent, entered
     /// when it produces its result.
-    pub(crate) rec_builtin: Option<(Rc<MacroDef>, u32)>,
+    pub(crate) rec_builtin: Option<(Arc<MacroDef>, u32)>,
     /// While recording: the `_Pragma` expansion whose pragma runs
     /// (`u32::MAX`: a `#pragma`, or none).
     pub(crate) rec_pragma: u32,
@@ -2095,7 +2096,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// Logs an unbound identifier (or uninvoked function-like macro with `def`)
     /// into the scratch read buffer while `rec_scratch_depth > 0`.
     #[inline]
-    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
         if let Some(r) = self.record.as_deref_mut() {
             r.scratch_left(at, name, def);
         }
@@ -2381,7 +2382,7 @@ pub(crate) fn eof_tok(span: Span) -> Token {
 }
 
 /// Re-export for the other modules.
-pub(crate) type Def = Rc<MacroDef>;
+pub(crate) type Def = Arc<MacroDef>;
 
 /// The source manager's kind for a frame's `system` / `extern_c` flags.
 pub(crate) fn file_kind(system: bool, extern_c: bool) -> kiln_source::FileKind {

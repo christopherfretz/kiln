@@ -5,12 +5,12 @@
 //! The record is not one of the preprocessor's snapshot fields: the
 //! driver writes it after every root ([`Preprocessor::snap_put_record`]),
 //! in the same stream, so its definitions are the macro table's own
-//! `Rc`s, and only when the producer recorded; with recording off the
+//! `Arc`s, and only when the producer recorded; with recording off the
 //! snapshot has no byte of it. The consumer reads it before it enters its
 //! main file ([`Preprocessor::snap_restore_record`]) and goes on recording
 //! into it.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::{FileId, Loc};
@@ -51,14 +51,14 @@ record_methods! {
     /// after the preprocessor-state record's round trip) is `recorded`,
     /// the definition the record saw made in the unit: expansions, reads
     /// and `#undef`s of it in the importer name the unit's row.
-    pub(crate) fn alias(&mut self, exported: &Rc<MacroDef>, recorded: &Rc<MacroDef>) {
+    pub(crate) fn alias(&mut self, exported: &Arc<MacroDef>, recorded: &Arc<MacroDef>) {
         debug_assert!(self.is_full(), "alias called on a Structure record");
-        if !self.is_full() || Rc::ptr_eq(exported, recorded) || self.knows(exported) {
+        if !self.is_full() || Arc::ptr_eq(exported, recorded) || self.knows(exported) {
             return;
         }
         let Some(&d) = self.by_ptr.get(&ptr(recorded)) else { return };
         self.by_ptr.insert(ptr(exported), d);
-        self.aliases.push((Rc::clone(exported), d));
+        self.aliases.push((Arc::clone(exported), d));
     }
 
     /// Drops the macro and stage-3 tables of a restored `Full` record so it
@@ -88,6 +88,7 @@ record_methods! {
         self.s3.narrow_to_structure();
         self.counter_at = Vec::new();
         self.dir_bytes = Vec::new();
+        self.written.reset();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its

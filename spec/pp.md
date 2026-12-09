@@ -2424,6 +2424,74 @@ directive, a snapshot's prefix, `Made` only for an end, and scratch-space
 tokens in whole invocations; every `Ok` is checked against `spelled_in`)
 and `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
 
+#### Thread safety (WP-4975)
+
+A tooling client shares one record with worker threads, reading it
+lazily from several at once. The contract:
+
+- **Sync types.** `PpRecord` is `Send + Sync`, and so is everything it
+  holds and hands out: `MacroDef` (a record's `Definition::def` is an
+  `Arc<MacroDef>`, shared with the macro table) and every row type.
+  `SourceManager` (spec/source.md) is `Send + Sync` too. Compile-time
+  assertions in `record.rs`, in `kiln_source`'s `manager.rs`, and in
+  `tests/pp_record_sync.rs` keep them so. The `Preprocessor` is neither:
+  recording happens on one thread, through `&mut PpRecord`, so no query
+  runs while the record changes.
+- **Concurrent queries.** Every `&self` method of `PpRecord` may run on
+  any number of threads at once on one record, each with the source
+  manager it was recorded with. That covers `written_range`, `spelled_in`,
+  `origin`, `cond_at`, `reads`, `group`, the row accessors, `bytes`, and
+  `SourceManager::editable_range` and `editable_file_range`.
+- **Determinism.** An answer depends only on the record, the source
+  manager and the arguments. It does not depend on the thread, on the
+  order of queries, or on which query came first and built an index: a
+  concurrent answer equals the single-threaded one. `audit_reads` counts
+  every call exactly once, whatever the threads (a relaxed atomic). After
+  any set of queries, `bytes()` is the same whatever the threads that made
+  them.
+- **Lazy indexes.** The tables a query builds on first use (the
+  written-range tables, the `cond_at` index, the index of `reads`) are
+  each a `OnceLock`. The first query builds the index inside
+  `get_or_init`, which publishes exactly one build. A query racing it
+  waits for that build and reads it, and nothing else runs while it
+  waits: no client code, and no other index. Recording drops an index
+  whenever it grows the tables the index was built from (rows added, the
+  last directive row extended), so a query made while recording
+  (`Preprocessor::record()` between tokens) builds an index of the tables
+  as they are at that point. A debug assertion catches an index used
+  with tables that grew since it was built; a release build then builds
+  one for that query alone, so the answer is never stale.
+- **No interior mutability besides these.** The record's `RecordFlags`
+  are an atomic byte and its read counter an atomic `u64`. A
+  definition's preprocessor state (disabled while it expands, used, may
+  be redefined after `push_macro`) is three atomic bools. All use
+  `Relaxed`. Only the thread that is recording writes them, and another
+  thread reads them only after the record was handed to it, which is a
+  happens-before edge. A relaxed load or store of a byte is a plain one.
+  Nothing in the record is a `Cell`, a `RefCell` or an `Rc`, and no
+  `unsafe impl` is involved.
+
+Cost on the single-threaded path: the work per token is the same. Each
+macro name the preprocessor meets still clones its definition's pointer,
+now an `Arc` (an atomic increment and decrement where an `Rc`'s were
+plain), and recording drops an index (one load) per expansion and per
+directive. `bytes()` is unchanged: an `Arc`'s counts take the room of an
+`Rc`'s. On `bench/pp/headers.cpp` (`-E`, 15 interleaved runs of each
+build), the median of the paired time ratios is 1.005 wall and 1.004
+user time without the record, and 1.009 wall and 1.021 user time with
+`-fkiln-pp-record` (about 1.0 s), within the spread between runs.
+`bytes()` is 332388661 before and after. Tests:
+`crates/kiln_pp/tests/pp_record_sync.rs` (8 threads asking a fresh
+record, four times, every question: every run of up to five output
+tokens and every byte of the main file, for `written_range`,
+`editable_range`, `spelled_in`, `origin` and `cond_at`, with every place
+and every refusal among the answers; `reads` of every conditional and
+`#line` row; the first questions race to build each index. Every answer
+equals the single-threaded one, and `audit_reads` and `bytes()` agree.
+The test also queries while recording, after every token) and the
+`record::lazy` unit tests (8 racing first uses build once, `reset`
+builds again).
+
 ### Shadow preprocessing (WP-3906)
 
 A client edits some files (*volatile*) and treats the rest (*stable*) as

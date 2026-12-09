@@ -3,11 +3,10 @@
 //! argument text of an invocation, or a replacement list), or why there
 //! are none.
 
-use std::cell::RefMut;
-
 use kiln_lex::Punct;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
+use super::lazy::IndexRef;
 use super::{DefIx, ExpFlags, ExpIx, IncContext, Origin, PpRecord, RecordFlags};
 use crate::tok::PpTok;
 
@@ -73,14 +72,13 @@ pub enum NoWritten {
     Unknown,
 }
 
-/// The tables of [`PpRecord::written_range`], built on first use and
-/// rebuilt when the record grew: every expansion's name location (a
-/// replacement-list range must not hold an invocation), and the directive
-/// bytes sorted and joined.
+/// The tables of [`PpRecord::written_range`], built on first use (once,
+/// whatever the threads, [`super::lazy::LazyIndex`]) and again after the
+/// record grew: every expansion's name location (a replacement-list range
+/// must not hold an invocation), and the directive bytes sorted and
+/// joined.
 #[derive(Debug, Default)]
 pub(super) struct NameIndex {
-    /// `exps` and `dir_bytes` lengths when built.
-    upto: (usize, usize),
     names: Vec<u32>,
     /// `(lo, hi)` raw file locations, sorted, disjoint.
     dirs: Vec<(u32, u32)>,
@@ -407,24 +405,20 @@ impl PpRecord {
         if !self.is_full() || !lo.is_file() || !hi.is_file() || lo >= hi {
             return;
         }
+        self.written.reset();
         match self.dir_bytes.last_mut() {
             Some(last) if last.0 <= lo && lo <= last.1 => last.1 = last.1.max(hi),
             _ => self.dir_bytes.push((lo, hi)),
         }
     }
 
-    /// The tables, brought up to date.
-    fn index(&self) -> RefMut<'_, NameIndex> {
-        let mut ix = self.written.borrow_mut();
-        let now = (self.exps.len(), self.dir_bytes.len());
-        if ix.upto.0 != now.0 {
+    /// The tables, built on first use.
+    fn index(&self) -> IndexRef<'_, NameIndex> {
+        self.written.get((self.exps.len(), self.dir_bytes.len()), || {
             let mut names: Vec<u32> =
                 self.exps.iter().filter(|x| x.name.is_valid()).map(|x| x.name.to_raw()).collect();
             names.sort_unstable();
             names.shrink_to_fit();
-            ix.names = names;
-        }
-        if ix.upto.1 != now.1 {
             let mut v: Vec<(u32, u32)> =
                 self.dir_bytes.iter().map(|&(lo, hi)| (lo.to_raw(), hi.to_raw())).collect();
             v.sort_unstable();
@@ -436,10 +430,8 @@ impl PpRecord {
                 }
             }
             dirs.shrink_to_fit();
-            ix.dirs = dirs;
-        }
-        ix.upto = now;
-        ix
+            NameIndex { names, dirs }
+        })
     }
 
     /// Whether an expansion's name is in `[lo, hi)` (one location space).
