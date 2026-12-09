@@ -12725,15 +12725,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   transparent to `SelectionHome` (its expressions and declarations stay in
   their enclosing entity home so selection places are undisturbed). Close
   accounting inspects the instantiated initializer/body and fails closed on
-  dependent `noexcept(expr)`/`Deferred` callees inside `noexcept(...)`,
+  dependent `noexcept(expr)`/`Deferred` callees inside `noexcept(...)`
+  (including implicit or defaulted special members whose base classes,
+  non-static fields, temporary destructors, or dependent default member
+  initializers carry a dependent exception specification),
   non-fixed-layout `sizeof`/`alignof` operands, user-defined or constructor
   conversions, variable templates with partial specializations, indirect or
   virtual evaluated calls, dependent constructors/default member initializers,
   unlinked dependent `constexpr` calls, and unlinked dependent variable
-  initializers. Member-class fallbacks require a `CXXRecord` parent whose
-  selected partial specialization has no miss, and variable-template `VarInit`
-  identities exclude explicit specializations and templates with partial
-  specializations. A `VarInit` or `ConstexprBody` key commits only when its
+  initializers. Member-class fallbacks require a `CXXRecord` parent that is
+  not a member class template specialization and whose selected partial
+  specialization has no miss (preventing key collisions across enclosing
+  template arguments), and variable-template `VarInit` identities exclude
+  explicit specializations and templates with partial specializations. A `VarInit` or `ConstexprBody` key commits only when its
   own completeness account is `0` (withheld otherwise), and is never treated
   as `linked-trivial`; any enclosing `Satisfaction`, `PartialMatch`,
   `DefaultArg`, `NttpType`, `BaseClause`, `VarInit`, or `ConstexprBody` key

@@ -155,7 +155,6 @@ keys  key=nttp-type:nt_v@52:20<n1::D>#1 rows=2 unaccounted=0
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 rows=2 unaccounted=0
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
-keys  key=var-init:Box::Mem::n@72:35<n1::D, '\x00'> rows=0 unaccounted=0
 keys  key=var-init:NT::n@36:31<n1::A, '\x00'> rows=0 unaccounted=0
 keys  key=var-init:NT::n@36:31<n1::D, '\x00'> rows=0 unaccounted=0
 keys  key=var-init:NT::n@36:31<n2::C, 0LL> rows=0 unaccounted=0

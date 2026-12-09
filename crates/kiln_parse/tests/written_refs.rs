@@ -16114,6 +16114,183 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
     }
 }
 
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4996): static data members and
+/// `constexpr` member functions of member class template specializations fail
+/// closed (preventing key collisions across enclosing template arguments), and
+/// `noexcept(...)` fails closed when an implicit or defaulted special member
+/// (constructor, destructor, base, or NSDMI) delegates to a dependent
+/// exception specification, while trivial subobjects still account cleanly.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks member-class-template collision guards and implicit/defaulted special-member noexcept guards at compat 19 and 22"
+)]
+fn wp4996_member_class_template_and_implicit_special_noexcept_fail_closed() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SRC: &str = r"
+template <class T, T v> struct IC { static constexpr T value = v; };
+template <class T> T &&declval() noexcept;
+
+struct NoThrowFn { void operator()(int) const noexcept; };
+struct ThrowFn { void operator()(int) const; };
+template <class T> struct DepNoexcept {
+  void operator()(int) const noexcept(sizeof(T) == 4);
+};
+
+// Member class template static member and constexpr member function:
+// must fail closed without colliding across enclosing O<T> arguments.
+template <class T> struct O {
+  template <class U> struct I {
+    static constexpr bool v = noexcept(declval<T>()(declval<U>()));
+    static constexpr bool f() { return noexcept(declval<T>()(declval<U>())); }
+  };
+};
+template <class T> struct u_var : IC<bool, O<T>::template I<int>::v> {};
+template <class T> struct u_fn : IC<bool, O<T>::template I<int>::f()> {};
+static_assert(u_var<NoThrowFn>::value);
+static_assert(!u_var<ThrowFn>::value);
+static_assert(u_var<DepNoexcept<int>>::value);
+static_assert(u_fn<NoThrowFn>::value);
+static_assert(!u_fn<ThrowFn>::value);
+
+// Implicit and defaulted special members hiding dependent noexcept(expr) on
+// member/base/destructor/NSDMI subobjects must fail closed.
+void probe(int) noexcept;
+void probe(long);
+template <class T> struct InnerMove {
+  InnerMove();
+  InnerMove(InnerMove &&) noexcept(noexcept(probe(declval<T>())));
+};
+template <class T> struct WMove { InnerMove<T> m; };
+template <class T> constexpr bool nt_move() { return noexcept(WMove<T>(declval<WMove<T>>())); }
+template <class T> struct u_move : IC<bool, nt_move<T>()> {};
+static_assert(u_move<int>::value);
+static_assert(!u_move<long>::value);
+
+template <class T> struct WBase : InnerMove<T> {
+  WBase() = default;
+  WBase(WBase &&) = default;
+};
+template <class T> constexpr bool nt_base() { return noexcept(WBase<T>(declval<WBase<T>>())); }
+template <class T> struct u_base : IC<bool, nt_base<T>()> {};
+static_assert(u_base<int>::value);
+static_assert(!u_base<long>::value);
+
+template <class T> struct InnerDtor {
+  InnerDtor() noexcept;
+  ~InnerDtor() noexcept(noexcept(probe(declval<T>())));
+};
+template <class T> struct WDtor { InnerDtor<T> m; };
+template <class T> constexpr bool nt_dtor() { return noexcept(WDtor<T>()); }
+template <class T> struct u_dtor : IC<bool, nt_dtor<T>()> {};
+static_assert(u_dtor<int>::value);
+static_assert(!u_dtor<long>::value);
+
+template <class T> int make_val() noexcept(noexcept(probe(declval<T>())));
+template <class T> struct WNsdmi { int x = make_val<T>(); };
+template <class T> constexpr bool nt_nsdmi() { return noexcept(WNsdmi<T>()); }
+template <class T> struct u_nsdmi : IC<bool, nt_nsdmi<T>()> {};
+static_assert(u_nsdmi<int>::value);
+static_assert(!u_nsdmi<long>::value);
+
+// Positive control: class template specialization with only scalar fields has
+// no dependent subobject exception spec and accounts cleanly.
+template <class T> struct PlainPair { T a; int b; };
+template <class T> constexpr bool nt_plain() {
+  return noexcept(PlainPair<T>(declval<PlainPair<T>>()));
+}
+template <class T> struct u_plain : IC<bool, nt_plain<T>()> {};
+static_assert(u_plain<int>::value);
+";
+
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut u_var_misses = 0usize;
+            let mut u_fn_misses = 0usize;
+            let mut u_move_misses = 0usize;
+            let mut u_base_misses = 0usize;
+            let mut u_dtor_misses = 0usize;
+            let mut u_nsdmi_misses = 0usize;
+            let mut u_plain_ok = 0usize;
+
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                match (key.kind, name) {
+                    (SubstKind::VarInit, Some("v")) => {
+                        panic!(
+                            "member class template O::I::v must not commit VarInit (compat {compat}):\n{dump}"
+                        );
+                    }
+                    (
+                        SubstKind::ConstexprBody,
+                        Some("f" | "nt_move" | "nt_base" | "nt_dtor" | "nt_nsdmi"),
+                    ) => {
+                        panic!(
+                            "fail-closed helper {name:?} must not commit ConstexprBody (compat {compat}):\n{dump}"
+                        );
+                    }
+                    (SubstKind::BaseClause, Some("u_var")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_var compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_var compat {compat}:\n{dump}");
+                        u_var_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_fn")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_fn compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_fn compat {compat}:\n{dump}");
+                        u_fn_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_move")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_move compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_move compat {compat}:\n{dump}");
+                        u_move_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_base")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_base compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_base compat {compat}:\n{dump}");
+                        u_base_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_dtor")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_dtor compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_dtor compat {compat}:\n{dump}");
+                        u_dtor_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_nsdmi")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_nsdmi compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_nsdmi compat {compat}:\n{dump}");
+                        u_nsdmi_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_plain")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "u_plain compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 0, "u_plain compat {compat}:\n{dump}");
+                        u_plain_ok += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(u_var_misses, 3, "compat {compat}:\n{dump}");
+            assert_eq!(u_fn_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_move_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_base_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_dtor_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_nsdmi_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_plain_ok, 1, "compat {compat}:\n{dump}");
+        });
+    }
+}
+
 /// spec/ast.md §18.16.1 (WP-4730): failed unqualified implicit-`this`
 /// overloaded member calls record empty `Complete` route sets (`routes=none`)
 /// on non-template entry rows, class-template specialization rows, and

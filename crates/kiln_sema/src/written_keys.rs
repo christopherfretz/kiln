@@ -4218,7 +4218,12 @@ impl Sema<'_, '_> {
         }
         let pat = pattern.or_else(|| ast.instantiated_from(var)).filter(|&p| p != var)?;
         let parent = ast.decls.get(var).ctx()?;
-        if self.kind_of(parent) != DeclKind::CXXRecord || self.accepted_partial_has_miss(parent) {
+        if self.kind_of(parent) != DeclKind::CXXRecord
+            || self.accepted_partial_has_miss(parent)
+            || ast
+                .spec_info(parent)
+                .is_some_and(|(_, pinfo)| ast.instantiated_from(pinfo.template).is_some())
+        {
             return None;
         }
         let (_, args) = self.base_clause_key_identity(parent)?;
@@ -4256,7 +4261,12 @@ impl Sema<'_, '_> {
         }
         let pat = ast.instantiated_from(f).filter(|&p| p != f)?;
         let parent = ast.decls.get(f).ctx()?;
-        if self.kind_of(parent) != DeclKind::CXXRecord || self.accepted_partial_has_miss(parent) {
+        if self.kind_of(parent) != DeclKind::CXXRecord
+            || self.accepted_partial_has_miss(parent)
+            || ast
+                .spec_info(parent)
+                .is_some_and(|(_, pinfo)| ast.instantiated_from(pinfo.template).is_some())
+        {
             return None;
         }
         let (_, args) = self.base_clause_key_identity(parent)?;
@@ -4290,18 +4300,54 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether a pattern declaration of `f` has a value-dependent or deferred
-    /// exception specification whose resolution happened outside the active key
-    /// (WP-4996).
+    /// Whether `f` (or an implicit/defaulted special member's subobject chain)
+    /// has a value-dependent or deferred exception specification whose
+    /// resolution happened outside the active key (WP-4996).
     fn has_dependent_exception_spec(&self, f: DeclId) -> bool {
+        let mut visited_fns = FxHashSet::default();
+        let mut visited_recs = FxHashSet::default();
+        self.has_dependent_exception_spec_rec(f, &mut visited_fns, &mut visited_recs, 0)
+    }
+
+    fn has_dependent_exception_spec_rec(
+        &self,
+        f: DeclId,
+        visited_fns: &mut FxHashSet<DeclId>,
+        visited_recs: &mut FxHashSet<(DeclId, bool, bool, bool)>,
+        depth: u32,
+    ) -> bool {
+        use kiln_ast::decl::Defaulted;
+        use kiln_ast::names::{DeclNameView, OverloadedOperator};
         use kiln_ast::types::ExcSpec;
+
+        if depth > 32 {
+            return true;
+        }
         let ast = &self.ast;
+        if !visited_fns.insert(ast.first(f)) {
+            return false;
+        }
+        let is_implicit_or_defaulted = |d: DeclId| {
+            ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                || ast.decls.function(d).is_some_and(|fd| fd.spec.defaulted() != Defaulted::No)
+        };
+        let f_implicit_or_defaulted = is_implicit_or_defaulted(f);
+        for r in ast.redecls_of(f) {
+            let Some(ty) = ast.decls.get(r).ty() else { continue };
+            match self.written_exc_spec(ty) {
+                ExcSpec::DependentNoexcept(_) => return true,
+                ExcSpec::Deferred(_) if !f_implicit_or_defaulted => return true,
+                _ => {}
+            }
+        }
         let mut cur = f;
         while let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) {
+            let pat_implicit_or_defaulted = is_implicit_or_defaulted(pattern);
             for r in ast.redecls_of(pattern) {
                 let Some(ty) = ast.decls.get(r).ty() else { continue };
                 match self.written_exc_spec(ty) {
-                    ExcSpec::DependentNoexcept(_) | ExcSpec::Deferred(_) => return true,
+                    ExcSpec::DependentNoexcept(_) => return true,
+                    ExcSpec::Deferred(_) if !pat_implicit_or_defaulted => return true,
                     ExcSpec::NoexceptExpr { expr, .. } if self.expr_is_value_dependent(expr) => {
                         return true;
                     }
@@ -4310,12 +4356,212 @@ impl Sema<'_, '_> {
             }
             cur = pattern;
         }
+        if !f_implicit_or_defaulted {
+            return false;
+        }
+        let Some(owner) =
+            ast.decls.get(f).ctx().filter(|&c| self.kind_of(c) == DeclKind::CXXRecord)
+        else {
+            return false;
+        };
+        let kind = self.kind_of(f);
+        match kind {
+            DeclKind::CXXConstructor => self.record_special_has_dependent_exc_spec(
+                owner,
+                true,
+                true,
+                false,
+                visited_fns,
+                visited_recs,
+                depth + 1,
+            ),
+            DeclKind::CXXDestructor => self.record_special_has_dependent_exc_spec(
+                owner,
+                false,
+                true,
+                false,
+                visited_fns,
+                visited_recs,
+                depth + 1,
+            ),
+            DeclKind::CXXMethod
+                if matches!(
+                    ast.names.view(ast.decls.get(f).name()),
+                    DeclNameView::Operator(OverloadedOperator::Equal)
+                ) =>
+            {
+                self.record_special_has_dependent_exc_spec(
+                    owner,
+                    false,
+                    false,
+                    true,
+                    visited_fns,
+                    visited_recs,
+                    depth + 1,
+                )
+            }
+            _ => {
+                // Defaulted comparison operators perform subobject overload
+                // resolution; fail closed on instantiated records or records
+                // with instantiated subobjects.
+                ast.decls
+                    .get(owner)
+                    .ty()
+                    .is_none_or(|ty| !self.type_has_fixed_layout(ty, &mut FxHashSet::default(), 0))
+            }
+        }
+    }
+
+    fn field_has_dependent_default_init(&self, field: DeclId) -> bool {
+        let mut cur = field;
+        while let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) {
+            if self
+                .ast
+                .decls
+                .field(pattern)
+                .and_then(|f| f.init)
+                .is_some_and(|init| self.initializer_may_need_dependent_lookup(init))
+            {
+                return true;
+            }
+            cur = pattern;
+        }
         false
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "recursive special-member exception-specification walk over record bases and fields"
+    )]
+    fn record_special_has_dependent_exc_spec(
+        &self,
+        record: DeclId,
+        check_ctors: bool,
+        check_dtor: bool,
+        check_assign: bool,
+        visited_fns: &mut FxHashSet<DeclId>,
+        visited_recs: &mut FxHashSet<(DeclId, bool, bool, bool)>,
+        depth: u32,
+    ) -> bool {
+        use kiln_ast::names::{DeclNameView, OverloadedOperator};
+
+        if depth > 32 {
+            return true;
+        }
+        let ast = &self.ast;
+        let Some(def) = ast.definition(record) else {
+            return true;
+        };
+        if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
+            return true;
+        }
+        if !visited_recs.insert((def, check_ctors, check_dtor, check_assign)) {
+            return false;
+        }
+        if check_dtor
+            && let Some(d) = ast.destructor(def)
+            && self.has_dependent_exception_spec_rec(d, visited_fns, visited_recs, depth + 1)
+        {
+            return true;
+        }
+        if check_ctors || check_assign {
+            for m in ast.members(def) {
+                let matches_member = match self.kind_of(m) {
+                    DeclKind::CXXConstructor => check_ctors,
+                    DeclKind::CXXMethod => {
+                        check_assign
+                            && matches!(
+                                ast.names.view(ast.decls.get(m).name()),
+                                DeclNameView::Operator(OverloadedOperator::Equal)
+                            )
+                    }
+                    _ => false,
+                };
+                if matches_member
+                    && self.has_dependent_exception_spec_rec(
+                        m,
+                        visited_fns,
+                        visited_recs,
+                        depth + 1,
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+        for base in ast.decls.bases(def, &ast.lists) {
+            let Some(base_rec) = ast.types.as_record(base.ty) else {
+                return true;
+            };
+            if self.record_special_has_dependent_exc_spec(
+                base_rec,
+                check_ctors,
+                check_dtor,
+                check_assign,
+                visited_fns,
+                visited_recs,
+                depth + 1,
+            ) {
+                return true;
+            }
+        }
+        for m in ast.members(def) {
+            if self.kind_of(m) != DeclKind::Field {
+                continue;
+            }
+            if check_ctors && self.field_has_dependent_default_init(m) {
+                return true;
+            }
+            let Some(mut fty) = ast.decls.get(m).ty() else {
+                return true;
+            };
+            while let TypeView::ConstantArray(a) = ast.types.view(ast.types.canonical(fty).ty()) {
+                fty = a.elem;
+            }
+            if let Some(field_rec) = ast.types.as_record(fty)
+                && self.record_special_has_dependent_exc_spec(
+                    field_rec,
+                    check_ctors,
+                    check_dtor,
+                    check_assign,
+                    visited_fns,
+                    visited_recs,
+                    depth + 1,
+                )
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn record_dtor_has_dependent_exc_spec(&self, ty: QualType) -> bool {
+        let mut t = ty;
+        while let TypeView::ConstantArray(a) = self.ast.types.view(self.ast.types.canonical(t).ty())
+        {
+            t = a.elem;
+        }
+        let Some(rec) = self.ast.types.as_record(t) else {
+            return false;
+        };
+        let mut visited_fns = FxHashSet::default();
+        let mut visited_recs = FxHashSet::default();
+        self.record_special_has_dependent_exc_spec(
+            rec,
+            false,
+            true,
+            false,
+            &mut visited_fns,
+            &mut visited_recs,
+            0,
+        )
+    }
+
     /// Walks an unevaluated `noexcept(...)` operand and returns `true` if any
-    /// function whose exception specification `can_throw` reads has a dependent
-    /// exception specification on its pattern (WP-4996).
+    /// function (or implicit/defaulted special member / temporary destructor)
+    /// whose exception specification `can_throw` reads has a dependent
+    /// exception specification on its pattern or subobjects (WP-4996).
     fn noexcept_operand_has_dependent_exc_spec(&self, op: ExprId) -> bool {
         let exprs = &self.ast.exprs;
         let mut stack = vec![op];
@@ -4337,26 +4583,23 @@ impl Sema<'_, '_> {
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
                 | ExprKind::CXXInheritedCtorInitExpr => {
-                    if self.has_dependent_exception_spec(exprs.constructor(x)) {
+                    if self.has_dependent_exception_spec(exprs.constructor(x))
+                        || self.record_dtor_has_dependent_exc_spec(n.ty())
+                    {
                         return true;
                     }
                 }
-                ExprKind::CXXBindTemporaryExpr => {
-                    if self
-                        .ast
-                        .types
-                        .as_record(n.ty())
-                        .and_then(|r| self.ast.definition(r))
-                        .and_then(|r| self.ast.destructor(r))
-                        .is_some_and(|d| self.has_dependent_exception_spec(d))
-                    {
+                ExprKind::CXXBindTemporaryExpr | ExprKind::InitListExpr => {
+                    if self.record_dtor_has_dependent_exc_spec(n.ty()) {
                         return true;
                     }
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::CXXMemberCallExpr => {
-                    if self.callee_decl(x).is_some_and(|f| self.has_dependent_exception_spec(f)) {
+                    if self.callee_decl(x).is_some_and(|f| self.has_dependent_exception_spec(f))
+                        || self.record_dtor_has_dependent_exc_spec(n.ty())
+                    {
                         return true;
                     }
                 }
