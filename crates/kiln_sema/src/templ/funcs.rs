@@ -372,7 +372,14 @@ impl Sema<'_, '_> {
     /// clang's template argument binding string, `[with T = int, N = 3]`,
     /// for the parameters of `tmpl` and the arguments `args`.
     pub(crate) fn template_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, false)
+        self.args_desc(tmpl, args, false, false)
+    }
+
+    /// [`Sema::template_args_desc`] for a `DeducedArgSubstitution` frame:
+    /// undeduced (`Null`) arguments print as `(no value)` (clang's
+    /// `getTemplateArgumentBindingsText`).
+    pub(crate) fn deduced_frame_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
+        self.args_desc(tmpl, args, false, true)
     }
 
     /// [`Sema::template_args_desc`] for arguments a deduction produced
@@ -382,15 +389,16 @@ impl Sema<'_, '_> {
     /// in the call or the explicit arguments carries its written sugar
     /// ([`Sema::written_bare`]).
     pub(crate) fn deduced_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, true)
+        self.args_desc(tmpl, args, true, false)
     }
 
-    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool) -> String {
+    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool, show_null: bool) -> String {
         let params = self.template_params(tmpl);
         let list = self.ast.types.args(args).to_vec();
         let mut parts = Vec::with_capacity(params.len());
         for (i, (p, a)) in params.iter().zip(list).enumerate() {
             let arg = match a.view() {
+                kiln_ast::types::ArgView::Null if show_null => "(no value)".to_owned(),
                 kiln_ast::types::ArgView::Null => continue,
                 kiln_ast::types::ArgView::Type(q)
                     if deduced && self.ast.types.canonical(q) == q =>
@@ -651,6 +659,13 @@ impl Sema<'_, '_> {
         let name_loc = d.name_loc();
         if inst.is_none() {
             self.warn_explicit_spec_storage(ds, d);
+            if d.id_span.is_valid()
+                && ds.friend.is_none()
+                && let Some((crate::declspec::StorageSpec::Static, at)) = ds.storage
+                && d.qualifier.is_some_and(|q| self.kind_of(q) == DeclKind::CXXRecord)
+            {
+                self.error(DiagId::sema_static_out_of_class, at);
+            }
         }
         // [temp.expl.spec]/2, [temp.dep.general]: a class-scope explicit
         // specialization in a dependent class with no member function
@@ -682,9 +697,12 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return Err(());
         }
-        if own_header == Some(false) && d.spec_id.is_some() {
-            // `template<> void A<int>::f<int>(int)`: the one header went
-            // to `A<int>`.
+        if d.spec_id.is_some()
+            && (own_header == Some(false) || (!head && self.inst.stack.is_empty()))
+        {
+            // `template<> void A<int>::f<int>(int)` (the one header went
+            // to `A<int>`) or `void operator delete<Tag>(...)` with no
+            // `template<>` header ([temp.expl.spec]/1).
             self.error(DiagId::sema_template_spec_needs_header, name_loc);
             return Ok(None);
         }
@@ -749,6 +767,24 @@ impl Sema<'_, '_> {
             );
             return Ok(None);
         }
+        // [except.spec]/9: an explicit specialization of `operator delete` /
+        // `operator delete[]` without a written exception specification is
+        // implicitly non-throwing (C++11+).
+        let ty = match d.op_name {
+            Some(
+                kiln_ast::names::OverloadedOperator::Delete
+                | kiln_ast::names::OverloadedOperator::ArrayDelete,
+            ) if self.std >= kiln_lex::Std::Cxx11 && self.written_exc_spec(ty) == ExcSpec::None => {
+                let (ctx, _) = self.decl_contexts(d);
+                let method = self.kind_of(ctx) == DeclKind::CXXRecord;
+                if method || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace {
+                    self.with_basic_noexcept(ty)
+                } else {
+                    ty
+                }
+            }
+            _ => ty,
+        };
         Ok(self.act_on_explicit_function_spec(ds, ty, d, m, name_loc))
     }
 
@@ -1315,7 +1351,28 @@ impl Sema<'_, '_> {
         } else {
             (s, self.declare_first_function_spec(s, lexical, name_loc, ty, fspec))
         };
-        Some(self.finish_explicit_spec_decl(f, ds, d, matched_params))
+        let f = self.finish_explicit_spec_decl(f, ds, d, matched_params);
+        if d.op_name.is_some_and(|op| {
+            matches!(
+                op,
+                kiln_ast::names::OverloadedOperator::New
+                    | kiln_ast::names::OverloadedOperator::ArrayNew
+                    | kiln_ast::names::OverloadedOperator::Delete
+                    | kiln_ast::names::OverloadedOperator::ArrayDelete
+            )
+        }) {
+            let written_static = d.id_span.is_valid()
+                && ds.friend.is_none()
+                && matches!(ds.storage, Some((crate::declspec::StorageSpec::Static, _)));
+            let fname = self.decl_name_str(self.ast.decls.get(f).name());
+            if self.check_new_delete_scope(f, &fname, written_static) {
+                self.invalidate(f);
+                if f != s {
+                    self.invalidate(s);
+                }
+            }
+        }
+        Some(f)
     }
 
     /// [dcl.fct.default]/4 with [temp.expl.spec]: a default argument
@@ -1367,6 +1424,22 @@ impl Sema<'_, '_> {
         self.ast.templates.push_spec_written_args(first, loc, w);
     }
 
+    /// The first non-friend, non-directive explicit specialization declaration
+    /// in `first`'s redeclaration chain (`skip_first` excludes the in-class
+    /// instantiated member declaration of a class template specialization),
+    /// used for `note_previous_template_specialization`.
+    fn first_explicit_spec_decl(&self, first: DeclId, skip_first: bool) -> DeclId {
+        self.ast
+            .redecls_of(first)
+            .filter(|&r| {
+                (!skip_first || r != first)
+                    && !self.ast.decls.get(r).misc().expl_inst_directive()
+                    && self.ast.decls.get(r).misc().friend() == kiln_ast::decl::FriendKind::None
+            })
+            .last()
+            .unwrap_or_else(|| self.skip_friend_redecls(self.latest_non_directive(first)))
+    }
+
     fn record_function_inst_redecl(
         &mut self,
         target: DeclId,
@@ -1405,7 +1478,7 @@ impl Sema<'_, '_> {
         let s = m.spec;
         let Some((i, info)) = self.ast.spec_info(s).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(s, inst_loc, qual_nns);
-        let name = self.fn_spec_decl_name(info.template, info.print_args);
+        let name = self.unqualified_decl_name(s);
         let lexical = self.ctx;
         let first_explicit =
             matches!(info.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation);
@@ -1418,8 +1491,8 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                // [temp.explicit]/8 (clang: no effect, a warning).
-                let def = self.skip_friend_redecls(self.latest_non_directive(s));
+                // [temp.explicit]/12 (clang: no effect, a warning).
+                let def = self.first_explicit_spec_decl(s, false);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2260,7 +2333,7 @@ impl Sema<'_, '_> {
                 return;
             }
             (SpecKind::ExplicitSpecialization, false) => {
-                let def = self.skip_friend_redecls(self.latest_non_directive(m));
+                let def = self.first_explicit_spec_decl(m, true);
                 let note =
                     self.diag(DiagId::note_previous_template_specialization, self.loc_of(def));
                 let e = self
@@ -2375,6 +2448,7 @@ impl Sema<'_, '_> {
             base,
             qual,
             None,
+            None,
             name,
             targs,
             (template_kw, false),
@@ -2400,6 +2474,38 @@ impl Sema<'_, '_> {
             base,
             None,
             bound_base,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    /// [`Sema::act_on_template_member_q`] using an already-instantiated
+    /// definition-time found set (`TemplateTables::dependent_member_found`;
+    /// WP-4869).
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_found(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        found: crate::lookup::Found,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            qual,
+            bound_base,
+            Some(found),
             name,
             targs,
             (template_kw, false),
@@ -2427,7 +2533,18 @@ impl Sema<'_, '_> {
         arrow: bool,
     ) -> ExprId {
         let no_args = targs.is_none();
-        self.template_member_in(base, qual, None, name, targs, (true, no_args), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            None,
+            name,
+            targs,
+            (true, no_args),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// `(template_kw, no_args)`: `no_args` diagnoses a missing template
@@ -2438,6 +2555,7 @@ impl Sema<'_, '_> {
         base: ExprId,
         qual: Option<crate::using::Qualifier>,
         bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         name: DeclName,
         targs: Option<ArgListId>,
         (template_kw, no_args): (bool, bool),
@@ -2445,11 +2563,21 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        if let Some(e) =
-            self.try_dependent_member_q(base, qual, name, targs, template_kw, loc, arrow)
-        {
+        if let Some(e) = self.try_dependent_member_q_in(
+            base,
+            qual,
+            name,
+            targs,
+            template_kw,
+            loc,
+            arrow,
+            pre_found.is_none(),
+        ) {
             if let Some(owner) = bound_base {
                 self.ast.note_dependent_using_owner(e, owner);
+            }
+            if let Some(ref pf) = pre_found {
+                self.note_dep_member_found_from(e, pf);
             }
             if no_args {
                 self.diag_missing_template_arg_list(loc);
@@ -2459,7 +2587,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let e = self.act_on_member_in(base, qual, bound_base, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
         }

@@ -154,6 +154,26 @@ definition redefines the befriended function at its instantiation (an
 extra "redefinition" error clang does not give; the program is already
 ill-formed). Tests: `class.friend/qualified-friend-definition*.cpp`.
 
+A function template specialization cannot be defined in a friend
+declaration ([class.friend]/6, WP-4907): an unqualified friend
+template-id followed by a function body, function-try-block, `= delete`,
+or `= default` (`friend void g<>(B*) {}`, `friend void g<B>(B*) {}`,
+`friend bool operator==<>(C, C) {}`,
+`friend void operator delete<>(void*, Tag*) noexcept {}`,
+`friend void g<>(B*) = delete;`, including inside an uninstantiated class
+template) is diagnosed with clang's `err_friend_function_spec_definition`
+("friend function specialization cannot be defined") at the declarator-id
+once a candidate template matches (or at parse time in a class template
+when dependent). A qualified friend specialization definition
+(`friend void N::g<>(B*) {}`, `friend void ::g<>(B*) {}`,
+`friend void A::f(int) {}`) reports `err_qualified_friend_def` instead,
+matching clang. On `= default`, the follow-on defaulting diagnostic is
+emitted without mutating the matched specialization. An unqualified
+`template<...> friend ... name<>(...)` (with or without a prior template
+in scope, including operators) is diagnosed as a function template partial
+specialization (`sema_function_partial_spec`). Tests:
+`class.friend/friend-function-spec-definition*.cpp`.
+
 A friend constructor, destructor or conversion function of another class
 (`friend A::A(int);`, `friend A::~A();`, `friend A::operator int();`,
 [class.friend]/4; `declare_special_member_friend`, WP-1466) is matched as

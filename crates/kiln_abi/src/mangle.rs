@@ -1230,12 +1230,13 @@ impl<'a> Vis<'a> {
             // not inline, e.g. a variable template's `decltype` declared
             // type; WP-3956).
             if ast.exprs.lambdas.get(l).mangling.context.is_none() {
-                let Some(c) = ast.decls.get(d).ctx() else { return false };
+                let Some(mut c) = ast.decls.get(d).ctx() else { return false };
+                while matches!(ast.decls.get(c).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                    let Some(p) = ast.decls.get(c).ctx() else { return false };
+                    c = p;
+                }
                 let ck = ast.decls.get(c).kind();
-                if matches!(
-                    ck,
-                    DeclKind::TranslationUnit | DeclKind::LinkageSpec | DeclKind::Export
-                ) {
+                if ck == DeclKind::TranslationUnit {
                     return false;
                 }
                 if is_function_kind(ck) {
@@ -3378,7 +3379,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         if !ast.modules.active
             || !(is_file_context(ast, d) || ast.is_block_scope_extern(d))
-            || ast.closure_lambda(d).is_some()
+            || ast
+                .closure_lambda(d)
+                .is_some_and(|l| ast.exprs.lambdas.get(l).mangling.context.is_some())
             || ast.decls.get(d).kind() == DeclKind::Namespace
         {
             return;
