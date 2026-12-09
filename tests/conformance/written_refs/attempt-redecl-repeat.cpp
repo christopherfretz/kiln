@@ -6,7 +6,9 @@
 // modulo redeclaration identity, so the `It<n::K>` key is not diverged and
 // keeps the first run's route, to the declaration. The reverse order
 // (definition first) is attempt-redecl-repeat-rev.cpp. The definition's body
-// is `throw 0;` so that it constructs no V of its own.
+// is `throw 0;` so that it constructs no V of its own. The namespace is
+// reopened between the attempts so that written_refs_carry's PCH prefix
+// holds the first run and the repeat is in the consumer.
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: attempt-redecl-repeat.refs
@@ -19,6 +21,9 @@ bool operator!=(const V &, const V &);
 struct K {};
 template <class T> V toJSON(const O<T> &);
 inline bool a(It<K> x, It<K> y) { return x != y; }
+}
+
+namespace n {
 template <class T> V toJSON(const O<T> &) { throw 0; }
 inline bool b(It<K> x, It<K> y) { return x != y; }
 }
