@@ -4832,20 +4832,28 @@ impl Sema<'_, '_> {
                 reach_short: &account.reach_short,
             },
         );
-        if let Some(key_id) = id
-            && self.key_scopes.failed_attempts.is_some()
-            && !s.shadow_failed
-            && !s.dependent_args
-            && s.kind != SubstKind::Satisfaction
-        {
-            let concrete = self
-                .ast
-                .written_refs
-                .subst_rows(key_id)
-                .iter()
-                .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
-                .count() as u32;
-            self.note_attempt_committed_rows(concrete.saturating_add(s.concrete_dedup_hits));
+        if let Some(key_id) = id {
+            if account.unaccounted != SUBST_NO_ACCOUNT {
+                for &d in &s.delegations {
+                    if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
+                        self.ast.written_refs.note_subst_unlinked_delegation(key_id, d);
+                    }
+                }
+            }
+            if self.key_scopes.failed_attempts.is_some()
+                && !s.shadow_failed
+                && !s.dependent_args
+                && s.kind != SubstKind::Satisfaction
+            {
+                let concrete = self
+                    .ast
+                    .written_refs
+                    .subst_rows(key_id)
+                    .iter()
+                    .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
+                    .count() as u32;
+                self.note_attempt_committed_rows(concrete.saturating_add(s.concrete_dedup_hits));
+            }
         }
         id
     }

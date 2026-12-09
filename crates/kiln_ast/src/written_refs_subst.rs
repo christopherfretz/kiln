@@ -45,6 +45,12 @@ fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     }
 }
 
+fn sub_unaccounted(key: &mut SubstKey, min: u16, delta: u16) {
+    if let Some(count) = key.unaccounted() {
+        key.unaccounted = count.saturating_sub(delta).max(min);
+    }
+}
+
 impl WrittenRefs {
     /// True when substitution keys are recorded: the sub-switch is on and
     /// so is the table.
@@ -186,6 +192,14 @@ impl WrittenRefs {
         self.subst.index.insert(identity, id);
         if is_attempt {
             self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
+        }
+        if account.unaccounted != super::SUBST_NO_ACCOUNT
+            && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
+        {
+            for caller in waiters {
+                let min = u16::from(self.subst.key_diverged.contains(&caller));
+                sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
+            }
         }
         Some(id)
     }
@@ -473,10 +487,50 @@ impl WrittenRefs {
         }
     }
 
-    /// Charge previously linked attempt edges whose target could not be carried.
+    /// Adjusts key `id`'s numeric unaccounted count by `delta`, clamped to
+    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` is 1 for a diverged key and
+    /// 0 otherwise. No-op when `id` has no numeric account.
     #[doc(hidden)]
-    pub fn note_subst_missing_delegations(&mut self, id: SubstKeyId, lost: u16) {
-        add_unaccounted(&mut self.subst.keys[id.index()], lost);
+    pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
+        let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        let key = &mut self.subst.keys[id.index()];
+        if let Some(count) = key.unaccounted() {
+            let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
+            key.unaccounted = next as u16;
+        }
+    }
+
+    /// Records that key `id` (with a numeric account) currently carries a `+1`
+    /// unaccounted charge for unlinked delegation `d`, so that a subsequent
+    /// commit of `d`'s identity with a numeric account reverses that charge.
+    pub fn note_subst_unlinked_delegation(&mut self, id: SubstKeyId, d: SubstDelegation) {
+        if self.subst.keys[id.index()].unaccounted().is_some() {
+            self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
+        }
+    }
+
+    /// Rebuilds the transient unlinked-delegation waiter map after restoring a
+    /// snapshot (`Ast::get_written_refs`).
+    pub(super) fn rebuild_unlinked_waiters(&mut self, ast: &crate::Ast) {
+        self.subst.unlinked_waiters.clear();
+        if !self.subst.on || self.subst.keys.is_empty() {
+            return;
+        }
+        for i in 0..self.subst.keys.len() {
+            if self.subst.keys[i].unaccounted().is_none() {
+                continue;
+            }
+            let id = SubstKeyId::from_index(i);
+            let (dlo, dlen) = self.subst.delegation_spans[i];
+            let lo = dlo as usize;
+            let hi = lo + dlen as usize;
+            for j in lo..hi {
+                let d = self.subst.delegations[j];
+                if !self.is_delegation_linked(ast, d) {
+                    self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
+                }
+            }
+        }
     }
 
     /// The suffix of [`Self::subst_not_reached`] skipped after a failure.
@@ -1436,6 +1490,7 @@ impl WrittenRefs {
             let mut key_reach_short_spans = HashMap::new();
             let mut key_reach_short = Vec::new();
             let mut key_place_incomplete = FxHashMap::default();
+            let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
                 if gone[i] {
@@ -1449,20 +1504,18 @@ impl WrittenRefs {
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
                 let (dlo, dlen) = t.delegation_spans[i];
                 let edges = &t.delegations[dlo as usize..(dlo + dlen) as usize];
-                let lost = edges
-                    .iter()
-                    .filter(|d| {
-                        t.index.get(&d.identity()).is_some_and(|id| {
-                            let child = &t.keys[id.index()];
-                            gone[id.index()]
-                                && matches!(
-                                    child.outcome,
-                                    SubstOutcome::Failed | SubstOutcome::Rejected
-                                )
-                                && child.unaccounted().is_some()
-                        })
-                    })
-                    .count();
+                let mut lost = 0usize;
+                for d in edges {
+                    if t.index.get(&d.identity()).is_some_and(|id| {
+                        let child = &t.keys[id.index()];
+                        gone[id.index()] && child.unaccounted().is_some()
+                    }) {
+                        lost += 1;
+                        if k.unaccounted().is_some() {
+                            lost_waiters.push((d.identity(), new_id));
+                        }
+                    }
+                }
                 let mut kept = SubstKey { rows: (start, k.rows.1), ..*k };
                 add_unaccounted(&mut kept, u16::try_from(lost).unwrap_or(u16::MAX));
                 keys.push(kept);
@@ -1512,6 +1565,19 @@ impl WrittenRefs {
                 .enumerate()
                 .map(|(i, k)| (k.identity(), SubstKeyId::from_index(i)))
                 .collect();
+            let mut unlinked_waiters: FxHashMap<SubstIdentity, Vec<SubstKeyId>> =
+                FxHashMap::default();
+            for (ident, old_callers) in std::mem::take(&mut t.unlinked_waiters) {
+                let mapped: Vec<SubstKeyId> =
+                    old_callers.into_iter().filter_map(|old_id| remap[old_id.index()]).collect();
+                if !mapped.is_empty() {
+                    unlinked_waiters.insert(ident, mapped);
+                }
+            }
+            for (ident, caller) in lost_waiters {
+                unlinked_waiters.entry(ident).or_default().push(caller);
+            }
+            t.unlinked_waiters = unlinked_waiters;
             t.keys = keys;
             t.rows = rows;
             t.root_spans = spans;
@@ -1609,6 +1675,7 @@ impl WrittenRefs {
     /// metadata, the expanded nodes and the pending overload sets (a hash
     /// slot counted twice its element, as in
     /// [`provenance_mem`](Self::provenance_mem)).
+    #[allow(clippy::too_many_lines, reason = "accounts for every field of SubstTable")]
     pub fn subst_mem(&self) -> (u64, u64) {
         let t = &self.subst;
         let key = size_of::<SubstKey>() as u64;
@@ -1632,6 +1699,14 @@ impl WrittenRefs {
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
         let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
         let expr_node_slot = (size_of::<(crate::ids::ExprId, WrittenRefId)>() as u64) * 2;
+        let waiter_slot = (size_of::<(SubstIdentity, Vec<SubstKeyId>)>() as u64) * 2;
+        let (waiter_vec_live, waiter_vec_res) =
+            t.unlinked_waiters.values().fold((0u64, 0u64), |(l, r), v| {
+                (
+                    l + v.len() as u64 * size_of::<SubstKeyId>() as u64,
+                    r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
+                )
+            });
         let (place_many_live, place_many_res) =
             t.attempts_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
                 SmallIds::One(_) => (l, r),
@@ -1673,6 +1748,8 @@ impl WrittenRefs {
             + t.key_place_incomplete.len() as u64 * kpi_slot
             + t.decl_type_nodes.len() as u64 * decl_node_slot
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
+            + t.unlinked_waiters.len() as u64 * waiter_slot
+            + waiter_vec_live
             + place_many_live
             + attempt_many_live
             + rlive;
@@ -1700,6 +1777,8 @@ impl WrittenRefs {
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
             + t.decl_type_nodes.capacity() as u64 * decl_node_slot
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
+            + t.unlinked_waiters.capacity() as u64 * waiter_slot
+            + waiter_vec_res
             + place_many_res
             + attempt_many_res
             + rres;
@@ -3754,5 +3833,137 @@ mod tests {
             |d| d,
             parent_ctx,
         ));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises waiter reversal, no-account commit, diverged clamp, and truncate"
+    )]
+    fn unlinked_waiters_reverse_on_commit_and_survive_truncate() {
+        use crate::ids::RawId as _;
+
+        let mut t = table(true);
+        let e0 = dep_entry(&mut t);
+        let mark = t.mark(10);
+        let e1 = dep_entry(&mut t);
+        let d_alias = SubstDelegation {
+            kind: SubstKind::Alias,
+            template: DeclId::new(2),
+            args: ArgListId::new(1),
+            extra: 0,
+        };
+        let d_sat = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: DeclId::new(3),
+            args: ArgListId::new(2),
+            extra: 0,
+        };
+        let d_noacc = SubstDelegation {
+            kind: SubstKind::DefaultArg,
+            template: DeclId::new(4),
+            args: ArgListId::new(3),
+            extra: DeclId::new(5).raw(),
+        };
+
+        // Caller waiting on duplicate edge to `d_alias` plus one edge to `d_noacc`.
+        let caller = t
+            .commit_subst_with_account(
+                SubstKind::DefaultArg,
+                SubstOutcome::Substituted,
+                DeclId::new(6),
+                ArgListId::new(4),
+                DeclId::new(7).raw(),
+                &[row(e0, 8)],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 3,
+                    delegations: &[d_alias, d_alias, d_noacc],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        t.note_subst_unlinked_delegation(caller, d_alias);
+        t.note_subst_unlinked_delegation(caller, d_alias);
+        t.note_subst_unlinked_delegation(caller, d_noacc);
+
+        // Committing `d_noacc` with `SUBST_NO_ACCOUNT` does NOT decrement `caller`.
+        t.commit_subst_with_account(
+            d_noacc.kind,
+            SubstOutcome::Substituted,
+            d_noacc.template,
+            d_noacc.args,
+            d_noacc.extra,
+            &[],
+            &[],
+            SubstAccountCommit::default(),
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(3));
+
+        // Committing `d_alias` with a numeric account reverses BOTH waiting edges.
+        t.commit_subst_with_account(
+            d_alias.kind,
+            SubstOutcome::Substituted,
+            d_alias.template,
+            d_alias.args,
+            d_alias.extra,
+            &[row(e0, 9)],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+
+        // Diverged key keeps minimum unaccounted count of 1.
+        t.mark_subst_diverged(caller);
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(2));
+        t.adjust_subst_unaccounted(caller, -10);
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+
+        // Truncation dropping a `Substituted` accounted child (`d_sat`) charges
+        // `+1` to its kept caller and registers a waiter so a later re-commit
+        // reverses the charge back to 0.
+        let sat_caller = t
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(8),
+                ArgListId::new(5),
+                0,
+                &[row(e0, 8)],
+                &[],
+                SubstAccountCommit { unaccounted: 0, delegations: &[d_sat], ..Default::default() },
+            )
+            .unwrap();
+        let _sat_child = t
+            .commit_subst_with_account(
+                d_sat.kind,
+                SubstOutcome::Substituted,
+                d_sat.template,
+                d_sat.args,
+                d_sat.extra,
+                &[row(e1, 9)],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        t.truncate(mark);
+        let sat_caller_after =
+            t.subst_key_of(SubstKind::Alias, DeclId::new(8), ArgListId::new(5), 0).unwrap();
+        assert_eq!(sat_caller_after, sat_caller);
+        assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(1));
+        t.commit_subst_with_account(
+            d_sat.kind,
+            SubstOutcome::Substituted,
+            d_sat.template,
+            d_sat.args,
+            d_sat.extra,
+            &[row(e0, 9)],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(0));
     }
 }
