@@ -7214,7 +7214,12 @@ impl Sema<'_, '_> {
                                 crate::performer::SiteKind::ExprRow,
                             )
                         })
-                        .or_else(|| pdecls.get(i).and_then(|&p| self.decl_type_performer(p)));
+                        .or_else(|| {
+                            pdecls
+                                .get(i)
+                                .map(|&p| self.decl_type_performer(p))
+                                .filter(|p| p.is_placed())
+                        });
                     let built = if self.ast.types.as_record(self.ety(a)).is_some() {
                         self.with_selection_place(callee_place, |s| {
                             s.construct_from_class(a, to, ConvCtx::Argument, at, note)
@@ -7292,7 +7297,12 @@ impl Sema<'_, '_> {
                     })
                     .or_else(|| {
                         (!self.has_local_attempt_sink())
-                            .then(|| pdecls.get(i).and_then(|&p| self.decl_type_performer(p)))
+                            .then(|| {
+                                pdecls
+                                    .get(i)
+                                    .map(|&p| self.decl_type_performer(p))
+                                    .filter(|p| p.is_placed())
+                            })
                             .flatten()
                     });
                 let conv_res = self.with_selection_place(arg_place, |s| {
@@ -8206,8 +8216,19 @@ impl Sema<'_, '_> {
         range: Option<kiln_source::Span>,
         performer: Option<crate::performer::Performer>,
     ) -> ExprId {
-        let collecting = performer.is_none() && self.push_attempt_collector();
-        let res = self.with_selection_place(performer, |s| {
+        if performer.is_some() {
+            return self.with_collected_selection_place(performer, |s| {
+                if s.check_trait_operand(kind, ty, loc, range) {
+                    s.note_vla_type_use(ty);
+                    let st = s.size_type();
+                    s.builder().trait_of_type(kind, ty, st, loc, rparen)
+                } else {
+                    s.recover_err(&[], loc)
+                }
+            });
+        }
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| {
             if s.check_trait_operand(kind, ty, loc, range) {
                 s.note_vla_type_use(ty);
                 let st = s.size_type();

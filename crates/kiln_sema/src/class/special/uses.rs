@@ -268,7 +268,7 @@ impl Sema<'_, '_> {
             return;
         }
         let var_place = self.decl_type_performer(v);
-        let pushed_place = self.push_selection_place(var_place);
+        let pushed_place = self.push_selection_place(Some(var_place));
         let mut ok = true;
         {
             let e = if let Selected::Missing =

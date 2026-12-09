@@ -1464,7 +1464,8 @@ impl Sema<'_, '_> {
         let gro_ty = self.ety(gro);
         let mut result_decl = None;
         let mut return_stmt = None;
-        let ret_place = self.decl_type_performer(f);
+        let ret_perf = self.decl_type_performer(f);
+        let ret_place = ret_perf.is_placed().then_some(ret_perf);
         let gro_collecting = self.push_attempt_collector();
         let mut gro_conv_perf = None;
         let gro_ok: Option<ExprId> = (|| {

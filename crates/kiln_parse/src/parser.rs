@@ -168,6 +168,10 @@ pub struct Parser<'a, 'sm> {
     /// The role of [`Parser::wname`] when it is not the site's own: a
     /// member named after `.template` is a template name (§18.4).
     pub(crate) wname_role: Option<kiln_ast::written_refs::RefRole>,
+    /// Selection attempts raised by the current member-access sema call
+    /// (never by parsing qualifiers or template arguments), attached to the
+    /// member's recorded `WrittenRef` in `with_written_name`.
+    pub(crate) wname_attempts: kiln_sema::AttemptBuf,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -572,6 +576,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             expr_invalid: false,
             wname: None,
             wname_role: None,
+            wname_attempts: Vec::new(),
             nns_link: RefQualifier::NONE,
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
@@ -987,6 +992,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             expr_invalid: _,
             wname: _,
             wname_role: _,
+            wname_attempts: _,
             nns_link: _,
             nns_last_loc: _,
             member_ref_mark: _,

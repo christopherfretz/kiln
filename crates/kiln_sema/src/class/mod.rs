@@ -433,7 +433,8 @@ impl Sema<'_, '_> {
         // [dcl.fct.default]/1, as `act_on_param_default_init`.
         let ploc = self.ast.decls.get(p).loc();
         if eq.is_valid() {
-            let param_place = self.decl_type_performer(p);
+            let param_perf = self.decl_type_performer(p);
+            let param_place = param_perf.is_placed().then_some(param_perf);
             let collecting = self.push_attempt_collector();
             let bad =
                 self.with_selection_place(param_place, |s| s.incomplete_class_rejected(pty, ploc));
@@ -498,7 +499,8 @@ impl Sema<'_, '_> {
         }
         let loc = self.ast.decls.get(p).loc();
         let note = Some(self.param_decl_note(p));
-        let param_place = self.decl_type_performer(p);
+        let param_perf = self.decl_type_performer(p);
+        let param_place = param_perf.is_placed().then_some(param_perf);
         let collecting = self.push_attempt_collector();
         let e = self.with_selection_place(param_place, |s| {
             s.defer_default_arg_uses(|s| {
@@ -793,7 +795,7 @@ impl Sema<'_, '_> {
             let _ = self.ast.decls.set_field_init(field, e);
         } else {
             let place = self.decl_type_performer(field);
-            let e = self.with_selection_place(place, |s| {
+            let e = self.with_selection_place(Some(place), |s| {
                 s.with_init_entity(crate::init::entity::MEMBER, |s| {
                     s.perform_init(fty, init, loc, direct)
                 })

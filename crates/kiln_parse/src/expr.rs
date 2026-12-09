@@ -1001,7 +1001,7 @@ impl Parser<'_, '_> {
             self.skip_until(&[Punct::RParen], false, true);
             return None;
         };
-        let ty_place = self.s.performer_from_type_head(head);
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
         if self.at(Punct::LBrace) {
             // GNU/C99 compound literal `( type-id ) braced-init-list`, a
@@ -1149,7 +1149,7 @@ impl Parser<'_, '_> {
         if !literal || !self.at(Punct::LBrace) {
             return TraitOperand::Type(ty, rparen, head);
         }
-        let place = self.s.performer_from_type_head(head);
+        let place = Some(self.s.performer_from_type_head_or_unswept(head));
         self.s.enter_unevaluated();
         let e = self.parse_init_list().ok().and_then(|l| {
             let e = self.s.with_selection_place(place, |s| s.act_on_compound_literal(ty, &l, open));
@@ -1303,7 +1303,7 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        let ty = self.parse_type_id();
+        let ty_head = self.parse_type_id_headed();
         if self.eat(Punct::Comma).is_none() {
             // clang reports the missing `,` twice (`ExpectAndConsume`,
             // then its own `err_expected`).
@@ -1317,8 +1317,16 @@ impl Parser<'_, '_> {
         let e = self.parse_expression();
         let ok = self.at(Punct::RParen);
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        let (ty, e) = (ty?, e?);
-        ok.then(|| self.s.act_on_builtin_bit_cast(ty, e, loc, rparen))
+        let ((ty, head), e) = (ty_head?, e?);
+        if !ok {
+            return None;
+        }
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
+        let r = self
+            .s
+            .with_selection_place(ty_place, |s| s.act_on_builtin_bit_cast(ty, e, loc, rparen));
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `__builtin_va_arg ( assignment-expression , type-id )` ([cstdarg.syn],
@@ -1960,7 +1968,9 @@ impl Parser<'_, '_> {
         if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
             let open = self.loc();
             let (r, close) = self.parse_splice_specifier()?;
-            return Some(self.s.act_on_member_splice(e, r, open, close, loc, arrow));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_splice(e, r, open, close, loc, arrow)
+            }));
         }
         // `e.template [: r :]`, `e.template [: r :] < args >`: a member
         // template named by a splice ([expr.ref]/1, [expr.prim.splice]/3).
@@ -1971,7 +1981,9 @@ impl Parser<'_, '_> {
             let args =
                 if self.at(Punct::Less) { Some(self.parse_template_arg_list()?.0) } else { None };
             let args = args.as_deref();
-            return Some(self.s.act_on_member_template_splice(e, r, args, open, close, loc, arrow));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_template_splice(e, r, args, open, close, loc, arrow)
+            }));
         }
         let mut template_kw = self.eat_kw(Kw::Template).is_some();
         // `p->T::~T()`, `p->N::T::~T()` on a scalar or dependent object: a
@@ -2029,9 +2041,11 @@ impl Parser<'_, '_> {
                 // object: `TI` is looked up in the dependent prefix
                 // `Self` at instantiation (WP-1192).
                 let (args, ..) = self.parse_template_arg_list()?;
-                return Some(self.s.act_on_dependent_qualified_destructor_template(
-                    e, arrow, q, sf, name, &args, nl, loc,
-                ));
+                return Some(self.collect_wname_attempts(|p| {
+                    p.s.act_on_dependent_qualified_destructor_template(
+                        e, arrow, q, sf, name, &args, nl, loc,
+                    )
+                }));
             }
             if self.at(Punct::Less) {
                 // `p->N::C<int>::~C<int>()`: the simple-template-id names
@@ -2049,28 +2063,15 @@ impl Parser<'_, '_> {
                     return None;
                 }
                 return match self.parse_template_id_rest(class, name, nl) {
-                    Ok(TemplateIdRef::Type(t)) => Some(self.s.act_on_member_destructor_type_q(
-                        e,
-                        Some(q),
-                        t,
-                        tl,
-                        nl,
-                        loc,
-                        arrow,
-                    )),
+                    Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
+                        p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
+                    })),
                     _ => None,
                 };
             }
-            return Some(self.s.act_on_member_destructor_q(
-                e,
-                Some(q),
-                None,
-                name,
-                tl,
-                nl,
-                loc,
-                arrow,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow)
+            }));
         }
         if self.at(Punct::Tilde) {
             return self.parse_member_destructor_name(e, loc, arrow);
@@ -2104,14 +2105,17 @@ impl Parser<'_, '_> {
             // The name is looked up once its arguments are parsed: its
             // lookup notes under the name (spec/ast.md §18.17.1).
             self.s.set_lookahead_key(name_end);
-            let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
+            let r = self.collect_wname_attempts(|p| {
+                p.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow)
+            });
             self.s.set_lookahead_key(Loc::INVALID);
             if let Some(ty) = conv_written {
                 self.s.note_conv_written_type(r, ty);
             }
             return Some(r);
         }
-        let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
+        let mut e =
+            self.collect_wname_attempts(|p| p.s.act_on_member_q(e, qual, name, nl, loc, arrow));
         if let Some(ty) = conv_written {
             self.s.note_conv_written_type(e, ty);
         }
@@ -2120,7 +2124,7 @@ impl Parser<'_, '_> {
             let (args, _, _) = self.parse_template_arg_list()?;
             let r_angle = self.prev_lo();
             let l = self.s.ast.types.arg_list(&args);
-            e = self.s.act_on_member_template_args(e, l);
+            e = self.collect_wname_attempts(|p| p.s.act_on_member_template_args(e, l));
             // The member access ends at the `>`.
             if self.s.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
                 self.s.set_template_id_end(e, r_angle);
@@ -2133,7 +2137,7 @@ impl Parser<'_, '_> {
             // ([temp.names]/3.2).
             let (args, _, _) = self.parse_template_arg_list()?;
             let l = self.s.ast.types.arg_list(&args);
-            e = self.s.act_on_dependent_member_template_args(e, l);
+            e = self.collect_wname_attempts(|p| p.s.act_on_dependent_member_template_args(e, l));
         } else if self.at(Punct::Less)
             && let Some(found) = self.s.member_named_non_template(e)
             && let Some(close) = self.potential_angle_close()
@@ -2148,7 +2152,7 @@ impl Parser<'_, '_> {
             return Some(self.s.act_on_error_expr(&[e], nl));
         } else if !self.at(Punct::Less) {
             // `x.v` naming a member variable template needs its arguments.
-            e = self.s.act_on_member_without_template_args(e);
+            e = self.collect_wname_attempts(|p| p.s.act_on_member_without_template_args(e));
         }
         Some(e)
     }
@@ -2715,9 +2719,7 @@ impl Parser<'_, '_> {
         if let (NameClass::VarTemplate(d), Some(q)) = (class, qual) {
             self.s.check_var_template_name_access(name, q.ctx, d, nl);
         }
-        let collecting = self.s.push_attempt_collector();
-        let res = self.parse_template_id_rest(class, name, nl);
-        let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
         let r_angle = self.prev_lo();
         match res {
             Ok(TemplateIdRef::Overload(e)) => {
@@ -3460,7 +3462,7 @@ impl Parser<'_, '_> {
         self.expect(Punct::Less)?;
         self.named_cast_type_id = true;
         let (ty, head) = self.parse_type_id_headed()?;
-        let ty_place = self.s.performer_from_type_head(head);
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
         self.expect(Punct::Greater)?;
         let open = self.expect(Punct::LParen)?;
         let Some(e) = self.parse_expression() else {
@@ -3477,7 +3479,7 @@ impl Parser<'_, '_> {
     fn parse_functional_cast(&mut self) -> PExpr {
         let loc = self.name_begin();
         let ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
-        let ty_place = self.s.performer_from_type_head(ds.type_head);
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(ds.type_head));
         let ty: QualType = self.s.type_from_declspec(&ds);
         if self.at(Punct::LBrace) {
             let l = self.parse_init_list().ok()?;

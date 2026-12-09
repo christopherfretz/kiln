@@ -1835,7 +1835,28 @@ impl Parser<'_, '_> {
         name: Symbol,
         name_loc: Loc,
     ) -> Result<TemplateIdRef, ()> {
-        let (args, _, _) = self.parse_template_arg_list().ok_or(())?;
+        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, name_loc);
+        if !attempts.is_empty() {
+            match res {
+                Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
+                _ => self.s.propagate_selection_attempts(attempts),
+            }
+        }
+        res
+    }
+
+    /// Like [`Self::parse_template_id_rest`], returning the selection attempts
+    /// raised ONLY by this template-id's own `act_template_id_in_parse` (never
+    /// attempts from parsing its template argument list).
+    pub(crate) fn parse_template_id_rest_with_attempts(
+        &mut self,
+        class: NameClass,
+        name: Symbol,
+        name_loc: Loc,
+    ) -> (Result<TemplateIdRef, ()>, kiln_sema::AttemptBuf) {
+        let Some((args, _, _)) = self.parse_template_arg_list() else {
+            return (Err(()), Vec::new());
+        };
         let (NameClass::TypeTemplate(d)
         | NameClass::VarTemplate(d)
         | NameClass::FunctionTemplate(d)
@@ -1844,20 +1865,14 @@ impl Parser<'_, '_> {
             let text = self.s.ast.symbols().as_str(name).to_owned();
             let msg = self.s.diag(DiagId::sema_no_template_named, name_loc).arg(text);
             self.emit(msg);
-            return Err(());
+            return (Err(()), Vec::new());
         };
         let tn = self.s.template_name_for(d);
         let collecting = self.s.push_attempt_collector();
         let res =
             self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs);
         let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
-        if !attempts.is_empty() {
-            match res {
-                Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
-                _ => self.s.propagate_selection_attempts(attempts),
-            }
-        }
-        res
+        (res, attempts)
     }
 
     /// At `typename name ;` or `typename name<args> ;` in a
@@ -2033,7 +2048,8 @@ impl Parser<'_, '_> {
         friend_via: Option<&mut Option<DeclId>>,
     ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         if !self.s.records_written_refs() {
-            return (self.parse_qualified_type_rest_inner(q, kw, friend_via), None);
+            let mut unused = Vec::new();
+            return (self.parse_qualified_type_rest_inner(q, kw, friend_via, &mut unused), None);
         }
         // The name after the qualifier, and its qualifier link (the
         // qualifier was parsed just before; spec/ast.md §18.4).
@@ -2044,8 +2060,10 @@ impl Parser<'_, '_> {
         let name = self.ident_of(self.tok_at(at));
         let span = self.tok_at(at).span;
         let less = self.next_is_less(at + 1);
-        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via);
+        let mut attempts = Vec::new();
+        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via, &mut attempts);
         let mut head = None;
+        let mut place = None;
         if self.pos() > at
             && let Some(name) = name
         {
@@ -2056,6 +2074,14 @@ impl Parser<'_, '_> {
             if let Some(id) = self.s.note_written_type_found(span, ty, None, role, link, lookup) {
                 self.last_tname = Some(id);
                 head = Some(kiln_sema::performer::TypeHead::written(id, span.lo));
+                place = Some(kiln_sema::performer::Performer::written_type(id, span.lo));
+            }
+        }
+        if !attempts.is_empty() {
+            if let Some(p) = place {
+                self.s.attach_selection_attempts(p, attempts);
+            } else {
+                self.s.propagate_selection_attempts(attempts);
             }
         }
         (ty, head)
@@ -2067,6 +2093,7 @@ impl Parser<'_, '_> {
         q: Qualifier,
         kw: TagKeyword,
         friend_via: Option<&mut Option<DeclId>>,
+        attempts_out: &mut kiln_sema::AttemptBuf,
     ) -> Option<QualType> {
         let nns_end = self.prev_end();
         let template_kw = self.eat_kw(Kw::Template).is_some();
@@ -2146,7 +2173,9 @@ impl Parser<'_, '_> {
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
                 self.ctor_template_name(q, name, kw, template_kw, name_loc);
             }
-            return match self.parse_template_id_rest(class, name, name_loc) {
+            let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, name_loc);
+            *attempts_out = attempts;
+            return match res {
                 // The qualifier as written is sugar: `'O::I<int>'`.
                 Ok(TemplateIdRef::Type(t)) => {
                     let mut named = match self.s.ast.types.view(t.ty()) {
@@ -2441,12 +2470,12 @@ impl Parser<'_, '_> {
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);
                 }
-                let collecting = self.s.push_attempt_collector();
-                let ty = match self.parse_template_id_rest(class, name, name_loc) {
+                let (res, attempts) =
+                    self.parse_template_id_rest_with_attempts(class, name, name_loc);
+                let ty = match res {
                     Ok(TemplateIdRef::Type(t)) => Some(t),
                     _ => None,
                 };
-                let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
                 let mut head = None;
                 let mut place = None;
                 if self.s.records_written_refs() {

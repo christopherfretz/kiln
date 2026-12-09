@@ -143,7 +143,11 @@ const SPEC_MISS_FRAMES: [&str; 5] =
     ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
 
 /// File name of the per-suite upper-bound ratchet under `tests/written_refs_census/`.
-const UNSWEPT_RATCHET_FILE: &str = "unswept-ratchet.txt";
+pub(crate) const UNSWEPT_RATCHET_FILE: &str = "unswept-ratchet.txt";
+
+/// Suite name for the full conformance `--written-ref-keys-sweep` in
+/// [`UNSWEPT_RATCHET_FILE`].
+pub(crate) const CONFORMANCE_KEYS_SWEEP_SUITE: &str = "conformance-keys-sweep";
 
 /// `PLACE_INCOMPLETE` reason labels tracked by the ratchet (non-proving
 /// `unswept:*` site kinds plus `unrecorded-selection`).
@@ -249,7 +253,30 @@ impl UnsweptRatchet {
         self.suites.insert(suite.to_owned(), entry);
     }
 
+    pub(crate) fn load(root: &Path) -> Result<Self, String> {
+        let path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read ratchet {}: {e}", path.display()))?;
+        Self::parse_text(&text)
+    }
+
     pub(crate) fn check_suite(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
+        self.check_suite_mode(suite, rep, true)
+    }
+
+    /// Partial-run check (for sharded or filtered sweeps): enforces `unplaced == 0`,
+    /// unlisted reason `== 0`, and observed counts `<= ceiling`, without failing
+    /// when a listed reason has count 0 in a subset of tests.
+    pub(crate) fn check_suite_partial(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
+        self.check_suite_mode(suite, rep, false)
+    }
+
+    fn check_suite_mode(
+        &self,
+        suite: &str,
+        rep: &CensusReport,
+        require_nonzero_listed: bool,
+    ) -> Vec<String> {
         let mut errs = Vec::new();
         let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
         if unplaced != 0 {
@@ -272,6 +299,10 @@ impl UnsweptRatchet {
                         "{suite}: place-incomplete reason `{reason}` rose from {ceiling} to {got}"
                     ));
                 }
+            } else if require_nonzero_listed && ceiling != 0 && got == 0 {
+                errs.push(format!(
+                    "{suite}: listed place-incomplete reason `{reason}` reached 0 (ceiling was {ceiling}); remove it from {UNSWEPT_RATCHET_FILE}"
+                ));
             }
         }
         for (reason, &got) in &rep.place_incomplete_by_reason {
@@ -2318,6 +2349,15 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let perrs = parsed.check_suite("libstdcxx-cxx23", &unplaced);
         assert_eq!(perrs.len(), 1);
         assert!(perrs[0].contains("unplaced"));
+
+        // Listed kind reaching 0 fails full check (must be removed from ratchet)
+        // while partial (sharded/filtered) check allows 0.
+        let mut reached_zero = rep.clone();
+        reached_zero.place_incomplete_by_reason.remove("unswept:hook");
+        let zerrs = parsed.check_suite("libstdcxx-cxx23", &reached_zero);
+        assert_eq!(zerrs.len(), 1);
+        assert!(zerrs[0].contains("unswept:hook") && zerrs[0].contains("reached 0"));
+        assert!(parsed.check_suite_partial("libstdcxx-cxx23", &reached_zero).is_empty());
 
         // Zero entry in ratchet file is rejected on parse.
         let zero_err = UnsweptRatchet::parse_text("[libstdcxx-cxx23]\nunswept:hook = 0\n")

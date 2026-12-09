@@ -1128,7 +1128,7 @@ impl Parser<'_, '_> {
                 if let Some(mut info) = info
                     && ctor
                 {
-                    let mi_place = self.s.performer_from_type_head(info.head);
+                    let mi_place = Some(self.s.performer_from_type_head_or_unswept(info.head));
                     count += 1;
                     let ellipsis = info.pack_expansion.then(|| self.prev_lo());
                     if self.s.check_mem_initializer_packs(f, &mut info, ellipsis) {
@@ -2165,10 +2165,14 @@ impl Parser<'_, '_> {
             let (decl, target) = if width_failed {
                 (None, None)
             } else {
-                let decl_place = d
-                    .id_ref
-                    .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
-                    .or(ds_place);
+                let decl_place = Some(
+                    d.id_ref
+                        .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                        .or(ds_place)
+                        .unwrap_or(kiln_sema::performer::Performer::unswept(
+                            kiln_sema::performer::SiteKind::TypeHead,
+                        )),
+                );
                 let pushed = self.s.push_selection_place(decl_place);
                 let res = self.act_on_member(&ds, base, &d);
                 self.s.pop_selection_place(pushed);
@@ -2316,10 +2320,14 @@ impl Parser<'_, '_> {
         if friend {
             self.s.act_function_def_next(true);
         }
-        let decl_place = d
-            .id_ref
-            .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
-            .or(ds_place);
+        let decl_place = Some(
+            d.id_ref
+                .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                .or(ds_place)
+                .unwrap_or(kiln_sema::performer::Performer::unswept(
+                    kiln_sema::performer::SiteKind::TypeHead,
+                )),
+        );
         let pushed = self.s.push_selection_place(decl_place);
         let (decl, target) = self.act_on_member(ds, base, d);
         self.s.pop_selection_place(pushed);

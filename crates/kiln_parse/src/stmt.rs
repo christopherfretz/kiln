@@ -1023,7 +1023,10 @@ impl Parser<'_, '_> {
             }
         };
         let decl_locus = self.prev_end();
-        let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
         if let Some(vd) = v
             && ds_place.is_some()
         {
@@ -1610,7 +1613,10 @@ impl Parser<'_, '_> {
         let range = self.parse_for_range_initializer();
         let temps = self.s.end_for_range_init(collect);
         d.init_style = Some(InitStyle::C);
-        let v = self.s.with_selection_place(ds_place, |s| s.act_on_declarator(&ds, base, &d));
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
         if let Some(vd) = v
             && ds_place.is_some()
         {

@@ -6805,10 +6805,14 @@ impl Parser<'_, '_> {
             self.s.warn_gnu_attrs_on_definition(&d.attrs);
         }
         self.s.act_function_def_next(true);
-        let decl_place = d
-            .id_ref
-            .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
-            .or(ds_place);
+        let decl_place = Some(
+            d.id_ref
+                .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                .or(ds_place)
+                .unwrap_or(kiln_sema::performer::Performer::unswept(
+                    kiln_sema::performer::SiteKind::TypeHead,
+                )),
+        );
         let f = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(ds, base, d));
         self.s.act_function_def_next(false);
         self.s.end_delayed_access_to(level, f);

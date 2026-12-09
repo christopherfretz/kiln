@@ -248,6 +248,15 @@ impl Sema<'_, '_> {
         head.map(Performer::from_type_head)
     }
 
+    /// Converts a parser-captured `Option<TypeHead>` into a [`Performer`],
+    /// refusing with [`Performer::unswept(SiteKind::TypeHead)`] when the type
+    /// specifier has no written row (such as `decltype(...)`) rather than
+    /// falling through to `None` -> `Unplaced`.
+    #[inline]
+    pub fn performer_from_type_head_or_unswept(&self, head: Option<TypeHead>) -> Performer {
+        head.map_or(Performer::unswept(SiteKind::TypeHead), Performer::from_type_head)
+    }
+
     /// Builds a [`Performer`] for a written row handle and its AST/token `head`.
     #[inline]
     pub fn performer_from_written(&self, id: WrittenRefId, head: Loc) -> Performer {
@@ -525,9 +534,17 @@ impl Sema<'_, '_> {
     /// Resolves the carried `PatternNode::DeclType` entry for `decl` (walking
     /// `instantiated_from` / pattern template) into the current home's
     /// [`Performer`], or a carried `LambdaCapture`/`DeclInit` token-less row.
-    pub(crate) fn decl_type_performer(&self, decl: DeclId) -> Option<Performer> {
+    ///
+    /// For defaulted comparison operators (`==`, `<=>`, `!=`) without a
+    /// written return-type entry, checks the operator's own declarator-id
+    /// row (`PatternNode::Decl`) whose head is the operator token — never a
+    /// parameter's type row. Any other declaration without a carried type row
+    /// (such as a `decltype(...)` specifier) refuses with
+    /// [`Performer::unswept(SiteKind::TypeHead)`] rather than returning `None`.
+    pub(crate) fn decl_type_performer(&self, decl: DeclId) -> Performer {
+        use kiln_ast::names::OverloadedOperator as OO;
         if !self.ast.written_refs.subst_keys_on() {
-            return None;
+            return Performer::unswept(SiteKind::TypeHead);
         }
         let mut cur = Some(decl);
         for _ in 0..8 {
@@ -539,10 +556,23 @@ impl Sema<'_, '_> {
                     self.pattern_node_performer(PatternNode::DeclType(d), SiteKind::TypeHead)
                 })
             {
-                return Some(p);
+                return p;
             }
             if let Some(p) = self.token_less_decl_performer(first) {
-                return Some(p);
+                return p;
+            }
+            if self.is_defaulted_cmp(d)
+                && matches!(
+                    self.ast.decls.get(first).name().as_operator(),
+                    Some(OO::EqualEqual | OO::Spaceship | OO::ExclaimEqual)
+                )
+                && let Some(p) = self
+                    .pattern_node_performer(PatternNode::Decl(first), SiteKind::TypeHead)
+                    .or_else(|| {
+                        self.pattern_node_performer(PatternNode::Decl(d), SiteKind::TypeHead)
+                    })
+            {
+                return p;
             }
             if self.kind_of(d) == DeclKind::ParmVar
                 && let Some(fn_decl) = self.ast.decls.get(d).ctx()
@@ -587,17 +617,7 @@ impl Sema<'_, '_> {
                 })
                 .filter(|&src| src != d && src != first);
         }
-        // For functions with builtin/`auto` return types (e.g.
-        // `bool operator==(const Y&) const = default;`), fall back to the first
-        // parameter declaration carrying a written type entry.
-        if let Some(fn_data) = self.ast.decls.function(decl) {
-            for p in self.ast.lists.iter::<DeclId>(fn_data.params) {
-                if let Some(perf) = self.decl_type_performer(p) {
-                    return Some(perf);
-                }
-            }
-        }
-        None
+        Performer::unswept(SiteKind::TypeHead)
     }
 
     /// Resolves the carried `PatternNode::Base` entry for class `owner` at

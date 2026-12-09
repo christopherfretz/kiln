@@ -299,6 +299,12 @@ impl Sema<'_, '_> {
         t: QualType,
         at: Loc,
     ) -> Option<QualType> {
+        let place = (!self.has_open_declared_performer())
+            .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead));
+        self.with_selection_place(place, |s| s.check_specified_exception_type_inner(t, at))
+    }
+
+    fn check_specified_exception_type_inner(&mut self, t: QualType, at: Loc) -> Option<QualType> {
         let t = if self.ast.types.is_array(t) {
             conv::array_decayed(self, t)
         } else if self.ast.types.is_function(t) {

@@ -613,10 +613,12 @@ impl Sema<'_, '_> {
                 return;
             }
         }
-        if let Some(place) = self.decl_type_performer(f) {
+        let place = self.decl_type_performer(f);
+        if place.is_placed() {
             self.attach_selection_attempts(place, attempts);
         } else {
-            self.propagate_selection_attempts(attempts);
+            let head = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
+            self.finish_decl_init_attempts(Some(f), head, attempts);
         }
     }
 }

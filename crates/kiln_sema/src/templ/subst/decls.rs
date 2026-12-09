@@ -237,12 +237,12 @@ impl Substituter<'_, '_, '_> {
             dr.init_style = Some(x.spec.init_style());
         }
         let Some(v) =
-            self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr))
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr))
         else {
             return Err(SubstFail);
         };
-        if var_place.is_some() {
-            self.sema.note_decl_type_place(v, var_place);
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
         }
         self.copy_local_index(v, d);
         self.copy_begin_loc(d, v, ty);
@@ -254,15 +254,15 @@ impl Substituter<'_, '_, '_> {
             // A static data member's attributes, `[[deprecated]]` among
             // them ([dcl.attr.deprecated]/4 warns a use of
             // `C<int>::x`; clang `InstantiateAttrs`).
-            let pushed = self.sema.push_selection_place(var_place);
+            let pushed = self.sema.push_selection_place(Some(var_place));
             self.class_attrs(v, d);
             self.sema.pop_selection_place(pushed);
         } else {
-            let pushed = self.sema.push_selection_place(var_place);
+            let pushed = self.sema.push_selection_place(Some(var_place));
             self.var_align_attrs(v, d);
             self.sema.pop_selection_place(pushed);
         }
-        self.var_init_with_place(d, v, var_place)?;
+        self.var_init_with_place(d, v, Some(var_place))?;
         self.sema.diagnose_unused_inst_var(d, v);
         Ok(v)
     }
@@ -409,15 +409,16 @@ impl Substituter<'_, '_, '_> {
         ds.inline = None;
         let dr = self.pattern_declarator(d, DeclaratorContext::Member)?;
         let saved = std::mem::replace(&mut self.sema.inst.deferring_init, true);
-        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved;
         let Some(v) = v else { return Err(SubstFail) };
-        if var_place.is_some() {
-            self.sema.note_decl_type_place(v, var_place);
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
         }
         self.copy_begin_loc(d, v, ty);
         self.locals.insert(d, DeclOrPack::Decl(v));
-        let pushed = self.sema.push_selection_place(var_place);
+        let pushed = self.sema.push_selection_place(Some(var_place));
         self.class_attrs(v, d);
         self.sema.pop_selection_place(pushed);
         if self.sema.kind_of(v) == DeclKind::Var {
@@ -508,13 +509,23 @@ impl Substituter<'_, '_, '_> {
             let _ = self.sema.templ.ctad_var_type_locs.insert(v, l);
         }
         let var_place = place_hint
-            .or_else(|| self.sema.decl_type_performer(v))
-            .or_else(|| self.sema.decl_type_performer(d));
+            .filter(|p| p.is_placed())
+            .or_else(|| {
+                let p = self.sema.decl_type_performer(v);
+                p.is_placed().then_some(p)
+            })
+            .or_else(|| {
+                let p = self.sema.decl_type_performer(d);
+                p.is_placed().then_some(p)
+            });
         let Some(init) = data.init else {
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
             }
-            self.sema.with_selection_place(var_place, |s| s.act_on_uninit(v));
+            let uninit_place = var_place.unwrap_or(crate::performer::Performer::unswept(
+                crate::performer::SiteKind::TypeHead,
+            ));
+            self.sema.with_selection_place(Some(uninit_place), |s| s.act_on_uninit(v));
             return Ok(());
         };
         let style = data.spec.init_style();
@@ -1218,7 +1229,7 @@ impl Substituter<'_, '_, '_> {
                             nns_head,
                             loc,
                         )
-                        .or_else(|| self.sema.decl_type_performer(d));
+                        .or_else(|| Some(self.sema.decl_type_performer(d)));
                     Some(self.nns_context_with_place(n, qloc, nns_place)?)
                 }
             } else {
@@ -2263,7 +2274,7 @@ impl Substituter<'_, '_, '_> {
         if failed {
             let f = self
                 .sema
-                .with_selection_place(field_place, |s| s.act_on_declarator(&ds, ty, &dr))
+                .with_selection_place(Some(field_place), |s| s.act_on_declarator(&ds, ty, &dr))
                 .ok_or(SubstFail)?;
             self.sema.invalidate(f);
             return Ok(f);
@@ -2283,14 +2294,14 @@ impl Substituter<'_, '_, '_> {
         }
         let f = self
             .sema
-            .with_selection_place(field_place, |s| s.act_on_declarator(&ds, ty, &dr))
+            .with_selection_place(Some(field_place), |s| s.act_on_declarator(&ds, ty, &dr))
             .ok_or(SubstFail)?;
-        if field_place.is_some() {
-            self.sema.note_decl_type_place(f, field_place);
+        if field_place.is_placed() {
+            self.sema.note_decl_type_place(f, Some(field_place));
         }
         // Its attributes (`[[no_unique_address]]`, `alignas`, ...) as for
         // the class (clang `InstantiateAttrs`).
-        let pushed = self.sema.push_selection_place(field_place);
+        let pushed = self.sema.push_selection_place(Some(field_place));
         self.class_attrs(f, d);
         self.sema.pop_selection_place(pushed);
         // Where the declaration begins ("declared here" for its default
@@ -2819,7 +2830,7 @@ impl Substituter<'_, '_, '_> {
                     nns_head,
                     loc,
                 )
-                .or_else(|| self.sema.decl_type_performer(d));
+                .or_else(|| Some(self.sema.decl_type_performer(d)));
             self.nns_context_with_place(n, loc, nns_place)?
         } else {
             // A friend written with no qualifier names no special member;

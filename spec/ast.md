@@ -13151,11 +13151,18 @@ special-member, type-trait, and partial-specialization match attempts:
   - A `Performer` value (private fields `{ place, head, kind }`, constructed
     only in `crates/kiln_sema/src/performer.rs`) carries the optional
     `SelectionPlace`, the performing AST node or token location `head` (always
-    read from the AST/token, never from the row), and its `SiteKind`.
+    read from the AST/token, never from any written-ref row), and its
+    `SiteKind`. `decl_type_performer` returns `Performer` (never `None`):
+    declarations without a written type row (such as `decltype(...)` type
+    specifiers) refuse with `Performer::unswept(SiteKind::TypeHead)` rather
+    than guessing a parameter row or falling through to `Unplaced`.
   - A `TypeHead { row, name_loc }` is populated by the type-specifier parser
     when it records that specifier's row and carried as a field on `DeclSpec`,
     `ParsedTypeId`, `BaseSpecInfo`, and `MemInitInfo` (never ambient parser or
-    sema state).
+    sema state). Attempt collectors for template-ids and member accesses wrap
+    only the construct's own resolution/lookup action — never parsing of
+    template argument lists or nested qualifiers — so nested constructs claim
+    their own head rows.
   - Conversions (`note_token_less_converting_ctor`,
     `note_token_less_conversion_fn`) return the `TokenLessId` they created so
     callers build a `Performer` directly from that id and the construct's head
@@ -13320,7 +13327,9 @@ special-member, type-trait, and partial-specialization match attempts:
     `i`** to every live `DefaultedCmpMember` row with `cause = Decl(first(f))`
     and `index = i` (two rows when `<=>` synthesizes `==` and `<`; index 0 for
     secondary operators). When no row exists (a deleted comparison or skipped
-    row), attempts link to `decl_type_place(f)`, else propagate. The sink
+    row), attempts link to `decl_type_performer(f)` when placed (written return
+    type or declarator-id row), else to an on-demand `TokenLessRole::DeclInit`
+    row at the operator's declarator-id token (never a parameter's type row). The sink
     accepts a `DefaultedCmpMember` row for any `Entity { entity, .. }` owner
     with `first(cause) == first(entity)`, regardless of the row's `spec`.
   - *`new`-expressions and `delete`-expressions:* a `new`-expression separates
@@ -13461,9 +13470,12 @@ special-member, type-trait, and partial-specialization match attempts:
   accepted non-`Unplaced` reason — `Unswept*`, `UnrecordedSelection`,
   `ConstEval`, or `DeductionGuide` — when `subst_keys_complete()`). Per-suite
   ceilings on `unswept:*` and `unrecorded-selection` keys are tracked in
-  `tests/written_refs_census/unswept-ratchet.txt` and enforced by
-  `cargo xtask written-refs census --check` (a count may only fall, an unlisted
-  reason with count > 0 fails, and a reason that reaches zero is removed).
+  `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
+  `cargo xtask written-refs census --check` and
+  `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
+  `conformance-keys-sweep`): a count may only fall, an unlisted reason with
+  count > 0 fails, and a listed reason that reaches zero fails a full check so
+  it must be removed.
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 282`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native

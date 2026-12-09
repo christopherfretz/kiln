@@ -2402,7 +2402,8 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return f(self);
         }
-        if let Some(performer) = self.decl_type_performer(field) {
+        let performer = self.decl_type_performer(field);
+        if performer.is_placed() {
             return self.with_selection_place(Some(performer), f);
         }
         if let Some((closure, at, cap_idx)) = self.lambda_capture_field_loc_index(field)
@@ -2426,7 +2427,7 @@ impl Sema<'_, '_> {
             }
             return r;
         }
-        f(self)
+        self.with_selection_place(Some(performer), f)
     }
 
     /// If `field` is an implicit capture field of a lambda closure class,
@@ -10353,6 +10354,119 @@ mod tests {
             );
             assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].2, wrong_head);
             assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].3, row_loc);
+        });
+    }
+
+    /// Mutation test for the head-sourcing invariant: sourcing `Performer.head`
+    /// from the construct token catches linking a wrong (decoy) row with
+    /// `"misheaded link"`, whereas mutating `Performer.head` to copy from the
+    /// wrong row's own `.range.lo` would defeat the check — proving why
+    /// `performer.rs` must never derive `head` from a row.
+    #[test]
+    fn misheaded_link_head_from_construct_token_vs_row_mutation() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, RefLookup, RefQualifier, RefRole,
+            SelectionPlace, SubstAccountCommit, SubstOutcome, WrittenRef,
+        };
+        use kiln_source::Span;
+
+        with_diagnostics(|s, sink| {
+            s.set_verify_written_refs(true);
+            let f = s.diags.sm().add_virtual("head_inv.cpp", "T decoy".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+
+            let construct_token_loc = lo(0);
+            let _w_head = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(1)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("written_refs on");
+            let w_decoy = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(2), lo(7)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("written_refs on");
+
+            let commit = |s: &mut Sema<'_, '_>, ty: QualType| {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                s.ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Deduction,
+                        SubstOutcome::Rejected,
+                        tu,
+                        args,
+                        DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("commit")
+            };
+            let k_token = commit(s, QualType::INT);
+            let k_mutated = commit(s, QualType::LONG);
+
+            // 1. Proper head from construct token catches linking the decoy row.
+            let proper_head =
+                crate::performer::Performer::written_type(w_decoy, construct_token_loc);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(k_token);
+            let buf_token = s.pop_attempt_collector();
+            s.attach_selection_attempts(proper_head, buf_token);
+            assert_eq!(s.ast.written_refs.misheaded_attempt_links().len(), 1);
+            assert!(s.ast.written_refs.subst_attempt_places(k_token).is_empty());
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k_token),
+                Some(PlaceIncomplete::Unplaced)
+            );
+
+            // 2. Mutated performer copying `head` from the wrong row bypasses
+            //    the head comparison (demonstrating why `performer.rs` is
+            //    audited to forbid row-derived heads).
+            let row_derived_head = s.ast.written_refs.get(w_decoy).range.lo;
+            let mutated = crate::performer::Performer::written_type(w_decoy, row_derived_head);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(k_mutated);
+            let buf_mut = s.pop_attempt_collector();
+            s.attach_selection_attempts(mutated, buf_mut);
+            assert_eq!(
+                s.ast.written_refs.misheaded_attempt_links().len(),
+                1,
+                "row-derived head hides the wrong-row link from the head check"
+            );
+            assert_eq!(
+                s.ast.written_refs.subst_attempt_places(k_mutated),
+                &[SelectionPlace::Written(w_decoy)]
+            );
+
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            let misheaded_diags =
+                diags.iter().filter(|d| d.message.contains("misheaded link")).count();
+            assert_eq!(misheaded_diags, 1, "construct-token head must fail verifier: {diags:?}");
         });
     }
 

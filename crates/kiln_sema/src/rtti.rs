@@ -64,12 +64,13 @@ impl Sema<'_, '_> {
         performer: Option<crate::performer::Performer>,
     ) -> ExprId {
         let expr_form = operand.is_ok();
-        let collecting = (expr_form || performer.is_none()) && self.push_attempt_collector();
-        let res = if expr_form {
-            self.with_selection_place(None, |s| s.build_typeid(operand, loc, rparen))
-        } else {
-            self.with_selection_place(performer, |s| s.build_typeid(operand, loc, rparen))
-        };
+        if !expr_form && performer.is_some() {
+            return self.with_collected_selection_place(performer, |s| {
+                s.build_typeid(operand, loc, rparen)
+            });
+        }
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| s.build_typeid(operand, loc, rparen));
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {

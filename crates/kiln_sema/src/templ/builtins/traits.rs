@@ -103,8 +103,9 @@ impl Sema<'_, '_> {
             self.emit(d.per_instantiation());
         }
         if let Some(p) = performer {
-            return self
-                .with_selection_place(Some(p), |s| s.build_type_trait(t, args, loc, rparen));
+            return self.with_collected_selection_place(Some(p), |s| {
+                s.build_type_trait(t, args, loc, rparen)
+            });
         }
         let collecting = self.push_attempt_collector();
         let res = self.build_type_trait(t, args, loc, rparen);

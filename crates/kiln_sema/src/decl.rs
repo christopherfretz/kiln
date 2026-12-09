@@ -3541,7 +3541,7 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let param_place = p.decl.and_then(|d| self.decl_type_performer(d));
+        let param_place = p.decl.map(|d| self.decl_type_performer(d)).filter(|p| p.is_placed());
         let def_collecting = self.push_attempt_collector();
         // [dcl.fct.default]/1, after the argument's checks (clang
         // `ConvertParamDefaultArgument`): the argument initializes the
@@ -9770,7 +9770,8 @@ impl Sema<'_, '_> {
         {
             init = Initializer::Expr(self.complete_expr_array_bound(e));
         }
-        let fallback_place = self.decl_type_performer(v);
+        let decl_perf = self.decl_type_performer(v);
+        let fallback_place = decl_perf.is_placed().then_some(decl_perf);
         let pushed_place = self.push_selection_place(fallback_place);
         let collecting_decl_init = fallback_place.is_none()
             && !self.has_local_attempt_sink()
@@ -10849,6 +10850,17 @@ impl Sema<'_, '_> {
 
     /// A variable declared without an initializer ([dcl.init]/7).
     pub fn act_on_uninit(&mut self, v: DeclId) {
+        let var_place = self.decl_type_performer(v);
+        let pushed = if var_place.is_placed() || !self.has_open_declared_performer() {
+            self.push_selection_place(Some(var_place))
+        } else {
+            false
+        };
+        self.act_on_uninit_checked(v);
+        self.pop_selection_place(pushed);
+    }
+
+    fn act_on_uninit_checked(&mut self, v: DeclId) {
         // A non-defining redeclaration of an already-initialized explicit
         // specialization reuses the existing `DeclId` (WP-3892): do not
         // default-initialize or re-check it.
@@ -11637,7 +11649,7 @@ impl Sema<'_, '_> {
             && !self.ast.types.is_reference(ret)
             && !self.is_error_type(ret)
             && !self.is_undeduced_auto(ret)
-            && !self.with_selection_place(ret_place, |s| {
+            && !self.with_selection_place(Some(ret_place), |s| {
                 s.require_complete(ret, s.ast.decls.get(f).loc())
             })
         {
@@ -11684,12 +11696,12 @@ impl Sema<'_, '_> {
             // clang `CheckParmsForFunctionDef`: a parameter whose class
             // template specialization fails to instantiate is invalid.
             let param_place = self.decl_type_performer(p);
-            if self.with_selection_place(param_place, |s| {
+            if self.with_selection_place(Some(param_place), |s| {
                 s.invalid_by_failed_spec(p, pty, s.ast.decls.get(p).loc())
             }) {
                 continue;
             }
-            if !self.with_selection_place(param_place, |s| {
+            if !self.with_selection_place(Some(param_place), |s| {
                 s.require_complete(pty, s.ast.decls.get(p).loc())
             }) && !self.ast.types.is_reference(pty)
                 && !self.is_error_type(pty)
@@ -11699,7 +11711,7 @@ impl Sema<'_, '_> {
                     .arg(self.ty_arg(pty));
                 self.emit(self.incomplete_note(msg, pty));
             }
-            self.with_selection_place(param_place, |s| s.mark_callee_destroyed_param(p, pty));
+            self.with_selection_place(Some(param_place), |s| s.mark_callee_destroyed_param(p, pty));
         }
         self.check_abstract_signature(f);
         self.begin_function_body(f, ret);

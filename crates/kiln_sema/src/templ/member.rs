@@ -142,7 +142,8 @@ impl Substituter<'_, '_, '_> {
             self.sema.inst.deferring_init
         };
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved_defer;
         if defer {
             // No initializer follows yet, so the variable is not a lambda
@@ -150,8 +151,8 @@ impl Substituter<'_, '_, '_> {
             self.sema.lambda_mangle.var = saved_var;
         }
         let Some(v) = v else { return Err(SubstFail) };
-        if var_place.is_some() {
-            self.sema.note_decl_type_place(v, var_place);
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
         }
         self.copy_begin_loc(m, v, ty);
         self.locals.insert(m, DeclOrPack::Decl(v));
@@ -159,7 +160,7 @@ impl Substituter<'_, '_, '_> {
         if let Some((i, _)) = self.sema.ast.spec_info(v) {
             self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
         }
-        let pushed = self.sema.push_selection_place(var_place);
+        let pushed = self.sema.push_selection_place(Some(var_place));
         self.class_attrs(v, m);
         self.sema.pop_selection_place(pushed);
         if defer {
@@ -667,13 +668,14 @@ impl Substituter<'_, '_, '_> {
         // No initializer follows, so the variable is not a lambda
         // numbering context for the members declared after it.
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr));
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.lambda_mangle.var = saved_var;
         self.sema.inst.deferring_init = saved;
         if let Some(v) = v
-            && var_place.is_some()
+            && var_place.is_placed()
         {
-            self.sema.note_decl_type_place(v, var_place);
+            self.sema.note_decl_type_place(v, Some(var_place));
         }
         v.ok_or(SubstFail)
     }

@@ -942,7 +942,9 @@ impl Substituter<'_, '_, '_> {
                     written
                 };
                 let ty = self.written_expr_ty(written, e, loc)?;
-                let cast_place = self.sema.expr_type_performer(e);
+                let cast_place = Some(self.sema.expr_type_performer(e).unwrap_or(
+                    crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+                ));
                 let o = ex(self).operand(e);
                 // `A(a, b)` of an aggregate `A`: the no-op functional cast
                 // over the parenthesized aggregate initialization.
@@ -999,14 +1001,24 @@ impl Substituter<'_, '_, '_> {
                         InitList { items, lbrace: loc, rbrace: end }
                     }
                 };
-                Ok(self.sema.act_on_compound_literal(ty, &l, loc))
+                let lit_place = Some(self.sema.expr_type_performer(e).unwrap_or(
+                    crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+                ));
+                Ok(self
+                    .sema
+                    .with_selection_place(lit_place, |s| s.act_on_compound_literal(ty, &l, loc)))
             }
             ExprKind::BuiltinBitCastExpr => {
                 // WP-074: `__builtin_bit_cast(T, e)` (a dependent one keeps
                 // `T` as its type and `e` unmaterialized).
                 let ty = self.written_expr_ty(n.ty(), e, loc)?;
+                let cast_place = Some(self.sema.expr_type_performer(e).unwrap_or(
+                    crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+                ));
                 let o = self.expr(ex(self).operand(e))?;
-                Ok(self.sema.act_on_builtin_bit_cast(ty, o, loc, end))
+                Ok(self.sema.with_selection_place(cast_place, |s| {
+                    s.act_on_builtin_bit_cast(ty, o, loc, end)
+                }))
             }
             ExprKind::VAArgExpr => {
                 // WP-171: clang's `TransformVAArgExpr` rebuilds through
@@ -1318,7 +1330,9 @@ impl Substituter<'_, '_, '_> {
                 // `T(a, b)` / `T()` / `T{...}` ([expr.type.conv]/2): rebuilt
                 // as written (clang `TransformCXXTemporaryObjectExpr`).
                 let ty = self.written_expr_ty(n.ty(), e, loc)?;
-                let temp_place = self.sema.expr_type_performer(e);
+                let temp_place = Some(self.sema.expr_type_performer(e).unwrap_or(
+                    crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+                ));
                 if ex(self).construct_info(e).list {
                     let l = self.construct_list(e, loc, end)?;
                     return Ok(self
@@ -2316,7 +2330,10 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<ExprId> {
         let written = self.sema.ast.exprs.unresolved_construct_type(e);
         let ty = self.written_expr_ty(written, e, loc)?;
-        let construct_place = self.sema.expr_type_performer(e);
+        let construct_place =
+            Some(self.sema.expr_type_performer(e).unwrap_or(crate::performer::Performer::unswept(
+                crate::performer::SiteKind::TypeHead,
+            )));
         let open = self.sema.ast.exprs.unresolved_construct_open_loc(e).unwrap_or(Loc::INVALID);
         let l = kiln_ast::ids::ListId::new(n.a());
         if n.aux() != 0 {
@@ -5108,7 +5125,9 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             if let Ok(v) = self.mem_initializer(info) {
-                let mi_place = self.sema.mem_init_performer(f, info.loc);
+                let mi_place = Some(self.sema.mem_init_performer(f, info.loc).unwrap_or(
+                    crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+                ));
                 if v.len() != 1 {
                     differs = true;
                 }

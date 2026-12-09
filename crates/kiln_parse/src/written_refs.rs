@@ -31,6 +31,24 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Collects selection attempts raised by a member-access sema call (never
+    /// across qualifier or template-argument parsing) for attachment to the
+    /// enclosing [`Self::with_written_name`] row.
+    #[inline]
+    pub(crate) fn collect_wname_attempts<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let collecting = self.s.push_attempt_collector();
+        let res = f(self);
+        if collecting {
+            let attempts = self.s.pop_attempt_collector();
+            for a in attempts {
+                if !self.wname_attempts.contains(&a) {
+                    self.wname_attempts.push(a);
+                }
+            }
+        }
+        res
+    }
+
     /// Runs `f` (an id-expression or member access parse) and records the
     /// name it noted with the expression it built; the site of an
     /// enclosing parse is kept across it.
@@ -41,10 +59,11 @@ impl Parser<'_, '_> {
     ) -> PExpr {
         let outer = self.wname.take();
         let outer_role = self.wname_role.take();
-        let collecting = role == RefRole::Member && self.s.push_attempt_collector();
+        let outer_attempts = std::mem::take(&mut self.wname_attempts);
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
+        let attempts = std::mem::replace(&mut self.wname_attempts, outer_attempts);
         let mut recorded = None;
         if let Some((range, q, tilde)) = self.wname.take()
             && let Some(id) = self.s.note_written_name(r, range, role, q, member)
@@ -55,17 +74,14 @@ impl Parser<'_, '_> {
                 self.s.note_written_dtor_type(r, id, range, q, tilde);
             }
         }
-        if collecting {
-            let attempts = self.s.pop_attempt_collector();
-            if !attempts.is_empty() {
-                if let Some((id, head)) = recorded {
-                    self.s.attach_selection_attempts(
-                        kiln_sema::performer::Performer::written_expr(id, head),
-                        attempts,
-                    );
-                } else {
-                    self.s.propagate_selection_attempts(attempts);
-                }
+        if !attempts.is_empty() {
+            if let Some((id, head)) = recorded {
+                self.s.attach_selection_attempts(
+                    kiln_sema::performer::Performer::written_expr(id, head),
+                    attempts,
+                );
+            } else {
+                self.s.propagate_selection_attempts(attempts);
             }
         }
         self.wname = outer;

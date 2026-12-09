@@ -10962,7 +10962,14 @@ void use_a(A a) {
         "a_imp.cpp",
     ]);
     for (label, out) in [("text", &a_text.stdout), ("pch", &a_pch.stdout), ("bmi", &a_bmi.stdout)] {
-        assert!(!out.contains("reason=unplaced"), "test (a) {label} has Unplaced:\n{out}");
+        assert!(
+            !out.lines().any(|l| l.ends_with("place=unplaced")),
+            "test (a) {label} has Unplaced:\n{out}"
+        );
+        assert!(
+            !out.contains("reason=unswept:"),
+            "test (a) {label} has unexpected unswept:\n{out}"
+        );
         assert!(
             out.contains("key=partial:SP@") && out.contains("<char *> place=spec-entry:template@"),
             "test (a) {label} missing SP<char*> spec-entry head:\n{out}"
@@ -11127,4 +11134,42 @@ inline void call_fref(Fn f) { take_fref(f); }
             "UnrecordedSelection {label}: FRef call+conversion must stay unflagged:\n{out}"
         );
     }
+}
+
+/// A `decltype(m)` NSDMI using `<any>` (`struct S { std::any m; decltype(m) n = m; };`)
+/// must refuse with `unswept:type-head` instead of falling through to `Unplaced`,
+/// passing `KILN_VERIFY_WRITTEN_REFS=1` with zero misheaded links.
+#[test]
+fn selection_place_decltype_std_any_nsdmi_verified() {
+    let dir = scratch("wp4790-decltype-any-nsdmi");
+    let src = "\
+#include <any>
+struct S {
+  std::any m;
+  decltype(m) n = m;
+};
+S make_s() { return S{}; }
+";
+    std::fs::write(dir.join("any_nsdmi.cpp"), src).unwrap();
+    let out = kiln_verified(
+        &dir,
+        &[
+            "-std=c++23",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "any_nsdmi.cpp",
+        ],
+    );
+    assert_eq!(out.code, 0, "stderr:\n{}", out.stderr);
+    assert!(
+        !out.stdout.lines().any(|l| l.ends_with("place=unplaced")),
+        "decltype(m) n = m must have zero Unplaced keys:\n{}",
+        out.stdout
+    );
+    assert!(
+        !out.stderr.contains("misheaded link"),
+        "decltype(m) n = m must have zero misheaded links:\n{}",
+        out.stderr
+    );
 }

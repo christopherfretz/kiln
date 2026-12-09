@@ -820,11 +820,10 @@ impl Sema<'_, '_> {
                 && self.with_selection_place(base_place, |sema| sema.require_complete(s.ty, s.loc));
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !attempts.is_empty() {
-                if let Some(p) = base_place {
-                    self.attach_selection_attempts(p, attempts);
-                } else {
-                    self.propagate_selection_attempts(attempts);
-                }
+                let place = base_place.unwrap_or(crate::performer::Performer::unswept(
+                    crate::performer::SiteKind::TypeHead,
+                ));
+                self.attach_selection_attempts(place, attempts);
             }
             if failed {
                 self.invalidate_defining(r);
@@ -953,7 +952,8 @@ impl Sema<'_, '_> {
     pub(crate) fn attach_default_arg(&mut self, p: DeclId, e: kiln_ast::ExprId) {
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let ploc = self.ast.decls.get(p).loc();
-        let param_place = self.decl_type_performer(p);
+        let param_perf = self.decl_type_performer(p);
+        let param_place = param_perf.is_placed().then_some(param_perf);
         let collecting = self.push_attempt_collector();
         let c = self.with_selection_place(param_place, |s| {
             s.defer_default_arg_uses(|s| {

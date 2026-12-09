@@ -669,7 +669,8 @@ impl Substituter<'_, '_, '_> {
         let loc = n.loc();
         let pat_ty = self.sema.ast.decls.written_decl_type(d).unwrap_or_else(|| self.decl_ty(d));
         let ty = self.named_decl_ty(d, pat_ty, loc)?;
-        let ds_place = self.sema.decl_type_performer(d);
+        let ds_perf = self.sema.decl_type_performer(d);
+        let ds_place = ds_perf.is_placed().then_some(ds_perf);
         let type_loc = self.sema.handler_type_locs.get(&d).copied().unwrap_or(loc);
         let mut ds = DeclSpec::new(type_loc);
         ds.base = TypeSpecKind::Named;
@@ -919,12 +920,13 @@ impl Substituter<'_, '_, '_> {
                 let vloc = self.sema.ast.decls.get(lv).loc();
                 let t = self.decl_ty(lv);
                 let ty = self.named_decl_ty(lv, t, vloc)?;
-                let var_place = self.sema.decl_type_performer(lv);
+                let var_perf = self.sema.decl_type_performer(lv);
+                let var_place = var_perf.is_placed().then_some(var_perf);
                 let ds = self.pattern_declspec(lv, ty);
                 let dr = self.pattern_declarator(lv, DeclaratorContext::ForInit)?;
                 let Some(v) = self
                     .sema
-                    .with_selection_place(var_place, |s| s.act_on_declarator(&ds, ty, &dr))
+                    .with_selection_place(Some(var_perf), |s| s.act_on_declarator(&ds, ty, &dr))
                 else {
                     return Err(SubstFail);
                 };
