@@ -229,6 +229,7 @@ impl Sema<'_, '_> {
     fn coro_isolated<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let cleanup = std::mem::take(&mut self.cleanup);
         let odr = std::mem::take(&mut self.pending_odr);
+        let tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let ext = self.extend_collector.take();
         let unev = std::mem::replace(&mut self.unevaluated, 0);
         // The operand's immediate invocations wait for its own
@@ -240,6 +241,8 @@ impl Sema<'_, '_> {
         self.cleanup = cleanup;
         let mine = std::mem::replace(&mut self.pending_odr, odr);
         self.pending_odr.extend(mine);
+        let mine = std::mem::replace(&mut self.special.pending_tid_uses, tid_uses);
+        self.special.pending_tid_uses.extend(mine);
         self.extend_collector = ext;
         self.unevaluated = unev;
         r
@@ -473,8 +476,10 @@ impl Sema<'_, '_> {
         // behind, only the default-initialized one.
         if !args.is_empty() {
             let tl = self.token_less_rollback_mark();
-            let (x, stash) = self.capturing(|s| {
-                s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
+            let (x, stash) = self.discarding_pending_uses(|s| {
+                s.capturing(|s| {
+                    s.perform_init(ty, Initializer::Paren(args.clone(), floc, floc), floc, false)
+                })
             });
             self.rollback_token_less(tl);
             if !self.is_err_expr(x) && !stash.has_error() {
@@ -1656,8 +1661,9 @@ impl Sema<'_, '_> {
 
     /// One `operator new` lookup for the coroutine frame (clang
     /// `LookupAllocationFunction`): the promise's scope or the global
-    /// one, with `(size, [align_val_t,] place...)`. Returns the function
-    /// and whether it takes the alignment.
+    /// one, with `(size, [align_val_t,] place...)`. Returns `Err(())` when
+    /// base-class lookup was already diagnosed as ambiguous, else the
+    /// selected function and whether it takes the alignment.
     fn coro_find_new(
         &mut self,
         promise_ty: QualType,
@@ -1665,9 +1671,12 @@ impl Sema<'_, '_> {
         place: &[ExprId],
         pass_align: bool,
         loc: Loc,
-    ) -> (Option<DeclId>, bool) {
+    ) -> Result<(Option<DeclId>, bool), ()> {
         use kiln_ast::names::OverloadedOperator as OO;
         let mut fns = self.alloc_fns(promise_ty, OO::New, global, loc);
+        if fns.ambiguous {
+            return Err(());
+        }
         // A type-aware allocation function is never used for the frame
         // (P2719; clang passes no type identity, so they drop out).
         fns.fns.retain(|&d| !self.is_type_aware_alloc_fn(d));
@@ -1682,10 +1691,10 @@ impl Sema<'_, '_> {
                 .ok()
                 .flatten()
         };
-        match found {
+        Ok(match found {
             Some((n, a)) => (Some(n), a),
             None => (None, false),
-        }
+        })
     }
 
     /// clang `DiagnoseTypeAwareAllocators`: `d` with, for each
@@ -1791,16 +1800,16 @@ impl Sema<'_, '_> {
         // plain.
         let aligned = self.coro_aligned_allocation;
         let (mut new, mut passed) =
-            self.coro_find_new(promise_ty, !contains_new, &place, aligned, loc);
+            self.coro_find_new(promise_ty, !contains_new, &place, aligned, loc).ok()?;
         if contains_new && !place.is_empty() && (new.is_none() || (aligned && !passed)) {
-            (new, passed) = self.coro_find_new(promise_ty, false, &[], aligned, loc);
+            (new, passed) = self.coro_find_new(promise_ty, false, &[], aligned, loc).ok()?;
         }
         let mut non_aligned_in_promise = false;
         if contains_new && aligned && (new.is_none() || !passed) {
             non_aligned_in_promise = new.is_some();
-            (new, passed) = self.coro_find_new(promise_ty, false, &place, false, loc);
+            (new, passed) = self.coro_find_new(promise_ty, false, &place, false, loc).ok()?;
             if new.is_none() && !place.is_empty() {
-                (new, passed) = self.coro_find_new(promise_ty, false, &[], false, loc);
+                (new, passed) = self.coro_find_new(promise_ty, false, &[], false, loc).ok()?;
             }
         }
         let is_global = new.is_some_and(|n| {
@@ -1813,7 +1822,7 @@ impl Sema<'_, '_> {
             };
             let nt = self.build_decl_ref(found[0], loc);
             place = vec![nt];
-            (new, passed) = self.coro_find_new(promise_ty, true, &place, aligned, loc);
+            (new, passed) = self.coro_find_new(promise_ty, true, &place, aligned, loc).ok()?;
         }
         if non_aligned_in_promise && let Some(n) = new {
             let d = self
@@ -1864,24 +1873,39 @@ impl Sema<'_, '_> {
                 return None;
             }
         }
-        // findDeleteForPromise: the class's, else the global one; the
-        // sized form is preferred.
+        // findDeleteForPromise ([dcl.fct.def.coroutine]/12): the promise
+        // class's `operator delete`, else the global one. In promise scope,
+        // the sized `(void*, size_t)` form is preferred even under
+        // `-fno-sized-deallocation`; in global scope, `-f[no-]sized-deallocation`
+        // governs preference. Multiple equally preferred candidates are
+        // diagnosed as ambiguous (`multiple suitable 'operator delete'
+        // functions in ...`).
         self.coro_type_aware_ignored(rec, OO::Delete, loc);
         let dels = self.alloc_fns(promise_ty, OO::Delete, false, loc);
-        let untyped: Vec<DeclId> =
-            dels.fns.iter().copied().filter(|&d| !self.is_type_aware_alloc_fn(d)).collect();
-        let mut del = self.usual_delete(&untyped, false, aligned, true, false);
-        if del.is_none() && dels.in_class {
-            let rty = self.tag_type(rec);
-            let all: Vec<DeclId> = dels.fns.iter().chain(&dels.templates).copied().collect();
-            self.no_suitable_delete(OO::Delete, rty, &all, loc);
+        if dels.ambiguous {
             return None;
         }
-        if del.is_none() {
-            let g = self.alloc_fns(promise_ty, OO::Delete, true, loc);
-            del = self.usual_delete(&g.fns, false, aligned, true, false);
-        }
-        let (del, _) = del?;
+        let untyped: Vec<DeclId> =
+            dels.fns.iter().copied().filter(|&d| !self.is_type_aware_alloc_fn(d)).collect();
+        let want_size = dels.in_class || self.sized_deallocation;
+        let best = self.usual_delete_all(&untyped, aligned, want_size, false);
+        let del = match best[..] {
+            [(f, _)] => f,
+            [] => {
+                if dels.in_class {
+                    let rty = self.tag_type(rec);
+                    let all: Vec<DeclId> =
+                        dels.fns.iter().chain(&dels.templates).copied().collect();
+                    self.no_suitable_delete(OO::Delete, rty, &all, loc);
+                }
+                return None;
+            }
+            _ => {
+                let tied: Vec<(DeclId, DeclId)> = best.iter().map(|&(f, _)| (f, f)).collect();
+                self.diagnose_ambiguous_usual_delete(&dels, &tied, loc);
+                return None;
+            }
+        };
         self.mark_function_referenced(del, loc);
         let size = self.coro_builtin_call("__builtin_coro_size", &[], loc);
         // `static_cast<std::align_val_t>(__builtin_coro_align())`.

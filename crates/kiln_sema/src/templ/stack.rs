@@ -842,7 +842,7 @@ impl Sema<'_, '_> {
             FrameKind::DeducedArgSubstitution => {
                 let name = self.decl_name(f.template);
                 match f.args {
-                    Some(l) => format!("'{name}' {}", self.template_args_desc(f.template, l)),
+                    Some(l) => format!("'{name}' {}", self.deduced_frame_args_desc(f.template, l)),
                     None => format!("'{name}'"),
                 }
             }

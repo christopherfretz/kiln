@@ -1620,8 +1620,13 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // the instantiation (`s.template f<&C::g>()` in a generic
             // lambda converted `&C::g` in a dependent context; clang's
             // `TransformDeclRefExpr` marks a kept node referenced).
+            // Template arguments are manifestly constant-evaluated, so
+            // marking them must not queue pending immediate-function refs
+            // outside an enclosing full-expression.
             if let ArgView::Expr { expr, .. } = a.view() {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(expr);
+                self.sema.exit_constant_evaluated(None);
             }
             // A canonical non-dependent expression argument (the `2` of a
             // dependent `Arr<T, 2>` in a conversion-function-id's
@@ -1631,7 +1636,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             if let ArgView::Profile(p) = a.view()
                 && let Some(e) = self.sema.ast.types.profile_expr(p)
             {
+                self.sema.enter_constant_evaluated();
                 self.sema.mark_shared_expr_referenced(e);
+                self.sema.exit_constant_evaluated(None);
                 return Ok(self.sema.ast.builder().template_arg_expr(e));
             }
             return Ok(a);
@@ -1684,15 +1691,30 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
-    /// Substitutes into constant-expression `expr` of a template
-    /// argument: manifestly constant-evaluated and potentially evaluated
+    /// Substitutes into constant-expression `expr`: manifestly
+    /// constant-evaluated and potentially evaluated
     /// (`Sema::enter_constant_expression`), a full-expression of its own
     /// whose temporaries end with it.
-    fn constant_operand(&mut self, expr: kiln_ast::ExprId) -> SubstResult<kiln_ast::ExprId> {
+    pub(crate) fn constant_operand(
+        &mut self,
+        expr: kiln_ast::ExprId,
+    ) -> SubstResult<kiln_ast::ExprId> {
         let unevaluated = self.sema.enter_constant_expression();
         let e = self.expr(expr);
         self.sema.exit_constant_expression(e.as_ref().ok().copied(), unevaluated);
         e
+    }
+
+    /// Substitutes and expands pack expressions in a manifestly
+    /// constant-evaluated context (`alignas(expr...)`, priority attributes).
+    pub(crate) fn constant_expand_exprs(
+        &mut self,
+        exprs: &[kiln_ast::ExprId],
+    ) -> SubstResult<Vec<kiln_ast::ExprId>> {
+        let unevaluated = self.sema.enter_constant_expression();
+        let es = self.expand_exprs(exprs);
+        self.sema.exit_constant_expression(None, unevaluated);
+        es
     }
 
     /// Substitutes into an argument list, expanding pack expansions
@@ -1984,12 +2006,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // `[: r :]<args>` with a dependent `r` (P2996 [temp.names]/1):
             // the template the substituted operand designates.
             TemplateName::Splice { expr, .. } => {
-                let e = self.expr(expr)?;
+                let e = self.constant_operand(expr)?;
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::SpliceProfile(p) => {
                 let e = self.sema.ast.types.profile_expr(p).ok_or(SubstFail)?;
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 self.sema.splice_template_name(e, true).ok_or(SubstFail)
             }
             TemplateName::DependentIdentifier { nns, name } => {
@@ -2150,10 +2172,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     )]
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
         if let Some(qual) = self.ci_rebuild {
-            return Ok(self
-                .sema
-                .rebuild_ci_nns_info(n, qual, loc, true, 0)
-                .map_or(n, crate::decl::CiNns::nns));
+            return match self.sema.rebuild_ci_nns_info(n, qual, loc, true, 0) {
+                Some(crate::decl::CiNns::Lookup(_, r) | crate::decl::CiNns::Dependent(r)) => Ok(r),
+                Some(crate::decl::CiNns::Error) => Err(SubstFail),
+                None => Ok(n),
+            };
         }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
@@ -2221,19 +2244,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // (WP-4801).
                     return self.nns_lookup_step(n, orig_p, p, prefix_entry, step_name, loc, true);
                 }
-                // A member class of a pattern (`B<T>::In::`) is diagnosed
-                // at its own component (§5.8).
-                let ty = match self.sema.ast.types.view(ty.ty()) {
-                    kiln_ast::types::TypeView::Record(_) => {
-                        self.ty(ty, self.written(WrittenKey::Nns(n), loc))
-                    }
-                    kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
-                        let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
-                        self.nns_template_ty(ty, loc, shared_prefix)
-                    }
-                    _ => self.nns_ty(ty, loc),
-                };
-                let ty = match ty {
+                let ty = match self.nns_type_component(n, prefix, ty, rebuilt_prefix, loc) {
                     Ok(t) => t,
                     Err(err) => {
                         if let Some(p) = rebuilt_prefix {
@@ -2272,7 +2283,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // `[: r :]::` (spec/reflection.md §5): the scope the
             // substituted operand designates.
             Nns::Splice(e) => {
-                let e = self.expr(e)?;
+                let e = self.constant_operand(e)?;
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let (_, m) = self.sema.act_on_nested_name_splice(e, nl, true).ok_or(SubstFail)?;
                 return Ok(self.rebuilt_still_dependent_nns(n, loc, m));
@@ -2287,6 +2298,40 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         };
         let rebuilt = self.sema.ast.types.nns(r);
         Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt))
+    }
+
+    /// Substitutes the type component of `Nns::Type` `n`. A member class of a
+    /// pattern (`B<T>::In::`) or an `UnresolvedUsingTypename` qualifier (`In::`)
+    /// is diagnosed at its own component (§5.8); for `UnresolvedUsing`, resolve
+    /// the member directly here so `TypeView::UnresolvedUsing` does not consume
+    /// standalone `WrittenKey::Type` locations.
+    fn nns_type_component(
+        &mut self,
+        n: NnsId,
+        prefix: Option<NnsId>,
+        ty: QualType,
+        rebuilt_prefix: Option<NnsId>,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        let inner_ty = match self.sema.ast.types.view(ty.ty()) {
+            kiln_ast::types::TypeView::Elaborated { nns: None, named, .. } => named,
+            _ => ty,
+        };
+        match self.sema.ast.types.view(inner_ty.ty()) {
+            kiln_ast::types::TypeView::Record(_) => {
+                self.ty(ty, self.written(WrittenKey::Nns(n), loc))
+            }
+            kiln_ast::types::TypeView::UnresolvedUsing(d) => {
+                let nl = self.written(WrittenKey::Nns(n), loc);
+                let i = self.find_instantiated_decl(d, nl)?;
+                if i == d { Err(SubstFail) } else { Ok(self.decl_type(i)) }
+            }
+            kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
+                let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
+                self.nns_template_ty(ty, loc, shared_prefix)
+            }
+            _ => self.nns_ty(ty, loc),
+        }
     }
 
     /// Resolves a nested-name-specifier component `name` inside substituted
@@ -3054,12 +3099,38 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // (WP-1054, WP-1071; clang's dependent nested-name-specifier).
             return self.relookup_member(d, inst_parent, loc);
         }
-        // A member not instantiated (an invalid member of the
-        // specialization): already diagnosed. With no error in the TU it is
-        // a kiln bug, and the use that names it would be dropped silently:
-        // an internal error instead (§4.6 "No silent drop", WP-600).
-        self.lookup_dropped(node.name(), inst_parent, loc);
+        self.missing_instantiated_member(d, node.kind(), node.name(), inst_parent, loc);
         Err(SubstFail)
+    }
+
+    /// Diagnoses a pattern member `d` absent from `inst_parent`: a pack-expanded
+    /// dependent `using typename Ts::In...;` (`[namespace.udecl]/1`,
+    /// `[temp.variadic]/5`) instantiated with an empty pack reports
+    /// `err_using_decl_empty_pack`; any other silently missing member hits the
+    /// §4.6 guard (`lookup_dropped`).
+    fn missing_instantiated_member(
+        &mut self,
+        d: DeclId,
+        kind: DeclKind,
+        name: kiln_ast::names::DeclName,
+        inst_parent: DeclId,
+        loc: Loc,
+    ) {
+        if kind == DeclKind::UnresolvedUsingTypename
+            && let Some(pnns) = self.sema.ast.using_qualifier(d)
+            && self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK)
+            && matches!(
+                self.precheck_patterns(&[crate::templ::pack_empty::PackPattern::Nns(pnns, loc)]),
+                crate::templ::pack_empty::PackPrecheck::Empty
+            )
+        {
+            let s = self.sema.decl_name_str(name);
+            let diag =
+                self.sema.diag(kiln_diag::DiagId::sema_using_decl_empty_pack, loc).arg(1u8).arg(s);
+            self.sema.emit(diag);
+            return;
+        }
+        self.lookup_dropped(name, inst_parent, loc);
     }
 
     /// The guard on `find_instantiated_decl`'s last resort: a declaration

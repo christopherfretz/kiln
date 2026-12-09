@@ -401,6 +401,9 @@ impl Sema<'_, '_> {
         {
             return Ok(PatternMemInitId::Member(m));
         }
+        if self.diagnose_ambiguous_name(name, None, info.loc) {
+            return Err(PatternMemInitId::Ident(name));
+        }
         let ty = match self.mem_init_class_member_type(def, name) {
             Some(ty) => Some(ty),
             None => match self.classify_name(name, None) {

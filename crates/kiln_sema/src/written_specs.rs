@@ -253,20 +253,22 @@ impl Sema<'_, '_> {
     /// Substitution of the rebuilt dependent type must use the same token
     /// as the written type, even if another declaration used the rebuilt
     /// type before this out-of-line definition.
-    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) -> bool {
         use std::collections::hash_map::Entry;
 
         let rebuilt = rebuilt.without_quals();
         if rebuilt == original.without_quals() {
-            return;
+            return false;
         }
-        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
+        let Some((at, id)) = self.ci_type_occurrence(original) else { return false };
         self.note_written_loc(WrittenKey::Type(rebuilt), at);
-        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else {
+            return true;
+        };
         let refs = &mut self.ast.written_refs;
         if scope.leading_return {
             refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
-            return;
+            return true;
         }
         match scope.relinked_types.entry(rebuilt) {
             Entry::Vacant(link) => {
@@ -283,6 +285,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        true
     }
 
     /// A dependent qualifier has a written location but no type pattern
@@ -2093,13 +2096,18 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
-            // A dependent friend specialization named by an identifier
-            // the parse made no node for (§18.9.4 "Misses"); an
-            // operator-function-id has no entry to miss, and one the
-            // pattern matched (`f<int>(int)`) has its target there.
+            // A dependent friend specialization (identifier,
+            // operator-function-id, or literal-operator-id) the parse
+            // made no node for (§18.9.4 "Misses"); one the pattern
+            // matched (`f<int>(int)`) has its target there.
             if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
                 && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
-                && row.name.as_ident().is_some()
+                && (row.name.as_ident().is_some()
+                    || matches!(
+                        row.name.kind(),
+                        kiln_ast::names::DeclNameKind::Operator
+                            | kiln_ast::names::DeclNameKind::LiteralOperator
+                    ))
                 && !self.inst.stack.is_sfinae()
             {
                 self.note_written_spec_miss(
@@ -2251,7 +2259,7 @@ impl Sema<'_, '_> {
     /// row when the parked outcome carries a key, and records no
     /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
-        let x = self.ignore_parens(callee);
+        let x = self.addr_operand(callee);
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {

@@ -1217,7 +1217,7 @@ impl Parser<'_, '_> {
     fn parse_template_mem_initializer(&mut self) -> (Option<MemInitInfo>, bool) {
         let loc = self.loc();
         let wmark = self.s.written_ref_mark();
-        let (ty, head) = self.parse_base_type_name();
+        let (ty, head) = self.parse_base_type_name(false);
         // The class name is the mem-initializer-id (spec/ast.md §18.4).
         self.rerole_type_name(wmark, RefRole::MemInit);
         let Some(ty) = ty else {
@@ -1345,7 +1345,11 @@ impl Parser<'_, '_> {
             },
             Some(q) => {
                 if let NameClass::Type(ty, d) = self.s.classify_name(name, Some(q)) {
-                    MemInitId::Type(self.named_type(ty, d))
+                    if self.s.diagnose_ambiguous_name(name, Some(q), loc) {
+                        MemInitId::Type(QualType::ERROR)
+                    } else {
+                        MemInitId::Type(self.named_type(ty, d))
+                    }
                 } else if let Some(d) = self.s.inherited_injected_class(name, Some(q)) {
                     // `D::B()` naming the injected-class-name of a base
                     // class template specialization ([temp.local]/1-2,
@@ -1444,6 +1448,8 @@ impl Parser<'_, '_> {
                 self.trace(|_| "defaulted".to_owned());
                 self.s.act_on_defaulted(f, kw.span.lo);
             }
+        } else if !is_delete {
+            self.s.act_on_defaulted_rejected_friend_spec(kw.span.lo);
         }
         match Self::punct_of(self.tok()) {
             Some(Punct::Comma) => {
@@ -1549,11 +1555,24 @@ impl Parser<'_, '_> {
                 true
             }
             (_, Some(Kw::Using)) => {
+                // Non-template member `using` declarations are not delayed in
+                // clang's `ParseCXXClassMemberDeclaration`.
+                if let Some(level) = self.member_depr.take() {
+                    self.s.end_delayed_deprecation_to(level, None);
+                }
+                if self.kw_of(self.peek(1)) == Some(Kw::Namespace) {
+                    self.error_here(DiagId::parse_using_namespace_in_class);
+                    self.skip_to_semi();
+                    return true;
+                }
                 self.parse_using();
                 true
             }
             _ if self.at_attributed_using() => {
-                self.parse_attributed_using();
+                if let Some(level) = self.member_depr.take() {
+                    self.s.end_delayed_deprecation_to(level, None);
+                }
+                self.parse_attributed_using_in(DeclaratorContext::Member);
                 true
             }
             (_, Some(Kw::Template))
@@ -1787,6 +1806,8 @@ impl Parser<'_, '_> {
             }
             return;
         }
+        let saved_depr = self.s.enter_member_depr_init(var);
+        let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1806,6 +1827,10 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
+        if let Some(level) = depr_level {
+            self.s.end_delayed_deprecation_to(level, var);
+        }
+        self.s.exit_member_depr_init(saved_depr);
     }
 
     /// The type named by a member declaration's decl-specifiers, formed
@@ -1995,10 +2020,24 @@ impl Parser<'_, '_> {
     /// member-declaration ([class.mem]; clang's
     /// `ParseCXXClassMemberDeclaration`).
     pub(crate) fn parse_member_declaration(&mut self) {
-        // Deprecation warnings in the decl-specifiers and first declarator
-        // wait for the member they declare (clang's `ParsingDeclRAIIObject`).
+        // Deprecation warnings in the template-head, decl-specifiers and
+        // first declarator wait for the member they declare (clang's
+        // `ParsingDeclRAIIObject`).
         let level = self.s.begin_delayed_deprecation();
         let saved = self.member_depr.replace(level);
+        self.parse_member_declaration_body();
+        self.member_depr = saved;
+        self.s.end_delayed_deprecation_to(level, None);
+    }
+
+    /// Member declaration after an already-opened template head, reusing the
+    /// enclosing `member_depr` delay point so template-head warnings wait for
+    /// the declared member.
+    pub(crate) fn parse_member_declaration_after_template(&mut self) {
+        self.parse_member_declaration_body();
+    }
+
+    fn parse_member_declaration_body(&mut self) {
         // The member's declarators claim its written names (spec/ast.md
         // §18.3).
         let wmark = self.member_ref_mark;
@@ -2010,8 +2049,6 @@ impl Parser<'_, '_> {
         self.ext_drop_lead();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
-        self.member_depr = saved;
-        self.s.end_delayed_deprecation_to(level, None);
     }
 
     /// After empty decl-specifiers: no declarator that may omit them
@@ -2455,9 +2492,6 @@ impl Parser<'_, '_> {
             self.trace(|p| format!("declarator({})", p.declarator_name(d)));
             self.s.act_on_declarator(ds, base, d)
         };
-        if let Some(level) = self.member_depr.take() {
-            self.s.end_delayed_deprecation_to(level, decl);
-        }
         let target = decl.and_then(|x| {
             let decls = &self.s.ast.decls;
             if decls.get(x).kind() == DeclKind::Friend {
@@ -2473,6 +2507,9 @@ impl Parser<'_, '_> {
                 decls.function(x).map(|_| x)
             }
         });
+        if let Some(level) = self.member_depr.take() {
+            self.s.end_delayed_deprecation_to(level, target.or(decl));
+        }
         let decl_ref = self.note_declarator_ref(decl, d);
         if ds.friend.is_some()
             && let Some(head) = decl_ref
@@ -2815,20 +2852,31 @@ impl Parser<'_, '_> {
     // -- special declarator-ids ----------------------------------------------------------
 
     /// Scans the nested-name-specifier starting here, of identifiers and
-    /// simple template-ids (`::A::B<int>::`): the index of the token after
-    /// it and its last name (`B`), so that `C<T>::C(` and `C<T>::~C(` are
-    /// recognised as constructor and destructor declarators
-    /// ([class.qual]/2).
+    /// simple template-ids (`::A::B<int>::`, including optional `template`
+    /// after `::`): the index of the token after it and its last name (`B`),
+    /// so that `C<T>::C(`, `C<T>::~C(`, and `A<T>::template B<U>::B(` are
+    /// recognised as constructor, destructor, and conversion-function
+    /// declarators ([class.qual]/2, [temp.names]/5).
     fn scan_qualifier(&self) -> (usize, Option<Symbol>) {
         let mut i = self.pos();
+        let mut after_cc = false;
         if Self::punct_of(self.tok_at(i)) == Some(Punct::ColonColon) {
             i += 1;
+            after_cc = true;
         }
         let mut last = None;
-        while let Some(n) = self.ident_of(self.tok_at(i)) {
-            match Self::punct_of(self.tok_at(i + 1)) {
-                Some(Punct::ColonColon) => i += 2,
-                Some(Punct::Less) => match self.skip_template_args(i + 1) {
+        loop {
+            let j = if after_cc && self.kw_of(self.tok_at(i)) == Some(Kw::Template) {
+                i + 1
+            } else {
+                i
+            };
+            let Some(n) = self.ident_of(self.tok_at(j)) else {
+                break;
+            };
+            match Self::punct_of(self.tok_at(j + 1)) {
+                Some(Punct::ColonColon) => i = j + 2,
+                Some(Punct::Less) => match self.skip_template_args(j + 1) {
                     Some((close, false))
                         if Self::punct_of(self.tok_at(close + 1)) == Some(Punct::ColonColon) =>
                     {
@@ -2839,6 +2887,7 @@ impl Parser<'_, '_> {
                 _ => break,
             }
             last = Some(n);
+            after_cc = true;
         }
         (i, last)
     }
@@ -3038,6 +3087,23 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Special declarator-id in a declaration ([class.dtor]/1,
+    /// [over.oper.general]/1, [class.conv.fct]/1), plus any trailing
+    /// `<template-argument-list>` of an operator or literal-operator
+    /// template-id ([temp.expl.spec], [temp.explicit], [temp.friend]/1.3).
+    pub(crate) fn parse_declarator_special_id(&mut self, d: &mut Declarator) {
+        self.parse_special_declarator_id(d);
+        match d.special {
+            Some((SpecialName::Operator(op), loc)) => {
+                self.parse_operator_spec_args(d, DeclName::operator(op), loc);
+            }
+            Some((SpecialName::LiteralOperator(n), loc)) => {
+                self.parse_operator_spec_args(d, DeclName::literal_operator(n), loc);
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn parse_special_declarator_id(&mut self, d: &mut Declarator) {
         let loc = self.loc();
         if self.at(Punct::Tilde) {
@@ -3047,77 +3113,10 @@ impl Parser<'_, '_> {
         self.bump();
         if let Some(op) = self.parse_operator_symbol() {
             d.special = Some((SpecialName::Operator(op), loc));
-            if self.at(Punct::Less) && d.friend && !self.s.has_pending_head() {
-                // `friend bool operator==<>(const X&, const X&);`
-                // ([temp.friend]/1.3).
-                let t = self.s.friend_spec_template(DeclName::operator(op), d.qualifier);
-                let Some((args, _, r)) = self.parse_template_arg_list() else {
-                    d.invalid = true;
-                    return;
-                };
-                if let Some(t) = t {
-                    d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-                } else {
-                    let n = DeclName::operator(op);
-                    self.s.act_on_friend_spec_without_template(n, d.qualifier, loc);
-                    d.dropped = true;
-                }
-                return;
-            }
-            if self.at(Punct::Less)
-                && (self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head())
-                && let Some(t) = self.s.operator_function_template(op, d.qualifier)
-            {
-                // `template<> R operator==<int>(...)` ([temp.expl.spec]).
-                let Some((args, _, r)) = self.parse_template_arg_list() else {
-                    d.invalid = true;
-                    return;
-                };
-                d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-            }
             return;
         }
         if matches!(self.tok().kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
-            // literal-operator-id ([over.literal]/1): `operator "" X` or
-            // `operator ""X` (clang `ParseUnqualifiedIdOperator`).
-            // Adjacent string literals concatenate ([lex.string]/7).
-            let first = self.loc();
-            let mut empty = true;
-            let mut ud = None;
-            while self.at_string() {
-                let t = self.bump();
-                let sp = self.spelling_of(&t);
-                let lit = kiln_lex::literal::decode_string(&sp, self.lit_opts);
-                empty &= lit.units.is_empty();
-                if (lit.encoding != kiln_lex::Encoding::Ordinary || lit.raw) && !d.invalid {
-                    self.s.error(DiagId::parse_literal_operator_string_prefix, t.span.lo);
-                    d.invalid = true;
-                }
-                if let Some(u) = lit.ud_suffix {
-                    ud.get_or_insert_with(|| self.s.intern(&kiln_lex::literal::ud_suffix_name(u)));
-                }
-            }
-            if !empty && !d.invalid {
-                self.s.error(DiagId::parse_literal_operator_string_not_empty, first);
-                d.invalid = true;
-            }
-            let suffix = if ud.is_some() {
-                ud
-            } else if let Some(n) = self.ident() {
-                self.warn_spaced_literal_suffix();
-                self.bump();
-                Some(n)
-            } else {
-                let m = self.s.diag(DiagId::parse_expected, self.expected_loc()).arg("identifier");
-                self.s.emit(m);
-                None
-            };
-            match suffix {
-                Some(n) if !d.invalid => {
-                    d.special = Some((SpecialName::LiteralOperator(n), loc));
-                }
-                _ => d.invalid = true,
-            }
+            self.parse_literal_operator_declarator_id(d, loc);
             return;
         }
         // conversion-type-id: type-specifier-seq conversion-declarator(opt).
@@ -3143,6 +3142,270 @@ impl Parser<'_, '_> {
         }
         d.special = Some((SpecialName::Conversion(ty), loc));
         d.conv_type_loc = conv_type_loc(&ds);
+    }
+
+    /// Optional `<template-argument-list>` after an operator-function-id or
+    /// literal-operator-id in a declarator ([temp.expl.spec], [temp.explicit],
+    /// [temp.friend]/1.3, WP-4876).
+    fn parse_operator_spec_args(&mut self, d: &mut Declarator, name: DeclName, loc: Loc) {
+        if !self.at(Punct::Less) {
+            return;
+        }
+        let op_span = Span::new(loc, self.prev_end());
+        if d.friend && !self.s.has_pending_head() {
+            // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
+            let t = self.s.friend_spec_template(name, d.qualifier);
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, l, r)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            d.direct_init = false;
+            let arg_hi = self.s.written_ref_len();
+            if let Some(t) = t {
+                if self.s.records_written_refs() {
+                    d.id_ref = self.s.note_written_decl_name(
+                        op_span,
+                        Some(t),
+                        RefRole::Elaborated,
+                        d.id_link,
+                        false,
+                    );
+                    d.id_recorded = true;
+                    if let Some(id) = d.id_ref {
+                        self.s.ast.written_refs.set_args(id, l, r);
+                    }
+                }
+                d.spec_langle = l;
+                d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
+                if let Some(sid) = d.spec_id.as_mut() {
+                    sid.arg_refs = (arg_lo, arg_hi);
+                } else {
+                    d.dropped = true;
+                }
+            } else {
+                self.s.act_on_friend_spec_without_template(name, d.qualifier, loc);
+                d.dropped = true;
+            }
+            return;
+        }
+        let has_explicit = self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head();
+        let has_head = self.s.has_pending_head() || has_explicit;
+        if let Some(t) = self.s.decl_name_function_template(name, d.qualifier) {
+            // `template<> R operator delete<Tag>(...)`,
+            // `template R operator delete<Tag>(...);`, partial specialization
+            // (`has_pending_head()`), or missing `template<>` header (`!has_head`,
+            // diagnosed in sema as `template specialization requires 'template<>'`
+            // for functions or `'operator ...' cannot be the name of a variable`
+            // for non-functions).
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, l, r)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            d.direct_init = false;
+            let arg_hi = self.s.written_ref_len();
+            if has_head && self.s.records_written_refs() {
+                d.id_ref = self.s.note_written_decl_name(
+                    op_span,
+                    Some(t),
+                    RefRole::SpecTarget,
+                    d.id_link,
+                    false,
+                );
+                d.id_recorded = true;
+            }
+            d.spec_langle = l;
+            d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
+            if let Some(sid) = d.spec_id.as_mut() {
+                sid.arg_refs = (arg_lo, arg_hi);
+            } else {
+                d.dropped = true;
+            }
+        } else if self.s.has_pending_head() && d.qualifier.is_none() {
+            // `template<class T> [friend] R operator==<>(...)` with no prior
+            // operator template in scope: an operator cannot be a variable
+            // template, so a template head with template-args is a function
+            // template partial specialization ([temp.spec.partial.general]/1).
+            if self.parse_template_arg_list().is_none() {
+                d.invalid = true;
+                return;
+            }
+            d.direct_init = false;
+            self.s.error(DiagId::sema_function_partial_spec, loc);
+            d.dropped = true;
+        } else if has_explicit {
+            // `template<> R operator delete<Tag>(...)` / `template R operator
+            // new<Tag>(...)` with no matching template in scope: consume the
+            // template-argument-list so sema diagnoses the missing template
+            // rather than treating the operator name as a variable.
+            if self.parse_template_arg_list().is_none() {
+                d.invalid = true;
+                return;
+            }
+            d.direct_init = false;
+        }
+    }
+
+    /// `literal-operator-id` ([over.literal]/1): `operator "" X` or
+    /// `operator ""X` (clang `ParseUnqualifiedIdOperator`). Adjacent string
+    /// literals concatenate ([lex.string]/7).
+    fn parse_literal_operator_declarator_id(&mut self, d: &mut Declarator, loc: Loc) {
+        let first = self.loc();
+        let mut empty = true;
+        let mut ud = None;
+        while self.at_string() {
+            let t = self.bump();
+            let sp = self.spelling_of(&t);
+            let lit = kiln_lex::literal::decode_string(&sp, self.lit_opts);
+            empty &= lit.units.is_empty();
+            if (lit.encoding != kiln_lex::Encoding::Ordinary || lit.raw) && !d.invalid {
+                self.s.error(DiagId::parse_literal_operator_string_prefix, t.span.lo);
+                d.invalid = true;
+            }
+            if let Some(u) = lit.ud_suffix {
+                ud.get_or_insert_with(|| self.s.intern(&kiln_lex::literal::ud_suffix_name(u)));
+            }
+        }
+        if !empty && !d.invalid {
+            self.s.error(DiagId::parse_literal_operator_string_not_empty, first);
+            d.invalid = true;
+        }
+        let suffix = if ud.is_some() {
+            ud
+        } else if let Some(n) = self.ident() {
+            self.warn_spaced_literal_suffix();
+            self.bump();
+            Some(n)
+        } else {
+            let m = self.s.diag(DiagId::parse_expected, self.expected_loc()).arg("identifier");
+            self.s.emit(m);
+            None
+        };
+        match suffix {
+            Some(n) if !d.invalid => {
+                // [over.literal]/2: a literal operator is a namespace member,
+                // so a class, enumeration, or dependent qualifier never names
+                // one.
+                if let (Some(q), Some(nns)) = (d.qualifier, d.qualifier_nns)
+                    && self.s.diagnose_literal_operator_non_namespace_qualifier(q, nns, loc)
+                {
+                    if self.at(Punct::Less)
+                        && d.ctx != DeclaratorContext::TypeName
+                        && let Some((close, split)) = self.skip_template_args(self.pos())
+                    {
+                        while self.pos() < close {
+                            self.bump();
+                        }
+                        if split {
+                            let _ = self.split_greater();
+                        } else {
+                            self.bump();
+                        }
+                    }
+                    d.invalid = true;
+                    d.dropped = true;
+                    d.qualifier = None;
+                    d.qualifier_nns = None;
+                    self.s.discard_spec_headers();
+                    return;
+                }
+                d.special = Some((SpecialName::LiteralOperator(n), loc));
+                if self.at(Punct::Less) && d.ctx != DeclaratorContext::TypeName {
+                    self.parse_literal_operator_template_id(d, n, loc);
+                }
+            }
+            _ => d.invalid = true,
+        }
+    }
+
+    /// Template arguments following a `literal-operator-id` in a declarator
+    /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
+    /// [temp.friend]/1.3, [over.literal]).
+    fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
+        let op_span = Span::new(loc, self.prev_end());
+        if d.friend && !self.s.has_pending_head() {
+            let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
+            let arg_lo = self.s.written_ref_len();
+            let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+                d.invalid = true;
+                return;
+            };
+            d.direct_init = false;
+            let arg_hi = self.s.written_ref_len();
+            if let Some(tmpl) = tmpl {
+                if self.s.records_written_refs() {
+                    d.id_ref = self.s.note_written_decl_name(
+                        op_span,
+                        Some(tmpl),
+                        RefRole::Elaborated,
+                        d.id_link,
+                        false,
+                    );
+                    d.id_recorded = true;
+                    if let Some(id) = d.id_ref {
+                        self.s.ast.written_refs.set_args(id, langle, rangle);
+                    }
+                }
+                d.spec_langle = langle;
+                d.spec_id = self.s.act_on_specialization_declarator_id(tmpl, &args, loc, rangle);
+                if let Some(sid) = d.spec_id.as_mut() {
+                    sid.arg_refs = (arg_lo, arg_hi);
+                } else {
+                    d.dropped = true;
+                }
+            } else {
+                self.s.discard_template_arg_list(&args);
+                let dn = DeclName::literal_operator(suffix);
+                self.s.act_on_friend_spec_without_template(dn, d.qualifier, loc);
+                d.dropped = true;
+            }
+            return;
+        }
+        let has_pending = self.s.has_pending_head();
+        let has_head =
+            has_pending || self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head();
+        let arg_lo = self.s.written_ref_len();
+        let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+            d.invalid = true;
+            return;
+        };
+        d.direct_init = false;
+        let arg_hi = self.s.written_ref_len();
+        if has_pending {
+            // Defer partial-specialization vs non-function diagnosis to sema
+            // once the full declarator type is known (`[over.literal]`,
+            // `[dcl.meaning]`).
+            self.s.discard_template_arg_list(&args);
+            d.spec_langle = langle;
+            return;
+        }
+        if let Some(tmpl) = self.s.literal_operator_function_template(suffix, d.qualifier) {
+            if !has_head {
+                d.missing_spec_header = true;
+            } else if self.s.records_written_refs() {
+                d.id_ref = self.s.note_written_decl_name(
+                    op_span,
+                    Some(tmpl),
+                    RefRole::SpecTarget,
+                    d.id_link,
+                    false,
+                );
+                d.id_recorded = true;
+            }
+            d.spec_langle = langle;
+            d.spec_id = self.s.act_on_specialization_declarator_id(tmpl, &args, loc, rangle);
+            if let Some(sid) = d.spec_id.as_mut() {
+                sid.arg_refs = (arg_lo, arg_hi);
+            } else {
+                d.dropped = true;
+            }
+        } else {
+            self.s.discard_template_arg_list(&args);
+            if !has_head {
+                d.missing_spec_header = true;
+            }
+        }
     }
 
     /// conversion-declarator ([class.conv.fct]/1): ptr-operators only,
@@ -3175,38 +3438,11 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// The operator of an operator-function-id ([over.oper.general]/1),
-    /// after `operator`; consumes it.
-    fn parse_operator_symbol(&mut self) -> Option<OverloadedOperator> {
+    /// Single-token punctuators valid as an operator-function-id symbol
+    /// ([over.oper.general]/1), excluding two-token `()` and `[]`.
+    const fn single_token_operator(p: Punct) -> Option<OverloadedOperator> {
         use OverloadedOperator as O;
-        if let Some(k @ (Kw::New | Kw::Delete)) = self.kw() {
-            self.bump();
-            let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
-            if array {
-                self.bump();
-                self.bump();
-            }
-            return Some(match (k, array) {
-                (Kw::New, false) => O::New,
-                (Kw::New, true) => O::ArrayNew,
-                (_, false) => O::Delete,
-                (_, true) => O::ArrayDelete,
-            });
-        }
-        if self.at_kw(Kw::CoAwait) {
-            self.bump();
-            return Some(O::Coawait);
-        }
-        let p = Self::punct_of(self.tok())?;
-        let op = match p {
-            Punct::LParen if self.peek_is(1, Punct::RParen) => {
-                self.bump();
-                O::Call
-            }
-            Punct::LSquare if self.peek_is(1, Punct::RSquare) => {
-                self.bump();
-                O::Subscript
-            }
+        Some(match p {
             Punct::Plus => O::Plus,
             Punct::Minus => O::Minus,
             Punct::Star => O::Star,
@@ -3245,6 +3481,98 @@ impl Parser<'_, '_> {
             Punct::ArrowStar => O::ArrowStar,
             Punct::Arrow => O::Arrow,
             _ => return None,
+        })
+    }
+
+    /// Token index immediately after an operator-function-id or
+    /// literal-operator-id starting at `operator` token `pos`; `None` for
+    /// conversion-function-ids and other token sequences.
+    fn operator_id_end(&self, pos: usize) -> Option<usize> {
+        if self.kw_of(self.tok_at(pos)) != Some(Kw::Operator) {
+            return None;
+        }
+        let mut i = pos + 1;
+        if matches!(self.kw_of(self.tok_at(i)), Some(Kw::New | Kw::Delete)) {
+            i += 1;
+            if Self::punct_of(self.tok_at(i)) == Some(Punct::LSquare)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RSquare)
+            {
+                i += 2;
+            }
+            return Some(i);
+        }
+        if self.kw_of(self.tok_at(i)) == Some(Kw::CoAwait) {
+            return Some(i + 1);
+        }
+        if let Some(p) = Self::punct_of(self.tok_at(i)) {
+            return match p {
+                Punct::LParen if Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RParen) => {
+                    Some(i + 2)
+                }
+                Punct::LSquare if Self::punct_of(self.tok_at(i + 1)) == Some(Punct::RSquare) => {
+                    Some(i + 2)
+                }
+                _ => Self::single_token_operator(p).map(|_| i + 1),
+            };
+        }
+        if matches!(self.tok_at(i).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+            let mut has_ud = false;
+            while matches!(self.tok_at(i).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_)) {
+                let t = self.tok_at(i);
+                let sp = self.spelling_of(&t);
+                if kiln_lex::literal::decode_string(&sp, self.lit_opts).ud_suffix.is_some() {
+                    has_ud = true;
+                }
+                i += 1;
+            }
+            if has_ud {
+                return Some(i);
+            }
+            return self.ident_of(self.tok_at(i)).map(|_| i + 1);
+        }
+        None
+    }
+
+    /// True if `pos` begins an operator-function-id or literal-operator-id
+    /// immediately followed by `<` (a template-id, [temp.names]/5).
+    pub(crate) fn operator_template_id_at(&self, pos: usize) -> bool {
+        self.operator_id_end(pos)
+            .is_some_and(|end| Self::punct_of(self.tok_at(end)) == Some(Punct::Less))
+    }
+
+    /// The operator of an operator-function-id ([over.oper.general]/1),
+    /// after `operator`; consumes it.
+    fn parse_operator_symbol(&mut self) -> Option<OverloadedOperator> {
+        use OverloadedOperator as O;
+        if let Some(k @ (Kw::New | Kw::Delete)) = self.kw() {
+            self.bump();
+            let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
+            if array {
+                self.bump();
+                self.bump();
+            }
+            return Some(match (k, array) {
+                (Kw::New, false) => O::New,
+                (Kw::New, true) => O::ArrayNew,
+                (_, false) => O::Delete,
+                (_, true) => O::ArrayDelete,
+            });
+        }
+        if self.at_kw(Kw::CoAwait) {
+            self.bump();
+            return Some(O::Coawait);
+        }
+        let p = Self::punct_of(self.tok())?;
+        let op = match p {
+            Punct::LParen if self.peek_is(1, Punct::RParen) => {
+                self.bump();
+                O::Call
+            }
+            Punct::LSquare if self.peek_is(1, Punct::RSquare) => {
+                self.bump();
+                O::Subscript
+            }
+            _ => Self::single_token_operator(p)?,
         };
         self.bump();
         Some(op)
@@ -3407,7 +3735,7 @@ impl Parser<'_, '_> {
             let scanned =
                 self.scan_name_at(self.pos()).and_then(|(end, split, ..)| (!split).then_some(end));
             let wmark = self.s.written_ref_mark();
-            let (ty, type_head) = self.parse_base_type_name();
+            let (ty, type_head) = self.parse_base_type_name(true);
             // The class name is the base's (spec/ast.md §18.4).
             self.rerole_type_name(wmark, RefRole::Base);
             let Some(ty) = ty else {
@@ -3507,6 +3835,7 @@ impl Parser<'_, '_> {
             self.s.error(DiagId::parse_expected_class_name, id_loc);
             return None;
         };
+        self.s.diagnose_base_class_ambiguity(name, q, id_loc);
         self.s.check_type_name_access(name, q, d, id_loc);
         let ty = self.named_type(ty, d);
         // `Ts...[i]` (C++26 [dcl.type.pack.index]: a computed-type-specifier

@@ -190,11 +190,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 186 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
 /// `TemplateTables::dependent_member_found` (definition-time found declarations
 /// of a `CXXDependentScopeMemberExpr`).
-/// Version 187 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
-/// links (`place_attempts`) in `refs`.
-/// Version 188 (WP-4790) adds `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope}`.
-/// Version 189 (WP-4790) adds `TokenLessRole::{ReturnInit, TypeQuery, ThrowInit, NewInit}`.
-pub(crate) const IMAGE_VERSION: u32 = 190;
+/// Version 187 (WP-4927) adds `COLD_PATTERN_CONST_EVAL` (bit 26, flag only)
+/// carrying `ImmState::pattern_const_eval_calls` (pattern calls built inside
+/// an immediate function context or manifestly constant-evaluated operand).
+/// Version 188 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
+/// links (`place_attempts`), `place_incomplete` flags (`Unswept*`,
+/// `UnrecordedSelection`, `ConstEval`, `DeductionGuide`; unknown bytes fail
+/// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
+/// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
+/// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
+pub(crate) const IMAGE_VERSION: u32 = 188;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6332,6 +6337,10 @@ impl Sema<'_, '_> {
         if !std::mem::take(&mut self.bmi.record_image) {
             return None;
         }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at BMI image write"
+        );
         let none = |why| Some(ModuleImage { bytes: Vec::new(), decls: 0, fallback: Some(why) });
         let sm = self.diags.sm();
         let Some((_, kw_loc, _)) = self.module_main_frame() else {
@@ -7227,6 +7236,7 @@ impl Sema<'_, '_> {
             }
         }
         self.image_member_constraints(img, &ids);
+        self.image_seed_lambda_numbers(img, &ids);
         self.image_written(img, &mut tys, &ids, main);
         self.image_nttp_defaults(&nttp_defaults, &built);
         self.image_late_nx(img, &ids, &built);

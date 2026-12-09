@@ -659,7 +659,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let c = conv::lvalue_to_rvalue(self, ie);
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_int(c, kiln_oven::EvalContext::new(kiln_oven::EvalKind::Other, at)) {
             Ok(v) if v < 0 => {
                 let msg = self
@@ -1849,11 +1849,14 @@ impl Sema<'_, '_> {
         rparen: Loc,
     ) -> bool {
         let braced = self.braced_args.clone();
-        self.enter_unevaluated();
         let tl = self.token_less_rollback_mark();
-        let (e, _) = self.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+        let (e, _) = self.discarding_pending_uses(|s| {
+            s.enter_unevaluated();
+            let res = s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+            s.exit_unevaluated();
+            res
+        });
         self.rollback_token_less(tl);
-        self.exit_unevaluated();
         self.braced_args = braced;
         !self.is_err_expr(e)
     }
@@ -2463,6 +2466,9 @@ impl Sema<'_, '_> {
                 || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
+                || (!no_temp
+                    && self.ast.types.is_function(self.address_target(cr).0)
+                    && self.overload_operand(e).is_some())
             {
                 return self.init_from_expr(ty, e, ConvCtx::Initialization, at);
             }

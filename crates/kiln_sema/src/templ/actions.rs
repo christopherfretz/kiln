@@ -424,7 +424,7 @@ impl Sema<'_, '_> {
             None
         } else if arrow {
             if self.ast.types.is_pointer(bt) {
-                self.ast.types.pointee(bt)
+                self.pointee_sugared(bt)
             } else if self.ast.types.is_dependent(bt) {
                 Some(QualType::DEPENDENT)
             } else {
@@ -435,7 +435,7 @@ impl Sema<'_, '_> {
         };
         self.templ.member_dependent_chain = None;
         self.templ.member_scope = obj.and_then(|o| {
-            if let Some(r) = self.ast.types.as_record(o) {
+            if let Some(r) = self.current_instantiation_record(o) {
                 Some(MemberScope::Class(self.ast.definition(r).unwrap_or(r)))
             } else if self.ast.types.is_dependent(o) {
                 Some(MemberScope::Dependent)
@@ -481,7 +481,7 @@ impl Sema<'_, '_> {
             MemberScope::Class(c) => {
                 let found = self.lookup_in_class(c, name, LookupKind::Nested);
                 if !found.decls.is_empty() {
-                    let r = self.nested_name_from_found(None, name, &found, loc).map(
+                    let r = self.nested_name_from_member_found(name, &found, loc).map(
                         |(ctx, spelled)| {
                             let n = self.nns_component(None, ctx, spelled);
                             (ctx, n)
@@ -1433,6 +1433,9 @@ impl Sema<'_, '_> {
             }
             None => (self.lookup_name_dn(name, LookupKind::Ordinary), None),
         };
+        if self.diagnose_member_ambiguity(&found, name, loc) {
+            return self.act_on_error_expr(&[], loc);
+        }
         let decls: Vec<DeclId> = found.decls.iter().map(|&d| self.ast.strip_shadow(d)).collect();
         let functions = decls.iter().all(|&d| {
             matches!(
@@ -2491,7 +2494,7 @@ impl Sema<'_, '_> {
         } else {
             c
         };
-        Some(self.act_on_full_expr(c))
+        Some(self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c)))
     }
 
     fn pack_index_may_be_constant(&mut self, index: ExprId) -> bool {
@@ -3109,29 +3112,48 @@ impl Sema<'_, '_> {
         }
         // A member of the current instantiation found by lookup is an
         // ordinary member access ([temp.dep.expr]/5, clang's MemberExpr).
+        if !dep_qual
+            && !dep_name
+            && let Some(found) =
+                self.current_instantiation_member_lookup(bt, arrow, qual.map(|q| q.ctx), name)
+            && found.ambiguity.is_none()
+            && self.is_ambiguous_lookup(&found)
+        {
+            // Direct ambiguous members of the current instantiation (including
+            // written-out `X<T, U>&` / `X<T, U>*` bases) are diagnosed at
+            // definition time; base-class ambiguity alongside a dependent base
+            // stays dependent until instantiation.
+            self.diagnose_ambiguous_reference(name, &found.decls, false, loc);
+            return Some(self.recover_err(&[base], loc));
+        }
         let mut dep_found = None;
-        if targs.is_none()
-            && !template_kw
-            && !dep_qual
+        if !dep_qual
             && !dep_name
             && let Some(found) = self.current_member_lookup(bt, arrow, qual.map(|q| q.ctx), name)
         {
+            let obj = if arrow {
+                self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
+            } else {
+                Some(bt)
+            };
             // A member named by a dependent using-declaration
-            // (`using __base::has_value;`) is found at instantiation.
-            if let [d] = found.decls[..]
+            // (`using __base::has_value;`) is found at instantiation; an
+            // explicit `TemplateSpecialization` naming the current
+            // instantiation (`X<M, P>`) also stays dependent here because
+            // `member_object` requires `as_record`.
+            if targs.is_none()
+                && !template_kw
+                && obj.is_some_and(|o| self.ast.types.as_record(o).is_some())
+                && let [d] = found.decls[..]
                 && self.kind_of(d) != DeclKind::UnresolvedUsingValue
             {
                 return None;
             }
             if record_found && !found.decls.is_empty() {
-                let obj = if arrow {
-                    self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
-                } else {
-                    Some(bt)
-                };
-                if let Some(rec) =
-                    qual.map(|q| q.ctx).or_else(|| obj.and_then(|o| self.ast.types.as_record(o)))
-                {
+                let obj_rec = obj.and_then(|o| {
+                    self.ast.types.as_record(o).or_else(|| self.friend_current_instantiation(o))
+                });
+                if let Some(rec) = qual.map(|q| q.ctx).or(obj_rec) {
                     let has_using = found.decls.iter().any(|&x| {
                         self.kind_of(self.ast.strip_shadow(x)) == DeclKind::UnresolvedUsingValue
                     });
@@ -3141,8 +3163,12 @@ impl Sema<'_, '_> {
                         .enumerate()
                         .map(|(i, &d)| found.found.get(i).copied().unwrap_or(d))
                         .collect();
+                    let in_defining_class = self.is_being_defined(rec)
+                        || obj_rec.is_some_and(|o| self.is_being_defined(o));
                     if has_using
-                        || (self.is_being_defined(rec) && self.found_all_direct_in(rec, &via))
+                        || (in_defining_class
+                            && (self.found_all_direct_in(rec, &via)
+                                || !self.has_dependent_bases(rec)))
                     {
                         dep_found = Some(via);
                     }
@@ -3183,8 +3209,35 @@ impl Sema<'_, '_> {
         } else {
             Some(bt)
         };
-        let rec = self.ast.types.as_record(obj?)?;
-        Some(match qual {
+        let obj = obj?;
+        let rec =
+            self.ast.types.as_record(obj).or_else(|| self.friend_current_instantiation(obj))?;
+        Some(self.member_lookup_in_record(rec, qual, name))
+    }
+
+    fn current_instantiation_member_lookup(
+        &self,
+        bt: QualType,
+        arrow: bool,
+        qual: Option<DeclId>,
+        name: DeclName,
+    ) -> Option<crate::lookup::Found> {
+        let obj = if arrow {
+            self.pointee_sugared(bt).filter(|_| self.ast.types.is_pointer(bt))
+        } else {
+            Some(bt)
+        };
+        let rec = self.current_instantiation_record(obj?)?;
+        Some(self.member_lookup_in_record(rec, qual, name))
+    }
+
+    fn member_lookup_in_record(
+        &self,
+        rec: DeclId,
+        qual: Option<DeclId>,
+        name: DeclName,
+    ) -> crate::lookup::Found {
+        match qual {
             Some(q) => {
                 let def = self.ast.definition(rec).unwrap_or(rec);
                 if self.qualifier_names_base(q, def) {
@@ -3194,7 +3247,22 @@ impl Sema<'_, '_> {
                 }
             }
             None => self.lookup_in_class_dn(rec, name, LookupKind::Ordinary),
-        })
+        }
+    }
+
+    /// The record declaration named by `ty`, including a written-out
+    /// specialization `X<P...>` naming the current instantiation
+    /// ([temp.dep.type]/1.2).
+    pub(crate) fn current_instantiation_record(&self, ty: QualType) -> Option<DeclId> {
+        if let Some(r) = self.ast.types.as_record(ty) {
+            return Some(r);
+        }
+        let t = self.ast.types.desugar_top(ty);
+        let TypeView::TemplateSpecialization { name, .. } = self.ast.types.view(t.ty()) else {
+            return None;
+        };
+        let tmpl = self.ast.types.template_decl(name)?;
+        self.current_instantiation(tmpl, t)
     }
 
     /// Parameter `p` (the `idx`th) of the requires-expression whose body

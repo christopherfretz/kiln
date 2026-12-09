@@ -374,6 +374,10 @@ impl Sema<'_, '_> {
     ) -> bool {
         let declared = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
         self.note_var_placeholder(v, declared);
+        let init = match init {
+            Initializer::Expr(e) => Initializer::Expr(self.resolve_single_overload_candidate(e)),
+            other => other,
+        };
         let (items, kind, init_ty) = match &init {
             Initializer::Expr(e) => (vec![Some(*e)], AutoInit::Expr, self.ety(*e)),
             Initializer::List(l) => {
@@ -813,10 +817,12 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
-        let ((b, e), _) = self.capturing(|s| {
-            let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
-            let e = s.begin_end_call(Bef::End, false, range, colon).0;
-            (b, e)
+        let ((b, e), _) = self.discarding_pending_uses(|s| {
+            s.capturing(|s| {
+                let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
+                let e = s.begin_end_call(Bef::End, false, range, colon).0;
+                (b, e)
+            })
         });
         self.rollback_token_less(tl);
         matches!((b, e), (Status::Success, Status::Success))

@@ -325,6 +325,17 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        // [over.over]/1, [expr.ref]/7.3.2: reject unresolved overload
+        // sets, objectless members, bound member functions, and builtin
+        // functions as clang's `CheckPlaceholderExpr` does.
+        let e = self.resolve_single_overload_candidate(e);
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || self.check_overload_use(e)
+            || self.check_builtin_fn_use(e)
+        {
+            return self.recover_err(&[e], loc);
+        }
         let n = self.ast.exprs.get(e);
         let value = if n.deps().contains(ExprDeps::TYPE) {
             false
@@ -571,13 +582,15 @@ impl Sema<'_, '_> {
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
             let expr_mark = s.ast.exprs.len();
-            s.enter_unevaluated();
-            let l = operand(s, a.0);
-            let r = operand(s, b.0);
-            let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
-            s.exit_unevaluated();
-            s.drain_and_propagate_expr_attempts_since(expr_mark);
-            !s.is_err_expr(e) && s.init_check_holds(check, e)
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let l = operand(s, a.0);
+                let r = operand(s, b.0);
+                let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !s.is_err_expr(e) && s.init_check_holds(check, e)
+            })
         });
         self.ctx = saved;
         Some(matches!(r, Some((true, Ok(())))))
@@ -638,23 +651,25 @@ impl Sema<'_, '_> {
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
             let expr_mark = s.ast.exprs.len();
-            s.enter_unevaluated();
-            let ops: Vec<ExprId> =
-                args[1..].iter().map(|&(q, at)| s.declval_operand(q, at)).collect();
-            let e = if ops.is_empty() {
-                s.paren_value_init(ty, loc)
-            } else {
-                let init = crate::init::Initializer::Paren(ops, loc, rparen);
-                s.perform_init(ty, init, loc, false)
-            };
-            // clang initializes `InitializedEntity::InitializeTemporary`:
-            // a class temporary is bound (`MaybeBindToTemporary`), so its
-            // destructor must be accessible and not deleted, and counts
-            // for the nothrow form.
-            let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
-            s.exit_unevaluated();
-            s.drain_and_propagate_expr_attempts_since(expr_mark);
-            !s.is_err_expr(e) && s.init_check_holds(check, e)
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let ops: Vec<ExprId> =
+                    args[1..].iter().map(|&(q, at)| s.declval_operand(q, at)).collect();
+                let e = if ops.is_empty() {
+                    s.paren_value_init(ty, loc)
+                } else {
+                    let init = crate::init::Initializer::Paren(ops, loc, rparen);
+                    s.perform_init(ty, init, loc, false)
+                };
+                // clang initializes `InitializedEntity::InitializeTemporary`:
+                // a class temporary is bound (`MaybeBindToTemporary`), so its
+                // destructor must be accessible and not deleted, and counts
+                // for the nothrow form.
+                let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !s.is_err_expr(e) && s.init_check_holds(check, e)
+            })
         });
         self.ctx = saved;
         let ok = matches!(r, Some((true, Ok(()))));
@@ -797,12 +812,14 @@ impl Sema<'_, '_> {
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
             let expr_mark = s.ast.exprs.len();
-            s.enter_unevaluated();
-            let op = s.builder().opaque_value_of(fty, vc, from.1);
-            let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
-            s.exit_unevaluated();
-            s.drain_and_propagate_expr_attempts_since(expr_mark);
-            !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let op = s.builder().opaque_value_of(fty, vc, from.1);
+                let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
+            })
         });
         self.ctx = saved;
         Some(matches!(r, Some((true, Ok(())))))
@@ -863,17 +880,19 @@ impl Sema<'_, '_> {
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
             let expr_mark = s.ast.exprs.len();
-            s.enter_unevaluated();
-            let op = s.builder().opaque_value_of(fty, vc, from.1);
-            let init = if t == TypeTrait::ReferenceConvertsFromTemporary {
-                crate::init::Initializer::Expr(op)
-            } else {
-                crate::init::Initializer::Paren(vec![op], loc, rparen)
-            };
-            let e = s.perform_init(to.0, init, loc, false);
-            s.exit_unevaluated();
-            s.drain_and_propagate_expr_attempts_since(expr_mark);
-            (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let op = s.builder().opaque_value_of(fty, vc, from.1);
+                let init = if t == TypeTrait::ReferenceConvertsFromTemporary {
+                    crate::init::Initializer::Expr(op)
+                } else {
+                    crate::init::Initializer::Paren(vec![op], loc, rparen)
+                };
+                let e = s.perform_init(to.0, init, loc, false);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
+            })
         });
         self.ctx = saved;
         matches!(r, Some((Some(true), Ok(()))))

@@ -227,6 +227,9 @@ impl Sema<'_, '_> {
             // `std::initializer_list`'s backing array is a local temporary
             // ([dcl.init.list]/6).
             s.check_return_lifetime(e, ret);
+            if !s.is_err_expr(e) {
+                s.warn_new_returns_null(fdecl, e, loc);
+            }
             s.act_on_full_expr(e)
         });
         let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
@@ -936,13 +939,10 @@ impl Sema<'_, '_> {
             // instantiation ([temp.dep.expr]/3).
             return self.dependent_auto(ty);
         }
-        let deduced = if self.ast.exprs.get(e).ty() == QualType::OVERLOAD {
-            None
-        } else {
-            self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr).ok()
-        };
-        if let Some(t) = deduced {
-            return t;
+        match self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr) {
+            Ok(t) => return t,
+            Err(crate::templ::auto::AutoFail::Error) => return QualType::ERROR,
+            Err(_) => {}
         }
         let msg = self
             .diag(DiagId::sema_auto_expr_deduction_failure, loc)

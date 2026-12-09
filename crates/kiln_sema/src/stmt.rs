@@ -571,6 +571,7 @@ impl Sema<'_, '_> {
     fn discarded_value_checks(&mut self, e: ExprId) -> ExprId {
         let e = self.resolve_single_overload_candidate(e);
         if !self.check_builtin_fn_use(e) && !self.check_overload_use(e) {
+            self.commit_template_id_use(e);
             self.diagnose_unused(e);
         }
         self.discard_assignment_ref(e);
@@ -1119,7 +1120,7 @@ impl Sema<'_, '_> {
         &mut self,
         v: Option<DeclId>,
         has_init: bool,
-    ) -> (u32, u32, Option<DeclId>) {
+    ) -> (u32, u32, Option<DeclId>, Option<usize>) {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1128,11 +1129,15 @@ impl Sema<'_, '_> {
             (quiet, std::mem::replace(&mut f.discarded, odr_keep))
         });
         let depr = std::mem::replace(&mut self.depr_init, v);
-        (quiet, discarded, depr)
+        let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
+        (quiet, discarded, depr, depr_level)
     }
 
     /// After a variable's initializer.
-    pub fn exit_var_initializer(&mut self, (quiet, discarded, depr): (u32, u32, Option<DeclId>)) {
+    pub fn exit_var_initializer(
+        &mut self,
+        (quiet, discarded, depr, depr_level): (u32, u32, Option<DeclId>, Option<usize>),
+    ) {
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
             f.discarded = discarded;
@@ -1142,6 +1147,9 @@ impl Sema<'_, '_> {
         }
         if let Some(v) = self.depr_init {
             self.module_flush_exposures(v);
+        }
+        if let Some(level) = depr_level {
+            self.end_delayed_deprecation_to(level, self.depr_init);
         }
         self.depr_init = depr;
     }
@@ -1239,7 +1247,7 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(cond);
             self.recover_err(&[], at)
         } else {
-            cond
+            self.resolve_single_overload_candidate(cond)
         };
         let ty0 = self.ast.exprs.get(cond).ty();
         let t = &self.ast.types;
@@ -2095,6 +2103,7 @@ impl Sema<'_, '_> {
                         let c = s.convert_for_init(e, ret, ConvCtx::Return);
                         if !s.is_err_expr(c) {
                             s.check_return_lifetime(c, ret);
+                            s.warn_new_returns_null(fdecl, c, loc);
                         }
                         // When the return type is dependent (e.g. a generic
                         // lambda's deduced `auto`), `convert_for_init` skips
@@ -2141,6 +2150,89 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// [basic.stc.dynamic.allocation]/3: clang `-Wnew-returns-null` when a
+    /// potentially-throwing `operator new` / `operator new[]` returns a
+    /// constant null pointer.
+    pub(crate) fn warn_new_returns_null(&mut self, fdecl: DeclId, value: ExprId, loc: Loc) {
+        use kiln_ast::names::OverloadedOperator;
+        use kiln_ast::types::{ExcSpec, NoexceptValue};
+        if !matches!(
+            self.ast.decls.get(fdecl).name().as_operator(),
+            Some(OverloadedOperator::New | OverloadedOperator::ArrayNew)
+        ) {
+            return;
+        }
+        if self.expr_is_value_dependent(value) || self.expr_is_type_dependent(value) {
+            return;
+        }
+        let first = self.ast.first(fdecl);
+        if self.ast.has_nothrow_attr(fdecl) || self.ast.has_nothrow_attr(first) {
+            return;
+        }
+        if !self.in_template() && !self.exc_unparsed(first) {
+            self.resolve_exception_spec(first, loc);
+        }
+        let is_non_throwing_or_dependent = |d: DeclId| {
+            let Some(fty) = self.ast.decls.get(d).ty() else { return true };
+            let Some(proto) = self.ast.types.proto(fty) else { return true };
+            let exc = self.ast.types.exc_spec(proto);
+            exc.is_nothrow()
+                || matches!(
+                    exc,
+                    ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+                        | ExcSpec::DependentNoexcept(_)
+                        | ExcSpec::Deferred(_)
+                )
+        };
+        if is_non_throwing_or_dependent(first) || is_non_throwing_or_dependent(fdecl) {
+            return;
+        }
+        if !self.return_evaluates_to_null(value) {
+            return;
+        }
+        let name = self.unqualified_decl_name(fdecl);
+        let cxx11 = u8::from(self.std >= kiln_lex::Std::Cxx11);
+        let d =
+            self.diag(DiagId::sema_new_returns_null, loc).arg(name).arg(cxx11).per_instantiation();
+        self.emit(d);
+    }
+
+    fn return_evaluates_to_null(&mut self, e: ExprId) -> bool {
+        if let Some(v) = self.fold_rvalue(e) {
+            return self.const_truth(v) == Some(false);
+        }
+        let stripped = self.strip_comma_rhs(e);
+        if stripped != e
+            && let Some(v) = self.fold_rvalue(stripped)
+        {
+            return self.const_truth(v) == Some(false);
+        }
+        false
+    }
+
+    fn strip_comma_rhs(&self, mut e: ExprId) -> ExprId {
+        for _ in 0..256 {
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::ParenExpr | ExprKind::ExprWithCleanups | ExprKind::ConstantExpr => {
+                    e = self.ast.exprs.operand(e);
+                }
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        self.ast.exprs.cast_kind(e),
+                        CastKind::NoOp | CastKind::NullToPointer | CastKind::BitCast
+                    ) =>
+                {
+                    e = self.ast.exprs.operand(e);
+                }
+                ExprKind::BinaryOperator if self.ast.exprs.binary_op(e) == BinaryOp::Comma => {
+                    e = self.ast.exprs.operands(e)[1];
+                }
+                _ => break,
+            }
+        }
+        e
+    }
+
     /// Whether a local whose semantic context is `ctx` is declared in the
     /// innermost enclosing function or lambda ([class.copy.elision]/3): a
     /// local of an enclosing function named from a lambda body is not.
@@ -2180,9 +2272,11 @@ impl Sema<'_, '_> {
         let tl_mark = self.token_less_rollback_mark();
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
             let expr_mark = s.ast.exprs.len();
-            let c = s.convert_for_init(moved, ret, ConvCtx::Return);
-            s.drain_and_propagate_expr_attempts_since(expr_mark);
-            !s.is_err_expr(c)
+            s.discarding_pending_uses(|s| {
+                let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                !s.is_err_expr(c)
+            })
         });
         self.rollback_token_less(tl_mark);
         match r {

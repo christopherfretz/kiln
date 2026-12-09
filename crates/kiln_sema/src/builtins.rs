@@ -3304,12 +3304,18 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `e` is a builtin function's name used other than as a
-    /// callee; reports `builtin functions must be directly called`.
+    /// callee; reports `builtin functions must be directly called`, or for a
+    /// non-addressable `std` builtin function ([namespace.std]/6) reports
+    /// `taking address of non-addressable standard library function` (error
+    /// from C++20; `-Wc++20-compat` warning before C++20, allowing the use).
     pub(crate) fn check_builtin_fn_use(&mut self, e: ExprId) -> bool {
         if self.ast.exprs.get(e).ty() == QualType::BOUND_MEMBER {
             // [expr.ref]/7.3.2: a bound member function can only be called.
             self.diagnose_bound_member(e);
             return true;
+        }
+        if self.is_non_addressable_std_fn_ref(e) {
+            return self.diagnose_non_addressable_std_fn(e);
         }
         if self.ast.exprs.get(e).ty() != QualType::BUILTIN_FN && !self.is_builtin_alias_ref(e) {
             return false;
@@ -3317,6 +3323,141 @@ impl Sema<'_, '_> {
         let msg = self.diag(DiagId::sema_builtin_fn_use, self.eloc(e));
         self.emit(msg);
         true
+    }
+
+    /// Whether `d` is one of the 7 C++ standard library builtin functions
+    /// (`std::addressof`, `std::__addressof`, `std::as_const`, `std::forward`,
+    /// `std::forward_like`, `std::move`, `std::move_if_noexcept`) whose
+    /// address may not be taken ([namespace.std]/6; clang
+    /// `Builtin::Context::isInStdNamespace` + `Sema::CheckFunctionDeclaration`).
+    pub(crate) fn is_non_addressable_std_fn(&self, d: DeclId) -> bool {
+        if self.is_c() || self.no_builtin || self.freestanding {
+            return false;
+        }
+        if self.kind_of(d) != DeclKind::Function {
+            return false;
+        }
+        if !self.is_in_std_namespace(d) {
+            return false;
+        }
+        let Some(sym) = self.ast.decls.get(d).name().as_ident() else {
+            return false;
+        };
+        let name = self.ast.symbols().as_str(sym);
+        let requires_ref_ret_in_spec = match name {
+            "addressof" | "__addressof" | "as_const" | "forward_like" => false,
+            "forward" | "move" | "move_if_noexcept" => true,
+            _ => return false,
+        };
+        if !self.no_builtin_fns.is_empty() {
+            let mut key = String::with_capacity(4 + name.len());
+            key.push_str("std-");
+            key.push_str(name);
+            if self.no_builtin_fns.binary_search(&key).is_ok() {
+                return false;
+            }
+        }
+        let Some(ty) = self.ast.decls.get(d).ty() else {
+            return false;
+        };
+        let kiln_ast::types::TypeView::Function(fp) = self.ast.types.canonical_view(ty) else {
+            return false;
+        };
+        if fp.info().variadic() || self.ast.types.params(&fp).len() != 1 {
+            return false;
+        }
+        if let Some((_, info)) = self.ast.spec_info(d) {
+            let pat = self.templated_or_self(info.template);
+            if let Some(pty) = self.ast.decls.get(pat).ty()
+                && let kiln_ast::types::TypeView::Function(pfp) = self.ast.types.canonical_view(pty)
+            {
+                if pfp.info().variadic() || self.ast.types.params(&pfp).len() != 1 {
+                    return false;
+                }
+                if requires_ref_ret_in_spec && self.pattern_ret_is_top_level_placeholder(pty) {
+                    return false;
+                }
+            }
+            if requires_ref_ret_in_spec && !self.ast.types.is_reference(fp.ret()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether function template pattern type `pty` has a top-level placeholder
+    /// return type (`auto`, `decltype(auto)`, including constrained forms),
+    /// inspecting the un-canonicalized type so a defined template's
+    /// `Auto { deduced: Some(QualType::DEPENDENT) }` is still seen.
+    /// Reference-to-placeholder returns (`auto&`, `auto&&`, `const auto&`) are
+    /// already reference types at declaration instantiation time and return
+    /// `false`, matching clang.
+    fn pattern_ret_is_top_level_placeholder(&self, pty: QualType) -> bool {
+        let t = &self.ast.types;
+        let mut cur = pty;
+        let mut raw_ret = None;
+        for _ in 0..64 {
+            match t.view(cur.ty()) {
+                kiln_ast::types::TypeView::Function(fp) => {
+                    raw_ret = Some(fp.ret());
+                    break;
+                }
+                kiln_ast::types::TypeView::Paren(inner)
+                | kiln_ast::types::TypeView::Attributed { equivalent: inner, .. }
+                | kiln_ast::types::TypeView::ExtQual { base: inner, .. }
+                | kiln_ast::types::TypeView::Typedef { underlying: inner, .. }
+                | kiln_ast::types::TypeView::Using { underlying: inner, .. }
+                | kiln_ast::types::TypeView::Elaborated { named: inner, .. } => cur = inner,
+                _ => return false,
+            }
+        }
+        let Some(mut ret) = raw_ret else {
+            return false;
+        };
+        for _ in 0..64 {
+            match t.view(ret.ty()) {
+                kiln_ast::types::TypeView::Auto { .. } => return true,
+                kiln_ast::types::TypeView::Paren(inner)
+                | kiln_ast::types::TypeView::Attributed { equivalent: inner, .. }
+                | kiln_ast::types::TypeView::ExtQual { base: inner, .. } => ret = inner,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether `e` (through parentheses) names a non-deleted non-addressable
+    /// standard library builtin function ([`Self::is_non_addressable_std_fn`]).
+    /// Deleted overloads (e.g. `std::as_const(const T&&) = delete`) are
+    /// diagnosed as deleted functions rather than non-addressable builtins.
+    pub(crate) fn is_non_addressable_std_fn_ref(&self, e: ExprId) -> bool {
+        let x = self.ignore_parens(e);
+        if self.ast.exprs.get(x).kind() != ExprKind::DeclRefExpr {
+            return false;
+        }
+        let d = self.ast.exprs.decl(x);
+        self.is_non_addressable_std_fn(d) && !self.is_deleted_fn(d)
+    }
+
+    /// Diagnoses a non-call use of a non-addressable standard library builtin
+    /// function ([namespace.std]/6): hard error in C++20 and later (returns
+    /// `true`), `-Wc++20-compat` warning before C++20 (returns `false`,
+    /// allowing the expression to proceed).
+    pub(crate) fn diagnose_non_addressable_std_fn(&mut self, e: ExprId) -> bool {
+        let loc = self.begin_loc(e);
+        if self.std >= kiln_lex::Std::Cxx20 {
+            let msg = self.diag(DiagId::sema_address_of_non_addressable_std_fn, loc);
+            self.emit(msg);
+            true
+        } else {
+            let x = self.ignore_parens(e);
+            if self.std_non_addr_warned.insert(x) {
+                let msg =
+                    self.diag(DiagId::sema_cxx20_compat_address_of_non_addressable_std_fn, loc);
+                self.emit(msg);
+            }
+            false
+        }
     }
 
     /// Whether `e` names a function declared with `__clang_arm_builtin_alias`

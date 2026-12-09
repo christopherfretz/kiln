@@ -1072,6 +1072,7 @@ fn bind_reference(
     {
         // [dcl.init.ref]/5.3.1: a reference-compatible prvalue is
         // materialized and the reference binds the temporary.
+        s.rerun_template_id_resolution(e, r_un);
         return bind_to_temporary(s, e, referee, rq, rvalue_ref, base);
     }
     if !plain_lref
@@ -1483,10 +1484,18 @@ fn convert_overload_set(
     ctx: ConvCtx,
 ) -> Result<ExprId, ConvError> {
     // [over.over]: the target selects the function.
-    // clang resolves an assigned overload set twice (the check, then
-    // the perform step of the result): a function template-id is not resolved
-    // a third time after it (spec/sema-lambda.md §3.5, WP-1170).
+    // clang checks the initialization/assignment before performing it,
+    // resolving an overload set once in the check step and once in the
+    // perform step (for a direct reference binding to a function, it reuses
+    // the single resolution; for a reference binding to a temporary pointer,
+    // the first resolution provides the function while the temporary's
+    // conversion runs a second). Running the check step BEFORE
+    // `resolve_address_of_overloaded` ensures that a default template
+    // argument containing a lambda emits the perform step's specialization
+    // (spec/sema-lambda.md §3.5, WP-1170, WP-4899).
     let checked = ctx == ConvCtx::Assignment && s.overload_operand(e).is_some();
+    let is_ref = s.ast.types.is_reference(to);
+    let has_tmpl = ctx != ConvCtx::Condition && s.overload_has_template_candidate(e);
     let resolved = if ctx == ConvCtx::Condition {
         s.check_overload_use(e);
         None
@@ -1497,6 +1506,11 @@ fn convert_overload_set(
         s.diagnose_overload_assign(e, to);
         None
     } else {
+        if !checked && !is_ref && has_tmpl {
+            s.holding_pending_uses(|s| {
+                let _ = s.address_match(e, to);
+            });
+        }
         let at = s.begin_loc(e);
         s.resolve_address_of_overloaded(e, to, true, crate::overload::address::AddrCtx::Convert, at)
     };
@@ -1508,10 +1522,20 @@ fn convert_overload_set(
             Ok(s.recover_err(&[x], loc))
         }
         Some(x) => {
-            if checked {
+            if checked || is_ref || has_tmpl {
                 s.forget_template_id(x);
             }
-            implicit_convert(s, x, to, ctx)
+            let r = implicit_convert(s, x, to, ctx);
+            if r.is_ok() && is_ref && has_tmpl {
+                let referee = s.non_reference(to);
+                let r_un = s.ast.types.unqualified(s.ast.types.canonical(referee));
+                if !s.ast.types.is_function(r_un) {
+                    s.holding_pending_uses(|s| {
+                        let _ = s.address_match(e, r_un);
+                    });
+                }
+            }
+            r
         }
         None => {
             let loc = s.eloc(e);
@@ -1573,6 +1597,7 @@ pub fn implicit_convert(
     if s.ast.types.is_reference(to) {
         let r = bind_reference(s, e, to, ctx)?;
         exc_spec_compat(s, e, from, to, ctx)?;
+        s.commit_template_id_use(e);
         return Ok(r);
     }
     // A function template-id resolved early to a specialization the
@@ -1644,7 +1669,7 @@ pub fn implicit_convert(
         {
             cxx98_zero_constant_warning(s, e, from, to);
         }
-        return apply_standard_conversion(s, e, &scs, to);
+        return apply_standard_conversion(s, e, &scs, to).inspect(|_| s.commit_template_id_use(e));
     }
     if !retargeted
         && let Some(x) = retarget_template_id(s, e, to, ctx)
@@ -1736,6 +1761,7 @@ pub fn usual_arithmetic_conversions(
 /// `sema_not_contextually_convertible_to_bool` if there is no such
 /// conversion.
 pub fn contextually_convert_to_bool(s: &mut Sema<'_, '_>, e: ExprId) -> Result<ExprId, ConvError> {
+    let e = s.resolve_single_overload_candidate(e);
     implicit_convert(s, e, QualType::BOOL, ConvCtx::Condition)
 }
 

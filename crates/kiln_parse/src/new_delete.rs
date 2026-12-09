@@ -191,10 +191,15 @@ impl Parser<'_, '_> {
             if let Some(after_rparen) = self.skip_balanced(i.saturating_sub(1)) {
                 let starts_type = self.is_type_id_start(after_rparen)
                     || self.scan_new_ctad_name(after_rparen).is_some()
+                    || self.at_constrained_placeholder_at(after_rparen)
                     || (self.tok_at(after_rparen).kind == TokKind::Punct(Punct::LParen)
-                        && self.is_type_id_start(after_rparen + 1));
+                        && (self.is_type_id_start(after_rparen + 1)
+                            || self.at_constrained_placeholder_at(after_rparen + 1)));
                 return !starts_type;
             }
+            return true;
+        }
+        if self.at_constrained_placeholder_at(i) {
             return true;
         }
         if !self.is_type_id_start(i) && self.scan_new_ctad_name(i).is_none() {
@@ -317,8 +322,23 @@ impl Parser<'_, '_> {
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         let base = if ds.tag_rejected { QualType::ERROR } else { self.s.type_from_declspec(&ds) };
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
-        let loc = ds.type_loc.unwrap_or(loc);
-        Some((NewTypeId { base, declarator: d, loc, parenthesized: true }, ds.type_head))
+        let type_loc = ds.type_loc.unwrap_or(loc);
+        let (loc, auto_loc) = if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
+            (ds.constraint_loc, type_loc)
+        } else {
+            (type_loc, Loc::INVALID)
+        };
+        Some((
+            NewTypeId {
+                base,
+                declarator: d,
+                loc,
+                auto_loc,
+                constraint_arg_locs: ds.constraint_arg_locs,
+                parenthesized: true,
+            },
+            ds.type_head,
+        ))
     }
 
     /// new-type-id: type-specifier-seq new-declarator(opt).
@@ -337,8 +357,23 @@ impl Parser<'_, '_> {
         self.parse_new_declarator(&mut d);
         let base = self.s.type_from_declspec(&ds);
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
-        let loc = ds.type_loc.unwrap_or(loc);
-        Some((NewTypeId { base, declarator: d, loc, parenthesized: false }, ds.type_head))
+        let type_loc = ds.type_loc.unwrap_or(loc);
+        let (loc, auto_loc) = if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
+            (ds.constraint_loc, type_loc)
+        } else {
+            (type_loc, Loc::INVALID)
+        };
+        Some((
+            NewTypeId {
+                base,
+                declarator: d,
+                loc,
+                auto_loc,
+                constraint_arg_locs: ds.constraint_arg_locs,
+                parenthesized: false,
+            },
+            ds.type_head,
+        ))
     }
 
     /// new-declarator: ptr-operator new-declarator(opt) |
@@ -465,28 +500,4 @@ impl Parser<'_, '_> {
 fn fail(d: &mut Declarator) -> Option<ExprId> {
     d.invalid = true;
     None
-}
-
-impl Parser<'_, '_> {
-    /// The operator-function-ids `operator new`, `operator delete`,
-    /// `operator new[]` and `operator delete[]` ([over.oper.general]) as a
-    /// declarator-id, at `operator`.
-    pub(crate) fn parse_new_delete_operator_id(&mut self, d: &mut Declarator) {
-        use kiln_ast::names::OverloadedOperator as O;
-        let loc = self.bump().span.lo;
-        let is_new = self.at_kw(Kw::New);
-        self.bump();
-        let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
-        if array {
-            self.bump();
-            self.bump();
-        }
-        d.op_name = Some(match (is_new, array) {
-            (true, false) => O::New,
-            (true, true) => O::ArrayNew,
-            (false, false) => O::Delete,
-            (false, true) => O::ArrayDelete,
-        });
-        d.name = Some((self.s.intern("operator"), loc));
-    }
 }

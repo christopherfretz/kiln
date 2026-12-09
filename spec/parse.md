@@ -1221,6 +1221,15 @@ the first lex in a skipped group and at a split `>>`).
     declaration specifiers"). The decl-specifier check
     (`at_special_declarator`) and the declarator-id
     (`names_constructor`) use the same rule (`ctor_params_follow`).
+    `scan_qualifier` skips optional `template` keywords after `::` inside
+    the nested-name-specifier (advancing only when `::` follows the
+    component), so qualified constructor, destructor, and conversion-function
+    declarators such as `A<T>::template Inner<U>::Inner()`,
+    `A<T>::template Inner<U>::~Inner()`, and
+    `A<T>::template Inner<U>::operator int()` are recognized as special
+    declarators rather than type names while invalid constructor-name-as-type
+    uses (`A<int>::template Inner<int>::Inner x;`) still fall through to type
+    parsing (WP-4904).
     For `C::C(` the names after `(` are looked up with the scope of the
     qualifier's class entered, as the parameter-declaration-clause will
     be ([basic.scope.class]/1, [basic.lookup.unqual]/3; clang enters the
@@ -1329,7 +1338,14 @@ the first lex in a skipped group and at a split `>>`).
     declaration and is in scope in the rest of the declarator
     (sema.md §4.3); a member's exception specification and trailing
     return type are bracketed by `act_on_start_this_scope` /
-    `act_on_end_this_scope`.
+    `act_on_end_this_scope`. For a lambda closure class,
+    `act_on_start_this_scope` pushes the enclosing class's `this` via
+    `closure_enclosing_this(..., false)` rather than the closure type
+    ([expr.prim.this]/2, [expr.prim.lambda.closure]/12; `Field` NSDMI
+    gets enclosing class `this` with no capture check, a function owner
+    gets `method_this_type`, and a static member function, static data
+    member initializer, default argument, or class-scope `static_assert`
+    pushes none; sema-lambda.md §4.2).
     An unnamed parameter (and an abstract `for`-range or condition
     declarator) is located where its name would be (`set_abstract_loc`,
     clang `ParseDirectDeclarator`): the first array bound, else the token
@@ -1609,14 +1625,20 @@ the first lex in a skipped group and at a split `>>`).
     which class types may then carry a nullability qualifier
     (`tests/conformance/dcl.type.class/nullability-on-classes-*.cpp`).
   - `class-key nested-name-specifier template simple-template-id`
-    ([dcl.type.elab]/1; `parse_tag_template_kw`, WP-1495): after a
+    ([dcl.type.elab]/1; `parse_tag_template_kw`, WP-1495, WP-4859): after a
     dependent qualifier the name is a dependent template-id type
-    (`friend class T::template X<int>;`); after a non-dependent one that
-    names a class template it is that class template's specialization;
-    a name that is not a template is `'X' following the 'template'
-    keyword does not refer to a template` with a `declared as a
-    non-template here` note, and a name with no `<` is
-    the missing template argument list error. `enum` takes no `template`.
+    (`friend class T::template X<int>;`), except in a non-friend template
+    declaration when the name resolves to a member `ClassTemplate` and the
+    template argument list is followed by a class-head token (`{`, `:`, `;`,
+    `[[`, or `final`), in which case `template` is consumed, its span is
+    recorded in `tag_template_kw`, and parsing continues on the class-head
+    specialization path (`struct A<T>::template Inner<U*> {};`); after a
+    non-dependent qualifier that names a class template it likewise records
+    `tag_template_kw` and enters the class template-id tag path; a name that
+    is not a template is `'X' following the 'template' keyword does not refer
+    to a template` with a `declared as a non-template here` note, and a name
+    with no `<` is the missing template argument list error. `enum` takes no
+    `template`.
   - After `template<>`, a class-key with a name `Q::identifier` whose
     qualifier is a typedef or alias of a class template specialization
     (`at_spec_member_tag_decl`) declares an explicit specialization
@@ -2280,6 +2302,30 @@ for `^^`, §5 for splices).
   definition; the specifier is invalid). `template splice-specifier
   <args>` is WP-482.
 
+  In `parse_direct_declarator`, a `template` keyword immediately after a
+  declarator's nested-name-specifier is consumed and recorded on
+  `Declarator` (`template_kw` and `template_kw_span`) whenever
+  `template_kw_before_decl_template_id` sees a template-id declarator name:
+  either `ident <...>`, `operator op <...>` for any overloadable operator
+  token (`operator()`, `operator[]`, `operator new`, `operator new[]`,
+  `operator delete`, `operator delete[]`, `operator co_await`, `operator->*`,
+  and single-token operators; WP-4859), or a `literal-operator-id`
+  `operator ""_x <...>` / `operator "" _x <...>` (WP-4904). In
+  `parse_special_declarator_id`, a `literal-operator-id` with a non-namespace
+  qualifier is rejected immediately with
+  `sema_literal_operator_id_outside_namespace` (`[over.literal]/2`), and a `<`
+  following a `literal-operator-id` in a declarator (not
+  `DeclaratorContext::TypeName`) is parsed by
+  `parse_literal_operator_template_id` for explicit specializations, explicit
+  instantiations, friend specializations, partial-specialization errors, and
+  missing-`template<>` recovery (`Declarator::missing_spec_header`, WP-4904);
+  non-function declarators with an operator or literal-operator name (including
+  template-ids) are diagnosed as `sema_operator_overload_variable` /
+  `sema_typedef_not_identifier` or `sema_explicit_inst_not_known` in sema
+  (`[over.literal]`, `[dcl.meaning]`).
+  Sema diagnoses declarative uses of `template` under
+  `-Wtemplate-in-declaration-name` (spec/sema.md).
+
 ## 6. Statements and attributes
 
 ### 6.1 Statements (`stmt.rs`)
@@ -2771,18 +2817,86 @@ the name.
     (`parse_statement_after_attrs`, `prohibit_attrs_at`); in a
     member-specification, a `friend` declaration that is not a
     definition (`prohibit_friend_lead_attrs`). The list's start is
-    recorded as `DeclSpec::lead_cxx11` (WP-324).
+    recorded as `DeclSpec::lead_cxx11` (and `stmt_attrs_loc` at block
+    scope) even when the list is empty (`[[ ]]`, `[[,]]`,
+    `[[unknown]]`) across block, namespace, member, and template scopes
+    (WP-324, WP-4883).
   - before `using` ([namespace.udir]/1, [namespace.udecl]/1,
-    [enum.udecl]/1, [dcl.typedef]/2; `parse_using_leading`, in every
-    scope): before a using-directive the attributes are the
+    [enum.udecl]/1, [dcl.typedef]/2, [class.mem.general]/1, [temp.pre]/2;
+    `parse_using_leading`, `parse_attributed_using_in`, in every scope;
+    WP-4883, WP-4931): in a class member-specification
+    (`DeclaratorContext::Member`), a `using namespace` directive
+    (plain, attributed with C++11/`alignas`, or after a template head)
+    is rejected first with `'using namespace' is not allowed in classes`
+    at `using` (`parse_using_namespace_in_class`), discarding held
+    unknown-attribute warnings and skipping to `;` without checking
+    attributes or emitting `cannot template a using directive`.
+    Otherwise, before a using-directive the attributes are the
     directive's (subject-checked by sema); before an alias-declaration
-    `an attribute list cannot appear here` and they are dropped (they
+    or alias template `an attribute list cannot appear here` (even when
+    empty, such as `[[]]`, `[[ ]]`, `[[,]]`, or unknown-only, with held
+    unknown-attribute warnings discarded) and they are dropped (they
     belong after the alias name); before a using-declaration or
     using-enum-declaration each `[[...]]`/`alignas` gets clang's
     `ext_cxx11_attr_placement` warning `ISO C++ does not allow an
     attribute list to appear here` at the attribute (the scope token of
     a scoped one), and a using-declaration's are then checked on each
-    declared using-declaration.
+    declared using-declaration. GNU `__attribute__((...))` sequences
+    before non-template `using` are dispatched to `using`
+    (`at_attributed_using_with_gnu`; WP-4883, WP-4954) at
+    translation-unit scope, after a braceless linkage-specification
+    (`extern "C++"` / `extern "C"`), and under clang >= 22 inside a
+    braced linkage-specification (`extern "C++" { ... }` /
+    `extern "C" { ... }`), as well as at block scope
+    (`at_gnu_attr_before_using`). Inside namespace bodies (including
+    inline and nested namespaces), `export` declarations (`export { ... }`
+    and `export <decl>`), and clang < 22 braced linkage-specifications,
+    only pure C++11/`alignas` prefixes (`at_attributed_using`) dispatch
+    to `using`; any leading attribute sequence containing GNU
+    `__attribute__((...))` (and any leading attribute sequence after
+    `__extension__`) is rejected via `parse_rejected_attr_using` with
+    `expected unqualified-id` at `using` (checking post-GNU
+    C++11/`alignas` runs in type position and skipping semantic
+    declaration-attribute checks on dropped runs, matching clang 19 and
+    clang 22). At block scope, compat 22 also
+    accepts following `[[...]]`/`alignas` specifiers in the same leading
+    sequence and rejects leading attributes on block-scope
+    using-directives, using-declarations, and using-enum-declarations
+    with `'X' attribute cannot be applied to a statement`
+    (`Sema::act_on_decl_stmt_attrs`), while compat 19 keeps accepting
+    GNU attributes before block-scope `using enum` without that error.
+    After a template head (`parse_templated_using`,
+    `parse_attributed_templated_using`, [temp.pre]/2, [temp.alias];
+    WP-4883, WP-4919, WP-4931), only an alias-declaration is accepted as an
+    alias template; at namespace scope templated using-directives emit
+    `cannot template a using directive` at `using` (whereas at class
+    scope they emit `'using namespace' is not allowed in classes`
+    first), and templated
+    using-declarations and using-enum-declarations emit
+    `cannot template a using declaration` at `using` (after any
+    `-Wcxx-attribute-extension` warning on leading C++11/`alignas`
+    attributes) at both namespace and class scope. At namespace scope
+    (`at_attributed_using_with_gnu`), leading GNU
+    `__attribute__((...))` specifiers after a template head and before
+    `using` are parsed for syntax and parse-time arguments only
+    (`parse_gnu_attr_seq_dropped`) and then dropped without semantic
+    attribute handlers, argument-count checks, or unknown-attribute or
+    subject warnings (matching clang's
+    `ParseSingleDeclarationAfterTemplate`, which places them in
+    decl-specifier attributes rather than forwarding them to
+    `ParseUsingDirectiveOrDeclaration` or `ProcessDeclAttributeList`),
+    so a GNU-only prefix before a namespace-scope alias template is
+    accepted while any C++11 or `alignas` run in the prefix is still
+    passed to `using` (with each new C++11/`alignas` run updating the
+    prefix-attribute start location; alias templates, non-template
+    alias-declarations, using-enum-declarations, and templated
+    using-declarations likewise skip semantic attribute handlers on
+    dropped leading attribute runs while keeping parse-time syntax and
+    argument checks). At class scope, only C++11/`alignas` prefixes
+    (`at_attributed_using`) enter `parse_attributed_templated_using`;
+    a leading GNU `__attribute__((...))` before a member `using` falls
+    through to member-declaration parsing, matching clang 19 and
+    clang 22.
   - before a declaration that declares only a tag (`[[x]] struct S
     { };`, `alignas(4) struct S;`, [dcl.pre]/5: the attributes would
     appertain to the declared entities, and there are none): at file

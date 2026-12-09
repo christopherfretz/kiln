@@ -209,6 +209,43 @@ impl Unit {
         let s: AssocSet = associated_entities(&self.ast, self.var_type(n));
         self.format_assoc(&s)
     }
+
+    /// Asserts that `associated_entities_with_bringers` on `fn_name`'s `idx`-th
+    /// parameter matches `(ns, cls, [])` and `br`.
+    fn check_fn_param(
+        &self,
+        fn_name: &str,
+        idx: usize,
+        ns: &[&str],
+        cls: &[&str],
+        br: &[(&str, &[&str])],
+    ) {
+        let s = associated_entities_with_bringers(&self.ast, self.fn_param_type(fn_name, idx));
+        assert_eq!(self.format_assoc(&s), (strs(ns), strs(cls), vec![]), "{fn_name}[{idx}] assoc");
+        let exp: Vec<_> = br.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(self.assoc_bringers(&s), exp, "{fn_name}[{idx}] bringers");
+    }
+
+    /// The `idx`-th parameter type of the instantiated member function template
+    /// `fn_name` inside the record type of variable `spec_var`.
+    fn spec_member_param(&self, spec_var: &str, fn_name: &str, idx: usize) -> QualType {
+        let rec = self.ast.types.as_record(self.var_type(spec_var)).expect("record");
+        let def = self.ast.definition(rec).expect("spec definition");
+        let f = self
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                self.ast.decls.get(d).ctx() == Some(def)
+                    && self.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && self.name(d) == fn_name
+            })
+            .unwrap_or_else(|| panic!("missing instantiated member template {fn_name}"));
+        let pat = self.ast.template_info(f).and_then(|i| i.pattern).expect("pattern");
+        let fd = self.ast.decls.function(pat).expect("fn data");
+        let p = self.ast.lists.at::<DeclId>(fd.params, idx).expect("param");
+        self.ast.decls.get(p).ty().expect("param ty")
+    }
 }
 
 fn strs(v: &[&str]) -> Vec<String> {
@@ -681,14 +718,19 @@ fn associated_entities_dependent_nested_args_and_controls() {
     );
 
     // Negative controls: bare `T`, `const T&`, `T::Inner`, `T::A::B`, `T::Nested<U>`,
-    // template-template parameter `TT<T>`, doubly-nested specialization redefinition
-    // `Special<T>::Mid::Deep`, and pack-expansion parameter `Box<Ts>...` all
-    // contribute nothing.
-    for idx in 13..=20 {
+    // template-template parameter `TT<T>`, and doubly-nested specialization
+    // redefinition `Special<T>::Mid::Deep` all contribute nothing.
+    for idx in 13..=19 {
         let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", idx));
         assert_eq!(u.format_assoc(&s), (vec![], vec![], vec![]), "negative control {idx}");
         assert!(s.bringers_by_namespace().is_empty(), "negative control bringers {idx}");
     }
+
+    // Pack-expansion parameter (`const box_ns::Box<Ts>&...`, WP-4926): contributes
+    // the associated entities of its pattern (`box_ns` with bringer `Box`).
+    let s20 = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep", 20));
+    assert_eq!(u.format_assoc(&s20), (strs(&["box_ns"]), vec![], vec![]));
+    assert_eq!(u.assoc_bringers(&s20), vec![("box_ns".to_owned(), strs(&["Box"]))]);
 }
 
 /// WP-4808 (`[basic.lookup.argdep]/3.2`, `[temp.expl.spec]`,
@@ -1458,6 +1500,348 @@ fn associated_entities_lambda_locals_concrete_instantiations() {
     }
 }
 
+/// WP-4916 (`[basic.lookup.argdep]/3`, `[namespace.memdef]/3`): local classes,
+/// nested local classes, local enums, and lambdas declared inside a friend
+/// function defined in a primary class template are templated patterns and
+/// contribute only their guaranteed enclosing namespace (including across PCH
+/// snapshot round-trips).
+#[test]
+fn associated_entities_templated_friend_fn_locals_and_enums() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace p_ns {\n\
+           template<class T> struct FR2 {\n\
+             friend void fr_p(FR2) {\n\
+               struct L : base_ns::B {\n\
+                 struct Sub : base_ns::B {};\n\
+                 enum SubE { s0 };\n\
+                 void g_p7b_sub(Sub, SubE);\n\
+                 void m() {\n\
+                   auto lam = [] {\n\
+                     struct LamL : base_ns::B {};\n\
+                     void g_p7b_lam(LamL);\n\
+                   };\n\
+                   (void)lam;\n\
+                 }\n\
+               };\n\
+               enum E { e0 };\n\
+               enum class EC { ec0 };\n\
+               void g_p7b(L, E, EC);\n\
+               auto local_lam = [] {\n\
+                 struct LLam : base_ns::B {};\n\
+                 void g_p7b_local_lam(LLam);\n\
+               };\n\
+               (void)local_lam;\n\
+             }\n\
+           };\n\
+         }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (fn_name, idx) in [
+            ("g_p7b", 0),
+            ("g_p7b", 1),
+            ("g_p7b", 2),
+            ("g_p7b_sub", 0),
+            ("g_p7b_sub", 1),
+            ("g_p7b_lam", 0),
+            ("g_p7b_local_lam", 0),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.format_assoc(&s),
+                (strs(&["p_ns"]), vec![], vec![]),
+                "{tag}: {fn_name}[{idx}]"
+            );
+        }
+
+        for (fn_name, idx, expected_bringers) in [
+            ("g_p7b", 0, &["L"][..]),
+            ("g_p7b", 1, &["E"]),
+            ("g_p7b", 2, &["EC"]),
+            ("g_p7b_sub", 0, &["L", "Sub"]),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.assoc_bringers(&s),
+                vec![("p_ns".to_owned(), strs(expected_bringers))],
+                "{tag}: {fn_name}[{idx}] bringers"
+            );
+        }
+
+        for (fn_name, idx) in [("g_p7b", 0), ("g_p7b", 1), ("g_p7b_sub", 0)] {
+            let mut concrete = AssocSet::with_bringers();
+            add_type_associated_concrete(
+                &unit.ast,
+                unit.fn_param_type(fn_name, idx),
+                &mut concrete,
+                0,
+                &|| std_meta(&unit.ast),
+            );
+            assert!(
+                concrete.namespaces.is_empty()
+                    && concrete.classes.is_empty()
+                    && concrete.enums.is_empty(),
+                "{tag}: {fn_name}[{idx}] concrete-only must be empty"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`, `[namespace.memdef]/3`): local classes
+/// and enums inside friend functions defined in nested classes of class
+/// templates, class template partial specializations, member class templates,
+/// friend function templates, prior-declared friend definitions, constrained
+/// non-template friends, and inline-namespace chains are templated patterns
+/// and contribute only their guaranteed enclosing namespace(s).
+#[test]
+fn associated_entities_templated_friend_fn_nested_ps_ft_and_inline_ns() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace nested_ns {\n\
+           template<class T> struct Outer {\n\
+             struct Inner {\n\
+               friend void fr_inner(Inner) {\n\
+                 struct L : base_ns::B {}; enum E { a }; void g_inner(L, E);\n\
+               }\n\
+             };\n\
+           };\n\
+         }\n\
+         namespace ps_ns {\n\
+           template<class T> struct PS {};\n\
+           template<class T> struct PS<T*> {\n\
+             friend void fr_ps(PS) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_ps(L, E);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace host_ns {\n\
+           struct Host {\n\
+             template<class T> struct FR {\n\
+               friend void fr_host(FR) { struct L : base_ns::B {}; void g_host(L); }\n\
+             };\n\
+           };\n\
+         }\n\
+         namespace ft_ns {\n\
+           template<class T> struct FR3 {\n\
+             template<class U> friend void fr_t(FR3, U) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_fr_t(L, E);\n\
+             }\n\
+           };\n\
+           struct Plain {\n\
+             template<class U> friend void fr_pt(Plain, U) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_fr_pt(L, E);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace redecl_ns {\n\
+           void fr_prior();\n\
+           template<class T> struct FRPrior {\n\
+             friend void fr_prior() { struct L : base_ns::B {}; void g_prior(L); }\n\
+           };\n\
+           template<class T> struct FRReq {\n\
+             friend void fr_req(FRReq) requires (sizeof(T) > 0) {\n\
+               struct L : base_ns::B {}; void g_fr_req(L);\n\
+             }\n\
+           };\n\
+         }\n\
+         namespace legacy { inline namespace v1 { extern \"C++\" {\n\
+           template<class T> struct FRInl {\n\
+             friend void fr_inl(FRInl) {\n\
+               struct L : base_ns::B {}; enum E { a }; void g_inl(L, E);\n\
+             }\n\
+           };\n\
+         } } }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (fn_name, idx, expected_ns) in [
+            ("g_inner", 0, &["nested_ns"][..]),
+            ("g_inner", 1, &["nested_ns"]),
+            ("g_ps", 0, &["ps_ns"]),
+            ("g_ps", 1, &["ps_ns"]),
+            ("g_host", 0, &["host_ns"]),
+            ("g_fr_t", 0, &["ft_ns"]),
+            ("g_fr_t", 1, &["ft_ns"]),
+            ("g_fr_pt", 0, &["ft_ns"]),
+            ("g_fr_pt", 1, &["ft_ns"]),
+            ("g_prior", 0, &["redecl_ns"]),
+            ("g_fr_req", 0, &["redecl_ns"]),
+            ("g_inl", 0, &["legacy", "v1"]),
+            ("g_inl", 1, &["legacy", "v1"]),
+        ] {
+            let s = associated_entities_with_bringers(&unit.ast, unit.fn_param_type(fn_name, idx));
+            assert_eq!(
+                unit.format_assoc(&s),
+                (strs(expected_ns), vec![], vec![]),
+                "{tag}: {fn_name}[{idx}]"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`): friends of non-template classes,
+/// namespace-scope definitions of befriended functions, friend-declared
+/// namespace classes, explicit class template specializations, and explicit
+/// member-class specializations retain their full concrete associated sets.
+#[test]
+fn associated_entities_friend_fn_locals_non_template_and_explicit_controls() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace ctrl_ns {\n\
+           struct Plain {\n\
+             friend void fr_plain(Plain) {\n\
+               struct L : base_ns::B {};\n\
+               enum E { e0 };\n\
+               enum class EC { ec0 };\n\
+               void g_plain(L, E, EC);\n\
+               auto lam = [] { struct LLam : base_ns::B {}; void g_plain_lam(LLam); };\n\
+               (void)lam;\n\
+             }\n\
+           };\n\
+           template<class T> struct FRFwd { friend void fr_ns_def(); };\n\
+           void fr_ns_def() { struct L : base_ns::B {}; void g_ns_def(L); }\n\
+           template<class T> struct FRTag { friend struct F; };\n\
+           struct F : base_ns::B {};\n\
+           void g_ftag(F);\n\
+           template<class T> struct FRSpec {\n\
+             friend void fr_es(FRSpec) { struct L : base_ns::B {}; void g_es_pat(L); }\n\
+           };\n\
+           template<> struct FRSpec<double> {\n\
+             friend void fr_es(FRSpec) { struct L : base_ns::B {}; void g_es_concrete(L); }\n\
+           };\n\
+           template<class T> struct OuterSpec { struct Inner; };\n\
+           template<> struct OuterSpec<double>::Inner {\n\
+             friend void fr_ems(Inner) { struct L : base_ns::B {}; void g_ems_concrete(L); }\n\
+           };\n\
+         }\n",
+    );
+
+    for (fn_name, cls) in [
+        ("g_plain", "L"),
+        ("g_plain_lam", "LLam"),
+        ("g_ns_def", "L"),
+        ("g_ftag", "F"),
+        ("g_es_concrete", "L"),
+        ("g_ems_concrete", "L"),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, 0));
+        assert_eq!(
+            u.format_assoc(&s),
+            (strs(&["base_ns", "ctrl_ns"]), strs(&["B", cls]), vec![]),
+            "{fn_name}"
+        );
+    }
+    let g_plain_e = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_plain", 1));
+    assert_eq!(u.format_assoc(&g_plain_e), (strs(&["ctrl_ns"]), vec![], strs(&["E"])));
+    let g_plain_ec = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_plain", 2));
+    assert_eq!(u.format_assoc(&g_plain_ec), (strs(&["ctrl_ns"]), vec![], strs(&["EC"])));
+    let g_es_pat = associated_entities_with_bringers(&u.ast, u.fn_param_type("g_es_pat", 0));
+    assert_eq!(u.format_assoc(&g_es_pat), (strs(&["ctrl_ns"]), vec![], vec![]));
+}
+
+/// WP-4916 (`[basic.lookup.argdep]/3`): instantiated concrete friend functions
+/// and friend function templates (from primary class templates, nested classes
+/// inside class templates, partial specializations, and non-template classes)
+/// retain their full concrete associated sets while the uninstantiated pattern
+/// declarations in the same unit remain guaranteed-only (including across PCH
+/// snapshot round-trips).
+#[test]
+fn associated_entities_friend_fn_locals_concrete_instantiations() {
+    let u = parse(
+        "namespace base_ns { struct B {}; }\n\
+         namespace inst_ns {\n\
+           template<class T, class E> void sink_p(T, E) {}\n\
+           template<class T> struct FR2 { friend void fr_p(FR2) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_p(L, E); sink_p(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_inner(T, E) {}\n\
+           template<class T> struct Outer { struct Inner { friend void fr_inner(Inner) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_inner(L, E); sink_inner(L{}, E{});\n\
+           } }; };\n\
+           template<class T, class E> void sink_ps(T, E) {}\n\
+           template<class T> struct PS {};\n\
+           template<class T> struct PS<T*> { friend void fr_ps(PS) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_ps(L, E); sink_ps(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_fr_t(T, E) {}\n\
+           template<class T> struct FR3 { template<class U> friend void fr_t(FR3, U) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_fr_t(L, E); sink_fr_t(L{}, E{});\n\
+           } };\n\
+           template<class T, class E> void sink_fr_pt(T, E) {}\n\
+           struct PlainT { template<class U> friend void fr_pt(PlainT, U) {\n\
+             struct L : base_ns::B {}; enum E { e0 }; void g_pat_fr_pt(L, E); sink_fr_pt(L{}, E{});\n\
+           } };\n\
+           void trigger() {\n\
+             FR2<int> x; fr_p(x); Outer<int>::Inner inner; fr_inner(inner);\n\
+             PS<int*> ps; fr_ps(ps); FR3<int> fr3; fr_t(fr3, 0); PlainT pt; fr_pt(pt, 0);\n\
+           }\n\
+         }\n",
+    );
+
+    let check = |unit: &Unit, tag: &str| {
+        for (pat_fn, sink_fn) in [
+            ("g_pat_p", "sink_p"),
+            ("g_pat_inner", "sink_inner"),
+            ("g_pat_ps", "sink_ps"),
+            ("g_pat_fr_t", "sink_fr_t"),
+            ("g_pat_fr_pt", "sink_fr_pt"),
+        ] {
+            for idx in 0..=1 {
+                let pat =
+                    associated_entities_with_bringers(&unit.ast, unit.fn_param_type(pat_fn, idx));
+                assert_eq!(
+                    unit.format_assoc(&pat),
+                    (strs(&["inst_ns"]), vec![], vec![]),
+                    "{tag}: pattern {pat_fn}[{idx}]"
+                );
+            }
+            let spec = unit
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    unit.ast.decls.get(d).kind() == DeclKind::Function
+                        && unit.name(d) == sink_fn
+                        && unit.ast.spec_info(d).is_some()
+                })
+                .unwrap_or_else(|| panic!("{tag}: missing specialization {sink_fn}"));
+            let fd = unit.ast.decls.function(spec).expect("function data");
+            let p_ty = |i| {
+                let p = unit.ast.lists.at::<DeclId>(fd.params, i).expect("param");
+                unit.ast.decls.get(p).ty().expect("param ty")
+            };
+            let inst_l = associated_entities_with_bringers(&unit.ast, p_ty(0));
+            assert_eq!(
+                unit.format_assoc(&inst_l),
+                (strs(&["base_ns", "inst_ns"]), strs(&["B", "L"]), vec![]),
+                "{tag}: instantiated {sink_fn}[0]"
+            );
+            let inst_e = associated_entities_with_bringers(&unit.ast, p_ty(1));
+            assert_eq!(
+                unit.format_assoc(&inst_e),
+                (strs(&["inst_ns"]), vec![], strs(&["E"])),
+                "{tag}: instantiated {sink_fn}[1]"
+            );
+        }
+    };
+
+    check(&u, "direct");
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("snapshot decodes");
+    check(&Unit { ast: restored, i: Arc::clone(&u.i) }, "pch-snapshot");
+}
+
 /// Sema ADL compatibility guard (WP-4808): matches clang 19/22 on an
 /// overload-set argument containing a function template whose parameter is a
 /// dependent template-id (`bar(foo)` must not find `legacy::bar` through
@@ -1763,12 +2147,12 @@ fn associated_entities_dependent_alias_template_args() {
     check(10, &[], &[], &[]);
 }
 
-/// WP-4851 (C++26 [basic.lookup.argdep]/3.3, C++23 /3.2; [temp.arg.template]/1):
-/// type template template arguments associate both class templates and alias
-/// templates (plain, inline-namespace, member, using-declared, and guaranteed
-/// dependent member type templates) while excluding conflicting member
-/// specializations and unexpanded template template pack expansions, with
-/// dependent/concrete agreement.
+/// WP-4851 (C++26 [basic.lookup.argdep]/3.3, C++23 /3.2;
+/// [temp.arg.template]/1): type template template arguments associate both
+/// class templates and alias templates (plain, inline-namespace, member,
+/// using-declared, and guaranteed dependent member type templates) while
+/// excluding conflicting member specializations and unexpanded template
+/// template pack expansions, with dependent/concrete agreement.
 #[test]
 fn associated_entities_dependent_template_template_args() {
     let u = parse(
@@ -1927,6 +2311,555 @@ fn associated_entities_p2841_var_and_concept_template_args() {
             "concrete agreement bringers idx {conc_idx}"
         );
     }
+}
+
+/// WP-4926 ([basic.lookup.argdep]/3): top-level pack expansions (function
+/// parameter packs) contribute the guaranteed associated entities of their
+/// pattern per bound argument across compound wrappers, member pointers, and
+/// function-pointer parameter packs, while nested pack expansions inside
+/// function types (`int (*)(Box<Ts>...)`, `int(const Box<Ts>&...)`) contribute
+/// nothing because an empty pack drops them.
+#[test]
+fn associated_entities_pack_expansion_parameters_and_compounds() {
+    let u = parse(
+        "namespace legacy {\n\
+           namespace json {\n\
+             template<class T> struct Box { T v; };\n\
+             template<class... Ts> int only(const Box<Ts> &...bs) { return int(sizeof...(bs)); }\n\
+             template<class T> int single(const Box<T> &b) { (void)b; return 0; }\n\
+           }\n\
+         }\n\
+         namespace other { template<class T> struct Other {}; }\n\
+         template<class... Ts> void p_lref(const legacy::json::Box<Ts>&...);\n\
+         template<class... Ts> void p_rref(legacy::json::Box<Ts>&&...);\n\
+         template<class... Ts> void p_ptr(legacy::json::Box<Ts>*...);\n\
+         template<class... Ts> void p_val(legacy::json::Box<Ts>...);\n\
+         template<class... Ts> void p_cvptr(const volatile legacy::json::Box<Ts>*...);\n\
+         template<class... Ts> void p_carr(legacy::json::Box<Ts> (&...)[3]);\n\
+         template<class... Ts> void p_iarr(legacy::json::Box<Ts> (*...)[]);\n\
+         template<class... Ts, int... Ns> void p_darr(legacy::json::Box<Ts> (&...)[Ns]);\n\
+         template<class... Ts> void p_decay_c(legacy::json::Box<Ts> ...arr[3]);\n\
+         template<class... Ts, int... Ns> void p_decay_d(legacy::json::Box<Ts> ...arr[Ns]);\n\
+         template<class... Ts> void p_fn_param(void (*...fns)(legacy::json::Box<Ts>));\n\
+         template<class... Ts> void p_fn_ret(legacy::json::Box<Ts> (*...fns)());\n\
+         template<class... Ts> void p_mptr_cls(int (legacy::json::Box<Ts>::*...ptrs));\n\
+         template<class... Ts> void p_mptr_both(other::Other<Ts> (legacy::json::Box<Ts>::*...ptrs));\n\
+         template<class T, class... Us> void p_fnptr_inner_pack(\n\
+           legacy::json::Box<T> (*fn)(other::Other<Us>...)\n\
+         );\n\
+         template<class... Ts> void p_fnptr_only_pack(int (*)(legacy::json::Box<Ts>...));\n\
+         template<class... Ts> struct NestedPack {\n\
+           template<class... Us> void p_nested(legacy::json::Box<Ts> (*...fn)(other::Other<Us>...));\n\
+         };\n",
+    );
+
+    // Exact motivating repro: `only(const Box<Ts>&... bs)` matches `single(const Box<T>& b)`.
+    let box_ct = u.one(DeclKind::ClassTemplate, "Box");
+    let json_ns = u.one(DeclKind::Namespace, "json");
+    let s_only = associated_entities_with_bringers(&u.ast, u.fn_param_type("only", 0));
+    let s_single = associated_entities_with_bringers(&u.ast, u.fn_param_type("single", 0));
+    assert_eq!(s_only.namespaces, vec![json_ns]);
+    assert!(s_only.classes.is_empty() && s_only.enums.is_empty());
+    assert_eq!(s_only.bringers_by_namespace(), vec![vec![box_ct]]);
+    assert_eq!(s_only.namespaces, s_single.namespaces);
+    assert_eq!(s_only.classes, s_single.classes);
+    assert_eq!(s_only.enums, s_single.enums);
+    assert_eq!(s_only.bringers_by_namespace(), s_single.bringers_by_namespace());
+
+    // Function type `int(const Box<Ts>&...)` itself can specialize to `int()`
+    // when `Ts = {}`, so it must NOT contribute `Box` / `json`.
+    let only_ft = u.one(DeclKind::FunctionTemplate, "only");
+    let only_pat = u.ast.template_info(only_ft).and_then(|i| i.pattern).expect("only pattern");
+    let s_only_fn =
+        associated_entities_with_bringers(&u.ast, u.ast.decls.get(only_pat).ty().expect("fn ty"));
+    assert!(s_only_fn.namespaces.is_empty() && s_only_fn.classes.is_empty());
+    assert!(s_only_fn.bringers_by_namespace().is_empty());
+
+    // Function parameter packs (guaranteed per bound element) contribute `json` (`Box`).
+    for fn_name in [
+        "p_lref",
+        "p_rref",
+        "p_ptr",
+        "p_val",
+        "p_cvptr",
+        "p_carr",
+        "p_iarr",
+        "p_darr",
+        "p_decay_c",
+        "p_decay_d",
+        "p_fn_param",
+        "p_fn_ret",
+        "p_mptr_cls",
+    ] {
+        u.check_fn_param(fn_name, 0, &["json"], &[], &[("json", &["Box"])]);
+    }
+    u.check_fn_param(
+        "p_mptr_both",
+        0,
+        &["json", "other"],
+        &[],
+        &[("json", &["Box"]), ("other", &["Other"])],
+    );
+
+    // Function-type pack (`int (*)(Box<Ts>...)`): empty pack yields `int(*)()`,
+    // so it contributes nothing; `Box<T> (*)(Other<Us>...)` and
+    // `Box<Ts> (*...fn)(Other<Us>...)` contribute ONLY `json` (`Box`), NOT `other`.
+    u.check_fn_param("p_fnptr_only_pack", 0, &[], &[], &[]);
+    for fn_name in ["p_fnptr_inner_pack", "p_nested"] {
+        u.check_fn_param(fn_name, 0, &["json"], &[], &[("json", &["Box"])]);
+    }
+}
+
+/// WP-4926 ([basic.lookup.argdep]/3): template-argument packs (empty pack
+/// drops pack-dependent args while keeping the outer template),
+/// alias/`decltype`/`__typeof_unqual__` packs, inline namespaces, concrete
+/// enclosing classes, dependent member types, conflicting member
+/// specializations, and bare parameter-pack negative controls.
+#[test]
+fn associated_entities_pack_expansion_targs_aliases_members_and_controls() {
+    let u = parse(
+        "namespace legacy {\n\
+           namespace json {\n\
+             template<class T> struct Box {\n\
+               struct Inner {};\n\
+               enum class Kind { A };\n\
+               template<class U> struct Nested {};\n\
+             };\n\
+             template<class... Xs> struct VBox {};\n\
+           }\n\
+           inline namespace v1 { template<class T> struct InlBox {}; }\n\
+         }\n\
+         namespace other {\n\
+           template<class T> struct Other {};\n\
+           template<class... Xs> struct Outer {};\n\
+           template<template<class> class... TTs> struct WTPack {};\n\
+         }\n\
+         namespace host_ns { struct Host { template<class T> struct HBox {}; }; }\n\
+         namespace concrete_ns { struct Tag {}; }\n\
+         namespace alias_ns {\n\
+           template<class T> using Alias = legacy::json::Box<T>;\n\
+           template<class T> using ConstRefAlias = const legacy::json::Box<T>&;\n\
+           template<class T> using IdAlias = T;\n\
+         }\n\
+         namespace spec_ns {\n\
+           template<class T> struct Special {\n\
+             struct Inner {};\n\
+             template<class U> struct Nested {};\n\
+           };\n\
+           template<> struct Special<int> {\n\
+             using Inner = int;\n\
+             template<class U> static constexpr int Nested = 0;\n\
+           };\n\
+         }\n\
+         template<class... Ts, class... Us> void p_targ_packs(\n\
+           const other::Outer<legacy::json::Box<Ts>...>&, const other::Outer<Ts...>&,\n\
+           const other::Outer<const legacy::json::Box<Ts>&...>&,\n\
+           const other::Outer<legacy::json::Box<Ts>..., other::Other<Us>...>&,\n\
+           const other::WTPack<spec_ns::Special<Ts>::template Nested...>&,\n\
+           const legacy::json::VBox<Ts...>&\n\
+         );\n\
+         template<class... Ts> void p_alias_decl(\n\
+           alias_ns::Alias<Ts>..., alias_ns::ConstRefAlias<Ts>..., alias_ns::IdAlias<Ts>...,\n\
+           decltype(concrete_ns::Tag{}) (*...fn)(Ts), decltype(Ts{})...,\n\
+           __typeof_unqual__(const legacy::json::Box<Ts>)...\n\
+         );\n\
+         template<class... Ts> void p_inl_mem_dep(\n\
+           const legacy::v1::InlBox<Ts>&..., const host_ns::Host::HBox<Ts>&...,\n\
+           const typename legacy::json::Box<Ts>::Inner&..., typename legacy::json::Box<Ts>::Kind...,\n\
+           const typename legacy::json::Box<Ts>::template Nested<other::Other<Ts>>&...,\n\
+           typename spec_ns::Special<Ts>::Inner...\n\
+         );\n\
+         template<class... Ts, template<class> class TT, template<class> class... TTs>\n\
+         void p_neg_bare(\n\
+           Ts..., const Ts&..., Ts&&..., Ts*..., void (*...fn)(Ts),\n\
+           typename Ts::Inner..., TT<Ts>..., TTs<Ts>...\n\
+         );\n",
+    );
+
+    // Template-argument packs (`Outer<Box<Ts>...>`, etc.): empty pack drops
+    // pack-dependent entities, so ONLY the outer class template is guaranteed.
+    for idx in 0..=3 {
+        u.check_fn_param("p_targ_packs", idx, &["other"], &[], &[("other", &["Outer"])]);
+    }
+    u.check_fn_param("p_targ_packs", 4, &["other"], &[], &[("other", &["WTPack"])]);
+    // `VBox<Ts...>` still guarantees `VBox` / `json` even when `Ts` is empty.
+    u.check_fn_param("p_targ_packs", 5, &["json"], &[], &[("json", &["VBox"])]);
+
+    for idx in [0, 1, 5] {
+        u.check_fn_param("p_alias_decl", idx, &["json"], &[], &[("json", &["Box"])]);
+    }
+    for idx in [2, 4] {
+        u.check_fn_param("p_alias_decl", idx, &[], &[], &[]);
+    }
+    u.check_fn_param("p_alias_decl", 3, &["concrete_ns"], &["Tag"], &[("concrete_ns", &["Tag"])]);
+
+    let inl = &[("legacy", &["InlBox"][..]), ("v1", &["InlBox"][..])];
+    u.check_fn_param("p_inl_mem_dep", 0, &["legacy", "v1"], &[], inl);
+    let hb = &[("host_ns", &["HBox", "Host"][..])];
+    u.check_fn_param("p_inl_mem_dep", 1, &["host_ns"], &["Host"], hb);
+    u.check_fn_param("p_inl_mem_dep", 2, &["json"], &[], &[("json", &["Box", "Inner"])]);
+    u.check_fn_param("p_inl_mem_dep", 3, &["json"], &[], &[("json", &["Box", "Kind"])]);
+    let no = &[("json", &["Nested"][..]), ("other", &["Other"][..])];
+    u.check_fn_param("p_inl_mem_dep", 4, &["json", "other"], &[], no);
+    u.check_fn_param("p_inl_mem_dep", 5, &[], &[], &[]);
+
+    for idx in 0..8 {
+        u.check_fn_param("p_neg_bare", idx, &[], &[], &[]);
+    }
+}
+
+/// WP-4926: C++26 pack indexing (`PackIndexing`) computes the intersection of
+/// guaranteed associated entities across every element of a substituted pack.
+#[test]
+fn associated_entities_pack_indexing_intersection() {
+    let u = parse(
+        "namespace a {\n\
+           struct A {};\n\
+           struct A2 {};\n\
+           struct DerivedA : A {};\n\
+         }\n\
+         namespace b { struct B {}; }\n\
+         namespace box_ns { template<class T> struct Box {}; }\n\
+         template<class... Ts> void f_pi(Ts...[0], const box_ns::Box<Ts...[0]>&);\n\
+         template<class... Ts> struct S {\n\
+           using First = Ts...[0];\n\
+           First first_val;\n\
+           template<int I> void h_idx_pack(Ts...[I]);\n\
+           template<int I> void hb_idx_pack(const box_ns::Box<Ts...[I]>&);\n\
+           template<int... Is> void h_idx_param_pack(Ts...[Is]...);\n\
+         };\n\
+         template<class... Ts> struct SEmpty {\n\
+           template<int I> void h_empty_idx(Ts...[I]);\n\
+         };\n\
+         S<a::A, b::B> s_ab;\n\
+         S<a::A, a::A2> s_same_ns;\n\
+         S<a::A, a::A> s_same_cls;\n\
+         S<a::A, a::DerivedA> s_derived;\n\
+         SEmpty<> s_empty;\n",
+    );
+
+    u.check_fn_param("f_pi", 0, &[], &[], &[]);
+    u.check_fn_param("f_pi", 1, &["box_ns"], &[], &[("box_ns", &["Box"])]);
+
+    let check_ty = |ty: QualType, ns: &[&str], cls: &[&str], br: &[(&str, &[&str])], tag: &str| {
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "{tag} assoc");
+        let exp: Vec<_> = br.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "{tag} bringers");
+    };
+
+    // Resolved pack index (`S<a::A, b::B>::First` = `a::A`): ONLY `a` (`A`), NOT `b` (`B`).
+    let s_ab_def = u.ast.definition(u.ast.types.as_record(u.var_type("s_ab")).unwrap()).unwrap();
+    let first_field = u
+        .ast
+        .decls
+        .ids()
+        .find(|&d| {
+            u.ast.decls.get(d).ctx() == Some(s_ab_def)
+                && u.ast.decls.get(d).kind() == DeclKind::Field
+                && u.name(d) == "first_val"
+        })
+        .expect("first_val");
+    check_ty(u.ast.decls.get(first_field).ty().unwrap(), &["a"], &["A"], &[("a", &["A"])], "first");
+
+    // Disjoint elements (`S<a::A, b::B>`): empty intersection (`Box<Ts...[I]>` -> only `box_ns`).
+    check_ty(u.spec_member_param("s_ab", "h_idx_pack", 0), &[], &[], &[], "idx_disjoint");
+    check_ty(
+        u.spec_member_param("s_ab", "hb_idx_pack", 0),
+        &["box_ns"],
+        &[],
+        &[("box_ns", &["Box"])],
+        "idx_disjoint_box",
+    );
+    check_ty(u.spec_member_param("s_ab", "h_idx_param_pack", 0), &[], &[], &[], "idx_pp_disjoint");
+
+    // Same namespace, different classes (`S<a::A, a::A2>`): shared namespace `a` (fallback bringer).
+    let a_ns = &[("a", &["a"][..])];
+    check_ty(u.spec_member_param("s_same_ns", "h_idx_pack", 0), &["a"], &[], a_ns, "idx_same_ns");
+    check_ty(
+        u.spec_member_param("s_same_ns", "hb_idx_pack", 0),
+        &["a", "box_ns"],
+        &[],
+        &[("a", &["a"]), ("box_ns", &["Box"])],
+        "idx_same_ns_box",
+    );
+    check_ty(
+        u.spec_member_param("s_same_ns", "h_idx_param_pack", 0),
+        &["a"],
+        &[],
+        a_ns,
+        "idx_pp_same_ns",
+    );
+
+    // Same class (`S<a::A, a::A>`) and shared base (`S<a::A, a::DerivedA>`): class `A` + ns `a`.
+    let a_cls = &[("a", &["A"][..])];
+    check_ty(u.spec_member_param("s_same_cls", "h_idx_pack", 0), &["a"], &["A"], a_cls, "same_cls");
+    check_ty(u.spec_member_param("s_derived", "h_idx_pack", 0), &["a"], &["A"], a_cls, "derived");
+
+    // Empty pack (`SEmpty<>`): empty.
+    check_ty(u.spec_member_param("s_empty", "h_empty_idx", 0), &[], &[], &[], "idx_empty");
+}
+
+/// WP-4926: partially-substituted packs (`SubstTemplateTypeParmPack`,
+/// `SubstTemplateTemplateParmPack`) inside top-level parameter packs and
+/// template argument lists.
+#[test]
+fn associated_entities_pack_indexing_and_partial_subst_packs() {
+    let u = parse(
+        "namespace a { struct A {}; template<class T> struct BoxA {}; }\n\
+         namespace b { struct B {}; template<class T> struct BoxB {}; }\n\
+         namespace alias_ns { template<class T> using IdAlias = T; }\n\
+         namespace other { template<template<class> class... TTs> struct WTPack {}; }\n\
+         template<class... Ts> struct S {\n\
+           template<class... Us> void g_type_pack(void (*...fn)(Ts, Us));\n\
+         };\n\
+         template<class... Ts> struct SEmpty {\n\
+           template<class... Us> void g_empty_pack(void (*...fn)(Ts, Us));\n\
+         };\n\
+         template<template<class> class... TTs> struct ST {\n\
+           template<class... Us> void g_tt_spec(TTs<Us>...);\n\
+           template<template<class> class... UTTs> void g_tt_arg(\n\
+             const other::WTPack<TTs...>&, const other::WTPack<TTs..., UTTs...>&\n\
+           );\n\
+         };\n\
+         template<template<class> class... TTs> struct STAlias {\n\
+           template<class... Us> void g_tt_alias(TTs<Us>...);\n\
+           template<template<class> class... UTTs> void g_tt_alias_arg(\n\
+             const other::WTPack<TTs..., UTTs...>&\n\
+           );\n\
+         };\n\
+         S<a::A, b::B> s_ab; SEmpty<> s_empty;\n\
+         ST<a::BoxA, b::BoxB> st_ab; STAlias<alias_ns::IdAlias> st_alias;\n",
+    );
+
+    let check_ty = |ty: QualType, ns: &[&str], cls: &[&str], br: &[(&str, &[&str])], tag: &str| {
+        let s = associated_entities_with_bringers(&u.ast, ty);
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "{tag} assoc");
+        let exp: Vec<_> = br.iter().map(|(k, v)| ((*k).to_owned(), strs(v))).collect();
+        assert_eq!(u.assoc_bringers(&s), exp, "{tag} bringers");
+    };
+
+    check_ty(
+        u.spec_member_param("s_ab", "g_type_pack", 0),
+        &["a", "b"],
+        &["A", "B"],
+        &[("a", &["A"]), ("b", &["B"])],
+        "g_type_pack",
+    );
+    check_ty(u.spec_member_param("s_empty", "g_empty_pack", 0), &[], &[], &[], "empty_pack");
+
+    // Partially-substituted template template packs (class templates vs alias templates).
+    let ab_br = &[("a", &["BoxA"][..]), ("b", &["BoxB"][..])];
+    let ab_wt = &[("a", &["BoxA"][..]), ("b", &["BoxB"][..]), ("other", &["WTPack"][..])];
+    check_ty(u.spec_member_param("st_ab", "g_tt_spec", 0), &["a", "b"], &[], ab_br, "tt_spec");
+    check_ty(
+        u.spec_member_param("st_ab", "g_tt_arg", 0),
+        &["a", "b", "other"],
+        &["WTPack"],
+        ab_wt,
+        "tt_conc",
+    );
+    check_ty(
+        u.spec_member_param("st_ab", "g_tt_arg", 1),
+        &["a", "b", "other"],
+        &[],
+        ab_wt,
+        "tt_dep",
+    );
+    check_ty(u.spec_member_param("st_alias", "g_tt_alias", 0), &[], &[], &[], "tt_alias_spec");
+    check_ty(
+        u.spec_member_param("st_alias", "g_tt_alias_arg", 0),
+        &["alias_ns", "other"],
+        &[],
+        &[("alias_ns", &["IdAlias"]), ("other", &["WTPack"])],
+        "tt_alias_arg",
+    );
+}
+
+/// WP-4926: `add_type_associated_concrete` keeps strict concrete-only behavior
+/// on pack expansions (matching Clang 19/22 Sema ADL), and pack-expansion
+/// `AssocSet` queries survive a PCH snapshot round-trip identically.
+#[test]
+fn associated_entities_pack_expansion_concrete_mode_and_pch_roundtrip() {
+    let u = parse(
+        "namespace legacy {\n\
+           namespace json {\n\
+             template<class T> struct Box { T v; struct Inner {}; };\n\
+             template<class... Ts> int only(const Box<Ts> &...bs) { return int(sizeof...(bs)); }\n\
+           }\n\
+         }\n\
+         namespace concrete_ns { struct Tag {}; }\n\
+         namespace other { template<class... Xs> struct Outer {}; }\n\
+         template<int... Ns> void f_nontype(concrete_ns::Tag (&...arrs)[Ns]);\n\
+         template<class... Ts> void f_fn_concrete(void (*...fns)(concrete_ns::Tag, Ts));\n\
+         template<class... Ts> void f_mixed(const concrete_ns::Tag&, const legacy::json::Box<Ts>&...);\n\
+         template<class... Ts> void f_pch_shapes(\n\
+           const legacy::json::Box<Ts>&..., const other::Outer<legacy::json::Box<Ts>...>&,\n\
+           const typename legacy::json::Box<Ts>::Inner&..., int (*)(legacy::json::Box<Ts>...)\n\
+         );\n",
+    );
+
+    for fn_name in ["f_nontype", "f_fn_concrete"] {
+        u.check_fn_param(fn_name, 0, &["concrete_ns"], &["Tag"], &[("concrete_ns", &["Tag"])]);
+        let mut s_conc = AssocSet::with_bringers();
+        add_type_associated_concrete(&u.ast, u.fn_param_type(fn_name, 0), &mut s_conc, 0, &|| {
+            std_meta(&u.ast)
+        });
+        assert!(s_conc.namespaces.is_empty() && s_conc.classes.is_empty(), "{fn_name} concrete");
+    }
+
+    // Function type `void(const Tag&, const Box<Ts>&...)`: only `Tag` is
+    // guaranteed across every specialization (`Ts = {}` yields `void(const Tag&)`).
+    // Querying parameter 1 (`const Box<Ts>&...`) directly yields `json` (`Box`)
+    // in dependent mode and nothing in concrete mode.
+    let mixed_ft = u.one(DeclKind::FunctionTemplate, "f_mixed");
+    let mixed_pat = u.ast.template_info(mixed_ft).and_then(|i| i.pattern).expect("pattern");
+    let mixed_ty = u.ast.decls.get(mixed_pat).ty().expect("fn ty");
+    let s_mixed_dep = associated_entities_with_bringers(&u.ast, mixed_ty);
+    assert_eq!(u.format_assoc(&s_mixed_dep), (strs(&["concrete_ns"]), strs(&["Tag"]), vec![]));
+    let mut s_mixed_conc = AssocSet::with_bringers();
+    add_type_associated_concrete(&u.ast, mixed_ty, &mut s_mixed_conc, 0, &|| std_meta(&u.ast));
+    assert_eq!(u.format_assoc(&s_mixed_conc), (strs(&["concrete_ns"]), strs(&["Tag"]), vec![]));
+    u.check_fn_param("f_mixed", 1, &["json"], &[], &[("json", &["Box"])]);
+    let mut s_p1_conc = AssocSet::with_bringers();
+    add_type_associated_concrete(&u.ast, u.fn_param_type("f_mixed", 1), &mut s_p1_conc, 0, &|| {
+        std_meta(&u.ast)
+    });
+    assert!(s_p1_conc.namespaces.is_empty() && s_p1_conc.classes.is_empty());
+
+    // Sema ADL guard: pack-expansion overload-set arg must stay ill-formed (matching Clang 19/22).
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let adl_src = "namespace legacy { struct Tag {}; void bar(void (*)(Tag (&)[1])) {} }\n\
+                   template<int... Ns> void foo(legacy::Tag (&...)[Ns]);\n\
+                   void test() { bar(foo); }\n";
+    let file = sm.add_virtual("adl_pack.cpp", adl_src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions { std: Std::Cxx26, ..ParseOptions::default() };
+    let _ = parse_file(&sm, &i, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    assert!(sink.take().iter().any(|d| d.level >= Level::Error), "bar(foo) must stay ill-formed");
+
+    // PCH snapshot round-trip.
+    let bytes = kiln_snap::to_bytes(&u.ast);
+    let restored: Ast = kiln_snap::from_bytes(&bytes).expect("AST snapshot decodes");
+    let u_restored = Unit { ast: restored, i: Arc::clone(&u.i) };
+    for (fn_name, idx) in [
+        ("only", 0),
+        ("f_nontype", 0),
+        ("f_fn_concrete", 0),
+        ("f_pch_shapes", 0),
+        ("f_pch_shapes", 1),
+        ("f_pch_shapes", 2),
+        ("f_pch_shapes", 3),
+    ] {
+        let orig = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        let post = associated_entities_with_bringers(
+            &u_restored.ast,
+            u_restored.fn_param_type(fn_name, idx),
+        );
+        assert_eq!(orig.namespaces, post.namespaces, "PCH ns {fn_name}[{idx}]");
+        assert_eq!(orig.classes, post.classes, "PCH classes {fn_name}[{idx}]");
+        assert_eq!(orig.enums, post.enums, "PCH enums {fn_name}[{idx}]");
+        assert_eq!(
+            orig.bringers_by_namespace(),
+            post.bringers_by_namespace(),
+            "PCH bringers {fn_name}[{idx}]"
+        );
+    }
+}
+
+/// WP-4926: pack-expansion `AssocSet` queries survive a C++20 module BMI
+/// native declaration image round-trip identically.
+#[test]
+fn associated_entities_pack_expansion_bmi_roundtrip() {
+    let parse_mod = |m_src: &str, record: bool, files: Vec<(String, std::path::PathBuf)>| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("m.cppm", m_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            decl_extents: true,
+            record_image: record,
+            ..ParseOptions::default()
+        };
+        let mut ppo = kiln_pp::PpOptions::new(opts.std);
+        ppo.parser_pragmas = true;
+        ppo.modules = Some(kiln_pp::ModuleOptions {
+            module_files: files,
+            record,
+            image: true,
+            ..kiln_pp::ModuleOptions::default()
+        });
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, ppo);
+        pp.enter_main_file(file);
+        let (tu, mut pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            kiln_parse::ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "unexpected errors in module:\n{m_src}");
+        let imports: Vec<Option<String>> =
+            pp.image_imports().iter().map(|i| i.replayed.clone()).collect();
+        let cap = pp.take_capsule();
+        drop(pp);
+        (Unit { ast: tu.ast, i: Arc::clone(&interner) }, tu.image, cap, imports)
+    };
+
+    let dir = std::env::temp_dir().join(format!("kiln-wp4926-bmi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let bmi = dir.join("pack_assoc.kbm");
+
+    let iface = "export module pack_assoc;\n\
+                 export namespace legacy {\n\
+                   namespace json {\n\
+                     template<class T> struct Box { T v; };\n\
+                     template<class... Ts> int only(const Box<Ts> &...bs) {\n\
+                       return int(sizeof...(bs));\n\
+                     }\n\
+                   }\n\
+                 }\n\
+                 export namespace other { template<class... Xs> struct Outer {}; }\n\
+                 export template<class... Ts> void f_bmi(\n\
+                   const legacy::json::Box<Ts>&...,\n\
+                   const other::Outer<legacy::json::Box<Ts>...>&\n\
+                 );\n";
+    let (u_mod, image, cap, _) = parse_mod(iface, true, Vec::new());
+    let image = image.expect("declaration image");
+    assert_eq!(image.fallback, None, "pack-expansion templates must carry in BMI image");
+    let mut cap = cap.expect("capsule");
+    cap.sections
+        .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    std::fs::write(&bmi, kiln_pp::bmi::write(&cap)).expect("write bmi");
+
+    let consumer = "import pack_assoc;\nint call_it() { return legacy::json::only(legacy::json::Box<int>{1}); }\n";
+    let (u_imp, _, _, imports) = parse_mod(consumer, false, vec![("pack_assoc".to_owned(), bmi)]);
+    assert_eq!(imports, vec![None], "module import must use native BMI image without replay");
+
+    u_imp.check_fn_param("only", 0, &["json"], &[], &[("json", &["Box"])]);
+    u_imp.check_fn_param("f_bmi", 0, &["json"], &[], &[("json", &["Box"])]);
+    u_imp.check_fn_param("f_bmi", 1, &["other"], &[], &[("other", &["Outer"])]);
+    for (fn_name, idx) in [("only", 0), ("f_bmi", 0), ("f_bmi", 1)] {
+        let orig = associated_entities_with_bringers(&u_mod.ast, u_mod.fn_param_type(fn_name, idx));
+        let imp = associated_entities_with_bringers(&u_imp.ast, u_imp.fn_param_type(fn_name, idx));
+        assert_eq!(
+            u_mod.format_assoc(&orig),
+            u_imp.format_assoc(&imp),
+            "BMI assoc {fn_name}[{idx}]"
+        );
+        assert_eq!(
+            u_mod.assoc_bringers(&orig),
+            u_imp.assoc_bringers(&imp),
+            "BMI bringers {fn_name}[{idx}]"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn opts(value: Visibility, inlines_hidden: bool) -> VisibilityOptions {

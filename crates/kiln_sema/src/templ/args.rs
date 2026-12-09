@@ -1872,9 +1872,16 @@ impl Sema<'_, '_> {
         ) {
             // `template<auto V>` ([temp.arg.nontype]/1): the type is
             // deduced from the argument (decayed, unqualified); clang's
-            // `DeduceAutoType` resolves a function template-id again.
-            self.rerun_template_id_single(e);
+            // `DeduceAutoType` resolves a function template-id again (when
+            // `ety == QualType::OVERLOAD`, `conv::decay` performs that
+            // single resolution directly).
+            if ety != QualType::OVERLOAD {
+                self.rerun_template_id_single(e);
+            }
             let d = conv::decay(self, e);
+            if self.is_err_expr(d) {
+                return Err(());
+            }
             pty = conv::strip_cv(self, self.ast.exprs.get(d).ty());
         } else if self.is_ctad_placeholder(pty) {
             // `template<C V>` of a class template `C`
@@ -1957,6 +1964,10 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             };
+            if self.is_err_expr(r) {
+                return Err(());
+            }
+            self.forget_template_id(r);
             resolved_written = Some(r);
             (r, self.ast.exprs.get(r).ty())
         } else {
@@ -2006,9 +2017,11 @@ impl Sema<'_, '_> {
             {
                 let from = self.begin_loc(e);
                 let from = if from.is_valid() { from } else { at };
+                let shown =
+                    if self.overload_set_of(e).is_some() { QualType::OVERLOAD } else { ety };
                 let d = self
                     .diag(DiagId::sema_cce_conversion_not_allowed, from)
-                    .arg(self.ty_arg(ety))
+                    .arg(self.ty_arg(shown))
                     .arg(self.ty_arg(pty));
                 let d = self.note_nttp_param(d, Some(self.ast.decls.get(p).loc()));
                 self.emit(d);
@@ -2648,9 +2661,12 @@ impl Sema<'_, '_> {
         // named in a lambda, is resolved at the end of the call's
         // full-expression ([basic.def.odr]/5), not here.
         let outer_odr = std::mem::take(&mut self.pending_odr);
+        let outer_tid = std::mem::take(&mut self.special.pending_tid_uses);
         let r = self.default_template_arg_in(tmpl, depth, p, def, loc, checking, prior);
         let inner = std::mem::replace(&mut self.pending_odr, outer_odr);
         self.pending_odr.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, outer_tid);
+        self.special.pending_tid_uses.extend(inner);
         self.pop_cleanups();
         r
     }
@@ -2681,7 +2697,14 @@ impl Sema<'_, '_> {
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
         let source = if dependent { self.written_default_param(tmpl, p) } else { p };
-        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
+        // `templ.default_locs` is filled only while parsing, so a template
+        // imported from a module image has no entry: search from the
+        // parameter that wrote the default (just before its `=`), not from
+        // `at`, which may be the template's declarator-id after it.
+        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or_else(|| {
+            let l = self.decl_loc(source);
+            if l.is_valid() { l } else { at }
+        });
         let mut default_key = None;
         let mut expected_key = None;
         let mut default_deleg = None;
