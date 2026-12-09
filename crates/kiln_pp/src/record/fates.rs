@@ -20,8 +20,8 @@
 //! parameter copies (the copy is followed further) or none does (the
 //! argument is dropped).
 
-use std::cell::{Ref, RefCell};
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_lex::{Interner, Punct, Symbol};
 use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
@@ -145,7 +145,7 @@ pub(crate) struct FateLog {
     va_opt: Vec<(u32, bool)>,
     /// Each directive line: its `#` and the end of its line.
     dirs: Vec<(Loc, Loc)>,
-    index: RefCell<Option<Box<FateIndex>>>,
+    index: Mutex<Option<Arc<FateIndex>>>,
 }
 
 impl FateLog {
@@ -154,7 +154,12 @@ impl FateLog {
         (self.runs.capacity() + self.dirs.capacity()) * size_of::<(Loc, Loc)>()
             + self.puncts.capacity() * size_of::<(Loc, u32)>()
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
-            + self.index.borrow().as_deref().map_or(0, FateIndex::bytes)
+            + self
+                .index
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_deref()
+                .map_or(0, FateIndex::bytes)
     }
 }
 
@@ -393,7 +398,7 @@ impl PpRecord {
     }
 
     /// The index, built (or rebuilt, when the record grew) on demand.
-    fn fate_index(&self, sm: &SourceManager) -> Ref<'_, FateIndex> {
+    fn fate_index(&self, sm: &SourceManager) -> Arc<FateIndex> {
         let log = &self.fates;
         let key = [
             self.exps.len(),
@@ -407,11 +412,11 @@ impl PpRecord {
             log.dirs.len(),
             sm.expansion_count() as usize,
         ];
-        if log.index.borrow().as_ref().is_none_or(|x| x.key != key) {
-            let ix = self.build_fate_index(sm, key);
-            *log.index.borrow_mut() = Some(Box::new(ix));
+        let mut slot = log.index.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.as_ref().is_none_or(|x| x.key != key) {
+            *slot = Some(Arc::new(self.build_fate_index(sm, key)));
         }
-        Ref::map(log.index.borrow(), |x| x.as_deref().expect("built above"))
+        Arc::clone(slot.as_ref().expect("built above"))
     }
 
     #[allow(clippy::too_many_lines)]

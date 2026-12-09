@@ -130,6 +130,9 @@ pub struct Lexer<'a> {
     mode: LexMode,
     in_directive: bool,
     at_line_start: bool,
+    /// Just after the last line terminator skipped as white space (not in
+    /// a comment, literal or splice), or where lexing began.
+    line_start: usize,
     leading_space: bool,
     whole_file: bool,
     eof_seen: bool,
@@ -208,6 +211,7 @@ impl<'a> Lexer<'a> {
             mode: LexMode::Normal,
             in_directive: false,
             at_line_start: true,
+            line_start: pos,
             leading_space: false,
             whole_file: false,
             eof_seen: false,
@@ -305,6 +309,15 @@ impl<'a> Lexer<'a> {
     /// Byte offset in the file of the next character to lex.
     pub fn offset(&self) -> u32 {
         self.pos as u32
+    }
+
+    /// Byte offset in the file where the current line starts: just after
+    /// the last line terminator skipped as white space (one inside a
+    /// comment, a literal or a line splice does not start a line), or where
+    /// lexing began. A `#` lexed at the start of a line is on the line
+    /// starting here, after only white space and comments.
+    pub fn line_start(&self) -> u32 {
+        self.line_start as u32
     }
 
     /// Read-only scan of the macro name (and whether `(` immediately follows
@@ -971,6 +984,7 @@ impl<'a> Lexer<'a> {
                         1
                     };
                     self.at_line_start = true;
+                    self.line_start = self.pos;
                     self.leading_space = false;
                 }
                 0 => {
