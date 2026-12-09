@@ -191,14 +191,18 @@ pub fn call_spelling_uses_dependent_lookup_in(
     mangler.call_spelling(call).dependent_lookup
 }
 
-/// Whether to preserve the Itanium call spelling evidence carried by
-/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+/// Whether to preserve the Itanium call spelling evidence for `call`, covering
+/// both [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`] and every unqualified call
+/// deferred to instantiation ([`Ast::call_lookup_deferred_to_instantiation`]).
 ///
 /// Convenience wrapper over [`call_spelling_uses_dependent_lookup_in`]:
 /// `Some(owner)` maps to [`CallSpellingContext::Owner`] (returning `false`
-/// for recorded non-signature declarations and running the mangler's exact
-/// decision for signature owners) and `None` maps to
-/// [`CallSpellingContext::Unknown`] (the conservative fallback).
+/// for recorded non-signature declarations, `true` for every call deferred to
+/// instantiation, and running the mangler's exact decision for flagged
+/// non-deferred calls) and `None` maps to [`CallSpellingContext::Unknown`]
+/// (returning `true` for every deferred call and conservatively for a flagged
+/// `DeclRefExpr` callee). See [`call_spelling_uses_dependent_lookup_in`] for
+/// the full contract.
 #[must_use]
 pub fn call_spelling_uses_dependent_lookup(
     ast: &Ast,

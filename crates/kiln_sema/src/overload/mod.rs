@@ -470,11 +470,6 @@ pub(crate) struct OverloadScratch {
     /// keeps such an operand an overload set, which a candidate note
     /// and an assignment's diagnostic name.
     pub template_id_refs: kiln_source::fx::FxHashMap<kiln_ast::ExprId, kiln_ast::ExprId>,
-    /// Of [`Self::template_id_refs`], the ones whose resolution alone
-    /// queued the specialization's definition for instantiation: the
-    /// specialization, withdrawn when the target re-resolves the
-    /// template-id to another ([`Sema::retarget_template_id`]).
-    pub template_id_queued: kiln_source::fx::FxHashMap<kiln_ast::ExprId, DeclId>,
     /// Of [`Self::template_id_refs`], the early resolutions that numbered
     /// lambdas in their templates' signatures: per numbering key, the
     /// last number before the resolution and the one its resolutions
@@ -522,6 +517,13 @@ pub(crate) struct OverloadScratch {
     /// One built-in resolution's conversion sequences, by (operand,
     /// parameter type, [`IcsOptions`] bits).
     pub builtin_memo: kiln_source::fx::FxHashMap<(u8, QualType, u8), Ics>,
+    /// Not in a snapshot: transient, `None` at a snapshot point. Recovery
+    /// expression of an ambiguous member lookup whose candidate set contained
+    /// a member template, consumed by member access parsing to skip a
+    /// following template argument list (`[temp.names]/3`,
+    /// `[class.member.lookup]/6`).
+    #[snap(skip)]
+    pub ambiguous_member_template: Option<kiln_ast::ExprId>,
 }
 
 /// An overloaded member access `b.f` / `b->f` / implicit `this->f`

@@ -53,10 +53,12 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let e = s.build_invoke(args, loc);
-            s.exit_unevaluated();
-            e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let e = s.build_invoke(args, loc);
+                s.exit_unevaluated();
+                e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
+            })
         });
         self.ctx = saved;
         Some(matches!(r, Some((true, Ok(())))))
