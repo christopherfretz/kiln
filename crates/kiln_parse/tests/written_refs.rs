@@ -33115,3 +33115,153 @@ namespace lib {
         |_ast, _sm| {},
     );
 }
+
+const WP5007_NON_DEP_SPLICE_SRC: &str = "\
+namespace lib {
+  template <class T> struct id { using type = T; };
+  struct O {
+    struct Nested { template <class T> struct In { using type = T; }; };
+    template <class T> struct In { using type = T; };
+  };
+  template <class T> struct Box { template <class U> struct In { using type = U; }; };
+}
+
+namespace alias = lib;
+
+namespace lib {
+  // Class splice vs plain O::
+  template <class C> int cls_plain(C &&, typename O::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int cls_plain(...) { return 2; }
+  int use_cls_plain() { return cls_plain(1); }
+
+  template <class C> int cls_splice(C &&, typename [: ^^O :]::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int cls_splice(...) { return 2; }
+  int use_cls_splice() { return cls_splice(1); }
+
+  // Chained class splice vs plain O::Nested::
+  template <class C> int chain_plain(C &&, typename O::Nested::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int chain_plain(...) { return 2; }
+  int use_chain_plain() { return chain_plain(1); }
+
+  template <class C> int chain_splice(C &&, typename [: ^^O :]::Nested::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int chain_splice(...) { return 2; }
+  int use_chain_splice() { return chain_splice(1); }
+
+  // Namespace splice vs plain lib::
+  template <class C> int ns_plain(C &&, typename lib::template id<typename C::iterator>::type * = nullptr) { return 1; }
+  int ns_plain(...) { return 2; }
+  int use_ns_plain() { return ns_plain(1); }
+
+  template <class C> int ns_splice(C &&, typename [: ^^lib :]::template id<typename C::iterator>::type * = nullptr) { return 1; }
+  int ns_splice(...) { return 2; }
+  int use_ns_splice() { return ns_splice(1); }
+
+  // Namespace alias splice vs plain alias::
+  template <class C> int alias_plain(C &&, typename alias::template id<typename C::iterator>::type * = nullptr) { return 1; }
+  int alias_plain(...) { return 2; }
+  int use_alias_plain() { return alias_plain(1); }
+
+  template <class C> int alias_splice(C &&, typename [: ^^alias :]::template id<typename C::iterator>::type * = nullptr) { return 1; }
+  int alias_splice(...) { return 2; }
+  int use_alias_splice() { return alias_splice(1); }
+
+  // Splice template-id vs plain Box<int>::
+  template <class C> int tid_plain(C &&, typename Box<int>::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int tid_plain(...) { return 2; }
+  int use_tid_plain() { return tid_plain(1); }
+
+  template <class C> int tid_splice(C &&, typename template [: ^^Box :]<int>::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  int tid_splice(...) { return 2; }
+  int use_tid_splice() { return tid_splice(1); }
+
+  // Dependent splice control
+  template <decltype(^^O) R, class C> int dep_splice(C &&, typename [: R :]::template In<typename C::iterator>::type * = nullptr) { return 1; }
+  template <decltype(^^O) R> int dep_splice(...) { return 2; }
+  int use_dep_splice() { return dep_splice<^^O>(1); }
+}
+";
+
+/// WP-5007 (`spec/ast.md` §18.14.12): non-dependent splice-scope-specifier
+/// heads (`[: ^^O :]::`, `[: ^^O :]::Nested::`, `[: ^^lib :]::`,
+/// `[: ^^alias :]::`, and `template [: ^^Box :]<int>::`) are bound at the
+/// definition like their plain spellings, committing identical Failed keys
+/// (`rows=1 unaccounted=0`) under `verify_written_refs: true`, while a
+/// dependent splice head (`[: R :]::`) keeps its dependent path.
+#[test]
+fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx26,
+            reflection: true,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(WP5007_NON_DEP_SPLICE_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                !dump.contains("spec-miss "),
+                "compat={clang_compat}: unexpected spec-miss\n{dump}"
+            );
+            assert!(
+                !dump.contains("unaccounted-"),
+                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
+            );
+            for (id, k) in refs.subst_keys() {
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
+                    k.unaccounted()
+                );
+            }
+            let decl_name = |d| {
+                ast.decls
+                    .get(d)
+                    .name()
+                    .as_ident()
+                    .map(|s| ast.symbols().as_str(s).to_owned())
+                    .unwrap_or_default()
+            };
+            let keys_for = |name: &str| -> Vec<(usize, SubstOutcome, usize, bool)> {
+                refs.subst_keys()
+                    .filter(|(_, k)| {
+                        k.kind == SubstKind::Deduction && decl_name(k.template) == name
+                    })
+                    .map(|(id, k)| {
+                        let rows = refs.subst_rows(id).len();
+                        let delegs = refs.subst_delegations(id).len();
+                        let has_unresolved = refs.subst_rows(id).iter().any(|r| r.entity.is_none());
+                        (rows, k.outcome, delegs, has_unresolved)
+                    })
+                    .collect()
+            };
+            for (plain_name, splice_name) in [
+                ("cls_plain", "cls_splice"),
+                ("chain_plain", "chain_splice"),
+                ("ns_plain", "ns_splice"),
+                ("alias_plain", "alias_splice"),
+                ("tid_plain", "tid_splice"),
+            ] {
+                let plain_keys = keys_for(plain_name);
+                let splice_keys = keys_for(splice_name);
+                assert_eq!(plain_keys.len(), 1, "compat={clang_compat}: {plain_name}\n{dump}");
+                assert_eq!(
+                    splice_keys, plain_keys,
+                    "compat={clang_compat}: {splice_name} must match {plain_name}\n{dump}"
+                );
+                assert_eq!(splice_keys[0], (1, SubstOutcome::Failed, 0, true));
+            }
+            let dep_keys = keys_for("dep_splice");
+            assert_eq!(dep_keys.len(), 1, "compat={clang_compat}: dep_splice\n{dump}");
+            assert_eq!(dep_keys[0].1, SubstOutcome::Failed);
+            assert!(dep_keys[0].3, "compat={clang_compat}: dep_splice has unresolved row\n{dump}");
+        });
+    }
+}
