@@ -4922,10 +4922,18 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, a template-id
-    naming a class template specialization (`class_template_type`, at
-    the template-name, on parse and on substitution, the latter with
-    instantiation notes), and at clang compat 22 only a dependent member
+    elaborated-type-specifier that refers to a class (including
+    unqualified, qualified, and local-class friend tag declarations in
+    `act_on_friend_tag`, `act_on_local_friend_tag`, and `act_on_tag_impl`,
+    and after a wrong-tag mismatch; newly declared hidden friends do not
+    warn; WP-4865), a template-id naming a class template specialization
+    (`class_template_type` and non-declaring elaborated template-id
+    references in `act_on_class_template_id_tag`, such as
+    `friend struct TD<char>;` and `struct TD<char> *`, at the
+    template-name, on parse and on substitution — `dependent_tag_template_id`
+    records the template-name written location — with instantiation notes;
+    a friend class template declaration `template<class T> friend struct TD;`
+    does not warn), and at clang compat 22 only a dependent member
     type `typename T::X` substituted to a deprecated or unavailable
     member type (`TypeView::DependentName`, WP-4835; clang 19 does not
     warn on `typename T::X`). A non-dependent `typename NNS::id`
@@ -4955,8 +4963,10 @@ instantiation unless stated.
     availability diagnostics are discarded), friend type declarations, and
     friend class template declarations remain in the befriending class; an
     injected-class-name use carries no availability diagnostic of its own
-    (for an elaborated-type-specifier `TagUse::Reference`, under
-    `-fclang-compat < 22` only; clang 22 diagnoses the class itself).
+    (for a non-friend elaborated-type-specifier `TagUse::Reference`, under
+    `-fclang-compat < 22` only, as clang 22 diagnoses the class itself;
+    elaborated friend tags suppress injected-class-names under both
+    clang 19 and 22, WP-4865).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay

@@ -468,6 +468,7 @@ impl Sema<'_, '_> {
                     );
                     self.diag_wrong_tag(self.ty_str(t), kw_loc, spec);
                 }
+                self.diagnose_template_id_use(spec, name_loc);
                 let rec = self.tag_type(spec);
                 let t =
                     self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
@@ -493,7 +494,9 @@ impl Sema<'_, '_> {
         let injected = self.injected_template_args(name, args);
         let args = injected.as_deref().unwrap_or(args);
         let conv = self.check_dependent_template_args_at(tmpl, args, locs, name_loc)?;
-        Ok(self.dependent_class_spec_type(name, tmpl, args, conv.as_deref(), name_loc))
+        let t = self.dependent_class_spec_type(name, tmpl, args, conv.as_deref(), name_loc);
+        self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), name_loc);
+        Ok(t)
     }
 
     /// `kw X<args>` sugaring specialization `spec`'s record type.
