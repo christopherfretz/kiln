@@ -51,6 +51,10 @@ keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegatio
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0
 keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> root[0]=bool_constant<__is_constructible(lib::AU, lib::AU)>
+keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> rows=0 unaccounted=0
+keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> root[0]=is_constructible_impl<lib::AQ, lib::AQ>
+keys  key=base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...> rows=0 unaccounted=0
+keys  key=base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...> root[0]=is_constructible_impl<lib::AU, lib::AU>
 keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 fail=sema_nested_name_spec_non_tag at=32:53
 keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 place=subst:alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...>

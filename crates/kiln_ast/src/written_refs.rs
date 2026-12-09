@@ -2540,17 +2540,21 @@ pub enum SubstKind {
     /// A non-type template parameter's type was substituted from prior arguments
     /// ([temp.param]/6, [temp.arg.nontype]/1).
     NttpType = 6,
+    /// A class template specialization's or member class's base-clause was
+    /// substituted ([class.derived], [temp.inst]/3; WP-4986).
+    BaseClause = 7,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 6] = [
+    pub const ALL: [SubstKind; 7] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
         SubstKind::Alias,
         SubstKind::Deduction,
         SubstKind::NttpType,
+        SubstKind::BaseClause,
     ];
 
     /// The kind of discriminant `b`.
@@ -2567,6 +2571,7 @@ impl SubstKind {
             SubstKind::Alias => "alias",
             SubstKind::Deduction => "deduce",
             SubstKind::NttpType => "nttp-type",
+            SubstKind::BaseClause => "base-clause",
         }
     }
 }
@@ -2606,7 +2611,7 @@ impl SubstOutcome {
         match self {
             Self::Substituted => true,
             Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
-            Self::Failed => !matches!(kind, SubstKind::Satisfaction),
+            Self::Failed => !matches!(kind, SubstKind::Satisfaction | SubstKind::BaseClause),
             Self::Rejected => matches!(kind, SubstKind::Deduction),
         }
     }
@@ -2816,6 +2821,8 @@ pub enum RegionPart {
     Noexcept = 8,
     /// A function template's conditional `explicit(...)` specifier (WP-4742).
     Explicit = 9,
+    /// A class template pattern's base-clause (`: B1, B2`; WP-4986).
+    BaseClause = 10,
 }
 
 impl RegionPart {
@@ -2832,6 +2839,7 @@ impl RegionPart {
             7 => Some(RegionPart::ParamType),
             8 => Some(RegionPart::Noexcept),
             9 => Some(RegionPart::Explicit),
+            10 => Some(RegionPart::BaseClause),
             _ => None,
         }
     }
@@ -2857,6 +2865,7 @@ impl RegionPart {
                     | RegionPart::Explicit
             ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
+            SubstKind::BaseClause => matches!(self, RegionPart::BaseClause),
         }
     }
 }

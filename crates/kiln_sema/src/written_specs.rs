@@ -633,6 +633,10 @@ impl Sema<'_, '_> {
             return;
         }
         let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if (p.spec.is_some() || p.key.is_some()) && self.ovl.template_id_refs.contains_key(&peeled)
+        {
+            self.written_walk_prov.spec_repoints.insert(peeled, (w, p, naming));
+        }
         if r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -2756,26 +2760,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records that pattern entry `w` named `entity` (found as `found`)
-    /// for `keys`.
-    fn push_written_spec(
+    fn spec_routes_for_entity(
         &mut self,
         w: WrittenRefId,
-        keys: RowKeys,
+        r: &kiln_ast::written_refs::WrittenRef,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
-    ) -> WrittenPush {
-        let r = *self.ast.written_refs.get(w);
+    ) -> Option<RouteSetId> {
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
         let routes = match naming_class {
-            Some(class) => self.specifier_member_pattern_routes(&r, class, entity, found),
+            Some(class) => self.specifier_member_pattern_routes(r, class, entity, found),
             None => self.qualified_pattern_routes(w, entity),
         };
-        let routes = routes.or_else(|| {
+        routes.or_else(|| {
             entity.and_then(|d| {
-                if let Some(name) = self.unqualified_function_name(&r, d) {
+                if let Some(name) = self.unqualified_function_name(r, d) {
                     Some(self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
                 } else if r.role == RefRole::Expr
                     && r.qualifier.link() == QualLink::None
@@ -2792,7 +2793,77 @@ impl Sema<'_, '_> {
                     None
                 }
             })
-        });
+        })
+    }
+
+    /// Updates the specialization and keyed rows recorded for early-resolved
+    /// template-id `early` when [`Self::retarget_template_id`] resolves it
+    /// against its target type to `to` during instantiation (WP-4964).
+    pub(crate) fn repoint_written_spec(&mut self, early: ExprId, to: ExprId) {
+        let early_peeled = self.written_target_peeled(early);
+        let Some((w, mut p, naming_class)) =
+            self.written_walk_prov.spec_repoints.remove(&early_peeled)
+        else {
+            return;
+        };
+        let to_operand = self.addr_operand(to);
+        let Target::Decl(new, found) = self.written_target(to_operand) else {
+            return;
+        };
+        let r = *self.ast.written_refs.get(w);
+        let new_found = found.filter(|&f| f != new);
+        let new_routes = self.spec_routes_for_entity(w, &r, Some(new), new_found, naming_class);
+        let udir_key = self.ast.first(self.ast.strip_shadow(new_found.unwrap_or(new)));
+        let new_udir = self.ast.written_refs.pattern_udir(w, udir_key);
+        if let Some(old_id) = p.spec
+            && old_id.index() < self.ast.written_refs.spec_len_raw()
+        {
+            let new_id = self.ast.written_refs.update_spec(old_id, |row| {
+                row.entity = Some(new);
+                row.found = new_found;
+                row.routes = new_routes;
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = new_udir;
+                }
+            });
+            self.rekey_scope_twin(old_id, new_id);
+            self.capture_written_memo_row(new_id);
+            p.spec = Some(new_id);
+        }
+        if let Some((k, i)) = p.key {
+            let _ = self.key_scope_update(k, i, |row| {
+                row.entity = Some(new);
+                row.found = new_found;
+                row.routes = new_routes;
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = new_udir;
+                }
+            });
+        }
+        let to_peeled = self.written_target_peeled(to_operand);
+        if self.ovl.template_id_refs.contains_key(&to_peeled) {
+            self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));
+        }
+    }
+
+    /// Records that pattern entry `w` named `entity` (found as `found`)
+    /// for `keys`.
+    fn push_written_spec(
+        &mut self,
+        w: WrittenRefId,
+        keys: RowKeys,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        naming_class: Option<DeclId>,
+    ) -> WrittenPush {
+        let r = *self.ast.written_refs.get(w);
+        let routes = self.spec_routes_for_entity(w, &r, entity, found, naming_class);
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }
 

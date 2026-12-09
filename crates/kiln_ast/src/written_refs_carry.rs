@@ -1395,7 +1395,7 @@ impl Ast {
                 k.extra != 0 && k.extra as usize <= self.decls.len()
             }
             SubstKind::PartialMatch => k.extra as usize <= args,
-            SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
+            SubstKind::Satisfaction | SubstKind::Alias | SubstKind::BaseClause => k.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
         });
         if !ok {
@@ -1407,7 +1407,10 @@ impl Ast {
             SubstKind::DefaultArg | SubstKind::NttpType => {
                 d.extra != 0 && d.extra as usize <= self.decls.len()
             }
-            SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
+            SubstKind::Satisfaction
+            | SubstKind::Alias
+            | SubstKind::PartialMatch
+            | SubstKind::BaseClause => d.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
         if !deleg_ok {
