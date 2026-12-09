@@ -868,12 +868,26 @@ impl Sema<'_, '_> {
     /// the one specialization it names ([over.over]/3), else `e`.
     pub fn resolve_single_template_id(&mut self, e: ExprId) -> ExprId {
         let node = self.ast.exprs.get(e);
-        // [temp.dep.expr]/3, [over.over]/1: keep a type-dependent template-id
-        // (e.g. a member function template-id of a class template pattern) as
-        // an `UnresolvedLookupExpr` until instantiation so all overloads stay
-        // available for target deduction and `[over.over]` resolution.
-        if node.kind() != ExprKind::UnresolvedLookupExpr || node.ty() == QualType::DEPENDENT {
+        if node.kind() != ExprKind::UnresolvedLookupExpr {
             return e;
+        }
+        // [temp.dep.expr]/3, [over.over]/1: keep a type-dependent template-id
+        // unresolved until instantiation whenever instantiation or target
+        // deduction can still select a different overload (multiple
+        // candidates, a static member template, or the operand of unary `&`).
+        // A sole non-static member template-id not under `&` (e.g.
+        // `F::tm<long>` inside a class template pattern) still resolves at
+        // definition time so invalid uncalled / no-object uses diagnose there,
+        // matching clang.
+        if node.ty() == QualType::DEPENDENT {
+            let cands = self.ule_candidates(e);
+            let sole_non_static_member = !self.address_operand
+                && cands.len() == 1
+                && self.kind_of(cands[0].0) == DeclKind::FunctionTemplate
+                && self.is_class_member_ref(self.templated_or_self(cands[0].0));
+            if !sole_non_static_member {
+                return e;
+            }
         }
         // A template-id whose omitted template parameter has a lambda in its
         // default template argument yields a fresh closure type on every
