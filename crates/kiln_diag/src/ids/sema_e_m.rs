@@ -58,6 +58,8 @@ sema_explicit_inst_not_known = Error (1) "explicit instantiation of '{0}' does n
 // [expr.prim.id.qual]/3 (clang `err_explicit_instantiation_out_of_scope`).
 sema_explicit_inst_out_of_scope = Error (2) "explicit instantiation of '{0}' not in a namespace enclosing '{1}'";
 sema_explicit_inst_requires_name = Error (0) "explicit instantiation declaration requires a name";
+// [dcl.stc]/1, [temp.explicit] (clang `err_explicit_instantiation_storage_class`).
+sema_explicit_inst_storage_class = Error (0) "explicit instantiation cannot have a storage class";
 sema_explicit_inst_undefined_func_template = Error (1) "explicit instantiation of undefined function template '{0}'";
 sema_explicit_inst_undefined_member = Error (3) "explicit instantiation of undefined {0:member class|member function|static data member} '{1}' of class template '{2}'";
 sema_explicit_inst_undefined_template = Error (1) "explicit instantiation of undefined template '{0}'";
@@ -184,6 +186,8 @@ sema_friend_decl_with_enclosing_temp_constraint_must_be_def = Error (0) "friend 
 sema_friend_def_in_local_class = Error (0) "friend function cannot be defined in a local class";
 sema_friend_def_no_match = Error (2) "friend declaration of '{0}' does not match any declaration in {1}";
 sema_friend_enum = Warning [FriendEnum] (0) "elaborated enum specifier cannot be declared as a friend";
+// [class.friend]/6 (clang `err_friend_function_spec_definition`).
+sema_friend_function_spec_def = Error (0) "friend function specialization cannot be defined";
 sema_friend_invalid_in_context = Error (0) "'friend' used outside of class";
 sema_friend_not_class_or_fn = Error (0) "friends can only be classes or functions";
 sema_friend_not_first = Error (0) "'friend' must appear first in a non-function declaration";

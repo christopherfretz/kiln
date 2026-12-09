@@ -998,7 +998,7 @@ impl Sema<'_, '_> {
         };
         let mut e = self.diag(id, name_loc);
         if id != DiagId::sema_explicit_inst_declaration_after_definition {
-            e = e.arg(self.spec_decl_name(info.template, info.print_args));
+            e = e.arg(self.var_spec_inst_name(info.template, info.print_args));
         }
         self.emit(e.with_note(note));
         false
@@ -1319,7 +1319,8 @@ impl Sema<'_, '_> {
         // `members(lexical)`) for this static data member explicit instantiation
         // so it owns its enclosing lexical/written opening without setting
         // `VarStorage::Extern` on a definition directive.
-        let base_spec = self.ast.decls.var(m).map(|x| x.spec).unwrap_or_default();
+        let base_spec =
+            self.ast.decls.var(self.latest_non_directive(m)).map(|x| x.spec).unwrap_or_default();
         let vspec = if declaration {
             base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
         } else {

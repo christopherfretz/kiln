@@ -153,6 +153,13 @@ impl Sema<'_, '_> {
                 self.emit(m);
                 return QualifiedDecl::Unqualify;
             }
+            // [temp.explicit]/2: an explicit instantiation may qualify a
+            // namespace-scope entity with its enclosing namespace or `::`
+            // without triggering `-Wextra-qualification` (clang
+            // `ActOnExplicitInstantiation` skips `diagnoseQualifiedDeclaration`).
+            if self.templ.explicit_inst.is_some() && self.at_explicit_head() {
+                return QualifiedDecl::Keep;
+            }
             let m = self.diag(DiagId::sema_namespace_member_extra_qualification, loc).arg(&n);
             self.emit(m);
             return QualifiedDecl::Keep;
