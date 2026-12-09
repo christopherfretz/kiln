@@ -1,29 +1,29 @@
 12:20-12:21  type  'U' -> U@11:21 in=S::X::Z::type@12:13
 27:39-27:40  nns  'T' -> T@27:17 in=PP@28:8
 27:42-27:43  nns  'X' -> (dependent) q=27:39 in=PP@28:8 dep-lookup=type-member
-27:42-27:43  nns  'X' -> (unresolved) key=partial:PP@28:8<SBad, IntHolder<nullptr>> naming=SBad@16:8 failed
-27:42-27:43  nns  'X' -> S::X@10:10 key=partial:PP@28:8<S, IntHolder<nullptr>>
-27:42-27:43  nns  'X' -> S::X@10:10 key=partial:PP@28:8<S, LongHolder<nullptr>> failed
+27:42-27:43  nns  'X' -> (unresolved) key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> naming=SBad@16:8 failed
+27:42-27:43  nns  'X' -> S::X@10:10 key=partial:PP@28:8<S, IntHolder<(int *)nullptr>>
+27:42-27:43  nns  'X' -> S::X@10:10 key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> failed
 27:54-27:55  nns  'Z' -> (dependent) q=27:42 in=PP@28:8 dep-lookup=type-member
-27:54-27:55  nns  'Z' -> S::X::Z@11:31 key=partial:PP@28:8<S, IntHolder<nullptr>>
-27:54-27:55  nns  'Z' -> S::X::Z@11:31 key=partial:PP@28:8<S, LongHolder<nullptr>> failed
+27:54-27:55  nns  'Z' -> S::X::Z@11:31 key=partial:PP@28:8<S, IntHolder<(int *)nullptr>>
+27:54-27:55  nns  'Z' -> S::X::Z@11:31 key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> failed
 27:62-27:66  type  'type' -> (dependent) q=27:54 in=PP@28:8 dep-lookup=type-member
-27:62-27:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PP@28:8<S, IntHolder<nullptr>>
-27:62-27:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PP@28:8<S, LongHolder<nullptr>> failed
+27:62-27:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PP@28:8<S, IntHolder<(int *)nullptr>>
+27:62-27:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> failed
 28:11-28:12  type  'T' -> T@27:17 in=PP@28:8
 28:14-28:16  template  'TT' -> TT@27:76 in=PP@28:8
 28:8-28:10  spec-target  'PP' -> PP@24:36 in=PP@28:8
 34:39-34:40  nns  'T' -> T@34:17 in=var_pp@35:15
 34:42-34:43  nns  'X' -> (dependent) q=34:39 in=var_pp@35:15 dep-lookup=type-member
-34:42-34:43  nns  'X' -> (unresolved) key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> naming=SBad@16:8 failed
-34:42-34:43  nns  'X' -> S::X@10:10 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
-34:42-34:43  nns  'X' -> S::X@10:10 key=partial:var_pp@35:15<S, LongHolder<nullptr>> failed
+34:42-34:43  nns  'X' -> (unresolved) key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> naming=SBad@16:8 failed
+34:42-34:43  nns  'X' -> S::X@10:10 key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>>
+34:42-34:43  nns  'X' -> S::X@10:10 key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> failed
 34:54-34:55  nns  'Z' -> (dependent) q=34:42 in=var_pp@35:15 dep-lookup=type-member
-34:54-34:55  nns  'Z' -> S::X::Z@11:31 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
-34:54-34:55  nns  'Z' -> S::X::Z@11:31 key=partial:var_pp@35:15<S, LongHolder<nullptr>> failed
+34:54-34:55  nns  'Z' -> S::X::Z@11:31 key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>>
+34:54-34:55  nns  'Z' -> S::X::Z@11:31 key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> failed
 34:62-34:66  type  'type' -> (dependent) q=34:54 in=var_pp@35:15 dep-lookup=type-member
-34:62-34:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
-34:62-34:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:var_pp@35:15<S, LongHolder<nullptr>> failed
+34:62-34:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>>
+34:62-34:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> failed
 35:22-35:23  type  'T' -> T@34:17 in=var_pp@35:15
 35:25-35:27  template  'TT' -> TT@34:76 in=var_pp@35:15
 35:15-35:21  spec-target  'var_pp' -> var_pp@33:43 in=var_pp@35:15
@@ -40,18 +40,18 @@
 44:8-44:15  spec-target  'PNested' -> PNested@38:36 in=PNested@44:8
 53:30-53:31  nns  'T' -> T@52:17 in=PPair@56:8
 53:33-53:34  nns  'X' -> (dependent) q=53:30 in=PPair@56:8 dep-lookup=type-member
-53:33-53:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+53:33-53:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 53:45-53:46  nns  'Z' -> (dependent) q=53:33 in=PPair@56:8 dep-lookup=type-member
-53:45-53:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+53:45-53:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 53:53-53:57  type  'type' -> (dependent) q=53:45 in=PPair@56:8 dep-lookup=type-member
-53:53-53:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+53:53-53:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 54:30-54:31  nns  'T' -> T@52:17 in=PPair@56:8
 54:33-54:34  nns  'X' -> (dependent) q=54:30 in=PPair@56:8 dep-lookup=type-member
-54:33-54:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+54:33-54:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 54:45-54:46  nns  'Z' -> (dependent) q=54:33 in=PPair@56:8 dep-lookup=type-member
-54:45-54:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+54:45-54:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 54:53-54:57  type  'type' -> (dependent) q=54:45 in=PPair@56:8 dep-lookup=type-member
-54:53-54:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
+54:53-54:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>>
 56:14-56:15  type  'T' -> T@52:17 in=PPair@56:8
 56:17-56:19  template  'TT' -> TT@55:17 in=PPair@56:8
 56:8-56:13  spec-target  'PPair' -> PPair@49:36 in=PPair@56:8
@@ -69,11 +69,11 @@
 67:27-67:35  spec-target  'PForeign' -> PForeign@64:36 in=PForeign@67:27
 76:41-76:42  nns  'T' -> T@76:19 in=Enclosing@72:27
 76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing@72:27 dep-lookup=type-member
-76:44-76:45  nns  'X' -> S::X@10:10 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
+76:44-76:45  nns  'X' -> S::X@10:10 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
 76:56-76:57  nns  'Z' -> (dependent) q=76:44 in=Enclosing@72:27 dep-lookup=type-member
-76:56-76:57  nns  'Z' -> S::X::Z@11:31 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
+76:56-76:57  nns  'Z' -> S::X::Z@11:31 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
 76:64-76:68  type  'type' -> (dependent) q=76:56 in=Enclosing@72:27 dep-lookup=type-member
-76:64-76:68  type  'type' -> S::X::Z<int>::type@12:13 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
+76:64-76:68  type  'type' -> S::X::Z<int>::type@12:13 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
 77:13-77:14  type  'T' -> T@76:19 in=Enclosing::MP@77:10
 77:16-77:18  template  'TT' -> TT@76:78 in=Enclosing::MP@77:10
 77:10-77:12  spec-target  'MP' -> Enclosing::MP@73:38 in=Enclosing::MP@77:10
@@ -118,54 +118,61 @@
 93:37-93:46  template  'IntHolder' -> IntHolder@18:25 in=static_assert@93:1
 93:31-93:33  nns  'MP' -> Enclosing<int>::MP@73:38 q=93:15 in=static_assert@93:1
 93:58-93:59  expr  'v' -> Enclosing<int>::MP<S, IntHolder<nullptr>>::v@78:26 q=93:31 in=static_assert@93:1
-keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> rows=3 unaccounted=0
-keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> place=written:nns@93:31
-keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> root[0]=S
-keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=written:nns@93:31
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[0]=S
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> rows=0 unaccounted=0
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=written:nns@92:15
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[0]=S
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[1]=Foo<S, IntHolder>
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> rows=3 unaccounted=0
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=written:nns@90:15
+keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[0]=S
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[1]=OuterHolder<IntHolder>
-keys  key=partial:PP@28:8<S, IntHolder<nullptr>> rows=3 unaccounted=0
-keys  key=partial:PP@28:8<S, IntHolder<nullptr>> place=written:nns@82:15
-keys  key=partial:PP@28:8<S, IntHolder<nullptr>> root[0]=S
-keys  key=partial:PP@28:8<S, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:PP@28:8<S, LongHolder<nullptr>> rows=3 unaccounted=0 failed
-keys  key=partial:PP@28:8<S, LongHolder<nullptr>> fail=mismatch
-keys  key=partial:PP@28:8<S, LongHolder<nullptr>> place=written:nns@83:15
-keys  key=partial:PP@28:8<S, LongHolder<nullptr>> root[0]=-
-keys  key=partial:PP@28:8<S, LongHolder<nullptr>> root[1]=-
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> rows=1 unaccounted=0 failed
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> fail=sema_no_member at=27:42
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> not-reached=after-failure at=27:54
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> not-reached=after-failure at=27:62
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> place=written:nns@84:15
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> root[0]=SBad
-keys  key=partial:PP@28:8<SBad, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>> rows=6 unaccounted=0
-keys  key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>> place=written:nns@91:15
-keys  key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>> root[0]=S
-keys  key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>> root[1]=PairHolder<nullptr, nullptr>
-keys  key=partial:var_pp@35:15<S, IntHolder<nullptr>> rows=3 unaccounted=0
-keys  key=partial:var_pp@35:15<S, IntHolder<nullptr>> place=written:expr@86:15
-keys  key=partial:var_pp@35:15<S, IntHolder<nullptr>> root[0]=S
-keys  key=partial:var_pp@35:15<S, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:var_pp@35:15<S, LongHolder<nullptr>> rows=3 unaccounted=0 failed
-keys  key=partial:var_pp@35:15<S, LongHolder<nullptr>> fail=mismatch
-keys  key=partial:var_pp@35:15<S, LongHolder<nullptr>> place=written:expr@87:15
-keys  key=partial:var_pp@35:15<S, LongHolder<nullptr>> root[0]=-
-keys  key=partial:var_pp@35:15<S, LongHolder<nullptr>> root[1]=-
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> rows=1 unaccounted=0 failed
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> fail=sema_no_member at=34:42
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> not-reached=after-failure at=34:54
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> not-reached=after-failure at=34:62
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> place=written:expr@88:15
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> root[0]=SBad
-keys  key=partial:var_pp@35:15<SBad, IntHolder<nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=written:nns@82:15
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[0]=S
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> fail=mismatch
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=written:nns@83:15
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[0]=-
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[1]=-
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=27:42
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=27:54
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=27:62
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> place=written:nns@84:15
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> root[0]=SBad
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> rows=6 unaccounted=0
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> place=written:nns@91:15
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[0]=S
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[1]=PairHolder<nullptr, nullptr>
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> place=written:expr@86:15
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[0]=S
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> fail=mismatch
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> place=written:expr@87:15
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[0]=-
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[1]=-
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=34:42
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=34:54
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=34:62
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> place=written:expr@88:15
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> root[0]=SBad
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
 token-less  82:31  builtin-conversion -> (builtin) in=static_assert@82:1 how=builtin
 token-less  83:32  builtin-conversion -> (builtin) in=static_assert@83:1 how=builtin
 token-less  84:34  builtin-conversion -> (builtin) in=static_assert@84:1 how=builtin

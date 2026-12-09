@@ -64,6 +64,7 @@ keys  key=default:Standalone@24:68<S>#1 rows=1 unaccounted=0
 keys  key=default:Standalone@24:68<S>#1 root[0]=decltype(sizeof(int S::X::*))
 keys  key=partial:P@21:27<S, void> rows=1 unaccounted=0
 keys  key=partial:P@21:27<S, void> place=written:nns@22:27
+keys  key=partial:P@21:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@21:27<S, void> root[0]=S
 keys  key=partial:P@21:27<S, void> root[1]=typename R<S>::d
 keys  key=partial:has@16:16<S, void> rows=1 unaccounted=0

@@ -432,6 +432,7 @@ keys  key=default:traits::selector@47:8<const int>#1 rows=1 unaccounted=0
 keys  key=default:traits::selector@47:8<const int>#1 root[0]=true
 keys  key=partial:MatchPureBase@15:26<int, void> rows=1 unaccounted=0
 keys  key=partial:MatchPureBase@15:26<int, void> place=written:nns@18:15
+keys  key=partial:MatchPureBase@15:26<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:MatchPureBase@15:26<int, void> root[0]=int
 keys  key=partial:MatchPureBase@15:26<int, void> root[1]=typename PureDerived<int>::X
 keys  key=partial:legacy::enable_if@77:26<true, void> rows=0 unaccounted=0
@@ -444,6 +445,7 @@ keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[0]=legacy::Fla
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[1]=legacy::enable_if_t<(sizeof (Flags::last) >= 0)>
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> rows=1 unaccounted=1
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=written:nns@155:15
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[0]=soundness::N::X
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[1]=typename SiblingImpure<soundness::N::X>::X
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> unaccounted-misses=1
@@ -466,18 +468,21 @@ keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root
 keys  key=partial:traits::list@50:38<pack<unsigned short, unsigned int>...> root[1]=unsigned int
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> rows=0 unaccounted=0
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> place=spec-entry:base@57:42 in=traits::pick<4, traits::list<unsigned short, unsigned int>>@57:8
+keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[0]=4
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[1]=traits::list<unsigned int>
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[2]=true
 keys  key=partial:traits::pick@55:8<4UL, traits::list<pack<unsigned int>...>, true> root[3]=-
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> place=written:nns@61:25
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[0]=4
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[1]=traits::list<unsigned char, unsigned short, unsigned int>
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[2]=false
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[3]=-
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> place=spec-entry:base@57:42 in=traits::pick<4, traits::list<unsigned char, unsigned short, unsigned int>>@57:8
+keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[0]=4
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[1]=traits::list<unsigned short, unsigned int>
 keys  key=partial:traits::pick@57:8<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[2]=false

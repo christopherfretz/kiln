@@ -443,7 +443,7 @@ impl Sema<'_, '_> {
             && let Some(c) = res
             && !self.is_err_expr(c)
         {
-            self.note_token_less_converting_ctor(c, c)
+            self.note_token_less_converting_ctor(c, c).map(|id| (id, self.ast.exprs.get(c).loc()))
         } else {
             None
         };
@@ -455,7 +455,7 @@ impl Sema<'_, '_> {
         &mut self,
         collecting: bool,
         direct_at: Option<Loc>,
-        tl_id: Option<kiln_ast::written_refs::TokenLessId>,
+        tl_id: Option<(kiln_ast::written_refs::TokenLessId, Loc)>,
     ) {
         if !collecting {
             return;
@@ -465,9 +465,9 @@ impl Sema<'_, '_> {
             self.recycle_attempt_vec(attempts);
             return;
         }
-        if let Some(id) = tl_id {
-            self.attach_selection_attempts(
-                kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+        if let Some((id, head)) = tl_id {
+            self.attach_selection_attempts_held(
+                crate::performer::Performer::conversion(id, head),
                 attempts,
             );
         } else {
@@ -659,7 +659,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let c = conv::lvalue_to_rvalue(self, ie);
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_int(c, kiln_oven::EvalContext::new(kiln_oven::EvalKind::Other, at)) {
             Ok(v) if v < 0 => {
                 let msg = self
@@ -1637,17 +1637,7 @@ impl Sema<'_, '_> {
         }
         if self.field_has_nsdmi(f) {
             let ctx = self.context();
-            let place = self.current_selection_place();
-            let collecting = self.push_attempt_collector();
             let res = self.default_member_init(f, ctx, at);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-            if !attempts.is_empty() {
-                if let Some(p) = place {
-                    self.attach_selection_attempts(p, attempts);
-                } else {
-                    self.propagate_selection_attempts(attempts);
-                }
-            }
             if let Some(e) = res {
                 self.note_default_use(e, f, at);
                 return e;
@@ -1859,11 +1849,14 @@ impl Sema<'_, '_> {
         rparen: Loc,
     ) -> bool {
         let braced = self.braced_args.clone();
-        self.enter_unevaluated();
         let tl = self.token_less_rollback_mark();
-        let (e, _) = self.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+        let (e, _) = self.discarding_pending_uses(|s| {
+            s.enter_unevaluated();
+            let res = s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
+            s.exit_unevaluated();
+            res
+        });
         self.rollback_token_less(tl);
-        self.exit_unevaluated();
         self.braced_args = braced;
         !self.is_err_expr(e)
     }
@@ -2473,6 +2466,9 @@ impl Sema<'_, '_> {
                 || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
+                || (!no_temp
+                    && self.ast.types.is_function(self.address_target(cr).0)
+                    && self.overload_operand(e).is_some())
             {
                 return self.init_from_expr(ty, e, ConvCtx::Initialization, at);
             }

@@ -10,5 +10,6 @@
 19:21-19:22  expr  'v' -> G<H>::v@16:20 q=19:15 in=static_assert@19:1
 keys  key=partial:G@15:8<H, void> rows=1 unaccounted=0
 keys  key=partial:G@15:8<H, void> place=written:nns@19:15
+keys  key=partial:G@15:8<H, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:G@15:8<H, void> root[0]=H
 keys  key=partial:G@15:8<H, void> root[1]=decltype(void(H()) , void(...))

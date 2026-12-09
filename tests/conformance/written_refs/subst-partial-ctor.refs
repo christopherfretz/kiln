@@ -9,5 +9,6 @@
 keys  key=partial:C@17:27<K, void> rows=0 unaccounted=0
 keys  key=partial:C@17:27<K, void> place=written:nns@21:15
 keys  key=partial:C@17:27<K, void> place=written:template@20:1
+keys  key=partial:C@17:27<K, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:C@17:27<K, void> root[0]=K
 keys  key=partial:C@17:27<K, void> root[1]=decltype(void(K(1)))

@@ -76,28 +76,34 @@
 46:15-46:23  expr  'variable' -> variable@45:34 found=variable@44:48 in=static_assert@46:1
 keys  key=partial:Duplicated@31:8<n::S, void> rows=2 unaccounted=0
 keys  key=partial:Duplicated@31:8<n::S, void> place=written:nns@34:59
+keys  key=partial:Duplicated@31:8<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Duplicated@31:8<n::S, void> root[0]=n::S
 keys  key=partial:Duplicated@31:8<n::S, void> root[1]=Void<typename n::S::X, typename n::S::X>
 keys  key=partial:Mixed@21:8<n::S, void> rows=3 unaccounted=0
 keys  key=partial:Mixed@21:8<n::S, void> place=written:nns@34:15
+keys  key=partial:Mixed@21:8<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Mixed@21:8<n::S, void> root[0]=n::S
 keys  key=partial:Mixed@21:8<n::S, void> root[1]=Void<typename n::S::X, typename n::S::X, typename n::S::X>
 keys  key=partial:Nested@39:8<n::S, 1, void> rows=2 unaccounted=0
 keys  key=partial:Nested@39:8<n::S, 1, void> place=written:nns@42:15
+keys  key=partial:Nested@39:8<n::S, 1, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Nested@39:8<n::S, 1, void> root[0]=n::S
 keys  key=partial:Nested@39:8<n::S, 1, void> root[1]=sizeof(typename S::X)
 keys  key=partial:Nested@39:8<n::S, 1, void> root[2]=Void<typename n::S::X>
 keys  key=partial:Single@17:8<Missing, void> rows=1 unaccounted=0 failed
 keys  key=partial:Single@17:8<Missing, void> fail=sema_typename_nested_not_found at=17:40
 keys  key=partial:Single@17:8<Missing, void> place=written:nns@33:39
+keys  key=partial:Single@17:8<Missing, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Single@17:8<Missing, void> root[0]=Missing
 keys  key=partial:Single@17:8<Missing, void> root[1]=failed
 keys  key=partial:Single@17:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Single@17:8<n::S, void> place=written:nns@33:15
+keys  key=partial:Single@17:8<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Single@17:8<n::S, void> root[0]=n::S
 keys  key=partial:Single@17:8<n::S, void> root[1]=Void<typename n::S::X>
 keys  key=partial:Whole@27:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Whole@27:8<n::S, void> place=written:nns@34:37
+keys  key=partial:Whole@27:8<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Whole@27:8<n::S, void> root[0]=n::S
 keys  key=partial:Whole@27:8<n::S, void> root[1]=Void<typename n::S::X>
 keys  key=partial:variable@45:34<n::S, void> rows=1 unaccounted=0

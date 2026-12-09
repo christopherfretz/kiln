@@ -220,15 +220,30 @@ impl Sema<'_, '_> {
             let e = self.act_on_full_expr(e);
             return self.builder().return_stmt(Some(e), None, loc);
         }
-        let ret_place = self.decl_type_place(fdecl);
-        let e = self.with_selection_place(ret_place, |s| {
+        let ret_collecting = self.push_attempt_collector();
+        let e = self.with_selection_place(None, |s| {
             let e = s.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
             // clang `checkExprLifetime` for a return: a returned
             // `std::initializer_list`'s backing array is a local temporary
             // ([dcl.init.list]/6).
             s.check_return_lifetime(e, ret);
+            if !s.is_err_expr(e) {
+                s.warn_new_returns_null(fdecl, e, loc);
+            }
             s.act_on_full_expr(e)
         });
+        let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !ret_attempts.is_empty() {
+            if let Some(place) = self.udc_performer_of_new_expr(e) {
+                self.attach_selection_attempts_held(place, ret_attempts);
+            } else {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                    ret_attempts,
+                );
+            }
+        }
         self.builder().return_stmt(Some(e), None, loc)
     }
 
@@ -924,13 +939,10 @@ impl Sema<'_, '_> {
             // instantiation ([temp.dep.expr]/3).
             return self.dependent_auto(ty);
         }
-        let deduced = if self.ast.exprs.get(e).ty() == QualType::OVERLOAD {
-            None
-        } else {
-            self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr).ok()
-        };
-        if let Some(t) = deduced {
-            return t;
+        match self.deduce_auto(ty, &[Some(e)], crate::templ::auto::AutoInit::Expr) {
+            Ok(t) => return t,
+            Err(crate::templ::auto::AutoFail::Error) => return QualType::ERROR,
+            Err(_) => {}
         }
         let msg = self
             .diag(DiagId::sema_auto_expr_deduction_failure, loc)

@@ -266,9 +266,12 @@ impl Sema<'_, '_> {
                     invalid = true;
                 }
                 // A declaration with no type (`S::m;`, after "a type
-                // specifier is required") is invalid and merged with
-                // nothing (clang's `MergeVarDecl`; WP-411).
-                Some(_) if ds.type_error || !ds.has_type_specifier() => invalid = true,
+                // specifier is required") or an error type (e.g. from an
+                // ambiguous current-instantiation rebuild) is invalid and
+                // merged with nothing (clang's `MergeVarDecl`; WP-411).
+                Some(_) if ds.type_error || !ds.has_type_specifier() || self.is_error_type(ty) => {
+                    invalid = true;
+                }
                 Some(p) if self.kind_of(p) == DeclKind::Var => {
                     let p = self.ast.latest(p);
                     let first_p = self.ast.first(p);
@@ -750,7 +753,7 @@ impl Sema<'_, '_> {
         r: DeclId,
         specs: &[BaseSpecInfo],
         inst: &[Vec<kiln_ast::AnnId>],
-        places: &[Option<kiln_ast::written_refs::SelectionPlace>],
+        places: &[Option<crate::performer::Performer>],
     ) -> bool {
         if specs.is_empty() {
             return true;
@@ -808,8 +811,8 @@ impl Sema<'_, '_> {
                 .get(si)
                 .copied()
                 .flatten()
-                .or_else(|| self.base_place(r, s.loc))
-                .or_else(|| self.base_type_place(r, b));
+                .or_else(|| self.base_performer(r, s.loc))
+                .or_else(|| self.base_type_performer(r, b));
             // clang `CheckBaseSpecifier`'s `RequireCompleteType`: a base
             // whose instantiation fails here is dropped, quietly; lookup
             // in the derived class does not find its members.
@@ -820,11 +823,10 @@ impl Sema<'_, '_> {
                 && self.with_selection_place(base_place, |sema| sema.require_complete(s.ty, s.loc));
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !attempts.is_empty() {
-                if let Some(p) = base_place {
-                    self.attach_selection_attempts(p, attempts);
-                } else {
-                    self.propagate_selection_attempts(attempts);
-                }
+                let place = base_place.unwrap_or(crate::performer::Performer::unswept(
+                    crate::performer::SiteKind::TypeHead,
+                ));
+                self.attach_selection_attempts(place, attempts);
             }
             if failed {
                 self.invalidate_defining(r);
@@ -952,22 +954,32 @@ impl Sema<'_, '_> {
     /// initialized to the parameter type, its own full-expression.
     pub(crate) fn attach_default_arg(&mut self, p: DeclId, e: kiln_ast::ExprId) {
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        let c = self.defer_default_arg_uses(|s| {
-            let c = if s.is_dependent_class_param(pty) {
-                // Converted at instantiation, as for a variable of that
-                // type (`dependent_init_form`).
-                e
-            } else if s.is_error_type(pty) || s.ast.types.is_dependent(pty) {
-                let loc = s.ast.exprs.get(e).loc();
-                s.perform_init(pty, crate::init::Initializer::Expr(e), loc, false)
-            } else {
-                let note = s.param_decl_note(p);
-                let ploc = s.ast.decls.get(p).loc();
-                s.convert_default_arg(e, pty, ploc, note)
-            };
-            s.note_default_init_full_expr();
-            s.act_on_full_expr(c)
+        let ploc = self.ast.decls.get(p).loc();
+        let param_perf = self.decl_type_performer(p);
+        let param_place = param_perf.is_placed().then_some(param_perf);
+        let collecting = self.push_attempt_collector();
+        let c = self.with_selection_place(param_place, |s| {
+            s.defer_default_arg_uses(|s| {
+                let c = if s.is_dependent_class_param(pty) {
+                    // Converted at instantiation, as for a variable of that
+                    // type (`dependent_init_form`).
+                    e
+                } else if s.is_error_type(pty) || s.ast.types.is_dependent(pty) {
+                    let loc = s.ast.exprs.get(e).loc();
+                    s.perform_init(pty, crate::init::Initializer::Expr(e), loc, false)
+                } else {
+                    let note = s.param_decl_note(p);
+                    s.convert_default_arg(e, pty, ploc, note)
+                };
+                s.note_default_init_full_expr();
+                s.act_on_full_expr(c)
+            })
         });
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            let udc = self.udc_performer_of_expr(c, e);
+            self.finish_param_default_attempts(Some(p), ploc, param_place, udc, attempts);
+        }
         if !self.check_default_arg_locals(c) {
             self.invalidate(p);
         }

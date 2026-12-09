@@ -121,6 +121,7 @@ mod oven_bridge;
 pub mod overload;
 mod packed;
 mod param_attrs;
+pub mod performer;
 pub mod pragma_attr;
 mod pragma_names;
 pub mod pragma_pack;
@@ -225,7 +226,7 @@ pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
-pub use written_keys::ShadowFailedRepeat;
+pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery
@@ -486,7 +487,7 @@ pub struct Sema<'a, 'sm> {
     /// default on; WP-808): off, the sized global `operator delete` and
     /// `operator delete[]` are not declared implicitly, and a global
     /// deallocation lookup never prefers a sized one
-    /// ([`Sema::usual_delete`]).
+    /// ([`Sema::usual_delete_all`]).
     pub sized_deallocation: bool,
     /// Aligned allocation (clang `LangOptions::AlignedAllocation`, on from
     /// C++17; `-f[no-]aligned-allocation`, `-f[no-]aligned-new`; WP-1487):
@@ -931,6 +932,11 @@ pub struct Sema<'a, 'sm> {
     /// known to be non-dependent ([temp.dep.candidate]), and ADL applies
     /// (spec/sema-overload.md §2.2).
     pub(crate) deferring_call_ref: bool,
+    /// Set while [`Sema::resolve_single_template_id`] builds the reference
+    /// to an early-resolved function template-id, carrying its
+    /// `UnresolvedLookupExpr`: its provisional use effects wait in
+    /// `special.pending_tid_uses` until committed or dropped (WP-4832).
+    pub(crate) deferring_template_id_use: Option<ExprId>,
     /// Set by [`Sema::act_on_call_name`] for a callee the parser
     /// classified; taken by the id-expression it builds.
     pub(crate) classified_call_ref: bool,
@@ -1055,6 +1061,14 @@ pub struct Sema<'a, 'sm> {
     /// proves a failed instantiation step was diagnosed
     /// ([`Sema::failure_mark`]; spec/sema-templates.md §4.6, WP-1054).
     pub(crate) failures: std::cell::Cell<u64>,
+    /// Non-captured, non-SFINAE-trapped error or SFINAE-failure-class
+    /// diagnostics (`DiagClass::Error`, `is_default_error()`, or
+    /// `is_sfinae_failure()`) seen by [`Sema::emit`], regardless of mapped
+    /// severity (such as downgraded `-Wno-error=...` or suppressed `-Wno-...`).
+    /// Keeps `alias_cache` from caching recovered or SFINAE-failing alias
+    /// substitutions without inhibiting caching of clean aliases whose body
+    /// ran a nested SFINAE probe (WP-4828).
+    pub(crate) emitted_failures: std::cell::Cell<u64>,
     /// The parser's nesting depth of GNU `__extension__`. It silences
     /// default-off extension diagnostics in this scope (clang's
     /// `ExtensionRAIIObject` and `AllExtensionsSilenced`).
@@ -1094,6 +1108,10 @@ pub struct Sema<'a, 'sm> {
     /// The null dereferences warned about per instantiation context
     /// (`queue_null_deref`).
     pub(crate) null_deref_seen: kiln_source::fx::FxHashSet<(ExprId, u64)>,
+    /// Pre-C++20 references to non-addressable `std` functions already warned
+    /// about (`diagnose_non_addressable_std_fn`), avoiding duplicate warnings
+    /// when a single expression is checked at both conversion and decay.
+    pub(crate) std_non_addr_warned: kiln_source::fx::FxHashSet<ExprId>,
     /// The warnings of the list being checked in a template definition,
     /// collected for `designator_rewarn`.
     pub(crate) designator_pending: Option<Vec<Diag>>,
@@ -1134,10 +1152,14 @@ pub struct Sema<'a, 'sm> {
     /// (spec/sema.md "Deprecation warnings").
     pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
     /// The open deprecation delay points: the context each was opened in.
-    pub(crate) depr_points: Vec<DeclId>,
+    pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
     /// in that declaration's context for deprecation.
     pub(crate) depr_init: Option<DeclId>,
+    /// The static data member whose in-class initializer is being parsed:
+    /// suppresses deprecation/availability warnings in its context without
+    /// making the class member a module-exposure owner ([basic.link]/15.1.2).
+    pub(crate) member_depr_init: Option<DeclId>,
     /// The next delay point drops its checks (the declaration of an
     /// explicit instantiation or specialization; [`Sema::exempt_next_delayed_access`]).
     pub(crate) exempt_next_delay: bool,
@@ -1827,6 +1849,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             empty_loop_bodies: kiln_source::fx::FxHashMap::default(),
             group_placeholders: kiln_source::fx::FxHashMap::default(),
             deferring_call_ref: false,
+            deferring_template_id_use: None,
             classified_call_ref: false,
             declarator_int_recovery: false,
             declarator_declares_fn: false,
@@ -1857,6 +1880,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             trailing_notes: std::cell::RefCell::new(Vec::new()),
             omitted_inits: Vec::new(),
             failures: std::cell::Cell::new(0),
+            emitted_failures: std::cell::Cell::new(0),
             extensions_silenced: std::cell::Cell::new(0),
             designator_rewarn: kiln_source::fx::FxHashMap::default(),
             null_deref_rewarn: kiln_source::fx::FxHashMap::default(),
@@ -1865,6 +1889,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             any_diagnose_if: false,
             diagnose_if_recheck: kiln_source::fx::FxHashMap::default(),
             null_deref_seen: kiln_source::fx::FxHashSet::default(),
+            std_non_addr_warned: kiln_source::fx::FxHashSet::default(),
             designator_pending: None,
             designated_depth: 0,
             written_lists: kiln_source::fx::FxHashMap::default(),
@@ -1878,6 +1903,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_deprecations: Vec::new(),
             depr_points: Vec::new(),
             depr_init: None,
+            member_depr_init: None,
             exempt_next_delay: false,
             explicit_conv: false,
             cast_ignores_base_access: false,
@@ -2078,11 +2104,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 id.kind() == DiagKind::Extension && !(is_sfinae_failure(id) && self.sfinae_traps())
             })
         {
+            if !self.sfinae_traps()
+                && !self.diag_capture.borrow().as_ref().is_some_and(|c| self.capture_holds(c))
+                && d.id().is_some_and(is_sfinae_failure)
+            {
+                self.emitted_failures.set(self.emitted_failures.get() + 1);
+            }
             return;
         }
-        if d.id().is_some_and(|id| {
-            id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
-        }) {
+        let is_failure = d.id().is_some_and(is_failure_diag);
+        if is_failure {
             self.failures.set(self.failures.get() + 1);
             for &o in self.omitted_inits.iter().rev() {
                 d = d.with_note(self.omitted_init_note(o));
@@ -2179,6 +2210,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         inst_notes.extend(synth_notes);
         inst_notes.extend(outer);
         d.prepend_notes(inst_notes);
+        if is_failure {
+            self.emitted_failures.set(self.emitted_failures.get() + 1);
+        }
         d.emit(self.diags);
     }
 
@@ -2786,4 +2820,10 @@ fn is_sfinae_failure(id: DiagId) -> bool {
             | DiagId::sema_qualified_ctor_name_despite_keyword
             | DiagId::sema_writable_string_conversion
     )
+}
+
+/// Whether `id` counts as a failure diagnostic regardless of mapped severity
+/// (an error, default-error warning, or SFINAE-failure-class diagnostic).
+fn is_failure_diag(id: DiagId) -> bool {
+    id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
 }

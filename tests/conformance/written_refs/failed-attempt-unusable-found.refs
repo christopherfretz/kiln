@@ -78,37 +78,44 @@ keys  key=partial:HasAlias@27:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasAlias@27:8<X, void> fail=child child=alias:TypeOf@23:25<X>
 keys  key=partial:HasAlias@27:8<X, void> delegation=alias:TypeOf@23:25<X>
 keys  key=partial:HasAlias@27:8<X, void> place=written:nns@65:16
+keys  key=partial:HasAlias@27:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasAlias@27:8<X, void> root[0]=X
 keys  key=partial:HasAlias@27:8<X, void> root[1]=failed
 keys  key=partial:HasDefault@34:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasDefault@34:8<X, void> fail=child child=default:DefaultHolder@30:8<X>#1
 keys  key=partial:HasDefault@34:8<X, void> delegation=default:DefaultHolder@30:8<X>#1
 keys  key=partial:HasDefault@34:8<X, void> place=written:nns@66:16
+keys  key=partial:HasDefault@34:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasDefault@34:8<X, void> root[0]=X
 keys  key=partial:HasDefault@34:8<X, void> root[1]=failed
 keys  key=partial:HasMemberVal@46:8<X, void> rows=2 unaccounted=0 failed
 keys  key=partial:HasMemberVal@46:8<X, void> fail=sema_member_type_via_access at=46:53
 keys  key=partial:HasMemberVal@46:8<X, void> place=written:nns@68:16
+keys  key=partial:HasMemberVal@46:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasMemberVal@46:8<X, void> root[0]=X
 keys  key=partial:HasMemberVal@46:8<X, void> root[1]=failed
 keys  key=partial:HasNestedQual@53:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:HasNestedQual@53:8<X, void> fail=sema_expected_class_or_namespace at=53:44
 keys  key=partial:HasNestedQual@53:8<X, void> not-reached=after-failure at=53:50
 keys  key=partial:HasNestedQual@53:8<X, void> place=written:nns@69:16
+keys  key=partial:HasNestedQual@53:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasNestedQual@53:8<X, void> root[0]=X
 keys  key=partial:HasNestedQual@53:8<X, void> root[1]=failed
 keys  key=partial:HasStructTag@60:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:HasStructTag@60:8<X, void> fail=sema_use_with_wrong_tag at=60:41
 keys  key=partial:HasStructTag@60:8<X, void> place=written:nns@70:16
+keys  key=partial:HasStructTag@60:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasStructTag@60:8<X, void> root[0]=X
 keys  key=partial:HasStructTag@60:8<X, void> root[1]=failed
 keys  key=partial:HasTemplate@39:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:HasTemplate@39:8<X, void> fail=sema_template_kw_refers_to_non_template at=39:51
 keys  key=partial:HasTemplate@39:8<X, void> place=written:nns@67:16
+keys  key=partial:HasTemplate@39:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasTemplate@39:8<X, void> root[0]=X
 keys  key=partial:HasTemplate@39:8<X, void> root[1]=failed
 keys  key=partial:HasType@21:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:HasType@21:8<X, void> fail=sema_typename_nested_not_type at=21:38
 keys  key=partial:HasType@21:8<X, void> place=written:nns@64:16
+keys  key=partial:HasType@21:8<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasType@21:8<X, void> root[0]=X
 keys  key=partial:HasType@21:8<X, void> root[1]=failed
