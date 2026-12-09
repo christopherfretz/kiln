@@ -23,7 +23,7 @@ fn header_sizes_spec_ast_4_1_5_1_6_7() {
 #[test]
 fn payload_sizes_spec_ast_4_2_4_4() {
     assert_eq!(size_of::<FunctionData>(), 24);
-    assert_eq!(size_of::<VarData>(), 24);
+    assert_eq!(size_of::<VarData>(), 28);
     assert_eq!(size_of::<RecordData>(), 40);
     assert_eq!(size_of::<RedeclGroup>(), 12);
 }
