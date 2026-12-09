@@ -14,6 +14,10 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/declarator_ids.rs"]
+mod declarator_ids;
+#[path = "written_refs/expr_ids.rs"]
+mod expr_ids;
 #[path = "written_refs/namespace_routes.rs"]
 mod namespace_routes;
 #[path = "written_refs/udir_paths.rs"]
@@ -8522,6 +8526,34 @@ fn explicit_args_template_id_value_routes_complete() {
         }
     }
     assert!(saw_subst, "expected keyed SubstRef row for HasRetarget<int>");
+
+    // WP-4970: unqualified overloaded member function templates retargeted by
+    // `[over.over]` (member-retarget branch of `repoint_written_name`):
+    // non-template class gets complete empty routes (`routes=none`), while the
+    // dependent-base variant stays fail-closed `Incomplete`.
+    for line in [245u32, 246] {
+        let id = expr_on(line, "m");
+        let entity = refs.get(id).entity.expect("retargeted member entity");
+        assert_eq!(
+            line_col(&sm, ast.decls.get(entity).loc()).0,
+            243,
+            "member retarget line {line} must point to two-parameter overload ({})",
+            qname(entity)
+        );
+        assert_eq!(refs.route_state(id), RouteState::Complete, "member retarget line {line}");
+        assert!(refs.routes(id).is_empty(), "member retarget line {line}");
+    }
+    let dep_retarget_bm = expr_on(255, "bm");
+    let bm_entity = refs.get(dep_retarget_bm).entity.expect("retargeted dependent-base entity");
+    assert_eq!(
+        line_col(&sm, ast.decls.get(bm_entity).loc()).0,
+        251,
+        "dependent-base retarget must point to two-parameter overload ({})",
+        qname(bm_entity)
+    );
+    assert_eq!(refs.route_state(dep_retarget_bm), RouteState::Incomplete);
+    assert!(refs.routes(dep_retarget_bm).is_empty());
+    assert!(refs.get(dep_retarget_bm).would_be_dependent());
 }
 
 /// WP-3885: direct (non-overloaded) unqualified calls (block-scope using,
@@ -12661,16 +12693,35 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
-    use kiln_ast::written_refs::SubstKind;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
-    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_misses(
+    // WP-4979: `PDepAgg<int>`'s failed designator commits a failed partial
+    // key with an unresolved row, so only keys off keep the miss.
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_distinct_misses(
         "wp4256.cpp",
         WP4256_DESIG_SRC,
         &["spec-miss  18:57 spec=PDepAgg@18:27 frame=discarded-no-key"],
+        &[],
     );
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    // WP-4979: `PDepAgg<int>`, `<NonAgg>` and `<Other>` each commit a failed
+    // partial key whose one row is the unresolved designator.
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 10);
+    let failed: Vec<_> = keys
+        .iter()
+        .filter(|(_, k)| k.kind == SubstKind::PartialMatch && k.outcome == SubstOutcome::Failed)
+        .collect();
+    assert_eq!(failed.len(), 3, "expected 3 failed PDepAgg keys\n{dump_on}");
+    for (kid, _) in &failed {
+        let rows = t.subst_rows(*kid);
+        assert!(
+            rows.len() == 1
+                && rows[0].entity.is_none()
+                && t.get(rows[0].entry).role == RefRole::Designator,
+            "failed key {kid:?} must hold one unresolved designator row\n{dump_on}"
+        );
+    }
     let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
     assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
     assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");

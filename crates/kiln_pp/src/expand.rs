@@ -4,15 +4,14 @@
 //! macros ([cpp.predefined]). A port of clang's `TokenLexer`,
 //! `MacroArgs` and `PPMacroExpansion`.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagId};
 use kiln_lex::{Encoding, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
 use kiln_source::{ExpansionKind, Loc, Span};
 
 use crate::builtin::{Builtin, TargetQuery};
-use crate::macros::MacroDef;
+use crate::macros::{Flag, MacroDef};
 use crate::preprocessor::{Def, Frame, MacroFrame, Preprocessor, eof_tok};
 use crate::record::{EntryKind, ExpFlags, RecordFlags};
 use crate::tok::{PpFlags, PpTok};
@@ -247,11 +246,11 @@ impl Preprocessor<'_, '_> {
                 def_start: Loc::INVALID,
                 def_len: 0,
                 builtin: Some(b),
-                enabled: Cell::new(true),
-                used: Cell::new(false),
-                allow_redef: Cell::new(false),
+                enabled: Flag::new(true),
+                used: Flag::new(false),
+                allow_redef: Flag::new(false),
             };
-            let def = Rc::new(def);
+            let def = Arc::new(def);
             self.record_macro_event(name, Some(&def), Loc::INVALID);
             self.macros.map.insert(name, def);
         }
@@ -281,7 +280,7 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn handle_identifier(&mut self, mut t: PpTok) -> Option<PpTok> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
-        let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        let def: Def = Arc::clone(self.macros.get_rc(s)?);
         self.record_macro_use(s, t.tok.span.lo);
         self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
@@ -326,7 +325,7 @@ impl Preprocessor<'_, '_> {
             self.macro_history_expansion(t.tok.span, def);
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
             if full {
-                self.rec_builtin = Some((Rc::clone(def), parent));
+                self.rec_builtin = Some((Arc::clone(def), parent));
             }
             return self.expand_builtin(t, b);
         }
@@ -385,9 +384,9 @@ impl Preprocessor<'_, '_> {
             if let Some(s) = r.ident() {
                 self.shadow_mention(s, r.tok.span.lo);
                 if let Some(nd) = self.macros.get_rc(s) {
-                    if !nd.enabled.get() || Rc::ptr_eq(nd, def) {
+                    if !nd.enabled.get() || Arc::ptr_eq(nd, def) {
                         r.pf.insert(PpFlags::NO_EXPAND);
-                        if !Rc::ptr_eq(nd, def) || def.function_like {
+                        if !Arc::ptr_eq(nd, def) || def.function_like {
                             self.diag_disabled(r.tok.span);
                         }
                     }
@@ -435,7 +434,7 @@ impl Preprocessor<'_, '_> {
         self.frames.push(Frame::Macro(MacroFrame {
             toks,
             idx: 0,
-            def: Some(Rc::clone(def)),
+            def: Some(Arc::clone(def)),
             at_sol: sol,
             has_ls: ls,
             next_gets_space,
@@ -1564,6 +1563,7 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
                 self.shadow_counter();
+                self.rec_volatile(t.tok.span.lo, false);
             }
             Builtin::FltEvalMethod => {
                 let _ = write!(text, "{}", self.features.flt_eval_method());

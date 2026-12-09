@@ -1809,7 +1809,25 @@ pub enum MacroState { Undefined, Defined(u32) }
     namespace, or adds or removes an alias, a type, a using-declaration
     or a using-directive. A lookup that walks a directive whose written
     name may change is `NsViewError::Unanswerable(directive)`; a
-    using-declaration's set is `NotRecomputed`. Moving functions and
+    using-declaration's set is `NotRecomputed`. Under an exact-site view
+    (`NamespaceLookupAt`, without an in-place rename, WP-4969), when the
+    coarse name-touch check flags a `UsingDirective`, `NamespaceAlias`,
+    or namespace-qualified `Using` declaration, kiln verifies its written
+    namespace path at its exact point of declaration (or paste site when
+    added via `add`) under the counterfactual view itself
+    (`[namespace.udir]`, `[basic.lookup.unqual]`, `[basic.lookup.qual]`,
+    using `LookupKind::Namespace` for the terminal component of a
+    using-directive or namespace alias and `LookupKind::Nested` for
+    qualifier components): if the path still unambiguously denotes the
+    original target namespace (for example, `using namespace llvm; using
+    namespace detail;` when a second root holding `acme::detail` is
+    unnominated in `new_ns` or nominated only after `using namespace
+    detail;`), the directive/alias/qualifier is certified safe so later
+    lookups at queried points report real ambiguities (`Ambiguous` /
+    `QualifierUnstable`) rather than `Unanswerable`; if the written
+    path is ambiguous, names another namespace or nothing, encounters an
+    unplaced edit, or cycles, it is refused (`Unanswerable(decl)` /
+    `NotRecomputed`). Moving functions and
     variables refuses only as stated above: a possible conflict or
     redeclaration in the new namespace (with a friend a moved class
     carries there too), a partial move, a variable moved apart from the
@@ -6910,7 +6928,32 @@ all of these hold, and inexact otherwise (it fails closed):
 - **All its tokens are kept.** A name of more than one token that is
   no longer all in the window (longer than 32 tokens, `operator
   decltype(1+1+...)`, or recorded after 32 more were consumed) is
-  inexact whatever its text; one token is exact.
+  inexact whatever its text; one token is exact. A declarator-id's
+  entry is made only with its declaration, after the parameters,
+  attributes, exception specification, trailing return type,
+  requires-clause and body, so the parser measures an
+  operator-function-id, literal-operator-id or conversion-function-id
+  declarator-id when it finishes the name (`Declarator::id_written`,
+  `Sema::measure_written_name`, WP-4973), and an operator or literal
+  operator template-id's name before its template arguments: what
+  follows the name never makes its entry inexact (`Big
+  detail::operator+(const Big &a, long b) { ... }` with any body
+  covers `operator+`, `written_refs/declarator-id-long-tail.cpp`).
+  Every other declarator-id entry is one token. The same holds for
+  every other name recorded after the parser reads past it: an
+  expression or member name is measured when the parser notes it
+  (`Parser::note_wname`), before an operator or literal-operator
+  template-id's template arguments (`d::operator^<T>(a, b)`,
+  `s.operator()<T>(x)`, `p->template operator()<T>()`,
+  `&d::operator^<T>`, `d::operator""_t<'1'>()`); a using-declarator
+  before the attributes after it (`using d::B::operator/
+  __attribute__((...))`); `delete[]` before its operand
+  (`written_refs/expression-name-long-tail.cpp`). An operator recorded
+  after its right operand or its arguments is one token, measured by
+  `Sema::token_end` (`.*` and the digraphs `<:`, `:>`, `<%`, `%>`, `%:`,
+  `%:%:` are one token each, [lex.digraph]). A GNU attribute after a
+  conversion-type-id belongs to its type-specifier-seq, so it is part
+  of the name (`using B::operator int __attribute__((unused))`).
 - **Each gap is blank.** Between two neighbouring tokens,
   `SourceManager::gap_range` (spec/source.md "Ranges in one location
   space") must find one space holding both, in order, and the text
@@ -12979,7 +13022,20 @@ replay failure on a semantically completed alias, dependent arguments, a
 `SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
 per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 `1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
-prevent committing an attempt key. A `Failed` key carries its reached rows
+prevent committing an attempt key. A failed nested-name-specifier component
+whose qualifier chain was fully bound at the definition (every component
+recorded with its entity and none dependent, such as `::lib::id<...>` or
+`lib::O::In<...>` wrapping a failed `typename C::iterator`) is not an
+unsupported lookup: the failure was recorded at the inner entry, so the
+attempt keeps its scope and commits the same key as the unqualified
+spelling (WP-4979). A dependent field designator that fails in SFINAE
+(a non-aggregate, or no such field) records an unresolved designator row in
+the attempt's key rather than poisoning it. A failed `Deduction` or
+`PartialMatch` attempt whose scope buffered evidence (a row, delegation or
+miss) but commits no key although none of a new closure, a diagnosed error,
+the depth limit, dependent arguments, a shadow replay or the attempt-key
+table limit applies — that is, it lost its key to a recording gap such as a
+poisoned scope — charges one miss to its recording enclosing key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field records the
@@ -13162,7 +13218,10 @@ from the row store (committed `WrittenRefs` rows and open committing `KeyScope`
 buffers) rather than reading `recorded_lookups` or `charged_lookups`—and actual
 `WrittenRefs` rows/`SpecMiss` entries without consulting `kept_reached`); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
-them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
+them; reports such a key-less failed `Deduction` or `PartialMatch` attempt
+(evidence buffered, withheld only by a recording gap) that charged no
+recording enclosing key, since at top level nothing reads it (WP-4979); and
+shadow-compares `Skip` repeats of committed failed `PartialMatch`,
 `Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,
 repeat-only or reordered delegations, or omitted non-`Deduction` delegations
 (e.g. `census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
@@ -13589,9 +13648,12 @@ special-member, type-trait, and partial-specialization match attempts:
   `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
   `cargo xtask written-refs census --check` and
   `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
-  `conformance-keys-sweep`): a count may only fall, an unlisted reason with
+  `conformance-keys-sweep <arch>`, one per host architecture): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
-  it must be removed.
+  it must be removed. The keys sweep also holds each conformance test to
+  its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
+  (WP-4965), which a CI shard can check exactly (spec/harness.md
+  "Keys-sweep ratchet").
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
