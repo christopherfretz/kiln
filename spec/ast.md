@@ -12997,8 +12997,37 @@ root (or `PartialMatch` canonical deduced arguments), and failure point
 uncovered bindings, canonical root mismatches, and their first failed
 lookup entry and child delegation, and shadow / `Deduction` repeats
 compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged (WP-4665). When a
-replayed written-lookup memo carries a miss covered by the committed
+committed key as diverged (WP-4665).
+
+These comparisons name a found function or function template modulo
+redeclaration identity (WP-4985). A run after a redeclaration of what its
+lookup finds records the declaration visible at that point, in a row's
+`entity` or `found` or in a route's `found`, while the first run recorded
+an earlier one. Two such declarations compare equal when both are
+functions or function templates with the same `Ast::first`. A
+using-shadow, and every other kind of declaration, compares by identity.
+A row's other fields, a route's kind, the looked-up names and the route
+flags compare exactly. A row's routes compare as a multiset, because a
+redeclaration can move a candidate in the newest-first order (§18.12.3).
+The rule applies to the `Deduction` repeat, to the memoized-replay row
+check, to the failed-key and `Skip` binding coverage, to the coverage test
+for `SpecUnkeyedKind` marks, and to the verifier's shadow repeat. The
+committed key keeps the rows of its first run, and nothing recorded,
+dumped, or carried in snapshots and images changes. The comparison stays
+fail-closed when the redeclaration changes the outcome. A default argument
+or default template argument that makes a candidate viable changes the
+row's entity and the failure point. A definition that deduces a return
+type or makes a call constant changes the failure point or the outcome. A
+new overload or using-declaration adds a route. A hidden friend
+redeclared at namespace scope changes its route's kind (`adl-friend` to
+`adl-ns`). Each of these still marks the key diverged. A repeated
+using-declaration is another using-shadow, so it also still marks the key
+diverged. A repeat in a PCH consumer or an importer compares with the rows
+the snapshot or declaration image carries the same way (`Ast::first` of an
+imported redeclaration is the imported first declaration). Tests:
+`tests/conformance/written_refs/attempt-redecl-repeat*.cpp`.
+
+When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of
 the miss; absent or non-matching identities retain the ordinary miss.

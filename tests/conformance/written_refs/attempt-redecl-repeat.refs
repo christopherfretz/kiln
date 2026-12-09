@@ -1,0 +1,32 @@
+15:54-15:56  type  'It' -> n::It@15:27 in=(anonymous)@15:58 how=injected
+17:48-17:54  expr  'toJSON' -> (dependent) in=n::V::V@17:78 def=0+adl
+17:48-17:54  expr  'toJSON' -> (unresolved) key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 how=adl adl-ns=n@14:11 adl-cls=n::It@15:27,n::K@19:8 adl-bring=n@14:11<-n::It@15:27,n::K@19:8 routes=adl-ns(n@14:11->n::toJSON@20:22) failed
+17:63-17:64  type  'T' -> T@17:28 in=n::V::V@17:78
+17:86-17:87  type  'T' -> T@17:28 in=(anonymous)@17:89
+18:23-18:24  type  'V' -> n::V@17:8 in=(anonymous)@18:26
+18:34-18:35  type  'V' -> n::V@17:8 in=(anonymous)@18:37
+20:20-20:21  type  'V' -> n::V@17:8 in=n::toJSON@20:22
+20:37-20:38  type  'T' -> T@20:17 in=(anonymous)@20:41
+20:35-20:36  template  'O' -> n::O@16:27 in=(anonymous)@20:41
+21:18-21:19  type  'K' -> n::K@19:8 in=x@21:21
+21:15-21:17  template  'It' -> n::It@15:27 in=x@21:21
+21:27-21:28  type  'K' -> n::K@19:8 in=y@21:30
+21:24-21:26  template  'It' -> n::It@15:27 in=y@21:30
+21:42-21:43  expr  'x' -> x@21:21 in=n::a@21:13
+21:47-21:48  expr  'y' -> y@21:30 in=n::a@21:13
+21:44-21:46  operator  '!=' -> n::It<n::K>::operator!=@15:37 in=n::a@21:13 how=member adl-ns=n@14:11 adl-cls=n::It@15:27,n::K@19:8 adl-bring=n@14:11<-n::It@15:27,n::K@19:8 routes=none search=operator!=:member+unqualified+adl(n::operator!=@18:6)
+22:20-22:21  type  'V' -> n::V@17:8 in=n::toJSON@22:22
+22:37-22:38  type  'T' -> T@22:17 in=(anonymous)@22:41
+22:35-22:36  template  'O' -> n::O@16:27 in=(anonymous)@22:41
+22:22-22:28  redecl  'toJSON' -> n::toJSON@20:22 in=n::toJSON@22:22
+23:18-23:19  type  'K' -> n::K@19:8 in=x@23:21
+23:15-23:17  template  'It' -> n::It@15:27 in=x@23:21
+23:27-23:28  type  'K' -> n::K@19:8 in=y@23:30
+23:24-23:26  template  'It' -> n::It@15:27 in=y@23:30
+23:42-23:43  expr  'x' -> x@23:21 in=n::b@23:13
+23:47-23:48  expr  'y' -> y@23:30 in=n::b@23:13
+23:44-23:46  operator  '!=' -> n::It<n::K>::operator!=@15:37 in=n::b@23:13 how=member adl-ns=n@14:11 adl-cls=n::It@15:27,n::K@19:8 adl-bring=n@14:11<-n::It@15:27,n::K@19:8 routes=none search=operator!=:member+unqualified+adl(n::operator!=@18:6)
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=17:48
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 place=written:operator@21:44
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 place=written:operator@23:44

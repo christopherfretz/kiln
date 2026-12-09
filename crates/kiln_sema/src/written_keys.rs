@@ -30,12 +30,12 @@ use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
     PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
+    RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
     SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
     SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
     SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
+use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -802,6 +802,7 @@ fn deduction_delegations_cover(
 }
 
 fn rows_cover_written_binding(
+    ast: &Ast,
     rows: &[SubstRef],
     entry: WrittenRefId,
     entity: Option<DeclId>,
@@ -810,10 +811,89 @@ fn rows_cover_written_binding(
 ) -> bool {
     rows.iter().any(|row| {
         row.entry == entry
-            && row.entity == entity
-            && row.found == found
+            && same_opt_fn_modulo_redecl(ast, row.entity, entity)
+            && same_opt_fn_modulo_redecl(ast, row.found, found)
             && (row.flags & SPEC_BUILTIN != 0) == builtin
     })
+}
+
+/// Whether `a` and `b` name the same function or function template and
+/// differ at most in which of its redeclarations lookup or overload
+/// resolution reached (spec/ast.md §18.14.12, WP-4985). A repeat of a
+/// committed identity made after a redeclaration names the declaration
+/// visible at that point. That choice says nothing about the substitution:
+/// what a redeclaration can change (a default argument, a default template
+/// argument, a definition that deduces a return type or makes a call
+/// constant, a hidden friend made visible) shows up in the outcome, the
+/// failure point, the selected entity, a route's kind or another row,
+/// which stay compared exactly. A using-shadow and every other kind of
+/// declaration compare by identity.
+fn same_fn_modulo_redecl(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    if a == b {
+        return true;
+    }
+    let is_fn = |d: DeclId| {
+        let kind = ast.decls.get(d).kind();
+        kind.is_function() || kind == DeclKind::FunctionTemplate
+    };
+    is_fn(a) && is_fn(b) && ast.first(a) == ast.first(b)
+}
+
+fn same_opt_fn_modulo_redecl(ast: &Ast, a: Option<DeclId>, b: Option<DeclId>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same_fn_modulo_redecl(ast, a, b),
+        _ => a == b,
+    }
+}
+
+/// Whether two interned route records hold the same looked-up names, flags
+/// and routes, a route's `found` compared by [`same_fn_modulo_redecl`] and
+/// its kind exactly. The routes are a set (§18.12.3: a redeclaration can
+/// move a candidate in the newest-first order), so they match as multisets.
+fn routes_equal_modulo_fn_redecl(ast: &Ast, a: Option<RouteSetId>, b: Option<RouteSetId>) -> bool {
+    let (Some(x), Some(y)) = (a, b) else { return a == b };
+    if x == y {
+        return true;
+    }
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() != ry.len()
+    {
+        return false;
+    }
+    let mut used = vec![false; ry.len()];
+    rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    })
+}
+
+/// Whether keyed rows `a` and `b` agree on every field, naming a found
+/// function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
+fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    if a == b {
+        return true;
+    }
+    let SubstRef { entry, entity, found, adl, udir, naming_class, routes, flags, how } = *a;
+    entry == b.entry
+        && adl == b.adl
+        && udir == b.udir
+        && naming_class == b.naming_class
+        && flags == b.flags
+        && how == b.how
+        && same_opt_fn_modulo_redecl(ast, entity, b.entity)
+        && same_opt_fn_modulo_redecl(ast, found, b.found)
+        && routes_equal_modulo_fn_redecl(ast, routes, b.routes)
+}
+
+/// [`subst_row_equal_modulo_fn_redecl`] over two row runs, in order.
+fn subst_rows_equal_modulo_fn_redecl(ast: &Ast, a: &[SubstRef], b: &[SubstRef]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| subst_row_equal_modulo_fn_redecl(ast, x, y))
 }
 
 /// Whether a shadow `Skip` repeat's buffered delegations are consistent with
@@ -2974,8 +3054,10 @@ impl Sema<'_, '_> {
             let same_explicit =
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
-                let rows_covered =
-                    s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
+                let committed = self.ast.written_refs.subst_rows(existing);
+                let rows_covered = s.rows.iter().all(|r| {
+                    committed.iter().any(|c| subst_row_equal_modulo_fn_redecl(&self.ast, c, r))
+                });
                 let delegs_covered = s
                     .delegations
                     .iter()
@@ -3039,6 +3121,13 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
         {
+            // A row naming another redeclaration of the same found function
+            // or function template is the same row (WP-4985).
+            let rows_differ = !subst_rows_equal_modulo_fn_redecl(
+                &self.ast,
+                self.ast.written_refs.subst_rows(existing),
+                &s.rows,
+            );
             let refs = &mut self.ast.written_refs;
             let prev = *refs.subst_key(existing);
             let same_failure = match (failure, refs.subst_fail(existing)) {
@@ -3068,7 +3157,7 @@ impl Sema<'_, '_> {
                 || s.poisoned
                 || self.inst.fatal
                 || self.diags.error_count() != s.errors
-                || refs.subst_rows(existing) != s.rows.as_slice()
+                || rows_differ
                 || refs.subst_delegations(existing) != s.delegations.as_slice()
                 || !same_failure;
             if differs {
@@ -4685,7 +4774,8 @@ impl Sema<'_, '_> {
             return;
         }
         let refs = &self.ast.written_refs;
-        let rows_differ = refs.subst_rows(existing) != s.rows.as_slice();
+        let rows_differ =
+            !subst_rows_equal_modulo_fn_redecl(&self.ast, refs.subst_rows(existing), &s.rows);
         let delegations_differ = !shadow_repeat_delegations_consistent(
             refs.subst_delegations(existing),
             s.delegations.as_slice(),
@@ -4715,19 +4805,21 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            let refs = &mut self.ast.written_refs;
-            let previous = *refs.subst_key(existing);
+            let committed = self.ast.written_refs.subst_rows(existing);
             let binding_differs = s.rows.iter().any(|r| {
                 let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
                 concrete
                     && !rows_cover_written_binding(
-                        refs.subst_rows(existing),
+                        &self.ast,
+                        committed,
                         r.entry,
                         r.entity,
                         r.found,
                         r.flags & SPEC_BUILTIN != 0,
                     )
             });
+            let refs = &mut self.ast.written_refs;
+            let previous = *refs.subst_key(existing);
             if previous.outcome != SubstOutcome::Failed
                 || binding_differs
                 || (previous.unaccounted() == Some(0)
@@ -5006,6 +5098,7 @@ impl Sema<'_, '_> {
             let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
             concrete
                 && !rows_cover_written_binding(
+                    &self.ast,
                     previous,
                     r.entry,
                     r.entity,
@@ -5049,15 +5142,16 @@ impl Sema<'_, '_> {
         // arguments. Match Skip-mode coverage against the first run's key.
         for &event in &s.events {
             if let ScopeEvent::Twin(id, kind) = event {
-                let row = refs.spec(id);
+                let row = *self.ast.written_refs.spec(id);
                 if !rows_cover_written_binding(
-                    refs.subst_rows(existing),
+                    &self.ast,
+                    self.ast.written_refs.subst_rows(existing),
                     row.entry,
                     row.entity,
                     row.found,
                     row.flags & SPEC_BUILTIN != 0,
                 ) {
-                    refs.update_spec(id, |r| r.unkeyed |= kind.bit());
+                    self.ast.written_refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                 }
             }
         }
@@ -6273,6 +6367,7 @@ impl Sema<'_, '_> {
             return;
         };
         if !rows_cover_written_binding(
+            &self.ast,
             self.ast.written_refs.subst_rows(existing),
             entry,
             entity,
@@ -6674,7 +6769,7 @@ impl Sema<'_, '_> {
         // ordinary row is restored from the conversion check.
         if self.key_scope_records(owner)
             && !s.shadow_failed
-            && rows_cover_written_binding(&s.rows, entry, entity, found, builtin)
+            && rows_cover_written_binding(&self.ast, &s.rows, entry, entity, found, builtin)
         {
             return true;
         }
@@ -6682,7 +6777,7 @@ impl Sema<'_, '_> {
         let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
             return false;
         };
-        rows_cover_written_binding(t.subst_rows(key), entry, entity, found, builtin)
+        rows_cover_written_binding(&self.ast, t.subst_rows(key), entry, entity, found, builtin)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]

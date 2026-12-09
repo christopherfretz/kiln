@@ -1,18 +1,20 @@
-files=372
-spec-misses=7
-spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 1  discarded-no-key 1
+files=377
+spec-misses=14
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 8  discarded-no-key 1
 withheld-run=136
 inert-key-commits=11
 dependent-no-account-commits=0
 failed-run-no-remark=0
+place-incomplete:  unrecorded-selection 255
+written-rows-under-declared-performer=35
 kind=alias keys=102 complete=102 no-account=0 rows=109 unkeyed=8 failed=26 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 5
   foreign: 0  expanded: 0
-kind=deduce keys=39 complete=38 no-account=0 rows=45 unkeyed=0 failed=38 rejected=1 diverged=1
-  unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+kind=deduce keys=60 complete=49 no-account=0 rows=67 unkeyed=0 failed=59 rejected=1 diverged=11
+  unaccounted by role:   expr 1
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=163 complete=149 no-account=0 rows=166 unkeyed=17 failed=12 rejected=0 diverged=3
@@ -41,6 +43,13 @@ spec-misses by template:
   misses=1 tus=1 frame=discarded-no-key template=PDepAgg
   misses=1 tus=1 frame=instantiation template=R
   misses=1 tus=1 frame=committed-repeat template=probe
+  misses=1 tus=1 frame=committed-repeat template=q1
+  misses=1 tus=1 frame=committed-repeat template=q2
+  misses=1 tus=1 frame=committed-repeat template=q3
+  misses=1 tus=1 frame=committed-repeat template=q4
+  misses=1 tus=1 frame=committed-repeat template=q5
+  misses=1 tus=1 frame=committed-repeat template=q6n::V::V
+  misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
   kind=partial unaccounted=4 no-account=0 tus=2 template=PP
   kind=sat unaccounted=4 no-account=0 tus=2 template=LocalDestructible
@@ -105,6 +114,16 @@ unaccounted leaves by template family:
   kind=sat unaccounted=2 no-account=0 tus=2 template=j
   kind=sat unaccounted=2 no-account=0 tus=2 template=nested
   kind=deduce unaccounted=1 no-account=0 tus=1 template=probe
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q1
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q10
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q2
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q3
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q4
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q5
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q6n::V::V
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q7
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q8
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q9
   kind=default unaccounted=1 no-account=0 tus=1 template=HasSize
   kind=default unaccounted=1 no-account=0 tus=1 template=R
   kind=default unaccounted=1 no-account=0 tus=1 template=soundness::UseCmp
@@ -169,5 +188,15 @@ unaccounted leaves by template family:
 diverged keys by template:
   kind=default keys=2 tus=2 template=Sel
   kind=deduce keys=1 tus=1 template=probe
+  kind=deduce keys=1 tus=1 template=q1
+  kind=deduce keys=1 tus=1 template=q10
+  kind=deduce keys=1 tus=1 template=q2
+  kind=deduce keys=1 tus=1 template=q3
+  kind=deduce keys=1 tus=1 template=q4
+  kind=deduce keys=1 tus=1 template=q5
+  kind=deduce keys=1 tus=1 template=q6n::V::V
+  kind=deduce keys=1 tus=1 template=q7
+  kind=deduce keys=1 tus=1 template=q8
+  kind=deduce keys=1 tus=1 template=q9
   kind=default keys=1 tus=1 template=HasSize
   kind=nttp-type keys=1 tus=1 template=Nt
