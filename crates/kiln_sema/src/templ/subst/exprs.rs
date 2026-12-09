@@ -1753,7 +1753,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier).is_some();
             let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
             self.note_deferred_this(None, this_at);
-            return Ok(self.sema.rebuild_member_destructor(base, ty, qualified, loc, op, arrow));
+            let dtor_place = self.sema.expr_row_performer(e);
+            return Ok(self.sema.with_selection_place(dtor_place, |s| {
+                s.rebuild_member_destructor(base, ty, qualified, loc, op, arrow)
+            }));
         }
         // `this->B::f()` keeps its qualifier (no virtual call).
         let q = self

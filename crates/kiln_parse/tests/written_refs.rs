@@ -29079,7 +29079,10 @@ void inst_nondep() { tmpl_nondep<int>(); }
 /// completion `PartialMatch` keys to the destructor's `written:member` row (or
 /// refuse `~decltype(...)` with `unswept:type-head`), while nested decoy
 /// template arguments inside a destructor template-id attach strictly to their
-/// own inner `written:template` row across C++17, C++20, and C++23.
+/// own inner `written:template` row across C++17, C++20, and C++23. The same
+/// non-dependent calls in a function template or a member of a class template
+/// / member function template, implicitly or explicitly instantiated, link the
+/// instantiation's repeat at that row as `spec-entry:member ... in=<spec>`.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn selection_place_member_destructor_calls_and_decoy_args() {
@@ -29117,6 +29120,40 @@ void decoy_unqual(P<T13*, 8>* p) { p->~P<T13*, sizeof(SP<T14*>)>(); }
 void decoy_qual(P<T15*, 8>* p) { p->P<T15*, sizeof(SP<T16*>)>::~P<T15*, sizeof(SP<T17*>)>(); }
 void decoy_pseudo(int* ip) { ip->IntN<sizeof(SP<T18*>)>::~IntN<sizeof(SP<T19*>)>(); }
 struct Derived : SP<T20*> { void f() { SP<T20*>::~SP(); } };
+struct T21 {}; struct T22 {}; struct T23 {}; struct T24 {}; struct T25 {}; struct T26 {};
+struct T27 {}; struct T28 {}; struct T29 {}; struct T30 {}; struct T31 {}; struct T32 {};
+struct T33 {}; struct T34 {}; struct T35 {}; struct T36 {};
+typedef SP<T33*> TdT33; typedef SP<T34*> TdT34;
+SP<T35*> early_t35; SP<T36*> early_t36;
+template <class U> void i_ptr_tid(SP<T21*>* p) { p->~SP<T21*>(); }
+template <class U> void e_ptr_tid(SP<T22*>* p) { p->~SP<T22*>(); }
+template <class U> void i_ptr_bare(SP<T23*>* p) { p->~SP(); }
+template <class U> void e_ptr_bare(SP<T24*>* p) { p->~SP(); }
+template <class U> void i_ref_tid(SP<T25*>& r) { r.~SP<T25*>(); }
+template <class U> void e_ref_tid(SP<T26*>& r) { r.~SP<T26*>(); }
+template <class U> void i_qual_tid(SP<T27*>* p) { p->SP<T27*>::~SP<T27*>(); }
+template <class U> void e_qual_tid(SP<T28*>* p) { p->SP<T28*>::~SP<T28*>(); }
+template <class U> struct IMem { void f(SP<T29*>* p) { p->~SP<T29*>(); } };
+template <class U> struct EMem { void f(SP<T30*>* p) { p->~SP<T30*>(); } };
+struct IMemTpl { template <class U> void f(SP<T31*>* p) { p->~SP<T31*>(); } };
+struct EMemTpl { template <class U> void f(SP<T32*>* p) { p->~SP<T32*>(); } };
+template <class U> void i_typedef(SP<T33*>* p) { p->~TdT33(); }
+template <class U> void e_typedef(SP<T34*>* p) { p->~TdT34(); }
+template <class U> void i_early(SP<T35*>* p) { p->~SP<T35*>(); }
+template <class U> void e_early(SP<T36*>* p) { p->~SP<T36*>(); }
+void use_implicit(SP<T21*>* a, SP<T23*>* b, SP<T25*>& c, SP<T27*>* d,
+                  SP<T29*>* e, SP<T31*>* g, SP<T33*>* h, SP<T35*>* k) {
+  i_ptr_tid<int>(a); i_ptr_bare<int>(b); i_ref_tid<int>(c); i_qual_tid<int>(d);
+  IMem<int>().f(e); IMemTpl().f<int>(g); i_typedef<int>(h); i_early<int>(k);
+}
+template void e_ptr_tid<int>(SP<T22*>*);
+template void e_ptr_bare<int>(SP<T24*>*);
+template void e_ref_tid<int>(SP<T26*>&);
+template void e_qual_tid<int>(SP<T28*>*);
+template void EMem<int>::f(SP<T30*>*);
+template void EMemTpl::f<int>(SP<T32*>*);
+template void e_typedef<int>(SP<T34*>*);
+template void e_early<int>(SP<T36*>*);
 ";
 
     let col_of = |line: u32, needle: &str| -> u32 {
@@ -29311,6 +29348,70 @@ struct Derived : SP<T20*> { void f() { SP<T20*>::~SP(); } };
                     format!("written:nns@t.cpp:31:{}", rcol_of(31, "SP<T20")),
                 ],
             );
+            // Lines 37-52: the same non-dependent calls inside templates,
+            // instantiated implicitly (`use_implicit`, lines 53-57) and
+            // explicitly (`template void ...;`, lines 58-65): the
+            // instantiation's class completion repeat links at the
+            // destructor's own row in the specialization.
+            // (arg, line, destructor needle, `in=` specialization, its name needle, extra places)
+            let spec_cases = vec![
+                ("<T21 *>", 37, "~SP", "i_ptr_tid<int>", "i_ptr_tid(", vec![]),
+                ("<T22 *>", 38, "~SP", "e_ptr_tid<int>", "e_ptr_tid(", vec![]),
+                ("<T23 *>", 39, "~SP", "i_ptr_bare<int>", "i_ptr_bare(", vec![]),
+                ("<T24 *>", 40, "~SP", "e_ptr_bare<int>", "e_ptr_bare(", vec![]),
+                ("<T25 *>", 41, "~SP", "i_ref_tid<int>", "i_ref_tid(", vec![]),
+                ("<T26 *>", 42, "~SP", "e_ref_tid<int>", "e_ref_tid(", vec![]),
+                (
+                    "<T27 *>",
+                    43,
+                    "~SP",
+                    "i_qual_tid<int>",
+                    "i_qual_tid(",
+                    vec![format!("written:nns@t.cpp:43:{}", col_of(43, "->SP") + 2)],
+                ),
+                (
+                    "<T28 *>",
+                    44,
+                    "~SP",
+                    "e_qual_tid<int>",
+                    "e_qual_tid(",
+                    vec![format!("written:nns@t.cpp:44:{}", col_of(44, "->SP") + 2)],
+                ),
+                ("<T29 *>", 45, "~SP", "IMem<int>::f", "f(SP", vec![]),
+                ("<T30 *>", 46, "~SP", "EMem<int>::f", "f(SP", vec![]),
+                ("<T31 *>", 47, "~SP", "IMemTpl::f<int>", "f(SP", vec![]),
+                ("<T32 *>", 48, "~SP", "EMemTpl::f<int>", "f(SP", vec![]),
+                ("<T33 *>", 49, "~TdT33", "i_typedef<int>", "i_typedef(", vec![]),
+                ("<T34 *>", 50, "~TdT34", "e_typedef<int>", "e_typedef(", vec![]),
+                (
+                    "<T35 *>",
+                    51,
+                    "~SP",
+                    "i_early<int>",
+                    "i_early(",
+                    vec!["written:template@t.cpp:36:1".to_owned()],
+                ),
+                (
+                    "<T36 *>",
+                    52,
+                    "~SP",
+                    "e_early<int>",
+                    "e_early(",
+                    vec![format!("written:template@t.cpp:36:{}", col_of(36, "SP<T36"))],
+                ),
+            ];
+            for (arg, line, dtor, spec, spec_needle, extra) in spec_cases {
+                let member = col_of(line, dtor) + 1;
+                let mut want = vec![
+                    format!(
+                        "spec-entry:member@t.cpp:{line}:{member} in={spec}@t.cpp:{line}:{}",
+                        col_of(line, spec_needle)
+                    ),
+                    format!("written:member@t.cpp:{line}:{member}"),
+                ];
+                want.extend(extra);
+                expect_exact("partial:SP@", arg, want);
+            }
         });
     }
 }
