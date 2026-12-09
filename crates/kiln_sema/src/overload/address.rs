@@ -1596,7 +1596,6 @@ impl Sema<'_, '_> {
             let _ = self.ovl.template_id_refs.insert(mem, ule);
             mem
         } else {
-            self.keep_template_id_end(early, r);
             r
         };
         // The operand's parentheses and `&` stay around the new
