@@ -30,6 +30,17 @@ use crate::{EvalContext, Sema};
 /// using-shadow it was found through with the declaration it names.
 type MatchedDelete = (DeclId, Option<(DeclId, DeclId)>);
 
+/// Outcome of the exact non-template `operator new` fast path.
+enum ExactNew {
+    /// A unique exact non-template match and whether it takes `align_val_t`.
+    One(DeclId, bool),
+    /// No non-placement candidate matched.
+    None,
+    /// Placement conversions, constraints, or multiple exact matches require
+    /// full overload resolution.
+    NeedOverload,
+}
+
 /// The type-id of a new-expression ([expr.new]/1), as parsed: the
 /// decl-specifier type and the abstract declarator (a new-declarator,
 /// or the declarator of a parenthesized type-id).
@@ -681,9 +692,12 @@ impl Sema<'_, '_> {
             let found = match found {
                 Ok(f) => f,
                 Err(amb) => {
-                    let msg = self.diag(DiagId::sema_ovl_ambiguous_call, loc).arg(op_spelling(op));
-                    let msg = amb.into_iter().fold(msg, kiln_diag::Diag::with_note);
-                    self.emit(msg);
+                    if !alloc.ambiguous {
+                        let msg =
+                            self.diag(DiagId::sema_ovl_ambiguous_call, loc).arg(op_spelling(op));
+                        let msg = amb.into_iter().fold(msg, kiln_diag::Diag::with_note);
+                        self.emit(msg);
+                    }
                     return self.recover_err(&kids, loc);
                 }
             };
@@ -1059,6 +1073,7 @@ impl Sema<'_, '_> {
         init: &NewInit,
         loc: Loc,
     ) -> Option<QualType> {
+        use crate::templ::auto::{AutoFail, AutoInit};
         let exprs: Vec<ExprId> = match init {
             NewInit::None => Vec::new(),
             NewInit::Paren(v, ..) => v.clone(),
@@ -1086,24 +1101,28 @@ impl Sema<'_, '_> {
         if self.is_error_type(ety) {
             return None;
         }
-        // Below a declarator, deduction is as for a call
-        // ([temp.deduct.call]/2-4): `new auto Q::*(&R::m)` is clang's
-        // `err_auto_new_deduction_failure`.
-        if !self.is_undeduced_auto(declared) {
-            let r = self.deduce_from(declared, e);
-            if r.is_none() {
+        // Deduce through `deduce_auto` so deferred function template-ids,
+        // member overload sets, and compound placeholders (`new auto*`,
+        // `new auto Q::*`, `new decltype(auto)`) all follow
+        // [dcl.type.auto.deduct] / [temp.deduct.call].
+        match self.deduce_auto(declared, &[Some(e)], AutoInit::Expr) {
+            Ok(t) => Some(t),
+            Err(AutoFail::Error) => None,
+            Err(_) => {
+                if self.placeholder_keyword(declared)
+                    == Some(kiln_ast::types::AutoKeyword::DecltypeAuto)
+                    && self.check_overload_use(e)
+                {
+                    return None;
+                }
                 let msg = self
                     .diag(DiagId::sema_new_auto_incompatible_arg, loc)
                     .arg(self.ty_arg(declared))
                     .arg(self.ty_arg(ety));
                 self.emit(msg);
+                None
             }
-            return r;
         }
-        // As `Sema::deduce_from`: clang's `DeduceAutoType` resolves a
-        // function template-id again.
-        self.rerun_template_id_single(e);
-        Some(self.deduce_placeholder(declared, e))
     }
 
     /// True if `t` is, or is a compound type built on, an undeduced
@@ -1500,28 +1519,36 @@ impl Sema<'_, '_> {
     ) -> Result<Option<(DeclId, bool)>, Vec<kiln_diag::Diag>> {
         // A braced-init-list argument has no type to match exactly.
         let braced = place.iter().any(|&a| self.is_braced_arg(a));
-        let exact =
-            if braced { None } else { self.find_operator_new_exact(cands, place, pass_align) };
+        let exact = if braced {
+            ExactNew::NeedOverload
+        } else {
+            self.find_operator_new_exact(cands, place, pass_align)
+        };
         match exact {
-            Some(found) => Ok(Some(found)),
-            None if place.is_empty() || cands.is_empty() => Ok(None),
-            None => {
+            ExactNew::One(f, with_align) => Ok(Some((f, with_align))),
+            ExactNew::None => Ok(None),
+            ExactNew::NeedOverload if cands.is_empty() => Ok(None),
+            ExactNew::NeedOverload => {
                 self.find_operator_new_template(cands, place, pass_align, (None, loc), &mut None)
             }
         }
     }
 
     /// [`Sema::find_operator_new`]'s fast path: without placement
-    /// arguments, the candidate whose leading parameters are `size_t`
-    /// (and `std::align_val_t`); with them, only a candidate every
+    /// arguments, the unique candidate whose leading parameters are `size_t`
+    /// (and `std::align_val_t`); with them, only a unique candidate every
     /// placement argument matches exactly in the first alignment form
-    /// tried. `None` sends the selection to overload resolution.
+    /// tried. Ties or constrained candidates fall through to full overload
+    /// resolution ([expr.new]/19-20, [over.match.best]).
     fn find_operator_new_exact(
         &mut self,
         cands: &[DeclId],
         place: &[ExprId],
         pass_align: bool,
-    ) -> Option<(DeclId, bool)> {
+    ) -> ExactNew {
+        if cands.iter().any(|&f| !self.associated_constraints(f).is_empty()) {
+            return ExactNew::NeedOverload;
+        }
         let size_t = self.size_type();
         let al = self.global_ops.align_val_t.unwrap_or(size_t);
         let tries: &[bool] = if pass_align { &[true, false] } else { &[false] };
@@ -1530,7 +1557,7 @@ impl Sema<'_, '_> {
             if with_align {
                 lead.push(al);
             }
-            let mut best: Option<(DeclId, usize)> = None;
+            let mut best: Option<DeclId> = None;
             for &f in cands {
                 let Some((ps, variadic)) = self.fn_params(f) else { continue };
                 // Parameters past the arguments need default arguments
@@ -1555,20 +1582,26 @@ impl Sema<'_, '_> {
                         }
                     }
                 }
-                if ok && exact == place.len() && best.is_none() {
-                    best = Some((f, exact));
+                if ok && exact == place.len() {
+                    if let Some(prev) = best {
+                        if self.ast.first(prev) != self.ast.first(f) {
+                            return ExactNew::NeedOverload;
+                        }
+                    } else {
+                        best = Some(f);
+                    }
                 }
             }
-            if let Some((f, _)) = best {
-                return Some((f, with_align));
+            if let Some(f) = best {
+                return ExactNew::One(f, with_align);
             }
             if !place.is_empty() {
                 // A placement argument that converts: overload resolution
                 // ranks the candidates, in every alignment form.
-                return None;
+                return ExactNew::NeedOverload;
             }
         }
-        None
+        ExactNew::None
     }
 
     /// The allocation function among `tmpls` (functions and function
@@ -1627,6 +1660,9 @@ impl Sema<'_, '_> {
             );
             let mut seen: Vec<DeclId> = Vec::new();
             for d in globals {
+                if self.ast.decls.get(d).has(DeclFlags::INVALID) {
+                    continue;
+                }
                 let first = self.ast.first(d);
                 if seen.contains(&first) {
                     continue;
@@ -1635,7 +1671,7 @@ impl Sema<'_, '_> {
                 if self.kind_of(d) == DeclKind::FunctionTemplate {
                     let (k, o) = (CandidateKind::Function, IcsOptions::NONE);
                     self.add_template_candidate(&mut set, d, d, None, k, o, loc);
-                } else if !self.ast.decls.get(d).has(DeclFlags::INVALID) {
+                } else {
                     self.add_candidate(&mut set, d, d, CandidateKind::Function, IcsOptions::NONE);
                 }
             }
@@ -1905,9 +1941,10 @@ impl Sema<'_, '_> {
             };
             self.resolve_usual_dealloc(&all, want, false, loc).iter().map(|u| u.f).collect()
         } else {
-            self.usual_delete(&found.fns, found.in_class, pass_align, true, false)
-                .map(|u| u.0)
+            let want_size = !found.in_class && self.sized_deallocation;
+            self.usual_delete_all(&found.fns, pass_align, want_size, false)
                 .into_iter()
+                .map(|u| u.0)
                 .collect()
         }
     }
@@ -1966,16 +2003,39 @@ impl Sema<'_, '_> {
             // and with several none is (clang `FindAllocationFunctions`).
             // Each candidate with the declaration it was found as, for
             // clang's lookup (declaration) order in the notes.
-            let mut selected: Vec<(DeclId, DeclId)> =
-                found.fns.iter().copied().filter(|&f| matches(self, f)).map(|f| (f, f)).collect();
+            let mut selected: Vec<(DeclId, DeclId)> = Vec::new();
+            for &f in &found.fns {
+                if !self.ast.decls.get(f).has(DeclFlags::INVALID)
+                    && matches(self, f)
+                    && !selected.iter().any(|s| self.ast.first(s.1) == self.ast.first(f))
+                {
+                    selected.push((f, f));
+                }
+            }
             if !found.templates.is_empty() {
                 let info = FuncInfo::default();
                 let expected =
                     self.ast.types.function(QualType::VOID, &params, info, ExcSpec::None);
+                // Defensive against raw `lookup_local(tu, name)` duplicates
+                // from `global_op_lookup`: class lookup (`lookup_in_class_dn`)
+                // already deduplicates by `Ast::first` in `filter_lookup_with_scope`
+                // and `class_hit`, and `AstBuilder::template_decl` replaces prior
+                // global entries in place while skipping `FriendKind::Declared`.
+                // Distinct primary templates (`first`) always deduce specializations
+                // in distinct redeclaration groups, disjoint from non-template
+                // `found.fns`, so `selected` needs no second dedup pass here.
+                let mut seen_tmpls: Vec<DeclId> = Vec::new();
                 for &ft in &found.templates {
+                    if self.ast.decls.get(ft).has(DeclFlags::INVALID) {
+                        continue;
+                    }
+                    let first = self.ast.first(ft);
+                    if seen_tmpls.contains(&first) {
+                        continue;
+                    }
+                    seen_tmpls.push(first);
                     if let Ok(f) = self.deduce_decl(ft, None, expected, loc)
                         && matches(self, f)
-                        && !selected.iter().any(|s| s.1 == f)
                     {
                         selected.push((ft, f));
                     }
@@ -2036,11 +2096,13 @@ impl Sema<'_, '_> {
 
     /// The usual deallocation function of a delete-expression or a
     /// deleting destructor once a type-aware one is declared (P2719,
-    /// [expr.delete]/10; clang `FindDeallocationFunction` and
+    /// [expr.delete]/10, [basic.stc.dynamic.deallocation], [over.match.best],
+    /// [temp.func.order]; clang `FindDeallocationFunction` and
     /// `FindUsualDeallocationFunction`): type-aware ones for `std::
-    /// type_identity<ty>` are preferred, and a class scope that finds
-    /// several equally good ones, or none, is an error. Returns the
-    /// function and whether it takes the size.
+    /// type_identity<ty>` are preferred; finding several equally good ones in
+    /// either class or global scope is ambiguous (ill-formed), and finding
+    /// none in class scope is an error. Returns the function and whether it
+    /// takes the size.
     pub(crate) fn typed_usual_delete(
         &mut self,
         found: &AllocFns,
@@ -2061,8 +2123,7 @@ impl Sema<'_, '_> {
         // The selected function's `std::type_identity<T>` must be complete
         // (clang `CheckDeleteOperator`, at the expression's start); if
         // not, the expression is invalid.
-        if let [u, ..] = best[..]
-            && (!found.in_class || best.len() == 1)
+        if let [u] = best[..]
             && let Some(p0) = self.fn_params(u.f).and_then(|(ps, _)| ps.first().copied())
         {
             let complete = if diagnose {
@@ -2074,21 +2135,23 @@ impl Sema<'_, '_> {
                 return Err(());
             }
         }
-        if !found.in_class {
-            return Ok(best.first().map(|u| (u.f, u.sized)));
-        }
-        let op =
-            self.ast.decls.get(all[0]).name().as_operator().unwrap_or(OverloadedOperator::Delete);
-        let name = format!("operator {}", op.spelling());
-        let class = self.tag_type(found.naming.unwrap_or(self.ast.tu));
         match best[..] {
             [u] => Ok(Some((u.f, u.sized))),
+            [] if !found.in_class => Ok(None),
             _ if !diagnose => Err(()),
             [] => {
                 if !all.iter().any(|&f| {
                     self.kind_of(f) != DeclKind::FunctionTemplate
                         && self.ast.decls.get(f).has(DeclFlags::INVALID)
                 }) {
+                    let op = self
+                        .ast
+                        .decls
+                        .get(all[0])
+                        .name()
+                        .as_operator()
+                        .unwrap_or(OverloadedOperator::Delete);
+                    let class = self.tag_type(found.naming.unwrap_or(self.ast.tu));
                     let elem = self.ast.types.unqualified(class);
                     let fns: Vec<DeclId> =
                         all.iter().map(|&f| self.templated_function(f).unwrap_or(f)).collect();
@@ -2097,21 +2160,83 @@ impl Sema<'_, '_> {
                 Err(())
             }
             _ => {
-                let mut msg = self
-                    .diag(DiagId::sema_ambiguous_suitable_delete_member, loc)
-                    .arg(format!("'{name}'"))
-                    .arg(self.ty_arg(class));
-                for u in &best {
-                    let at = self.templated_function(u.found).unwrap_or(u.f);
-                    let note = self
-                        .diag(DiagId::note_member_declared_named, self.ast.decls.get(at).loc())
-                        .arg(name.clone());
-                    msg = msg.with_note(note);
+                if !found.ambiguous {
+                    let tied: Vec<(DeclId, DeclId)> = best.iter().map(|u| (u.found, u.f)).collect();
+                    self.diagnose_ambiguous_usual_delete(found, &tied, loc);
                 }
-                self.emit(msg);
                 Err(())
             }
         }
+    }
+
+    /// The untyped usual deallocation function of a delete-expression or a
+    /// deleting destructor ([expr.delete]/10, [basic.stc.dynamic.deallocation]):
+    /// returns `Err(())` and diagnoses ambiguity when several equally preferred
+    /// candidates tie rather than picking the first declared one.
+    pub(crate) fn untyped_usual_delete(
+        &mut self,
+        found: &AllocFns,
+        aligned: bool,
+        sized: bool,
+        destroying: bool,
+        (loc, diagnose): (Loc, bool),
+    ) -> Result<Option<(DeclId, bool)>, ()> {
+        // `-fno-sized-deallocation`: a global sized function is never
+        // preferred, even when declared (clang 19).
+        let want_size = !found.in_class && sized && self.sized_deallocation;
+        let best = self.usual_delete_all(&found.fns, aligned, want_size, destroying);
+        match best[..] {
+            [u] => Ok(Some(u)),
+            [] => Ok(None),
+            _ => {
+                if diagnose && !found.ambiguous {
+                    let tied: Vec<(DeclId, DeclId)> = best.iter().map(|&(f, _)| (f, f)).collect();
+                    self.diagnose_ambiguous_usual_delete(found, &tied, loc);
+                }
+                Err(())
+            }
+        }
+    }
+
+    /// Diagnoses a tie between multiple equally suitable usual deallocation
+    /// functions (`[expr.delete]/10`, `[dcl.fct.def.coroutine]/12`,
+    /// `[over.match.best]`, `[temp.func.order]`), in either class scope
+    /// (`in 'S'`) or the global namespace (`in the global namespace`).
+    pub(crate) fn diagnose_ambiguous_usual_delete(
+        &mut self,
+        found: &AllocFns,
+        tied: &[(DeclId, DeclId)],
+        loc: Loc,
+    ) {
+        let op = self
+            .ast
+            .decls
+            .get(tied[0].1)
+            .name()
+            .as_operator()
+            .unwrap_or(OverloadedOperator::Delete);
+        let name = format!("operator {}", op.spelling());
+        let scope = if found.in_class {
+            let class = self.tag_type(found.naming.unwrap_or(self.ast.tu));
+            self.ty_arg(class)
+        } else {
+            self.decl_ctx_arg(self.ast.tu)
+        };
+        let mut msg = self
+            .diag(DiagId::sema_ambiguous_suitable_delete_member, loc)
+            .arg(format!("'{name}'"))
+            .arg(scope);
+        for &(orig, f) in tied {
+            let note = if found.in_class {
+                let at = self.templated_function(orig).unwrap_or(f);
+                self.diag(DiagId::note_member_declared_named, self.ast.decls.get(at).loc())
+                    .arg(name.clone())
+            } else {
+                self.type_aware_operator_note(orig)
+            };
+            msg = msg.with_note(note);
+        }
+        self.emit(msg);
     }
 
     /// The class `f` is a member of, if any (its redeclaration context).
@@ -2241,12 +2366,15 @@ impl Sema<'_, '_> {
         }
         let Some((ps, _)) = self.fn_params(f) else { return };
         let aligned = ps.len() == 3;
-        if !matches!(self.usual_delete(&[f], in_class, aligned, true, false), Some((_, true))) {
+        let want_size = !in_class && self.sized_deallocation;
+        if !matches!(self.usual_delete_all(&[f], aligned, want_size, false).as_slice(), [(_, true)])
+        {
             return;
         }
         if in_class
-            && let Some((g, false)) = self.usual_delete(fns, in_class, aligned, false, false)
-            && self.fn_params(g).is_some_and(|(gs, _)| gs.len() + 1 == ps.len())
+            && self.usual_delete_all(fns, aligned, false, false).into_iter().any(|(g, sized)| {
+                !sized && self.fn_params(g).is_some_and(|(gs, _)| gs.len() + 1 == ps.len())
+            })
         {
             return;
         }
@@ -2663,7 +2791,10 @@ impl Sema<'_, '_> {
                 Err(()) => return self.recover_err(&[operand], loc),
             }
         } else {
-            self.usual_delete(&found.fns, found.in_class, aligned, want_sized, !array)
+            match self.untyped_usual_delete(&found, aligned, want_sized, !array, (loc, true)) {
+                Ok(u) => u,
+                Err(()) => return self.recover_err(&[operand], loc),
+            }
         };
         if usual.is_none() && found.in_class {
             // A class whose `operator delete` was already diagnosed.
@@ -2966,7 +3097,7 @@ impl Sema<'_, '_> {
         let usual = if self.global_ops.seen_type_aware {
             self.typed_usual_delete(&found, ty, aligned, true, true, (loc, diagnose)).ok()??
         } else {
-            self.usual_delete(&found.fns, found.in_class, aligned, true, true)?
+            self.untyped_usual_delete(&found, aligned, true, true, (loc, diagnose)).ok()??
         };
         Some((usual.0, found.naming.map(|n| (n, found.found_decl(usual.0)))))
     }
