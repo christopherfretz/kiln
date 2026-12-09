@@ -4,15 +4,14 @@
 //! macros ([cpp.predefined]). A port of clang's `TokenLexer`,
 //! `MacroArgs` and `PPMacroExpansion`.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagId};
 use kiln_lex::{Encoding, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
 use kiln_source::{ExpansionKind, Loc, Span};
 
 use crate::builtin::{Builtin, TargetQuery};
-use crate::macros::MacroDef;
+use crate::macros::{Flag, MacroDef};
 use crate::preprocessor::{Def, Frame, MacroFrame, Preprocessor, eof_tok};
 use crate::record::{EntryKind, ExpFlags, RecordFlags};
 use crate::tok::{PpFlags, PpTok};
@@ -38,6 +37,8 @@ pub(crate) struct Args {
     /// The preprocessing record's index of this invocation (`u32::MAX`:
     /// not recording).
     pub(crate) rec: u32,
+    /// The invocation's `(` (spec/pp.md "Fates").
+    pub(crate) lparen: Loc,
 }
 
 impl Args {
@@ -211,6 +212,8 @@ impl Preprocessor<'_, '_> {
                     let hi = raw.last().map_or(a.eof(i).tok.span.lo, |t| t.tok.span.hi);
                     r.arg(raw.iter().map(|t| t.tok.span.lo), hi);
                 }
+                let commas = (0..n).map(|i| a.eof(i).tok.span.lo).filter(|&l| l != end);
+                r.fate_puncts(e, std::iter::once(a.lparen).chain(commas));
             }
         }
         e
@@ -243,11 +246,11 @@ impl Preprocessor<'_, '_> {
                 def_start: Loc::INVALID,
                 def_len: 0,
                 builtin: Some(b),
-                enabled: Cell::new(true),
-                used: Cell::new(false),
-                allow_redef: Cell::new(false),
+                enabled: Flag::new(true),
+                used: Flag::new(false),
+                allow_redef: Flag::new(false),
             };
-            let def = Rc::new(def);
+            let def = Arc::new(def);
             self.record_macro_event(name, Some(&def), Loc::INVALID);
             self.macros.map.insert(name, def);
         }
@@ -277,7 +280,7 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn handle_identifier(&mut self, mut t: PpTok) -> Option<PpTok> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
-        let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        let def: Def = Arc::clone(self.macros.get_rc(s)?);
         self.record_macro_use(s, t.tok.span.lo);
         self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
@@ -322,7 +325,7 @@ impl Preprocessor<'_, '_> {
             self.macro_history_expansion(t.tok.span, def);
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
             if full {
-                self.rec_builtin = Some((Rc::clone(def), parent));
+                self.rec_builtin = Some((Arc::clone(def), parent));
             }
             return self.expand_builtin(t, b);
         }
@@ -381,9 +384,9 @@ impl Preprocessor<'_, '_> {
             if let Some(s) = r.ident() {
                 self.shadow_mention(s, r.tok.span.lo);
                 if let Some(nd) = self.macros.get_rc(s) {
-                    if !nd.enabled.get() || Rc::ptr_eq(nd, def) {
+                    if !nd.enabled.get() || Arc::ptr_eq(nd, def) {
                         r.pf.insert(PpFlags::NO_EXPAND);
-                        if !Rc::ptr_eq(nd, def) || def.function_like {
+                        if !Arc::ptr_eq(nd, def) || def.function_like {
                             self.diag_disabled(r.tok.span);
                         }
                     }
@@ -417,6 +420,9 @@ impl Preprocessor<'_, '_> {
                 let old = std::mem::replace(&mut self.rec_cur, rec);
                 next_gets_space = self.expand_args(&toks, &mut out, def, &mut a, &cx);
                 self.rec_cur = old;
+                if let (Some(v), Some(r)) = (a.va_nonempty, self.record.as_deref_mut()) {
+                    r.fate_va_opt(a.rec, v);
+                }
                 self.give_buf(std::mem::replace(&mut toks, out));
             }
             self.free_args(Some(a));
@@ -428,7 +434,7 @@ impl Preprocessor<'_, '_> {
         self.frames.push(Frame::Macro(MacroFrame {
             toks,
             idx: 0,
-            def: Some(Rc::clone(def)),
+            def: Some(Arc::clone(def)),
             at_sol: sol,
             has_ls: ls,
             next_gets_space,
@@ -528,6 +534,7 @@ impl Preprocessor<'_, '_> {
         while tok.kind() == TokKind::Comment {
             tok = self.lex_unexpanded();
         }
+        let lparen = tok.tok.span.lo;
         let mut toks = self.take_buf();
         let (mut bounds, mut pre) = self.arg_pool.pop().unwrap_or_default();
         let mut found_elided_comma = false;
@@ -622,7 +629,7 @@ impl Preprocessor<'_, '_> {
         bounds.push(toks.len());
         pre.resize_with(nparams, || None);
         Ok((
-            Args { toks, bounds, pre, elided, va_nonempty: None, regrouped, rec: u32::MAX },
+            Args { toks, bounds, pre, elided, va_nonempty: None, regrouped, rec: u32::MAX, lparen },
             tok.tok.span,
         ))
     }
@@ -1554,6 +1561,7 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.counter);
                 self.counter = self.counter.wrapping_add(1);
                 self.shadow_counter();
+                self.rec_volatile(t.tok.span.lo, false);
             }
             Builtin::FltEvalMethod => {
                 let _ = write!(text, "{}", self.features.flt_eval_method());

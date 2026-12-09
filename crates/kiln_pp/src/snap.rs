@@ -18,7 +18,7 @@
 //! | `opts`, `lex_opts` | configuration | from the consumer's command line (the snapshot's configuration fingerprint covers them) |
 //! | `resolver`, `evaluator`, `nested_eval`, `features`, `callbacks`, `observers`, `comment_handler` | configuration | trait objects the consumer installs (the resolver's lookup caches refill: the restored source manager gives the same `FileId` for the same path) |
 //! | `state_hooks` | configuration | the replay record's hooks (spec/pp.md §13); not carried |
-//! | `macros` | state | every definition (builtins included); `Rc` sharing with `pushed` is kept |
+//! | `macros` | state | every definition (builtins included); `Arc` sharing with `pushed` is kept |
 //! | `pushed`, `poisoned`, `once_files`, `guards`, `entered`, `import_entered` | state | as data |
 //! | `scratch`, `embed_bufs` | state | scratch buffers by text (reused, so ids stay as the producer's) |
 //! | `gcc_dirs` | state | the first lookup in a directory fixes its GCC spelling |
@@ -32,7 +32,7 @@
 //! | `syms`, `dirs` | rebuilt | by the consumer's [`Preprocessor::new`] from the restored interner (the same symbols) |
 //! | `date_time` | rebuilt | `__DATE__`/`__TIME__` of the consumer's compilation, on first use |
 //! | `module_lines` | rebuilt | by the next main file's entry |
-//! | `pool`, `arg_pool`, `paste_buf`, `dir_hash`, `dir_end` | transient | recycled buffers and the last directive's `#` and end: reset |
+//! | `pool`, `arg_pool`, `paste_buf`, `dir_hash`, `dir_end`, `rec_dir_start` | transient | recycled buffers, the last directive's `#` and end, and the line start of the one being read: reset |
 //! | `frames`, `markers`, `pending`, `include_depth` | transient, at rest | no file open, nothing queued |
 //! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
@@ -43,7 +43,7 @@
 
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_lex::{Symbol, TokKind};
 use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
@@ -91,7 +91,7 @@ macro_rules! pp_fields {
                 features, callbacks, observers, comment_handler, state_hooks, builtin_lits, shadow],
             transient: [frames, markers, pending, if_ndef, include_depth, disable_expand, in_args,
                 arg_preexpand, parsing_if, va_scope, in_directive, dir_eod, quiet_lex,
-                imacros_discard, dir_hash, dir_end, fp_eval_pragma, name_gate, rec_cur,
+                imacros_discard, dir_hash, dir_end, rec_dir_start, fp_eval_pragma, name_gate, rec_cur,
                 rec_builtin, rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at,
                 rec_hu, pending_dir_obs, pending_dir_digest_override],
             scratch: [pool, arg_pool, paste_buf, timestamp_expansions, observed_directives,
@@ -148,7 +148,7 @@ fn at<T>(field: &'static str, r: Result<T, SnapError>) -> Result<T, SnapError> {
 /// is applied.
 struct Decoded {
     macros: MacroTable,
-    pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
+    pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     poisoned: SymMap<Span>,
     once_files: FxHashSet<FileId>,
     guards: FxHashMap<FileId, Symbol>,
@@ -340,7 +340,7 @@ impl Preprocessor<'_, '_> {
 
     /// Writes the preprocessor's state (spec/snap.md "Configured
     /// roots"); the writer's mode decides the map order
-    /// ([`Writer::canonical`]). `Rc<MacroDef>` sharing between the macro
+    /// ([`Writer::canonical`]). `Arc<MacroDef>` sharing between the macro
     /// table and the `push_macro` stacks is kept.
     ///
     /// # Errors
@@ -428,6 +428,7 @@ impl Preprocessor<'_, '_> {
             rec_pragma: _,
             rec_scratch_depth: _,
             dir_end: _,
+            rec_dir_start: _,
             rec_inc: _,
             rec_inc_exp0: _,
             rec_import_at: _,
@@ -644,7 +645,7 @@ impl Preprocessor<'_, '_> {
     /// The constant schema hash of the root ([`Self::snap_schema`]).
     pub const SNAP_SCHEMA_HASH: u64 = SchemaHash::new("configured root", "Preprocessor")
         .field::<MacroTable>("macros")
-        .field::<SymMap<Vec<Option<Rc<MacroDef>>>>>("pushed")
+        .field::<SymMap<Vec<Option<Arc<MacroDef>>>>>("pushed")
         .field::<SymMap<Span>>("poisoned")
         .field::<FxHashSet<FileId>>("once_files")
         .field::<FxHashMap<FileId, Symbol>>("guards")
@@ -669,7 +670,7 @@ impl Preprocessor<'_, '_> {
         let d = Desc::new("configured root")
             .hash(Self::SNAP_SCHEMA_HASH)
             .field::<MacroTable>("macros")
-            .field::<SymMap<Vec<Option<Rc<MacroDef>>>>>("pushed")
+            .field::<SymMap<Vec<Option<Arc<MacroDef>>>>>("pushed")
             .field::<SymMap<Span>>("poisoned")
             .field::<HashSet<FileId>>("once_files")
             .field::<HashMap<FileId, Symbol>>("guards")
@@ -691,7 +692,7 @@ impl Preprocessor<'_, '_> {
             .field::<Option<FileId>>("modules.builtin_file");
         if s.register::<Preprocessor<'static, 'static>>(d) {
             MacroTable::schema(s);
-            SymMap::<Vec<Option<Rc<MacroDef>>>>::schema(s);
+            SymMap::<Vec<Option<Arc<MacroDef>>>>::schema(s);
             SymMap::<Span>::schema(s);
             FxHashSet::<FileId>::schema(s);
             FxHashMap::<FileId, Symbol>::schema(s);
@@ -709,7 +710,7 @@ impl Preprocessor<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
     use kiln_lex::{Interner, Std};
@@ -719,7 +720,7 @@ mod tests {
     use crate::{MemoryResolver, PpOptions, Preprocessor};
 
     /// [cpp.pragma] `push_macro`: the stack holds the very definition the
-    /// table had (`Rc::ptr_eq`, which redefinition checks and the
+    /// table had (`Arc::ptr_eq`, which redefinition checks and the
     /// preprocessor-state record rely on), before and after a restore.
     #[test]
     fn push_macro_stack_shares_with_the_table_after_a_restore() {
@@ -742,10 +743,10 @@ mod tests {
             let def = pp.macros.get_rc(m).unwrap();
             let stack = &pp.pushed[&m];
             assert_eq!(stack.len(), 2);
-            assert!(stack.iter().all(|d| Rc::ptr_eq(d.as_ref().unwrap(), def)));
+            assert!(stack.iter().all(|d| Arc::ptr_eq(d.as_ref().unwrap(), def)));
             // `N` was pushed, then undefined: the stack alone holds it.
             assert!(pp.macros.get_rc(n).is_none());
-            assert_eq!(Rc::strong_count(pp.pushed[&n][0].as_ref().unwrap()), 1);
+            assert_eq!(Arc::strong_count(pp.pushed[&n][0].as_ref().unwrap()), 1);
         };
         shares(&pp);
         let mut fresh = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx26));
