@@ -12,7 +12,9 @@ template <class T> using id_t = id<T>;
 
 template <class C> using iter_u = typename id<typename C::iterator>::type;
 template <class C> using iter_q = typename ::lib::id<typename C::iterator>::type;
+} // namespace lib
 
+namespace lib {
 template <class C> int au(C &&, iter_u<C> * = nullptr) { return 1; }
 int au(...) { return 2; }
 int use_au() { return au(1); }
