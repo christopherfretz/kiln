@@ -861,7 +861,12 @@ impl Sema<'_, '_> {
     /// `e`, a function template-id not called: the `DeclRefExpr` naming
     /// the one specialization it names ([over.over]/3), else `e`.
     pub fn resolve_single_template_id(&mut self, e: ExprId) -> ExprId {
-        if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
+        let node = self.ast.exprs.get(e);
+        // [temp.dep.expr]/3, [over.over]/1: keep a type-dependent template-id
+        // (e.g. a member function template-id of a class template pattern) as
+        // an `UnresolvedLookupExpr` until instantiation so all overloads stay
+        // available for target deduction and `[over.over]` resolution.
+        if node.kind() != ExprKind::UnresolvedLookupExpr || node.ty() == QualType::DEPENDENT {
             return e;
         }
         // A template-id whose omitted template parameter has a lambda in its
@@ -913,6 +918,21 @@ impl Sema<'_, '_> {
         // overload. Keep the `UnresolvedLookupExpr` unresolved until a
         // target type arrives or a no-target context resolves it late.
         if self.has_undeduced_return_type(d) {
+            rollback(self);
+            return e;
+        }
+        // A non-static member specialization would rewrite the template-id
+        // into a bound-member `this->m<...>` (capturing `this` and rejecting
+        // `&m<...>` before a target type arrives). When the overload set also
+        // contains a static member template, keep `e` unresolved so
+        // `[over.over]` can select the static template against the target.
+        if self.is_class_member_ref(d)
+            && !self.address_operand
+            && self.ule_candidates(e).iter().any(|&(c, _)| {
+                self.kind_of(c) == DeclKind::FunctionTemplate
+                    && self.is_static_method(self.templated_or_self(c))
+            })
+        {
             rollback(self);
             return e;
         }
