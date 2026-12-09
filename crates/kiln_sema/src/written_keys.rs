@@ -546,6 +546,13 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// `alias_cache` entries inserted while `image_builds != 0` with
+    /// `-fkiln-written-ref-keys` on, paired with their `Alias` delegation
+    /// identity. Once the outermost image finishes importing its carried keys,
+    /// entries whose key was neither carried nor trivial are evicted so a
+    /// later use in the importer runs once in `Record` mode to create it
+    /// (WP-5006).
+    pub(crate) image_alias_cache: Vec<((DeclId, ArgListId), SubstDelegation)>,
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,

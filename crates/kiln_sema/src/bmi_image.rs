@@ -6520,6 +6520,17 @@ impl Sema<'_, '_> {
         self.key_scopes.image_builds += 1;
         self.build_image_records(img, main, files);
         self.key_scopes.image_builds -= 1;
+        if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
+            let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
+            for (key, deleg) in entries {
+                if self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                    && !self.ast.written_refs.is_delegation_trivial(&self.ast, deleg)
+                {
+                    let _ = self.inst.alias_cache.remove(&key);
+                    let _ = self.written_memos.rhs.remove(&key);
+                }
+            }
+        }
         self.image_texprs = saved;
     }
 

@@ -5055,8 +5055,15 @@ to the rows, that every row's entry is a dependent entry of the section,
 and that a unit without keys carries no key and no count. An importer
 that records keys commits each key it can map (an identity it has is
 kept; the matches it re-runs while building the image's declarations
-commit none), and lists `ModuleKeys` for a unit without keys and
-`ModuleKeysLeftOut` for the keys left out or not mapped. Since WP-4509
+commit none, and since WP-5006 any `alias_cache` entry populated during
+image build whose `Alias` key was neither carried nor trivial is evicted
+once import finishes so a later use records its key), and lists
+`ModuleKeys` for a unit without keys and `ModuleKeysLeftOut` for the
+keys left out or not mapped. Since WP-5006, key serialization emits
+carryable implicit specializations and specialization members on demand
+before per-specialization rows are collected, so substitution keys whose
+rows reference specialization members not otherwise named by module
+declarations are carried whole without bumping `IMAGE_VERSION`. Since WP-4509
 (`IMAGE_VERSION = 143`), a `Satisfaction` key or delegation can carry a hole
 in a top-level canonical argument slot. This is argument tag 6 followed
 by a reserved zero `u32`. The importer restores `TemplateArg::NULL` at

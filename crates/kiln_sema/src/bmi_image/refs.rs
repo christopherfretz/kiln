@@ -588,6 +588,26 @@ impl Writer<'_, '_, '_> {
         d.map_or(Some(NONE), |d| self.ref_word(d))
     }
 
+    /// The word of `d` for a substitution key: already carried, or a carryable
+    /// implicit specialization / specialization member emitted on demand
+    /// (WP-5006).
+    fn ref_key_word(&mut self, d: DeclId) -> Option<u32> {
+        if let Some(w) = self.ref_word(d) {
+            return Some(w);
+        }
+        if let Ok(Some(r)) = self.spec_rec(d) {
+            return Some(r);
+        }
+        if let Ok(Some(r)) = self.member_rec(d) {
+            return Some(r);
+        }
+        None
+    }
+
+    fn ref_key_opt(&mut self, d: Option<DeclId>) -> Option<u32> {
+        d.map_or(Some(NONE), |d| self.ref_key_word(d))
+    }
+
     /// The word of set `s`, interned in `out`.
     fn ref_set(&self, s: AdlSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
         if let Some(&i) = memos.adl.get(&s) {
@@ -607,6 +627,28 @@ impl Writer<'_, '_, '_> {
             bringer_ends,
             bringers,
         });
+        memos.adl.insert(s, i);
+        Some(i)
+    }
+
+    /// Like [`Self::ref_set`], emitting carryable specialization/member records
+    /// on demand for substitution-key rows.
+    fn ref_key_set(&mut self, s: AdlSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
+        if let Some(&i) = memos.adl.get(&s) {
+            return Some(i);
+        }
+        let set = self.s.ast.written_refs.adl_set_of(s);
+        let ns = set.namespaces().len() as u32;
+        let cls = set.classes().len() as u32;
+        let all: Vec<DeclId> =
+            set.namespaces().iter().chain(set.classes()).chain(set.enums()).copied().collect();
+        let bringer_ends = set.bringer_ends_raw().to_vec();
+        let bringer_ids: Vec<DeclId> = set.bringers_raw().to_vec();
+        let list = all.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
+        let bringers =
+            bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
+        let i = out.sets.len() as u32;
+        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers });
         memos.adl.insert(s, i);
         Some(i)
     }
@@ -750,6 +792,74 @@ impl Writer<'_, '_, '_> {
         Some(i)
     }
 
+    /// Like [`Self::ref_route_set`], emitting carryable specialization/member
+    /// records on demand for substitution-key rows.
+    fn ref_key_route_set(
+        &mut self,
+        s: RouteSetId,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<u32> {
+        if let Some(&i) = memos.routes.get(&s) {
+            return Some(i);
+        }
+        let sema = self.s;
+        let t = &sema.ast.written_refs;
+        let flags = t.route_flags_of(s);
+        let mut names = Vec::with_capacity(t.lookup_names_of(s).len());
+        for &dn in t.lookup_names_of(s) {
+            let pair = match sema.ast.names.view(dn) {
+                DeclNameView::Identifier(sym) => (0u8, self.ref_route_str(sym, memos, out)),
+                DeclNameView::Operator(op) => (1u8, u32::from(op as u8)),
+                DeclNameView::LiteralOperator(sym) => (2u8, self.ref_route_str(sym, memos, out)),
+                _ => return None,
+            };
+            names.push(pair);
+        }
+        let raw_routes: Vec<Route> = t.routes_of(s).to_vec();
+        let mut routes = Vec::with_capacity(raw_routes.len());
+        for r in raw_routes {
+            let found = self.ref_key_word(r.found)?;
+            let item = match r.kind {
+                RouteKind::Ordinary { scope, udir, path } => {
+                    let (tag, b) = match udir {
+                        None => (0, NONE),
+                        Some(UdirPath::One(d)) => (0, self.ref_word(d)?),
+                        Some(UdirPath::Chain(c)) => (3, self.ref_udir_chain(c, memos, out)?),
+                    };
+                    RouteImgRec {
+                        tag,
+                        found,
+                        a: self.ref_key_word(scope)?,
+                        b,
+                        path: self.ref_qual_path(path, memos, out)?,
+                    }
+                }
+                RouteKind::Qualified { ns, path } => RouteImgRec {
+                    tag: 4,
+                    found,
+                    a: self.ref_word(ns)?,
+                    b: NONE,
+                    path: self.ref_qual_path(path, memos, out)?,
+                },
+                RouteKind::AdlNamespace { ns } => {
+                    RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE, path: NONE }
+                }
+                RouteKind::AdlFriend { class } => {
+                    RouteImgRec { tag: 2, found, a: self.ref_key_word(class)?, b: NONE, path: NONE }
+                }
+                RouteKind::Member { class } => {
+                    RouteImgRec { tag: 5, found, a: self.ref_key_word(class)?, b: NONE, path: NONE }
+                }
+            };
+            routes.push(item);
+        }
+        let i = out.route_sets.len() as u32;
+        out.route_sets.push(RouteSetImgRec { flags, names, routes });
+        memos.routes.insert(s, i);
+        Some(i)
+    }
+
     /// Whether the importer records the name at `l` itself, replaying the
     /// preamble (entered before its end, or from an import's buffers).
     fn ref_in_preamble(&self, l: Loc) -> bool {
@@ -826,6 +936,11 @@ impl Writer<'_, '_, '_> {
                 how: r.how as u8,
             });
         }
+        // Carry substitution keys before `ref_specs` so specialization and
+        // member records emitted on demand for carried keys (e.g. a member
+        // typedef of an implicitly instantiated class used by an alias NTTP
+        // type, WP-5006) are already in `self.recs` when `ref_specs` runs.
+        let key_map = self.ref_keys(&map, &mut memos, &mut out);
         let spec_map = self.ref_specs(&map, &mut memos, &mut out)?;
         self.ref_nodes(&map, &mut memos, &mut out)?;
         self.ref_paths(&map, &mut memos, &mut out)?;
@@ -840,7 +955,6 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
             }
         }
-        let key_map = self.ref_keys(&map, &mut memos, &mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
         self.ref_friend_heads(&map, &mut out)?;
@@ -1197,27 +1311,23 @@ impl Writer<'_, '_, '_> {
             let rec = (|| {
                 let mut recs = Vec::with_capacity(rows.len());
                 for r in rows {
-                    let adl = match r.adl {
-                        Some(a) => self.ref_set(a, memos, out)?,
-                        None => NONE,
-                    };
-                    let routes = match r.routes {
-                        Some(rs) => self.ref_route_set(rs, memos, out)?,
-                        None => NONE,
-                    };
                     let entry = map[r.entry.index()];
                     if entry == NONE {
                         return None;
                     }
-                    let words = [
-                        entry,
-                        self.ref_opt(r.entity)?,
-                        self.ref_opt(r.found)?,
-                        adl,
-                        self.ref_opt(r.udir)?,
-                        self.ref_opt(r.naming_class)?,
-                        routes,
-                    ];
+                    let entity = self.ref_key_opt(r.entity)?;
+                    let found = self.ref_key_opt(r.found)?;
+                    let adl = match r.adl {
+                        Some(a) => self.ref_key_set(a, memos, out)?,
+                        None => NONE,
+                    };
+                    let udir = self.ref_opt(r.udir)?;
+                    let naming = self.ref_key_opt(r.naming_class)?;
+                    let routes = match r.routes {
+                        Some(rs) => self.ref_key_route_set(rs, memos, out)?,
+                        None => NONE,
+                    };
+                    let words = [entry, entity, found, adl, udir, naming, routes];
                     recs.push(KeyRowRec { words, flags: r.flags, how: r.how as u8 });
                 }
                 let extra = match k.kind {
@@ -1250,7 +1360,7 @@ impl Writer<'_, '_, '_> {
                         accounted_attempt: has_attempts
                             && t.subst_delegation_key(d)
                                 .is_some_and(|id| accounted_attempt(t.subst_key(id))),
-                        template: self.ref_word(d.template)?,
+                        template: self.ref_key_word(d.template)?,
                         args: self
                             .spec_arg_recs_with_holes(
                                 d.args,
@@ -1277,7 +1387,7 @@ impl Writer<'_, '_, '_> {
                     reach_short.push(e);
                 }
                 let region_decl = match t.subst_region_decl_raw(id) {
-                    Some(d) => self.ref_word(d)?,
+                    Some(d) => self.ref_key_word(d)?,
                     None => NONE,
                 };
                 let failure = match t.subst_fail(id) {
@@ -1308,7 +1418,7 @@ impl Writer<'_, '_, '_> {
                     unaccounted: k.unaccounted_raw(),
                     foreign: t.subst_foreign(id),
                     misses: t.subst_misses(id),
-                    template: self.ref_word(k.template)?,
+                    template: self.ref_key_word(k.template)?,
                     region_decl,
                     args: self
                         .spec_arg_recs_with_holes(

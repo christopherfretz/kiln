@@ -12299,10 +12299,21 @@ argument lists are written as a declaration's written arguments are
 its operand's expression), and its nodes are those the image reaches.
 An importer that records keys maps each key and commits it (an identity
 it already has is kept as it is); one it cannot map is counted with the
-left-out ones. The matches the importer re-runs while it builds the
+left-out ones. Since WP-5006, key serialization emits carryable implicit
+specializations and specialization members on demand (`spec_rec` /
+`member_rec`) and runs before per-specialization rows are collected, so
+alias and NTTP-type keys whose rows name specialization members not
+otherwise referenced by declarations in the module (for instance, a
+member typedef substituted inside an alias used as an NTTP type) are
+carried whole together with their per-specialization rows rather than
+left out. The matches the importer re-runs while it builds the
 image's declarations are the unit's own: a scope opened meanwhile
 commits nothing, so the image's key, with its rows and root, is the one
-kept. Off, the section is skipped undecoded.
+kept. Any `alias_cache` entry populated while building a declaration
+image whose `Alias` key was neither carried nor trivial (e.g. a keys-off
+BMI or a genuinely uncarryable key) is evicted once the image finishes
+importing so a later use in the importer runs once in recording mode and
+commits its `Alias` key (WP-5006). Off, the section is skipped undecoded.
 
 **Key gaps.** `WrittenRefs::unrecorded()` (§18.10.3) gains three variants,
 listed only when the consumer records keys:
