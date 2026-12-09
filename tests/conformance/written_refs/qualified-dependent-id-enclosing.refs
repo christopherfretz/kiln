@@ -39,9 +39,11 @@
 36:41-36:46  expr  'value' -> bool_constant<true>::value@11:64 q=36:15 in=static_assert@36:1
 keys  key=alias:is_constructible_impl@12:38<lib::AQ, pack<lib::AQ>...> rows=0 unaccounted=0
 keys  key=alias:is_constructible_impl@12:38<lib::AQ, pack<lib::AQ>...> delegation=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0
+keys  key=alias:is_constructible_impl@12:38<lib::AQ, pack<lib::AQ>...> place=unplaced reason=class-definition
 keys  key=alias:is_constructible_impl@12:38<lib::AQ, pack<lib::AQ>...> root[0]=bool_constant<__is_constructible(lib::AQ, lib::AQ)>
 keys  key=alias:is_constructible_impl@12:38<lib::AU, pack<lib::AU>...> rows=0 unaccounted=0
 keys  key=alias:is_constructible_impl@12:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0
+keys  key=alias:is_constructible_impl@12:38<lib::AU, pack<lib::AU>...> place=unplaced reason=class-definition
 keys  key=alias:is_constructible_impl@12:38<lib::AU, pack<lib::AU>...> root[0]=bool_constant<__is_constructible(lib::AU, lib::AU)>
 keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 fail=sema_typename_nested_not_found at=30:53
