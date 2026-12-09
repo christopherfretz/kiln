@@ -1829,12 +1829,7 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
-        if let Some(level) = depr_level {
-            self.s.end_delayed_deprecation_to(level, var);
-        }
-        if let Some(level) = access_level {
-            self.s.end_delayed_init_access(level, var);
-        }
+        self.s.end_delayed_init_diagnostics(depr_level, access_level, var);
         self.s.exit_member_depr_init(saved_depr);
     }
 

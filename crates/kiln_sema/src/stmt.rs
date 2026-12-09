@@ -1155,12 +1155,7 @@ impl Sema<'_, '_> {
         if let Some(v) = self.depr_init {
             self.module_flush_exposures(v);
         }
-        if let Some(level) = depr_level {
-            self.end_delayed_deprecation_to(level, self.depr_init);
-        }
-        if let Some(level) = access_level {
-            self.end_delayed_init_access(level, self.depr_init);
-        }
+        self.end_delayed_init_diagnostics(depr_level, access_level, self.depr_init);
         self.depr_init = depr;
     }
 

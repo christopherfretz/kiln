@@ -591,16 +591,22 @@ declaration including the return type is checked as a member of `S`; a
 function or class is its own context (so a befriended `A::I g(A::I)` or
 `template<A::I> struct R` is accepted); a friend declaration is checked in the
 befriending class. Each variable initializer opens its own non-exempt
-delay point (`begin_delayed_init_access` / `end_delayed_init_access`),
-flushed right after initializer deprecation checks and before any
-enclosing decl-specifier delay point (so initializer errors such as
-wrong-arity calls precede delayed access errors, while explicit
-specializations still check their initializers, WP-5002;
-`class.access/private-static-wrong-arity.cpp`). Only checks made in the
-context the delay point opened in (walking past enclosing lambda bodies
-and requires-expression bodies) are queued: a local class or nested
-non-lambda function body inside the declaration checks at once (clang's
-`pushUndelayed`). Member declarations are not delayed
+delay point (`begin_delayed_init_access`), flushed together with the
+initializer's delayed deprecation warnings in recording order
+(`end_delayed_init_diagnostics`, with deprecation before access when
+both share a source location) and before any enclosing decl-specifier
+delay point (so initializer errors such as wrong-arity calls precede
+delayed access errors, interleaved deprecation and access diagnostics
+preserve clang's order, and explicit specializations still check their
+initializers, WP-5002; `class.access/private-static-wrong-arity.cpp`).
+Only checks made in the context the delay point opened in (walking past
+enclosing lambda bodies, and only under delayable instantiation frames
+via `only_delayable_frames`) are queued: a local class, nested
+non-lambda function body, requires-expression body, or non-delayable
+template instantiation (such as a generic lambda's `operator()` or a
+variable template initializer) checks at once (clang's `pushUndelayed`),
+preserving instantiation notes and preventing friend-context access
+leaks. Member declarations are not delayed
 (clang 19 rejects `friend A::I g(A::I);` in a class `A` does not befriend).
 The delay point of an explicit instantiation's or explicit specialization's
 declaration drops its checks instead ([temp.spec.general]/6,

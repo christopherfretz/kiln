@@ -718,12 +718,14 @@ impl Sema<'_, '_> {
         // gain friendship from the declaration and must run now so the
         // instantiation note is not lost when its frame pops.
         if !self.inst.stack.is_sfinae()
+            && self.only_delayable_frames()
             && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| {
                 self.delayed_access_ctx_matches(ctx)
                     && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
             })
         {
-            self.delayed_access.push(check);
+            let seq = self.next_delayed_seq();
+            self.delayed_access.push((seq, check));
             return true;
         }
         self.run_access_check(check)
@@ -1761,6 +1763,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Next monotonic sequence number shared by delayed access checks and
+    /// delayed deprecation warnings so interleaved entries flush in
+    /// recording order (clang's single `ParsingDeclRAIIObject` pool).
+    pub(crate) fn next_delayed_seq(&mut self) -> u64 {
+        let s = self.delayed_diag_seq;
+        self.delayed_diag_seq = s.wrapping_add(1);
+        s
+    }
+
     /// Opens a delay point for a variable initializer (clang's
     /// `ParsingDeclRAIIObject` stays active across the initializer, so
     /// initializer errors like arity diagnostics precede delayed access
@@ -1773,20 +1784,101 @@ impl Sema<'_, '_> {
         level
     }
 
-    /// Closes the initializer delay point opened at `level` by
-    /// [`Sema::begin_delayed_init_access`], running its access checks in
-    /// `decl`'s context without popping deprecation delay points.
-    pub fn end_delayed_init_access(&mut self, level: usize, decl: Option<DeclId>) {
-        while self.delayed_access_depth.len() > level {
-            let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
-            self.run_delayed_access(start, exempt, decl);
+    /// Closes paired initializer deprecation and access delay points in a
+    /// single recording-order pass (matching clang's single
+    /// `ParsingDeclRAIIObject` pool).
+    pub fn end_delayed_init_diagnostics(
+        &mut self,
+        depr_level: Option<usize>,
+        access_level: Option<usize>,
+        decl: Option<DeclId>,
+    ) {
+        let (deprs, check_outer_init) = match depr_level {
+            Some(level) => {
+                let mut check_outer = true;
+                let mut held = Vec::new();
+                while self.depr_points.len() > level {
+                    let l = self.depr_points.len();
+                    let popped = self.depr_points.pop();
+                    check_outer = popped.is_none_or(|(_, _, v)| v.is_none());
+                    held.extend(self.take_delayed_deprecations(l, decl));
+                }
+                self.module_drop_declarator_uses(level);
+                (held, check_outer)
+            }
+            None => (Vec::new(), true),
+        };
+        let mut checks = Vec::new();
+        if let Some(level) = access_level {
+            while self.delayed_access_depth.len() > level {
+                let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
+                let start = start.min(self.delayed_access.len());
+                let drained = self.delayed_access.drain(start..);
+                if !exempt {
+                    checks.extend(drained);
+                }
+            }
+        }
+        self.emit_merged_delayed(deprs, check_outer_init, checks, decl);
+    }
+
+    /// Emits delayed deprecation warnings and delayed access checks in
+    /// recording order (with deprecation before access when both share a
+    /// source location, matching clang's `DiagnoseUseOfDecl` before
+    /// `CheckLookupAccess`).
+    fn emit_merged_delayed(
+        &mut self,
+        deprs: Vec<(Diag, bool, u64)>,
+        check_outer_init: bool,
+        checks: Vec<(u64, AccessCheck)>,
+        decl: Option<DeclId>,
+    ) {
+        let at = decl.unwrap_or(self.ctx);
+        let access_ctx = decl.map(|d| self.access_context_of(d));
+        let mut deprs = deprs.into_iter().peekable();
+        let mut checks = checks.into_iter().peekable();
+        loop {
+            match (deprs.peek(), checks.peek()) {
+                (Some((d, _, dseq)), Some((aseq, c))) => {
+                    if d.loc() == c.loc || dseq < aseq {
+                        let (d, unavail, _) = deprs.next().expect("peeked");
+                        self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
+                    } else {
+                        let (_, c) = checks.next().expect("peeked");
+                        let saved = self.ctx;
+                        if let Some(ctx) = access_ctx {
+                            self.ctx = ctx;
+                        }
+                        self.run_access_check(c);
+                        self.ctx = saved;
+                    }
+                }
+                (Some(_), None) => {
+                    for (d, unavail, _) in deprs {
+                        self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
+                    }
+                    break;
+                }
+                (None, Some(_)) => {
+                    let saved = self.ctx;
+                    if let Some(ctx) = access_ctx {
+                        self.ctx = ctx;
+                    }
+                    for (_, c) in checks {
+                        self.run_access_check(c);
+                    }
+                    self.ctx = saved;
+                    break;
+                }
+                (None, None) => break,
+            }
         }
     }
 
-    /// Whether the current access context is `ctx`, walking past enclosing
-    /// lambda bodies and requires-expression bodies (neither opens an
-    /// undelayed access scope in clang, whereas a local class or nested
-    /// non-lambda function does).
+    /// Whether the current access context is `target`, walking past enclosing
+    /// lambda bodies (which do not open an undelayed access scope in clang,
+    /// whereas local classes, nested non-lambda functions, and
+    /// requires-expression bodies check access immediately).
     fn delayed_access_ctx_matches(&self, target: DeclId) -> bool {
         let mut cur = self.access_start();
         for _ in 0..4096 {
@@ -1796,9 +1888,6 @@ impl Sema<'_, '_> {
             if let Some(l) = self.ast.call_op_lambda(cur) {
                 let closure = self.ast.exprs.lambdas.get(l).closure;
                 let Some(parent) = self.ast.decls.get(closure).ctx() else { return false };
-                cur = parent;
-            } else if self.kind_of(cur) == DeclKind::RequiresExprBody {
-                let Some(parent) = self.ast.decls.get(cur).ctx() else { return false };
                 cur = parent;
             } else {
                 return false;
@@ -1887,16 +1976,26 @@ impl Sema<'_, '_> {
     /// them in the current context).
     pub fn end_delayed_access(&mut self, decl: Option<DeclId>) {
         let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { return };
-        let level = self.depr_points.len().saturating_sub(1);
-        self.end_delayed_deprecation_to(level, decl);
-        self.run_delayed_access(start, exempt, decl);
+        let start = start.min(self.delayed_access.len());
+        let drained: Vec<(u64, AccessCheck)> = self.delayed_access.drain(start..).collect();
+        let checks = if exempt { Vec::new() } else { drained };
+        let (deprs, check_outer_init) = if let Some(popped) = self.depr_points.pop() {
+            let level = self.depr_points.len();
+            let check_outer = popped.2.is_none();
+            let held = self.take_delayed_deprecations(level + 1, decl);
+            self.module_drop_declarator_uses(level);
+            (held, check_outer)
+        } else {
+            (Vec::new(), true)
+        };
+        self.emit_merged_delayed(deprs, check_outer_init, checks, decl);
     }
 
     /// Runs (or, `exempt`, drops) the delayed access checks from `start`
     /// on in the context of `decl`.
     fn run_delayed_access(&mut self, start: usize, exempt: bool, decl: Option<DeclId>) {
         let start = start.min(self.delayed_access.len());
-        let checks: Vec<AccessCheck> = self.delayed_access.drain(start..).collect();
+        let checks: Vec<(u64, AccessCheck)> = self.delayed_access.drain(start..).collect();
         if checks.is_empty() || exempt {
             return;
         }
@@ -1904,7 +2003,7 @@ impl Sema<'_, '_> {
         if let Some(d) = decl {
             self.ctx = self.access_context_of(d);
         }
-        for c in checks {
+        for (_, c) in checks {
             self.run_access_check(c);
         }
         self.ctx = saved;
