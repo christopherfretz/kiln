@@ -3049,7 +3049,23 @@ token for macro invocation. A trailing return uses a rooted
 declarator after `auto` and checks each relocated type or template name
 and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
-A variable gives `TrailingReturnForm`. Under a non-empty counterfactual,
+A variable gives `TrailingReturnForm`. The declarator-id of a
+namespace-scope function may also be an operator-function-id or a
+literal-operator-id, including a function template's (`[over.oper]`,
+`[over.literal]`; WP-4963). A plain rooted spelling such as
+`Big ::ns::operator+(...)` glues onto the return type
+(`QualifierGlues`), so both rooted forms apply:
+`Big (::ns::operator+)(...)` and `auto ::ns::operator+(...) -> Big`. The
+operator tokens stay verbatim inside the parentheses or after `auto`. The
+namespace, edit-site, macro-boundary and return-type checks are the
+identifier's, and a comment or macro expansion inside the
+operator-function-id still refuses every form (`TriviaInExtent`,
+`InsideMacroInvocation`). `respell_namespace_declarator_in_place`
+shares these forms. A ptr-operator before the declarator-id
+(`Big &ns::operator<<(...)`) keeps only the unrooted form
+(`UnsupportedForm`), as for an identifier. A class member's operator,
+conversion function, constructor or destructor keeps only the unrooted
+member form (`UnsupportedForm`). Under a non-empty counterfactual,
 both `respell_admissible` and `respell_namespace_declarator_admissible`
 also fail closed with `SignatureUnstable` when any name or construct in
 a kept namespace-scope function or function-template declarator's own

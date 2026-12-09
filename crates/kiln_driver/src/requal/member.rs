@@ -219,7 +219,7 @@ pub(super) fn declarator_edit(
     if !matches!(member_decl.kind(), DeclKind::Var | DeclKind::Function | DeclKind::CXXMethod)
         || extent.own.lo != extent.qual
         || extent.name.lo != row.range.lo
-        || member_decl.name().as_ident().is_none()
+        || !rooted_declarator_name(member_decl.kind(), member_decl.name())
     {
         return Err(R::UnsupportedForm);
     }
@@ -254,6 +254,19 @@ pub(super) fn declarator_edit(
         trailing_return = Some((returning(at)?, at));
     }
     Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return, unchanged: None })
+}
+
+/// Names whose rooted spellings are certified. An identifier always is. A
+/// namespace-scope function's operator-function-id or literal-operator-id
+/// (`[over.oper]`, `[over.literal]`) is too (WP-4963): its tokens stay
+/// verbatim inside the parentheses or after `auto`, and the namespace and
+/// return-type checks are the identifier's. A class member's operator,
+/// conversion function, constructor, destructor or deduction guide is
+/// refused with `UnsupportedForm`.
+fn rooted_declarator_name(kind: DeclKind, name: DeclName) -> bool {
+    name.as_ident().is_some()
+        || (kind == DeclKind::Function
+            && (name.as_operator().is_some() || name.as_literal_operator().is_some()))
 }
 
 pub(super) fn check_macro(
