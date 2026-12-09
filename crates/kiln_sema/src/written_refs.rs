@@ -166,6 +166,10 @@ impl Sema<'_, '_> {
     /// Records the expression or member name written at `range`, which
     /// built `e` (`None`: nothing was built), with qualifier `q`; `member`
     /// when it was written after `.` or `->`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "records written name reference and drains stashed attempts"
+    )]
     pub fn note_written_name(
         &mut self,
         e: Option<ExprId>,
@@ -282,7 +286,37 @@ impl Sema<'_, '_> {
             resolved_dep_node,
             range.lo,
         );
+        self.note_template_name_place(id, e, peeled_expr, range.lo);
+        if let Some(ex) = e {
+            let attempts = self.take_expr_attempts(ex);
+            if !attempts.is_empty() {
+                self.attach_selection_attempts(
+                    crate::performer::Performer::written_expr(id, range.lo),
+                    attempts,
+                );
+            }
+        }
         Some(id)
+    }
+
+    fn note_template_name_place(
+        &mut self,
+        id: WrittenRefId,
+        e: Option<ExprId>,
+        peeled_expr: Option<ExprId>,
+        head: Loc,
+    ) {
+        if self.ast.written_refs.subst_keys_on()
+            && let Some(ex) = e
+        {
+            let perf = Some(crate::performer::Performer::written_expr(id, head));
+            self.note_expr_row_place(ex, perf);
+            if let Some(px) = peeled_expr
+                && px != ex
+            {
+                self.note_expr_row_place(px, perf);
+            }
+        }
     }
 
     /// Registers the pattern node a dependent name is rebuilt from, for its
@@ -759,34 +793,50 @@ impl Sema<'_, '_> {
         // The definition lookup's kind: the entry's syntax.
         let how = WrittenRef { entity: Some(self.ast.tu), ..r }.default_how();
         let n = *self.ast.exprs.get(x);
-        let (decls, found, naming, mut flags) = match n.kind() {
-            ExprKind::UnresolvedLookupExpr => {
-                let decls = self.ast.unresolved_decls(x);
-                let extra = self.ovl.ule_found.get(&x);
-                let found: Vec<DeclId> = decls
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &d)| {
-                        extra
-                            .and_then(|f| f.found.get(i).copied())
-                            .filter(|&f| f != d)
-                            .or_else(|| self.ast.unresolved_shadow(x, i))
-                            .unwrap_or(d)
-                    })
-                    .collect();
-                let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
-                (decls, found, extra.and_then(|f| f.naming), adl)
-            }
-            ExprKind::MemberExpr => {
-                let Some(m) = self.ovl.members.get(&x) else { return };
-                (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
-            }
-            ExprKind::CXXDependentScopeMemberExpr => {
-                let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                (f.decls, f.found, f.naming.or(Some(class)), 0)
-            }
-            _ => return,
-        };
+        let (decls, found, naming, mut flags) =
+            match n.kind() {
+                ExprKind::UnresolvedLookupExpr => {
+                    let decls = self.ast.unresolved_decls(x);
+                    let extra = self.ovl.ule_found.get(&x);
+                    let found: Vec<DeclId> = decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| {
+                            extra
+                                .and_then(|f| f.found.get(i).copied())
+                                .filter(|&f| f != d)
+                                .or_else(|| self.ast.unresolved_shadow(x, i))
+                                .unwrap_or(d)
+                        })
+                        .collect();
+                    let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
+                    (decls, found, extra.and_then(|f| f.naming), adl)
+                }
+                ExprKind::MemberExpr => {
+                    let Some(m) = self.ovl.members.get(&x) else { return };
+                    (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
+                }
+                ExprKind::CXXDependentScopeMemberExpr => {
+                    let dep_found = self.ast.dependent_member_found(x);
+                    if dep_found.is_empty() {
+                        let Some((f, class)) = self.written_member_found(&r, x) else { return };
+                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                    } else {
+                        let decls: Vec<DeclId> =
+                            dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
+                        let owner =
+                            self.ast.templates.dependent_using_owner.get(x).copied().or_else(
+                                || dep_found.first().and_then(|&f| self.decl_class_owner(f)),
+                            );
+                        (decls, dep_found, owner, 0)
+                    }
+                }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    let Some((f, class)) = self.written_scope_ref_found(x) else { return };
+                    (f.decls, f.found, Some(class), FOUND_DEPENDENT_BASE)
+                }
+                _ => return,
+            };
         if naming.is_some_and(|c| !self.member_lookup_final(c, &decls, &found)) {
             flags |= FOUND_DEPENDENT_BASE;
         }
@@ -869,6 +919,38 @@ impl Sema<'_, '_> {
             self.current_member_lookup(bt, arrow, qual, name)?
         };
         if found.decls.is_empty() && self.has_dependent_bases_in(class, 0) {
+            return None;
+        }
+        Some((found, class))
+    }
+
+    /// What the class member lookup at the definition found for a deferred
+    /// qualified inherited-member `DependentScopeDeclRefExpr` `x` (such as
+    /// `Small::arg`, `Small::smf()`, `&Small::field`, `WithBase<T>::template
+    /// f<T>()`, `Small::Sub::sub_arg`, or `Small::operator+`; spec/ast.md
+    /// §18.12, WP-4801). `None` when `x` names a member of an unknown
+    /// specialization (dependent qualifier, unentered dependent member class,
+    /// dependent conversion-function-id, or name not found in non-dependent
+    /// bases).
+    fn written_scope_ref_found(&self, x: ExprId) -> Option<(crate::lookup::Found, DeclId)> {
+        let n = self.ast.exprs.get(x);
+        let nns = NnsId::try_new(n.a())?;
+        let name = self.ast.dependent_scope_ref_name(x);
+        if name == DeclName::EMPTY || self.is_dependent_conversion_name(name) {
+            return None;
+        }
+        if !self.nns_traverses_dependent_base_inherited(nns, name) {
+            return None;
+        }
+        let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return None };
+        let class = self.nns_current_instantiation(ty).or_else(|| self.ast.types.as_record(ty))?;
+        if self.is_unentered_dependent_member_qualifier(class)
+            || self.is_unentered_dependent_enum(class)
+        {
+            return None;
+        }
+        let found = self.lookup_qualified_dn(class, name, crate::lookup::LookupKind::Ordinary);
+        if found.decls.is_empty() || self.finds_member_dependent_using(&found) {
             return None;
         }
         Some((found, class))
@@ -1959,6 +2041,104 @@ impl Sema<'_, '_> {
             }
         }
 
+        for &(place, key, owner) in wr.rejected_attempt_links() {
+            let at = sm.spelling_loc(
+                wr.subst_keys()
+                    .nth(key.index())
+                    .map_or(Loc::INVALID, |(_, k)| self.ast.decls.get(k.template).loc()),
+            );
+            emit_err(
+                at,
+                format!(
+                    "selection attempt link ({place:?}, key {}) rejected by sink for owner {owner:?}",
+                    key.index()
+                ),
+            );
+        }
+
+        for &(place, key, head, row_loc) in wr.misheaded_attempt_links() {
+            let at = sm.spelling_loc(if head.is_valid() { head } else { row_loc });
+            emit_err(
+                at,
+                format!(
+                    "misheaded link: selection attempt ({place:?}, key {}) row loc {:?} != performer head {:?}",
+                    key.index(),
+                    sm.spelling_loc(row_loc),
+                    sm.spelling_loc(head),
+                ),
+            );
+        }
+
+        for &(loc, key) in wr.dangling_handovers() {
+            emit_err(
+                sm.spelling_loc(loc),
+                format!(
+                    "dangling expression attempt hand-over for key {} left at end of home",
+                    key.index()
+                ),
+            );
+        }
+        for (_, loc, keys) in self.key_scopes.expr_attempts.values() {
+            for &a in keys {
+                emit_err(
+                    sm.spelling_loc(*loc),
+                    format!(
+                        "dangling expression attempt hand-over for key {} left at end of TU",
+                        a.key().index()
+                    ),
+                );
+            }
+        }
+
+        for (place, key) in wr.selection_attempt_links() {
+            let at = sm.spelling_loc(
+                wr.subst_keys()
+                    .nth(key.index())
+                    .map_or(Loc::INVALID, |(_, k)| self.ast.decls.get(k.template).loc()),
+            );
+            if !wr.is_selection_place_live(place) {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link from dead/out-of-range place {:?} to key {}",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+            if let kiln_ast::written_refs::SelectionPlace::SpecEntry { spec, .. } = place
+                && self.ast.first(spec) != spec
+            {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt SpecEntry place {:?} for key {} uses non-canonical spec decl",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+            if key.index() >= wr.subst_key_len() {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link from {:?} to out-of-range key {}",
+                        place,
+                        key.index()
+                    ),
+                );
+            } else if !wr.subst_attempt_places(key).contains(&place) {
+                emit_err(
+                    at,
+                    format!(
+                        "selection attempt forward link ({:?}, key {}) missing from reverse index",
+                        place,
+                        key.index()
+                    ),
+                );
+            }
+        }
+
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
@@ -2019,6 +2199,95 @@ impl Sema<'_, '_> {
                         after_fail.len()
                     ),
                 );
+            }
+
+            // Selection-place attempt links (§18.14.12, WP-4790): bidirectional
+            // consistency, liveness, kind restriction, and completeness.
+            let attempt_places = wr.subst_attempt_places(id);
+            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                for &place in attempt_places {
+                    if !wr.is_selection_place_live(place) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) links to dead or out-of-range selection place {:?}",
+                                id.index(),
+                                k.kind,
+                                place
+                            ),
+                        );
+                    }
+                    if place == kiln_ast::written_refs::SelectionPlace::Subst(id) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) links to itself as selection place",
+                                id.index(),
+                                k.kind
+                            ),
+                        );
+                    }
+                    if !wr.subst_attempts_at(place).contains(&id) {
+                        emit_err(
+                            at,
+                            format!(
+                                "key {} ({:?}) reverse-links {:?} missing from forward index",
+                                id.index(),
+                                k.kind,
+                                place
+                            ),
+                        );
+                    }
+                }
+                if let Some(reason) = wr.subst_place_incomplete(id)
+                    && !reason.is_exempt()
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} ({:?}, {:?}) is marked PLACE_INCOMPLETE (unplaced)",
+                            id.index(),
+                            k.kind,
+                            k.outcome
+                        ),
+                    );
+                }
+                if attempt_places.is_empty()
+                    && wr.subst_place_incomplete(id).is_none()
+                    && wr.subst_keys_complete()
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} ({:?}, {:?}) has no linked selection place",
+                            id.index(),
+                            k.kind,
+                            k.outcome
+                        ),
+                    );
+                }
+            } else {
+                if !attempt_places.is_empty() {
+                    emit_err(
+                        at,
+                        format!(
+                            "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
+                            id.index(),
+                            k.kind,
+                            attempt_places.len()
+                        ),
+                    );
+                }
+                if wr.subst_place_incomplete(id).is_some() {
+                    emit_err(
+                        at,
+                        format!(
+                            "non-attempt key {} ({:?}) unexpectedly carries PLACE_INCOMPLETE",
+                            id.index(),
+                            k.kind
+                        ),
+                    );
+                }
             }
 
             let Some(stored) = k.unaccounted() else {
@@ -4864,12 +5133,7 @@ impl Sema<'_, '_> {
     /// out-of-line declarator qualifier scope (`S::f`), so the parameter stays
     /// pending until a real declaration claims it (spec/ast.md §18.3.2).
     fn proto_param_initial_owner(&self) -> Option<DeclId> {
-        let mut ctx = self.written_holder_ctx();
-        for dr in self.declarator_records.iter().rev() {
-            if ctx == dr.ctx {
-                ctx = dr.saved_ctx;
-            }
-        }
+        let ctx = self.written_holder_ctx();
         kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(self.kind_of(ctx))
             .then_some(ctx)
     }
@@ -5012,15 +5276,28 @@ impl Sema<'_, '_> {
     }
 
     /// The holder a name recorded now gets before any claim (spec/ast.md
-    /// §18.3): the lexical context, where a requires-expression's parameter
-    /// scope, which is not a declaration a reader names, gives its names to
-    /// the context around it.
+    /// §18.3): the lexical context, unwinding any active out-of-line
+    /// declarator qualifier scope (`S::f`, entered for lookup only and not
+    /// lexically enclosing the declarator) and any requires-expression
+    /// parameter scope (which is not a declaration a reader names).
     pub(crate) fn written_holder_ctx(&self) -> DeclId {
         let mut ctx = self.ctx;
-        while self.kind_of(ctx) == DeclKind::RequiresExprBody
-            && let Some(c) = self.ast.decls.get(ctx).ctx()
-        {
-            ctx = c;
+        let mut dr_len = self.declarator_records.len();
+        loop {
+            if self.kind_of(ctx) == DeclKind::RequiresExprBody
+                && let Some(c) = self.ast.decls.get(ctx).ctx()
+            {
+                ctx = c;
+                continue;
+            }
+            if let Some(pos) =
+                self.declarator_records[..dr_len].iter().rposition(|dr| dr.ctx == ctx)
+            {
+                ctx = self.declarator_records[pos].saved_ctx;
+                dr_len = pos;
+                continue;
+            }
+            break;
         }
         ctx
     }
@@ -5120,6 +5397,9 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        if self.has_open_declared_performer() {
+            self.ast.written_refs.note_written_row_under_declared_performer();
+        }
         if range.lo != written_lo {
             // The expression keeps its own location for the join
             // (spec/ast.md §18.11.1).

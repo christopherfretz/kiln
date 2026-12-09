@@ -136,6 +136,7 @@ impl Substituter<'_, '_, '_> {
             ds.storage = Some((StorageSpec::Static, n.loc()));
         }
         let obj = self.sema.act_on_decl_spec_only(&ds).ok_or(SubstFail)?;
+        self.copy_local_index(obj, v);
         self.locals.insert(v, super::DeclOrPack::Decl(obj));
         Ok(obj)
     }
@@ -440,6 +441,10 @@ impl Substituter<'_, '_, '_> {
     /// for its instantiation `spec`, each dependent argument substituted
     /// (clang `InstantiateAttrs`); one whose substitution fails is
     /// dropped (diagnosed).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes dependent attribute operands across alignas and GNU/C++ attrs"
+    )]
     fn subst_attr_nodes(
         &mut self,
         spec: DeclId,
@@ -479,12 +484,19 @@ impl Substituter<'_, '_, '_> {
                         // `alignof` operand, so it is complete; reported
                         // at the attribute (clang `CheckAlignasTypeArgument`
                         // from `instantiateDependentAlignedAttr`).
-                        if !self.sema.check_trait_operand_named(
-                            kiln_ast::expr::TraitKind::AlignOf,
-                            "alignas",
-                            t,
-                            node.loc,
-                            None,
+                        if !self.sema.with_selection_place(
+                            Some(crate::performer::Performer::unswept(
+                                crate::performer::SiteKind::SpecReplay,
+                            )),
+                            |s| {
+                                s.check_trait_operand_named(
+                                    kiln_ast::expr::TraitKind::AlignOf,
+                                    "alignas",
+                                    t,
+                                    node.loc,
+                                    None,
+                                )
+                            },
                         ) {
                             continue;
                         }
@@ -498,7 +510,7 @@ impl Substituter<'_, '_, '_> {
                         && !deps.contains(kiln_ast::expr::ExprDeps::TYPE)
                         && !deps.contains(kiln_ast::expr::ExprDeps::VALUE);
                     let Ok(es) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
-                        s.expand_exprs(&[e])
+                        s.constant_expand_exprs(&[e])
                     }) else {
                         continue;
                     };
@@ -518,7 +530,7 @@ impl Substituter<'_, '_, '_> {
             {
                 // clang 22 `instantiateDependentConstructorAttr` (WP-807).
                 let Some(e) = ExprId::from_raw(node.a) else { continue };
-                let Ok(es) = self.expand_exprs(&[e]) else { continue };
+                let Ok(es) = self.constant_expand_exprs(&[e]) else { continue };
                 if let [e] = es[..]
                     && let Some(n) = self.sema.instantiate_ctor_dtor_priority(node, e)
                 {
@@ -551,7 +563,7 @@ impl Substituter<'_, '_, '_> {
             {
                 // clang `instantiateDependentAlignValueAttr` (WP-2476).
                 let Some(e) = ExprId::from_raw(node.a) else { continue };
-                let Ok(e) = self.expr(e) else { continue };
+                let Ok(e) = self.constant_operand(e) else { continue };
                 if let Some(n) = self.sema.instantiate_align_value(node, e) {
                     out.push(self.sema.ast.attrs.push(n));
                 }

@@ -1733,7 +1733,7 @@ impl Cg<'_> {
         }
         // Sema calls only a usual deallocation function here
         // ([basic.stc.dynamic.deallocation]/3, `usual_dealloc_info` /
-        // `usual_delete`): the parameters consumed above, nothing else
+        // `usual_delete_all`): the parameters consumed above, nothing else
         // (a placement `operator delete` is a `new` cleanup's,
         // `emit_new_delete_cleanup`; a coroutine frame's is
         // `emit_coro_delete`).

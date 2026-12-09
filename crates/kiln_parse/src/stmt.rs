@@ -190,26 +190,63 @@ impl Parser<'_, '_> {
             );
             return Some(s);
         }
-        if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) || self.at_gnu_attr_null_stmt() {
+        if self.at_cxx11_attr()
+            || self.at_kw(Kw::Alignas)
+            || self.at_gnu_attr_null_stmt()
+            || self.at_gnu_attr_before_using()
+        {
             let amark = self.s.ast.clause_extents.attr_mark();
-            let start = self.loc();
+            let mut start = self.loc();
             let mut attrs = Vec::new();
-            self.parse_attributes(&mut attrs);
+            let dropped_using_alias =
+                self.using_after_attrs(true).is_some_and(|u| self.at_using_alias_at(u));
+            if dropped_using_alias {
+                let first = self.loc();
+                let mut cxx11_at = None;
+                loop {
+                    if self.at_kw(Kw::Attribute) {
+                        self.parse_gnu_attr_seq_dropped();
+                    } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                        cxx11_at = Some(self.loc());
+                        self.parse_cxx11_attr_seq_dropped(None);
+                    } else {
+                        break;
+                    }
+                }
+                start = cxx11_at.unwrap_or(first);
+            } else {
+                let held = self.s.hold_unknown_attrs();
+                let mark = self.s.held_attr_diag_mark();
+                if self.at_kw(Kw::Attribute) {
+                    self.parse_gnu_attr_seq(&mut attrs);
+                    if self.at_attributed_using() {
+                        start = self.loc();
+                    }
+                }
+                self.parse_attributes(&mut attrs);
+                if self.at_using_alias() {
+                    self.s.discard_held_attr_diags_from(mark);
+                }
+                self.s.release_unknown_attrs(held);
+            }
             let amark_end = self.s.ast.clause_extents.attr_mark();
+            let using_alias = dropped_using_alias || self.at_using_alias();
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
             // `[[likely]]`, `[[unlikely]]` and `[[fallthrough]]` are kept
             // (spec/parse.md §6).
-            if attrs.iter().any(|&a| {
-                matches!(
-                    self.s.ast.attrs.get(a).kind,
-                    AttrKind::ASSUME
-                        | AttrKind::LIKELY
-                        | AttrKind::UNLIKELY
-                        | AttrKind::FALLTHROUGH
-                        | AttrKind::MUSTTAIL
-                )
-            }) {
+            if !using_alias
+                && attrs.iter().any(|&a| {
+                    matches!(
+                        self.s.ast.attrs.get(a).kind,
+                        AttrKind::ASSUME
+                            | AttrKind::LIKELY
+                            | AttrKind::UNLIKELY
+                            | AttrKind::FALLTHROUGH
+                            | AttrKind::MUSTTAIL
+                    )
+                })
+            {
                 let sub = self.parse_statement_after_attrs()?;
                 let mut all = std::mem::take(hints);
                 all.extend_from_slice(&attrs);
@@ -547,7 +584,7 @@ impl Parser<'_, '_> {
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
         let lead_attrs = std::mem::take(&mut self.stmt_attrs);
-        let lead_loc = self.stmt_attrs_loc.take().filter(|_| !lead_attrs.is_empty());
+        let lead_loc = self.stmt_attrs_loc.take();
         let in_stmt_expr = std::mem::take(&mut self.in_stmt_expr);
         let loc = self.loc();
         // A block declaration starts at its attributes (spec/ast.md
@@ -987,6 +1024,7 @@ impl Parser<'_, '_> {
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
         let mut ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         // [stmt.pre]: only type-specifiers and `constexpr`.
         self.reject_type_name_specifiers(&mut ds, true);
@@ -1021,13 +1059,23 @@ impl Parser<'_, '_> {
                 return None;
             }
         };
-        let v = self.s.act_on_declarator(&ds, base, &d);
+        let decl_locus = self.prev_end();
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
+        if let Some(vd) = v
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(vd, ds_place);
+        }
+        self.ext_locus_with_bindings(v, decl_locus);
         // clang 19 corrects a condition declaration's delayed typos in
         // `AddInitializerToDecl`, with the initialization as the filter,
         // as for any other initializer (WP-408).
         // An undeduced variable is corrected unfiltered before deduction.
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
-        let c = self.finish_condition_decl(v, d.init_style, name_loc, typos);
+        let c = self.finish_condition_decl(v, d.init_style, name_loc, typos, ds_place);
         if let Some(v) = v {
             self.ext_declarator(Some(v), &d, specs_end);
             self.ext_finish_inner(Some(v), begin);
@@ -1044,6 +1092,7 @@ impl Parser<'_, '_> {
         style: Option<InitStyle>,
         name_loc: Loc,
         typos: Option<usize>,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) -> Option<Cond> {
         let init = self.parse_initializer(style, false);
         let typos = match (typos, v) {
@@ -1055,7 +1104,7 @@ impl Parser<'_, '_> {
         };
         let r = match (init, v) {
             (Ok(Some(init)), Some(v)) => {
-                self.s.act_on_init(v, init);
+                self.s.with_selection_place(ds_place, |s| s.act_on_init(v, init));
                 Some(self.s.act_on_condition_var(v, name_loc))
             }
             _ => None,
@@ -1148,11 +1197,22 @@ impl Parser<'_, '_> {
             self.in_exception_decl = false;
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
-            let v = self.s.act_on_exception_decl(&ds, base, &d);
+            let ds_place = self.s.performer_from_type_head(ds.type_head);
+            let collecting = ds_place.is_none() && self.s.push_attempt_collector();
+            let v =
+                self.s.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, base, &d));
+            let exc_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            if let Some(vd) = v {
+                self.s.note_decl_type_place(vd, ds_place);
+            }
+            if !exc_attempts.is_empty() {
+                self.s.finish_decl_init_attempts(v, d.name_loc(), exc_attempts);
+            }
             self.s.claim_written_refs(wmark, v);
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
             if self.ext_on() {
+                self.ext_locus(v, self.prev_end());
                 self.ext_declarator(v, &d, specs_end);
                 self.ext_finish_inner(v, begin);
             }
@@ -1535,6 +1595,7 @@ impl Parser<'_, '_> {
             let range = self.parse_for_range_initializer();
             self.s.error(DiagId::parse_for_range_identifier, nloc);
             let mut ds = DeclSpec::new(nloc);
+            ds.from_parser = true;
             let _ = ds.set_base(TypeSpecKind::Auto, None, nloc);
             let mut d = Declarator::new(ctx, nloc);
             d.name = Some((name, nloc));
@@ -1548,6 +1609,7 @@ impl Parser<'_, '_> {
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
         let ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             // `for (expr : r)`: clang `err_for_range_expected_decl` at the
@@ -1588,7 +1650,15 @@ impl Parser<'_, '_> {
         let range = self.parse_for_range_initializer();
         let temps = self.s.end_for_range_init(collect);
         d.init_style = Some(InitStyle::C);
-        let v = self.s.act_on_declarator(&ds, base, &d);
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
+        if let Some(vd) = v
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(vd, ds_place);
+        }
         self.ext_for_range_var(v, &d, (begin, specs_end, decl_end));
         let v = v.filter(|&v| self.s.act_on_for_range_decl(&ds, v));
         self.finish_for_range(open, loc, init, v, range, temps, colon)
@@ -1697,6 +1767,10 @@ impl Parser<'_, '_> {
     }
 
     /// The head and body of an expansion statement after its `(`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "init, declaration, initializer, and body of one expansion statement"
+    )]
     fn parse_expansion_rest(&mut self, open: Loc, loc: Loc) -> Option<StmtId> {
         let init = if self.at_for_range_head() {
             None
@@ -1727,6 +1801,7 @@ impl Parser<'_, '_> {
         let ctx = DeclaratorContext::ForInit;
         let (begin, specs_pos) = (self.loc(), self.pos());
         let ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             let _ = self.parse_expression();
@@ -1769,7 +1844,14 @@ impl Parser<'_, '_> {
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         d.init_style = Some(InitStyle::C);
-        let head = self.s.act_on_expansion_head(init, &ds, base, &d, range, colon, loc);
+        let head = self.s.with_selection_place(ds_place, |s| {
+            s.act_on_expansion_head(init, &ds, base, &d, range, colon, loc)
+        });
+        if let Some(h) = &head
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(h.decl(), ds_place);
+        }
         self.ext_for_range_var(head.map(|h| h.decl()), &d, (begin, specs_end, decl_end));
         // [stmt.expand]/1: the body is a compound-statement; any other
         // statement is accepted as an extension (clang 23
@@ -1797,7 +1879,9 @@ impl Parser<'_, '_> {
             let w = self.s.diag(id, body_loc);
             self.emit(w);
         }
-        head.and_then(|h| self.s.act_on_finish_expansion(h, body))
+        head.and_then(|h| {
+            self.s.with_selection_place(ds_place, |s| s.act_on_finish_expansion(h, body))
+        })
     }
 
     /// The body of a loop whose head was in error: analysed (clang keeps

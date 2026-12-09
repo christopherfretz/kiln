@@ -449,31 +449,50 @@ fn covered(
     tu: &kiln_parse::ParsedTu,
     ids: &[Ident],
 ) -> HashSet<At> {
-    let mut sorted: Vec<At> = ids.iter().map(|i| i.at).collect();
-    sorted.sort_unstable();
-    sorted.dedup();
+    let mut sorted: Vec<(At, bool)> = ids
+        .iter()
+        .map(|i| (i.at, matches!(i.prev, Some(TokKind::StringLit(_) | TokKind::RawStringLit(_)))))
+        .collect();
+    sorted.sort_unstable_by_key(|&(at, _)| at);
+    sorted.dedup_by_key(|&mut (at, _)| at);
     let mut cov = HashSet::new();
-    let mut span = |lo: Loc, hi: Loc, first_only: bool| {
+    let mut span = |lo: Loc, hi: Loc, first_only: bool, literal_op_suffix: bool| {
         let Some(a) = spelled(sm, scope, lo) else { return };
         let b =
             spelled(sm, scope, hi).filter(|&b| b.0 == a.0 && b.1 > a.1).unwrap_or((a.0, a.1 + 1));
-        let start = sorted.partition_point(|&o| o < a);
-        for &o in &sorted[start..] {
+        let start = sorted.partition_point(|&(o, _)| o < a);
+        let mut seen_first = false;
+        for &(o, after_string) in &sorted[start..] {
             if o >= b {
                 break;
             }
-            cov.insert(o);
-            if first_only {
+            if !seen_first {
+                cov.insert(o);
+                seen_first = true;
+                if first_only && !literal_op_suffix {
+                    break;
+                }
+            } else if literal_op_suffix {
+                // A spaced `literal-operator-id` (`operator"" _y`) has the
+                // keyword `operator` first and its own suffix identifier
+                // right after the string literal (before any `<args>`).
+                if after_string {
+                    cov.insert(o);
+                }
                 break;
+            } else {
+                cov.insert(o);
             }
         }
     };
     for (_, r) in tu.ast.written_refs.iter() {
-        span(r.range.lo, r.range.hi, false);
+        span(r.range.lo, r.range.hi, false, false);
     }
-    for (_, e) in tu.ast.decl_extents.iter() {
+    for (d, e) in tu.ast.decl_extents.iter() {
         if e.name.lo.is_valid() {
-            span(e.name.lo, e.name.hi, true);
+            let literal_op =
+                tu.ast.decls.get(d).name().kind() == kiln_ast::names::DeclNameKind::LiteralOperator;
+            span(e.name.lo, e.name.hi, true, literal_op);
         }
     }
     cov
@@ -1999,10 +2018,12 @@ fn pattern_node_join(
             bad.push((at(), format!("DEPENDENT+ADL entry ({:?}) has no pattern node", r.role)));
             continue;
         }
+        let mut saw_primary = false;
         let mut ok = true;
         for &pn in pns {
             match pn {
                 PatternNode::Expr(e) => {
+                    saw_primary = true;
                     let en = ast.exprs.get(e);
                     if en.kind() != ExprKind::UnresolvedLookupExpr || en.aux() == 0 {
                         bad.push((
@@ -2023,6 +2044,7 @@ fn pattern_node_join(
                     }
                 }
                 PatternNode::Oper(e, _) => {
+                    saw_primary = true;
                     if let Some(cands) = ast.dependent_oper_candidates(e) {
                         if expected_oper_found(ast, cands).as_slice() != set.decls {
                             bad.push((
@@ -2042,6 +2064,11 @@ fn pattern_node_join(
                         ok = false;
                     }
                 }
+                // `PatternNode::ExprRow` (calls/operators) and
+                // `PatternNode::ExprType` (`sizeof(e)` / `typeid(e)`) are
+                // auxiliary selection-place links (WP-4790); the entry must
+                // still carry its primary `Expr`/`Oper` join node.
+                PatternNode::ExprRow(_) | PatternNode::ExprType(_) => {}
                 other => {
                     bad.push((
                         at(),
@@ -2050,6 +2077,13 @@ fn pattern_node_join(
                     ok = false;
                 }
             }
+        }
+        if !saw_primary {
+            bad.push((
+                at(),
+                format!("DEPENDENT+ADL entry ({:?}) has no primary pattern node", r.role),
+            ));
+            ok = false;
         }
         if ok {
             counts.rev_joined += 1;
@@ -2288,8 +2322,10 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(cur).ctx() else { break };
-            cur = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks.
+            let Some(parent) = ast.innermost_namespace(cur) else { break };
+            cur = parent;
         }
         false
     };
@@ -2315,8 +2351,9 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(up).ctx() else { break };
-            let p = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks (as `AssocSet` does).
+            let Some(p) = ast.innermost_namespace(up) else { break };
             if !set.contains(&p) {
                 set.push(p);
             }

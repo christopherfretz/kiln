@@ -66,8 +66,9 @@ impl Sema<'_, '_> {
         if self.ovl.udc_depth >= MAX_UDC_DEPTH {
             return None;
         }
+        let collecting = self.push_attempt_collector();
         let a = self.arg_info(e);
-        match self.try_implicit_conversion(&a, to, opts) {
+        let out = match self.try_implicit_conversion(&a, to, opts) {
             // An aggregate's [over.ics.list]/8 conversion is a list
             // argument's: `arg_info` of an expression carries no list, so
             // the sequence names a constructor or a conversion function.
@@ -79,7 +80,20 @@ impl Sema<'_, '_> {
             }
             Ics::Ambiguous { .. } => Some(Err(self.ambiguous_conversion(&a, to, opts))),
             _ => None,
+        };
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            let perf = out
+                .as_ref()
+                .and_then(|r| r.as_ref().ok().copied())
+                .and_then(|res| self.udc_performer_of_expr(res, e));
+            if let Some(perf) = perf {
+                self.attach_selection_attempts_held(perf, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
+        out
     }
 
     /// Applies the user-defined conversion `u` of `e` to `to`.

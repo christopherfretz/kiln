@@ -489,10 +489,10 @@ impl Substituter<'_, '_, '_> {
             }
             StmtKind::CaseStmt => {
                 let c = *self.sema.ast.stmts.case_data(s);
-                let v = self.expr(c.lhs)?;
+                let v = self.constant_operand(c.lhs)?;
                 let (v, rhs) = match c.rhs {
                     Some(hi) => {
-                        let hi = self.expr(hi)?;
+                        let hi = self.constant_operand(hi)?;
                         let (v, hi) = self.sema.act_on_case_range(v, hi, loc);
                         (v, Some(hi))
                     }
@@ -669,6 +669,8 @@ impl Substituter<'_, '_, '_> {
         let loc = n.loc();
         let pat_ty = self.sema.ast.decls.written_decl_type(d).unwrap_or_else(|| self.decl_ty(d));
         let ty = self.named_decl_ty(d, pat_ty, loc)?;
+        let ds_perf = self.sema.decl_type_performer(d);
+        let ds_place = ds_perf.is_placed().then_some(ds_perf);
         let type_loc = self.sema.handler_type_locs.get(&d).copied().unwrap_or(loc);
         let mut ds = DeclSpec::new(type_loc);
         ds.base = TypeSpecKind::Named;
@@ -680,10 +682,19 @@ impl Substituter<'_, '_, '_> {
         {
             dr.name = Some((name, loc));
         }
-        let v = self.sema.act_on_exception_decl(&ds, ty, &dr);
+        let collecting = ds_place.is_none() && self.sema.push_attempt_collector();
+        let v = self.sema.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, ty, &dr));
+        let exc_attempts = if collecting { self.sema.pop_attempt_collector() } else { Vec::new() };
+        if let Some(vd) = v {
+            self.sema.note_decl_type_place(vd, ds_place);
+        }
+        if !exc_attempts.is_empty() {
+            self.sema.finish_decl_init_attempts(v, loc, exc_attempts);
+        }
         if let Some(v) = v {
             let span_ty = self.sema.ast.decls.written_decl_type(v).unwrap_or(ty);
             self.copy_begin_loc(d, v, span_ty);
+            self.copy_local_index(v, d);
             self.locals.insert(d, super::DeclOrPack::Decl(v));
             self.sema.note_written_tl_pattern(v, d);
             self.sema.note_verified_inst_pattern(v, d);
@@ -909,11 +920,20 @@ impl Substituter<'_, '_, '_> {
                 let vloc = self.sema.ast.decls.get(lv).loc();
                 let t = self.decl_ty(lv);
                 let ty = self.named_decl_ty(lv, t, vloc)?;
+                let var_perf = self.sema.decl_type_performer(lv);
+                let var_place = var_perf.is_placed().then_some(var_perf);
                 let ds = self.pattern_declspec(lv, ty);
                 let dr = self.pattern_declarator(lv, DeclaratorContext::ForInit)?;
-                let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else {
+                let Some(v) = self
+                    .sema
+                    .with_selection_place(Some(var_perf), |s| s.act_on_declarator(&ds, ty, &dr))
+                else {
                     return Err(SubstFail);
                 };
+                if var_place.is_some() {
+                    self.sema.note_decl_type_place(v, var_place);
+                }
+                self.copy_local_index(v, lv);
                 (ds, v)
             };
             self.locals.insert(lv, super::DeclOrPack::Decl(v));
@@ -1032,7 +1052,14 @@ impl Substituter<'_, '_, '_> {
             }
             return Ok(Some(x));
         }
-        let ctx = self.nns_context(nns, qloc)?;
+        let nns_loc = self.written(crate::templ::written::WrittenKey::Nns(pnns), qloc);
+        let nns_head = self.nns_component_head(pnns, nns_loc);
+        let nns_place = self.sema.pattern_qualifier_performer(
+            kiln_ast::written_refs::PatternNode::Decl(d),
+            nns_head,
+            loc,
+        );
+        let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
         // A using-declaration whose lookup finds nothing survives in the
         // pattern only with `using_if_exists` (the qualifier is not
         // dependent, so the lookup is the definition's). A dependent one

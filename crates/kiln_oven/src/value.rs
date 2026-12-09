@@ -1757,6 +1757,9 @@ impl Oven {
                     return Err(self.uninit(b, field, t, loc));
                 }
                 let v = sp.read(abs, info.size);
+                if let Some(m) = self.mp.get(v).filter(|e| e.func).map(|e| e.member) {
+                    self.check_not_immediate(b, m, false, loc)?;
+                }
                 let id =
                     self.mp_freeze(b, t, v).map_err(|_| Freeze::Fault(FailKind::NotConstant))?;
                 s.relocs.push(Reloc { at: at as u32, value: id });
