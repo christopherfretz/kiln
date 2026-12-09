@@ -372,7 +372,14 @@ impl Sema<'_, '_> {
     /// clang's template argument binding string, `[with T = int, N = 3]`,
     /// for the parameters of `tmpl` and the arguments `args`.
     pub(crate) fn template_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, false)
+        self.args_desc(tmpl, args, false, false)
+    }
+
+    /// [`Sema::template_args_desc`] for a `DeducedArgSubstitution` frame:
+    /// undeduced (`Null`) arguments print as `(no value)` (clang's
+    /// `getTemplateArgumentBindingsText`).
+    pub(crate) fn deduced_frame_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
+        self.args_desc(tmpl, args, false, true)
     }
 
     /// [`Sema::template_args_desc`] for arguments a deduction produced
@@ -382,15 +389,16 @@ impl Sema<'_, '_> {
     /// in the call or the explicit arguments carries its written sugar
     /// ([`Sema::written_bare`]).
     pub(crate) fn deduced_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, true)
+        self.args_desc(tmpl, args, true, false)
     }
 
-    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool) -> String {
+    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool, show_null: bool) -> String {
         let params = self.template_params(tmpl);
         let list = self.ast.types.args(args).to_vec();
         let mut parts = Vec::with_capacity(params.len());
         for (i, (p, a)) in params.iter().zip(list).enumerate() {
             let arg = match a.view() {
+                kiln_ast::types::ArgView::Null if show_null => "(no value)".to_owned(),
                 kiln_ast::types::ArgView::Null => continue,
                 kiln_ast::types::ArgView::Type(q)
                     if deduced && self.ast.types.canonical(q) == q =>
@@ -2224,6 +2232,7 @@ impl Sema<'_, '_> {
             base,
             qual,
             None,
+            None,
             name,
             targs,
             (template_kw, false),
@@ -2249,6 +2258,38 @@ impl Sema<'_, '_> {
             base,
             None,
             bound_base,
+            None,
+            name,
+            targs,
+            (template_kw, false),
+            loc,
+            op_loc,
+            arrow,
+        )
+    }
+
+    /// [`Sema::act_on_template_member_q`] using an already-instantiated
+    /// definition-time found set (`TemplateTables::dependent_member_found`;
+    /// WP-4869).
+    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    pub(crate) fn act_on_template_member_found(
+        &mut self,
+        base: ExprId,
+        qual: Option<crate::using::Qualifier>,
+        bound_base: Option<DeclId>,
+        found: crate::lookup::Found,
+        name: DeclName,
+        targs: Option<ArgListId>,
+        template_kw: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        self.template_member_in(
+            base,
+            qual,
+            bound_base,
+            Some(found),
             name,
             targs,
             (template_kw, false),
@@ -2276,7 +2317,18 @@ impl Sema<'_, '_> {
         arrow: bool,
     ) -> ExprId {
         let no_args = targs.is_none();
-        self.template_member_in(base, qual, None, name, targs, (true, no_args), loc, op_loc, arrow)
+        self.template_member_in(
+            base,
+            qual,
+            None,
+            None,
+            name,
+            targs,
+            (true, no_args),
+            loc,
+            op_loc,
+            arrow,
+        )
     }
 
     /// `(template_kw, no_args)`: `no_args` diagnoses a missing template
@@ -2287,6 +2339,7 @@ impl Sema<'_, '_> {
         base: ExprId,
         qual: Option<crate::using::Qualifier>,
         bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         name: DeclName,
         targs: Option<ArgListId>,
         (template_kw, no_args): (bool, bool),
@@ -2294,11 +2347,21 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        if let Some(e) =
-            self.try_dependent_member_q(base, qual, name, targs, template_kw, loc, arrow)
-        {
+        if let Some(e) = self.try_dependent_member_q_in(
+            base,
+            qual,
+            name,
+            targs,
+            template_kw,
+            loc,
+            arrow,
+            pre_found.is_none(),
+        ) {
             if let Some(owner) = bound_base {
                 self.ast.note_dependent_using_owner(e, owner);
+            }
+            if let Some(ref pf) = pre_found {
+                self.note_dep_member_found_from(e, pf);
             }
             if no_args {
                 self.diag_missing_template_arg_list(loc);
@@ -2308,7 +2371,7 @@ impl Sema<'_, '_> {
             }
             return e;
         }
-        let e = self.act_on_member_in(base, qual, bound_base, name, loc, op_loc, arrow);
+        let e = self.act_on_member_in(base, qual, bound_base, pre_found, name, loc, op_loc, arrow);
         if self.is_err_expr(e) {
             return e;
         }
