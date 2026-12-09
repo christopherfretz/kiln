@@ -13099,8 +13099,18 @@ a different outcome or failure point) is compared exactly and still marks
 the key diverged. The rule applies to the `Deduction` repeat, the
 memoized-replay row check and the verifier's shadow repeat, which compare
 whole rows; the binding coverage checks and the `SpecUnkeyedKind`
-coverage test compare no routes. Tests:
-`tests/conformance/written_refs/attempt-new-overload-{arity,diverge,pch,pch-include}.cpp`.
+coverage test compare no routes. Only a failed call's row lists every
+candidate's route (a resolved call's lists its winner's, §18.16.1), so the
+rule changes a comparison only for such a row. The memoized replay of a
+cached `Post` rejection keeps one when a requires-expression in a default
+template argument holds the failed call, which makes the expression false
+without failing the substitution. Tests:
+`tests/conformance/written_refs/attempt-new-overload-{arity,diverge,pch,pch-include}.cpp`,
+`attempt-new-overload-memo.cpp` (the memoized replay) and
+`attempt-new-overload-shadow.cpp` (the shadow repeat, which
+`cargo xtask written-refs census --suite conformance --check --verify`
+checks), and `new_overload_discarded_by_arity_in_shadow_and_memo_repeats`
+in `crates/kiln_parse/tests/written_refs.rs`.
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`

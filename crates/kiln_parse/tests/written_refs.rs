@@ -16625,6 +16625,99 @@ fn parse_written_refs_checked(
     (tu, sm, dump)
 }
 
+/// WP-4997 (spec/ast.md §18.14.12): the arity rule applies where a repeat's
+/// rows are compared with a committed key's outside the `Deduction` repeat.
+/// - Shadow: a failed `Alias` key repeated in `Skip` mode after a new
+///   overload that requires two arguments for a one-argument call. The
+///   verifier's shadow repeat records no mismatch
+///   ([`parse_written_refs_checked`] asserts it).
+/// - Memo: a cached `Post` rejection replayed without re-substituting the
+///   signature (`memo_spec`). The requires-expression default argument keeps
+///   the failed call's row in the key, and the replay's route set adds only a
+///   candidate that requires three arguments, so the key is not diverged; a
+///   new one-parameter candidate still diverges it.
+#[test]
+fn new_overload_discarded_by_arity_in_shadow_and_memo_repeats() {
+    const SHADOW: &str = r"
+namespace pa { struct K {}; struct W {}; struct W2 {}; int g(const W &); }
+template <class T> using G = decltype(g(*(const T *)nullptr));
+template <class T, class = G<T>> constexpr bool q(int) { return true; }
+template <class T> constexpr bool q(...) { return false; }
+template <class T, class = G<T>> constexpr bool r(int) { return true; }
+template <class T> constexpr bool r(...) { return false; }
+bool a = q<pa::K>(0);
+namespace pa { int g(const W2 &, int); }
+bool b = r<pa::K>(0);
+";
+    const MEMO: &str = r"
+namespace m1 {
+struct X {};
+int g(X, X);
+template <class T> struct Wrap {};
+template <class W, class U, bool V = requires { g(U{}); }> int h(W, Wrap<U> &&);
+template <class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<X> &a) { return h<int>(0, static_cast<const Wrap<X> &&>(a)); }
+int g(X, int, int);
+int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b)); }
+}
+namespace m2 {
+struct X {};
+int g(X, X);
+template <class T> struct Wrap {};
+template <class W, class U, bool V = requires { g(U{}); }> int h(W, Wrap<U> &&);
+template <class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<X> &a) { return h<int>(0, static_cast<const Wrap<X> &&>(a)); }
+int g(int);
+int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b)); }
+}
+";
+    let key_line = |dump: &str, prefix: &str| -> String {
+        let mut lines = dump
+            .lines()
+            .filter(|l| l.starts_with(prefix) && l.contains(" rows="))
+            .map(str::to_owned);
+        let line = lines.next().unwrap_or_else(|| panic!("no `{prefix}` key:\n{dump}"));
+        assert!(lines.next().is_none(), "one `{prefix}` key:\n{dump}");
+        line
+    };
+    for clang_compat in [19, 22] {
+        let (_, _, off) = parse_written_refs_checked("shadow.cpp", SHADOW, clang_compat, false);
+        let (_, _, on) = parse_written_refs_checked("shadow.cpp", SHADOW, clang_compat, true);
+        assert_eq!(off, on, "shadow compat {clang_compat}");
+        let alias = key_line(&on, "keys  key=alias:G@3:");
+        assert!(alias.ends_with(" unaccounted=0 failed"), "compat {clang_compat}: {alias}\n{on}");
+        // Both deductions delegate to the alias key: the second is the repeat.
+        for t in ["q", "r"] {
+            assert!(
+                on.lines().any(|l| l.starts_with(&format!("keys  key=deduce:{t}(int)"))
+                    && l.ends_with(" delegation=alias:G@3:26<pa::K>")),
+                "compat {clang_compat}: {t} delegates to G<pa::K>\n{on}"
+            );
+        }
+
+        let (_, _, off) = parse_written_refs_checked("memo.cpp", MEMO, clang_compat, false);
+        let (_, _, on) = parse_written_refs_checked("memo.cpp", MEMO, clang_compat, true);
+        assert_eq!(off, on, "memo compat {clang_compat}");
+        for (ns, diverged) in [("m1", false), ("m2", true)] {
+            let key = key_line(&on, &format!("keys  key=deduce:{ns}::h("));
+            assert!(key.contains("#post/e1 "), "compat {clang_compat}: {key}\n{on}");
+            assert!(key.ends_with(" rejected"), "compat {clang_compat}: {key}\n{on}");
+            assert_eq!(
+                key.contains(" diverged "),
+                diverged,
+                "compat {clang_compat}: {ns} diverged must be {diverged}: {key}\n{on}"
+            );
+            let places = on
+                .lines()
+                .filter(|l| {
+                    l.starts_with(&format!("keys  key=deduce:{ns}::h(")) && l.contains(" place=")
+                })
+                .count();
+            assert_eq!(places, 2, "compat {clang_compat}: {ns} is repeated\n{on}");
+        }
+    }
+}
+
 /// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): sibling
 /// still-dependent carries on one member access (`'tm'` and `'->'`) must stay
 /// independent when overloaded `operator->` resolves during explicit-argument
