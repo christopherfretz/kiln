@@ -197,22 +197,40 @@ impl Parser<'_, '_> {
         {
             let amark = self.s.ast.clause_extents.attr_mark();
             let mut start = self.loc();
-            let held = self.s.hold_unknown_attrs();
-            let mark = self.s.held_attr_diag_mark();
             let mut attrs = Vec::new();
-            if self.at_kw(Kw::Attribute) {
-                self.parse_gnu_attr_seq(&mut attrs);
-                if self.at_attributed_using() {
-                    start = self.loc();
+            let dropped_using_alias =
+                self.using_after_attrs(true).is_some_and(|u| self.at_using_alias_at(u));
+            if dropped_using_alias {
+                let first = self.loc();
+                let mut cxx11_at = None;
+                loop {
+                    if self.at_kw(Kw::Attribute) {
+                        self.parse_gnu_attr_seq_dropped();
+                    } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                        cxx11_at = Some(self.loc());
+                        self.parse_cxx11_attr_seq_dropped(None);
+                    } else {
+                        break;
+                    }
                 }
+                start = cxx11_at.unwrap_or(first);
+            } else {
+                let held = self.s.hold_unknown_attrs();
+                let mark = self.s.held_attr_diag_mark();
+                if self.at_kw(Kw::Attribute) {
+                    self.parse_gnu_attr_seq(&mut attrs);
+                    if self.at_attributed_using() {
+                        start = self.loc();
+                    }
+                }
+                self.parse_attributes(&mut attrs);
+                if self.at_using_alias() {
+                    self.s.discard_held_attr_diags_from(mark);
+                }
+                self.s.release_unknown_attrs(held);
             }
-            self.parse_attributes(&mut attrs);
             let amark_end = self.s.ast.clause_extents.attr_mark();
-            let using_alias = self.at_using_alias();
-            if using_alias {
-                self.s.discard_held_attr_diags_from(mark);
-            }
-            self.s.release_unknown_attrs(held);
+            let using_alias = dropped_using_alias || self.at_using_alias();
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
             // `[[likely]]`, `[[unlikely]]` and `[[fallthrough]]` are kept
@@ -1040,7 +1058,9 @@ impl Parser<'_, '_> {
                 return None;
             }
         };
+        let decl_locus = self.prev_end();
         let v = self.s.act_on_declarator(&ds, base, &d);
+        self.ext_locus_with_bindings(v, decl_locus);
         // clang 19 corrects a condition declaration's delayed typos in
         // `AddInitializerToDecl`, with the initialization as the filter,
         // as for any other initializer (WP-408).
@@ -1141,6 +1161,7 @@ impl Parser<'_, '_> {
         let var = if self.eat(Punct::Ellipsis).is_some() {
             None
         } else {
+            let wmark = self.s.written_ref_mark();
             let mut attrs = Vec::new();
             if self.at_attr() {
                 self.parse_attributes(&mut attrs);
@@ -1167,9 +1188,11 @@ impl Parser<'_, '_> {
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
             let v = self.s.act_on_exception_decl(&ds, base, &d);
+            self.s.claim_written_refs(wmark, v);
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
             if self.ext_on() {
+                self.ext_locus(v, self.prev_end());
                 self.ext_declarator(v, &d, specs_end);
                 self.ext_finish_inner(v, begin);
             }
@@ -1552,6 +1575,7 @@ impl Parser<'_, '_> {
             let range = self.parse_for_range_initializer();
             self.s.error(DiagId::parse_for_range_identifier, nloc);
             let mut ds = DeclSpec::new(nloc);
+            ds.from_parser = true;
             let _ = ds.set_base(TypeSpecKind::Auto, None, nloc);
             let mut d = Declarator::new(ctx, nloc);
             d.name = Some((name, nloc));

@@ -30,6 +30,17 @@ struct AnnotMix {
     reported: bool,
 }
 
+/// Destination for parsed attributes: either full semantic construction via
+/// `Sema::act_on_attribute` and argument-count checks, or parse-time syntax
+/// and argument checks only when the resulting attribute list is dropped
+/// without being passed to declaration attribute processing.
+enum AttrSink<'a> {
+    Sema(&'a mut Vec<AttrId>),
+    /// Dropped without sema checks. When `Some`, records each syntactically
+    /// valid C++11/`alignas` attribute's start location for placement warnings.
+    Dropped(Option<&'a mut Vec<Loc>>),
+}
+
 /// True for the thread-safety attributes whose GNU spelling clang parses
 /// late (its `LateAttrParseStandard`): their arguments are expressions
 /// naming capabilities (clang's thread-safety analysis, which kiln does
@@ -395,7 +406,7 @@ impl Parser<'_, '_> {
     /// `__arm_new`, `__arm_in`, `__arm_out`, `__arm_inout`,
     /// `__arm_preserves` and `__arm_agnostic` a parenthesized list of
     /// string literals.
-    fn parse_sme_attr(&mut self, out: &mut Vec<AttrId>) {
+    fn parse_sme_attr(&mut self, mut sink: AttrSink<'_>) {
         let Some(idx) = self.kw().and_then(Kw::sme_index) else { return };
         let loc = self.bump().span.lo;
         let mut states = Vec::new();
@@ -422,19 +433,53 @@ impl Parser<'_, '_> {
             }
             self.expect_closing(Punct::RParen, Punct::LParen, open);
         }
-        if let Some(a) = self.s.act_on_sme_attribute(idx, &states, loc) {
-            self.note_attr_end(a);
-            out.push(a);
+        match &mut sink {
+            AttrSink::Sema(out) => {
+                if let Some(a) = self.s.act_on_sme_attribute(idx, &states, loc) {
+                    self.note_attr_end(a);
+                    out.push(a);
+                }
+            }
+            AttrSink::Dropped(Some(locs)) => locs.push(loc),
+            AttrSink::Dropped(None) => {}
         }
     }
 
     /// True at `using` starting an alias-declaration (`using name [attrs] = ...`).
     pub(crate) fn at_using_alias(&self) -> bool {
-        self.at_kw(Kw::Using)
-            && self.ident_of(self.peek(1)).is_some()
-            && (self.peek_is(2, Punct::Equal)
-                || self.peek_is(2, Punct::LSquare)
-                || matches!(self.kw_of(self.peek(2)), Some(Kw::Attribute | Kw::Alignas)))
+        self.at_using_alias_at(self.pos())
+    }
+
+    /// True if token index `u` is `using` starting an alias-declaration
+    /// (`using name [attrs] = ...`).
+    pub(crate) fn at_using_alias_at(&self, u: usize) -> bool {
+        self.kw_of(self.tok_at(u)) == Some(Kw::Using)
+            && self.ident_of(self.tok_at(u + 1)).is_some()
+            && (Self::punct_of(self.tok_at(u + 2)) == Some(Punct::Equal)
+                || Self::punct_of(self.tok_at(u + 2)) == Some(Punct::LSquare)
+                || matches!(self.kw_of(self.tok_at(u + 2)), Some(Kw::Attribute | Kw::Alignas)))
+    }
+
+    /// Token index of the `using` keyword after a C++11/`alignas` (and
+    /// optionally GNU `__attribute__((...))`) attribute-specifier-seq.
+    pub(crate) fn using_after_attrs(&self, allow_gnu: bool) -> Option<usize> {
+        let mut i = self.pos();
+        loop {
+            if allow_gnu
+                && self.kw_of(self.tok_at(i)) == Some(Kw::Attribute)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LParen)
+            {
+                let j = self.skip_balanced(i + 1)?;
+                i = j;
+                continue;
+            }
+            let j = self.after_cxx11_attrs_at(i)?;
+            if j == i {
+                break;
+            }
+            i = j;
+        }
+        (self.kw_of(self.tok_at(i)) == Some(Kw::Using)).then_some(i)
     }
 
     /// True at a `[[...]]` / `alignas(...)` attribute-specifier-seq
@@ -449,25 +494,7 @@ impl Parser<'_, '_> {
     /// True at a C++11, `alignas`, or GNU `__attribute__((...))` sequence
     /// followed by `using` (namespace scope).
     pub(crate) fn at_attributed_using_with_gnu(&self) -> bool {
-        if !self.at_attr() {
-            return false;
-        }
-        let mut i = self.pos();
-        loop {
-            if self.kw_of(self.tok_at(i)) == Some(Kw::Attribute)
-                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LParen)
-            {
-                let Some(j) = self.skip_balanced(i + 1) else { return false };
-                i = j;
-                continue;
-            }
-            let Some(j) = self.after_cxx11_attrs_at(i) else { return false };
-            if j == i {
-                break;
-            }
-            i = j;
-        }
-        self.kw_of(self.tok_at(i)) == Some(Kw::Using)
+        self.at_attr() && self.using_after_attrs(true).is_some()
     }
 
     /// True at GNU `__attribute__((...))` followed by `using` at block scope
@@ -497,9 +524,17 @@ impl Parser<'_, '_> {
         self.kw_of(self.tok_at(i)) == Some(Kw::Using)
     }
 
-    /// `[[...]] using ...`: the attribute-specifier-seq, then the
-    /// using-directive, using-declaration or alias-declaration
-    /// ([`Parser::parse_using_leading`]).
+    /// `[[...]]` / `alignas(...)` / `__attribute__((...))` followed by
+    /// `using ...`: parses the attribute-specifier-seq, then dispatches to
+    /// [`Parser::parse_using_leading`].
+    ///
+    /// When the following `using` is an alias-declaration (`using A = ...`) or
+    /// a using-enum-declaration (`using enum E`), clang never passes the
+    /// leading specifiers to semantic declaration-attribute processing
+    /// (`ProhibitAttributes` drops them for alias-declarations;
+    /// using-enum-declarations only emit placement warnings for
+    /// C++11/`alignas` attributes and drop them), so they are parsed for
+    /// syntax and parse-time argument checks only.
     pub(crate) fn parse_attributed_using(&mut self) -> Vec<kiln_ast::DeclId> {
         self.parse_attributed_using_in(DeclaratorContext::File)
     }
@@ -513,6 +548,35 @@ impl Parser<'_, '_> {
         &mut self,
         ctx: DeclaratorContext,
     ) -> Vec<kiln_ast::DeclId> {
+        let using_pos = self.using_after_attrs(true);
+        let is_alias = using_pos.is_some_and(|u| self.at_using_alias_at(u));
+        let is_enum = using_pos.is_some_and(|u| self.kw_of(self.tok_at(u + 1)) == Some(Kw::Enum));
+        if is_alias || is_enum {
+            let first = self.loc();
+            let mut cxx11_at: Option<Loc> = None;
+            let mut cxx11_locs = Vec::new();
+            loop {
+                if self.at_kw(Kw::Attribute) {
+                    self.parse_gnu_attr_seq_dropped();
+                } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                    cxx11_at = Some(self.loc());
+                    self.parse_cxx11_attr_seq_dropped(is_enum.then_some(&mut cxx11_locs));
+                } else {
+                    break;
+                }
+            }
+            if !self.at_kw(Kw::Using) {
+                return Vec::new();
+            }
+            if is_alias {
+                self.prohibit_attrs_at(Some(cxx11_at.unwrap_or(first)));
+            } else {
+                for loc in cxx11_locs {
+                    self.s.error(DiagId::parse_cxx11_attr_placement, loc);
+                }
+            }
+            return self.parse_using();
+        }
         let mut at = self.loc();
         let held = self.s.hold_unknown_attrs();
         let mark = self.s.held_attr_diag_mark();
@@ -526,7 +590,7 @@ impl Parser<'_, '_> {
         self.parse_attributes(&mut attrs);
         let is_class_using_dir =
             ctx == DeclaratorContext::Member && self.kw_of(self.peek(1)) == Some(Kw::Namespace);
-        if self.at_using_alias() || is_class_using_dir {
+        if is_class_using_dir {
             self.s.discard_held_attr_diags_from(mark);
         }
         self.s.release_unknown_attrs(held);
@@ -536,6 +600,48 @@ impl Parser<'_, '_> {
             return Vec::new();
         }
         self.parse_using_leading(&attrs, Some(at))
+    }
+
+    /// Leading attribute-specifier-seq before `using` in a namespace-scope
+    /// context where clang does not dispatch it to `using` (any sequence
+    /// containing GNU `__attribute__((...))` inside `namespace { ... }`,
+    /// `export`, or clang < 22 braced linkage-specifications; or any attribute
+    /// sequence after `__extension__`, where `in_decl_specs` is true).
+    ///
+    /// C++11/`alignas` runs before the first decl-specifier (`!in_decl_specs`)
+    /// and all GNU runs are parsed for syntax and parse-time argument checks
+    /// only (dropped without semantic declaration-attribute checks); any
+    /// C++11/`alignas` runs once inside decl-specifiers are checked in type
+    /// position (matching clang's `ParseDeclarationSpecifiers` trailing
+    /// attributes); then `using` is rejected with `expected unqualified-id`
+    /// and skipped to `;`.
+    pub(crate) fn parse_rejected_attr_using(&mut self, mut in_decl_specs: bool) {
+        let mut post_spec_cxx11 = Vec::new();
+        loop {
+            if self.at_kw(Kw::Attribute) {
+                in_decl_specs = true;
+                self.parse_gnu_attr_seq_dropped();
+            } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                if in_decl_specs {
+                    let held = self.s.hold_unknown_attrs();
+                    let mark = self.s.held_attr_diag_mark();
+                    self.parse_cxx11_attr_seq(&mut post_spec_cxx11);
+                    self.s.discard_held_attr_diags_from(mark);
+                    self.s.release_unknown_attrs(held);
+                } else {
+                    self.parse_cxx11_attr_seq_dropped(None);
+                }
+            } else {
+                break;
+            }
+        }
+        if !post_spec_cxx11.is_empty() {
+            self.s.act_on_type_position_attrs(&mut post_spec_cxx11, false);
+        }
+        if self.at_kw(Kw::Using) {
+            self.error_here(DiagId::parse_expected_unqualified_id);
+        }
+        self.skip_to_semi();
     }
 
     /// A `using` declaration after the attribute-specifier-seq `attrs`
@@ -750,6 +856,20 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Parses a C++11/`alignas` attribute-specifier-seq for syntax and
+    /// parse-time argument checks only, skipping sema attribute handlers and
+    /// argument-count checks. If `locs` is `Some`, records each syntactically
+    /// valid attribute's start location.
+    pub(crate) fn parse_cxx11_attr_seq_dropped(&mut self, mut locs: Option<&mut Vec<Loc>>) {
+        while self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+            if self.at_kw(Kw::Alignas) {
+                self.parse_alignas_in(AttrSink::Dropped(locs.as_deref_mut()));
+            } else {
+                self.parse_cxx11_attributes_in(AttrSink::Dropped(locs.as_deref_mut()), false);
+            }
+        }
+    }
+
     /// clang `DiagnoseAndSkipCXX11Attributes`: a `[[...]]` / `alignas(...)`
     /// specifier-seq where none may appear is reported once, at its
     /// start ("an attribute list cannot appear here"), and skipped.
@@ -796,6 +916,15 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Parses a run of GNU `__attribute__((...))` specifiers for syntax and
+    /// parse-time argument checks only, skipping sema attribute handlers and
+    /// argument-count checks.
+    pub(crate) fn parse_gnu_attr_seq_dropped(&mut self) {
+        while self.at_kw(Kw::Attribute) {
+            self.parse_gnu_attributes_inner(AttrSink::Dropped(None), None, false);
+        }
+    }
+
     /// [`Parser::parse_gnu_attr_seq`] leaving deferred events after the final
     /// `)` pending until the caller flushes them (used for trailing attributes
     /// on an outermost class definition before complete-class replay).
@@ -806,7 +935,7 @@ impl Parser<'_, '_> {
                 self.handle_pending_events();
             }
             first = false;
-            self.parse_gnu_attributes_inner(out, None, true);
+            self.parse_gnu_attributes_inner(AttrSink::Sema(out), None, true);
         }
     }
 
@@ -1027,7 +1156,7 @@ impl Parser<'_, '_> {
         let mut annots = Vec::new();
         loop {
             if self.at_cxx11_attr() {
-                self.parse_cxx11_attributes_in(&mut annots, true);
+                self.parse_cxx11_attributes_in(AttrSink::Sema(&mut annots), true);
             } else if self.at_kw(Kw::Alignas) {
                 let at = self.bump().span.lo;
                 if self.eat(Punct::LParen).is_some() {
@@ -1117,7 +1246,7 @@ impl Parser<'_, '_> {
     /// `[[ attribute-list ]]` ([dcl.attr.grammar]).
     fn parse_cxx11_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_cxx11_attributes_in(out, false);
+        self.parse_cxx11_attributes_in(AttrSink::Sema(out), false);
         self.s.release_unknown_attrs(held);
     }
 
@@ -1128,9 +1257,9 @@ impl Parser<'_, '_> {
         clippy::too_many_lines,
         reason = "one arm per attribute argument grammar, as clang's ParseCXX11AttributeArgs"
     )]
-    fn parse_cxx11_attributes_in(&mut self, out: &mut Vec<AttrId>, on_asm: bool) {
+    fn parse_cxx11_attributes_in(&mut self, mut sink: AttrSink<'_>, on_asm: bool) {
         if self.at_sme_attr() {
-            self.parse_sme_attr(out);
+            self.parse_sme_attr(sink);
             return;
         }
         let before = self.prev_lo();
@@ -1186,7 +1315,7 @@ impl Parser<'_, '_> {
             }
             if self.at(Punct::Equal) {
                 let item_first = self.loc();
-                self.parse_annotation(out, &mut mix);
+                self.parse_annotation(&mut sink, &mut mix);
                 let item_last = self.prev_lo();
                 if record_clauses {
                     clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
@@ -1284,6 +1413,7 @@ impl Parser<'_, '_> {
                 scope.is_some_and(|s| matches!(self.s.ast.symbols().as_str(s), "clang" | "_Clang"));
             let gsl = scope.is_some_and(|s| self.s.ast.symbols().as_str(s) == "gsl")
                 && matches!(text.as_str(), "Owner" | "Pointer");
+            let check_count = matches!(sink, AttrSink::Sema(_));
             let args = if (scope.is_none() || clang_assume) && text == "assume" {
                 self.parse_assume_arg(name)
             } else if gsl && self.at(Punct::LParen) {
@@ -1341,9 +1471,9 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::RParen], false, true);
                 Some(Vec::new())
             } else if let Some(rule) = self.table_rule(AttrSyntax::Cxx11, scope, name) {
-                self.parse_table_attr_args(AttrSyntax::Cxx11, scope, name, rule, loc)
+                self.parse_table_attr_args(AttrSyntax::Cxx11, scope, name, rule, loc, check_count)
             } else {
-                self.parse_counted_attr_args(AttrSyntax::Cxx11, scope, name, loc)
+                self.parse_counted_attr_args(AttrSyntax::Cxx11, scope, name, loc, check_count)
             };
             // [dcl.attr.grammar]/4: an attribute pack expansion needs an
             // attribute that allows one, and none does (clang reports it
@@ -1353,14 +1483,23 @@ impl Parser<'_, '_> {
                 self.emit(d);
             }
             let item_last = self.prev_lo();
-            let kept = if let Some(args) = args
-                && let Some(a) = self.s.act_on_attribute(AttrSyntax::Cxx11, scope, name, &args, loc)
-            {
-                self.note_attr_end(a);
-                out.push(a);
-                Some(a)
-            } else {
-                None
+            let kept = match (&mut sink, args) {
+                (AttrSink::Sema(out), Some(args)) => {
+                    if let Some(a) =
+                        self.s.act_on_attribute(AttrSyntax::Cxx11, scope, name, &args, loc)
+                    {
+                        self.note_attr_end(a);
+                        out.push(a);
+                        Some(a)
+                    } else {
+                        None
+                    }
+                }
+                (AttrSink::Dropped(Some(locs)), Some(_)) => {
+                    locs.push(loc);
+                    None
+                }
+                _ => None,
             };
             if record_clauses {
                 clause_items.push(kiln_ast::clause_extents::AttrItemExtent {
@@ -1423,7 +1562,7 @@ impl Parser<'_, '_> {
     /// conditional-expression (a constant-expression), so `[[=a, =b]]` is
     /// two annotations; an `...` makes it a pack expansion
     /// ([dcl.attr.grammar]/6).
-    fn parse_annotation(&mut self, out: &mut Vec<AttrId>, mix: &mut AnnotMix) {
+    fn parse_annotation(&mut self, sink: &mut AttrSink<'_>, mix: &mut AnnotMix) {
         let eq = self.bump().span.lo;
         if !mix.annot && self.std < kiln_lex::Std::Cxx26 {
             let w = self.s.diag(DiagId::parse_ext_annotations, eq);
@@ -1438,7 +1577,8 @@ impl Parser<'_, '_> {
         }
         let e = self.parse_constant_expr();
         let ellipsis = self.eat(Punct::Ellipsis);
-        if let Some(e) = e
+        if let AttrSink::Sema(out) = sink
+            && let Some(e) = e
             && !bad
             && let Some(a) = self.s.act_on_annotation(e, ellipsis, eq)
         {
@@ -1453,16 +1593,17 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_gnu_attributes`] after declarator `decl`, if any.
     fn parse_gnu_attributes_in(&mut self, out: &mut Vec<AttrId>, decl: Option<&Declarator>) {
-        self.parse_gnu_attributes_inner(out, decl, false);
+        self.parse_gnu_attributes_inner(AttrSink::Sema(out), decl, false);
     }
 
     fn parse_gnu_attributes_inner(
         &mut self,
-        out: &mut Vec<AttrId>,
+        mut sink: AttrSink<'_>,
         decl: Option<&Declarator>,
         defer_after_close: bool,
     ) {
         let record_clauses = self.s.ast.clause_extents.is_on();
+        let check_count = matches!(sink, AttrSink::Sema(_));
         let kw_loc = self.bump().span.lo;
         if self.expect(Punct::LParen).is_none() {
             return;
@@ -1486,40 +1627,10 @@ impl Parser<'_, '_> {
             // list, and the closing `))` below report what follows.
             let Some(name) = self.attr_name() else { break };
             let loc = self.bump().span.lo;
-            let args = match decl {
-                Some(d)
-                    if d.is_function_declarator()
-                        && (self.sees_params(name) || self.records_tsa_now(name)) =>
-                {
-                    let scope = self.s.act_on_start_trailing_requires(d);
-                    let args = self.parse_attr_args(name);
-                    self.s.act_on_end_trailing_requires(scope);
-                    args
-                }
-                // clang 19 `Clang<"assume">`: `[[assume]]`'s argument.
-                _ if self.s.ast.symbols().as_str(name) == "assume" => self.parse_assume_arg(name),
-                // WP-1853: whether clang's parser knows the name decides,
-                // not kiln's own argument tables.
-                _ if self.at(Punct::LParen) && self.s.gnu_attribute_is_unknown_to_parser(name) => {
-                    self.parse_common_attr_args(name, true)
-                }
-                // One clang knows for another target (`long_call`): its
-                // arguments are expressions, then `unknown attribute`.
-                _ if self.at(Punct::LParen)
-                    && !takes_expr_args(self.s.ast.symbols().as_str(name))
-                    && self.s.attribute_is_unknown(AttrSyntax::Gnu, None, name) =>
-                {
-                    self.parse_common_attr_args(name, false)
-                }
-                _ => match self.table_rule(AttrSyntax::Gnu, None, name) {
-                    Some(rule) => {
-                        self.parse_table_attr_args(AttrSyntax::Gnu, None, name, rule, loc)
-                    }
-                    None => self.parse_counted_attr_args(AttrSyntax::Gnu, None, name, loc),
-                },
-            };
+            let args = self.parse_gnu_attr_args(name, loc, decl, check_count);
             let item_last = self.prev_lo();
-            let kept = if let Some(args) = args
+            let kept = if let AttrSink::Sema(out) = &mut sink
+                && let Some(args) = args
                 && let Some(a) = self.s.act_on_attribute(AttrSyntax::Gnu, None, name, &args, loc)
             {
                 self.note_attr_end(a);
@@ -1566,6 +1677,50 @@ impl Parser<'_, '_> {
                 kiln_ast::clause_extents::AttrTarget::Unknown,
                 clause_items,
             );
+        }
+    }
+
+    /// Parses the optional argument clause of one GNU attribute `name` at
+    /// `loc`; when `check_count` is false, skips semantic argument-count
+    /// checks while keeping all parse-time syntax and argument checks.
+    fn parse_gnu_attr_args(
+        &mut self,
+        name: Symbol,
+        loc: Loc,
+        decl: Option<&Declarator>,
+        check_count: bool,
+    ) -> Option<Vec<AttrArg>> {
+        match decl {
+            Some(d)
+                if d.is_function_declarator()
+                    && (self.sees_params(name) || self.records_tsa_now(name)) =>
+            {
+                let scope = self.s.act_on_start_trailing_requires(d);
+                let args = self.parse_attr_args(name);
+                self.s.act_on_end_trailing_requires(scope);
+                args
+            }
+            // clang 19 `Clang<"assume">`: `[[assume]]`'s argument.
+            _ if self.s.ast.symbols().as_str(name) == "assume" => self.parse_assume_arg(name),
+            // WP-1853: whether clang's parser knows the name decides,
+            // not kiln's own argument tables.
+            _ if self.at(Punct::LParen) && self.s.gnu_attribute_is_unknown_to_parser(name) => {
+                self.parse_common_attr_args(name, true)
+            }
+            // One clang knows for another target (`long_call`): its
+            // arguments are expressions, then `unknown attribute`.
+            _ if self.at(Punct::LParen)
+                && !takes_expr_args(self.s.ast.symbols().as_str(name))
+                && self.s.attribute_is_unknown(AttrSyntax::Gnu, None, name) =>
+            {
+                self.parse_common_attr_args(name, false)
+            }
+            _ => match self.table_rule(AttrSyntax::Gnu, None, name) {
+                Some(rule) => {
+                    self.parse_table_attr_args(AttrSyntax::Gnu, None, name, rule, loc, check_count)
+                }
+                None => self.parse_counted_attr_args(AttrSyntax::Gnu, None, name, loc, check_count),
+            },
         }
     }
 
@@ -1912,6 +2067,7 @@ impl Parser<'_, '_> {
         name: Symbol,
         rule: kiln_sema::attr_args::AttrArgRule,
         loc: Loc,
+        check_count: bool,
     ) -> Option<Vec<AttrArg>> {
         let args = if self.at(Punct::LParen) {
             self.s.enter_unevaluated();
@@ -1921,7 +2077,7 @@ impl Parser<'_, '_> {
         } else {
             Vec::new()
         };
-        if !self.s.check_attr_arg_count(syntax, scope, name, rule, args.len(), loc) {
+        if check_count && !self.s.check_attr_arg_count(syntax, scope, name, rule, args.len(), loc) {
             return None;
         }
         let retain =
@@ -1938,9 +2094,11 @@ impl Parser<'_, '_> {
         scope: Option<Symbol>,
         name: Symbol,
         loc: Loc,
+        check_count: bool,
     ) -> Option<Vec<AttrArg>> {
         let args = self.parse_attr_args(name)?;
-        if counted_at_parse(self.s.ast.symbols().as_str(name))
+        if check_count
+            && counted_at_parse(self.s.ast.symbols().as_str(name))
             && let Some(rule) = self.s.attr_arg_rule(syntax, scope, name)
             && !self.s.check_attr_arg_count(syntax, scope, name, rule, args.len(), loc)
         {
@@ -1995,6 +2153,10 @@ impl Parser<'_, '_> {
 
     /// `alignas ( type-id )` / `alignas ( constant-expression )` ([dcl.align]).
     fn parse_alignas(&mut self, out: &mut Vec<AttrId>) {
+        self.parse_alignas_in(AttrSink::Sema(out));
+    }
+
+    fn parse_alignas_in(&mut self, mut sink: AttrSink<'_>) {
         self.c_keyword_extension();
         let kw_tok = self.bump();
         let loc = kw_tok.span.lo;
@@ -2023,14 +2185,23 @@ impl Parser<'_, '_> {
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         let last = self.prev_lo();
         let name = self.s.intern(if is_c11 { "_Alignas" } else { "alignas" });
-        let kept = if let Some(a) =
-            self.s.act_on_attribute(AttrSyntax::Keyword, None, name, &[arg], loc)
-        {
-            self.note_attr_end(a);
-            out.push(a);
-            Some(a)
-        } else {
-            None
+        let kept = match &mut sink {
+            AttrSink::Sema(out) => {
+                if let Some(a) =
+                    self.s.act_on_attribute(AttrSyntax::Keyword, None, name, &[arg], loc)
+                {
+                    self.note_attr_end(a);
+                    out.push(a);
+                    Some(a)
+                } else {
+                    None
+                }
+            }
+            AttrSink::Dropped(Some(locs)) => {
+                locs.push(loc);
+                None
+            }
+            AttrSink::Dropped(None) => None,
         };
         if self.s.ast.clause_extents.is_on() {
             self.s.ast.clause_extents.record_attr_specifier(

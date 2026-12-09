@@ -1090,16 +1090,30 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
-  In expression position (`Parser::template_id_expr`, WP-4809), an
-  ambiguous variable-template-id lookup (`[basic.lookup.general]/1`,
-  `[namespace.udir]/6`, `[class.member.lookup]/6` — unqualified or
-  qualified, concrete or dependent) calls `Sema::diagnose_ambiguous_name`,
+  In expression position (`Parser::template_id_expr`, WP-4809, WP-4901), an
+  ambiguous variable-template-id, function-template-id, or concept-id
+  lookup (`[basic.lookup.general]/1`, `[namespace.udir]/6`,
+  `[class.member.lookup]/6` — unqualified or qualified, concrete or
+  dependent, including operator function template-ids via
+  `Sema::act_on_operator_template_id` and substituted `T::template m<...>`
+  member template lookups via `Substituter::member_template_named_dn_found`)
+  calls `Sema::diagnose_ambiguous_name` / `Sema::diagnose_member_ambiguity`,
   consumes the template argument list, and recovers with an error
   expression so an ambiguous name never silently binds to the first
-  candidate. Kiln diagnoses each ambiguous site once (whereas clang emits
-  the diagnostic group twice per site; tests
-  `temp.names/ambiguous-variable-template-id.cpp`,
-  `class.member.lookup/static-member-variable-template-diamond.cpp`).
+  candidate. Member access template-ids (`d.m<...>`, `p->m<...>`) whose lookup
+  is ambiguous and contains a member template likewise consume the following
+  template argument list (`Sema::take_ambiguous_member_template`) without
+  cascading parse errors. Qualified member class/alias template-ids (`D::S<...>`,
+  `D::S<...>::m`) likewise check member ambiguity while preserving
+  `[temp.local]/4` (injected-class-names of specializations of one class
+  template). Kiln diagnoses each ambiguous site once (whereas clang emits
+  the diagnostic group twice per site for variable templates and concepts;
+  tests `temp.names/ambiguous-variable-template-id.cpp`,
+  `temp.names/ambiguous-template-id-expr.cpp`,
+  `class.member.lookup/static-member-variable-template-diamond.cpp`,
+  `class.member.lookup/explicit-object-member-template-diamond-ambiguous.cpp`,
+  `class.member.lookup/qualified-fn-template-id-diamond-ambiguous.cpp`,
+  `class.member.lookup/qualified-fn-template-id-diamond-valid-run.cpp`).
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
@@ -3370,11 +3384,21 @@ instantiation unless stated.
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
   fallbacks. An alias template-id checks the availability of the alias
-  declaration, including cached substitutions and instantiated member
-  aliases (WP-4486). While parsing an alias template's own type-id, uses of
+  declaration—including `[[deprecated]]`, `__attribute__((unavailable))`,
+  and platform `availability`, across cached substitutions, substituted
+  dependent template-ids, and instantiated member aliases (WP-4486,
+  WP-4849). While parsing an alias template's own type-id, uses of
   another alias template are diagnosed when substitution revisits them.
   An alias type-id whose substitution checks availability is substituted
-  again at each use because the use context can suppress the diagnostic.
+  again at each use because the use context can suppress the diagnostic;
+  non-function declaration delay points defer warnings produced outside
+  SFINAE and diagnostic captures when the active stack consists solely of
+  translation-unit or namespace-scope alias-template frames
+  (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang's
+  `DeclContext::isFileContext`), leaving member `using`
+  alias-declarations, member alias templates, and `LinkageSpec`/`Export`
+  alias templates undelayed with their instantiation notes (WP-4835,
+  WP-4849).
   A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
@@ -4838,10 +4862,13 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, and a template-id
+    elaborated-type-specifier that refers to a class, a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
-    instantiation notes). A non-dependent `typename NNS::id`
+    instantiation notes), and at clang compat 22 only a dependent member
+    type `typename T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
+    warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
@@ -4859,23 +4886,65 @@ instantiation unless stated.
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
     deprecated context: the current context or any enclosing semantic
     context is deprecated (clang `ShouldDiagnoseAvailabilityInContext`).
-    Warnings for uses in a declaration's decl-specifiers, declarator and
-    initializer wait for that declaration (clang's delayed
+    Warnings for uses in a declaration's template-head, decl-specifiers,
+    declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
-    point, and the parser opens one alone around a member template head
-    (`template_depr_level`) and a member-declaration's decl-specifiers
-    and first declarator (`begin_delayed_deprecation`); they are dropped
-    when the declared entity is deprecated or in a deprecated context,
-    discarded with a dropped access delay point (specialization
-    class-head arguments), discarded when a template head belongs to an
-    alias template (`drop_delayed_deprecations_to` /
+    point, and the parser opens one alone around a member-declaration's
+    template-head, decl-specifiers and first declarator
+    (`begin_delayed_deprecation`, reused across the templated member
+    declaration so template-head uses are checked against the declared
+    member, and closed before a member `using` declaration), while
+    `enter_member_depr_init` wraps in-place static member
+    initializers without making class members module-exposure owners
+    (WP-4854); they are dropped when the declared entity is deprecated or in a deprecated
+    context, discarded with a dropped access delay point (specialization
+    class-head arguments), or discarded when a template head belongs to
+    an alias template (`drop_delayed_deprecations_to` /
     `end_delayed_access_drop_deprecation_to`, matching clang's
     `ParseDeclarationStartingWithTemplate` never completing its
     `ParsingDeclRAIIObject` for alias templates while still running
-    delayed access checks per `[class.access.general]/4`; dependent
-    deprecated uses in an alias template still diagnose at
-    instantiation), and otherwise join the enclosing point. Delay
-    applies only outside instantiation.
+    delayed access checks per `[class.access]/1`, `/4`,
+    `[class.access.general]/4`; dependent deprecated uses in an alias
+    template still diagnose at instantiation), and otherwise join the
+    enclosing point. Delay applies outside instantiation and inside pure
+    translation-unit / namespace-scope alias-template frames
+    (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang
+    `DeclContext::isFileContext`; member `using` alias-declarations,
+    member alias templates, and alias templates directly inside
+    `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+    `export { ... }`) blocks are not delayed, matching clang; WP-4835)
+    and variable-template declaration instantiations
+    (`VarTemplateInstantiation`, matching clang
+    `BuildVariableInstantiation`; WP-4850) at an active declaration delay
+    point: non-function decl-specifiers/declarators, block-scope and
+    `for`-init declarations starting with a cv-qualifier (`const`,
+    `volatile`, `restrict`), storage-class specifier (`static`, `extern`,
+    `thread_local`, `register`, `mutable`), `inline`, `constexpr`,
+    `constinit`, `typedef`, or `signed`/`unsigned`/`short`/`long` when
+    the next token is not `(` (known gap, WP-4903: other leading
+    type-specifier keywords such as `int`, `char`, `bool`, `double`,
+    `void`, or `struct` are not yet delayed at block / `for`-init scope
+    and currently emit an extra alias note that clang omits), and
+    in-place variable / static-member
+    initializers (`begin_delayed_init_deprecation` /
+    `end_delayed_deprecation_to`, including lambda expressions nested
+    within an initializer while resetting across non-lambda local
+    classes; WP-4850); the same frame guard gates both initializer
+    suppressions (`in_depr_init_context`, WP-4861): a namespace-scope
+    variable initializer and an in-class static data member initializer
+    (WP-4854) each suppress a warning only when every active template
+    frame is delayable, so a deprecated use reached through a dependent
+    member, `extern "C++"`, or `export` alias template inside a
+    `[[deprecated]]` static member initializer still warns, as clang 19
+    and 22 do. Warnings emitted inside an
+    alias-template frame are marked `allow_duplicate` so repeated uses at
+    the alias's `using` location each warn (while `availability_checked`
+    keeps the alias uncached), and availability warnings are skipped
+    during `-fkiln-written-ref-keys` canonical-root replay
+    (`replaying_alias_root`) so keys-on and keys-off diagnostics agree.
+    `warn_alias_template_availability` checks `[[deprecated]]` and
+    `__attribute__((unavailable))` on alias template patterns on all
+    targets (not only targets with an availability platform).
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that
@@ -5841,7 +5910,12 @@ instantiation unless stated.
     evaluated: a message whose evaluation would throw, read a null
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
-    message in a constant-evaluated context, `parse_constant_expr`).
+    message in a constant-evaluated context, `parse_constant_expr`,
+    recording pattern calls in `ImmState::pattern_const_eval_calls`,
+    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    in `Substituter::static_assert_decl`, and `static_assert_message_parts`
+    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
     `sema_static_assert_message_not_constant` as an error by default:
@@ -8061,6 +8135,31 @@ under its own name, the same signature, gating and codegen
   arguments), by unary `&`, and by an expression statement (which then
   gets no unused-result warning). The expression recovers as an error
   expression.
+- **Non-addressable `std` builtins** ([namespace.std]/6; WP-4929):
+  the seven single-parameter namespace-scope functions directly in
+  `::std` (through inline namespaces and linkage specifications) that
+  clang recognizes as standard-library builtins (`addressof`,
+  `__addressof`, `as_const`, `forward`, `forward_like`, `move`, and
+  `move_if_noexcept`, unless disabled by `-fno-builtin`,
+  `-ffreestanding`, or `-fno-builtin-std-<name>`) may only be directly
+  called (through parentheses; `act_on_call` decays them directly).
+  The three-argument `<algorithm>` `std::move` and other multi-parameter
+  or variadic declarations are unaffected; for template specializations
+  of `move`, `move_if_noexcept`, and `forward`, a reference return type
+  whose pattern return type is not a top-level placeholder (`auto` /
+  `decltype(auto)`) is required, matching clang. Deleted overloads remain
+  diagnosed as deleted functions. Any
+  other use (`&`, implicit function-to-pointer decay, reference binding,
+  casts, binary/conditional operands, non-type template arguments,
+  discarded expressions, and non-template or parenthesized unevaluated
+  operands) reports `taking address of non-addressable standard library
+  function` (`sema_address_of_non_addressable_std_fn`, hard error and
+  SFINAE failure from C++20) or `taking address of non-addressable
+  standard library function is incompatible with C++20`
+  (`sema_cxx20_compat_address_of_non_addressable_std_fn`,
+  `-Wc++20-compat` warning before C++20, allowing the expression to
+  proceed).
+  Tests: `namespace.std/p6-non-addressable-std-*.cpp`.
 - **Evaluation:** the Oven answers `true` in a manifestly
   constant-evaluated context and `false` otherwise (spec/oven.md);
   codegen emits `i1 false` (spec/codegen.md).
@@ -9669,7 +9768,7 @@ and aggregate element types.
   (`Ast::is_destroying_operator_delete`: a member named `operator
   delete` whose second parameter is the class `std::destroying_delete_t`)
   is preferred: once one is viable only destroying candidates are kept
-  (`usual_delete(.., destroying)`; the new-expression's matching
+  (`usual_delete_all(.., destroying)`; the new-expression's matching
   deallocation never takes one). Without a virtual destructor the operand
   is converted to the first parameter's type. Codegen calls it with an
   empty tag temporary and runs no destructor; the destructor is still
@@ -9735,7 +9834,27 @@ and aggregate element types.
     note. The lookup for an array of class type is in the element class.
     A delete-expression, a deleting destructor and a new-expression's
     cleanup choose among typed usual deallocation functions first
-    (`typed_usual_delete`). The cleanup must be typed exactly when the
+    (`typed_usual_delete`). In both class scope and the global namespace,
+    a tie among equally preferred usual deallocation functions (for
+    example, equally specialized or unordered-concept type-aware
+    `operator delete` / `operator delete[]` templates, or tied
+    constrained untyped class-scope `operator delete` functions) is
+    diagnosed as ambiguous (`sema_ambiguous_suitable_delete_member`,
+    suppressing a duplicate error when base-class lookup already
+    diagnosed `AllocFns::ambiguous`) and causes a defaulted virtual
+    destructor to be defined as deleted (`[expr.delete]/10`,
+    `[basic.stc.dynamic.deallocation]`, `[over.match.best]`,
+    `[temp.func.order]`, `[class.dtor]/7.3`; WP-4853). Redeclarations
+    of global allocation/deallocation function templates link through
+    normal template redeclaration lookup and are deduplicated by
+    canonical declaration so a forward declaration plus definition never
+    ties with itself. Deliberate divergence from clang 22: clang 22
+    diagnoses class-scope ties, `operator new` ties, and global
+    `new`-cleanup ties (`-Wambiguous-delete`), but silently selects the
+    last-declared template on a global `delete` / `delete[]` tie (even
+    for unrelated concepts or partial-ordering ties); kiln diagnoses
+    global ties as ill-formed per the standard. The cleanup must be typed
+    exactly when the
     `operator new` is, with the same placement form
     (`sema_mismatching_type_aware_cleanup_deallocator`). A global cleanup
     prefers the sized form, and the aligned form only for an over-aligned
@@ -9829,7 +9948,7 @@ and aggregate element types.
   delete(p, n)` without a declaration is `no matching function`; and a
   global usual-deallocation lookup (delete-expression, deleting
   destructor, new-expression cleanup, coroutine frame) never prefers a
-  sized function, even a user-declared one (`usual_delete`, as clang
+  sized function, even a user-declared one (`usual_delete_all`, as clang
   19). A class's own lookup is unchanged: its only `operator
   delete(void*, std::size_t)` still gets the size. Without either flag
   sized deallocation is on from C++14 only, clang's default (WP-1460):
@@ -10138,7 +10257,38 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   flagged `immediate-escalating` (an address taken outside an immediate
   invocation, not an invocation's callee) escalates the instantiation
   too (`recheck_shared_ref`, reason "evaluates the address of"); clang
-  19 neither escalates nor diagnoses it. An error taking the address of
+  19 neither escalates nor diagnoses it. A shared `DeclRefExpr` not
+  flagged in the pattern, not a direct call callee (unwrapping implicit
+  casts, parentheses, and unary `&` via `unwrap_call_callee`, matching
+  `act_on_call` and clang's `Expr::getReferencedDeclOfCallee`), not inside
+  a shared `ConstantExpr`, and not deferred as a retargetable root is
+  checked with `note_shared_immediate_ref` *after* `mark_function_referenced`
+  has instantiated (and potentially escalated) its target (WP-4844), so
+  non-root `&a<int>` / `a<int>` / `&S::m<int>`, deferred `consteval`
+  template-ids, and escalating class-template members are diagnosed or
+  escalate the enclosing immediate-escalating instantiation; shared
+  pattern nodes tracked in `ImmPending::shared_refs` never have
+  `IMMEDIATE_ESCALATING` mutated on them so every specialization of the
+  template escalates. Direct callees are tracked in an `FxHashSet` for
+  O(N) lookup, and any outermost bare shared call whose callee escalated
+  to an immediate function during `mark_function_referenced` is evaluated
+  as an immediate invocation (`recheck_shared_call`) unless the pattern
+  call was already built inside an immediate function context or manifestly
+  constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+  recorded in `check_immediate_invocation` and persisted in PCH snapshots
+  and BMI images via `COLD_PATTERN_CONST_EVAL`; WP-4927), in which case
+  its subtree is skipped for immediate-invocation and immediate-reference
+  rechecks (the enclosing constant expression evaluates it if and only if
+  that branch is reached). Likewise, a variable
+  whose initializer folds to a non-consteval-only constant initializer
+  (`fold_immediate_init`, covering `constexpr`, static/thread-storage,
+  reference, and `const` non-volatile integral/enum locals) clears
+  pending `bad_refs` as a manifestly constant-evaluated context
+  ([expr.const]/15, /17); `extend_temporaries` runs before
+  `act_on_full_expr_at` in `act_on_init_in` so constant-initialization
+  folding sees each lifetime-extended temporary's storage duration and
+  `LifetimeExtendedTemporary` declaration ([class.temporary]/6,
+  WP-4895). An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared
@@ -14650,10 +14800,20 @@ coroutine's body Sema replaces the body with a `CoroutineBodyStmt`
   '::operator new(size_t, nothrow_t)'`, `<new> is required to have a
   non-throwing noexcept specification`), and the failure path returns
   `P::get_return_object_on_allocation_failure()`. A class `operator new`
-  that fits neither form is `'operator new' provided by <P> is not
-  usable with the function signature of '<f>'`;
-- the deallocation: the promise class's usual `operator delete`, else
-  the global one, the sized form `(ptr, size)` preferred. Both lookups
+  that fits neither form (including an overload ambiguity on the chosen
+  form) is `'operator new' provided by <P> is not
+  usable with the function signature of '<f>'`; multiple-base lookup
+  ambiguity stops at the lookup diagnostic without retrying or emitting
+  an extra unusable-new error (WP-4863);
+- the deallocation ([dcl.fct.def.coroutine]/12): the promise class's
+  usual `operator delete`, else the global one (`usual_delete_all`). In
+  promise scope the sized `(void*, size_t)` form is preferred even under
+  `-fno-sized-deallocation`; in global scope `-f[no-]sized-deallocation`
+  governs preference. Multiple equally preferred usual deallocation
+  functions are diagnosed as ambiguous (`multiple suitable 'operator
+  delete' functions in <P>` via `diagnose_ambiguous_usual_delete`,
+  WP-4863), while multiple-base lookup ambiguity stops at the lookup
+  diagnostic. Both lookups
   compare parameter types without top-level cv ([dcl.fct]/5), so
   `operator new(const std::size_t)` and `operator delete(void *, const
   std::size_t)` are the plain and sized forms (WP-812,

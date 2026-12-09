@@ -770,6 +770,22 @@ impl Sema<'_, '_> {
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
         self.diagnose_type_name_use(d, loc);
+        self.note_pack_using_type_loc(d, loc);
+    }
+
+    /// A pack-expanded `using typename` member named as a type at `loc`:
+    /// records `loc` as the written location of its type, where an
+    /// instantiation to an empty pack is diagnosed (WP-4920).
+    fn note_pack_using_type_loc(&mut self, d: DeclId, loc: Loc) {
+        if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
+            && self.ast.using_qualifier(d).is_some_and(|nns| {
+                self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+            })
+            && let Some(ty) = self.ast.decls.get(d).ty()
+        {
+            let inner = self.ast.types.canonical(ty).without_quals();
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(inner), loc);
+        }
     }
 
     /// [`Sema::check_type_name_access`] for a non-dependent
@@ -788,6 +804,7 @@ impl Sema<'_, '_> {
         if self.clang_compat >= 22 {
             self.diagnose_type_name_use(d, loc);
         }
+        self.note_pack_using_type_loc(d, loc);
     }
 
     /// The access check of a qualified variable template name `C::v`
@@ -1688,9 +1705,15 @@ impl Sema<'_, '_> {
     /// to ([class.access]/7, spec/sema-class.md §2.4). For the parser,
     /// around a member declaration's decl-specifiers and declarator.
     pub fn begin_delayed_access(&mut self) {
+        self.begin_delayed_access_with_fn_depr(false);
+    }
+
+    /// Like [`Sema::begin_delayed_access`], controlling whether the paired
+    /// deprecation delay point also delays when `self.ctx` is a function.
+    pub fn begin_delayed_access_with_fn_depr(&mut self, delay_in_fn: bool) {
         let exempt = std::mem::take(&mut self.exempt_next_delay);
         self.delayed_access_depth.push((self.delayed_access.len(), self.ctx, exempt));
-        self.begin_delayed_deprecation();
+        self.begin_delayed_deprecation_with(delay_in_fn);
     }
 
     /// Makes the next delay point drop its checks instead of running

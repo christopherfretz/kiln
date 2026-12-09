@@ -123,7 +123,8 @@ impl Sema<'_, '_> {
         let mut cur = Some(ctx);
         for _ in 0..256 {
             let Some(x) = cur else { return false };
-            let r = self.availability_verdict(x).result;
+            let check = self.pattern_of(x).unwrap_or(x);
+            let r = self.availability_verdict(check).result;
             let hit =
                 if unavail { r == AvailResult::Unavailable } else { r >= AvailResult::Deprecated };
             if hit {
@@ -250,9 +251,7 @@ impl Sema<'_, '_> {
         pattern: DeclId,
         loc: Loc,
     ) {
-        if self.ast.availability_target.is_none()
-            || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
-        {
+        if !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS) {
             return;
         }
         let verdict = self.availability_verdict(pattern);
@@ -272,8 +271,81 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// True if `self.ctx` equals `target` directly or after unwrapping any
+    /// enclosing lambda call operators and closure classes: Clang's
+    /// `DelayedDiagnostics` remains active across a lambda expression inside a
+    /// declaration or variable initializer, whereas entering a non-lambda class
+    /// or function body pushes an undelayed state.
+    fn ctx_in_depr_scope(&self, target: DeclId) -> bool {
+        let mut ctx = self.ctx;
+        if ctx == target {
+            return true;
+        }
+        for _ in 0..256 {
+            if self.is_lambda_call_op(ctx) {
+                let Some(closure) = self.ast.decls.get(ctx).ctx() else { break };
+                let Some(parent) = self.ast.decls.get(closure).ctx() else { break };
+                ctx = parent;
+            } else if self.ast.decls.record(ctx).is_some_and(|r| r.lambda.is_some()) {
+                let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+                ctx = parent;
+            } else {
+                break;
+            }
+            if ctx == target {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The variable whose initializer is currently active when `self.ctx` is
+    /// still within that initializer (directly or inside nested lambdas), not
+    /// inside a non-lambda local class or member function defined within it.
+    /// Checks the innermost initializer delay point first (which also covers
+    /// in-place static member initializers without setting `self.depr_init`
+    /// for module exposure), falling back to `self.depr_init` when a variable
+    /// has no explicit initializer delay point.
+    fn active_depr_init(&self) -> Option<DeclId> {
+        if let Some(&(point, _, v)) = self.depr_points.iter().rev().find(|&&(_, _, v)| v.is_some())
+        {
+            return self.ctx_in_depr_scope(point).then_some(v).flatten();
+        }
+        let v = self.depr_init?;
+        let vctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
+        self.ctx_in_depr_scope(vctx).then_some(v)
+    }
+
+    /// Translation-unit and namespace-scope alias templates stay in the
+    /// caller's declaration context (clang's `CheckTemplateIdType` enters a
+    /// new `ContextRAII` whenever `!Alias->getDeclContext()->isFileContext()`,
+    /// where `isFileContext` is `TranslationUnit | Namespace` only — not
+    /// `LinkageSpec`, `Export`, or class contexts), and
+    /// `BuildVariableInstantiation` (`VarTemplateInstantiation`) also stays
+    /// in the caller's declaration context without pushing an undelayed
+    /// state, so only frames of those kinds inherit an active delay point.
+    fn only_delayable_frames(&self) -> bool {
+        self.inst.stack.frames.iter().all(|f| {
+            (f.kind == crate::templ::stack::FrameKind::AliasTemplate
+                && matches!(
+                    self.kind_of(self.ast.decls.get(f.template).ctx().unwrap_or(self.ast.tu)),
+                    DeclKind::TranslationUnit | DeclKind::Namespace
+                ))
+                || f.kind == crate::templ::stack::FrameKind::VarTemplateInstantiation
+        })
+    }
+
     fn delay_alias_availability(&self) -> bool {
-        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+        if self.trap_now().is_some() || !self.only_delayable_frames() {
+            return false;
+        }
+        let Some(&(point, delay_in_fn, _)) = self.depr_points.last() else {
+            return false;
+        };
+        if !self.ctx_in_depr_scope(point) {
+            return false;
+        }
+        delay_in_fn || !self.kind_of(self.ctx).is_function() || self.active_depr_init().is_some()
     }
 
     /// [`Sema::warn_deprecated_use`] of member function template `t`
@@ -299,12 +371,17 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
+        if self.key_scopes.replaying_alias_root {
+            return;
+        }
         // An alias's type-id can reference an unavailable entity in a
         // context that suppresses the diagnostic. Check again at each use,
         // including when this substitution is nested in another alias.
+        let mut in_alias_frame = false;
         for frame in &mut self.inst.stack.frames {
             if frame.kind == crate::templ::stack::FrameKind::AliasTemplate {
                 frame.availability_checked = true;
+                in_alias_frame = true;
             }
         }
         let unavail = v.result == AvailResult::Unavailable;
@@ -340,22 +417,23 @@ impl Sema<'_, '_> {
             self.diag(DiagId::note_marked_deprecated, at)
         };
         let mut msg = msg.with_note(note.arg(self.name_for_diagnostic(owner)));
-        if note_at.is_some() {
+        if note_at.is_some() || in_alias_frame {
             // The template's warning shares the specialization's id and
-            // location; both print.
+            // location, and alias-template substitutions share the alias's
+            // `using` location across uses and repeated occurrences; each
+            // prints (WP-4835).
             msg = msg.allow_duplicate();
         }
-        let alias_template =
-            self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
-        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
-            || (alias_template && self.delay_alias_availability())
-        {
+        if self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some() {
+            msg = msg.per_instantiation();
+        }
+        if self.delay_alias_availability() {
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
             return;
         }
         if self.in_avail_context(self.ctx, unavail)
-            || self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+            || (self.only_delayable_frames() && self.in_depr_init_context(unavail))
         {
             return;
         }
@@ -526,8 +604,24 @@ impl Sema<'_, '_> {
     /// alone around a member-declaration's decl-specifiers and first
     /// declarator.
     pub fn begin_delayed_deprecation(&mut self) -> usize {
+        self.begin_delayed_deprecation_with(false)
+    }
+
+    /// Like [`Sema::begin_delayed_deprecation`], also delaying when `self.ctx`
+    /// is a function if `delay_in_fn` is true (keyword-started block-scope
+    /// declarations).
+    pub fn begin_delayed_deprecation_with(&mut self, delay_in_fn: bool) -> usize {
         let level = self.depr_points.len();
-        self.depr_points.push(self.ctx);
+        self.depr_points.push((self.ctx, delay_in_fn, None));
+        level
+    }
+
+    /// Opens a deprecation delay point for an in-place variable or static
+    /// member initializer belonging to `var`, delaying even in function scope
+    /// and inside nested lambdas without modifying `self.depr_init`.
+    pub fn begin_delayed_init_deprecation(&mut self, var: Option<DeclId>) -> usize {
+        let level = self.depr_points.len();
+        self.depr_points.push((self.ctx, true, var));
         level
     }
 
@@ -537,8 +631,9 @@ impl Sema<'_, '_> {
     pub fn end_delayed_deprecation_to(&mut self, level: usize, decl: Option<DeclId>) {
         while self.depr_points.len() > level {
             let l = self.depr_points.len();
-            self.depr_points.pop();
-            self.flush_delayed_deprecations(l, decl);
+            let popped = self.depr_points.pop();
+            let check_outer_init = popped.is_none_or(|(_, _, v)| v.is_none());
+            self.flush_delayed_deprecations(l, decl, check_outer_init);
         }
         self.module_drop_declarator_uses(level);
     }
@@ -567,7 +662,7 @@ impl Sema<'_, '_> {
             let keep = self.delayed_deprecations.iter().take_while(|&&(l, ..)| l <= level).count();
             self.delayed_deprecations.truncate(keep);
         } else if level == 0 {
-            self.flush_delayed_deprecations(1, None);
+            self.flush_delayed_deprecations(1, None, true);
         } else {
             for (l, ..) in &mut self.delayed_deprecations {
                 *l = (*l).min(level);
@@ -575,10 +670,33 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Sets the static data member whose in-class initializer is being parsed
+    /// so deprecation/availability warnings in the initializer are suppressed
+    /// when the member is deprecated or unavailable, without making the member
+    /// a module-exposure owner ([basic.link]/15.1.2).
+    pub fn enter_member_depr_init(&mut self, v: Option<DeclId>) -> Option<DeclId> {
+        std::mem::replace(&mut self.member_depr_init, v)
+    }
+
+    /// Restores the enclosing member deprecation initializer context.
+    pub fn exit_member_depr_init(&mut self, prev: Option<DeclId>) {
+        self.member_depr_init = prev;
+    }
+
+    fn in_depr_init_context(&mut self, unavail: bool) -> bool {
+        self.active_depr_init().is_some_and(|v| self.in_avail_context(v, unavail))
+            || self.member_depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+    }
+
     /// Emits the deprecation warnings held at `level` and above for
     /// declaration `decl`, unless `decl` (or, with none, the current
     /// context) is deprecated or in a deprecated context.
-    fn flush_delayed_deprecations(&mut self, level: usize, decl: Option<DeclId>) {
+    fn flush_delayed_deprecations(
+        &mut self,
+        level: usize,
+        decl: Option<DeclId>,
+        check_outer_init: bool,
+    ) {
         let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
             return;
         };
@@ -587,7 +705,7 @@ impl Sema<'_, '_> {
         let at = decl.unwrap_or(self.ctx);
         for (d, unavail) in held {
             if self.in_avail_context(at, unavail)
-                || self.depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
+                || (check_outer_init && self.in_depr_init_context(unavail))
             {
                 continue;
             }

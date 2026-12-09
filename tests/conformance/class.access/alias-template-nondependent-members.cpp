@@ -3,8 +3,8 @@
 // requires-clause, or type-id are access-checked in the enclosing context
 // (while delayed deprecation diagnostics on alias templates are discarded).
 // Clang 19/22 drop delayed access checks along with delayed deprecations in
-// its uncompleted `ParsingTemplateParams` pool (docs/status/deviations.md);
-// kiln enforces standard access checking.
+// its uncompleted `ParsingTemplateParams` pool (docs/status/deviations.md,
+// row 30, WP-4890); kiln enforces standard access checking.
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags

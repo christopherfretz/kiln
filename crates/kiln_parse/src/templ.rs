@@ -303,16 +303,13 @@ impl Parser<'_, '_> {
         // [class.access]/7: the names in a namespace-scope template head
         // are checked in the context of the declared entity
         // (`template<A::I> struct A::Q`), closed by the declaration.
-        // At class scope, deprecation warnings in the template head wait
-        // for the declared member (or are discarded for an alias template,
-        // matching clang's `ParsingDeclRAIIObject`).
+        // At class scope, `parse_member_declaration` has already opened
+        // `member_depr` for the template head and member declaration.
         let level = self.s.delayed_access_level();
         let delays = ctx != DeclaratorContext::Member && self.template_delay_level.is_none();
         if delays {
             self.s.begin_delayed_access();
         }
-        let depr_level = (ctx == DeclaratorContext::Member && self.template_depr_level.is_none())
-            .then(|| self.s.begin_delayed_deprecation());
         let l_angle = self.bump().span.lo;
         let wmark = self.template_params_start(loc, l_angle);
         let r_angle = self.parse_template_param_list_tail();
@@ -331,15 +328,11 @@ impl Parser<'_, '_> {
         if self.failed_head_as_empty(head, loc, ctx) {
             if delays {
                 self.s.end_delayed_access_to(level, None);
-            } else if let Some(dlevel) = depr_level {
-                self.s.end_delayed_deprecation_to(dlevel, None);
             }
             return;
         }
         if delays {
             self.template_delay_level = Some(level);
-        } else if let Some(dlevel) = depr_level {
-            self.template_depr_level = Some(dlevel);
         }
         self.templated_decl = None;
         let is_alias = self.parse_templated_declaration(ctx, head, loc);
@@ -362,13 +355,11 @@ impl Parser<'_, '_> {
             } else {
                 self.s.end_delayed_access_to(level, None);
             }
-        } else if let Some(dlevel) = depr_level {
-            self.template_depr_level = None;
-            if is_alias {
-                self.s.drop_delayed_deprecations_to(dlevel);
-            } else {
-                self.s.end_delayed_deprecation_to(dlevel, None);
-            }
+        } else if is_alias
+            && ctx == DeclaratorContext::Member
+            && let Some(dlevel) = self.member_depr.take()
+        {
+            self.s.drop_delayed_deprecations_to(dlevel);
         }
         self.s.act_on_finish_template_decl();
     }
@@ -569,7 +560,7 @@ impl Parser<'_, '_> {
         let d = self.s.diag(DiagId::sema_template_tag_noparams, loc).arg(key).arg(name);
         self.s.extraneous_tag_head = Some(d);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             self.parse_simple_declaration(DeclaratorContext::File, true);
         }
@@ -583,7 +574,7 @@ impl Parser<'_, '_> {
     /// instantiation ([temp.expl.spec]/1, [temp.explicit]/1).
     fn parse_spec_declaration(&mut self, ctx: DeclaratorContext) {
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             // [temp.spec.general]/6: its decl-specifiers and declarator
             // are not access checked.
@@ -620,7 +611,9 @@ impl Parser<'_, '_> {
             Some(Kw::Using) => {
                 return self.parse_templated_using(ctx, &[], None);
             }
-            _ if self.at_attributed_using() => {
+            _ if (ctx != DeclaratorContext::Member && self.at_attributed_using_with_gnu())
+                || (ctx == DeclaratorContext::Member && self.at_attributed_using()) =>
+            {
                 return self.parse_attributed_templated_using(ctx);
             }
             Some(Kw::StaticAssert) => {
@@ -648,7 +641,7 @@ impl Parser<'_, '_> {
         }
         self.template_decl_kind = Some(TemplateDeclKind::Template);
         if ctx == DeclaratorContext::Member {
-            self.parse_member_declaration();
+            self.parse_member_declaration_after_template();
         } else {
             let ds = self.parse_simple_declaration(DeclaratorContext::File, true);
             self.templated_decl = ds.last().copied();
@@ -710,31 +703,76 @@ impl Parser<'_, '_> {
         true
     }
 
-    /// `template<...> [[...]] using ...`: parses the leading
-    /// attribute-specifier-seq, then dispatches to [`Self::parse_templated_using`].
-    /// Holds unknown-attribute diagnostics so they are discarded for alias
-    /// templates, class-scope using-directives, and templated
-    /// using-declarations, and emitted after `cannot template a using directive`
-    /// for namespace-scope templated using-directives.
+    /// `template<...> [[...]] / __attribute__((...)) using ...`: parses the
+    /// leading attribute-specifier-seq, then dispatches to
+    /// [`Self::parse_templated_using`].
+    ///
+    /// At namespace scope, clang's `ParseSingleDeclarationAfterTemplate` parses
+    /// GNU `__attribute__((...))` specifiers into decl-specifier attributes
+    /// (which are never forwarded to `ParseUsingDirectiveOrDeclaration` or
+    /// `ProcessDeclAttributeList`, so they are parsed for syntax and
+    /// parse-time arguments only and dropped without semantic attribute checks
+    /// or unknown-attribute/subject warnings, and a GNU-only prefix before an
+    /// alias template is accepted), while C++11 `[[...]]` / `alignas(...)`
+    /// runs go into the prefix attributes passed to the `using` declaration
+    /// (with each new C++11/`alignas` run after a GNU attribute updating the
+    /// prefix-attribute start location, matching clang's
+    /// `MaybeParseCXX11Attributes`). For alias templates and templated
+    /// using-declarations/using-enum-declarations, C++11/`alignas` runs are
+    /// likewise parsed without semantic attribute checks (recording attribute
+    /// locations for placement warnings on non-alias using-declarations); only
+    /// namespace-scope templated using-directives run semantic checks on
+    /// C++11/`alignas` attributes after `cannot template a using directive`.
+    /// At class scope, a templated using-directive goes to
+    /// [`Self::parse_templated_using`], which rejects it with `'using namespace'
+    /// is not allowed in classes` without checking its (dropped) attributes.
     fn parse_attributed_templated_using(&mut self, ctx: DeclaratorContext) -> bool {
-        let at = self.loc();
-        let held = self.s.hold_unknown_attrs();
-        let mark = self.s.held_attr_diag_mark();
+        let allow_gnu = ctx != DeclaratorContext::Member;
+        let keep_cxx11 = allow_gnu
+            && self
+                .using_after_attrs(true)
+                .is_some_and(|u| self.kw_of(self.tok_at(u + 1)) == Some(Kw::Namespace));
+        let held = keep_cxx11 && self.s.hold_unknown_attrs();
         let mut attrs = Vec::new();
-        self.parse_attributes(&mut attrs);
+        let mut cxx11_locs = Vec::new();
+        let mut cxx11_at: Option<Loc> = None;
+        loop {
+            if self.at_kw(Kw::Attribute) {
+                self.parse_gnu_attr_seq_dropped();
+            } else if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                cxx11_at = Some(self.loc());
+                if keep_cxx11 {
+                    self.parse_cxx11_attr_seq(&mut attrs);
+                } else {
+                    self.parse_cxx11_attr_seq_dropped(Some(&mut cxx11_locs));
+                }
+            } else {
+                break;
+            }
+        }
+        if !self.at_kw(Kw::Using) {
+            self.s.release_unknown_attrs(held);
+            return false;
+        }
         let is_alias = self.at_using_alias();
         let is_directive = self.kw_of(self.peek(1)) == Some(Kw::Namespace);
-        if is_alias || !is_directive || ctx == DeclaratorContext::Member {
-            self.s.discard_held_attr_diags_from(mark);
+        if is_alias || (is_directive && ctx == DeclaratorContext::Member) {
             self.s.release_unknown_attrs(held);
-            return self.parse_templated_using(ctx, &attrs, Some(at));
+            return self.parse_templated_using(ctx, &attrs, cxx11_at);
+        }
+        if !is_directive {
+            self.s.release_unknown_attrs(held);
+            for loc in cxx11_locs {
+                self.s.error(DiagId::parse_cxx11_attr_placement, loc);
+            }
+            return self.parse_templated_using(ctx, &[], cxx11_at);
         }
         let using_loc = self.loc();
         let d =
             self.s.diag(DiagId::parse_templated_using_directive_declaration, using_loc).arg(0u32);
         self.emit(d);
         self.s.release_unknown_attrs(held);
-        self.parse_using_leading(&attrs, Some(at));
+        self.parse_using_leading(&attrs, cxx11_at);
         true
     }
 
@@ -1009,6 +1047,7 @@ impl Parser<'_, '_> {
         }
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
+        self.ext_locus(Some(c), name_span.hi);
         self.ext_finish(&[c], begin);
     }
 
@@ -2287,20 +2326,24 @@ impl Parser<'_, '_> {
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
             if let NameClass::TypeTemplate(d) = class {
-                // Class templates of two namespaces (`W::S<int>` with an
-                // `S` in `W` and in an inline namespace of `W`):
-                // ambiguous, recovering with the first (WP-3856).
-                let namespace = matches!(
-                    self.s.ast.decls.get(q.ctx).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                );
+                // Ambiguous template-name lookup across namespaces
+                // (`W::S<int>` with an `S` in `W` and in an inline
+                // namespace of `W`, WP-3856) or distinct base classes
+                // (`[class.member.lookup]/6`, except injected-class-names
+                // of specializations of one template, `[temp.local]/4`),
+                // recovering with the first.
+                let check_ambig =
+                    matches!(
+                        self.s.ast.decls.get(q.ctx).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    ) || self.s.ambiguous_injected_class_in(name, Some(q.ctx)).is_none();
                 if let Some(via) = friend_via {
-                    *via = if namespace {
+                    *via = if check_ambig {
                         self.s.diagnose_friend_type_name(name, Some(q.ctx), d, name_loc)
                     } else {
                         self.s.friend_type_name_via(name, Some(q.ctx), d)
                     };
-                } else if namespace {
+                } else if check_ambig {
                     self.s.diagnose_ambiguous_name(name, Some(q.ctx), name_loc);
                 }
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
@@ -2728,13 +2771,23 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
-        let mut lhs = self.parse_constraint_and()?;
-        while self.at(Punct::PipePipe) {
-            let l = self.bump().span.lo;
-            let rhs = self.parse_constraint_and()?;
-            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
-        }
-        self.s.act_on_requires_clause(lhs)
+        // A requires-clause's atomic constraints are manifestly
+        // constant-evaluated at satisfaction time ([temp.constr.atomic],
+        // [expr.const]/22): parse in a constant-evaluated context so immediate
+        // calls are neither wrapped/leaked into pending candidates nor missed
+        // by pattern-context tracking.
+        self.s.enter_constant_evaluated();
+        let res = (|| {
+            let mut lhs = self.parse_constraint_and()?;
+            while self.at(Punct::PipePipe) {
+                let l = self.bump().span.lo;
+                let rhs = self.parse_constraint_and()?;
+                lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
+            }
+            self.s.act_on_requires_clause(lhs)
+        })();
+        self.s.exit_constant_evaluated(None);
+        res
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {
@@ -2856,6 +2909,7 @@ impl Parser<'_, '_> {
                 // A parameter's row, as a function parameter's (spec/ast.md
                 // §19.1).
                 if self.ext_on() {
+                    self.ext_locus(Some(pid), self.prev_end());
                     self.ext_declarator(Some(pid), &d, specs_end);
                     self.ext_finish_inner(Some(pid), start);
                 }
@@ -2935,7 +2989,10 @@ impl Parser<'_, '_> {
         } else if self.at_kw(Kw::Requires) {
             // nested-requirement ([expr.prim.req.nested]).
             self.bump();
-            Requirement::Nested(self.parse_constraint_expr()?)
+            self.s.enter_constant_evaluated();
+            let e = self.parse_constraint_expr();
+            self.s.exit_constant_evaluated(None);
+            Requirement::Nested(e?)
         } else {
             Requirement::Simple(self.parse_expression()?)
         };
