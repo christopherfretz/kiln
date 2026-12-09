@@ -952,7 +952,7 @@ impl Sema<'_, '_> {
                 let why = Escalation {
                     loc: at,
                     callee: f,
-                    call: true,
+                    call: !self.is_operator_call_expr(c),
                     default_init: None,
                     written: false,
                     consteval_only: None,
@@ -1025,7 +1025,7 @@ impl Sema<'_, '_> {
                 let why = Escalation {
                     loc: at,
                     callee: f,
-                    call: true,
+                    call: !self.is_operator_call_expr(call),
                     default_init: None,
                     written: false,
                     consteval_only: None,
@@ -1184,25 +1184,13 @@ impl Sema<'_, '_> {
             let (site_decl, site_loc) = self.default_inv_site(inv, decl, loc);
             match escalating {
                 Some(g) => {
-                    let why = if ctor {
-                        let loc = self.ast.decls.get(g).loc();
-                        Escalation {
-                            loc,
-                            callee,
-                            call: true,
-                            default_init: Some(decl),
-                            written: false,
-                            consteval_only: None,
-                        }
-                    } else {
-                        Escalation {
-                            loc: at,
-                            callee,
-                            call: true,
-                            default_init: None,
-                            written: false,
-                            consteval_only: None,
-                        }
+                    let why = Escalation {
+                        loc: if ctor { self.ast.decls.get(g).loc() } else { at },
+                        callee,
+                        call: !self.is_operator_call_expr(c),
+                        default_init: ctor.then_some(decl),
+                        written: false,
+                        consteval_only: None,
                     };
                     self.escalate(g, why);
                     return false;
@@ -1825,7 +1813,7 @@ impl Sema<'_, '_> {
                         let why = Escalation {
                             loc,
                             callee,
-                            call: true,
+                            call: !self.is_operator_call_expr(c),
                             default_init: field,
                             written,
                             consteval_only: None,
@@ -2109,6 +2097,19 @@ impl Sema<'_, '_> {
             consteval_only: Some(self.ast.exprs.get(r).ty()),
         };
         self.escalate(g, why);
+    }
+
+    /// Whether `e` (or the expression under its `ConstantExpr` wrapper) is
+    /// a `CXXOperatorCallExpr`: clang `DiagnoseImmediateEscalatingReason`
+    /// finds an overloaded operator call (including lambda closure calls and
+    /// synthesized `operator==` comparisons) through its `DeclRefExpr`
+    /// callee and reports "evaluates the address of".
+    fn is_operator_call_expr(&self, e: ExprId) -> bool {
+        let inner = match self.ast.exprs.get(e).kind() {
+            ExprKind::ConstantExpr => self.ast.exprs.operand(e),
+            _ => e,
+        };
+        self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
     }
 
     fn escalate(&mut self, g: DeclId, why: Escalation) {

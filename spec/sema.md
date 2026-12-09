@@ -10363,7 +10363,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   function (a `constexpr` function template specialization, class
   template member function, or out-of-line defaulted special member or
   comparison operator) is odr-used before it is defined (recorded in
-  `undefined_used` while not yet defined or under instantiation on
+  `undefined_used` while neither defined nor under instantiation on
   `inst.stack`) and then escalates to an immediate function when its
   definition is finished (`check_escalated_used_before_defined`, clang
   `CheckImmediateEscalatingFunctionDefinition`), it is diagnosed at its
