@@ -4607,7 +4607,7 @@ impl Parser<'_, '_> {
                 d.invalid = true;
             }
             if self.loc() != id_lo {
-                d.id_span = Span::new(id_lo, self.prev_end());
+                self.set_declarator_id_span(d, Span::new(id_lo, self.prev_end()));
             }
             self.parse_declarator_id_attrs(d);
         } else if self.at(Punct::LParen)
@@ -4648,7 +4648,7 @@ impl Parser<'_, '_> {
         {
             let id_lo = self.loc();
             self.parse_declarator_special_id(d);
-            d.id_span = Span::new(id_lo, self.prev_end());
+            self.set_declarator_id_span(d, Span::new(id_lo, self.prev_end()));
             self.parse_declarator_id_attrs(d);
         } else if abstract_ok && d.abstract_at.is_none() {
             d.abstract_at = Some(self.loc());
@@ -4665,6 +4665,16 @@ impl Parser<'_, '_> {
         }
         self.parse_declarator_suffixes(d, abstract_ok);
         self.s.act_on_exit_declarator_scope_for(entered, d);
+    }
+
+    /// The declarator-id of `d` was written at `span`, its last token the
+    /// last one consumed: measured for its written-reference entry now,
+    /// while the parser's recent-token window holds all of it (the entry
+    /// is made with the declaration, after the parameters, trailing parts
+    /// and body; spec/ast.md §18.2.1, WP-4973).
+    fn set_declarator_id_span(&mut self, d: &mut Declarator, span: Span) {
+        d.id_span = span;
+        d.id_written = self.s.records_written_refs().then(|| self.s.measure_written_name(span));
     }
 
     /// `declarator-id attribute-specifier-seq(opt)` ([dcl.decl.general]/4,

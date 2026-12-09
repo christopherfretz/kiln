@@ -8,6 +8,7 @@
 use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::written_refs::{RefMark, RefQualifier, RefRole, WrittenRefId};
 use kiln_ast::{DeclId, QualType};
+use kiln_sema::MeasuredName;
 use kiln_sema::declspec::{Declarator, SpecialName};
 use kiln_source::{Loc, Span};
 
@@ -164,6 +165,15 @@ impl Parser<'_, '_> {
                 None => return,
             },
         };
+        // A name of more than one token (an operator-function-id,
+        // literal-operator-id or conversion-function-id) as measured when
+        // the parser finished it, before the parameters and body
+        // (spec/ast.md §18.2.1, WP-4973); one token is measured from its
+        // text, wherever the window is.
+        let range = match d.id_written {
+            Some(w) if w.written == range => w,
+            _ => self.s.measure_written_name(range),
+        };
         // The `~` of a destructor's declarator-id (§18.11.2).
         let tilde = match d.special {
             Some((SpecialName::Destructor(_), l)) if d.dtor_name.is_valid() => Some(l),
@@ -174,7 +184,7 @@ impl Parser<'_, '_> {
         // An explicit instantiation declares nothing; sema says what it
         // named ([temp.explicit]/3).
         if let Some(t) = self.s.ast.written_refs.take_inst_target(d.name_loc()).or(instantiation) {
-            let id = self.s.note_written_decl_name(
+            let id = self.s.note_written_decl_name_at(
                 range,
                 Some(t),
                 RefRole::SpecTarget,
@@ -192,7 +202,7 @@ impl Parser<'_, '_> {
             if qualified && !d.dropped {
                 let dep = d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
                 let id =
-                    self.s.note_written_decl_name(range, None, RefRole::Redecl, d.id_link, dep);
+                    self.s.note_written_decl_name_at(range, None, RefRole::Redecl, d.id_link, dep);
                 self.note_decl_tilde(id, tilde);
             }
             return;
@@ -216,7 +226,7 @@ impl Parser<'_, '_> {
             return;
         };
         let dep = entity.is_none() && d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
-        let id = self.s.note_written_decl_name(range, entity, role, d.id_link, dep);
+        let id = self.s.note_written_decl_name_at(range, entity, role, d.id_link, dep);
         if let Some(id) = id {
             self.s.ast.written_refs.set_declared(id, decl);
         }
@@ -231,7 +241,7 @@ impl Parser<'_, '_> {
         &mut self,
         decl: DeclId,
         d: &Declarator,
-        range: Span,
+        range: MeasuredName,
         tilde: Option<Loc>,
     ) -> Option<DeclId> {
         let qualified = d.id_link != RefQualifier::NONE;
@@ -255,7 +265,8 @@ impl Parser<'_, '_> {
                 FriendTarget::Type { .. } => return None,
             }
         };
-        let id = self.s.note_written_decl_name(range, entity, RefRole::Elaborated, d.id_link, dep);
+        let id =
+            self.s.note_written_decl_name_at(range, entity, RefRole::Elaborated, d.id_link, dep);
         if let Some(id) = id {
             self.s.ast.written_refs.set_declared(id, decl);
         }

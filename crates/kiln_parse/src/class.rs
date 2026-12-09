@@ -22,7 +22,7 @@ use kiln_sema::{
     BaseSpecInfo, Chunk, DeclSpec, Declarator, DeclaratorContext, Initializer, MemInitId,
     MemInitInfo, NameClass, SpecialName, StorageSpec, TypeSpecKind,
 };
-use kiln_sema::{ContractDeclKind, DeclSite};
+use kiln_sema::{ContractDeclKind, DeclSite, MeasuredName};
 use kiln_source::symbol::Symbol;
 use kiln_source::trace;
 use kiln_source::{Loc, Span};
@@ -3075,7 +3075,9 @@ impl Parser<'_, '_> {
         if !self.at(Punct::Less) {
             return;
         }
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments, which may push the
+        // name out of the parser's recent-token window (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
             let t = self.s.friend_spec_template(name, d.qualifier);
@@ -3087,9 +3089,9 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(t) = t {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(t),
                         RefRole::Elaborated,
                         d.id_link,
@@ -3129,9 +3131,9 @@ impl Parser<'_, '_> {
             };
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
-            if has_head && self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            if has_head && let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(t),
                     RefRole::SpecTarget,
                     d.id_link,
@@ -3243,11 +3245,22 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The operator-function-id or literal-operator-id from `operator` at
+    /// `loc` to the last token consumed, measured for its
+    /// written-reference entry while the parser's recent-token window
+    /// holds all of it (spec/ast.md §18.2.1, WP-4973); `None` when not
+    /// recording.
+    fn measure_declarator_op_name(&self, loc: Loc) -> Option<MeasuredName> {
+        let span = Span::new(loc, self.prev_end());
+        self.s.records_written_refs().then(|| self.s.measure_written_name(span))
+    }
+
     /// Template arguments following a `literal-operator-id` in a declarator
     /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
     /// [temp.friend]/1.3, [over.literal]).
     fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
             let arg_lo = self.s.written_ref_len();
@@ -3258,9 +3271,9 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(tmpl) = tmpl {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(tmpl),
                         RefRole::Elaborated,
                         d.id_link,
@@ -3307,9 +3320,9 @@ impl Parser<'_, '_> {
         if let Some(tmpl) = self.s.literal_operator_function_template(suffix, d.qualifier) {
             if !has_head {
                 d.missing_spec_header = true;
-            } else if self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            } else if let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(tmpl),
                     RefRole::SpecTarget,
                     d.id_link,
