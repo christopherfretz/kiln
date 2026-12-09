@@ -12086,6 +12086,7 @@ impl Sema<'_, '_> {
             .lexical_ctx(f)
             .or_else(|| self.ast.decls.get(f).ctx())
             .unwrap_or(self.ast.tu);
+        self.clear_local_expr_places_if_idle();
     }
 }
 

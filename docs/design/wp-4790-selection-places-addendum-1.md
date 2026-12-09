@@ -224,7 +224,7 @@ bool operator==(const S&, const S&); bool operator==(const R&, const R&);
 - **D6.** Every noted attempt carries its note-time home to the sink; only a keyless key-scope close may rewrite it. A mismatch is not linked, flags the key (D2) and fails the verifier.
 - **D7.** Check 3 (construct ranges) is removed; I2 is enforced by D6, in-home precision by per-construct rules and exact-place tests.
 - **D8.** A defaulted comparison's attempts link per subobject to the `DefaultedCmpMember` rows of that index, from the analysis and the synthesized body alike; the body's hand-overs are drained by scope.
-- **D9.** A new-expression's initialization links to its type place, its allocation to its operator place; `ExprType` holds type entries only, operand rows use `ExprRow`.
+- **D9.** A new-expression's initialization links to its type place, its allocation to its operator place; `ExprType` holds type entries only, operand rows use `ExprRow`. Conditional-operator arm conversions link each direction's attempts to its source arm's conversion row (`ConvertingCtor`/`ConversionFunction`/`BuiltinConversion`), recording a `TokenLessRole::ConditionalArm` row (`conditional-arm[0]`/`[1]` at `?`) only when `-fkiln-written-ref-keys` is enabled and an attempt actually attaches to that arm (zero rows in keys-off mode or for attempt-free arms, and no `cond_arm_place` fallback in `[expr.cond]/6`).
 - **D10.** D3 and D4 stay, each with a strict test of a shape that reaches it.
 
 ## A7. Declarations without a written type, lambda captures, and `decltype` scopes

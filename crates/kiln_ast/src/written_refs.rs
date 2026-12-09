@@ -1556,7 +1556,7 @@ pub struct WrittenRefs {
     specs: Vec<SpecRef>,
     /// The pattern node of each dependent entry, for the substituter to
     /// find the entry from the node it rebuilds (§18.9.4).
-    spec_nodes: HashMap<PatternNode, WrittenRefId>,
+    spec_nodes: FxHashMap<PatternNode, WrittenRefId>,
     /// The using-directive through which ordinary lookup at a dependent
     /// entry's definition found a declaration (the entry, the
     /// declaration's first declaration), for the rows of the
@@ -1894,6 +1894,15 @@ struct SubstTable {
     /// overload set, the scope, the row's index in the scope's buffer
     /// (transient, as `spec_last`).
     last: Option<(ExprId, ScopeRef, u32)>,
+    /// Compact keys-only `PatternNode::DeclType` storage (`DeclId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    decl_type_nodes: FxHashMap<DeclId, WrittenRefId>,
+    /// Compact keys-only `PatternNode::ExprType` storage (`ExprId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    expr_type_nodes: FxHashMap<ExprId, WrittenRefId>,
+    /// Compact keys-only `PatternNode::ExprRow` storage (`ExprId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    expr_row_nodes: FxHashMap<ExprId, WrittenRefId>,
     /// Forward O(1) index from each selection place to the `Deduction` and
     /// `PartialMatch` keys of candidates tried there (§18.14.12, WP-4790).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
@@ -4379,7 +4388,20 @@ impl WrittenRefs {
     /// node `n` (§18.9.4); nothing when off.
     pub fn note_pattern_node(&mut self, n: PatternNode, id: WrittenRefId) {
         if self.on && !self.no_nodes {
-            self.spec_nodes.insert(n, id);
+            match n {
+                PatternNode::DeclType(d) => {
+                    self.subst.decl_type_nodes.insert(d, id);
+                }
+                PatternNode::ExprType(e) => {
+                    self.subst.expr_type_nodes.insert(e, id);
+                }
+                PatternNode::ExprRow(e) => {
+                    self.subst.expr_row_nodes.insert(e, id);
+                }
+                other => {
+                    self.spec_nodes.insert(other, id);
+                }
+            }
         }
     }
 
@@ -4387,8 +4409,27 @@ impl WrittenRefs {
     /// overload set whose call turned out not to be dependent): it no
     /// longer stands for the entry (§18.9.4).
     pub fn forget_pattern_node(&mut self, n: PatternNode, id: WrittenRefId) {
-        if self.spec_nodes.get(&n) == Some(&id) {
-            self.spec_nodes.remove(&n);
+        match n {
+            PatternNode::DeclType(d) => {
+                if self.subst.decl_type_nodes.get(&d) == Some(&id) {
+                    self.subst.decl_type_nodes.remove(&d);
+                }
+            }
+            PatternNode::ExprType(e) => {
+                if self.subst.expr_type_nodes.get(&e) == Some(&id) {
+                    self.subst.expr_type_nodes.remove(&e);
+                }
+            }
+            PatternNode::ExprRow(e) => {
+                if self.subst.expr_row_nodes.get(&e) == Some(&id) {
+                    self.subst.expr_row_nodes.remove(&e);
+                }
+            }
+            other => {
+                if self.spec_nodes.get(&other) == Some(&id) {
+                    self.spec_nodes.remove(&other);
+                }
+            }
         }
     }
 
@@ -4428,12 +4469,25 @@ impl WrittenRefs {
     /// the substituter's one branch (§18.9.4).
     #[inline]
     pub fn has_pattern_nodes(&self) -> bool {
-        self.on && !self.spec_nodes.is_empty()
+        self.on
+            && (!self.spec_nodes.is_empty()
+                || !self.subst.decl_type_nodes.is_empty()
+                || !self.subst.expr_type_nodes.is_empty()
+                || !self.subst.expr_row_nodes.is_empty())
     }
 
     /// Every pattern node and its entry, in no particular order.
     pub fn pattern_nodes(&self) -> impl Iterator<Item = (PatternNode, WrittenRefId)> + '_ {
-        self.spec_nodes.iter().map(|(&n, &id)| (n, id))
+        self.spec_nodes
+            .iter()
+            .map(|(&n, &id)| (n, id))
+            .chain(
+                self.subst.decl_type_nodes.iter().map(|(&d, &id)| (PatternNode::DeclType(d), id)),
+            )
+            .chain(
+                self.subst.expr_type_nodes.iter().map(|(&e, &id)| (PatternNode::ExprType(e), id)),
+            )
+            .chain(self.subst.expr_row_nodes.iter().map(|(&e, &id)| (PatternNode::ExprRow(e), id)))
     }
 
     /// Remembers that ordinary lookup of dependent entry `id` at its
@@ -4486,7 +4540,36 @@ impl WrittenRefs {
     /// The dependent entry made from the pattern node `n`.
     #[inline]
     pub fn pattern_entry(&self, n: PatternNode) -> Option<WrittenRefId> {
-        if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
+        match n {
+            PatternNode::DeclType(d) => {
+                if self.subst.decl_type_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.decl_type_nodes.get(&d).copied()
+                }
+            }
+            PatternNode::ExprType(e) => {
+                if self.subst.expr_type_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.expr_type_nodes.get(&e).copied()
+                }
+            }
+            PatternNode::ExprRow(e) => {
+                if self.subst.expr_row_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.expr_row_nodes.get(&e).copied()
+                }
+            }
+            other => {
+                if self.spec_nodes.is_empty() {
+                    None
+                } else {
+                    self.spec_nodes.get(&other).copied()
+                }
+            }
+        }
     }
 
     /// Notes that a site could not place a specialization row of `m.spec`
@@ -5857,6 +5940,9 @@ impl WrittenRefs {
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
+        self.subst.decl_type_nodes.retain(|_, id| id.index() < n);
+        self.subst.expr_type_nodes.retain(|_, id| id.index() < n);
+        self.subst.expr_row_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
         self.pattern_udir_paths.retain(|(id, _), _| id.index() < n);
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
