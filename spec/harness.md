@@ -20,7 +20,7 @@ cargo xtask test [options] [paths...]
 | `--no-gcc` | Drop the GCC comparisons only. |
 | `--meta-header` | The header-differential mode: the reflection tests compile against GCC 16.1's real `<meta>` instead of kiln's `tests/support/kiln_meta.h` (see "Header-differential mode"). Needs kiln as the compiler under test and a GCC oracle whose install prefix can be found (a usage error, exit 2, otherwise). |
 | `--debug-sweep` | The debug-info sweep: compile each positive test with and without `-g` instead of checking its expectations (see "Debug-info sweep"). Not with `--meta-header` (usage error). |
-| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, and prebuilt modules, header units, and PCHs) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer or on the consumer. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. No oracle runs; not with another variant (usage error). |
+| `--written-ref-keys-sweep` | Written-reference keys sweep (kiln only, WP-4804, WP-4812, WP-4827, WP-4834): compile every non-preprocessor conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`, and prebuilt modules, header units, and PCHs) with `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus `-ferror-limit=0` on `compile-fail` and error-expecting `verify` tests) and `KILN_VERIFY_WRITTEN_REFS=1`; any crash, hang, ICE, panic, duplicate substitution-key header, or `kiln internal check failed` fails (and any compile error fails on well-formed tests). On every swept test, also rebuild all prebuilt producers (header units, modules in dependency order, and any `pch:`) and compile the consumer with keys off in a separate scratch subdirectory (`keys-off/` vs `keys-on/`) so keys-off never reuses keys-on BMIs or PCHs, and fail if exit status or the parsed diagnostic sequence (warnings, errors, notes, count, locations, and text, including multiplicity and order) differs on any producer or on the consumer. Module, header-unit, and `import std` tests receive at least a 300s compile timeout. Place-incomplete counts are checked by the "Keys-sweep ratchet". No oracle runs; not with another variant (usage error). |
 | `--bmi-kind 1\|2` | The module-file kind variant: only the tests with `module:` or `header-unit:` lines, every one two-step, with kiln writing kind-`N` module files (see "Module-file kinds"). Needs kiln as the compiler (otherwise a usage error). WP-985. |
 | `--bmi-image` | With `--bmi-kind 2` (implied when no kind is given; with `--bmi-kind 1` a usage error): kiln's module-file builds and its importing compiles also get `-fkiln-bmi-image`, so units that qualify are imported through the declaration image (see "Module-file kinds"). WP-1048. |
 | `--pch-diff replay\|snapshot` | The PCH differential: each test that opens with `#include`s is compiled again with a PCH of them, and the two results are compared instead of the test's expectations (see "PCH differential"). Needs kiln as the compiler (otherwise a usage error); no oracle runs; not with another variant (usage error). WP-1036; `snapshot` WP-1383/WP-1395; `load` and `check` retired with the declaration image (WP-1397). |
@@ -30,7 +30,7 @@ cargo xtask test [options] [paths...]
 | `--external <dir>` | Instead of the corpus, the never-crash run of a directory outside the repository (see "External corpora"). |
 | `--filter <substr>` | Keep only tests whose name (repo-relative path) contains `<substr>`. |
 | `--shard K/N` | Run only shard `K` of `N` (`1 <= K <= N`, else a usage error): of the sorted test list (after `--filter`), test `i` (0-based) runs iff `i % N == K - 1`. Round-robin, so a slow directory is spread over every shard, and shards `1..N` of one `N` are exactly the unsharded run, each test in one shard. A shard of a list shorter than `N` may be empty, which is not an error (an empty selection before sharding still is). The run's first line says `(shard K/N of M)`. Not with `--external` (usage error). `ci --shard` passes it to both corpus runs (WP-692, "CI"). |
-| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output. |
+| `--update` | Rewrite existing pp and ast `.expected` goldens with the actual output; with `--written-ref-keys-sweep`, record the per-test ceilings instead of checking them ("Keys-sweep ratchet"). |
 | `--pp-compare tokens\|text` | Override every pp test's `pp-compare:` directive (see "pp comparison"). |
 | `--report-parity <file>` | After the run, write a parity table into `<file>` (see "Parity report"). A relative path is relative to the repo root. |
 | `-j, --jobs <N>` | Parallel tests. Default `min(available CPUs, 8)`, capped at the test count. Under an inherited jobserver an upper bound (see "Jobserver"). |
@@ -632,6 +632,53 @@ compiles run under the test's memory cap and the compile timeout; a
 crash or hang is a FAIL as in any mode. The sweep is a local and release
 check (docs/VALIDATION.md), not part of `cargo xtask ci`: the whole
 conformance corpus takes several minutes.
+
+### Keys-sweep ratchet
+
+`--written-ref-keys-sweep` also counts the non-proving place-incomplete
+keys of every swept well-formed test (`-fkiln-dump-written-ref-census`;
+the `unswept:*` reasons and `unrecorded-selection`, spec/ast.md §18.14.12)
+and prints the run's totals as `written-ref-keys-sweep census (files=N):
+...`. Those counts may only fall. The run fails (WP-4790, WP-4965):
+
+- in any run, on an `unplaced` key or an `unswept:*` reason the harness
+  does not know;
+- in a run of tests under `tests/conformance` (sharded, filtered or not):
+  on a total above the `[conformance-keys-sweep]` ceiling of
+  `tests/written_refs_census/unswept-ratchet.txt`, or on a reason that
+  ceiling does not list (implicit ceiling 0); an unsharded, unfiltered
+  run of the whole directory without failures also fails when a listed
+  reason reached 0 (remove it);
+- in such a run, when the host architecture (`std::env::consts::ARCH`)
+  has a section in `tests/written_refs_census/keys-sweep-per-test.txt`:
+  on any swept test whose count of a reason is above that test's
+  ceiling there (`<test> <reason>=<n> ...` lines, a test or reason not
+  listed has ceiling 0). Only this per-test check is sound in a shard: a
+  shard sees a fraction of the suite, and a rise inside it stays far
+  below the suite's ceiling, while a test's ceiling is checked in full by
+  whichever shard runs the test, whatever the shard count. GitHub CI runs
+  the sweep in six shards (step 8 of "CI"), so a +1 of any reason in any
+  test fails the job that sweeps it. The check is per test, not per
+  suite: a fall in one test does not pay for a rise in another. An
+  architecture without a section (today `x86_64`: its counts differ
+  from aarch64's, and an aarch64 host cannot record them) gets the suite
+  checks only; the run
+  prints `per-test ratchet: no [<arch>] section ...; not checked`.
+
+`--update` with the sweep records instead of failing: it rewrites the
+host architecture's section of the per-test file for the tests the run
+swept (a test whose counts are all 0 loses its line; an unsharded,
+unfiltered run also drops the lines of tests that no longer exist, while
+a test it did not sweep keeps its line) and, after an unsharded,
+unfiltered run without failures, the `[conformance-keys-sweep]`
+ceilings. The counts depend on the headers a test compiles, so record
+them on the CI image's toolchain (docs/VALIDATION.md "GitHub Actions"):
+GCC 16.1 as `KILN_GCC` ("GCC oracle"; without it the tests that need
+`%{gcc_toolchain}` are not swept, so their lines are neither checked nor
+rewritten) and libc++ 19 as the only libc++ (CI installs `libc++-19-dev`;
+a host whose `/usr/lib/llvm-22` has libc++ 22 counts the `-stdlib=libc++`
+and `import std` tests differently). The run's summary says how many
+per-test ceilings are above the observed counts (`could be lowered`).
 
 ### verify tests
 
@@ -2577,8 +2624,11 @@ if the first fails, so one cannot hide the other:
    subdirectory (`keys-off/` vs `keys-on/`) and compiles the consumer with keys
    off against those keys-off artifacts, failing if exit status or the parsed
    diagnostic sequence (including multiplicity and order) differs on any
-   producer or on the consumer. Selected by `--step kiln`,
-   takes the same `--shard`; `--oracle-only` skips it.
+   producer or on the consumer. Its place-incomplete counts are held by
+   the ratchet ("Keys-sweep ratchet", WP-4965): every shard checks each
+   test it sweeps against that test's own ceiling, so a rise in one shard
+   fails that shard without any job adding up the others. Selected by
+   `--step kiln`, takes the same `--shard`; `--oracle-only` skips it.
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,
 where `<line>` is the run's summary line ("Output"), `skipped (<reason>)`, or
@@ -3221,6 +3271,14 @@ or infrastructure error. Parse errors name their line.
   the fake clang oracle carries `-fno-crash-diagnostics`.
 - Debug-info sweep (WP-910): `debug_sweep_mode_selection` (tests.rs);
   the sweep of `tests/conformance` (docs/VALIDATION.md).
+- Keys-sweep ratchet (WP-4965), in `xtask/src/written_refs.rs`:
+  `keys_sweep_per_test_catches_a_rise_in_any_one_shard` (a +1 of a
+  ratcheted reason in one test of a six-way round-robin sweep fails the
+  per-test check in exactly the shard that runs the test, while every
+  shard's suite check passes it unless the reason is unlisted), `keys_sweep_per_test_update_parse_and_caps` and
+  `committed_keys_sweep_per_test_file_is_canonical`;
+  `unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal` for the
+  suite ceilings.
 - `module:` / `min-oracle:` (WP-405): `module_and_min_oracle_directives`
   (directives.rs) and the `xtask/fixtures/basic` fixtures
   `pass-module.cpp` (two chained units precompiled by clang),

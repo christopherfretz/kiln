@@ -13529,7 +13529,10 @@ special-member, type-trait, and partial-specialization match attempts:
   `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
   `conformance-keys-sweep`): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
-  it must be removed.
+  it must be removed. The keys sweep also holds each conformance test to
+  its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
+  (WP-4965), which a CI shard can check exactly (spec/harness.md
+  "Keys-sweep ratchet").
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native

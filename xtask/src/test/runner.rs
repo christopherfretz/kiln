@@ -116,6 +116,10 @@ pub struct Config {
     /// Aggregated written-reference place-incomplete census across swept
     /// well-formed tests (`--written-ref-keys-sweep`).
     pub keys_sweep_census: std::sync::Mutex<crate::written_refs::CensusReport>,
+    /// The same census per swept test, ratcheted reasons only (WP-4965,
+    /// [`crate::written_refs::KeysSweepPerTest`]); every swept well-formed
+    /// test has an entry, empty when its counts are all zero.
+    pub keys_sweep_per_test: std::sync::Mutex<crate::written_refs::PerTestCounts>,
 }
 
 /// The debug-info sweep's configuration.
@@ -1986,6 +1990,13 @@ impl Test<'_> {
 
         if expects_error || o.success() {
             if !expects_error && o.success() {
+                let mut one = crate::written_refs::CensusReport::default();
+                one.ingest(&stdout);
+                self.cfg
+                    .keys_sweep_per_test
+                    .lock()
+                    .expect("keys sweep per-test lock poisoned")
+                    .insert(self.case.name.clone(), crate::written_refs::ratcheted_counts(&one));
                 let mut census =
                     self.cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned");
                 census.files += 1;
