@@ -306,6 +306,52 @@ fn directives_consume() {
     });
 }
 
+/// A builtin's name and parentheses are its invocation's: `_Pragma`'s too.
+/// Only `_Pragma`'s string operand is consumed by the directive; another
+/// builtin's operand is part of the invocation. Direct and through a macro.
+#[test]
+fn builtin_names_parens_and_operands() {
+    let src = "_Pragma(\"once\") int a;\nint b = __has_cpp_attribute(nodiscard);\n\
+               #define P _Pragma(\"once\") pp\nP\n\
+               #define H __has_cpp_attribute(nodiscard)\nint c = H;\n";
+    with(src, |sm, rec, _| {
+        let one = |needle: &str, n: usize| fates(sm, rec, at(sm, src, needle, n));
+        let invoked = |v: &[(Option<ExpIx>, Fate)]| match v {
+            [(_, Fate::Invoked { exp })] => *exp,
+            _ => panic!("not one invoked: {v:?}"),
+        };
+        // Direct.
+        let e = invoked(&one("_Pragma", 0));
+        assert_eq!(invoked(&one("(\"once", 0)), e);
+        assert_eq!(invoked(&one(") int a", 0)), e);
+        assert_eq!(one("\"once\"", 0), [(None, Fate::Directive { exp: Some(e) })]);
+        let h = invoked(&one("__has_cpp_attribute", 0));
+        assert_eq!(invoked(&one("(nodiscard", 0)), h);
+        assert_eq!(invoked(&one("nodiscard", 0)), h);
+        assert_eq!(invoked(&one(");\n#", 0)), h);
+        assert_ne!(e, h);
+        // Through a macro: each body token's fate in the one expansion.
+        let body = |needle: &str, n: usize| {
+            let v = one(needle, n);
+            assert!(v.iter().all(|x| x.0.is_some()), "{needle}: {v:?}");
+            v
+        };
+        let e = invoked(&body("_Pragma", 1));
+        assert_eq!(invoked(&body("(\"once", 1)), e);
+        assert_eq!(invoked(&body(") pp", 0)), e);
+        assert!(
+            matches!(body("\"once\"", 1)[..], [(Some(_), Fate::Directive { exp: Some(x) })] if x == e),
+            "{:?}",
+            body("\"once\"", 1)
+        );
+        assert_eq!(kinds(&body("pp\nP", 0)), ["delivered"]);
+        let h = invoked(&body("__has_cpp_attribute", 1));
+        assert_eq!(invoked(&body("(nodiscard", 1)), h);
+        assert_eq!(invoked(&body("nodiscard", 1)), h);
+        assert_eq!(invoked(&body(")\nint c", 0)), h);
+    });
+}
+
 /// Skipped groups hold no tokens: no fates.
 #[test]
 fn skipped_group_has_none() {

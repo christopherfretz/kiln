@@ -544,6 +544,15 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// Whether the token at `l` is spelled `(` or `)` (a string literal,
+    /// `_Pragma`'s operand, never is).
+    fn is_paren(&self, l: Loc) -> bool {
+        let at = self.sm.spelling_loc(l);
+        self.sm.offset_of(at).is_some_and(|(f, o)| {
+            matches!(self.sm.text(f).as_bytes().get(o as usize), Some(b'(' | b')'))
+        })
+    }
+
     /// The fates of the token at `l`, read in stream `ctx`.
     fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) {
         if depth > MAX_DEPTH || !l.is_valid() {
@@ -569,7 +578,9 @@ impl Walk<'_> {
         }
         if let Some(e) = ix.builtin(self.sm, l, ctx) {
             let def = &self.r.defs[self.r.exps[e as usize].def.index()].def;
-            self.out.push(if def.builtin == Some(crate::Builtin::Pragma) {
+            // `_Pragma`'s string operand is consumed by the pragma; its
+            // parentheses are the invocation's, like any builtin's.
+            self.out.push(if def.builtin == Some(crate::Builtin::Pragma) && !self.is_paren(l) {
                 Fate::Directive { exp: Some(ExpIx(e)) }
             } else {
                 Fate::Invoked { exp: ExpIx(e) }
