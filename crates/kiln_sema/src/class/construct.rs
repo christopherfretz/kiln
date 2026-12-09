@@ -253,7 +253,7 @@ impl Sema<'_, '_> {
             let res = self.call_conversion_function(*arg, f, f, site.sites.access);
             if !attempts.is_empty() {
                 if let Some(perf) = self.udc_performer_of_expr(res, *arg) {
-                    self.attach_selection_attempts(perf, attempts);
+                    self.attach_selection_attempts_held(perf, attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
                 }
@@ -520,7 +520,7 @@ impl Sema<'_, '_> {
         if !attempts.is_empty() {
             if let Some(id) = tl_id {
                 let head = self.ast.exprs.get(x).loc();
-                self.attach_selection_attempts(
+                self.attach_selection_attempts_held(
                     crate::performer::Performer::conversion(id, head),
                     attempts,
                 );

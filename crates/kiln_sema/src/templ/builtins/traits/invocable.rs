@@ -19,6 +19,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::conv::bases::is_derived_from;
+use crate::performer::{Performer, SiteKind};
 use crate::templ::stack::FrameKind;
 
 impl Sema<'_, '_> {
@@ -145,9 +146,11 @@ impl Sema<'_, '_> {
     /// count errors are clang's at the call. `None` after a diagnostic.
     ///
     /// The selections the rewritten expression makes (the callable's
-    /// `operator()`, an object's `operator*`) have no token of their own:
-    /// they are performed by the `__builtin_invoke` name's row (spec/ast.md
-    /// §18.14.12), else routed in the current home.
+    /// `operator()`, an object's `operator*`) have no token of their own,
+    /// and the rewrite creates no row recording them: the `__builtin_invoke`
+    /// name's row records the builtin, not the selection, so it cannot
+    /// perform them. Their keys are refused as `unswept:hook` (spec/ast.md
+    /// §18.14.12).
     pub(crate) fn builtin_invoke(
         &mut self,
         callee: ExprId,
@@ -160,10 +163,7 @@ impl Sema<'_, '_> {
             let mut attempts = Vec::new();
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
             if !attempts.is_empty() {
-                match self.expr_row_performer(self.ignore_parens(callee)) {
-                    Some(p) => self.attach_selection_attempts(p, attempts),
-                    None => self.propagate_selection_attempts(attempts),
-                }
+                self.attach_selection_attempts(Performer::unswept(SiteKind::Hook), attempts);
             }
         }
         r

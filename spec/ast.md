@@ -13388,8 +13388,21 @@ special-member, type-trait, and partial-specialization match attempts:
      `BindingInit`, and not a current-instantiation rebuild) is refused with this
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
+     A token-less conversion row (`converting-ctor`, `conversion-function`,
+     `builtin-conversion` or `conditional-arm`) built while substituting an
+     alias template, a default template argument or a constraint whose
+     delegation opened no key scope (such as a `?:` arm or condition, a
+     constructor argument, an explicit cast, the built-in `?:` candidates of
+     two class arms or a converted constant expression converted there) is
+     held by that template (`spec`), not by the attempts' `Unit` or `Entity`
+     home. Every site that links attempts at such a row, after the fact or as
+     the declared performer, refuses exactly the attempts the sink would
+     reject with this reason; attempts the sink accepts still link there.
   4. `UnsweptHook` (tag `3`, dump `place=unplaced reason=unswept:hook`):
-     a compiler-initiated hook whose row id is not handed over.
+     a compiler-initiated hook whose row id is not handed over. The call a
+     `__builtin_invoke` is rewritten to is one: the rewrite records no row for
+     the callable it selects, and the `__builtin_invoke` name's row records the
+     builtin, so the rewrite's attempts are refused with this reason.
   5. `UnsweptAmbient` (tag `4`, dump `place=unplaced reason=unswept:ambient`):
      a selection that would otherwise have borrowed an ambient declared place.
   6. `UnrecordedSelection` (tag `5`, dump `place=unplaced reason=unrecorded-selection`):

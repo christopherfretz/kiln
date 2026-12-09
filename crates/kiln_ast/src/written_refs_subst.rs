@@ -807,6 +807,19 @@ impl WrittenRefs {
         true
     }
 
+    /// Whether [`Self::link_attempt`] accepts `place` for an attempt owned by
+    /// `owner`: the sink's liveness and owner check alone, linking nothing.
+    #[must_use]
+    pub fn attempt_place_matches_owner(
+        &self,
+        place: SelectionPlace,
+        owner: AttemptOwner,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        self.place_matches_owner(place, owner, &first, &parent_ctx)
+    }
+
     /// Batch wrapper around [`Self::link_attempt`].
     pub fn link_attempts(
         &mut self,

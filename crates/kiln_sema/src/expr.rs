@@ -5767,7 +5767,9 @@ impl Sema<'_, '_> {
     /// Records a `ConditionalArm` token-less row at `?` location `loc` when
     /// arm `arm_index` (`0` = true, `1` = false) was converted without emitting
     /// a UDC or built-in conversion row, and attaches `attempts` to that arm's
-    /// place.
+    /// place. A token-less row held by an unkeyed substitution apart from the
+    /// attempts' home refuses them (`unswept:spec-replay`, spec/ast.md
+    /// §18.14.12) rather than being rejected by the sink.
     #[allow(clippy::too_many_arguments, reason = "conditional-arm conversion place context")]
     fn finish_cond_arm_conversion(
         &mut self,
@@ -5835,7 +5837,7 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some(place) = tl_place.or(arm_place) {
-            self.attach_selection_attempts(place, attempts);
+            self.attach_selection_attempts_held(place, attempts);
         } else {
             self.propagate_selection_attempts(attempts);
         }
@@ -5996,7 +5998,7 @@ impl Sema<'_, '_> {
                         .or_else(|| self.cond_arm_place(t))
                         .or_else(|| self.cond_arm_place(f))
                     {
-                        self.attach_selection_attempts(place, carried_attempts);
+                        self.attach_selection_attempts_held(place, carried_attempts);
                     } else {
                         self.propagate_selection_attempts(carried_attempts);
                     }
@@ -7232,7 +7234,7 @@ impl Sema<'_, '_> {
                     if let Some(x) = built {
                         if !probe_attempts.is_empty() {
                             if let Some(place) = self.udc_performer_of_expr(x, a) {
-                                self.attach_selection_attempts(place, probe_attempts);
+                                self.attach_selection_attempts_held(place, probe_attempts);
                             } else if self.has_local_attempt_sink() {
                                 self.propagate_selection_attempts(probe_attempts);
                             } else if let Some(p) = callee_place {
@@ -7315,7 +7317,7 @@ impl Sema<'_, '_> {
                         .copied()
                         .and_then(|x| self.udc_performer_of_expr(x, a));
                     if let Some(place) = udc {
-                        self.attach_selection_attempts(place, probe_attempts);
+                        self.attach_selection_attempts_held(place, probe_attempts);
                     } else if self.has_local_attempt_sink() {
                         self.propagate_selection_attempts(probe_attempts);
                     } else if let Some(p) = arg_place {
@@ -9074,7 +9076,7 @@ impl Sema<'_, '_> {
                         .and_then(|r| r.as_ref().ok().copied())
                         .and_then(|x| self.udc_performer_of_expr(x, e));
                     if let Some(place) = udc {
-                        self.attach_selection_attempts(place, cast_attempts);
+                        self.attach_selection_attempts_held(place, cast_attempts);
                     } else {
                         self.propagate_selection_attempts(cast_attempts);
                     }

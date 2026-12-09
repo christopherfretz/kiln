@@ -88,7 +88,7 @@ impl Sema<'_, '_> {
                 .and_then(|r| r.as_ref().ok().copied())
                 .and_then(|res| self.udc_performer_of_expr(res, e));
             if let Some(perf) = perf {
-                self.attach_selection_attempts(perf, attempts);
+                self.attach_selection_attempts_held(perf, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);
             }

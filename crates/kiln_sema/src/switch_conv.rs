@@ -162,7 +162,7 @@ impl Sema<'_, '_> {
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
             if let Some(place) = out.and_then(|res| self.udc_performer_of_expr(res, cond)) {
-                self.attach_selection_attempts(place, attempts);
+                self.attach_selection_attempts_held(place, attempts);
             } else if let Some(place) = self.expr_row_performer(cond) {
                 self.attach_selection_attempts(place, attempts);
             } else {
@@ -402,7 +402,7 @@ impl Sema<'_, '_> {
                 self.udc_performer_of_expr(pre, e).or_else(|| self.udc_performer_of_expr(c, e))
             });
             if let Some(place) = udc {
-                self.attach_selection_attempts(place, attempts);
+                self.attach_selection_attempts_held(place, attempts);
             } else if let Some(place) = self.expr_row_performer(e) {
                 self.attach_selection_attempts(place, attempts);
             } else {

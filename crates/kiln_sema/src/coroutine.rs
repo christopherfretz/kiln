@@ -1537,7 +1537,7 @@ impl Sema<'_, '_> {
         let gro_attempts = if gro_collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !gro_attempts.is_empty() {
             if let Some(place) = gro_conv_perf.or(ret_place) {
-                self.attach_selection_attempts(place, gro_attempts);
+                self.attach_selection_attempts_held(place, gro_attempts);
             } else {
                 self.finish_token_less_site_attempts(
                     floc,
@@ -1584,7 +1584,7 @@ impl Sema<'_, '_> {
             let af_attempts = if af_collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !af_attempts.is_empty() {
                 if let Some(place) = self.udc_performer_of_expr(v, call).or(ret_place) {
-                    self.attach_selection_attempts(place, af_attempts);
+                    self.attach_selection_attempts_held(place, af_attempts);
                 } else {
                     self.finish_token_less_site_attempts(
                         floc,

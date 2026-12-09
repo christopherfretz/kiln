@@ -232,7 +232,7 @@ impl Sema<'_, '_> {
         let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !ret_attempts.is_empty() {
             if let Some(place) = self.udc_performer_of_new_expr(e) {
-                self.attach_selection_attempts(place, ret_attempts);
+                self.attach_selection_attempts_held(place, ret_attempts);
             } else {
                 self.finish_token_less_site_attempts(
                     loc,

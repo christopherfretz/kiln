@@ -29969,13 +29969,13 @@ fn selection_place_member_qualifier_performers() {
     }
 }
 
-/// WP-4790 r15: `__builtin_invoke(f, args...)` is rewritten to the call it
-/// denotes, whose selections (here the callable's `operator()`) have no
-/// token of their own: they are performed by the `__builtin_invoke` name's
-/// row, at parse time (`written:expr`) and in an instantiation, implicit or
-/// explicit (`spec-entry:expr`). Before, the rewrite's attempts had no
-/// performer (`Unplaced` outside a substitution, the backstop's
-/// `unswept:spec-replay` in one).
+/// WP-4790 r15/r16: `__builtin_invoke(f, args...)` is rewritten to the call
+/// it denotes, whose selections (here the callable's `operator()`) have no
+/// token of their own and no row recording them; the `__builtin_invoke`
+/// name's row records the builtin, not the selection. The rewrite's attempts
+/// are refused as `unswept:hook` at parse time and in an instantiation,
+/// implicit or explicit, never linked at the name's row (`written:expr` or
+/// `spec-entry:expr`).
 #[test]
 fn selection_place_builtin_invoke_call() {
     use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
@@ -29986,15 +29986,15 @@ fn selection_place_builtin_invoke_call() {
         (
             "parse",
             "int g() { return __builtin_invoke(P<long*>(), 1); }",
-            &["written:expr@t.cpp:2:18", "written:template@t.cpp:2:35"],
+            &["unplaced reason=unswept:hook", "written:template@t.cpp:2:35"],
         ),
         (
             "implicit",
             "template <class F> int h(F f) { return __builtin_invoke(f, 1); }\n\
              int g() { return h(P<long*>()); }",
             &[
-                "spec-entry:expr@t.cpp:2:40 in=h<P<long *>>@t.cpp:2:24",
                 "spec-entry:type@t.cpp:2:26 in=h<P<long *>>@t.cpp:2:24",
+                "unplaced reason=unswept:hook",
                 "written:expr@t.cpp:3:18",
                 "written:template@t.cpp:3:20",
             ],
@@ -30004,9 +30004,8 @@ fn selection_place_builtin_invoke_call() {
             "template <class F> int h(F f) { return __builtin_invoke(f, 1); }\n\
              template int h(P<long*>);",
             &[
-                "spec-entry:expr@t.cpp:2:40 in=h<P<long *>>@t.cpp:2:24",
                 "spec-entry:type@t.cpp:2:26 in=h<P<long *>>@t.cpp:2:24",
-                "unplaced reason=unrecorded-selection",
+                "unplaced reason=unswept:hook",
             ],
         ),
     ];
@@ -30046,6 +30045,342 @@ fn selection_place_builtin_invoke_call() {
                 want.sort_unstable();
                 assert_eq!(got, want, "{name} {std:?}: places of P<long *>:\n{dump}");
             });
+        }
+    }
+}
+
+/// The places of every `Deduction`/`PartialMatch` key whose dump spelling
+/// starts with `prefix`, sorted (`keys  key=<k> place=<p>` lines), after
+/// checking that `src` parses with no error (the verifier passes), that no
+/// link is misheaded and that no such key is `Unplaced`.
+fn selection_key_places(name: &str, src: &str, std: kiln_lex::Std, prefix: &str) -> Vec<String> {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        verify_written_refs: true,
+        std,
+        ..ParseOptions::default()
+    };
+    let mut got = Vec::new();
+    with_ast_options(src, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        assert!(refs.misheaded_attempt_links().is_empty(), "{name} {std:?}:\n{dump}");
+        for (kid, k) in refs.subst_keys() {
+            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                assert_ne!(
+                    refs.subst_place_incomplete(kid),
+                    Some(PlaceIncomplete::Unplaced),
+                    "{name} {std:?}: key {kid:?} must never be Unplaced:\n{dump}"
+                );
+            }
+        }
+        got = dump
+            .lines()
+            .filter_map(|l| {
+                let rest = l.strip_prefix("keys  key=")?;
+                let (k, p) = rest.split_once(" place=")?;
+                k.starts_with(prefix).then(|| p.to_owned())
+            })
+            .collect();
+        got.sort_unstable();
+    });
+    got
+}
+
+/// WP-4790 r16 (F38): the call `__builtin_invoke(f, args...)` is rewritten to
+/// records no row for the `operator()` it selects, and the
+/// `__builtin_invoke` name's row records the builtin, not that selection (it
+/// is the same whichever `operator()` is chosen). The rewrite's attempts are
+/// refused as `unswept:hook`, never linked at the name's row. The written
+/// call `F{}(1L)` links at its `(` operator row, which records the chosen
+/// `operator()`. `COND` 0 rejects the template `operator()`'s default
+/// argument (a `Deduction` key), `COND` 1 selects it (a `PartialMatch` of
+/// `EI<true, long>`).
+#[test]
+fn selection_place_builtin_invoke_refuses_unrecorded_callable() {
+    let src = |cond: u32| {
+        format!(
+            "template <bool B, class T = void> struct EI {{}}; template <class T> struct EI<true, T> {{ using type = T; }};\n\
+             constexpr bool COND = {cond};\n\
+             struct F {{ template <class T, class = typename EI<COND, T>::type> int operator()(T) const {{ return 2; }} int operator()(int) const {{ return 1; }} }};\n\
+             int g() {{ return __builtin_invoke(F{{}}, 1L); }}\n\
+             int h() {{ return F{{}}(1L); }}\n"
+        )
+    };
+    let cases: &[(&str, u32, &str)] =
+        &[("l0", 0, "deduce:F::operator()"), ("l1", 1, "partial:EI@t.cpp:1:75<true, long>")];
+    for &(name, cond, prefix) in cases {
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+            let got = selection_key_places(name, &src(cond), std, prefix);
+            assert_eq!(
+                got,
+                ["unplaced reason=unswept:hook", "written:operator@t.cpp:5:21"],
+                "{name} {std:?}"
+            );
+        }
+    }
+}
+
+/// WP-4790 r16 (F39): a `?:` arm (or a constructor argument, v6) converted
+/// by a converting constructor, or a `?:` arm or condition converted by a
+/// conversion function (w1, w5, w11), while substituting an alias template, a
+/// class template's default template argument, a concept's
+/// requires-expression or a requires-clause whose delegation opened no key
+/// scope. The `converting-ctor` (`conversion-function`) row is held by that template while the
+/// attempt's home is the enclosing `Unit` (or the class specialization
+/// `Q<int>`, d8), so the sink cannot own it: the attempt is refused as
+/// `unswept:spec-replay` instead of being rejected (`Unplaced`, a verifier
+/// failure). The same holds for an explicit cast through a conversion
+/// function (w3, x02, x03, x35, x22), the built-in `?:` candidates of two
+/// class arms (x37, x38) and a converted constant expression of integral
+/// type (y01, y12, y08). Controls whose substitution is keyed (a call in the arm or in
+/// the construct) or whose home is the specialization (a function body, a
+/// variable template) keep linking at their conversion row. (v6's
+/// link at the `T3` template-id row is the enclosing collector's, as for
+/// `decltype(C(A()))`, and unchanged.)
+#[test]
+#[allow(clippy::too_many_lines)]
+fn selection_place_conditional_arm_converting_ctor_unkeyed_home() {
+    const PRE: &str =
+        "struct C { template <class T, class = typename T::nope> C(T); C(int); C() = default; };";
+    const REFUSED: &[&str] = &["unplaced reason=unswept:spec-replay"];
+    const E: &str = "struct E { template <class T, class = typename T::nope> operator T() const; \
+                     operator int() const; };";
+    const G: &str = "struct G { template <class T, class = typename T::nope> \
+                     constexpr operator T() const { return T(); } \
+                     constexpr operator int() const { return 1; } };";
+    let more: &[(&str, bool, String, &[&str])] = &[
+        // An explicit cast through a conversion function (`cast_user_conversion`).
+        (
+            "w3",
+            false,
+            format!("{E} template <class A> using T3 = decltype((int)A()); using X = T3<E>;"),
+            REFUSED,
+        ),
+        (
+            "x02",
+            false,
+            format!(
+                "{E} template <class A> using T3 = decltype(static_cast<int>(A())); using X = T3<E>;"
+            ),
+            REFUSED,
+        ),
+        (
+            "x03",
+            false,
+            format!("{E} template <class A> using T3 = decltype(int(A())); using X = T3<E>;"),
+            REFUSED,
+        ),
+        (
+            "x35",
+            false,
+            format!("{E} template <class A> using T3 = int[(int)A()]; using X = T3<E>;"),
+            REFUSED,
+        ),
+        (
+            "x22",
+            true,
+            format!(
+                "{E} template <class A> concept K = requires {{ (int)A(); }}; static_assert(K<E>);"
+            ),
+            REFUSED,
+        ),
+        // Built-in `?:` candidates for two class arms (`overload_class_arms`):
+        // `E`'s `operator T` is deduced once per promoted arithmetic type
+        // ([over.built]/27), so the distinct places are compared.
+        (
+            "x37",
+            false,
+            format!(
+                "{E} struct F {{ operator int() const; }}; \
+             template <class A> using T3 = decltype(false ? A() : F()); using X = T3<E>;"
+            ),
+            REFUSED,
+        ),
+        (
+            "x38",
+            false,
+            format!(
+                "{E} struct F {{ operator long() const; }}; \
+             template <class A> using T3 = decltype(false ? F() : A()); using X = T3<E>;"
+            ),
+            REFUSED,
+        ),
+        // A converted constant expression of integral type (`convert_cce_integral`).
+        (
+            "y01",
+            false,
+            format!("{G} template <class A> using T3 = int[A()]; using X = T3<G>;"),
+            REFUSED,
+        ),
+        (
+            "y12",
+            false,
+            format!("{G} template <class A, class = char[A()]> struct Z {{}}; Z<G> z;"),
+            REFUSED,
+        ),
+        (
+            "y08",
+            true,
+            format!(
+                "{G} template <class A> concept K = requires {{ typename C[A()]; }}; static_assert(K<G>);"
+            ),
+            REFUSED,
+        ),
+    ];
+    let cases: &[(&str, bool, &str, &[&str])] = &[
+        (
+            "d3",
+            false,
+            "template <class A> using T3 = decltype(false ? A() : C()); using X = T3<int>;",
+            REFUSED,
+        ),
+        (
+            "d4",
+            false,
+            "template <class A> using T3 = decltype(true ? C() : A()); using X = T3<int>;",
+            REFUSED,
+        ),
+        (
+            "f5",
+            false,
+            "template <class A> using T3 = decltype(false ? 1 : A()); using X = T3<C>;",
+            REFUSED,
+        ),
+        (
+            "f6",
+            false,
+            "int i; template <class A> using T3 = decltype(false ? (A)i : C()); using X = T3<int>;",
+            REFUSED,
+        ),
+        (
+            "d8",
+            false,
+            "template <class A, class B> using CT = decltype(false ? A() : B()); \
+             template <class U> struct Q { using X = CT<C, U>; }; Q<int> q;",
+            REFUSED,
+        ),
+        (
+            "e2",
+            true,
+            "template <class A> concept K = requires { false ? A() : C(); }; static_assert(K<int>);",
+            REFUSED,
+        ),
+        (
+            "g4",
+            true,
+            "template <class A> concept K = requires (A a) { false ? a : C(); }; static_assert(K<int>);",
+            REFUSED,
+        ),
+        (
+            "e3",
+            false,
+            "template <class A, class R = decltype(false ? A() : C())> struct Z {}; Z<int> z;",
+            REFUSED,
+        ),
+        (
+            "v6",
+            false,
+            "void take(C); struct D { D(C); }; \
+             template <class A> using T3 = decltype(D(A())); using X = T3<int>;",
+            &["unplaced reason=unswept:spec-replay", "written:template@t.cpp:1:181"],
+        ),
+        (
+            "v9",
+            false,
+            "void take(C); template <class A, int = sizeof(false ? A() : C())> struct Z {}; Z<int> z;",
+            REFUSED,
+        ),
+        (
+            "v11",
+            true,
+            "void take(C); template <class A> requires requires { false ? A() : C(); } void ff(A); \
+             void gg() { ff(1); }",
+            REFUSED,
+        ),
+        (
+            "w1",
+            false,
+            "struct E { template <class T, class = typename T::nope> operator T() const; \
+             operator int() const; }; \
+             template <class A> using T3 = decltype(false ? A() : E()); using X = T3<int>;",
+            REFUSED,
+        ),
+        (
+            "w5",
+            false,
+            "struct E { template <class T, class = typename T::nope> operator T() const; \
+             operator int() const; }; \
+             template <class A> using T3 = decltype(A() ? 1 : 2); using X = T3<E>;",
+            REFUSED,
+        ),
+        (
+            "w11",
+            true,
+            "struct E { template <class T, class = typename T::nope> operator T() const; \
+             operator int() const; }; \
+             template <class A> concept K = requires (A a) { a ? 1 : 2; }; static_assert(K<E>);",
+            REFUSED,
+        ),
+        (
+            "w0",
+            false,
+            "struct E { template <class T, class = typename T::nope> operator T() const; \
+             operator int() const; }; \
+             template <class A> int fw() { A a{}; return false ? a : E(); } int zw = fw<int>();",
+            &["tokenless:conversion-function@t.cpp:1:246 in=fw<int>@t.cpp:1:213"],
+        ),
+        (
+            "f1",
+            false,
+            "template <class T> T&& declval(); \
+             template <class A> using T3 = decltype(false ? declval<A>() : C()); using X = T3<int>;",
+            &["tokenless:converting-ctor@t.cpp:1:170 in=T3@t.cpp:1:148"],
+        ),
+        (
+            "c5",
+            false,
+            "template <class A> int fn() { A a{}; (void)(false ? a : C()); return 0; } int z = fn<int>();",
+            &["tokenless:converting-ctor@t.cpp:1:141 in=fn<int>@t.cpp:1:112"],
+        ),
+        (
+            "e1",
+            false,
+            "template <class A> constexpr int V = sizeof(false ? A() : C()); int z = V<int>;",
+            &["tokenless:converting-ctor@t.cpp:1:141 in=V<int>@t.cpp:1:122"],
+        ),
+        (
+            "g1",
+            true,
+            "void take(C); template <class A> concept K = requires { take(A()); }; static_assert(K<int>);",
+            &["tokenless:converting-ctor@t.cpp:1:150 in=K@t.cpp:1:130"],
+        ),
+        (
+            "g2",
+            false,
+            "void take(C); template <class A, class R = decltype(take(A()))> struct Z {}; Z<int> z;",
+            &["tokenless:converting-ctor@t.cpp:1:146 in=Z@t.cpp:1:160"],
+        ),
+        (
+            "g3",
+            false,
+            "void take(C); template <class A> using T3 = decltype(take(A())); using X = T3<int>;",
+            &["tokenless:converting-ctor@t.cpp:1:147 in=T3@t.cpp:1:128"],
+        ),
+    ];
+    let more = more.iter().map(|(n, c, b, w)| (*n, *c, b.as_str(), *w));
+    for (name, concepts, body, want) in cases.iter().copied().chain(more) {
+        let src = format!("{PRE} {body}\n");
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+            if concepts && std == kiln_lex::Std::Cxx17 {
+                continue;
+            }
+            let mut got = selection_key_places(name, &src, std, "deduce:");
+            got.dedup();
+            assert_eq!(got, want, "{name} {std:?}");
         }
     }
 }

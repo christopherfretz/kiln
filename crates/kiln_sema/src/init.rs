@@ -466,7 +466,7 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some((id, head)) = tl_id {
-            self.attach_selection_attempts(
+            self.attach_selection_attempts_held(
                 crate::performer::Performer::conversion(id, head),
                 attempts,
             );

@@ -1250,7 +1250,7 @@ impl Sema<'_, '_> {
                     })?
                 });
                 if let Some(udc) = udc {
-                    self.attach_selection_attempts(udc, attempts);
+                    self.attach_selection_attempts_held(udc, attempts);
                 } else {
                     self.finish_token_less_site_attempts(
                         loc,

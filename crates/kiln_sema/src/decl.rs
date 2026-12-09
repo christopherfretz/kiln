@@ -3887,7 +3887,7 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some(place) = udc.or(param_place) {
-            self.attach_selection_attempts(place, attempts);
+            self.attach_selection_attempts_held(place, attempts);
         } else {
             self.finish_decl_init_attempts(decl, ploc, attempts);
         }

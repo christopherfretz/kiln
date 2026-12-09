@@ -1791,6 +1791,53 @@ impl Ast {
         }
     }
 
+    /// The canonical first declaration the checked sink compares owners by
+    /// (§18.14.12): [`Ast::first`]'s redeclaration chain, and for a template
+    /// whose pattern is a redeclaration, the template of that pattern.
+    fn attempt_owner_first(
+        decls: &DeclArena,
+        redecls: &RedeclTable,
+        templates: &TemplateTables,
+        d: DeclId,
+    ) -> DeclId {
+        if decls.get(d).misc().is_first() {
+            return d;
+        }
+        if let Some(r) = decls.redecl(d) {
+            return redecls.get(r.group).first;
+        }
+        let n = decls.get(d);
+        let Some(pattern) = matches!(
+            n.kind(),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::BuiltinTemplate
+        )
+        .then(|| templates.info(n.data()).and_then(|t| t.pattern))
+        .flatten() else {
+            return d;
+        };
+        let Some(link) = decls.redecl(pattern) else { return d };
+        let target = redecls.get(link.group).first;
+        let tlink = match decls.get(target).kind().payload() {
+            crate::decl::PayloadClass::Function => decls.function(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Var => decls.var(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Record => decls.record(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Enum => decls.enumeration(target).map(|x| x.templ),
+            crate::decl::PayloadClass::Typedef => decls.typedef(target).map(|x| x.templ),
+            _ => None,
+        }
+        .unwrap_or_default();
+        match tlink.get() {
+            Some((crate::decl::TemplLinkKind::Pattern, i)) => {
+                templates.info(i).map_or(d, |t| t.decl)
+            }
+            _ => d,
+        }
+    }
+
     /// Checked sink wrapper for [`WrittenRefs::link_attempt`] using split field
     /// borrows of `self.decls` / `self.redecls` / `self.templates` (§18.14.12,
     /// WP-4790 §2.3).
@@ -1800,49 +1847,24 @@ impl Ast {
         key: crate::written_refs::SubstKeyId,
         owner: crate::written_refs::AttemptOwner,
     ) -> bool {
-        let decls = &self.decls;
-        let redecls = &self.redecls;
-        let templates = &self.templates;
-        let first = |d: DeclId| {
-            if decls.get(d).misc().is_first() {
-                return d;
-            }
-            if let Some(r) = decls.redecl(d) {
-                return redecls.get(r.group).first;
-            }
-            let n = decls.get(d);
-            let Some(pattern) = matches!(
-                n.kind(),
-                DeclKind::FunctionTemplate
-                    | DeclKind::ClassTemplate
-                    | DeclKind::VarTemplate
-                    | DeclKind::TypeAliasTemplate
-                    | DeclKind::BuiltinTemplate
-            )
-            .then(|| templates.info(n.data()).and_then(|t| t.pattern))
-            .flatten() else {
-                return d;
-            };
-            let Some(link) = decls.redecl(pattern) else { return d };
-            let target = redecls.get(link.group).first;
-            let tlink = match decls.get(target).kind().payload() {
-                crate::decl::PayloadClass::Function => decls.function(target).map(|x| x.templ),
-                crate::decl::PayloadClass::Var => decls.var(target).map(|x| x.templ),
-                crate::decl::PayloadClass::Record => decls.record(target).map(|x| x.templ),
-                crate::decl::PayloadClass::Enum => decls.enumeration(target).map(|x| x.templ),
-                crate::decl::PayloadClass::Typedef => decls.typedef(target).map(|x| x.templ),
-                _ => None,
-            }
-            .unwrap_or_default();
-            match tlink.get() {
-                Some((crate::decl::TemplLinkKind::Pattern, i)) => {
-                    templates.info(i).map_or(d, |t| t.decl)
-                }
-                _ => d,
-            }
-        };
+        let (decls, redecls, templates) = (&self.decls, &self.redecls, &self.templates);
+        let first = |d: DeclId| Self::attempt_owner_first(decls, redecls, templates, d);
         let parent_ctx = |d: DeclId| decls.get(d).ctx();
         self.written_refs.link_attempt(place, key, owner, first, parent_ctx)
+    }
+
+    /// Whether [`Self::link_attempt`] accepts `place` for an attempt owned by
+    /// `owner` (the sink's owner check alone; nothing is linked).
+    #[must_use]
+    pub fn attempt_place_matches_owner(
+        &self,
+        place: crate::written_refs::SelectionPlace,
+        owner: crate::written_refs::AttemptOwner,
+    ) -> bool {
+        let (decls, redecls, templates) = (&self.decls, &self.redecls, &self.templates);
+        let first = |d: DeclId| Self::attempt_owner_first(decls, redecls, templates, d);
+        let parent_ctx = |d: DeclId| decls.get(d).ctx();
+        self.written_refs.attempt_place_matches_owner(place, owner, first, parent_ctx)
     }
 
     /// Batch wrapper around [`Self::link_attempt`].

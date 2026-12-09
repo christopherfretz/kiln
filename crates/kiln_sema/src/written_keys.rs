@@ -1931,7 +1931,16 @@ impl Sema<'_, '_> {
                     return;
                 }
                 if let Some(performer) = self.current_declared_performer() {
-                    self.sink_attempt(performer, a);
+                    // A token-less conversion row declared with
+                    // `with_selection_place` is held like one attached
+                    // after the fact (`attach_selection_attempts_held`).
+                    let held = self.held_conversion_place(performer);
+                    let to = if self.refuses_held(held, a) {
+                        Performer::unswept(SiteKind::SpecReplay)
+                    } else {
+                        performer
+                    };
+                    self.sink_attempt(to, a);
                     return;
                 }
                 // Fail-closed backstop (spec/ast.md §18.14.12): inside a
@@ -1989,6 +1998,70 @@ impl Sema<'_, '_> {
             self.sink_attempt(performer, a);
         }
         self.recycle_attempt_vec(attempts);
+    }
+
+    /// [`Self::attach_selection_attempts`] for a `performer` that may be a
+    /// token-less conversion row (`ConvertingCtor`, `ConversionFunction`,
+    /// `BuiltinConversion` or `ConditionalArm`) held apart from the
+    /// attempts' home (spec/ast.md §18.14.12): such a row built while
+    /// substituting an alias template, a default template argument or a
+    /// constraint whose delegation opened no key scope is held by that
+    /// template (`spec`), while the attempts are stamped with the enclosing
+    /// `Unit` or `Entity` home, which cannot own it. Each such attempt is
+    /// refused as `unswept:spec-replay` (the replay is not keyed) instead of
+    /// being rejected by the sink and left `Unplaced`; every other attempt is
+    /// linked at `performer` exactly as by `attach_selection_attempts`.
+    pub(crate) fn attach_selection_attempts_held(
+        &mut self,
+        performer: Performer,
+        attempts: AttemptBuf,
+    ) {
+        let held = self.held_conversion_place(performer);
+        for &a in &attempts {
+            let to = if self.refuses_held(held, a) {
+                Performer::unswept(SiteKind::SpecReplay)
+            } else {
+                performer
+            };
+            self.sink_attempt(to, a);
+        }
+        self.recycle_attempt_vec(attempts);
+    }
+
+    /// The place of `performer` when it is a live token-less conversion row
+    /// held by a specialization (`spec`) and a substitution is open: the
+    /// only rows [`Self::refuses_held`] refuses attempts at.
+    fn held_conversion_place(&self, performer: Performer) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::TokenLessRole as R;
+        let p @ SelectionPlace::TokenLess(tl) = performer.place()? else {
+            return None;
+        };
+        if !self.ast.written_refs.is_selection_place_live(p) {
+            return None;
+        }
+        let row = self.ast.written_refs.token_less(tl);
+        let conversion = matches!(
+            row.role,
+            R::ConvertingCtor | R::ConversionFunction | R::BuiltinConversion | R::ConditionalArm
+        );
+        (conversion && row.spec.is_some() && self.in_template_substitution()).then_some(p)
+    }
+
+    /// True when the sink would reject `a` at the `held` conversion row
+    /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
+    /// check). Key-homed attempts are never refused here.
+    fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {
+        let Some(p) = held else {
+            return false;
+        };
+        let owner = match a.home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { .. } => return false,
+        };
+        !self.ast.attempt_place_matches_owner(p, owner)
     }
 
     /// Runs `f` inside an attempt collector when `performer` is `Some`,
