@@ -1,0 +1,19 @@
+tok L_init pasted.cpp:408:paste(b0..b2)
+tok ( pasted.cpp:408:b3
+tok ) pasted.cpp:408:b4
+tok L pasted.cpp:427:a0@b0[0]<pasted.cpp:431
+def pasted.cpp:353 INIT(ns) file dir pasted.cpp:345..pasted.cpp:373 = ns ## _init ( )
+param pasted.cpp:353 0 ns pasted.cpp:358 uses b0:paste
+def pasted.cpp:382 CAT(a, b) file dir pasted.cpp:374..pasted.cpp:396 = a ## b
+param pasted.cpp:382 0 a pasted.cpp:386 uses b0:paste
+param pasted.cpp:382 1 b pasted.cpp:389 uses b2:paste
+exp pasted.cpp:408 INIT def pasted.cpp:353 end pasted.cpp:414 args a0=pasted.cpp:413..pasted.cpp:414/1
+exp pasted.cpp:427 CAT def pasted.cpp:382 end pasted.cpp:434 args a0=pasted.cpp:431..pasted.cpp:432/1 a1=pasted.cpp:434..pasted.cpp:434/0
+made pasted.cpp:408:paste(b0..b2) L_init = pasted.cpp:408:a0@b0[0]<pasted.cpp:413 ## pasted.cpp:408:b2
+record complete
+fate pasted.cpp:366 _init exp pasted.cpp:408 pasted pasted.cpp:408:paste(b0..b2)
+fate pasted.cpp:371 ( exp pasted.cpp:408 delivered pasted.cpp:408:b3
+fate pasted.cpp:372 ) exp pasted.cpp:408 delivered pasted.cpp:408:b4
+fate pasted.cpp:413 L pasted pasted.cpp:408:paste(b0..b2)
+fate pasted.cpp:431 L delivered pasted.cpp:427:a0@b0[0]<pasted.cpp:431
+fates-check received 22 written 24 unrecorded 0 mismatches 0
