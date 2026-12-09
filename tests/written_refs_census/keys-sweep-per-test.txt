@@ -1,0 +1,696 @@
+# Per-test ceilings of the conformance --written-ref-keys-sweep ratchet
+# (`unswept:*` and `unrecorded-selection`), one section per host
+# architecture; spec/harness.md "Keys-sweep ratchet".
+# A swept test's count may only fall; an unlisted test or reason has
+# ceiling 0. Regenerate with `cargo xtask test --compiler <kiln>
+# --written-ref-keys-sweep --update tests/conformance` on the CI
+# image's toolchain (GCC 16.1 as KILN_GCC, libc++ 19 headers).
+
+[aarch64]
+tests/conformance/alg.min.max/depth-at-limit.cpp unrecorded-selection=31
+tests/conformance/alg.min.max/parens.cpp unrecorded-selection=31
+tests/conformance/alg.min.max/scalars.cpp unrecorded-selection=100
+tests/conformance/alg.min.max/values.cpp unrecorded-selection=99
+tests/conformance/alg.unique/ranges-unique-copy-constexpr-libstdcxx.cpp unrecorded-selection=126
+tests/conformance/ast/temp.friend/instantiated-friend-class-template.cpp unrecorded-selection=1
+tests/conformance/atomics.types.generic/run-libcxx-atomic-struct-sizes.cpp unrecorded-selection=82
+tests/conformance/atomics.types.generic/run-libstdcxx-atomic-struct-align.cpp unrecorded-selection=33
+tests/conformance/atomics.types.generic/run-libstdcxx-atomic-struct-sizes.cpp unrecorded-selection=33
+tests/conformance/basic.contract.eval/run-client-check-declared-template-enforce.cpp unrecorded-selection=31
+tests/conformance/basic.contract.eval/run-client-check-declared-template-ignore.cpp unrecorded-selection=31
+tests/conformance/basic.contract.eval/run-client-check-declared-template-quick-enforce.cpp unrecorded-selection=31
+tests/conformance/basic.contract.eval/run-client-check-declared-template.cpp unrecorded-selection=33
+tests/conformance/basic.contract.eval/run-client-check-noexcept-post.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-client-check-noexcept-pre.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-coroutine-post-enforce.cpp unrecorded-selection=35
+tests/conformance/basic.contract.eval/run-coroutine-post-ignore.cpp unrecorded-selection=35
+tests/conformance/basic.contract.eval/run-coroutine-post-observe.cpp unrecorded-selection=35
+tests/conformance/basic.contract.eval/run-coroutine-post-quick-enforce.cpp unrecorded-selection=35
+tests/conformance/basic.contract.eval/run-default-handler-libstdcxx-exp.cpp unrecorded-selection=30
+tests/conformance/basic.contract.eval/run-enforce.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-evaluation-exception.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-lambda-capture.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-quick-enforce.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-stacktrace-links-cxx26.cpp unrecorded-selection=574
+tests/conformance/basic.extended.fp/float-nx-builtins.cpp unrecorded-selection=31
+tests/conformance/basic.extended.fp/libstdcxx-stdfloat.cpp unrecorded-selection=61
+tests/conformance/basic.life/constexpr-library-optional-variant-expected.cpp unrecorded-selection=148
+tests/conformance/basic.life/empty-member-recreated.cpp unrecorded-selection=13
+tests/conformance/basic.link/exposure-instantiation-gmf-accepted.cpp unswept:spec-replay=2 unrecorded-selection=92
+tests/conformance/basic.lookup.argdep/instantiates-associated-class.cpp unrecorded-selection=2
+tests/conformance/basic.lookup.argdep/p3-meta-info-is-object.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/basic.lookup.argdep/p3-meta-info-std-meta.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/basic.lookup.unqual/qualified-declarator-run.cpp unrecorded-selection=1
+tests/conformance/basic.scope.pdecl/template-param-own-default.cpp unrecorded-selection=1
+tests/conformance/basic.splice/operand-converted-to-info.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/basic.splice/p3293-base-subobject.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/basic.start.main/stdin.cpp unrecorded-selection=399
+tests/conformance/basic.stc.dynamic/new-delete-declaration-ok.cpp unrecorded-selection=411
+tests/conformance/basic.types.general/consteval-only-namespace-scope-bool-run.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/c.math/cmath-libcxx.cpp unrecorded-selection=1
+tests/conformance/c.math/cmath-libstdcxx.cpp unrecorded-selection=31
+tests/conformance/c.math/finite-math-only-run.cpp unrecorded-selection=31
+tests/conformance/c.math/gnu-lib-builtins.cpp unrecorded-selection=31
+tests/conformance/c.math/gnu-lib-sqrt.cpp unrecorded-selection=31
+tests/conformance/char.traits.require/assign.cpp unrecorded-selection=399
+tests/conformance/char.traits.require/bulk-ops-run.cpp unrecorded-selection=80
+tests/conformance/class.base.init/template-id-base-initializer.cpp unrecorded-selection=1
+tests/conformance/class.compare.default/first-required-in-template-run.cpp unrecorded-selection=29
+tests/conformance/class.compare/rewritten-selection.cpp unrecorded-selection=2
+tests/conformance/class.copy.ctor/libstdcxx-string-copy.cpp unrecorded-selection=86
+tests/conformance/class.ctor/constexpr-structor-volatile-subobject-ok.cpp unrecorded-selection=399
+tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx17.cpp unrecorded-selection=1
+tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp unrecorded-selection=1
+tests/conformance/class.local/member-body-after-tuple-binding-run.cpp unrecorded-selection=3
+tests/conformance/class.spaceship/deduce.cpp unrecorded-selection=3
+tests/conformance/class.static.data/run-static-member-def-default-init-access.cpp unrecorded-selection=1
+tests/conformance/class.temporary/run-template-argument-keeps-full-expression-cleanups.cpp unrecorded-selection=1
+tests/conformance/class.union/constexpr-union-copy-ended-member-in-class.cpp unrecorded-selection=399
+tests/conformance/cmp.categories/builtin.cpp unrecorded-selection=2
+tests/conformance/conv.fctptr/gnu-noreturn-implicit-only.cpp unrecorded-selection=1
+tests/conformance/coro.generator/libstdcxx-generator-elements-of-run.cpp unswept:spec-replay=2 unrecorded-selection=209
+tests/conformance/coro.generator/libstdcxx-generator-int-run.cpp unrecorded-selection=201
+tests/conformance/cpp.include/pch-constrained-partial-spec-run.cpp unrecorded-selection=16
+tests/conformance/cpp.include/pch-declared-specializations-run.cpp unrecorded-selection=1
+tests/conformance/cpp.include/pch-dependent-default-tst-run.cpp unrecorded-selection=2
+tests/conformance/cpp.include/pch-expr-alias-base-run.cpp unrecorded-selection=1
+tests/conformance/cpp.include/pch-member-partial-spec-run.cpp unrecorded-selection=10
+tests/conformance/cpp.include/pch-spec-forms-run.cpp unrecorded-selection=17
+tests/conformance/cpp.include/pch-specializations-carried-run.cpp unrecorded-selection=17
+tests/conformance/cpp.include/pch-template-template-parm-run.cpp unrecorded-selection=1
+tests/conformance/dcl.ambig.res/sizeof-member-typedef-of-specialization-run.cpp unrecorded-selection=1
+tests/conformance/dcl.array/written-bound-module-run.cpp unrecorded-selection=2
+tests/conformance/dcl.array/written-bound-same-type-run.cpp unrecorded-selection=1
+tests/conformance/dcl.array/zero-length-sfinae.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.annotation/lambda-call-operator-members.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/dcl.attr.annotation/templates.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.deprecated/dependent-template-id.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
+tests/conformance/dcl.attr.noreturn/gnu-noreturn-declarator-positions.cpp unrecorded-selection=3
+tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.unknown/clang-coro-attributes-are-known.cpp unrecorded-selection=33
+tests/conformance/dcl.attr/no-unique-address-overlap-constexpr.cpp unrecorded-selection=1
+tests/conformance/dcl.constinit/libcxx-constinit-string-run.cpp unswept:spec-replay=5 unrecorded-selection=88
+tests/conformance/dcl.enum/fixed-pre-brace-type.cpp unrecorded-selection=4
+tests/conformance/dcl.enum/pre-brace-type.cpp unrecorded-selection=4
+tests/conformance/dcl.fct.def.coroutine/param-copy-dtor-throws-run.cpp unrecorded-selection=33
+tests/conformance/dcl.fct.def.coroutine/promise-new-delete-const-size-run.cpp unrecorded-selection=33
+tests/conformance/dcl.fct.def.coroutine/promise_alloc_template.cpp unrecorded-selection=66
+tests/conformance/dcl.fct.def.default/cmp-constexpr-mismatch-cxx23.cpp unrecorded-selection=29
+tests/conformance/dcl.fct.def.delete/unevaluated-use-in-substitution.cpp unrecorded-selection=6
+tests/conformance/dcl.fct.def.general/predefined-nested-class-of-specialization-run.cpp unrecorded-selection=2
+tests/conformance/dcl.fct.def.general/predefined-noexcept-args-run.cpp unrecorded-selection=2
+tests/conformance/dcl.fct.def.general/predefined-partial-spec-scopes-run.cpp unrecorded-selection=3
+tests/conformance/dcl.fct/p0847-lambda-capture-const.cpp unrecorded-selection=1
+tests/conformance/dcl.pre/static-assert-message-unevaluated-reflection.cpp unswept:spec-replay=1 unrecorded-selection=210
+tests/conformance/dcl.spec.auto/deduced-member-used-in-class-template.cpp unrecorded-selection=3
+tests/conformance/dcl.spec.auto/member-template-address-deduced.cpp unrecorded-selection=29
+tests/conformance/dcl.spec.auto/static-member-through-dependent-base.cpp unrecorded-selection=29
+tests/conformance/dcl.struct.bind/consteval-only-static-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/dcl.struct.bind/constexpr-prvalue-get.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/constexpr-ref-automatic.cpp unrecorded-selection=4
+tests/conformance/dcl.struct.bind/constexpr.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/cwg2867-get-temporaries-run.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/cwg2867-static-constexpr-get-run.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/cwg3135-prvalue-get-object-run.cpp unrecorded-selection=7
+tests/conformance/dcl.struct.bind/p0963-binding-condition.cpp unrecorded-selection=4
+tests/conformance/dcl.struct.bind/p0963-switch-condition.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/p2686-referenceable-automatic.cpp unrecorded-selection=12
+tests/conformance/dcl.struct.bind/p2686-referenceable.cpp unrecorded-selection=9
+tests/conformance/dcl.struct.bind/p2686-run.cpp unrecorded-selection=71
+tests/conformance/dcl.struct.bind/run-template.cpp unrecorded-selection=2
+tests/conformance/dcl.struct.bind/run-tuple.cpp unrecorded-selection=4
+tests/conformance/dcl.struct.bind/tuple-get-adl-cxx17.cpp unrecorded-selection=2
+tests/conformance/dcl.type.class.deduct/typename-member-class-template-deduces.cpp unrecorded-selection=1
+tests/conformance/dcl.type.decltype/decltype-auto-nttp-reference.cpp unrecorded-selection=1
+tests/conformance/dcl.type.decltype/splice-object.cpp unswept:spec-replay=1 unrecorded-selection=207
+tests/conformance/dcl.type.decltype/template-local-nested-name-run.cpp unswept:spec-replay=4 unrecorded-selection=36
+tests/conformance/dcl.type.elab/out-of-line-tag-scope.cpp unrecorded-selection=2
+tests/conformance/dcl.type.splice/constructor-parameter.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/dcl.type.splice/destructor-typename-splice.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/dcl.type.splice/typename-splice-specialization-scope.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/dcl.typedef/linkage-name-in-template-run.cpp unrecorded-selection=1
+tests/conformance/except.spec/exception-spec-in-typedef-cxx17.cpp unrecorded-selection=2
+tests/conformance/except.spec/p6-new-delete-potentially-throwing.cpp unrecorded-selection=80
+tests/conformance/except.spec/run-dtor-dealloc-may-throw-cxx11.cpp unrecorded-selection=22
+tests/conformance/except.spec/run-dynamic-spec-unexpected-O2-cxx11.cpp unrecorded-selection=22
+tests/conformance/except.spec/run-dynamic-spec-unexpected-cxx14.cpp unrecorded-selection=22
+tests/conformance/except.spec/run-throw-empty-terminate-cxx17.cpp unrecorded-selection=22
+tests/conformance/expr.await/await-transform-operator-coawait-adl-run.cpp unrecorded-selection=33
+tests/conformance/expr.await/complex-result-ir.cpp unrecorded-selection=33
+tests/conformance/expr.await/dependent-coawait-nonoverloadable-ok.cpp unrecorded-selection=2
+tests/conformance/expr.await/operator-coawait-nonviable-in-template-run.cpp unrecorded-selection=33
+tests/conformance/expr.await/reference-result-bound-to-reference.cpp unrecorded-selection=33
+tests/conformance/expr.await/reference-result-loaded-by-value-run.cpp unrecorded-selection=35
+tests/conformance/expr.cond/class-prvalue-unified-const-run.cpp unrecorded-selection=1
+tests/conformance/expr.cond/gnu-binary-conditional-class-run.cpp unrecorded-selection=31
+tests/conformance/expr.cond/p6-builtin-candidates-run.cpp unrecorded-selection=4
+tests/conformance/expr.cond/xvalue-cv-composite-run.cpp unrecorded-selection=2
+tests/conformance/expr.const.const/p2-constexpr-local-storage-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.const/budget/fast-paths-minmax.cpp unrecorded-selection=31
+tests/conformance/expr.const/budget/fast-paths.cpp unrecorded-selection=29
+tests/conformance/expr.const/budget/register-locals.cpp unrecorded-selection=31
+tests/conformance/expr.const/budget/std-builtins.cpp unrecorded-selection=13
+tests/conformance/expr.const/constexpr-ref-automatic-run.cpp unrecorded-selection=3
+tests/conformance/expr.const/immediate-invocation-constant-init-reflection.cpp unswept:spec-replay=1 unrecorded-selection=197
+tests/conformance/expr.const/immediate-invocation-constant-init-static-array.cpp unswept:spec-replay=2 unrecorded-selection=251
+tests/conformance/expr.const/immediate-invocation-nested-void-reflection.cpp unswept:spec-replay=1 unrecorded-selection=241
+tests/conformance/expr.const/inlining/values.cpp unrecorded-selection=31
+tests/conformance/expr.const/p2280-ok.cpp unrecorded-selection=6
+tests/conformance/expr.const/register-locals/cases-oven.cpp unrecorded-selection=399
+tests/conformance/expr.const/register-locals/cases.cpp unrecorded-selection=399
+tests/conformance/expr.const/register-locals/move-compound-operands.cpp unrecorded-selection=31
+tests/conformance/expr.delete/type-aware-operator-delete-redecl-dedup-run.cpp unrecorded-selection=29
+tests/conformance/expr.new/class-operator-new-template-run.cpp unrecorded-selection=31
+tests/conformance/expr.new/constexpr-placement-ok.cpp unswept:spec-replay=1 unrecorded-selection=23
+tests/conformance/expr.new/libcxx-constexpr-containers.cpp unswept:spec-replay=7 unrecorded-selection=237
+tests/conformance/expr.new/libcxx-constexpr-unique-ptr.cpp unrecorded-selection=22
+tests/conformance/expr.new/libcxx-constexpr-vector-churn.cpp unswept:spec-replay=6 unrecorded-selection=172
+tests/conformance/expr.new/p2747-placement-array-first-element.cpp unrecorded-selection=399
+tests/conformance/expr.new/type-aware-operator-new-delete-template-redecl-run.cpp unrecorded-selection=29
+tests/conformance/expr.new/type-aware-run.cpp unrecorded-selection=29
+tests/conformance/expr.pre/fp-contract-flag-off-run.cpp unrecorded-selection=31
+tests/conformance/expr.pre/fp-contract-off-run.cpp unrecorded-selection=31
+tests/conformance/expr.prim.id.dtor/pseudo-destructor-vector-type-run.cpp unswept:spec-replay=1 unrecorded-selection=85
+tests/conformance/expr.prim.lambda.capture/capture-structured-binding-pack-run.cpp unrecorded-selection=47
+tests/conformance/expr.prim.lambda.closure/p13-default-constructible-traits-cxx17.cpp unrecorded-selection=22
+tests/conformance/expr.prim.lambda.closure/p13-special-members-by-std-accepted.cpp unrecorded-selection=29
+tests/conformance/expr.prim.lambda/p2036-init-capture-scope.cpp unrecorded-selection=2
+tests/conformance/expr.prim.lambda/run-generic-captured-reference-decltype.cpp unrecorded-selection=2
+tests/conformance/expr.prim.lambda/run-generic-init-capture.cpp unrecorded-selection=29
+tests/conformance/expr.prim.lambda/run-init-capture-unique-ptr.cpp unrecorded-selection=414
+tests/conformance/expr.prim.splice/contract-constify-object.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/contract-constify-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/member-splice-in-template-entities.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/member-splice-in-template.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.prim.splice/object-class.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.prim.splice/object-complex-part-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/object-no-declaration-run.cpp unswept:spec-replay=2 unrecorded-selection=246
+tests/conformance/expr.prim.splice/p2-local-across-lambda-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/p2-unnamed-static-object-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/value-dependent.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.prim.splice/value-object-all-run.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.prim.splice/value-object-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.prim.splice/value-scalars.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.prim.this/star-this-explicit-object-const.cpp unrecorded-selection=1
+tests/conformance/expr.ref/p6-static-member-function-value-run.cpp unrecorded-selection=36
+tests/conformance/expr.ref/splice-direct-base-run.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.reflect/computed-scope-special-names.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/member-template-id-dependent.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/member-template-of-specialization.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/operator-template-ids-kiln.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/operator-template-ids.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.reflect/p5-qualified-names.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/pack-index-scope.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/pack-index-type-operand.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/parameter-reflection-template-argument-member.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.reflect/parameter-reflection-template-argument.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/expr.reflect/reflect-typename-denoted-type.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/reflected-entity-is-referenced.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/reflection-mangle-gcc-run.cpp unswept:spec-replay=1 unrecorded-selection=198
+tests/conformance/expr.reflect/template-keyword-dependent-reflection-name.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/template-keyword-reflection-name.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/typeid-info-kiln-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.reflect/typeid-info-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/expr.spaceship/discarded-builtin-three-way-constexpr.cpp unrecorded-selection=29
+tests/conformance/expr.throw/no-exceptions-include-exception.cpp unrecorded-selection=80
+tests/conformance/expr.throw/no-exceptions-throw-with-nested-run.cpp unrecorded-selection=30
+tests/conformance/expr.type.conv/reference-list-cast.cpp unrecorded-selection=29
+tests/conformance/expr.typeid/polymorphic-operand-odr-use-run.cpp unrecorded-selection=29
+tests/conformance/expr.unary.op/member-pointer-to-specialization-member.cpp unrecorded-selection=2
+tests/conformance/expr.yield/parenthesized-run.cpp unrecorded-selection=33
+tests/conformance/ext.c11.atomic/is-lock-free-integer-pointer-run.cpp unrecorded-selection=34
+tests/conformance/ext.clang.address_space/address-space-subst-conflict-sfinae.cpp unrecorded-selection=2
+tests/conformance/ext.clang.address_space/address-space-types.cpp unrecorded-selection=12
+tests/conformance/ext.complex/libstdcxx-complex-bf16.cpp unrecorded-selection=397
+tests/conformance/ext.gnu.builtins/is-invocable.cpp unrecorded-selection=101
+tests/conformance/ext.gnu.clear_padding/run-atomic-cas-nullptr-member.cpp unrecorded-selection=33
+tests/conformance/ext.gnu.mode/mode-complex-run.cpp unrecorded-selection=4
+tests/conformance/ext.gnu.mode/mode-complex-x86.cpp unrecorded-selection=5
+tests/conformance/ext.gnu.mode/mode-enum-run.cpp unrecorded-selection=5
+tests/conformance/ext.gnu.mode/mode-run.cpp unrecorded-selection=5
+tests/conformance/ext.gnu.mode/mode-vector-run.cpp unrecorded-selection=6
+tests/conformance/ext.gnu.mode/mode-word.cpp unrecorded-selection=4
+tests/conformance/ext.gnu.tls_model/tls-model-run.cpp unrecorded-selection=473
+tests/conformance/ext.gnu.typeof/semantics.cpp unrecorded-selection=16
+tests/conformance/ext.kiln.host_call/host-call-buffers.cpp unswept:spec-replay=1 unrecorded-selection=130
+tests/conformance/ext.vector/dependent-alias.cpp unrecorded-selection=1
+tests/conformance/fn_names/scopes-specializations.cpp unrecorded-selection=1
+tests/conformance/format.functions/libcxx-format-run.cpp unswept:spec-replay=6 unrecorded-selection=272
+tests/conformance/intro.abstract/p1494-std-observable-checkpoint-run.cpp unrecorded-selection=32
+tests/conformance/lex.phases/p4143-consteval-block-complete-class-context-reflection.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/lex.string/u8-literal-char-before-cxx20-run.cpp unswept:spec-replay=4 unrecorded-selection=49
+tests/conformance/lex.string/utf8-literal-char-pre-cxx20.cpp unrecorded-selection=2
+tests/conformance/mangle/local-anon-window-stl-run.cpp unswept:spec-replay=1 unrecorded-selection=138
+tests/conformance/meta.const.eval/eval-mode-decomp-const-local-run.cpp unrecorded-selection=38
+tests/conformance/meta.const.eval/eval-mode-decomp-cwg3135-run.cpp unrecorded-selection=37
+tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp unrecorded-selection=29
+tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp unrecorded-selection=29
+tests/conformance/meta.const.eval/is-constant-evaluated-wrapper-run.cpp unrecorded-selection=80
+tests/conformance/meta.define.static/array-from-ranges.cpp unswept:spec-replay=3 unrecorded-selection=388
+tests/conformance/meta.define.static/define-static-libcxx.cpp unswept:spec-replay=9 unrecorded-selection=270
+tests/conformance/meta.define.static/define-static-libstdcxx.cpp unswept:spec-replay=4 unrecorded-selection=342
+tests/conformance/meta.define.static/iterated-range-budget.cpp unswept:spec-replay=2 unrecorded-selection=226
+tests/conformance/meta.define.static/iterated-ranges-packed.cpp unswept:spec-replay=4 unrecorded-selection=339
+tests/conformance/meta.define.static/iterated-ranges.cpp unswept:spec-replay=2 unrecorded-selection=267
+tests/conformance/meta.define.static/static-pointer-nttp-gcc-run.cpp unswept:spec-replay=2 unrecorded-selection=340
+tests/conformance/meta.member/anon-struct-in-union-runtime-pointer.cpp unrecorded-selection=29
+tests/conformance/meta.member/is-corresponding-member-libstdcxx.cpp unrecorded-selection=29
+tests/conformance/meta.reflection.access.context/current-inherited-ctor-variant-members.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.annotation/element-in-constexpr-variable.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.annotation/explicit-specialization-run.cpp unswept:spec-replay=2 unrecorded-selection=241
+tests/conformance/meta.reflection.annotation/type-of-annotation.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.ci/splice-types.cpp unrecorded-selection=4
+tests/conformance/meta.reflection.ci/type-of-and-names.cpp unrecorded-selection=1
+tests/conformance/meta.reflection.define.aggregate/data-member-spec-annotations-checked.cpp unswept:spec-replay=1 unrecorded-selection=214
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-evaluation-levels.cpp unswept:spec-replay=1 unrecorded-selection=210
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-evaluation.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-instantiation.cpp unswept:spec-replay=1 unrecorded-selection=210
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-later-point-siblings.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-later-point.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.define.aggregate/define-aggregate-nested-memo.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.define.aggregate/real-meta-options.cpp unswept:spec-replay=1 unrecorded-selection=219
+tests/conformance/meta.reflection.extract/binding-local-kiln.cpp unswept:spec-replay=1 unrecorded-selection=200
+tests/conformance/meta.reflection.extract/binding-local.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/function-instantiate-in-template-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/function-instantiate-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/function-no-instantiate.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/local-constant-binding.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.extract/local-constant.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/local-reflection-argument-memo.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/pointer-variable-closure-pointer.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/reference-local.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/reference-param.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/references-gcc.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.extract/static-member-instantiate.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.layout/aligned-typedef-propagation.cpp unswept:spec-replay=1 unrecorded-selection=214
+tests/conformance/meta.reflection.member.queries/anonymous-union-member-identity.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.member.queries/consteval-block-binding-vars.cpp unswept:spec-replay=1 unrecorded-selection=312
+tests/conformance/meta.reflection.member.queries/members-of-implicit-equality.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.member.queries/members-of-namespace-alias.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.names/display-string-of-class-args.cpp unswept:spec-replay=1 unrecorded-selection=197
+tests/conformance/meta.reflection.names/display-string-of-floating-binary128.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.names/display-string-of-floating.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.names/display-string-of-gcc-requires.cpp unswept:spec-replay=1 unrecorded-selection=100
+tests/conformance/meta.reflection.names/display-string-of-reflection-args.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.names/display-string-of-specialization-members-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.names/display-string-of-values-ratio.cpp unswept:spec-replay=1 unrecorded-selection=196
+tests/conformance/meta.reflection.names/has-identifier-param-point.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.names/identifier-base-and-pack-parameter.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.names/source-location-of-include-path.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.names/string-identity-srcloc.cpp unswept:spec-replay=1 unrecorded-selection=195
+tests/conformance/meta.reflection.queries/constant-of-explicit-object-run.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.queries/constant-of-explicit-object.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.queries/constant-of-objects.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.queries/local-enum-enumerators-in-template.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.queries/local-enum-in-template.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.queries/nested-evaluation-parameter.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.queries/type-of-binding-enumerator-final.cpp unswept:spec-replay=1 unrecorded-selection=200
+tests/conformance/meta.reflection.queries/type-of-static-member-unknown-bound.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.result/range-libcxx.cpp unswept:spec-replay=6 unrecorded-selection=193
+tests/conformance/meta.reflection.result/range-libstdcxx.cpp unswept:spec-replay=1 unrecorded-selection=152
+tests/conformance/meta.reflection.result/real-meta-empty-const.cpp unswept:spec-replay=5 unrecorded-selection=262
+tests/conformance/meta.reflection.result/reflect-constant-copy-equivalence.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.result/reflect-constant-info-no-instantiate.cpp unswept:spec-replay=1 unrecorded-selection=245
+tests/conformance/meta.reflection.result/reflect-constant-type-of-alias-run.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.result/reflect-function-unknown-reference.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.result/reflect-object-structured-binding-run.cpp unswept:spec-replay=1 unrecorded-selection=200
+tests/conformance/meta.reflection.result/reflect-object-structured-binding.cpp unswept:spec-replay=1 unrecorded-selection=203
+tests/conformance/meta.reflection.substitute/can-substitute-define-aggregate.cpp unswept:spec-replay=1 unrecorded-selection=211
+tests/conformance/meta.reflection.substitute/object-subobject-args-run.cpp unswept:spec-replay=2 unrecorded-selection=228
+tests/conformance/meta.reflection.substitute/substitute-define-aggregate-failed-attempt.cpp unswept:spec-replay=1 unrecorded-selection=210
+tests/conformance/meta.reflection.substitute/substitute-instantiates-define-aggregate.cpp unswept:spec-replay=1 unrecorded-selection=211
+tests/conformance/meta.reflection.substitute/substitute-member-default-placeholder.cpp unswept:spec-replay=1 unrecorded-selection=221
+tests/conformance/meta.reflection.substitute/substitute-placeholder-return-lambda.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.substitute/substitute-placeholder-return.cpp unswept:spec-replay=1 unrecorded-selection=205
+tests/conformance/meta.reflection.substitute/substitute-static-member-init.cpp unswept:spec-replay=1 unrecorded-selection=206
+tests/conformance/meta.reflection.substitute/template-arguments-of-global-run.cpp unswept:spec-replay=1 unrecorded-selection=194
+tests/conformance/meta.reflection.traits/abominable-declval-std-traits.cpp unrecorded-selection=35
+tests/conformance/meta.reflection.traits/applicable.cpp unswept:spec-replay=1 unrecorded-selection=180
+tests/conformance/meta.reflection.traits/is-structural.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.reflection.traits/library.cpp unswept:spec-replay=1 unrecorded-selection=145
+tests/conformance/meta.reflection.traits/operations.cpp unswept:spec-replay=1 unrecorded-selection=102
+tests/conformance/meta.reflection.traits/relations.cpp unswept:spec-replay=1 unrecorded-selection=111
+tests/conformance/meta.reflection.traits/traits-zoo-rhs.cpp unrecorded-selection=145
+tests/conformance/meta.reflection.traits/traits-zoo.cpp unswept:spec-replay=1 unrecorded-selection=310
+tests/conformance/meta.reflection.traits/tuple-variant.cpp unswept:spec-replay=1 unrecorded-selection=100
+tests/conformance/meta.reflection.traits/type-order-mangling.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.syn/feature-macros.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.syn/parent-of-linkage-spec.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/meta.syn/workload-names.cpp unswept:spec-replay=2 unrecorded-selection=316
+tests/conformance/module.global.frag/gmf-floatn-limits-run.cpp unrecorded-selection=31
+tests/conformance/module.global.frag/gmf-floatn-limits.cpp unrecorded-selection=31
+tests/conformance/module.global.frag/gmf-spec-merge.cpp unrecorded-selection=4
+tests/conformance/module.import/import-std-compat.cpp unswept:spec-replay=13 unrecorded-selection=504
+tests/conformance/module.import/import-std-format.cpp unswept:spec-replay=14 unrecorded-selection=609
+tests/conformance/module.import/import-std-ranges.cpp unswept:spec-replay=17 unrecorded-selection=679
+tests/conformance/module.import/import-std-two-step.cpp unswept:spec-replay=20 unrecorded-selection=748
+tests/conformance/module.import/import-std-vector.cpp unswept:spec-replay=13 unrecorded-selection=510
+tests/conformance/module.interface/explicit-inst-local-class-run.cpp unrecorded-selection=1
+tests/conformance/module.interface/image-class-spec-run.cpp unrecorded-selection=14
+tests/conformance/module.interface/image-declared-specializations-run.cpp unrecorded-selection=1
+tests/conformance/module.interface/image-dependent-default-tst-run.cpp unrecorded-selection=1
+tests/conformance/module.interface/image-spec-forms-run.cpp unrecorded-selection=17
+tests/conformance/module.interface/image-var-spec-run.cpp unrecorded-selection=1
+tests/conformance/namespace.alias/splice-alias-dependent.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/namespace.alias/splice-alias.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/namespace.std/p6-non-addressable-std-allowed.cpp unswept:spec-replay=1 unrecorded-selection=400
+tests/conformance/namespace.std/p6-non-addressable-std-cxx17-compat.cpp unrecorded-selection=22
+tests/conformance/namespace.udecl/hide-member-template-chain.cpp unrecorded-selection=1
+tests/conformance/namespace.udecl/inherited-ctor-std-pair-nested-nsdmi-cxx17-run.cpp unrecorded-selection=24
+tests/conformance/namespace.udecl/inherited-ctor-std-pair-nested-nsdmi-cxx20-run.cpp unrecorded-selection=32
+tests/conformance/namespace.udecl/inherited-ctor-template-nested-nsdmi-cxx17-run.cpp unrecorded-selection=1
+tests/conformance/namespace.udecl/inherited-ctor-template-nested-nsdmi-cxx20-run.cpp unrecorded-selection=1
+tests/conformance/namespace.udecl/p13-inherited-ctor-implicit-conversion-run.cpp unrecorded-selection=29
+tests/conformance/obj.lifetime/start-lifetime-run.cpp unrecorded-selection=399
+tests/conformance/over.built/meta-info-equality.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/over.match.best/conversion-template-elision-beats-converting-ctor.cpp unrecorded-selection=1
+tests/conformance/over.match.best/rewritten-leap-second-run.cpp unrecorded-selection=29
+tests/conformance/over.match.best/rewritten-reversed-constraints-run.cpp unrecorded-selection=29
+tests/conformance/over.match.best/rewritten-tiebreak-order-run.cpp unrecorded-selection=29
+tests/conformance/over.match.class.deduct/alias-ctor-template-members.cpp unrecorded-selection=2
+tests/conformance/over.match.class.deduct/alias-pack.cpp unrecorded-selection=3
+tests/conformance/over.match.class.deduct/implicit-guide-access.cpp unrecorded-selection=1
+tests/conformance/over.match.class.deduct/p3-alias-lambda-template-argument.cpp unrecorded-selection=2
+tests/conformance/over.match.copy/explicit-copy-ctor-contexts-run.cpp unrecorded-selection=2
+tests/conformance/over.match.ctor/ctor-templates.cpp unrecorded-selection=1
+tests/conformance/over.match.ctor/explicit-ctor-template-not-deduced-derived-run.cpp unrecorded-selection=2
+tests/conformance/over.match.ctor/same-class-conversion-function-cxx20-run.cpp unrecorded-selection=98
+tests/conformance/over.match.ctor/same-class-conversion-function-run.cpp unrecorded-selection=98
+tests/conformance/over.match.funcs/object.cpp unrecorded-selection=3
+tests/conformance/over.match.funcs/template-id-implicit-object-tuple.cpp unswept:spec-replay=2 unrecorded-selection=2
+tests/conformance/over.match.funcs/template-id-implicit-object.cpp unrecorded-selection=2
+tests/conformance/over.match.oper/adl-unconverted-derived-run.cpp unrecorded-selection=29
+tests/conformance/over.match.oper/incomplete-class-operand.cpp unrecorded-selection=1
+tests/conformance/over.match.oper/member-oper-adl-derived-run.cpp unrecorded-selection=29
+tests/conformance/over.match.oper/reversed-spaceship.cpp unrecorded-selection=29
+tests/conformance/over.match.oper/reversed-tie-sfinae-run.cpp unrecorded-selection=31
+tests/conformance/over.match.oper/reversed-tie-warning.cpp unrecorded-selection=29
+tests/conformance/over.match.oper/selection.cpp unrecorded-selection=6
+tests/conformance/over.match.oper/template-operator-calls-rebuilt-run.cpp unrecorded-selection=29
+tests/conformance/over.match.viable/p3-friend-constraint-access.cpp unrecorded-selection=101
+tests/conformance/over.match.viable/select.cpp unrecorded-selection=3
+tests/conformance/over.oper/arrow-in-template-run.cpp unswept:spec-replay=13 unrecorded-selection=260
+tests/conformance/re.alg/regex-match-libcxx.cpp unswept:spec-replay=15 unrecorded-selection=452
+tests/conformance/re.alg/regex-match-libstdcxx.cpp unswept:spec-replay=30 unswept:hook=1 unrecorded-selection=621
+tests/conformance/re.alg/regex-match-libstdcxx16.cpp unswept:spec-replay=32 unswept:hook=1 unrecorded-selection=461
+tests/conformance/stmt.expand/consteval-only-element-lambda.cpp unswept:spec-replay=1 unrecorded-selection=193
+tests/conformance/stmt.expand/consteval-only-element-run.cpp unswept:spec-replay=1 unrecorded-selection=195
+tests/conformance/stmt.expand/constexpr-destructuring-in-template.cpp unrecorded-selection=62
+tests/conformance/stmt.expand/constexpr-elements-in-template.cpp unswept:spec-replay=1 unrecorded-selection=143
+tests/conformance/stmt.expand/destructuring-xvalue-elements-run.cpp unrecorded-selection=57
+tests/conformance/stmt.expand/reflection-info-range-run.cpp unswept:spec-replay=1 unrecorded-selection=241
+tests/conformance/stmt.ranged/constexpr-sum.cpp unrecorded-selection=31
+tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand-run.cpp unrecorded-selection=33
+tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
+tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
+tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
+tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
+tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
+tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=82
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-conversion-run.cpp unrecorded-selection=2
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp unrecorded-selection=5
+tests/conformance/temp.arg.nontype/kept-argument-odr-use.cpp unrecorded-selection=37
+tests/conformance/temp.arg.nontype/member-pointer-of-class-being-defined.cpp unrecorded-selection=29
+tests/conformance/temp.arg.nontype/pointer-to-array-argument.cpp unrecorded-selection=29
+tests/conformance/temp.arg.nontype/union-member-pointer-distinct.cpp unrecorded-selection=30
+tests/conformance/temp.arg.template/out-of-line-cdtor-template-template-param.cpp unrecorded-selection=1
+tests/conformance/temp.arg.template/p0522-partial-spec-order-defaulted-value.cpp unrecorded-selection=3
+tests/conformance/temp.arg.template/p3-deduced-argument-checked.cpp unrecorded-selection=5
+tests/conformance/temp.arg.template/p3-trailing-pack-may-be-empty.cpp unrecorded-selection=2
+tests/conformance/temp.arg.type/member-typedef-of-specialization-qualifier.cpp unrecorded-selection=2
+tests/conformance/temp.arg/type-id-injected-class-name-accept.cpp unrecorded-selection=20
+tests/conformance/temp.constr.atomic/standard-constant-traits.cpp unrecorded-selection=29
+tests/conformance/temp.constr.fold/p1-fold-expanded-subsumption-concepts.cpp unrecorded-selection=4
+tests/conformance/temp.constr.order/partial-spec-choice-by-constraints.cpp unrecorded-selection=20
+tests/conformance/temp.deduct.call/cwg2303-most-derived-base.cpp unrecorded-selection=9
+tests/conformance/temp.deduct.call/derived-base-instantiates-argument-class.cpp unrecorded-selection=3
+tests/conformance/temp.deduct.call/explicit-args-return-sfinae-before-nondep-conversion.cpp unrecorded-selection=29
+tests/conformance/temp.deduct.call/libstdcxx-base-explicit-nttp-mismatch.cpp unrecorded-selection=4
+tests/conformance/temp.deduct.call/libstdcxx-get-uninstantiated-tuple.cpp unrecorded-selection=44
+tests/conformance/temp.deduct.call/libstdcxx-variant-assign-emplace-run.cpp unrecorded-selection=69
+tests/conformance/temp.deduct.call/libstdcxx-variant-string-assign-emplace-run.cpp unrecorded-selection=104
+tests/conformance/temp.deduct.call/pack-before-default-member-enable-if.cpp unrecorded-selection=29
+tests/conformance/temp.deduct.conv/conversion-template-in-enclosing-template-run.cpp unrecorded-selection=29
+tests/conformance/temp.deduct.conv/reference-target-keeps-cv.cpp unrecorded-selection=2
+tests/conformance/temp.deduct.general/decltype-nonstatic-member-function.cpp unrecorded-selection=2
+tests/conformance/temp.deduct.guide/member-guide-of-class-template-run.cpp unrecorded-selection=2
+tests/conformance/temp.deduct.type/cwg1584-cv-function.cpp unrecorded-selection=1
+tests/conformance/temp.deduct.type/default-completion-friend-first.cpp unrecorded-selection=1
+tests/conformance/temp.deduct.type/dependent-template-name-template-argument.cpp unrecorded-selection=19
+tests/conformance/temp.deduct.type/function-param-pack-vs-single-ordering.cpp unrecorded-selection=8
+tests/conformance/temp.deduct.type/function-parameter-pack-vs-single.cpp unrecorded-selection=11
+tests/conformance/temp.deduct/failed-local-parameter-sfinae.cpp unrecorded-selection=1
+tests/conformance/temp.deduct/sfinae-memoized-narrowing.cpp unrecorded-selection=1
+tests/conformance/temp.dep.candidate/template-id-definition-lookup.cpp unrecorded-selection=4
+tests/conformance/temp.dep.constexpr/sizeof-type-operand-instantiation-dependent.cpp unrecorded-selection=6
+tests/conformance/temp.dep.expr/conversion-id-void-t-module-image-run.cpp unrecorded-selection=2
+tests/conformance/temp.dep.expr/dependent-base-member-type-dependent-run.cpp unrecorded-selection=1
+tests/conformance/temp.dep.type/injected-class-name-address-of-member.cpp unrecorded-selection=1
+tests/conformance/temp.dep.type/out-of-line-current-instantiation-expr-run.cpp unrecorded-selection=1
+tests/conformance/temp.dep.type/out-of-line-current-instantiation-nested-member.cpp unrecorded-selection=1
+tests/conformance/temp.dep.type/out-of-line-current-instantiation-run.cpp unrecorded-selection=29
+tests/conformance/temp.dep.type/pattern-typedef-debuginfo-run.cpp unswept:spec-replay=1
+tests/conformance/temp.dep/cwg1558-dependent-nttp-type-mismatch.cpp unrecorded-selection=2
+tests/conformance/temp.dep/cwg1558-partial-spec-head-pack.cpp unrecorded-selection=16
+tests/conformance/temp.dep/cwg1558-partial-spec-head.cpp unrecorded-selection=30
+tests/conformance/temp.dep/dependent-base-member-template-default-args-run.cpp unrecorded-selection=1
+tests/conformance/temp.dep/overloaded-operator-arrow-std.cpp unswept:spec-replay=13 unrecorded-selection=262
+tests/conformance/temp.dep/unqualified-enclosing-using-dependent-base.cpp unrecorded-selection=14
+tests/conformance/temp.dep/unqualified-enclosing-using-module-image-run.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/lambda-in-spec-arg-run.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/member-class-direct-init-disambig-run.cpp unrecorded-selection=2
+tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/member-class-param-disambig-run.cpp unrecorded-selection=2
+tests/conformance/temp.expl.spec/member-partial-spec-of-implicit-spec-run.cpp unrecorded-selection=4
+tests/conformance/temp.expl.spec/member-partial-spec-out-of-line-member-run.cpp unrecorded-selection=2
+tests/conformance/temp.expl.spec/member-template-of-implicit-spec.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/member-template-spec-disambig-run.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/member-template-sufficient-heads.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/member-typedef-through-specialization-in-template-arg.cpp unrecorded-selection=29
+tests/conformance/temp.expl.spec/ordinary-member-matching-empty-heads.cpp unrecorded-selection=1
+tests/conformance/temp.expl.spec/special-member-spec-body-locals-run.cpp unswept:spec-replay=1 unrecorded-selection=85
+tests/conformance/temp.expl.spec/type-aware-operator-new-delete-template-id-run.cpp unrecorded-selection=29
+tests/conformance/temp.explicit/ctor-template-by-signature-run.cpp unrecorded-selection=81
+tests/conformance/temp.explicit/defaulted-special-member-ok.cpp unrecorded-selection=29
+tests/conformance/temp.explicit/libstdcxx-locale-name-run.cpp unrecorded-selection=85
+tests/conformance/temp.explicit/member-partial-spec-dependent-run.cpp unrecorded-selection=3
+tests/conformance/temp.explicit/out-of-line-defaulted-nttp-run.cpp unrecorded-selection=83
+tests/conformance/temp.explicit/vtable-implicit-virtual-destructor-run.cpp unswept:spec-replay=4 unrecorded-selection=45
+tests/conformance/temp.friend/befriended-spec-value-args-run.cpp unrecorded-selection=1
+tests/conformance/temp.friend/dependent-member-friend-variants-run.cpp unrecorded-selection=2
+tests/conformance/temp.friend/friend-first-class-template-uses.cpp unrecorded-selection=1
+tests/conformance/temp.friend/member-friend-class-template-valid-run.cpp unrecorded-selection=1
+tests/conformance/temp.friend/p9-constrained-friend-distinct-general.cpp unrecorded-selection=29
+tests/conformance/temp.friend/p9-constraint-on-enclosing-distinct.cpp unrecorded-selection=29
+tests/conformance/temp.func.order/p12-undeduced-used-in-non-deduced-context.cpp unrecorded-selection=29
+tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp unrecorded-selection=31
+tests/conformance/temp.func.order/p4004-probe.cpp unrecorded-selection=3
+tests/conformance/temp.inst/layout-specialization-names.cpp unrecorded-selection=1
+tests/conformance/temp.inst/member-elaborated-qualifier-nested-run.cpp unswept:spec-replay=1
+tests/conformance/temp.inst/member-elaborated-qualifier-specialization-run.cpp unrecorded-selection=2
+tests/conformance/temp.inst/partial-match-recursive-request-incomplete.cpp unrecorded-selection=1
+tests/conformance/temp.inst/static-member-def-from-template-variant-storage.cpp unswept:spec-replay=1 unrecorded-selection=8
+tests/conformance/temp.local/injected-name-pack-expansion-args.cpp unrecorded-selection=2
+tests/conformance/temp.mem.class/partial-spec-member-class.cpp unrecorded-selection=2
+tests/conformance/temp.mem/libstdcxx-out-of-line-friend-of-partial-spec.cpp unrecorded-selection=1
+tests/conformance/temp.names/dependent-member-less-than-before-scope.cpp unrecorded-selection=3
+tests/conformance/temp.names/dependent-operator-template-id.cpp unrecorded-selection=4
+tests/conformance/temp.names/explicit-spec-member-template-undeclared-primary.cpp unrecorded-selection=3
+tests/conformance/temp.names/template-kw-before-member-qualifier-run.cpp unrecorded-selection=3
+tests/conformance/temp.over.link/alignof-operand-two-units-run.cpp unrecorded-selection=29
+tests/conformance/temp.over.link/substituted-pack-two-units-run.cpp unrecorded-selection=1
+tests/conformance/temp.param/class-template-placeholder-nttp.cpp unrecorded-selection=3
+tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp unswept:spec-replay=2 unrecorded-selection=93
+tests/conformance/temp.res/dependent-call-braced-args.cpp unrecorded-selection=3
+tests/conformance/temp.res/dependent-delete.cpp unrecorded-selection=4
+tests/conformance/temp.res/qualified-name-from-specialization.cpp unrecorded-selection=6
+tests/conformance/temp.res/qualified-name-through-typedef.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.general/auto-primary-typed-nttp-partial-run.cpp unrecorded-selection=5
+tests/conformance/temp.spec.partial.general/class-key-of-partial-specialization-run.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.general/pack-partial-specializations-valid.cpp unrecorded-selection=8
+tests/conformance/temp.spec.partial.general/placeholder-pack-partial-run.cpp unrecorded-selection=3
+tests/conformance/temp.spec.partial.general/template-template-pack-expansion-arg-run.cpp unrecorded-selection=4
+tests/conformance/temp.spec.partial.general/written-call-argument-run.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.match/access-checked-in-template-context.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.match/access-in-partial-specialization-context.cpp unrecorded-selection=3
+tests/conformance/temp.spec.partial.match/constraint-access-befriended-specialization.cpp unrecorded-selection=5
+tests/conformance/temp.spec.partial.match/dependent-nttp-deduced-type.cpp unrecorded-selection=6
+tests/conformance/temp.spec.partial.match/dependent-nttp-expanded-type.cpp unrecorded-selection=3
+tests/conformance/temp.spec.partial.match/libstdcxx-iterator-traits-pointer.cpp unrecorded-selection=65
+tests/conformance/temp.spec.partial.match/nttp-class-placeholder-qualified-run.cpp unrecorded-selection=3
+tests/conformance/temp.spec.partial.match/nttp-class-placeholder-run.cpp unrecorded-selection=9
+tests/conformance/temp.spec.partial.match/nttp-deduced-value-type-run.cpp unrecorded-selection=12
+tests/conformance/temp.spec.partial.match/nttp-param-type-own-template-run.cpp unrecorded-selection=8
+tests/conformance/temp.spec.partial.match/nttp-placeholder-fn-ptr-clang.cpp unrecorded-selection=24
+tests/conformance/temp.spec.partial.match/nttp-placeholder-fn-ptr-constrained.cpp unrecorded-selection=8
+tests/conformance/temp.spec.partial.match/nttp-placeholder-fn-ptr-noexcept-gcc.cpp unrecorded-selection=8
+tests/conformance/temp.spec.partial.match/nttp-placeholder-fn-ptr.cpp unrecorded-selection=37
+tests/conformance/temp.spec.partial.match/nttp-pointer-qualification-differs.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.match/nttp-type-differs-no-match.cpp unrecorded-selection=5
+tests/conformance/temp.spec.partial.match/order-non-deduced-context-must-match.cpp unrecorded-selection=8
+tests/conformance/temp.spec.partial.match/order-nontype-pack-leading-values-run.cpp unrecorded-selection=9
+tests/conformance/temp.spec.partial.match/redeclared-head-most-recent.cpp unrecorded-selection=6
+tests/conformance/temp.spec.partial.match/redeclared-head-unchanged.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.match/redeclared-head-use-before-def.cpp unrecorded-selection=5
+tests/conformance/temp.spec.partial.match/redeclared-head-var-and-member.cpp unrecorded-selection=6
+tests/conformance/temp.spec.partial.match/requires-expression-argument.cpp unrecorded-selection=14
+tests/conformance/temp.spec.partial.member/constrained-member-partial-match.cpp unrecorded-selection=16
+tests/conformance/temp.spec.partial.member/current-instantiation-of-constrained-partial.cpp unrecorded-selection=6
+tests/conformance/temp.spec.partial.member/enclosing-nttp-in-member-partial-args-run.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/enclosing-nttp-in-member-partial-args.cpp unrecorded-selection=6
+tests/conformance/temp.spec.partial.member/libstdcxx-constrained-member-partial-spec.cpp unrecorded-selection=3
+tests/conformance/temp.spec.partial.member/libstdcxx-member-partial-spec-params-in-body.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/libstdcxx-out-of-line-member-of-constrained-partial-same-args.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.member/member-partial-spec-declared-after-instantiation.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/member-partial-spec-declared-in-class.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/member-partial-spec-of-partial-spec.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.member/member-var-partial-spec-in-class-template.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/out-of-line-member-defaulted-args.cpp unrecorded-selection=1
+tests/conformance/temp.spec.partial.member/out-of-line-member-pack-arguments.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.member/out-of-line-member-partial-spec.cpp unrecorded-selection=5
+tests/conformance/temp.spec.partial.order/constrained-partial-selection-run.cpp unrecorded-selection=33
+tests/conformance/temp.spec.partial.order/cwg1432-trailing-pack-run.cpp unrecorded-selection=22
+tests/conformance/temp.spec.partial.order/nttp-placeholder-fn-ptr-noexcept.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.order/pack-expansion-pattern-more-specialized.cpp unrecorded-selection=7
+tests/conformance/temp.spec.partial.order/pack-of-references-more-specialized.cpp unrecorded-selection=2
+tests/conformance/temp.spec.partial.order/ttp-deduced-defaults-rebind-run.cpp unrecorded-selection=25
+tests/conformance/temp.spec.partial.order/typed-nttp-more-specialized-than-auto-mirror-run.cpp unrecorded-selection=15
+tests/conformance/temp.spec.partial.order/typed-nttp-more-specialized-than-auto-run.cpp unrecorded-selection=6
+tests/conformance/temp.variadic/alias-pack-expansion-empty.cpp unrecorded-selection=38
+tests/conformance/temp.variadic/alias-pack-of-enclosing-packs.cpp unrecorded-selection=4
+tests/conformance/temp.variadic/expansion-empty-first-pack-checks-other-packs-run.cpp unrecorded-selection=1
+tests/conformance/temp.variadic/p5-member-nttp-pack-expansion.cpp unrecorded-selection=1
+tests/conformance/temp.variadic/p7-empty-pack-skips-non-pack-operand.cpp unrecorded-selection=45
+tests/conformance/temp.variadic/p7-template-template-pack-member-expansion-run.cpp unrecorded-selection=2
+tests/conformance/temp.variadic/template-template-expansion-own-template.cpp unrecorded-selection=1
+tests/conformance/temp.variadic/template-template-pack-expansion-partial-spec-run.cpp unrecorded-selection=3
+tests/conformance/temp.variadic/tuple-cat-concater-two-parameter-packs.cpp unrecorded-selection=38
+tests/conformance/templates/alias/temp.alias-dependent-explicit-args.cpp unrecorded-selection=2
+tests/conformance/templates/alias/temp.alias-lookup-context.cpp unrecorded-selection=3
+tests/conformance/templates/alias/temp.alias-void-t-sfinae.cpp unrecorded-selection=1
+tests/conformance/templates/ast/temp.spec.partial-ast.cpp unrecorded-selection=1
+tests/conformance/templates/builtins/builtin.common-type.cpp unrecorded-selection=2
+tests/conformance/templates/builtins/builtin.invoke-run.cpp unrecorded-selection=101
+tests/conformance/templates/builtins/builtin.synthesizes-from-spaceship.cpp unrecorded-selection=29
+tests/conformance/templates/builtins/meta.unary.prop-assignable.cpp unrecorded-selection=1
+tests/conformance/templates/builtins/meta.unary.prop-is-empty-no-unique-address.cpp unrecorded-selection=1
+tests/conformance/templates/class/temp.spec.partial.member-instantiated.cpp unrecorded-selection=6
+tests/conformance/templates/concepts/temp.constr.fold-expanded.cpp unrecorded-selection=2
+tests/conformance/templates/concepts/temp.spec.partial-constrained-ptr.cpp unrecorded-selection=2
+tests/conformance/templates/concepts/temp.spec.partial-constrained.cpp unrecorded-selection=6
+tests/conformance/templates/deduce/temp.deduct.call-const-ref.cpp unrecorded-selection=1
+tests/conformance/templates/deduce/temp.deduct.call-decay-array.cpp unrecorded-selection=1
+tests/conformance/templates/deduce/temp.deduct.call-decay-function.cpp unrecorded-selection=1
+tests/conformance/templates/deduce/temp.deduct.call-forwarding-ref.cpp unrecorded-selection=3
+tests/conformance/templates/deduce/temp.deduct.call-ref-keeps-cv.cpp unrecorded-selection=1
+tests/conformance/templates/equiv/temp.over.link-member-enable-if-nttp.cpp unrecorded-selection=6
+tests/conformance/templates/equiv/temp.over.link-partial-spec-constraint.cpp unrecorded-selection=2
+tests/conformance/templates/equiv/temp.param-nttp-top-level-cv.cpp unrecorded-selection=1
+tests/conformance/templates/order/temp.spec.partial.order-empty-pack.cpp unrecorded-selection=12
+tests/conformance/templates/packs/builtin.make-integer-seq-fold.cpp unrecorded-selection=2
+tests/conformance/templates/packs/temp.spec.partial-pack-function.cpp unrecorded-selection=3
+tests/conformance/templates/packs/temp.spec.partial-pack-head.cpp unrecorded-selection=2
+tests/conformance/templates/packs/temp.spec.partial-pack-nttp.cpp unrecorded-selection=2
+tests/conformance/templates/packs/temp.spec.partial-pack-primary.cpp unrecorded-selection=3
+tests/conformance/templates/packs/temp.spec.partial-pack-recursive.cpp unrecorded-selection=4
+tests/conformance/templates/packs/temp.spec.partial-pack.cpp unrecorded-selection=2
+tests/conformance/templates/packs/temp.variadic-partial-subst-nttp-pack.cpp unrecorded-selection=3
+tests/conformance/templates/report/temp.inst-report-var-partial.cpp unrecorded-selection=4
+tests/conformance/templates/spec/temp.expl.spec-before-partial.cpp unrecorded-selection=1
+tests/conformance/templates/spec/temp.expl.spec-member-template-named.cpp unrecorded-selection=3
+tests/conformance/templates/spec/temp.spec.partial-array.cpp unrecorded-selection=4
+tests/conformance/templates/spec/temp.spec.partial-cv-ref.cpp unrecorded-selection=8
+tests/conformance/templates/spec/temp.spec.partial-enable-if.cpp unrecorded-selection=4
+tests/conformance/templates/spec/temp.spec.partial-function.cpp unrecorded-selection=5
+tests/conformance/templates/spec/temp.spec.partial-member-fn-ptr.cpp unrecorded-selection=4
+tests/conformance/templates/spec/temp.spec.partial-member-ptr.cpp unrecorded-selection=3
+tests/conformance/templates/spec/temp.spec.partial-members.cpp unrecorded-selection=2
+tests/conformance/templates/spec/temp.spec.partial-nested-template.cpp unrecorded-selection=10
+tests/conformance/templates/spec/temp.spec.partial-nttp.cpp unrecorded-selection=2
+tests/conformance/templates/spec/temp.spec.partial-ordering.cpp unrecorded-selection=6
+tests/conformance/templates/spec/temp.spec.partial-ptr.cpp unrecorded-selection=5
+tests/conformance/templates/spec/temp.spec.partial-same.cpp unrecorded-selection=3
+tests/conformance/templates/spec/temp.spec.partial-template-template.cpp unrecorded-selection=6
+tests/conformance/templates/spec/temp.spec.partial-void-t.cpp unrecorded-selection=3
+tests/conformance/templates/spec/temp.spec.partial.match-cv-array.cpp unrecorded-selection=5
+tests/conformance/templates/spec/temp.spec.partial.order-pack-expansion.cpp unrecorded-selection=13
+tests/conformance/templates/var/temp.var-array-extent.cpp unrecorded-selection=3
+tests/conformance/templates/var/temp.var-compose.cpp unrecorded-selection=2
+tests/conformance/vector.modifiers/constexpr-fill-insert-reserved-libcxx.cpp unswept:spec-replay=10 unrecorded-selection=329
+tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:spec-replay=5 unrecorded-selection=588
+tests/conformance/written_refs/constraint-dependent-trait-proof.cpp unrecorded-selection=1
+tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
+tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
+tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
+tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-selection=1
+tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2
+tests/conformance/written_refs/failed-alias-constrained.cpp unrecorded-selection=2
+tests/conformance/written_refs/failed-attempt-access.cpp unrecorded-selection=6
+tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
+tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
+tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecorded-selection=1
+tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8
+tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
+tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
+tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
+tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
+tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
+tests/conformance/written_refs/qualified-route-client.cpp unrecorded-selection=2
+tests/conformance/written_refs/spec-partial-missing-occurrence.cpp unrecorded-selection=2
+tests/conformance/written_refs/spec-target-header.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-account-d8-multi-reach.cpp unrecorded-selection=4
+tests/conformance/written_refs/subst-account-delegations.cpp unrecorded-selection=7
+tests/conformance/written_refs/subst-account-empty-pack-order.cpp unrecorded-selection=4
+tests/conformance/written_refs/subst-account-member-partial.cpp unrecorded-selection=3
+tests/conformance/written_refs/subst-account-surface.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-member-delegated-default.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-member-macro-occurrences.cpp unrecorded-selection=4
+tests/conformance/written_refs/subst-member-pointer-qualifiers.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-nttp-type-pair-like.cpp unrecorded-selection=3
+tests/conformance/written_refs/subst-nttp-type-sfinae-and-forms.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-adl.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-constrained.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-ctor.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-delegated-defaults.cpp unrecorded-selection=8
+tests/conformance/written_refs/subst-partial-dependent-template-qualifier.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-designator.cpp unrecorded-selection=9
+tests/conformance/written_refs/subst-partial-empty-pack.cpp unrecorded-selection=16
+tests/conformance/written_refs/subst-partial-generic-lambda.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-in-template.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-library-heads.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-partial-macro-occurrences.cpp unrecorded-selection=6
+tests/conformance/written_refs/subst-partial-module-image.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-module-replay.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-no-dependent.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-nonmatch.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-off.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-oper-global.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-oper.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-partial-order-a.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-order-b.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-pch-include.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-pch.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-qualified.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-requires-false-keys-off.cpp unrecorded-selection=7
+tests/conformance/written_refs/subst-partial-requires-false.cpp unrecorded-selection=54
+tests/conformance/written_refs/subst-partial-root-nttp.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-partial-root-pack.cpp unrecorded-selection=3
+tests/conformance/written_refs/subst-partial-satisfaction.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-partial-ttp-params.cpp unrecorded-selection=7
+tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
+tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
+tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
+tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
+tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
+tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
+tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2

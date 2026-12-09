@@ -3167,6 +3167,28 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_subst_region(partial, &spans);
     }
 
+    /// Appends the parse-time `BaseClause` region span of a dependent class
+    /// definition `record` (primary pattern, partial specialization, or member
+    /// class pattern; keys on only; WP-4986).
+    pub fn note_base_clause_region(&mut self, record: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            record,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::BaseClause,
+                index: 0,
+            },
+        );
+    }
+
     /// The function template named `name` (an operator-function-id or
     /// literal-operator-id) that redeclaration lookup in `qualifier` (else the
     /// current scope, including inline namespaces) finds, for an explicit

@@ -217,6 +217,18 @@ impl WrittenRefs {
         self.subst.regions.insert(decl, (start, len));
     }
 
+    /// Appends `span` to `decl`'s recorded region spans without overwriting
+    /// existing spans (e.g. `BaseClause` on a partial specialization that
+    /// already carries `Args` and `Constraint` spans; WP-4986).
+    pub fn append_subst_region(&mut self, decl: DeclId, span: RegionSpan) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let mut spans = self.subst_region_spans(decl).to_vec();
+        spans.push(span);
+        self.set_subst_region(decl, &spans);
+    }
+
     /// Removes any recorded region spans for `decl`, withholding its region
     /// (no account).
     pub fn clear_subst_region(&mut self, decl: DeclId) {
@@ -555,7 +567,7 @@ impl WrittenRefs {
                     if self.has_subst_region_for(first, d.kind) { first } else { return false }
                 }
             }
-            SubstKind::PartialMatch | SubstKind::Deduction => return false,
+            SubstKind::PartialMatch | SubstKind::Deduction | SubstKind::BaseClause => return false,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -2413,6 +2425,7 @@ impl WrittenRefs {
             let mut unlinked_default = 0usize;
             let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
+            let mut unlinked_base = 0usize;
             let mut committed_no_account_delegs = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
@@ -2428,6 +2441,7 @@ impl WrittenRefs {
                         SubstKind::DefaultArg => unlinked_default += 1,
                         SubstKind::NttpType => unlinked_nttp += 1,
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
+                        SubstKind::BaseClause => unlinked_base += 1,
                     }
                 }
             }
@@ -2480,7 +2494,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -3404,10 +3418,14 @@ mod tests {
             (7, RegionPart::ParamType),
             (8, RegionPart::Noexcept),
             (9, RegionPart::Explicit),
+            (10, RegionPart::BaseClause),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(10), None);
+        assert_eq!(RegionPart::from_u8(11), None);
+        assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
+        assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
+        assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));
         for part in [
             RegionPart::ReturnType,
             RegionPart::ParamType,

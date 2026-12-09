@@ -1,0 +1,29 @@
+tok "::L::f" object-like-stringized.cpp:514/1:str(b0..b1)
+tok :: object-like-stringized.cpp:528:b0
+tok L object-like-stringized.cpp:528:b1
+tok :: object-like-stringized.cpp:528:b2
+tok f object-like-stringized.cpp:528:b3
+def object-like-stringized.cpp:432 NAME file dir object-like-stringized.cpp:424..object-like-stringized.cpp:443 = :: L :: f
+def object-like-stringized.cpp:452 STR(x) file dir object-like-stringized.cpp:444..object-like-stringized.cpp:461 = # x
+param object-like-stringized.cpp:452 0 x object-like-stringized.cpp:456 uses b1:str
+def object-like-stringized.cpp:470 XSTR(x) file dir object-like-stringized.cpp:462..object-like-stringized.cpp:484 = STR ( x )
+param object-like-stringized.cpp:470 0 x object-like-stringized.cpp:475 uses b2:plain
+exp object-like-stringized.cpp:514 XSTR def object-like-stringized.cpp:470 end object-like-stringized.cpp:523 args a0=object-like-stringized.cpp:519..object-like-stringized.cpp:523/1
+exp object-like-stringized.cpp:519 NAME def object-like-stringized.cpp:432 parent object-like-stringized.cpp:514 end object-like-stringized.cpp:519
+exp object-like-stringized.cpp:514/1 STR def object-like-stringized.cpp:452 name object-like-stringized.cpp:514:b0 parent object-like-stringized.cpp:514 end object-like-stringized.cpp:514:b3 args a0=object-like-stringized.cpp:514:a0@b2<object-like-stringized.cpp:519:b0..object-like-stringized.cpp:514:a0@b2<?/4
+exp object-like-stringized.cpp:528 NAME def object-like-stringized.cpp:432 end object-like-stringized.cpp:528
+made object-like-stringized.cpp:514/1:str(b0..b1) "::L::f" arg 0
+record complete
+fate object-like-stringized.cpp:437 :: exp object-like-stringized.cpp:519 stringized object-like-stringized.cpp:514/1:str(b0..b1)
+fate object-like-stringized.cpp:437 :: exp object-like-stringized.cpp:528 delivered object-like-stringized.cpp:528:b0
+fate object-like-stringized.cpp:439 L exp object-like-stringized.cpp:519 stringized object-like-stringized.cpp:514/1:str(b0..b1)
+fate object-like-stringized.cpp:439 L exp object-like-stringized.cpp:528 delivered object-like-stringized.cpp:528:b1
+fate object-like-stringized.cpp:440 :: exp object-like-stringized.cpp:519 stringized object-like-stringized.cpp:514/1:str(b0..b1)
+fate object-like-stringized.cpp:440 :: exp object-like-stringized.cpp:528 delivered object-like-stringized.cpp:528:b2
+fate object-like-stringized.cpp:442 f exp object-like-stringized.cpp:519 stringized object-like-stringized.cpp:514/1:str(b0..b1)
+fate object-like-stringized.cpp:442 f exp object-like-stringized.cpp:528 delivered object-like-stringized.cpp:528:b3
+fate object-like-stringized.cpp:478 STR exp object-like-stringized.cpp:514 invoked object-like-stringized.cpp:514/1
+fate object-like-stringized.cpp:481 ( exp object-like-stringized.cpp:514 invoked object-like-stringized.cpp:514/1
+fate object-like-stringized.cpp:483 ) exp object-like-stringized.cpp:514 invoked object-like-stringized.cpp:514/1
+fate object-like-stringized.cpp:519 NAME invoked object-like-stringized.cpp:519
+fates-check received 30 written 34 unrecorded 0 mismatches 0

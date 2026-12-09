@@ -1296,6 +1296,9 @@ fn bind_reference(
         return Err(ConvError::new(DiagId::sema_rvalue_ref_bind_to_lvalue, vec![to_str, from_str]));
     }
     // A direct binding (clang `SK_BindReference`).
+    if s.ast.types.is_function(r_un) && !s.is_dependent_type(to) {
+        s.confirm_written_template_id_routes(e);
+    }
     s.check_null_reference_binding(e);
     let out_vk = vk;
     let target = strip_cv(s, referee);

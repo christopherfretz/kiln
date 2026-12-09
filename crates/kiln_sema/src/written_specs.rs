@@ -9,7 +9,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::DeclName;
-use kiln_ast::types::Nns;
+use kiln_ast::types::{Nns, TypeFlags};
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecMissFrame, SpecRef,
@@ -633,6 +633,10 @@ impl Sema<'_, '_> {
             return;
         }
         let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if (p.spec.is_some() || p.key.is_some()) && self.ovl.template_id_refs.contains_key(&peeled)
+        {
+            self.written_walk_prov.spec_repoints.insert(peeled, (w, p, naming));
+        }
         if r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -705,9 +709,10 @@ impl Sema<'_, '_> {
 
     /// Records the instantiation-time resolution (or failure) of the dependent
     /// field designator at `loc` (WP-4256): a `SpecRef` and/or `SubstRef` row
-    /// when `field` is resolved, an unresolved row (or SFINAE key-scope poison)
-    /// when `field` is `None`, or a `SpecMiss` when the pattern entry is
-    /// missing.
+    /// when `field` is resolved, an unresolved row when `field` is `None` (in
+    /// SFINAE, an unresolved row in the failed attempt's key, so the attempt
+    /// commits rather than being dropped; WP-4979), or a `SpecMiss` when the
+    /// pattern entry is missing.
     pub(crate) fn note_written_spec_designator(
         &mut self,
         loc: Loc,
@@ -747,7 +752,7 @@ impl Sema<'_, '_> {
             }
             None if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_poison(k);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming_class, None);
                 }
             }
             None => {
@@ -982,6 +987,16 @@ impl Sema<'_, '_> {
             (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
         };
         let Some(qid) = target else {
+            // The template arguments of a component the definition already
+            // bound failed (`::lib::id<typename C::iterator>::type`,
+            // `O::In<...>::type`, `decltype(mk())::template In<...>::type`):
+            // that component and every one to its left name what they named
+            // at the definition, so the attempt owes no prefix row, and the
+            // failure is the argument's own lookup row. Poisoning here dropped
+            // the attempt's key (WP-4979, WP-5007).
+            if stop_loc.is_some() && !mark_unresolved && self.qualifier_chain_bound(w, prefix) {
+                return;
+            }
             self.poison_failed_lookup_prefix();
             return;
         };
@@ -1008,6 +1023,96 @@ impl Sema<'_, '_> {
             );
         } else if key.is_none() && mark_unresolved {
             self.note_skip_failed_lookup(qid);
+        }
+    }
+
+    /// True when the failing qualifier component (immediately after `prefix`)
+    /// and every component to its left in `w`'s qualifier chain were bound at
+    /// the definition and none of `prefix` was relooked, so
+    /// [`Self::note_written_spec_qualifiers`] owes no row for the failed
+    /// component or its prefix (WP-4979, WP-5007). A `decltype(...)::` or
+    /// splice head is accepted only when the leftmost component of `prefix` is
+    /// a non-dependent, resolved scope specifier.
+    fn qualifier_chain_bound(&self, w: WrittenRefId, prefix: Option<NnsId>) -> bool {
+        let refs = &self.ast.written_refs;
+        let mut entries = [None; 64];
+        let mut n_entries = 0usize;
+        let mut link = refs.get(w).qualifier;
+        while let QualLink::Entry(qid) = link.link() {
+            if n_entries == entries.len() {
+                return false;
+            }
+            entries[n_entries] = Some(qid);
+            n_entries += 1;
+            link = refs.get(qid).qualifier;
+        }
+        let mut cur = prefix;
+        let mut n_prefix = 0usize;
+        let mut prefix_head = None;
+        while let Some(c) = cur {
+            if n_prefix == 64 || self.templ.relooked_nns.contains(&c) {
+                return false;
+            }
+            prefix_head = Some(c);
+            n_prefix += 1;
+            cur = self.ast.types.nns_prefix(c);
+        }
+        let prefix_entries = match link.link() {
+            QualLink::None => {
+                if prefix_head.is_some_and(|h| matches!(self.ast.types.nns_view(h), Nns::Global)) {
+                    return false;
+                }
+                n_prefix
+            }
+            QualLink::Global => {
+                let Some(h) = prefix_head else { return false };
+                if !matches!(self.ast.types.nns_view(h), Nns::Global) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Specifier => {
+                let Some(h) = prefix_head else { return false };
+                if !self.specifier_nns_head_bound(h) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Entry(_) => return false,
+        };
+        let bound_needed = prefix_entries + 1;
+        if bound_needed > n_entries {
+            return false;
+        }
+        // `entries` is ordered right-to-left, so the leftmost `bound_needed`
+        // entries are the `prefix_entries` components to the left of the
+        // failing template-id plus that failing template-id itself.
+        entries[n_entries - bound_needed..n_entries].iter().all(|slot| {
+            let q = refs.get(slot.expect("populated entry"));
+            q.entity.is_some() && q.flags & REF_DEPENDENT == 0
+        })
+    }
+
+    /// True when `nns` is the leftmost component of a nested-name-specifier
+    /// whose head is a `QualLink::Specifier` (`decltype(...)::` or splice)
+    /// that already resolved to a non-dependent scope at definition time
+    /// (WP-5007).
+    fn specifier_nns_head_bound(&self, nns: NnsId) -> bool {
+        let types = &self.ast.types;
+        let unresolvable = TypeFlags::DEPENDENT_INSTANTIATION
+            | TypeFlags::UNEXPANDED_PACK
+            | TypeFlags::CONTAINS_ERROR
+            | TypeFlags::UNDEDUCED;
+        if types.nns_flags(nns).intersects(unresolvable) {
+            return false;
+        }
+        match types.nns_view(nns) {
+            Nns::Type { prefix: None, ty, .. } => {
+                !types.flags(ty.ty()).intersects(unresolvable)
+                    && (types.as_record(ty).is_some() || types.as_enum(ty).is_some())
+            }
+            Nns::Namespace { prefix: None, .. } | Nns::NamespaceAlias { prefix: None, .. } => true,
+            _ => false,
         }
     }
 
@@ -2655,26 +2760,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records that pattern entry `w` named `entity` (found as `found`)
-    /// for `keys`.
-    fn push_written_spec(
+    fn spec_routes_for_entity(
         &mut self,
         w: WrittenRefId,
-        keys: RowKeys,
+        r: &kiln_ast::written_refs::WrittenRef,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
-    ) -> WrittenPush {
-        let r = *self.ast.written_refs.get(w);
+    ) -> Option<RouteSetId> {
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
         let routes = match naming_class {
-            Some(class) => self.specifier_member_pattern_routes(&r, class, entity, found),
+            Some(class) => self.specifier_member_pattern_routes(r, class, entity, found),
             None => self.qualified_pattern_routes(w, entity),
         };
-        let routes = routes.or_else(|| {
+        routes.or_else(|| {
             entity.and_then(|d| {
-                if let Some(name) = self.unqualified_function_name(&r, d) {
+                if let Some(name) = self.unqualified_function_name(r, d) {
                     Some(self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
                 } else if r.role == RefRole::Expr
                     && r.qualifier.link() == QualLink::None
@@ -2691,7 +2793,77 @@ impl Sema<'_, '_> {
                     None
                 }
             })
-        });
+        })
+    }
+
+    /// Updates the specialization and keyed rows recorded for early-resolved
+    /// template-id `early` when [`Self::retarget_template_id`] resolves it
+    /// against its target type to `to` during instantiation (WP-4964).
+    pub(crate) fn repoint_written_spec(&mut self, early: ExprId, to: ExprId) {
+        let early_peeled = self.written_target_peeled(early);
+        let Some((w, mut p, naming_class)) =
+            self.written_walk_prov.spec_repoints.remove(&early_peeled)
+        else {
+            return;
+        };
+        let to_operand = self.addr_operand(to);
+        let Target::Decl(new, found) = self.written_target(to_operand) else {
+            return;
+        };
+        let r = *self.ast.written_refs.get(w);
+        let new_found = found.filter(|&f| f != new);
+        let new_routes = self.spec_routes_for_entity(w, &r, Some(new), new_found, naming_class);
+        let udir_key = self.ast.first(self.ast.strip_shadow(new_found.unwrap_or(new)));
+        let new_udir = self.ast.written_refs.pattern_udir(w, udir_key);
+        if let Some(old_id) = p.spec
+            && old_id.index() < self.ast.written_refs.spec_len_raw()
+        {
+            let new_id = self.ast.written_refs.update_spec(old_id, |row| {
+                row.entity = Some(new);
+                row.found = new_found;
+                row.routes = new_routes;
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = new_udir;
+                }
+            });
+            self.rekey_scope_twin(old_id, new_id);
+            self.capture_written_memo_row(new_id);
+            p.spec = Some(new_id);
+        }
+        if let Some((k, i)) = p.key {
+            let _ = self.key_scope_update(k, i, |row| {
+                row.entity = Some(new);
+                row.found = new_found;
+                row.routes = new_routes;
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = new_udir;
+                }
+            });
+        }
+        let to_peeled = self.written_target_peeled(to_operand);
+        if self.ovl.template_id_refs.contains_key(&to_peeled) {
+            self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));
+        }
+    }
+
+    /// Records that pattern entry `w` named `entity` (found as `found`)
+    /// for `keys`.
+    fn push_written_spec(
+        &mut self,
+        w: WrittenRefId,
+        keys: RowKeys,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        naming_class: Option<DeclId>,
+    ) -> WrittenPush {
+        let r = *self.ast.written_refs.get(w);
+        let routes = self.spec_routes_for_entity(w, &r, entity, found, naming_class);
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }
 

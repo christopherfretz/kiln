@@ -1,0 +1,51 @@
+tok check nested-stringized.cpp:547:b0
+tok ( nested-stringized.cpp:547:b1
+tok __builtin_expect nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b0
+tok ( nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b1
+tok ! nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b2
+tok ! nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b3
+tok ( nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b4
+tok L nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[0]<nested-stringized.cpp:566
+tok :: nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[1]<nested-stringized.cpp:567
+tok x nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[2]<nested-stringized.cpp:569
+tok ) nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b6
+tok , nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b7
+tok 1 nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b8
+tok ) nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b9
+tok , nested-stringized.cpp:547:b3
+tok "LIKELY(L::x)" nested-stringized.cpp:547:str(b4..b5)
+tok ) nested-stringized.cpp:547:b6
+def nested-stringized.cpp:465 LIKELY(x) file dir nested-stringized.cpp:457..nested-stringized.cpp:501 = __builtin_expect ( ! ! ( x ) , 1 )
+param nested-stringized.cpp:465 0 x nested-stringized.cpp:472 uses b5:plain
+def nested-stringized.cpp:510 EXPECT_TRUE(c) file dir nested-stringized.cpp:502..nested-stringized.cpp:537 = check ( c , # c )
+param nested-stringized.cpp:510 0 c nested-stringized.cpp:522 uses b2:plain b5:str
+exp nested-stringized.cpp:547 EXPECT_TRUE def nested-stringized.cpp:510 end nested-stringized.cpp:571 args a0=nested-stringized.cpp:559..nested-stringized.cpp:571/6
+exp nested-stringized.cpp:559 LIKELY def nested-stringized.cpp:465 parent nested-stringized.cpp:547 end nested-stringized.cpp:570 args a0=nested-stringized.cpp:566..nested-stringized.cpp:570/3
+made nested-stringized.cpp:547:str(b4..b5) "LIKELY(L::x)" arg 0
+record complete
+fate nested-stringized.cpp:475 __builtin_expect exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b0
+fate nested-stringized.cpp:491 ( exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b1
+fate nested-stringized.cpp:492 ! exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b2
+fate nested-stringized.cpp:493 ! exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b3
+fate nested-stringized.cpp:494 ( exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b4
+fate nested-stringized.cpp:496 ) exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b6
+fate nested-stringized.cpp:497 , exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b7
+fate nested-stringized.cpp:499 1 exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b8
+fate nested-stringized.cpp:500 ) exp nested-stringized.cpp:559 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b9
+fate nested-stringized.cpp:525 check exp nested-stringized.cpp:547 delivered nested-stringized.cpp:547:b0
+fate nested-stringized.cpp:530 ( exp nested-stringized.cpp:547 delivered nested-stringized.cpp:547:b1
+fate nested-stringized.cpp:532 , exp nested-stringized.cpp:547 delivered nested-stringized.cpp:547:b3
+fate nested-stringized.cpp:536 ) exp nested-stringized.cpp:547 delivered nested-stringized.cpp:547:b6
+fate nested-stringized.cpp:559 LIKELY invoked nested-stringized.cpp:559
+fate nested-stringized.cpp:559 LIKELY stringized nested-stringized.cpp:547:str(b4..b5)
+fate nested-stringized.cpp:565 ( invoked nested-stringized.cpp:559
+fate nested-stringized.cpp:565 ( stringized nested-stringized.cpp:547:str(b4..b5)
+fate nested-stringized.cpp:566 L delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[0]<nested-stringized.cpp:566
+fate nested-stringized.cpp:566 L stringized nested-stringized.cpp:547:str(b4..b5)
+fate nested-stringized.cpp:567 :: delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[1]<nested-stringized.cpp:567
+fate nested-stringized.cpp:567 :: stringized nested-stringized.cpp:547:str(b4..b5)
+fate nested-stringized.cpp:569 x delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:a0@b5[2]<nested-stringized.cpp:569
+fate nested-stringized.cpp:569 x stringized nested-stringized.cpp:547:str(b4..b5)
+fate nested-stringized.cpp:570 ) invoked nested-stringized.cpp:559
+fate nested-stringized.cpp:570 ) stringized nested-stringized.cpp:547:str(b4..b5)
+fates-check received 39 written 42 unrecorded 0 mismatches 0

@@ -1,0 +1,414 @@
+17:58-17:59  type  'T' -> T@17:16 in=AR::type@17:51
+18:29-18:30  type  'T' -> T@18:16 in=AR@18:26
+18:39-18:40  type  'T' -> T@18:16 in=AR@18:26
+18:32-18:38  template  'void_t' -> void_t@14:26 in=AR@18:26
+18:26-18:28  spec-target  'AR' -> AR@17:40 in=AR@18:26
+18:61-18:62  type  'T' -> T@18:16 in=AR::type@18:54
+19:44-19:45  type  'T' -> T@19:16 in=ar_t@19:25
+19:41-19:43  nns  'AR' -> AR@17:40 in=ar_t@19:25
+19:48-19:52  type  'type' -> (dependent) q=19:41 in=ar_t@19:25 dep-lookup=type-member
+19:48-19:52  type  'type' -> AR<int>::type@18:54 spec=ar_t@19:25
+19:48-19:52  type  'type' -> AR<void>::type@17:51 spec=ar_t@19:25
+19:48-19:52  type  'type' -> AR<int>::type@18:54 key=alias:ar_t@19:25<int>
+19:48-19:52  type  'type' -> AR<void>::type@17:51 key=alias:ar_t@19:25<void>
+22:39-22:40  type  'T' -> T@22:16 in=DArAlias@22:26
+22:47-22:48  type  'T' -> T@22:16 in=DArAlias@22:26
+22:42-22:46  template  'ar_t' -> ar_t@19:25 in=DArAlias@22:26
+22:37-22:38  base  'Y' -> Y@20:35 in=DArAlias@22:26
+23:40-23:41  type  'T' -> T@23:16 in=DArDirect@23:26
+23:55-23:56  type  'T' -> T@23:16 in=DArDirect@23:26
+23:52-23:54  nns  'AR' -> AR@17:40 in=DArDirect@23:26
+23:59-23:63  type  'type' -> (dependent) q=23:52 in=DArDirect@23:26 dep-lookup=type-member
+23:59-23:63  type  'type' -> AR<int>::type@18:54 spec=DArDirect<int>@23:26
+23:59-23:63  type  'type' -> AR<void>::type@17:51 spec=DArDirect<void>@23:26
+23:59-23:63  type  'type' -> AR<int>::type@18:54 key=base-clause:DArDirect@23:26<int>
+23:59-23:63  type  'type' -> AR<void>::type@17:51 key=base-clause:DArDirect@23:26<void>
+23:38-23:39  base  'Y' -> Y@20:35 in=DArDirect@23:26
+26:66-26:67  type  'T' -> T@26:16 in=StructPart::type@26:59
+27:37-27:38  type  'T' -> T@27:16 in=StructPart@27:26
+27:26-27:36  spec-target  'StructPart' -> StructPart@26:40 in=StructPart@27:26
+27:63-27:64  type  'T' -> T@27:16 in=StructPart::type@27:56
+28:52-28:53  type  'T' -> T@28:16 in=sp_t@28:25
+28:41-28:51  nns  'StructPart' -> StructPart@26:40 in=sp_t@28:25
+28:56-28:60  type  'type' -> (dependent) q=28:41 in=sp_t@28:25 dep-lookup=type-member
+28:56-28:60  type  'type' -> StructPart<int *>::type@27:56 spec=sp_t@28:25
+28:56-28:60  type  'type' -> StructPart<int *>::type@27:56 key=alias:sp_t@28:25<int *>
+29:42-29:43  type  'T' -> T@29:16 in=DStructPart@29:26
+29:50-29:51  type  'T' -> T@29:16 in=DStructPart@29:26
+29:45-29:49  template  'sp_t' -> sp_t@28:25 in=DStructPart@29:26
+29:40-29:41  base  'Y' -> Y@20:35 in=DStructPart@29:26
+35:13-35:14  type  'T' -> T@34:16 in=HasM@35:8
+35:32-35:33  nns  'T' -> T@34:16 in=HasM@35:8
+35:35-35:36  type  'm' -> (dependent) q=35:32 in=HasM@35:8 dep-lookup=type-member
+35:35-35:36  type  'm' -> (unresolved) key=partial:HasM@35:8<NoM, void> naming=NoM@38:8 failed
+35:35-35:36  type  'm' -> WithM::m@37:22 key=partial:HasM@35:8<WithM, void>
+35:16-35:22  template  'void_t' -> void_t@14:26 in=HasM@35:8
+35:8-35:12  spec-target  'HasM' -> HasM@33:8 in=HasM@35:8
+35:63-35:64  nns  'T' -> T@34:16 in=HasM::type@35:47
+35:66-35:67  type  'm' -> (dependent) q=35:63 in=HasM::type@35:47 dep-lookup=type-member
+35:66-35:67  type  'm' -> WithM::m@37:22 spec=HasM<WithM>@35:8
+36:49-36:50  type  'T' -> T@36:16 in=has_m_t@36:25
+36:44-36:48  nns  'HasM' -> HasM@33:8 in=has_m_t@36:25
+36:53-36:57  type  'type' -> (dependent) q=36:44 in=has_m_t@36:25 dep-lookup=type-member
+36:53-36:57  type  'type' -> HasM<NoM>::type@33:21 spec=has_m_t@36:25
+36:53-36:57  type  'type' -> HasM<WithM>::type@35:47 spec=has_m_t@36:25
+36:53-36:57  type  'type' -> HasM<NoM>::type@33:21 key=alias:has_m_t@36:25<NoM>
+36:53-36:57  type  'type' -> HasM<WithM>::type@35:47 key=alias:has_m_t@36:25<WithM>
+40:41-40:42  type  'T' -> T@40:16 in=DHasMAlias@40:26
+40:52-40:53  type  'T' -> T@40:16 in=DHasMAlias@40:26
+40:44-40:51  template  'has_m_t' -> has_m_t@36:25 in=DHasMAlias@40:26
+40:39-40:40  base  'Y' -> Y@20:35 in=DHasMAlias@40:26
+41:42-41:43  type  'T' -> T@41:16 in=DHasMDirect@41:26
+41:59-41:60  type  'T' -> T@41:16 in=DHasMDirect@41:26
+41:54-41:58  nns  'HasM' -> HasM@33:8 in=DHasMDirect@41:26
+41:63-41:67  type  'type' -> (dependent) q=41:54 in=DHasMDirect@41:26 dep-lookup=type-member
+41:63-41:67  type  'type' -> HasM<NoM>::type@33:21 spec=DHasMDirect<NoM>@41:26
+41:63-41:67  type  'type' -> HasM<WithM>::type@35:47 spec=DHasMDirect<WithM>@41:26
+41:63-41:67  type  'type' -> HasM<NoM>::type@33:21 key=base-clause:DHasMDirect@41:26<NoM>
+41:63-41:67  type  'type' -> HasM<WithM>::type@35:47 key=base-clause:DHasMDirect@41:26<WithM>
+41:40-41:41  base  'Y' -> Y@20:35 in=DHasMDirect@41:26
+42:43-42:44  type  'T' -> T@42:16 in=DHasMBase@42:26
+42:38-42:42  base  'HasM' -> HasM@33:8 in=DHasMBase@42:26
+46:45-46:47  type  'Ts' -> Ts@46:19 in=ypack_t@46:29
+46:39-46:44  template  'YPack' -> YPack@45:30 in=ypack_t@46:29
+47:44-47:46  type  'Ts' -> Ts@47:19 in=DPack@47:30
+47:38-47:43  base  'YPack' -> YPack@45:30 in=DPack@47:30
+48:51-48:53  type  'Ts' -> Ts@48:19 in=DAliasPack@48:30
+48:43-48:50  base  'ypack_t' -> ypack_t@46:29 in=DAliasPack@48:30
+49:48-49:50  type  'Ts' -> Ts@49:19 in=DPackWrap@49:30
+49:42-49:47  base  'DPack' -> DPack@47:30 in=DPackWrap@49:30
+52:43-52:44  type  'T' -> T@52:16 in=DNonPack@52:26
+52:37-52:42  base  'YPack' -> YPack@45:30 in=DNonPack@52:26
+56:42-56:44  expr  'Ns' -> Ns@56:17 in=DNttp@56:28
+56:36-56:41  base  'YNttp' -> YNttp@55:28 in=DNttp@56:28
+59:58-59:60  template  'TT' -> TT@59:35 in=DTtp@59:46
+59:53-59:57  base  'YTtp' -> YTtp@58:46 in=DTtp@59:46
+62:38-62:40  base  'Bs' -> Bs@62:19 in=Multi@62:30
+64:41-64:43  type  'Ts' -> Ts@64:19 in=KPlusP@64:30
+64:50-64:52  type  'Ts' -> Ts@64:19 in=KPlusP@64:30
+64:45-64:49  template  'ar_t' -> ar_t@19:25 in=KPlusP@64:30
+64:39-64:40  base  'Y' -> Y@20:35 in=KPlusP@64:30
+67:35-67:36  type  'T' -> T@67:16 in=HArAlias@67:53
+67:26-67:34  nns  'DArAlias' -> DArAlias@22:26 in=HArAlias@67:53
+67:39-67:44  expr  'value' -> (dependent) q=67:26 in=HArAlias@67:53 dep-lookup=type-member
+67:39-67:44  expr  'value' -> Y<int, int &&>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<int>@22:26
+67:39-67:44  expr  'value' -> Y<void, void>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<void>@22:26
+67:39-67:44  expr  'value' -> Y<int, int &&>::value@20:57 key=default:HArAlias@67:53<int>#1 naming=DArAlias<int>@22:26
+67:39-67:44  expr  'value' -> Y<void, void>::value@20:57 key=default:HArAlias@67:53<void>#1 naming=DArAlias<void>@22:26
+68:36-68:37  type  'T' -> T@68:16 in=HArDirect@68:54
+68:26-68:35  nns  'DArDirect' -> DArDirect@23:26 in=HArDirect@68:54
+68:40-68:45  expr  'value' -> (dependent) q=68:26 in=HArDirect@68:54 dep-lookup=type-member
+68:40-68:45  expr  'value' -> Y<int, int &&>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<int>@23:26
+68:40-68:45  expr  'value' -> Y<void, void>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<void>@23:26
+68:40-68:45  expr  'value' -> Y<int, int &&>::value@20:57 key=default:HArDirect@68:54<int>#1 naming=DArDirect<int>@23:26
+68:40-68:45  expr  'value' -> Y<void, void>::value@20:57 key=default:HArDirect@68:54<void>#1 naming=DArDirect<void>@23:26
+69:38-69:39  type  'T' -> T@69:16 in=HStructPart@69:56
+69:26-69:37  nns  'DStructPart' -> DStructPart@29:26 in=HStructPart@69:56
+69:42-69:47  expr  'value' -> (dependent) q=69:26 in=HStructPart@69:56 dep-lookup=type-member
+69:42-69:47  expr  'value' -> Y<int *, int>::value@20:57 spec=HStructPart@69:56 naming=DStructPart<int *>@29:26
+69:42-69:47  expr  'value' -> Y<int *, int>::value@20:57 key=default:HStructPart@69:56<int *>#1 naming=DStructPart<int *>@29:26
+70:37-70:38  type  'T' -> T@70:16 in=HHasMAlias@70:55
+70:26-70:36  nns  'DHasMAlias' -> DHasMAlias@40:26 in=HHasMAlias@70:55
+70:41-70:46  expr  'value' -> (dependent) q=70:26 in=HHasMAlias@70:55 dep-lookup=type-member
+70:41-70:46  expr  'value' -> Y<NoM, int>::value@20:57 spec=HHasMAlias@70:55 naming=DHasMAlias<NoM>@40:26
+70:41-70:46  expr  'value' -> Y<WithM, double>::value@20:57 spec=HHasMAlias@70:55 naming=DHasMAlias<WithM>@40:26
+70:41-70:46  expr  'value' -> Y<NoM, int>::value@20:57 key=default:HHasMAlias@70:55<NoM>#1 naming=DHasMAlias<NoM>@40:26
+70:41-70:46  expr  'value' -> Y<WithM, double>::value@20:57 key=default:HHasMAlias@70:55<WithM>#1 naming=DHasMAlias<WithM>@40:26
+71:38-71:39  type  'T' -> T@71:16 in=HHasMDirect@71:56
+71:26-71:37  nns  'DHasMDirect' -> DHasMDirect@41:26 in=HHasMDirect@71:56
+71:42-71:47  expr  'value' -> (dependent) q=71:26 in=HHasMDirect@71:56 dep-lookup=type-member
+71:42-71:47  expr  'value' -> Y<NoM, int>::value@20:57 spec=HHasMDirect@71:56 naming=DHasMDirect<NoM>@41:26
+71:42-71:47  expr  'value' -> Y<WithM, double>::value@20:57 spec=HHasMDirect@71:56 naming=DHasMDirect<WithM>@41:26
+71:42-71:47  expr  'value' -> Y<NoM, int>::value@20:57 key=default:HHasMDirect@71:56<NoM>#1 naming=DHasMDirect<NoM>@41:26
+71:42-71:47  expr  'value' -> Y<WithM, double>::value@20:57 key=default:HHasMDirect@71:56<WithM>#1 naming=DHasMDirect<WithM>@41:26
+72:36-72:37  type  'T' -> T@72:16 in=HHasMBase@72:54
+72:26-72:35  nns  'DHasMBase' -> DHasMBase@42:26 in=HHasMBase@72:54
+72:40-72:45  expr  'value' -> (dependent) q=72:26 in=HHasMBase@72:54 dep-lookup=type-member
+72:40-72:45  expr  'value' -> HasM<NoM>::value@33:51 spec=HHasMBase@72:54 naming=DHasMBase<NoM>@42:26
+72:40-72:45  expr  'value' -> HasM<WithM>::value@35:87 spec=HHasMBase@72:54 naming=DHasMBase<WithM>@42:26
+72:40-72:45  expr  'value' -> HasM<NoM>::value@33:51 key=default:HHasMBase@72:54<NoM>#1 naming=DHasMBase<NoM>@42:26
+72:40-72:45  expr  'value' -> HasM<WithM>::value@35:87 key=default:HHasMBase@72:54<WithM>#1 naming=DHasMBase<WithM>@42:26
+73:32-73:33  type  'T' -> T@73:16 in=HPack@73:55
+73:26-73:31  nns  'DPack' -> DPack@47:30 in=HPack@73:55
+73:41-73:46  expr  'value' -> (dependent) q=73:26 in=HPack@73:55 dep-lookup=type-member
+73:41-73:46  expr  'value' -> YPack<int, int>::value@45:56 spec=HPack@73:55 naming=DPack<int, int>@47:30
+73:41-73:46  expr  'value' -> YPack<int, int>::value@45:56 key=default:HPack@73:55<int>#1 naming=DPack<int, int>@47:30
+74:37-74:38  type  'T' -> T@74:16 in=HAliasPack@74:60
+74:26-74:36  nns  'DAliasPack' -> DAliasPack@48:30 in=HAliasPack@74:60
+74:46-74:51  expr  'value' -> (dependent) q=74:26 in=HAliasPack@74:60 dep-lookup=type-member
+74:46-74:51  expr  'value' -> YPack<double, int>::value@45:56 spec=HAliasPack@74:60 naming=DAliasPack<double, int>@48:30
+74:46-74:51  expr  'value' -> YPack<double, int>::value@45:56 key=default:HAliasPack@74:60<double>#1 naming=DAliasPack<double, int>@48:30
+75:45-75:46  nns  'W' -> W@75:35 in=HEmptyPack@75:64
+75:50-75:55  expr  'value' -> (dependent) q=75:45 in=HEmptyPack@75:64 dep-lookup=type-member
+75:50-75:55  expr  'value' -> YPack<>::value@45:56 spec=HEmptyPack@75:64 naming=DPackWrap<>@49:30
+75:50-75:55  expr  'value' -> YPack<>::value@45:56 key=default:HEmptyPack@75:64<DPackWrap>#1 naming=DPackWrap<>@49:30
+76:35-76:36  type  'T' -> T@76:16 in=HNonPack@76:53
+76:26-76:34  nns  'DNonPack' -> DNonPack@52:26 in=HNonPack@76:53
+76:39-76:44  expr  'value' -> (dependent) q=76:26 in=HNonPack@76:53 dep-lookup=type-member
+76:39-76:44  expr  'value' -> YPack<int, int>::value@45:56 spec=HNonPack@76:53 naming=DNonPack<int>@52:26
+76:39-76:44  expr  'value' -> YPack<int, int>::value@45:56 key=default:HNonPack@76:53<int>#1 naming=DNonPack<int>@52:26
+77:30-77:31  expr  'N' -> N@77:14 in=HNttp@77:51
+77:24-77:29  nns  'DNttp' -> DNttp@56:28 in=HNttp@77:51
+77:37-77:42  expr  'value' -> (dependent) q=77:24 in=HNttp@77:51 dep-lookup=type-member
+77:37-77:42  expr  'value' -> YNttp<4, 1>::value@55:54 spec=HNttp@77:51 naming=DNttp<4, 1>@56:28
+77:37-77:42  expr  'value' -> YNttp<4, 1>::value@55:54 key=default:HNttp@77:51<4>#1 naming=DNttp<4, 1>@56:28
+78:47-78:48  template  'F' -> F@78:32 in=HTtp@78:70
+78:50-78:53  template  'Box' -> Box@57:26 in=HTtp@78:70
+78:42-78:46  nns  'DTtp' -> DTtp@59:46 in=HTtp@78:70
+78:56-78:61  expr  'value' -> (dependent) q=78:42 in=HTtp@78:70 dep-lookup=type-member
+78:56-78:61  expr  'value' -> YTtp<Box, Box>::value@58:71 spec=HTtp@78:70 naming=DTtp<Box, Box>@59:46
+78:56-78:61  expr  'value' -> YTtp<Box, Box>::value@58:71 key=default:HTtp@78:70<Box>#1 naming=DTtp<Box, Box>@59:46
+79:32-79:36  type  'TagA' -> TagA@63:8 in=HMulti@79:73
+79:49-79:50  type  'T' -> T@79:16 in=HMulti@79:73
+79:38-79:48  template  'DAliasPack' -> DAliasPack@48:30 in=HMulti@79:73
+79:26-79:31  nns  'Multi' -> Multi@62:30 in=HMulti@79:73
+79:59-79:64  expr  'value' -> (dependent) q=79:26 in=HMulti@79:73 dep-lookup=type-member
+79:59-79:64  expr  'value' -> YPack<int, int>::value@45:56 spec=HMulti@79:73 naming=Multi<TagA, DAliasPack<int, int>>@62:30
+79:59-79:64  expr  'value' -> YPack<int, int>::value@45:56 key=default:HMulti@79:73<int>#1 naming=Multi<TagA, DAliasPack<int, int>>@62:30
+80:33-80:34  type  'T' -> T@80:16 in=HKPlusP@80:51
+80:26-80:32  nns  'KPlusP' -> KPlusP@64:30 in=HKPlusP@80:51
+80:37-80:42  expr  'value' -> (dependent) q=80:26 in=HKPlusP@80:51 dep-lookup=type-member
+80:37-80:42  expr  'value' -> Y<int, int &&>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<int>@64:30
+80:37-80:42  expr  'value' -> Y<void, void>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<void>@64:30
+80:37-80:42  expr  'value' -> Y<int, int &&>::value@20:57 key=default:HKPlusP@80:51<int>#1 naming=KPlusP<int>@64:30
+80:37-80:42  expr  'value' -> Y<void, void>::value@20:57 key=default:HKPlusP@80:51<void>#1 naming=KPlusP<void>@64:30
+85:26-85:27  type  'S' -> adl_ns::S@84:8 in=(anonymous)@85:27
+87:43-87:44  type  'T' -> T@87:16 in=x@87:45
+87:57-87:66  expr  'check_adl' -> (dependent) in=call_adl@87:34 def=0+adl
+87:57-87:66  expr  'check_adl' -> adl_ns::check_adl@85:16 spec=call_adl<adl_ns::S>@87:34 how=adl adl-ns=adl_ns@83:11 adl-cls=adl_ns::S@84:8 adl-bring=adl_ns@83:11<-adl_ns::S@84:8 routes=adl-ns(adl_ns@83:11->adl_ns::check_adl@85:16)
+87:67-87:68  expr  'x' -> x@87:45 in=call_adl@87:34
+89:19-89:24  spec-target  'en_if' -> en_if@88:25 in=en_if@89:19
+90:49-90:50  expr  'B' -> B@90:15 in=en_if_t@90:24
+90:43-90:48  nns  'en_if' -> en_if@88:25 in=en_if_t@90:24
+90:53-90:57  type  'type' -> (dependent) q=90:43 in=en_if_t@90:24 dep-lookup=type-member
+90:53-90:57  type  'type' -> en_if<true>::type@89:39 spec=en_if_t@90:24
+90:53-90:57  type  'type' -> en_if<true>::type@89:39 key=alias:en_if_t@90:24<true>
+95:13-95:14  type  'T' -> T@94:16 in=BadP@95:8
+95:24-95:32  expr  'call_adl' -> (dependent) in=BadP@95:8 def=1+adl
+95:24-95:32  expr  'call_adl' def=call_adl@87:34
+95:24-95:32  expr  'call_adl' -> call_adl<adl_ns::S>@87:34 found=call_adl@87:34 key=partial:BadP@95:8<adl_ns::S, void> adl-ns=adl_ns@83:11 adl-cls=adl_ns::S@84:8 adl-bring=adl_ns@83:11<-adl_ns::S@84:8 routes=ord(::->call_adl@87:34)
+95:33-95:34  type  'T' -> T@94:16 in=BadP@95:8
+95:16-95:23  template  'en_if_t' -> en_if_t@90:24 in=BadP@95:8
+95:8-95:12  spec-target  'BadP' -> BadP@93:8 in=BadP@95:8
+96:49-96:50  type  'T' -> T@96:16 in=bad_p_t@96:25
+96:44-96:48  nns  'BadP' -> BadP@93:8 in=bad_p_t@96:25
+96:53-96:57  type  'type' -> (dependent) q=96:44 in=bad_p_t@96:25 dep-lookup=type-member
+96:53-96:57  type  'type' -> BadP<adl_ns::S>::type@95:48 spec=bad_p_t@96:25
+96:53-96:57  type  'type' -> BadP<adl_ns::S>::type@95:48 key=alias:bad_p_t@96:25<adl_ns::S>
+98:44-98:45  type  'T' -> T@98:16 in=DBadDirect@98:26
+98:39-98:43  base  'BadP' -> BadP@93:8 in=DBadDirect@98:26
+99:38-99:39  type  'T' -> T@99:16 in=DBadArg@99:26
+99:55-99:56  type  'T' -> T@99:16 in=DBadArg@99:26
+99:50-99:54  nns  'BadP' -> BadP@93:8 in=DBadArg@99:26
+99:59-99:63  type  'type' -> (dependent) q=99:50 in=DBadArg@99:26 dep-lookup=type-member
+99:59-99:63  type  'type' -> BadP<adl_ns::S>::type@95:48 spec=DBadArg<adl_ns::S>@99:26
+99:59-99:63  type  'type' -> BadP<adl_ns::S>::type@95:48 key=base-clause:DBadArg@99:26<adl_ns::S>
+99:36-99:37  base  'Y' -> Y@20:35 in=DBadArg@99:26
+100:40-100:41  type  'T' -> T@100:16 in=DBadAlias@100:26
+100:51-100:52  type  'T' -> T@100:16 in=DBadAlias@100:26
+100:43-100:50  template  'bad_p_t' -> bad_p_t@96:25 in=DBadAlias@100:26
+100:38-100:39  base  'Y' -> Y@20:35 in=DBadAlias@100:26
+101:37-101:38  type  'T' -> T@101:16 in=HBadDirect@101:55
+101:26-101:36  nns  'DBadDirect' -> DBadDirect@98:26 in=HBadDirect@101:55
+101:41-101:46  expr  'value' -> (dependent) q=101:26 in=HBadDirect@101:55 dep-lookup=type-member
+101:41-101:46  expr  'value' -> BadP<adl_ns::S>::value@95:81 spec=HBadDirect@101:55 naming=DBadDirect<adl_ns::S>@98:26
+101:41-101:46  expr  'value' -> BadP<adl_ns::S>::value@95:81 key=default:HBadDirect@101:55<adl_ns::S>#1 naming=DBadDirect<adl_ns::S>@98:26
+102:34-102:35  type  'T' -> T@102:16 in=HBadArg@102:52
+102:26-102:33  nns  'DBadArg' -> DBadArg@99:26 in=HBadArg@102:52
+102:38-102:43  expr  'value' -> (dependent) q=102:26 in=HBadArg@102:52 dep-lookup=type-member
+102:38-102:43  expr  'value' -> Y<adl_ns::S, double>::value@20:57 spec=HBadArg@102:52 naming=DBadArg<adl_ns::S>@99:26
+102:38-102:43  expr  'value' -> Y<adl_ns::S, double>::value@20:57 key=default:HBadArg@102:52<adl_ns::S>#1 naming=DBadArg<adl_ns::S>@99:26
+103:36-103:37  type  'T' -> T@103:16 in=HBadAlias@103:54
+103:26-103:35  nns  'DBadAlias' -> DBadAlias@100:26 in=HBadAlias@103:54
+103:40-103:45  expr  'value' -> (dependent) q=103:26 in=HBadAlias@103:54 dep-lookup=type-member
+103:40-103:45  expr  'value' -> Y<adl_ns::S, double>::value@20:57 spec=HBadAlias@103:54 naming=DBadAlias<adl_ns::S>@100:26
+103:40-103:45  expr  'value' -> Y<adl_ns::S, double>::value@20:57 key=default:HBadAlias@103:54<adl_ns::S>#1 naming=DBadAlias<adl_ns::S>@100:26
+106:1-106:9  template  'DArAlias' -> DArAlias@22:26 in=warm_ar@106:15
+107:1-107:6  template  'DPack' -> DPack@47:30 in=warm_pack@107:17
+108:32-108:38  nns  'adl_ns' -> adl_ns@83:11 in=warm_bad_alias@108:7 routes=ord(::->adl_ns@83:11)
+108:40-108:41  type  'S' -> adl_ns::S@84:8 q=108:32 in=warm_bad_alias@108:7 routes=qual(adl_ns@83:11->adl_ns::S@84:8)
+108:24-108:31  template  'bad_p_t' -> bad_p_t@96:25 in=warm_bad_alias@108:7
+110:1-110:9  template  'HArAlias' -> HArAlias@67:53 in=h_ar_a1@110:15
+111:1-111:9  template  'HArAlias' -> HArAlias@67:53 in=h_ar_a2@111:16
+112:1-112:10  template  'HArDirect' -> HArDirect@68:54 in=h_ar_d1@112:16
+113:1-113:10  template  'HArDirect' -> HArDirect@68:54 in=h_ar_d2@113:17
+114:1-114:12  template  'HStructPart' -> HStructPart@69:56 in=h_sp@114:20
+115:12-115:17  type  'WithM' -> WithM@37:8 in=h_hm_a1@115:19
+115:1-115:11  template  'HHasMAlias' -> HHasMAlias@70:55 in=h_hm_a1@115:19
+116:12-116:15  type  'NoM' -> NoM@38:8 in=h_hm_a2@116:17
+116:1-116:11  template  'HHasMAlias' -> HHasMAlias@70:55 in=h_hm_a2@116:17
+117:13-117:18  type  'WithM' -> WithM@37:8 in=h_hm_d1@117:20
+117:1-117:12  template  'HHasMDirect' -> HHasMDirect@71:56 in=h_hm_d1@117:20
+118:13-118:16  type  'NoM' -> NoM@38:8 in=h_hm_d2@118:18
+118:1-118:12  template  'HHasMDirect' -> HHasMDirect@71:56 in=h_hm_d2@118:18
+119:11-119:16  type  'WithM' -> WithM@37:8 in=h_hm_b1@119:18
+119:1-119:10  template  'HHasMBase' -> HHasMBase@72:54 in=h_hm_b1@119:18
+120:11-120:14  type  'NoM' -> NoM@38:8 in=h_hm_b2@120:16
+120:1-120:10  template  'HHasMBase' -> HHasMBase@72:54 in=h_hm_b2@120:16
+121:1-121:6  template  'HPack' -> HPack@73:55 in=h_pk@121:12
+122:1-122:11  template  'HAliasPack' -> HAliasPack@74:60 in=h_apk@122:20
+123:12-123:21  template  'DPackWrap' -> DPackWrap@49:30 in=h_epk@123:23
+123:1-123:11  template  'HEmptyPack' -> HEmptyPack@75:64 in=h_epk@123:23
+124:1-124:9  template  'HNonPack' -> HNonPack@76:53 in=h_npk@124:15
+125:1-125:6  template  'HNttp' -> HNttp@77:51 in=h_nttp@125:10
+126:6-126:9  template  'Box' -> Box@57:26 in=h_ttp@126:11
+126:1-126:5  template  'HTtp' -> HTtp@78:70 in=h_ttp@126:11
+127:1-127:7  template  'HMulti' -> HMulti@79:73 in=h_multi@127:13
+128:1-128:8  template  'HKPlusP' -> HKPlusP@80:51 in=h_kp1@128:14
+129:1-129:8  template  'HKPlusP' -> HKPlusP@80:51 in=h_kp2@129:15
+130:12-130:18  nns  'adl_ns' -> adl_ns@83:11 in=h_bad_direct@130:23 routes=ord(::->adl_ns@83:11)
+130:20-130:21  type  'S' -> adl_ns::S@84:8 q=130:12 in=h_bad_direct@130:23 routes=qual(adl_ns@83:11->adl_ns::S@84:8)
+130:1-130:11  template  'HBadDirect' -> HBadDirect@101:55 in=h_bad_direct@130:23
+131:9-131:15  nns  'adl_ns' -> adl_ns@83:11 in=h_bad_arg@131:20 routes=ord(::->adl_ns@83:11)
+131:17-131:18  type  'S' -> adl_ns::S@84:8 q=131:9 in=h_bad_arg@131:20 routes=qual(adl_ns@83:11->adl_ns::S@84:8)
+131:1-131:8  template  'HBadArg' -> HBadArg@102:52 in=h_bad_arg@131:20
+132:11-132:17  nns  'adl_ns' -> adl_ns@83:11 in=h_bad_alias@132:22 routes=ord(::->adl_ns@83:11)
+132:19-132:20  type  'S' -> adl_ns::S@84:8 q=132:11 in=h_bad_alias@132:22 routes=qual(adl_ns@83:11->adl_ns::S@84:8)
+132:1-132:10  template  'HBadAlias' -> HBadAlias@103:54 in=h_bad_alias@132:22
+keys  key=alias:ar_t@19:25<int> rows=1 unaccounted=0
+keys  key=alias:ar_t@19:25<int> root[0]=typename AR<int>::type
+keys  key=alias:ar_t@19:25<void> rows=1 unaccounted=0
+keys  key=alias:ar_t@19:25<void> root[0]=typename AR<void>::type
+keys  key=alias:bad_p_t@96:25<adl_ns::S> rows=1 unaccounted=0
+keys  key=alias:bad_p_t@96:25<adl_ns::S> root[0]=typename BadP<adl_ns::S>::type
+keys  key=alias:en_if_t@90:24<true> rows=1 unaccounted=0
+keys  key=alias:en_if_t@90:24<true> root[0]=typename en_if<true>::type
+keys  key=alias:has_m_t@36:25<NoM> rows=1 unaccounted=0
+keys  key=alias:has_m_t@36:25<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=alias:has_m_t@36:25<NoM> root[0]=typename HasM<NoM>::type
+keys  key=alias:has_m_t@36:25<WithM> rows=1 unaccounted=0
+keys  key=alias:has_m_t@36:25<WithM> root[0]=typename HasM<WithM>::type
+keys  key=alias:sp_t@28:25<int *> rows=1 unaccounted=0
+keys  key=alias:sp_t@28:25<int *> root[0]=typename StructPart<int *>::type
+keys  key=alias:ypack_t@46:29<pack<double, int>...> rows=0 unaccounted=0
+keys  key=alias:ypack_t@46:29<pack<double, int>...> root[0]=YPack<double, int>
+keys  key=alias:ypack_t@46:29<pack<int, int>...> rows=0 unaccounted=0
+keys  key=alias:ypack_t@46:29<pack<int, int>...> root[0]=YPack<int, int>
+keys  key=base-clause:DAliasPack@48:30<pack<double, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DAliasPack@48:30<pack<double, int>...> root[0]=ypack_t<double, int>
+keys  key=base-clause:DAliasPack@48:30<pack<int, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DAliasPack@48:30<pack<int, int>...> root[0]=ypack_t<int, int>
+keys  key=base-clause:DArAlias@22:26<int> rows=0 unaccounted=0
+keys  key=base-clause:DArAlias@22:26<int> root[0]=Y<int, ar_t<int>>
+keys  key=base-clause:DArAlias@22:26<void> rows=0 unaccounted=0
+keys  key=base-clause:DArAlias@22:26<void> root[0]=Y<void, ar_t<void>>
+keys  key=base-clause:DArDirect@23:26<int> rows=1 unaccounted=0
+keys  key=base-clause:DArDirect@23:26<int> root[0]=Y<int, typename AR<int>::type>
+keys  key=base-clause:DArDirect@23:26<void> rows=1 unaccounted=0
+keys  key=base-clause:DArDirect@23:26<void> root[0]=Y<void, typename AR<void>::type>
+keys  key=base-clause:DBadAlias@100:26<adl_ns::S> rows=0 unaccounted=0
+keys  key=base-clause:DBadAlias@100:26<adl_ns::S> root[0]=Y<adl_ns::S, bad_p_t<adl_ns::S>>
+keys  key=base-clause:DBadArg@99:26<adl_ns::S> rows=1 unaccounted=1
+keys  key=base-clause:DBadArg@99:26<adl_ns::S> root[0]=Y<adl_ns::S, typename BadP<adl_ns::S>::type>
+keys  key=base-clause:DBadArg@99:26<adl_ns::S> unaccounted-misses=1
+keys  key=base-clause:DBadDirect@98:26<adl_ns::S> rows=0 unaccounted=0
+keys  key=base-clause:DBadDirect@98:26<adl_ns::S> root[0]=BadP<adl_ns::S>
+keys  key=base-clause:DHasMAlias@40:26<NoM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMAlias@40:26<NoM> root[0]=Y<NoM, has_m_t<NoM>>
+keys  key=base-clause:DHasMAlias@40:26<WithM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMAlias@40:26<WithM> root[0]=Y<WithM, has_m_t<WithM>>
+keys  key=base-clause:DHasMBase@42:26<NoM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMBase@42:26<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=base-clause:DHasMBase@42:26<NoM> root[0]=HasM<NoM>
+keys  key=base-clause:DHasMBase@42:26<WithM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMBase@42:26<WithM> root[0]=HasM<WithM>
+keys  key=base-clause:DHasMDirect@41:26<NoM> rows=1 unaccounted=0
+keys  key=base-clause:DHasMDirect@41:26<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=base-clause:DHasMDirect@41:26<NoM> root[0]=Y<NoM, typename HasM<NoM>::type>
+keys  key=base-clause:DHasMDirect@41:26<WithM> rows=1 unaccounted=0
+keys  key=base-clause:DHasMDirect@41:26<WithM> root[0]=Y<WithM, typename HasM<WithM>::type>
+keys  key=base-clause:DNttp@56:28<pack<4, 1>...> rows=0 unaccounted=0
+keys  key=base-clause:DNttp@56:28<pack<4, 1>...> root[0]=YNttp<4, 1>
+keys  key=base-clause:DPack@47:30<pack<>...> rows=0 unaccounted=0
+keys  key=base-clause:DPack@47:30<pack<>...> root[0]=YPack<>
+keys  key=base-clause:DPack@47:30<pack<int, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DPack@47:30<pack<int, int>...> root[0]=YPack<int, int>
+keys  key=base-clause:DPackWrap@49:30<pack<>...> rows=0 unaccounted=0
+keys  key=base-clause:DPackWrap@49:30<pack<>...> root[0]=DPack<>
+keys  key=base-clause:DTtp@59:46<pack<Box, Box>...> rows=0 unaccounted=0
+keys  key=base-clause:DTtp@59:46<pack<Box, Box>...> root[0]=YTtp<Box, Box>
+keys  key=base-clause:KPlusP@64:30<pack<int>...> rows=0 unaccounted=0
+keys  key=base-clause:KPlusP@64:30<pack<int>...> root[0]=Y<int, ar_t<int>>
+keys  key=base-clause:KPlusP@64:30<pack<void>...> rows=0 unaccounted=0
+keys  key=base-clause:KPlusP@64:30<pack<void>...> root[0]=Y<void, ar_t<void>>
+keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> rows=0 unaccounted=0
+keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> root[0]=TagA
+keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> root[1]=DAliasPack<int, int>
+keys  key=default:HAliasPack@74:60<double>#1 rows=1 unaccounted=0
+keys  key=default:HAliasPack@74:60<double>#1 root[0]=true
+keys  key=default:HArAlias@67:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HArAlias@67:53<int>#1 root[0]=true
+keys  key=default:HArAlias@67:53<void>#1 rows=1 unaccounted=0
+keys  key=default:HArAlias@67:53<void>#1 root[0]=true
+keys  key=default:HArDirect@68:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HArDirect@68:54<int>#1 root[0]=true
+keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0
+keys  key=default:HArDirect@68:54<void>#1 root[0]=true
+keys  key=default:HBadAlias@103:54<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HBadAlias@103:54<adl_ns::S>#1 root[0]=true
+keys  key=default:HBadArg@102:52<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HBadArg@102:52<adl_ns::S>#1 root[0]=true
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 rows=1 unaccounted=1
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 root[0]=true
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 unaccounted-misses=1
+keys  key=default:HEmptyPack@75:64<DPackWrap>#1 rows=1 unaccounted=0
+keys  key=default:HEmptyPack@75:64<DPackWrap>#1 root[0]=true
+keys  key=default:HHasMAlias@70:55<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMAlias@70:55<NoM>#1 root[0]=true
+keys  key=default:HHasMAlias@70:55<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMAlias@70:55<WithM>#1 root[0]=true
+keys  key=default:HHasMBase@72:54<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMBase@72:54<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
+keys  key=default:HHasMBase@72:54<NoM>#1 root[0]=false
+keys  key=default:HHasMBase@72:54<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMBase@72:54<WithM>#1 root[0]=true
+keys  key=default:HHasMDirect@71:56<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMDirect@71:56<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
+keys  key=default:HHasMDirect@71:56<NoM>#1 root[0]=true
+keys  key=default:HHasMDirect@71:56<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMDirect@71:56<WithM>#1 root[0]=true
+keys  key=default:HKPlusP@80:51<int>#1 rows=1 unaccounted=0
+keys  key=default:HKPlusP@80:51<int>#1 root[0]=true
+keys  key=default:HKPlusP@80:51<void>#1 rows=1 unaccounted=0
+keys  key=default:HKPlusP@80:51<void>#1 root[0]=true
+keys  key=default:HMulti@79:73<int>#1 rows=1 unaccounted=0
+keys  key=default:HMulti@79:73<int>#1 root[0]=true
+keys  key=default:HNonPack@76:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HNonPack@76:53<int>#1 root[0]=true
+keys  key=default:HNttp@77:51<4>#1 rows=1 unaccounted=0
+keys  key=default:HNttp@77:51<4>#1 root[0]=true
+keys  key=default:HPack@73:55<int>#1 rows=1 unaccounted=0
+keys  key=default:HPack@73:55<int>#1 root[0]=true
+keys  key=default:HStructPart@69:56<int *>#1 rows=1 unaccounted=0
+keys  key=default:HStructPart@69:56<int *>#1 root[0]=true
+keys  key=default:HTtp@78:70<Box>#1 rows=1 unaccounted=0
+keys  key=default:HTtp@78:70<Box>#1 root[0]=true
+keys  key=partial:AR@18:26<int, void> rows=0 unaccounted=0
+keys  key=partial:AR@18:26<int, void> place=subst:alias:ar_t@19:25<int>
+keys  key=partial:AR@18:26<int, void> place=subst:base-clause:DArDirect@23:26<int>
+keys  key=partial:AR@18:26<int, void> root[0]=int
+keys  key=partial:AR@18:26<int, void> root[1]=void_t<int &&>
+keys  key=partial:BadP@95:8<adl_ns::S, void> rows=1 unaccounted=1
+keys  key=partial:BadP@95:8<adl_ns::S, void> place=spec-entry:base@98:39 in=DBadDirect<adl_ns::S>@98:26
+keys  key=partial:BadP@95:8<adl_ns::S, void> place=subst:alias:bad_p_t@96:25<adl_ns::S>
+keys  key=partial:BadP@95:8<adl_ns::S, void> place=subst:base-clause:DBadArg@99:26<adl_ns::S>
+keys  key=partial:BadP@95:8<adl_ns::S, void> root[0]=adl_ns::S
+keys  key=partial:BadP@95:8<adl_ns::S, void> root[1]=en_if_t<call_adl(adl_ns::S{})>
+keys  key=partial:BadP@95:8<adl_ns::S, void> unaccounted-misses=1
+keys  key=partial:HasM@35:8<NoM, void> rows=1 unaccounted=0 failed
+keys  key=partial:HasM@35:8<NoM, void> fail=sema_typename_nested_not_found at=35:35
+keys  key=partial:HasM@35:8<NoM, void> place=spec-entry:base@42:38 in=DHasMBase<NoM>@42:26
+keys  key=partial:HasM@35:8<NoM, void> place=subst:alias:has_m_t@36:25<NoM>
+keys  key=partial:HasM@35:8<NoM, void> place=subst:base-clause:DHasMDirect@41:26<NoM>
+keys  key=partial:HasM@35:8<NoM, void> root[0]=NoM
+keys  key=partial:HasM@35:8<NoM, void> root[1]=failed
+keys  key=partial:HasM@35:8<WithM, void> rows=1 unaccounted=0
+keys  key=partial:HasM@35:8<WithM, void> place=spec-entry:base@42:38 in=DHasMBase<WithM>@42:26
+keys  key=partial:HasM@35:8<WithM, void> place=subst:alias:has_m_t@36:25<WithM>
+keys  key=partial:HasM@35:8<WithM, void> place=subst:base-clause:DHasMDirect@41:26<WithM>
+keys  key=partial:HasM@35:8<WithM, void> root[0]=WithM
+keys  key=partial:HasM@35:8<WithM, void> root[1]=void_t<typename WithM::m>
+keys  key=partial:StructPart@27:26<int *, void> rows=0 unaccounted=0
+keys  key=partial:StructPart@27:26<int *, void> place=subst:alias:sp_t@28:25<int *>
+keys  key=partial:StructPart@27:26<int *, void> root[0]=int *
+keys  key=partial:StructPart@27:26<int *, void> root[1]=void

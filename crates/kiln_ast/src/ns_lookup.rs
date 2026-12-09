@@ -2034,12 +2034,27 @@ impl<'a, 'c> View<'a, 'c> {
         if self.cf.is_empty() {
             return false;
         }
+        let adds = self.add_namespaces_of(a);
+        if !adds.is_empty() && self.exact.is_some() && self.rename_layout.is_none() {
+            if !self.removed(a) && self.written_verified_exact(a, None) != Some(true) {
+                return true;
+            }
+            return adds
+                .iter()
+                .any(|&t| self.written_verified_exact(a, Some(self.norm(t))) != Some(true));
+        }
         let w = self.alias_written(a);
         if self.path_unsafe(&w, a, 0) {
-            return true;
+            if self.is_verifying_written(a, None) {
+                return true;
+            }
+            match self.written_verified_exact(a, None) {
+                Some(true) => {}
+                Some(false) | None => return true,
+            }
         }
         let ast = self.ast;
-        self.add_namespaces_of(a).iter().any(|&t| match (t, &w) {
+        adds.iter().any(|&t| match (t, &w) {
             (NsRef::Real(td), Written::Known { global, comps, .. }) => {
                 let first_t = ast.first(td);
                 let same = match self.exact.as_ref().and_then(|exact| exact.placement(a)) {
@@ -8428,20 +8443,27 @@ impl<'a, 'c> View<'a, 'c> {
             return b;
         }
         let ast = self.ast;
-        let b = if ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT) {
-            true
-        } else {
-            match (t, self.directive_written(d)) {
-                (NsRef::Real(td), Written::Known { global, comps, .. }) => {
-                    let first_t = ast.first(td);
-                    self.rehomed_around(first_t).is_empty()
-                        && match self.exact.as_ref().and_then(|exact| exact.placement(d)) {
-                            Some(paste) => self.written_same_at(&comps, global, first_t, paste),
-                            None => self.written_same_from(&comps, global, first_t),
-                        }
-                }
-                _ => false,
+        if ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT) {
+            self.moved_dir_cache.borrow_mut().insert((d, t), true);
+            return true;
+        }
+        if self.is_verifying_written(d, Some(t)) {
+            return false;
+        }
+        if let Some(verified) = self.written_verified_exact(d, Some(t)) {
+            self.moved_dir_cache.borrow_mut().insert((d, t), verified);
+            return verified;
+        }
+        let b = match (t, self.directive_written(d)) {
+            (NsRef::Real(td), Written::Known { global, comps, .. }) => {
+                let first_t = ast.first(td);
+                self.rehomed_around(first_t).is_empty()
+                    && match self.exact.as_ref().and_then(|exact| exact.placement(d)) {
+                        Some(paste) => self.written_same_at(&comps, global, first_t, paste),
+                        None => self.written_same_from(&comps, global, first_t),
+                    }
             }
+            _ => false,
         };
         self.moved_dir_cache.borrow_mut().insert((d, t), b);
         b
@@ -8494,7 +8516,15 @@ impl<'a, 'c> View<'a, 'c> {
         } else {
             self.using_written(d)
         };
-        let b = self.path_unsafe(&w, d, 0);
+        let mut b = self.path_unsafe(&w, d, 0);
+        if b {
+            if self.is_verifying_written(d, None) {
+                return true;
+            }
+            if let Some(verified) = self.written_verified_exact(d, None) {
+                b = !verified;
+            }
+        }
         self.written_cache.borrow_mut().insert(d, b);
         b
     }
@@ -8933,9 +8963,11 @@ impl<'a, 'c> View<'a, 'c> {
                 }
             }
         }
+        let added_verified_exact = self.exact.is_some() && self.rename_layout.is_none();
         for (i, d) in decls.into_iter().enumerate() {
             let Some(t) = ast.using_target(d) else { continue };
-            if !self.cf.is_empty() && self.written_unsafe(d) {
+            let needs_check = !self.cf.is_empty() && (i < kept || !added_verified_exact);
+            if needs_check && self.written_unsafe(d) {
                 self.refuse(NsViewError::Unanswerable(d));
             }
             f(self.norm(NsRef::Real(t)), Some(d), i >= kept || self.layout_held(x, d));
@@ -9765,7 +9797,7 @@ mod tests {
         ast.finish_ns_layout(&sm, &interner, kiln_lex::LexOptions::default(), Vec::new(), None);
         let cf =
             NsCounterfactual { add: &[(NsRef::Real(tu), benign_decl)], ..NsCounterfactual::NONE };
-        let exact = Box::new(ExactPositions::new_for_test(&sm));
+        let exact = Box::new(ExactPositions::new_for_test(&sm, &ast));
         let view = View::init(&ast, &cf, Some(exact)).expect("valid test counterfactual");
         let opts = StableOpts { force_recheck: true, ..StableOpts::LOOKUP };
 

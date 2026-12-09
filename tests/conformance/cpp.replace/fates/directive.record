@@ -1,0 +1,8 @@
+def directive.cpp:332 V file dir directive.cpp:324..directive.cpp:335 = 1
+exp directive.cpp:340 V def directive.cpp:332 end directive.cpp:340 in-directive
+cond directive.cpp:336 if taken cond directive.cpp:339..directive.cpp:341 group directive.cpp:341..directive.cpp:349
+read directive.cpp:336 expanded V directive.cpp:332 at directive.cpp:340 exp directive.cpp:340
+cond directive.cpp:349 endif closes open directive.cpp:336 cond directive.cpp:355..directive.cpp:355
+record complete
+fate directive.cpp:334 1 exp directive.cpp:340 directive directive.cpp:340
+fates-check received 3 written 4 unrecorded 0 mismatches 0

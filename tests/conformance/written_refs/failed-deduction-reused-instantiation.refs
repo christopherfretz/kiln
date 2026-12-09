@@ -26,6 +26,10 @@ spec-miss  76:84 spec=neg::probe@76:24 frame=committed-repeat
 31:42-31:48  expr  'and_fn' -> and_fn<is_int<fn::node *&>>@30:24 found=and_fn@30:24 spec=and_<is_int<fn::node *&>>@31:26 adl-ns= routes=ord(::->and_fn@30:24)
 31:42-31:48  expr  'and_fn' -> and_fn<is_int<int *>>@30:24 found=and_fn@30:24 spec=and_<is_int<int *>>@31:26 adl-ns= routes=ord(::->and_fn@30:24)
 31:42-31:48  expr  'and_fn' -> and_fn<is_int<neg::Tag>>@30:24 found=and_fn@30:24 spec=and_<is_int<neg::Tag>>@31:26 adl-ns= routes=ord(::->and_fn@30:24)
+31:42-31:48  expr  'and_fn' -> and_fn<is_int<const char *&>>@30:24 found=and_fn@30:24 key=base-clause:and_@31:26<is_int<const char *&>> adl-ns= routes=ord(::->and_fn@30:24)
+31:42-31:48  expr  'and_fn' -> and_fn<is_int<fn::node *&>>@30:24 found=and_fn@30:24 key=base-clause:and_@31:26<is_int<fn::node *&>> adl-ns= routes=ord(::->and_fn@30:24)
+31:42-31:48  expr  'and_fn' -> and_fn<is_int<int *>>@30:24 found=and_fn@30:24 key=base-clause:and_@31:26<is_int<int *>> adl-ns= routes=ord(::->and_fn@30:24)
+31:42-31:48  expr  'and_fn' -> and_fn<is_int<neg::Tag>>@30:24 found=and_fn@30:24 key=base-clause:and_@31:26<is_int<neg::Tag>> adl-ns= routes=ord(::->and_fn@30:24)
 32:47-32:48  type  'B' -> B@32:16 in=and_v@32:34
 32:42-32:46  nns  'and_' -> and_@31:26 in=and_v@32:34
 32:51-32:56  expr  'value' -> (dependent) q=32:42 in=and_v@32:34 dep-lookup=type-member
@@ -119,6 +123,18 @@ spec-miss  76:84 spec=neg::probe@76:24 frame=committed-repeat
 79:14-79:17  type  'Tag' -> neg::Tag@75:8 in=(anonymous)@79:17
 80:14-80:19  expr  'probe' -> neg::probe@77:6 in=neg::after@80:6 how=both adl-ns=neg@74:11 adl-cls=neg::Tag@75:8 adl-bring=neg@74:11<-neg::Tag@75:8 routes=ord(neg@74:11->neg::probe@77:6),adl-ns(neg@74:11->neg::probe@77:6)
 80:20-80:23  type  'Tag' -> neg::Tag@75:8 in=neg::after@80:6
+keys  key=base-clause:and_@31:26<is_int<const char *&>> rows=1 unaccounted=0
+keys  key=base-clause:and_@31:26<is_int<const char *&>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
+keys  key=base-clause:and_@31:26<is_int<const char *&>> root[0]=decltype(and_fn<is_int<const char *&>>(0))
+keys  key=base-clause:and_@31:26<is_int<fn::node *&>> rows=1 unaccounted=0
+keys  key=base-clause:and_@31:26<is_int<fn::node *&>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<fn::node *&>>#signature/e1
+keys  key=base-clause:and_@31:26<is_int<fn::node *&>> root[0]=decltype(and_fn<is_int<fn::node *&>>(0))
+keys  key=base-clause:and_@31:26<is_int<int *>> rows=1 unaccounted=0
+keys  key=base-clause:and_@31:26<is_int<int *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
+keys  key=base-clause:and_@31:26<is_int<int *>> root[0]=decltype(and_fn<is_int<int *>>(0))
+keys  key=base-clause:and_@31:26<is_int<neg::Tag>> rows=1 unaccounted=0
+keys  key=base-clause:and_@31:26<is_int<neg::Tag>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<neg::Tag>>#signature/e1
+keys  key=base-clause:and_@31:26<is_int<neg::Tag>> root[0]=decltype(and_fn<is_int<neg::Tag>>(0))
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 rows=2 unaccounted=0 failed
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=29:83
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 place=spec:expr@31:42 in=and_<is_int<const char *&>>@31:26

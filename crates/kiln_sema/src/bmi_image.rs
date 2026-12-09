@@ -199,9 +199,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
 /// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
-/// Version 189 (WP-4987) carries each carried instantiation's caller events
+/// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+/// `RegionPart::BaseClause` region spans for dependent class base-clauses.
+/// Version 190 (WP-4987) carries each carried instantiation's caller events
 /// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 189;
+pub(crate) const IMAGE_VERSION: u32 = 190;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
