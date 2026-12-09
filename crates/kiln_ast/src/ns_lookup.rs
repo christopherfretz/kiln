@@ -53,7 +53,7 @@ pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
     RequalTag, SplitSegment, SplitSide, SplitUsingDirective,
 };
-use exact::{ExactPositions, LookupLimit};
+use exact::{ExactPositions, ExactSite, LookupLimit};
 
 #[path = "ns_lookup_default_reach.rs"]
 mod default_reach;
@@ -1268,10 +1268,10 @@ pub(crate) struct View<'a, 'c> {
     holder_adds: RefCell<HashMap<NsRef, std::rc::Rc<HolderAdds>>>,
     /// [`View::extentless_tags`]'s answer.
     extentless: OnceCell<HashSet<(DeclId, DeclName)>>,
-    /// [`View::visible_from`]'s answers (`None`: not known).
-    visible: RefCell<HashMap<NsRef, Option<std::rc::Rc<HashSet<NsRef>>>>>,
-    /// [`View::visible_from`]'s namespaces being answered.
-    visible_busy: RefCell<HashSet<NsRef>>,
+    /// [`View::visible_from_at`]'s answers (`None`: not known).
+    visible: VisibleMemo,
+    /// [`View::visible_from_at`]'s `(namespace, limit)` pairs being answered.
+    visible_busy: RefCell<HashSet<(NsRef, Option<LookupLimit>)>>,
     /// The written-reference entries of using-directives' namespace names
     /// and namespace aliases' targets, when the table has grown since the
     /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
@@ -1536,8 +1536,12 @@ pub(crate) struct StandingIndex {
 }
 
 /// [`View::scope_names`]'s type.
-type ScopeNames =
-    RefCell<HashMap<(NsRef, DeclName, Friends, bool), Option<std::rc::Rc<Vec<NsRef>>>>>;
+type ScopeNames = RefCell<
+    HashMap<(NsRef, DeclName, Option<LookupLimit>, Friends, bool), Option<std::rc::Rc<Vec<NsRef>>>>,
+>;
+/// [`View::visible`]'s type.
+type VisibleMemo =
+    RefCell<HashMap<(NsRef, Option<LookupLimit>), Option<std::rc::Rc<HashSet<NsRef>>>>>;
 /// [`View::standing_memo`]'s type.
 type StandingMemo = RefCell<HashMap<(NsRef, DeclName, Friends), std::rc::Rc<StandingIndex>>>;
 /// [`View::stable_memo`]'s type.
@@ -3346,7 +3350,7 @@ impl<'a, 'c> View<'a, 'c> {
             .get(&name)
             .and_then(|moved| {
                 moved.iter().find_map(|&(i, at, d)| {
-                    (!self.moved_elaborated_use(table.uses[i], at, false)).then_some(d)
+                    (!self.moved_elaborated_use(table.uses[i], at, false, Some(d))).then_some(d)
                 })
             })
             .or_else(|| {
@@ -3450,7 +3454,13 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// L-tag's two arms. E1 also needs the upper bound if F applies.
-    fn moved_elaborated_use(&self, use_: ElaboratedUse, at: NsRef, same_entity: bool) -> bool {
+    fn moved_elaborated_use(
+        &self,
+        use_: ElaboratedUse,
+        at: NsRef,
+        same_entity: bool,
+        owner: Option<DeclId>,
+    ) -> bool {
         let ast = self.ast;
         let entity = ast.first(ast.strip_shadow(Self::elaborated_decl(use_)));
         let co_pasted = self.is_tag(entity)
@@ -3458,10 +3468,13 @@ impl<'a, 'c> View<'a, 'c> {
                 .redecls_of(entity)
                 .all(|r| self.in_remove(r) && self.add_namespaces_of(r) == [at]);
         let introduces = matches!(use_.outcome, ElaboratedOutcome::Declared(_));
+        let limit = owner.and_then(|d| self.moved_site(d, use_.site));
         if !(introduces && co_pasted) && self.frozen_tag_from(entity, at) {
-            return !same_entity || self.sole_tag_on_chain(entity, at);
+            return !same_entity || self.sole_tag_on_chain_at(entity, at, limit);
         }
-        co_pasted && self.no_enclosing_bases(use_.context) && self.sole_tag_on_chain(entity, at)
+        co_pasted
+            && self.no_enclosing_bases(use_.context)
+            && self.sole_tag_on_chain_at(entity, at, limit)
     }
 
     /// L-kept. A surviving declaration and route keep lookup nonempty.
@@ -3510,47 +3523,68 @@ impl<'a, 'c> View<'a, 'c> {
                 if self.ast.enclosing_namespace_by_ctx(use_.context) != use_.namespace {
                     return false;
                 }
-                // Even with no new edges or tag additions, an enclosing
-                // directive can now read a different namespace alias.
-                self.visible_from(NsRef::Real(use_.namespace))
+                // Per [namespace.udir]/2, only using-directives preceding
+                // `use_` affect lookup at `use_`; a directive written later in
+                // the opening does not make its target visible here.
+                let limit = Some(LookupLimit::BeforeDeclIndex(use_.before));
+                self.visible_from_at(NsRef::Real(use_.namespace), limit)
                     .is_some_and(|visible| added.is_none_or(|added| added.is_disjoint(&visible)))
             }
         }
     }
 
-    /// True when unqualified lookup from namespace `t` searches namespace
-    /// `n` in the view ([`View::visible_from`]); when that is not known,
-    /// when `n` is `t` or encloses it.
-    fn sees_from(&self, n: NsRef, t: NsRef) -> bool {
-        match self.visible_from(t) {
+    /// True when unqualified lookup at added declaration `d`'s destination `t`
+    /// is guaranteed to search namespace `n` ([namespace.udir]/2): at `d`'s
+    /// exact paste location when known, or before `t`'s first opening when
+    /// unplaced (so a later directive inside `t` cannot hide a potential new
+    /// tag declaration from `ΔNames`).
+    fn sees_from_for_add(&self, n: NsRef, t: NsRef, d: DeclId) -> bool {
+        let limit = if let Some(exact) = self.exact.as_ref()
+            && let Some(paste) = exact.placement(self.anchor(d))
+        {
+            Some(LookupLimit::Site(ExactSite::moved_at(paste, paste, self.anchor(d))))
+        } else if let NsRef::Real(td) = t {
+            Some(LookupLimit::Decl(self.ast.first(td)))
+        } else {
+            return self.encloses_in_view(n, t);
+        };
+        match self.visible_from_at(t, limit) {
             Some(v) => v.contains(&n),
             None => self.encloses_in_view(n, t),
         }
     }
 
-    /// The namespaces unqualified lookup from namespace `t` searches in
-    /// the view, wherever the view places a declaration: `t` and the
-    /// namespaces enclosing it, each with its inline namespaces and the
-    /// namespaces its using-directives nominate, transitively
-    /// ([namespace.udir]/2). `None` when reading a using-directive meets a
-    /// refusal, or while the same question is being answered. Cached per
-    /// query; O(namespaces reached) the first time.
-    fn visible_from(&self, t: NsRef) -> Option<std::rc::Rc<HashSet<NsRef>>> {
-        if let Some(x) = self.visible.borrow().get(&t) {
+    /// The namespaces unqualified lookup from namespace `t` searches in the
+    /// view up to `limit` (`t` and the namespaces enclosing it, each with its
+    /// inline namespaces and the namespaces its using-directives before `limit`
+    /// nominate, transitively, [namespace.udir]/2). `None` when reading a
+    /// using-directive meets a refusal, or while the same question is being
+    /// answered. Cached per `(t, limit)` per query.
+    fn visible_from_at(
+        &self,
+        t: NsRef,
+        limit: Option<LookupLimit>,
+    ) -> Option<std::rc::Rc<HashSet<NsRef>>> {
+        let key = (t, limit);
+        if let Some(x) = self.visible.borrow().get(&key) {
             return x.clone();
         }
-        if !self.visible_busy.borrow_mut().insert(t) {
+        if !self.visible_busy.borrow_mut().insert(key) {
             return None;
         }
-        let v = self.namespaces_searched(t).map(std::rc::Rc::new);
-        self.visible_busy.borrow_mut().remove(&t);
-        self.visible.borrow_mut().insert(t, v.clone());
+        let v = self.namespaces_searched_at(t, limit).map(std::rc::Rc::new);
+        self.visible_busy.borrow_mut().remove(&key);
+        self.visible.borrow_mut().insert(key, v.clone());
         v
     }
 
-    /// [`View::visible_from`] uncached; the outer query's refusal state is
+    /// [`View::visible_from_at`] uncached; the outer query's refusal state is
     /// kept apart.
-    fn namespaces_searched(&self, t: NsRef) -> Option<HashSet<NsRef>> {
+    fn namespaces_searched_at(
+        &self,
+        t: NsRef,
+        limit: Option<LookupLimit>,
+    ) -> Option<HashSet<NsRef>> {
         let saved_fail = self.fail.take();
         let saved_unplaced = self.unplaced.replace(false);
         let saved_max = self.seen_max.get();
@@ -3576,7 +3610,7 @@ impl<'a, 'c> View<'a, 'c> {
                     queue.push(y);
                 }
             }
-            self.edges(x, None, &mut |y, _| {
+            self.edges(x, limit, &mut |y, _| {
                 if seen.insert(y) {
                     queue.push(y);
                 }
@@ -4218,23 +4252,7 @@ impl<'a, 'c> View<'a, 'c> {
                     return Err(rule::K_BASE_NAME);
                 }
             } else {
-                let Some(parent) = ast.semantic_parent(entity) else {
-                    return Err(rule::K_BASE_NAME);
-                };
-                let pk = ast.decls.get(parent).kind();
-                if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
-                    && !ast.is_transparent(parent)
-                {
-                    if wref.found.is_some()
-                        || !wref
-                            .enclosing
-                            .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
-                    {
-                        return Err(rule::K_BASE_NAME);
-                    }
-                } else if !self.sole_on_chain_with(entity, place, true, friends, false) {
-                    return Err(rule::K_BASE_NAME);
-                }
+                self.check_moved_base_binding(wref, entity, place, friends)?;
             }
             match next_id {
                 Some(q) => {
@@ -4245,6 +4263,41 @@ impl<'a, 'c> View<'a, 'c> {
             }
         }
         Err(rule::K_BASE_NAME)
+    }
+
+    fn check_moved_base_binding(
+        &self,
+        wref: &crate::written_refs::WrittenRef,
+        entity: DeclId,
+        place: NsRef,
+        friends: Friends,
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let Some(parent) = ast.semantic_parent(entity) else {
+            return Err(rule::K_BASE_NAME);
+        };
+        let pk = ast.decls.get(parent).kind();
+        if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+            && !ast.is_transparent(parent)
+        {
+            if wref.found.is_some()
+                || !wref
+                    .enclosing
+                    .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+            {
+                return Err(rule::K_BASE_NAME);
+            }
+            return Ok(());
+        }
+        let moved_limit = wref.enclosing.and_then(|enc| {
+            let written =
+                self.exact.as_ref().map_or(wref.range.lo, |e| e.sm.expansion_loc(wref.range.lo));
+            self.moved_site(enc, written)
+        });
+        if !self.sole_on_chain_with_limit(entity, place, true, friends, false, moved_limit) {
+            return Err(rule::K_BASE_NAME);
+        }
+        Ok(())
     }
 
     /// Memoized closed base hierarchy `H` for class definition `root_def`.
@@ -4589,6 +4642,7 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(rule::VALUE);
             }
             self.row_rule(
+                d,
                 moved,
                 place,
                 wref,
@@ -4709,7 +4763,7 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(rule::E2);
             }
             if self.tag_name_stable(use_.name).is_err()
-                || (moved && !self.moved_elaborated_use(use_, place, true))
+                || (moved && !self.moved_elaborated_use(use_, place, true, Some(d)))
             {
                 return Err(rule::E1);
             }
@@ -5023,6 +5077,7 @@ impl<'a, 'c> View<'a, 'c> {
     #[allow(clippy::too_many_arguments)]
     fn row_rule(
         &self,
+        owner: DeclId,
         moved: bool,
         place: NsRef,
         wref: &crate::written_refs::WrittenRef,
@@ -5096,44 +5151,17 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(rule::DELTA);
             }
         } else {
-            // An unqualified name read again at `place`.
-            let Some(parent) = ast.semantic_parent(entity) else { return Err(rule::CHAIN) };
-            let elaborated =
-                elaborated_use.is_some() || (self.layout_evidence().is_none() && elaborated);
-            if elaborated {
-                // E1 needs the same entity as well as the same tag set.
-                let proved = if let Some(use_) = elaborated_use {
-                    self.moved_elaborated_use(use_, place, true)
-                } else {
-                    self.frozen_tag_from(ast.strip_shadow(entity), place)
-                        && self.sole_tag_on_chain(entity, place)
-                };
-                if !proved {
-                    return Err(rule::E1);
-                }
-            }
-            let pk = ast.decls.get(parent).kind();
-            if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
-                && !ast.is_transparent(parent)
-            {
-                // A direct member of a class around the name (rule K: no
-                // bases, not templated) is found in that class's scope,
-                // before any namespace.
-                if !wref
-                    .enclosing
-                    .is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
-                {
-                    return Err(rule::CHAIN);
-                }
-                tally(arm::K_MEMBER);
-            } else if (!elaborated || friends == Friends::Detached)
-                && !self.sole_on_chain_with(entity, place, elaborated || must_find, friends, false)
-            {
-                return Err(rule::CHAIN);
-            }
-            if elaborated {
-                tally(arm::E1);
-            }
+            self.row_rule_moved_unqual(
+                owner,
+                place,
+                wref,
+                exp_pos,
+                entity,
+                elaborated,
+                elaborated_use,
+                friends,
+                must_find,
+            )?;
         }
         if wref.role == RefRole::Nns && matches!(ast.decls.get(entity).kind(), DeclKind::Namespace)
         {
@@ -5141,6 +5169,66 @@ impl<'a, 'c> View<'a, 'c> {
             return Ok(());
         }
         self.type_id(entity, 0, friends)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal continuation of row_rule")]
+    fn row_rule_moved_unqual(
+        &self,
+        owner: DeclId,
+        place: NsRef,
+        wref: &crate::written_refs::WrittenRef,
+        exp_pos: Loc,
+        entity: DeclId,
+        elaborated: bool,
+        elaborated_use: Option<ElaboratedUse>,
+        friends: Friends,
+        must_find: bool,
+    ) -> Result<(), &'static str> {
+        let ast = self.ast;
+        let Some(parent) = ast.semantic_parent(entity) else { return Err(rule::CHAIN) };
+        let moved_limit = self.moved_site(owner, exp_pos);
+        let elaborated =
+            elaborated_use.is_some() || (self.layout_evidence().is_none() && elaborated);
+        if elaborated {
+            // E1 needs the same entity as well as the same tag set.
+            let proved = if let Some(use_) = elaborated_use {
+                self.moved_elaborated_use(use_, place, true, Some(owner))
+            } else {
+                self.frozen_tag_from(ast.strip_shadow(entity), place)
+                    && self.sole_tag_on_chain_at(entity, place, moved_limit)
+            };
+            if !proved {
+                return Err(rule::E1);
+            }
+        }
+        let pk = ast.decls.get(parent).kind();
+        if !matches!(pk, DeclKind::Namespace | DeclKind::TranslationUnit)
+            && !ast.is_transparent(parent)
+        {
+            // A direct member of a class around the name (rule K: no
+            // bases, not templated) is found in that class's scope,
+            // before any namespace.
+            if !wref.enclosing.is_some_and(|enc| self.declared_within(enc, parent) || enc == parent)
+            {
+                return Err(rule::CHAIN);
+            }
+            tally(arm::K_MEMBER);
+        } else if (!elaborated || friends == Friends::Detached)
+            && !self.sole_on_chain_with_limit(
+                entity,
+                place,
+                elaborated || must_find,
+                friends,
+                false,
+                moved_limit,
+            )
+        {
+            return Err(rule::CHAIN);
+        }
+        if elaborated {
+            tally(arm::E1);
+        }
+        Ok(())
     }
 
     /// Table A, `Injected`: the unqualified injected-class-name of a
@@ -5392,22 +5480,41 @@ impl<'a, 'c> View<'a, 'c> {
         Err(rule::CONTENT)
     }
 
-    /// The tag-layout proof uses type-only lookup. Friend declarators
-    /// also run their ordinary declarator-scope check.
-    fn sole_tag_on_chain(&self, entity: DeclId, place: NsRef) -> bool {
-        self.sole_on_chain_with(entity, place, true, Friends::Attached, true)
+    /// Exact placement site for a moved declaration when the view knows its
+    /// paste location (`NamespaceLookupAt::with_placements`), so directives
+    /// written later in the destination opening do not affect it
+    /// ([namespace.udir]/2).
+    fn moved_site(&self, d: DeclId, written: Loc) -> Option<LookupLimit> {
+        let anchor = self.anchor(d);
+        let paste = self.exact.as_ref()?.placement(anchor)?;
+        Some(LookupLimit::Site(ExactSite::moved_at(paste, written, anchor)))
     }
 
-    /// End-of-unit upper bound: no enclosing namespace may reach a
-    /// competing entity. A plain tag use must retain a type; elaborated
-    /// lookup ignores non-types ([basic.lookup.elab]).
-    fn sole_on_chain_with(
+    /// The tag-layout proof uses type-only lookup. Friend declarators
+    /// also run their ordinary declarator-scope check.
+    fn sole_tag_on_chain_at(
+        &self,
+        entity: DeclId,
+        place: NsRef,
+        limit: Option<LookupLimit>,
+    ) -> bool {
+        self.sole_on_chain_with_limit(entity, place, true, Friends::Attached, true, limit)
+    }
+
+    /// Upper bound on enclosing-chain lookup (at `limit` when a known site
+    /// restricts visible declarations and using-directives per
+    /// [namespace.udir]/2, or end-of-unit when `limit` is `None`): no enclosing
+    /// namespace may reach a competing entity. A plain tag use (and any
+    /// positioned site check) must retain a found entity; elaborated lookup
+    /// ignores non-types ([basic.lookup.elab]).
+    fn sole_on_chain_with_limit(
         &self,
         entity: DeclId,
         place: NsRef,
         must_find: bool,
         friends: Friends,
         types_only: bool,
+        limit: Option<LookupLimit>,
     ) -> bool {
         let ast = self.ast;
         let target = self.entity_of(NsRef::Real(entity));
@@ -5415,12 +5522,13 @@ impl<'a, 'c> View<'a, 'c> {
         let mut scope = Some(place);
         let mut found_any = false;
         // A plain spelling of a namespace tag must still name a type
-        // in a signature. The layout rule only concerns tag creation.
-        let must_find = must_find || self.is_tag(entity);
+        // in a signature, and a positioned paste must actually see the target
+        // before its site.
+        let must_find = must_find || self.is_tag(entity) || limit.is_some();
         for _ in 0..CHAIN_BOUND {
             step(1);
             let Some(x) = scope else { return found_any || !must_find };
-            match self.scope_entities(x, name, friends, types_only) {
+            match self.scope_entities_at(x, name, limit, friends, types_only) {
                 Some(found) if found.iter().all(|&f| f == target) => {
                     found_any |= !found.is_empty();
                 }
@@ -5733,23 +5841,26 @@ impl<'a, 'c> View<'a, 'c> {
     /// inline sets included), or `None` when reading them meets a
     /// refusal. Cached per query; the outer query's refusal state is
     /// kept apart.
+    /// [`View::scope_entities_at`] with explicit [`Friends`] mode and no
+    /// position limit (WP-4001).
     pub(crate) fn scope_entities_with(
         &self,
         n: NsRef,
         name: DeclName,
         friends: Friends,
     ) -> Option<std::rc::Rc<Vec<NsRef>>> {
-        self.scope_entities(n, name, friends, false)
+        self.scope_entities_at(n, name, None, friends, false)
     }
 
-    fn scope_entities(
+    fn scope_entities_at(
         &self,
         n: NsRef,
         name: DeclName,
+        limit: Option<LookupLimit>,
         friends: Friends,
         types_only: bool,
     ) -> Option<std::rc::Rc<Vec<NsRef>>> {
-        let key = (n, name, friends, types_only);
+        let key = (n, name, limit, friends, types_only);
         if let Some(x) = self.scope_names.borrow().get(&key) {
             return x.clone();
         }
@@ -5765,7 +5876,7 @@ impl<'a, 'c> View<'a, 'c> {
             self.own_set(
                 x,
                 name,
-                None,
+                limit,
                 &|d| !types_only || self.type_entry(d),
                 friends,
                 &mut |decl, _| {
@@ -5775,7 +5886,7 @@ impl<'a, 'c> View<'a, 'c> {
                     }
                 },
             );
-            self.edges(x, None, &mut |y, _| {
+            self.edges(x, limit, &mut |y, _| {
                 if seen.insert(y) {
                     queue.push(y);
                 }
@@ -6064,7 +6175,11 @@ impl<'a, 'c> View<'a, 'c> {
                         Carry::Removed => false,
                         Carry::AddedTo(t) => {
                             !self.added_to(t, e)
-                                && !self.sees_from(NsRef::Real(semantic_namespace(ast, e)), t)
+                                && !self.sees_from_for_add(
+                                    NsRef::Real(semantic_namespace(ast, e)),
+                                    t,
+                                    d,
+                                )
                         }
                     };
                     if declares {
@@ -6602,6 +6717,17 @@ impl<'a, 'c> View<'a, 'c> {
             if wref.qualifier.link() != QualLink::None {
                 continue;
             }
+            let site_limit = if self.is_moved(fd) {
+                self.moved_site(fd, pos)
+            } else if self
+                .exact
+                .as_ref()
+                .is_some_and(|e| pos.is_file() && e.sm.offset_of(pos).is_some())
+            {
+                Some(LookupLimit::Site(ExactSite::kept_at(pos)))
+            } else {
+                None
+            };
             if require_n_prime_chain && wref.how != crate::written_refs::RefLookup::Injected {
                 let Some(parent) = ast.semantic_parent(entity) else { return Err(fd) };
                 let pk = ast.decls.get(parent).kind();
@@ -6614,7 +6740,9 @@ impl<'a, 'c> View<'a, 'c> {
                     {
                         return Err(fd);
                     }
-                } else if !self.sole_on_chain_with(entity, n_prime, true, friends, false) {
+                } else if !self
+                    .sole_on_chain_with_limit(entity, n_prime, true, friends, false, site_limit)
+                {
                     return Err(fd);
                 }
             }
@@ -6622,7 +6750,8 @@ impl<'a, 'c> View<'a, 'c> {
             let target = self.entity_of(NsRef::Real(entity));
             for &p in pushed {
                 step(1);
-                let Some(found) = self.scope_entities_with(p, ref_name, friends) else {
+                let Some(found) = self.scope_entities_at(p, ref_name, site_limit, friends, false)
+                else {
                     return Err(fd);
                 };
                 if found.iter().any(|&e| e != target) {
@@ -9666,7 +9795,7 @@ mod tests {
 
         let cf = NsCounterfactual { rehome_ns: &[(n, NsRef::Real(m))], ..NsCounterfactual::NONE };
         let view = View::new_for_test(&ast, &cf);
-        let limit = Some(LookupLimit::Site(exact::ExactSite::test_site(Loc::INVALID)));
+        let limit = Some(LookupLimit::Site(ExactSite::test_site(Loc::INVALID)));
 
         // Trigger check_regrouping while another refusal is already pending.
         // `before_limit` refuses `Unanswerable(f1)` because `n` is rehomed

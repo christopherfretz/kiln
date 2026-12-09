@@ -100,10 +100,12 @@ pub struct PositionedLookup {
 }
 
 /// The declaration order constraint on a lookup. A declaration limit is
-/// used during using-declaration recomputation, a site limit for a rewrite.
+/// used during using-declaration recomputation, a decl-index ceiling for
+/// kept elaborated uses, and a site limit for a rewrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LookupLimit {
     Decl(DeclId),
+    BeforeDeclIndex(u32),
     Site(ExactSite),
     EndOfTu,
 }
@@ -117,10 +119,18 @@ pub(crate) struct ExactSite {
     before_boundary: bool,
 }
 
-#[cfg(test)]
 impl ExactSite {
-    pub(super) fn test_site(at: Loc) -> Self {
+    pub(super) fn moved_at(paste: Loc, written: Loc, moved: DeclId) -> Self {
+        Self { at: paste, written, moved: Some(moved), member_owner: None, before_boundary: false }
+    }
+
+    pub(super) fn kept_at(at: Loc) -> Self {
         Self { at, written: at, moved: None, member_owner: None, before_boundary: false }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_site(at: Loc) -> Self {
+        Self::kept_at(at)
     }
 }
 
@@ -2189,6 +2199,13 @@ impl View<'_, '_> {
     pub(super) fn before_limit(&self, d: DeclId, limit: LookupLimit) -> bool {
         match limit {
             LookupLimit::Decl(l) => self.precedes(d, l),
+            LookupLimit::BeforeDeclIndex(max_idx) => {
+                if !self.cf.rehome_ns.is_empty() && !self.rehomed_around(d).is_empty() {
+                    self.refuse(NsViewError::Unanswerable(d));
+                    return false;
+                }
+                d.index() <= max_idx
+            }
             LookupLimit::Site(site) => {
                 if !self.rehomed_around(d).is_empty() {
                     self.refuse(NsViewError::Unanswerable(d));

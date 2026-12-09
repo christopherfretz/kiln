@@ -1299,13 +1299,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     - **Kept text.** A found type must have a surviving visible
       declaration and route. A use that declared a tag can lose that
       declaration if an edit brings a type with the same name onto its
-      search chain before the use. An unaffected use before the edit
-      front keeps its original decision. An unverified change to a base
-      lookup can affect a kept use even when the edit touches a different
-      name. The route check includes enclosing directives whose written
-      names may bind differently after a namespace or namespace alias
-      edit. The view refuses to read a carrier separately from a tag
-      declaration it introduces.
+      search chain before the use; per `[namespace.udir]/2`, only
+      using-directives preceding the use (`before`) participate in that
+      search chain, so a directive written later in the opening does not
+      make its nominated namespace visible to an earlier use (WP-4984).
+      Similarly, when `ΔNames` checks whether a moved declaration's
+      elaborated-type-specifier can declare a tag anew at its destination,
+      using-directive visibility is bounded by the declaration's paste
+      position when known (and by the destination's first opening when
+      unplaced), so a later directive inside the destination opening never
+      hides a potential new tag declaration (WP-4984). An unaffected use
+      before the edit front keeps its original decision. An unverified
+      change to a base lookup can affect a kept use even when the edit
+      touches a different name. The route check includes enclosing
+      directives whose written names may bind differently after a
+      namespace or namespace alias edit. The view refuses to read a
+      carrier separately from a tag declaration it introduces.
   - Stage 0 uses position-independent L1 and treats a created
     destination's earliest opening as unknown. L1 can refuse a separate
     same-name namespace in a sibling inline namespace, and a created
@@ -1571,7 +1580,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     place, the only entity of its name on the chain of its new
     namespace and each namespace enclosing it in the view (their own
     sets, the namespaces their using-directives nominate included), or
-    is a direct member of a class around it (rule K).
+    is a direct member of a class around it (rule K). When an exact paste
+    location is known (`NamespaceLookupAt::with_placements`), this
+    enclosing-chain check is position-aware (`[namespace.udir]/2`,
+    WP-4984): declarations and using-directives written after the paste
+    location are excluded (so a later directive in the destination
+    opening does not affect an earlier paste, while an earlier directive
+    does), and the target entity must itself be visible at the paste
+    site.
 
     | role | how | rule |
     |---|---|---|
@@ -3359,9 +3375,13 @@ split ADL / overloaded-operator lookups across the translation unit
   `using`-declaration,
   `using enum`, or `using`-directive inside a moved opening can be observed by
   a later retained opening, a later retained out-of-line declaration, a
-  non-moved `using namespace` directive, or a dependent/uncertain/incomplete
-  old-path qualified use targeting that namespace (or any enclosing namespace
-  reached through `inline namespace` parents). Declarations whose entire target
+  non-moved `using namespace` directive, a later (or unpositioned / unconsumed)
+  dependent/uncertain/incomplete old-path qualified use targeting that
+  namespace (or any enclosing namespace reached through `inline namespace`
+  parents), or when a retained opening has a `using`-directive written at or
+  before a dependent use in a selected opening (`[namespace.udir]/2`, WP-4984;
+  a `using`-directive written strictly after a use does not apply to that
+  earlier use). Declarations whose entire target
   set stays in retained openings (including a `using`-declaration placed before
   a later moved overload, `[namespace.udecl]/11`), unrelated namespaces,
   class/block-local declarations carried intact into the new namespace without
@@ -3369,8 +3389,8 @@ split ADL / overloaded-operator lookups across the translation unit
   declarations whose only observers are same-side selected scopes (including
   out-of-line bodies of moved-only entities) with no later retained
   opening/out-of-line declaration, no non-moved `using namespace`, and no
-  dependent/uncertain/incomplete old-path qualified use of their namespace
-  continue to certify.
+  later or unpositioned dependent/uncertain/incomplete old-path qualified use
+  of their namespace continue to certify.
 - The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference
