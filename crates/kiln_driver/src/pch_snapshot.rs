@@ -346,7 +346,18 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// declaration-order exemptions.
 /// Version 275 (WP-4786) carries dependent range-for ordinary routes/udirs/pattern origins
 /// and unit-level `known_divergences` in written references.
-pub(crate) const FORMAT_VERSION: u32 = 275;
+/// Version 276 (WP-4833) adds `VarData::local_index` (`Ast::local_index`).
+/// Version 277 (WP-3930) adds `DeclExtent::locus` for exact declaration-order loci.
+/// Version 278 (WP-4869) adds `TemplateTables::dependent_member_found`.
+/// Version 279 (WP-4920) adds `DiagId::sema_using_decl_empty_pack`.
+/// Version 280 (WP-4929) adds `Sema::std_non_addr_warned` and the non-addressable
+/// `std` function diagnostic ids.
+/// Version 281 (WP-4832) removes `OverloadState::template_id_queued` (replaced by the
+/// transient `SpecialState::pending_tid_uses`).
+/// Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls`.
+/// Version 283 (WP-4854) adds `Sema::member_depr_init`.
+/// Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
+pub(crate) const FORMAT_VERSION: u32 = 284;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -521,7 +532,7 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 
 /// The producer's policy for the closure numbers already stored in the AST.
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
-const CLOSURE_NUMBERING_POLICY: &str = "6";
+const CLOSURE_NUMBERING_POLICY: &str = "7";
 
 /// The producer recorded member-pointer class type patterns (WP-4282).
 const WRITTEN_TYPE_PATTERNS: &str = "written type patterns";

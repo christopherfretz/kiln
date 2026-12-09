@@ -3,7 +3,7 @@
 //!
 //! When the module unit was parsed with the declaration-extent table on,
 //! each record whose declaration has a row carries it, and so does each
-//! parameter of a function record (by its position): its ten locations
+//! parameter of a function record (by its position): its eleven locations
 //! in the image's location space ([`NONE`] for an invalid one) and how
 //! it ends. A declaration inside a body (a local, a lambda's parameter, a
 //! block-scope class and its members, a structured binding, a condition
@@ -40,7 +40,7 @@ use kiln_ast::decl_extents::{
 use kiln_source::{FileId, Loc, Span};
 
 /// The locations of one row, in [`DeclExtent`] field order.
-const LOCS: usize = 10;
+const LOCS: usize = 11;
 
 /// The parameter position of a record's own row.
 const OWN: u32 = NONE;
@@ -129,6 +129,7 @@ fn locs_of(e: &DeclExtent) -> [Loc; LOCS] {
         e.body.lo,
         e.body.hi,
         e.specs_end,
+        e.locus,
     ]
 }
 
@@ -564,6 +565,7 @@ impl Sema<'_, '_> {
                 qual: l(6),
                 body: Span::new(l(7), l(8)),
                 specs_end: l(9),
+                locus: l(10),
                 end: match end & !LATER {
                     1 => DeclEnd::Semi,
                     2 => DeclEnd::Brace,
