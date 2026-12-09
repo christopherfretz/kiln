@@ -22,5 +22,6 @@
 keys  key=default:holder@22:62<n::S>#1 rows=1 unaccounted=0
 keys  key=default:holder@22:62<n::S>#1 root[0]=typename trait<n::S>::type
 keys  key=partial:trait@19:27<n::S, void> rows=2 unaccounted=0
+keys  key=partial:trait@19:27<n::S, void> place=subst:default:holder@22:62<n::S>#1
 keys  key=partial:trait@19:27<n::S, void> root[0]=n::S
 keys  key=partial:trait@19:27<n::S, void> root[1]=decltype(void(pick(val<n::S>())))

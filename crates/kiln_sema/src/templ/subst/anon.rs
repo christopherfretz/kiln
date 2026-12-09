@@ -441,6 +441,10 @@ impl Substituter<'_, '_, '_> {
     /// for its instantiation `spec`, each dependent argument substituted
     /// (clang `InstantiateAttrs`); one whose substitution fails is
     /// dropped (diagnosed).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes dependent attribute operands across alignas and GNU/C++ attrs"
+    )]
     fn subst_attr_nodes(
         &mut self,
         spec: DeclId,
@@ -480,12 +484,19 @@ impl Substituter<'_, '_, '_> {
                         // `alignof` operand, so it is complete; reported
                         // at the attribute (clang `CheckAlignasTypeArgument`
                         // from `instantiateDependentAlignedAttr`).
-                        if !self.sema.check_trait_operand_named(
-                            kiln_ast::expr::TraitKind::AlignOf,
-                            "alignas",
-                            t,
-                            node.loc,
-                            None,
+                        if !self.sema.with_selection_place(
+                            Some(crate::performer::Performer::unswept(
+                                crate::performer::SiteKind::SpecReplay,
+                            )),
+                            |s| {
+                                s.check_trait_operand_named(
+                                    kiln_ast::expr::TraitKind::AlignOf,
+                                    "alignas",
+                                    t,
+                                    node.loc,
+                                    None,
+                                )
+                            },
                         ) {
                             continue;
                         }

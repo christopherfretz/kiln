@@ -51,6 +51,40 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        self.act_on_typeid_with_place(operand, loc, rparen, None)
+    }
+
+    /// [`Self::act_on_typeid`] with an explicit selection performer for
+    /// type-headed `typeid(T)` (`None` emits an on-demand `TypeQuery` row).
+    pub fn act_on_typeid_with_place(
+        &mut self,
+        operand: Result<ExprId, QualType>,
+        loc: Loc,
+        rparen: Loc,
+        performer: Option<crate::performer::Performer>,
+    ) -> ExprId {
+        let expr_form = operand.is_ok();
+        if !expr_form && performer.is_some() {
+            return self.with_collected_selection_place(performer, |s| {
+                s.build_typeid(operand, loc, rparen)
+            });
+        }
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| s.build_typeid(operand, loc, rparen));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
+        }
+        res
+    }
+
+    fn build_typeid(&mut self, operand: Result<ExprId, QualType>, loc: Loc, rparen: Loc) -> ExprId {
         let operand = match operand {
             Ok(e) => Ok(self.resolve_single_overload_candidate(e)),
             Err(t) => Err(t),
@@ -64,7 +98,13 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_typeid_no_rtti, loc);
             return self.recover_err(&kids, loc);
         }
-        if operand.is_ok_and(|e| self.is_err_expr(e) || self.check_overload_use(e)) {
+        // [over.over]/1, [expr.ref]/7.3.2: an unresolved overload set,
+        // objectless member, or bound member function operand cannot
+        // appear without a target (clang's `CheckPlaceholderExpr` in
+        // `BuildCXXTypeId`; WP-4831).
+        if operand.is_ok_and(|e| {
+            self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_overload_use(e)
+        }) {
             return self.recover_err(&kids, loc);
         }
         if let Ok(e) = operand {

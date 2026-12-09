@@ -13,15 +13,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    AdlSet, DeductionExtra, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED,
-    ROUTES_COMPLETE, RefMark, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState,
-    SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SpecUnkeyedKind,
+    AdlSet, AttemptOwner, DeductionExtra, OuterBoundEntry, PatternNode, PlaceIncomplete,
+    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
     SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
-    dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -768,6 +770,546 @@ impl WrittenRefs {
         self.subst.expanded_nodes.iter().copied()
     }
 
+    /// The checked sink for selection-place attempt links (§18.14.12,
+    /// WP-4790 §2.3): the ONLY producer writer of the link maps besides
+    /// rollback, rekey, and the PCH/BMI loaders.
+    ///
+    /// Checks that `place` is live and belongs to `owner`. On a mismatch,
+    /// refuses to insert the link, marks `key` [`PlaceIncomplete::Unplaced`],
+    /// and records `(place, key, owner)` in [`Self::rejected_attempt_links`].
+    /// Returns `true` when accepted (or already present).
+    pub fn link_attempt(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        if !self.subst_keys_on() {
+            return false;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return false;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return false;
+        }
+        if place == SelectionPlace::Subst(key) {
+            return false;
+        }
+        if !self.place_matches_owner(place, owner, &first, &parent_ctx) {
+            self.subst.rejected_attempt_links.push((Some(place), key, owner));
+            self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+            return false;
+        }
+        self.insert_selection_attempt_unchecked(place, key);
+        true
+    }
+
+    /// Whether [`Self::link_attempt`] accepts `place` for an attempt owned by
+    /// `owner`: the sink's liveness and owner check alone, linking nothing.
+    #[must_use]
+    pub fn attempt_place_matches_owner(
+        &self,
+        place: SelectionPlace,
+        owner: AttemptOwner,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        self.place_matches_owner(place, owner, &first, &parent_ctx)
+    }
+
+    /// Batch wrapper around [`Self::link_attempt`].
+    pub fn link_attempts(
+        &mut self,
+        place: SelectionPlace,
+        keys: &[SubstKeyId],
+        owner: AttemptOwner,
+        first: impl Fn(DeclId) -> DeclId,
+        parent_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    ) {
+        if !self.subst_keys_on() || keys.is_empty() {
+            return;
+        }
+        for &key in keys {
+            let _ = self.link_attempt(place, key, owner, &first, &parent_ctx);
+        }
+    }
+
+    /// Records an attempt link rejected before reaching the table (e.g. a stale
+    /// key scope or an invalid restamp at a keyless key-scope close; §18.14.12,
+    /// WP-4790 D6): marks `key` [`PlaceIncomplete::Unplaced`] and appends to
+    /// [`Self::rejected_attempt_links`].
+    pub fn note_rejected_attempt(
+        &mut self,
+        place: Option<SelectionPlace>,
+        key: SubstKeyId,
+        owner: AttemptOwner,
+    ) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        self.subst.rejected_attempt_links.push((place, key, owner));
+        self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+    }
+
+    /// Loader-only helper used by BMI image import to restore a validated
+    /// `(place, key)` link (§18.14.12). Producers MUST use [`Self::link_attempt`].
+    pub fn restore_selection_attempt_link(&mut self, place: SelectionPlace, key: SubstKeyId) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch)
+            || place == SelectionPlace::Subst(key)
+            || !self.is_selection_place_live(place)
+        {
+            return;
+        }
+        self.insert_selection_attempt_unchecked(place, key);
+    }
+
+    fn place_matches_owner(
+        &self,
+        place: SelectionPlace,
+        owner: AttemptOwner,
+        first: &impl Fn(DeclId) -> DeclId,
+        parent_ctx: &impl Fn(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        if !self.is_selection_place_live(place) {
+            return false;
+        }
+        match (owner, place) {
+            (AttemptOwner::Unit, SelectionPlace::Written(_)) => true,
+            (AttemptOwner::Unit, SelectionPlace::TokenLess(tl)) => {
+                self.token_less(tl).spec.is_none()
+            }
+            (AttemptOwner::Entity { entity, .. }, SelectionPlace::Spec(sid)) => {
+                first(self.spec(sid).spec) == first(entity)
+            }
+            (AttemptOwner::Entity { entity, synth_class }, SelectionPlace::TokenLess(tl)) => {
+                let row = self.token_less(tl);
+                if row.role == TokenLessRole::DefaultedCmpMember
+                    && matches!(
+                        row.cause,
+                        super::TokenLessCause::Decl(d) if first(d) == first(entity)
+                    )
+                {
+                    true
+                } else if let Some(cls) = synth_class
+                    && row.role == TokenLessRole::LambdaCapture
+                    && matches!(
+                        row.cause,
+                        super::TokenLessCause::Decl(d)
+                            if parent_ctx(d).is_some_and(|p| first(p) == first(cls))
+                    )
+                {
+                    true
+                } else if let Some(s) = row.spec {
+                    first(s) == first(entity)
+                } else if synth_class.is_some() {
+                    let target = first(entity);
+                    row.holder.is_some_and(|h| first(h) == target)
+                        || matches!(
+                            row.cause,
+                            super::TokenLessCause::Decl(d) if first(d) == target
+                        )
+                } else {
+                    false
+                }
+            }
+            (AttemptOwner::Entity { entity, .. }, SelectionPlace::SpecEntry { spec, .. }) => {
+                first(spec) == first(entity)
+            }
+            (AttemptOwner::Entity { synth_class: Some(cls), .. }, SelectionPlace::Written(w)) => {
+                let target = first(cls);
+                let mut cur = self.get(w).enclosing;
+                for _ in 0..32 {
+                    let Some(d) = cur else { break };
+                    if first(d) == target {
+                        return true;
+                    }
+                    cur = parent_ctx(d);
+                }
+                false
+            }
+            (AttemptOwner::Key { key: Some(k), .. }, SelectionPlace::Subst(p)) => p == k,
+            (AttemptOwner::Key { spec_mark, .. }, SelectionPlace::Spec(sid)) => {
+                sid.index() >= spec_mark
+            }
+            (AttemptOwner::Key { tl_mark, .. }, SelectionPlace::TokenLess(tl)) => {
+                tl.index() >= tl_mark
+            }
+            _ => false,
+        }
+    }
+
+    /// True when `place` is a row that records its selected outcome (a call,
+    /// member, operator, or ud-suffix row with a resolved entity or builtin
+    /// flag; a token-less row that records a selected function/builtin rather
+    /// than an on-demand site anchor or tuple-trait type; or an enclosing
+    /// substitution key). Type rows, `SpecEntry` places, and on-demand site
+    /// rows with `entity=(none)` return `false` (§18.14.12).
+    #[must_use]
+    pub fn place_records_selection(&self, place: SelectionPlace) -> bool {
+        if !self.is_selection_place_live(place) {
+            return false;
+        }
+        match place {
+            SelectionPlace::Written(id) => {
+                let r = self.get(id);
+                matches!(
+                    r.role,
+                    RefRole::Expr | RefRole::Member | RefRole::Operator | RefRole::UdSuffix
+                ) && (r.entity.is_some() || r.flags & REF_BUILTIN != 0)
+            }
+            SelectionPlace::Spec(sid) => {
+                let sr = self.spec(sid);
+                let r = self.get(sr.entry);
+                matches!(
+                    r.role,
+                    RefRole::Expr | RefRole::Member | RefRole::Operator | RefRole::UdSuffix
+                ) && (sr.entity.is_some() || sr.flags & SPEC_BUILTIN != 0)
+            }
+            SelectionPlace::SpecEntry { .. } => false,
+            SelectionPlace::TokenLess(tl) => {
+                let row = self.token_less(tl);
+                if matches!(row.role, TokenLessRole::TupleSize | TokenLessRole::TupleElement) {
+                    return false;
+                }
+                if row.entity.is_some() {
+                    return true;
+                }
+                matches!(
+                    row.role,
+                    TokenLessRole::BuiltinConversion | TokenLessRole::DefaultedCmpMember
+                )
+            }
+            SelectionPlace::Subst(_) => true,
+        }
+    }
+
+    /// Checks whether `place`'s row location matches `head` (accepting either
+    /// `range.lo` or `expr_lo` when `written_range` normalized a cross-space
+    /// macro range). Returns `Some(row_loc)` on mismatch, `None` on match or
+    /// for `SelectionPlace::Subst`.
+    #[must_use]
+    pub fn selection_place_head_mismatch(&self, place: SelectionPlace, head: Loc) -> Option<Loc> {
+        if !self.is_selection_place_live(place) {
+            return None;
+        }
+        match place {
+            SelectionPlace::Written(id) | SelectionPlace::SpecEntry { entry: id, .. } => {
+                let row_loc = self.get(id).range.lo;
+                (row_loc != head && self.expr_lo(id) != Some(head)).then_some(row_loc)
+            }
+            SelectionPlace::Spec(sid) => {
+                let id = self.spec(sid).entry;
+                let row_loc = self.get(id).range.lo;
+                (row_loc != head && self.expr_lo(id) != Some(head)).then_some(row_loc)
+            }
+            SelectionPlace::TokenLess(tl) => {
+                let row_loc = self.token_less(tl).loc;
+                (row_loc != head).then_some(row_loc)
+            }
+            SelectionPlace::Subst(_) => None,
+        }
+    }
+
+    /// Records a link rejected because the linked row's location disagreed
+    /// with the performer's head location (`KILN_VERIFY_WRITTEN_REFS=1`;
+    /// §18.14.12), failing closed to [`PlaceIncomplete::Unplaced`].
+    pub fn note_misheaded_attempt(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+        head: Loc,
+        row_loc: Loc,
+    ) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
+        self.note_place_incomplete(key, PlaceIncomplete::Unplaced);
+    }
+
+    /// Links rejected by the verifier head check (`(place, key, head, row_loc)`).
+    #[inline]
+    pub fn misheaded_attempt_links(&self) -> &[(SelectionPlace, SubstKeyId, Loc, Loc)] {
+        &self.subst.misheaded_attempt_links
+    }
+
+    /// Records the AST/token head location for a carried pattern-place node
+    /// (written only from a `Performer`'s head location, never from a row).
+    #[inline]
+    pub fn note_pattern_head(&mut self, node: PatternNode, head: Loc) {
+        if self.subst_keys_on() && head.is_valid() {
+            self.subst.pattern_heads.insert(node, head);
+        }
+    }
+
+    /// The carried AST/token head location recorded for `node`, if any.
+    #[inline]
+    pub fn pattern_head(&self, node: PatternNode) -> Option<Loc> {
+        self.subst.pattern_heads.get(&node).copied()
+    }
+
+    /// All carried `(PatternNode, Loc)` head entries sorted by node, for carriage.
+    pub fn sorted_pattern_heads(&self) -> Vec<(PatternNode, Loc)> {
+        let mut out: Vec<_> = self.subst.pattern_heads.iter().map(|(&n, &l)| (n, l)).collect();
+        out.sort_unstable_by_key(|&(n, _)| n);
+        out
+    }
+
+    /// Increments the measurement counter of written rows created while a
+    /// declared performer was open in the same home.
+    #[inline]
+    pub fn note_written_row_under_declared_performer(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.written_rows_under_declared_performer =
+                self.subst.written_rows_under_declared_performer.saturating_add(1);
+        }
+    }
+
+    /// Count of written rows created while a declared performer was open in
+    /// the same home.
+    #[inline]
+    pub fn written_rows_under_declared_performer(&self) -> u64 {
+        self.subst.written_rows_under_declared_performer
+    }
+
+    /// Marks `Deduction`/`PartialMatch` key `key` as `PLACE_INCOMPLETE` with
+    /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
+    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+    /// so an exemption never hides a stronger reason.
+    pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let Some(k) = self.subst.keys.get(key.index()) else {
+            return;
+        };
+        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            return;
+        }
+        self.subst
+            .key_place_incomplete
+            .entry(key)
+            .and_modify(|cur| {
+                if reason < *cur {
+                    *cur = reason;
+                }
+            })
+            .or_insert(reason);
+    }
+
+    /// The `PLACE_INCOMPLETE` reason for `key`, if any (§18.14.12).
+    ///
+    /// Combines explicit per-key flags (`Unplaced`, `Unswept*`, `ConstEval`,
+    /// `DeductionGuide`, or carried `UnrecordedSelection`) with the derived
+    /// `UnrecordedSelection` check (a key whose linked places are all rows
+    /// that record no selected function is flagged `UnrecordedSelection`,
+    /// whereas linking any outcome-recording row clears `UnrecordedSelection`).
+    #[inline]
+    pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
+        let explicit = self.subst.key_place_incomplete.get(&key).copied();
+        let places = self.subst_attempt_places(key);
+        if places.is_empty() {
+            return explicit;
+        }
+        if places.iter().any(|&p| self.place_records_selection(p)) {
+            if explicit == Some(PlaceIncomplete::UnrecordedSelection) { None } else { explicit }
+        } else {
+            let derived = PlaceIncomplete::UnrecordedSelection;
+            Some(match explicit {
+                Some(e) if e < derived => e,
+                _ => derived,
+            })
+        }
+    }
+
+    /// True when `key` carries `PLACE_INCOMPLETE` (§18.14.12).
+    #[inline]
+    pub fn is_subst_place_incomplete(&self, key: SubstKeyId) -> bool {
+        self.subst_place_incomplete(key).is_some()
+    }
+
+    /// All `(SubstKeyId, PlaceIncomplete)` flags sorted by key id for
+    /// deterministic serialization.
+    pub fn sorted_place_incomplete(&self) -> Vec<(SubstKeyId, PlaceIncomplete)> {
+        let mut out = Vec::new();
+        for (idx, k) in self.subst.keys.iter().enumerate() {
+            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                continue;
+            }
+            let kid = SubstKeyId::from_index(idx);
+            if let Some(reason) = self.subst_place_incomplete(kid) {
+                out.push((kid, reason));
+            }
+        }
+        out
+    }
+
+    /// Links rejected by [`Self::link_attempt`] due to owner mismatch or
+    /// stale/invalid attempt home.
+    #[inline]
+    pub fn rejected_attempt_links(&self) -> &[(Option<SelectionPlace>, SubstKeyId, AttemptOwner)] {
+        &self.subst.rejected_attempt_links
+    }
+
+    /// Records a hand-over attempt key left unconsumed at the end of its home
+    /// (verified under `KILN_VERIFY_WRITTEN_REFS=1`, §2.3 check 4).
+    pub fn note_dangling_handover(&mut self, loc: Loc, key: SubstKeyId) {
+        if self.subst_keys_on() {
+            self.subst.dangling_handovers.push((loc, key));
+        }
+    }
+
+    /// Unconsumed hand-over attempt keys left when their home ended.
+    #[inline]
+    pub fn dangling_handovers(&self) -> &[(Loc, SubstKeyId)] {
+        &self.subst.dangling_handovers
+    }
+
+    /// Inserts `(place, key)` into both forward and reverse indices if not
+    /// already present (deduplicating against the shorter side in O(1)
+    /// amortized time).
+    pub(super) fn insert_selection_attempt_unchecked(
+        &mut self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) {
+        let already = match (
+            self.subst.attempts_by_place.get(&place),
+            self.subst.places_by_attempt.get(&key),
+        ) {
+            (Some(by_place), Some(by_key)) => {
+                if by_place.len() <= by_key.len() {
+                    by_place.as_slice().contains(&key)
+                } else {
+                    by_key.as_slice().contains(&place)
+                }
+            }
+            _ => false,
+        };
+        if already {
+            return;
+        }
+        self.subst
+            .attempts_by_place
+            .entry(place)
+            .and_modify(|s| s.push_unchecked(key))
+            .or_insert(SmallIds::One(key));
+        self.subst
+            .places_by_attempt
+            .entry(key)
+            .and_modify(|s| s.push_unchecked(place))
+            .or_insert(SmallIds::One(place));
+        if self.subst.key_place_incomplete.get(&key) == Some(&PlaceIncomplete::UnrecordedSelection)
+            && self.place_records_selection(place)
+        {
+            self.subst.key_place_incomplete.remove(&key);
+        }
+    }
+
+    /// Removes all candidate-attempt links attached to dropped `place`.
+    pub(super) fn drop_selection_place(&mut self, place: SelectionPlace) {
+        let Some(keys) = self.subst.attempts_by_place.remove(&place) else {
+            return;
+        };
+        for &key in keys.as_slice() {
+            if let std::collections::hash_map::Entry::Occupied(mut e) =
+                self.subst.places_by_attempt.entry(key)
+                && e.get_mut().remove_item(place)
+            {
+                e.remove();
+            }
+        }
+    }
+
+    /// Moves all candidate-attempt links from deduplicated `from` onto the
+    /// surviving `to` place.
+    pub(super) fn rekey_selection_place(&mut self, from: SelectionPlace, to: SelectionPlace) {
+        if from == to {
+            return;
+        }
+        let Some(keys) = self.subst.attempts_by_place.remove(&from) else {
+            return;
+        };
+        for &key in keys.as_slice() {
+            if let std::collections::hash_map::Entry::Occupied(mut e) =
+                self.subst.places_by_attempt.entry(key)
+                && e.get_mut().remove_item(from)
+            {
+                e.remove();
+            }
+            self.insert_selection_attempt_unchecked(to, key);
+        }
+    }
+
+    /// The `Deduction` and `PartialMatch` keys of candidates tried at
+    /// `place`, in O(1) (§18.14.12, WP-4790).
+    #[inline]
+    pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
+        self.subst.attempts_by_place.get(&place).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
+    /// key `key`, in O(1) (§18.14.12, WP-4790).
+    #[inline]
+    pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
+        self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// Every `(SelectionPlace, SubstKeyId)` link in the table (unordered;
+    /// §18.14.12, WP-4790).
+    pub fn selection_attempt_links(
+        &self,
+    ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId)> + '_ {
+        self.subst
+            .attempts_by_place
+            .iter()
+            .flat_map(|(&place, keys)| keys.as_slice().iter().map(move |&key| (place, key)))
+    }
+
+    /// True when `place` is in bounds and refers to a live entry/row/key.
+    pub fn is_selection_place_live(&self, place: SelectionPlace) -> bool {
+        match place {
+            SelectionPlace::Written(id) => id.index() < self.entries.len(),
+            SelectionPlace::Spec(id) => {
+                self.specs.get(id.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0)
+            }
+            SelectionPlace::TokenLess(id) => {
+                self.token_less.get(id.index()).is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
+            }
+            SelectionPlace::Subst(id) => id.index() < self.subst.keys.len(),
+            SelectionPlace::SpecEntry { entry, .. } => entry.index() < self.entries.len(),
+        }
+    }
+
+    /// All `(SelectionPlace, SubstKeyId)` links, sorted for deterministic
+    /// serialization (§18.14.12, WP-4790).
+    pub fn sorted_selection_attempt_links(&self) -> Vec<(SelectionPlace, SubstKeyId)> {
+        let mut links: Vec<_> = self.selection_attempt_links().collect();
+        links.sort_unstable();
+        links
+    }
+
     /// [`truncate`](Self::truncate)'s part (§18.14.5): a key with a row
     /// whose entry is dropped goes whole, the rows are compacted; an
     /// expanded node whose entry is dropped goes.
@@ -781,13 +1323,15 @@ impl WrittenRefs {
         clippy::many_single_char_names,
         reason = "compacts all parallel keyed-table pools together"
     )]
-    pub(super) fn truncate_subst(&mut self, m: RefMark) {
+    pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
         let n = m.entries as usize;
+        let entries_truncated = n < self.entries.len();
         let t = &mut self.subst;
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
             && t.outer_bound.is_empty()
+            && t.attempts_by_place.is_empty()
         {
             return;
         }
@@ -871,8 +1415,10 @@ impl WrittenRefs {
             }
             false
         };
+        let mut key_remap: Option<Vec<Option<SubstKeyId>>> = None;
         if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
             let gone: Vec<_> = t.keys.iter().enumerate().map(|(i, k)| key_gone(i, k, t)).collect();
+            let mut remap = vec![None; t.keys.len()];
             let mut keys = Vec::with_capacity(t.keys.len());
             let mut rows = Vec::with_capacity(t.rows.len());
             let mut spans = Vec::with_capacity(t.root_spans.len());
@@ -889,6 +1435,7 @@ impl WrittenRefs {
             let mut key_not_reached = Vec::new();
             let mut key_reach_short_spans = HashMap::new();
             let mut key_reach_short = Vec::new();
+            let mut key_place_incomplete = FxHashMap::default();
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
                 if gone[i] {
@@ -896,6 +1443,7 @@ impl WrittenRefs {
                 }
                 let old_id = SubstKeyId::from_index(i);
                 let new_id = SubstKeyId::from_index(keys.len());
+                remap[i] = Some(new_id);
                 let r = k.rows.0 as usize;
                 let start = rows.len() as u32;
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
@@ -955,6 +1503,9 @@ impl WrittenRefs {
                     );
                     key_reach_short_spans.insert(new_id, (s, rs_len));
                 }
+                if let Some(&pi) = t.key_place_incomplete.get(&old_id) {
+                    key_place_incomplete.insert(new_id, pi);
+                }
             }
             t.index = keys
                 .iter()
@@ -977,6 +1528,7 @@ impl WrittenRefs {
             t.key_not_reached = key_not_reached;
             t.key_reach_short_spans = key_reach_short_spans;
             t.key_reach_short = key_reach_short;
+            t.key_place_incomplete = key_place_incomplete;
             t.attempt_keys = u32::try_from(
                 t.keys
                     .iter()
@@ -984,12 +1536,61 @@ impl WrittenRefs {
                     .count(),
             )
             .unwrap_or(u32::MAX);
+            key_remap = Some(remap);
         }
         // No key is committed inside a tentative parse that is then rolled
         // back past its template.
         debug_assert!(t.keys.iter().all(|k| k.template.index() <= m.decls));
         let nodes = &self.spec_nodes;
         t.expanded_nodes.retain(|x| nodes.get(x).is_some_and(|id| id.index() < n));
+        t.pattern_heads.retain(|x, _| match *x {
+            PatternNode::DeclType(d) => t.decl_type_nodes.get(&d).is_some_and(|id| id.index() < n),
+            PatternNode::ExprType(e) => t.expr_type_nodes.get(&e).is_some_and(|id| id.index() < n),
+            PatternNode::ExprRow(e) => t.expr_row_nodes.get(&e).is_some_and(|id| id.index() < n),
+            _ => nodes.get(x).is_some_and(|id| id.index() < n),
+        });
+        if !self.subst.attempts_by_place.is_empty()
+            && (key_remap.is_some() || entries_truncated || tl_truncated)
+        {
+            let old_by_place = std::mem::take(&mut self.subst.attempts_by_place);
+            self.subst.places_by_attempt.clear();
+            for (old_place, old_keys) in old_by_place {
+                let new_place = match old_place {
+                    SelectionPlace::Written(id) => (id.index() < n).then_some(old_place),
+                    SelectionPlace::Spec(id) => self
+                        .specs
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & SPEC_DEAD == 0 && r.entry.index() < n)
+                        .then_some(old_place),
+                    SelectionPlace::TokenLess(id) => self
+                        .token_less
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
+                        .then_some(old_place),
+                    SelectionPlace::Subst(old_k) => match key_remap.as_deref() {
+                        Some(map) => {
+                            map.get(old_k.index()).copied().flatten().map(SelectionPlace::Subst)
+                        }
+                        None => (old_k.index() < self.subst.keys.len()).then_some(old_place),
+                    },
+                    SelectionPlace::SpecEntry { entry, .. } => {
+                        (entry.index() < n).then_some(old_place)
+                    }
+                };
+                let Some(place) = new_place else { continue };
+                for &old_key in old_keys.as_slice() {
+                    let new_key = match key_remap.as_deref() {
+                        Some(map) => map.get(old_key.index()).copied().flatten(),
+                        None => (old_key.index() < self.subst.keys.len()).then_some(old_key),
+                    };
+                    if let Some(key) = new_key
+                        && place != SelectionPlace::Subst(key)
+                    {
+                        self.insert_selection_attempt_unchecked(place, key);
+                    }
+                }
+            }
+        }
     }
 
     /// The bytes (live, reserved) of the region tables (§18.14, WP-4245).
@@ -1026,6 +1627,27 @@ impl WrittenRefs {
         let kfail = (size_of::<(SubstKeyId, SubstFail)>() as u64) * 2;
         let kafter = (size_of::<(SubstKeyId, u32)>() as u64) * 2;
         let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
+        let by_place_slot = (size_of::<(SelectionPlace, SmallIds<SubstKeyId>)>() as u64) * 2;
+        let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
+        let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
+        let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
+        let expr_node_slot = (size_of::<(crate::ids::ExprId, WrittenRefId)>() as u64) * 2;
+        let (place_many_live, place_many_res) =
+            t.attempts_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (
+                    l + v.len() as u64 * size_of::<SubstKeyId>() as u64,
+                    r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
+                ),
+            });
+        let (attempt_many_live, attempt_many_res) =
+            t.places_by_attempt.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (
+                    l + v.len() as u64 * size_of::<SelectionPlace>() as u64,
+                    r + v.capacity() as u64 * size_of::<SelectionPlace>() as u64,
+                ),
+            });
         let (rlive, rres) = self.regions_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
@@ -1046,6 +1668,13 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.attempts_by_place.len() as u64 * by_place_slot
+            + t.places_by_attempt.len() as u64 * by_attempt_slot
+            + t.key_place_incomplete.len() as u64 * kpi_slot
+            + t.decl_type_nodes.len() as u64 * decl_node_slot
+            + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
+            + place_many_live
+            + attempt_many_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -1066,6 +1695,13 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.attempts_by_place.capacity() as u64 * by_place_slot
+            + t.places_by_attempt.capacity() as u64 * by_attempt_slot
+            + t.key_place_incomplete.capacity() as u64 * kpi_slot
+            + t.decl_type_nodes.capacity() as u64 * decl_node_slot
+            + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
+            + place_many_res
+            + attempt_many_res
             + rres;
         (live, reserved)
     }
@@ -1444,7 +2080,7 @@ impl WrittenRefs {
                 l.push_str(k.outcome.suffix());
                 l.push('\n');
                 let mut body = String::new();
-                self.dump_attempt_lines(id, &key, ast, canon, pos, &mut body);
+                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
@@ -1522,17 +2158,21 @@ impl WrittenRefs {
     }
 
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
-    /// entries not reached after the failure, and its delegations to
-    /// failed or rejected keys (every delegation when `id` itself failed).
+    /// entries not reached after the failure, its delegations to failed or
+    /// rejected keys (every delegation when `id` itself failed), and the
+    /// selection places that tried or reused `id`.
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
     fn dump_attempt_lines(
         &self,
         id: SubstKeyId,
         key: &str,
         ast: &crate::Ast,
-        canon: &crate::diag_names::DiagNames<'_>,
+        sm: &SourceManager,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
         body: &mut String,
     ) {
+        let (canon, _) = keys;
         if let Some(failure) = self.subst_fail(id) {
             self.dump_failure_point(id, failure, key, ast, canon, pos, body);
         }
@@ -1550,6 +2190,76 @@ impl WrittenRefs {
                 let _ = write!(body, "keys  {key} delegation=");
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);
                 body.push('\n');
+            }
+        }
+        let places = self.subst_attempt_places(id);
+        if !places.is_empty() {
+            let mut rendered: Vec<String> = places
+                .iter()
+                .map(|&place| self.format_selection_place(place, ast, sm, keys, pos))
+                .collect();
+            rendered.sort();
+            rendered.dedup();
+            for p in rendered {
+                let _ = writeln!(body, "keys  {key} place={p}");
+            }
+        }
+        if let Some(reason) = self.subst_place_incomplete(id) {
+            match reason.reason_spelling() {
+                Some(why) => {
+                    let _ = writeln!(body, "keys  {key} place=unplaced reason={why}");
+                }
+                None => {
+                    let _ = writeln!(body, "keys  {key} place=unplaced");
+                }
+            }
+        }
+    }
+
+    fn format_selection_place(
+        &self,
+        place: SelectionPlace,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
+        pos: &dyn Fn(Loc) -> String,
+    ) -> String {
+        let (canon, headers) = keys;
+        match place {
+            SelectionPlace::Written(id) => {
+                let r = self.get(id);
+                let mut s = format!("written:{}@{}", r.role.spelling(), pos(r.range.lo));
+                if sm.is_macro_loc(r.range.lo) {
+                    let _ = write!(s, "(exp={})", pos(sm.expansion_loc(r.range.lo)));
+                }
+                s
+            }
+            SelectionPlace::Spec(id) => {
+                let sr = self.spec(id);
+                let r = self.get(sr.entry);
+                let mut s = format!("spec:{}@{} in=", r.role.spelling(), pos(r.range.lo));
+                Self::write_spec_decl(sr.spec, ast, canon, pos, &mut s);
+                s
+            }
+            SelectionPlace::TokenLess(id) => {
+                let tl = self.token_less(id);
+                let mut s = format!("tokenless:{}", tl.role.spelling());
+                if tl.role.is_indexed() {
+                    let _ = write!(s, "#{}", tl.index);
+                }
+                let _ = write!(s, "@{}", pos(tl.loc));
+                if let Some(spec) = tl.spec {
+                    s.push_str(" in=");
+                    Self::write_spec_decl(spec, ast, canon, pos, &mut s);
+                }
+                s
+            }
+            SelectionPlace::Subst(parent) => format!("subst:{}", headers[parent.index()]),
+            SelectionPlace::SpecEntry { spec, entry } => {
+                let r = self.get(entry);
+                let mut s = format!("spec-entry:{}@{} in=", r.role.spelling(), pos(r.range.lo));
+                Self::write_spec_decl(spec, ast, canon, pos, &mut s);
+                s
             }
         }
     }
@@ -1761,7 +2471,32 @@ impl WrittenRefs {
             self.subst_dependent_no_account_commits()
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
+        self.dump_place_incomplete_census(&mut out);
+        let _ = writeln!(
+            out,
+            "census-written-rows-under-declared-performer {}",
+            self.written_rows_under_declared_performer()
+        );
         out
+    }
+
+    fn dump_place_incomplete_census(&self, out: &mut String) {
+        let mut counts = [0u64; PlaceIncomplete::ALL.len()];
+        for (id, k) in self.subst_keys() {
+            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                continue;
+            }
+            if let Some(reason) = self.subst_place_incomplete(id) {
+                counts[reason as usize] += 1;
+            }
+        }
+        for reason in PlaceIncomplete::ALL {
+            let n = counts[reason as usize];
+            if n != 0 {
+                let label = reason.reason_spelling().unwrap_or("unplaced");
+                let _ = writeln!(out, "census-place-incomplete {label} {n}");
+            }
+        }
     }
 
     fn dump_spec_miss_census(&self, out: &mut String) {
@@ -2628,5 +3363,396 @@ mod tests {
         assert!(!t.has_subst_region(ft));
         assert!(!t.has_subst_region_for(ft, SubstKind::Deduction));
         assert!(t.subst_region_spans(ft).is_empty());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises bidirectional links, rekeying, drop, and truncation together"
+    )]
+    fn selection_attempt_links_bidirectional_rekey_drop_and_truncate() {
+        use super::super::{
+            DeductionStep, RefLookup, SelectionPlace, SpecRef, SubstAccountCommit, TokenLessCause,
+            TokenLessRole, TokenLessSelection,
+        };
+        use crate::ids::ExprId;
+
+        // Off: zero allocations and no links recorded.
+        let mut off = table(false);
+        let w_off = dep_entry(&mut off);
+        assert!(!off.link_attempt(
+            SelectionPlace::Written(w_off),
+            SubstKeyId::from_index(0),
+            AttemptOwner::Unit,
+            |d| d,
+            |_| None,
+        ));
+        assert!(off.subst_attempts_at(SelectionPlace::Written(w_off)).is_empty());
+        assert_eq!(off.subst_mem(), (0, 0));
+
+        // On: commit an Alias key (not linkable as target), a PartialMatch key,
+        // and two Deduction keys (k1 will be dropped on truncate, k2 survives and remaps).
+        let mut t = table(true);
+        let e0 = dep_entry(&mut t);
+        let w_place0 = SelectionPlace::Written(e0);
+        let alias = t
+            .commit_subst(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(1),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let pm = t
+            .commit_subst(
+                SubstKind::PartialMatch,
+                SubstOutcome::Substituted,
+                DeclId::new(2),
+                ArgListId::new(2),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let ded_extra = DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode();
+        let ded_acct = SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() };
+
+        // Mark before e1 + temporary keys/places.
+        let mark = t.mark(10);
+        let e1 = dep_entry(&mut t);
+        let ded_dropped = t
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                DeclId::new(3),
+                ArgListId::new(3),
+                ded_extra,
+                &[SubstRef {
+                    entry: e1,
+                    entity: None,
+                    found: None,
+                    adl: None,
+                    udir: None,
+                    naming_class: None,
+                    routes: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                }],
+                &[],
+                ded_acct,
+            )
+            .unwrap();
+        let ded_kept = t
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                DeclId::new(4),
+                ArgListId::new(4),
+                ded_extra,
+                &[],
+                &[],
+                ded_acct,
+            )
+            .unwrap();
+
+        let link = |t: &mut WrittenRefs, place, key, owner| {
+            t.link_attempt(place, key, owner, |d| d, |_| None)
+        };
+        // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
+        assert!(!link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        assert!(!link(
+            &mut t,
+            SelectionPlace::Subst(ded_kept),
+            ded_kept,
+            AttemptOwner::Key { key: Some(ded_kept), spec_mark: 0, tl_mark: 0 },
+        ));
+        assert!(t.subst_attempts_at(w_place0).is_empty());
+        assert!(t.rejected_attempt_links().is_empty());
+
+        // Forward and reverse links, dedup, One -> Many.
+        assert!(link(&mut t, w_place0, pm, AttemptOwner::Unit));
+        assert!(link(&mut t, w_place0, pm, AttemptOwner::Unit));
+        assert!(link(&mut t, w_place0, ded_dropped, AttemptOwner::Unit));
+        assert!(link(&mut t, w_place0, ded_kept, AttemptOwner::Unit));
+        assert!(link(
+            &mut t,
+            SelectionPlace::Subst(alias),
+            ded_kept,
+            AttemptOwner::Key { key: Some(alias), spec_mark: 0, tl_mark: 0 },
+        ));
+        assert!(link(&mut t, SelectionPlace::Written(e1), ded_kept, AttemptOwner::Unit));
+        assert_eq!(t.subst_attempts_at(w_place0), &[pm, ded_dropped, ded_kept]);
+        assert_eq!(
+            t.subst_attempt_places(ded_kept),
+            &[w_place0, SelectionPlace::Subst(alias), SelectionPlace::Written(e1)]
+        );
+
+        // Spec drop & merge rekeying.
+        let s1 = t.push_spec(SpecRef {
+            entry: e0,
+            spec: DeclId::new(5),
+            entity: Some(DeclId::new(6)),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        let s2 = t.push_spec(SpecRef {
+            entry: e0,
+            spec: DeclId::new(7),
+            entity: Some(DeclId::new(6)),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        assert!(link(
+            &mut t,
+            SelectionPlace::Spec(s2),
+            pm,
+            AttemptOwner::Entity { entity: DeclId::new(7), synth_class: None },
+        ));
+        // Merging s2 into s1 moves the link to s1.
+        let merged = t.update_spec(s2, |r| r.spec = DeclId::new(5));
+        assert_eq!(merged, s1);
+        assert!(t.subst_attempts_at(SelectionPlace::Spec(s2)).is_empty());
+        assert_eq!(t.subst_attempts_at(SelectionPlace::Spec(s1)), &[pm]);
+        // Dropping s1 drops its link cleanly.
+        t.drop_specs_since(0, |d| d == DeclId::new(5));
+        assert!(t.subst_attempts_at(SelectionPlace::Spec(s1)).is_empty());
+        assert_eq!(t.subst_attempt_places(pm), &[w_place0]);
+
+        // TokenLess rekey merge & drop.
+        let tl_row = TokenLessSelection {
+            cause: TokenLessCause::Expr(ExprId::new(1)),
+            loc: Loc::from_raw(10),
+            holder: None,
+            spec: None,
+            entity: Some(DeclId::new(8)),
+            found: None,
+            udir: None,
+            adl: None,
+            routes: None,
+            index: 0,
+            role: TokenLessRole::ConvertingCtor,
+            how: RefLookup::Member,
+            flags: 0,
+        };
+        let tl1 = t.push_token_less(tl_row).unwrap();
+        let tl2 = t
+            .push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Expr(ExprId::new(2)),
+                ..tl_row
+            })
+            .unwrap();
+        assert!(link(&mut t, SelectionPlace::TokenLess(tl2), ded_kept, AttemptOwner::Unit));
+        t.replace_token_less_cause(
+            TokenLessCause::Expr(ExprId::new(2)),
+            TokenLessCause::Expr(ExprId::new(1)),
+        );
+        assert!(t.subst_attempts_at(SelectionPlace::TokenLess(tl2)).is_empty());
+        assert_eq!(t.subst_attempts_at(SelectionPlace::TokenLess(tl1)), &[ded_kept]);
+
+        // SpecEntry place on e0 survives truncation; e1 SpecEntry drops.
+        let se0 = SelectionPlace::SpecEntry { spec: DeclId::new(9), entry: e0 };
+        let se1 = SelectionPlace::SpecEntry { spec: DeclId::new(9), entry: e1 };
+        assert!(link(
+            &mut t,
+            se0,
+            ded_kept,
+            AttemptOwner::Entity { entity: DeclId::new(9), synth_class: None },
+        ));
+        assert!(link(
+            &mut t,
+            se1,
+            ded_kept,
+            AttemptOwner::Entity { entity: DeclId::new(9), synth_class: None },
+        ));
+        t.note_place_incomplete(ded_kept, PlaceIncomplete::DeductionGuide);
+
+        // Truncate rolls back e1, tl1, and ded_dropped, and remaps ded_kept!
+        t.truncate(mark);
+        let ded_kept_remapped = t
+            .subst_key_of(SubstKind::Deduction, DeclId::new(4), ArgListId::new(4), ded_extra)
+            .expect("surviving deduction key remapped");
+        assert_ne!(ded_kept_remapped, ded_kept);
+        assert_eq!(t.subst_attempts_at(w_place0), &[pm, ded_kept_remapped]);
+        assert_eq!(t.subst_attempts_at(SelectionPlace::Subst(alias)), &[ded_kept_remapped]);
+        assert_eq!(t.subst_attempts_at(se0), &[ded_kept_remapped]);
+        assert!(t.subst_attempts_at(se1).is_empty());
+        assert!(t.subst_attempts_at(SelectionPlace::Written(e1)).is_empty());
+        assert!(t.subst_attempts_at(SelectionPlace::TokenLess(tl1)).is_empty());
+        assert_eq!(
+            t.subst_place_incomplete(ded_kept_remapped),
+            Some(PlaceIncomplete::DeductionGuide)
+        );
+        let mut places = t.subst_attempt_places(ded_kept_remapped).to_vec();
+        places.sort_unstable();
+        assert_eq!(places, vec![w_place0, SelectionPlace::Subst(alias), se0]);
+    }
+
+    /// WP-4790 §2.3 & Case 19: `WrittenRefs::link_attempt` enforces the home
+    /// owner table — rejecting cross-home links (e.g. a `Unit` `Written` place
+    /// under `Entity(E)`, or a `Spec` belonging to another entity), setting
+    /// `PlaceIncomplete::Unplaced` (stronger than exemptions), and recording
+    /// the rejected pair for verification.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises all AttemptOwner and PlaceIncomplete cases"
+    )]
+    fn link_attempt_enforces_home_owner_and_place_incomplete() {
+        use super::super::{
+            RefLookup, RefQualifier, RefRole, SelectionPlace, SpecRef, TokenLessCause,
+            TokenLessRole, TokenLessSelection,
+        };
+        use crate::ids::ExprId;
+
+        let mut t = table(true);
+        let cls = DeclId::new(10);
+        let field = DeclId::new(11);
+        let other_entity = DeclId::new(12);
+        let synth_ctor = DeclId::new(13);
+        let e_unit = dep_entry(&mut t);
+        let e_field = t
+            .push(WrittenRef {
+                range: Span::new(Loc::from_raw(20), Loc::from_raw(21)),
+                entity: None,
+                found: None,
+                enclosing: Some(field),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: 0,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap();
+        let pm = t
+            .commit_subst(
+                SubstKind::PartialMatch,
+                SubstOutcome::Substituted,
+                DeclId::new(2),
+                ArgListId::new(2),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let alias = t
+            .commit_subst(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(3),
+                ArgListId::new(3),
+                0,
+                &[],
+                &[],
+            )
+            .unwrap();
+        let spec_row = t.push_spec(SpecRef {
+            entry: e_unit,
+            spec: other_entity,
+            entity: Some(DeclId::new(20)),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        let tl_unit = t
+            .push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Expr(ExprId::new(1)),
+                loc: Loc::from_raw(10),
+                holder: None,
+                spec: None,
+                entity: Some(DeclId::new(21)),
+                found: None,
+                udir: None,
+                adl: None,
+                routes: None,
+                index: 0,
+                role: TokenLessRole::ConvertingCtor,
+                how: RefLookup::Member,
+                flags: 0,
+            })
+            .unwrap();
+
+        let parent_ctx = |d: DeclId| (d == field).then_some(cls);
+
+        // Synth member of non-template class `cls` accepts `Written(e_field)`
+        // whose enclosing chain reaches `cls`, and rejects unrelated `Written(e_unit)`.
+        let synth_owner = AttemptOwner::Entity { entity: synth_ctor, synth_class: Some(cls) };
+        assert!(t.link_attempt(
+            SelectionPlace::Written(e_field),
+            pm,
+            synth_owner,
+            |d| d,
+            parent_ctx,
+        ));
+        assert!(t.rejected_attempt_links().is_empty());
+
+        // Linking only a type row leaves the key non-proving (`UnrecordedSelection`),
+        // which outranks weaker exemptions (`DeductionGuide`), and a rejected link
+        // escalates to `Unplaced` without inserting.
+        let entity_owner = AttemptOwner::Entity { entity: other_entity, synth_class: None };
+        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::UnrecordedSelection));
+        t.note_place_incomplete(pm, PlaceIncomplete::DeductionGuide);
+        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::UnrecordedSelection));
+        assert!(!t.link_attempt(
+            SelectionPlace::Written(e_unit),
+            pm,
+            entity_owner,
+            |d| d,
+            parent_ctx,
+        ));
+        assert_eq!(t.rejected_attempt_links().len(), 1);
+        // Unplaced overrides weaker exemption.
+        assert_eq!(t.subst_place_incomplete(pm), Some(PlaceIncomplete::Unplaced));
+        assert!(t.subst_attempts_at(SelectionPlace::Written(e_unit)).is_empty());
+
+        // Unit rejects Spec and SpecEntry places; Entity rejects Unit TokenLess;
+        // Key rejects Spec created before spec_mark and accepts Spec created after.
+        assert!(!t.link_attempt(
+            SelectionPlace::Spec(spec_row),
+            pm,
+            AttemptOwner::Unit,
+            |d| d,
+            parent_ctx,
+        ));
+        assert!(!t.link_attempt(
+            SelectionPlace::TokenLess(tl_unit),
+            pm,
+            entity_owner,
+            |d| d,
+            parent_ctx,
+        ));
+        assert!(!t.link_attempt(
+            SelectionPlace::Spec(spec_row),
+            pm,
+            AttemptOwner::Key { key: Some(alias), spec_mark: 1, tl_mark: 0 },
+            |d| d,
+            parent_ctx,
+        ));
+        assert!(t.link_attempt(
+            SelectionPlace::Spec(spec_row),
+            pm,
+            AttemptOwner::Key { key: Some(alias), spec_mark: 0, tl_mark: 0 },
+            |d| d,
+            parent_ctx,
+        ));
     }
 }
