@@ -366,11 +366,21 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `DiagId::sema_new_returns_null`.
 /// Version 290 (WP-4913) adds `ConceptState::new_auto_locs` for constrained
 /// placeholder `new`-expression keyword locations across PCH restore.
-/// Version 291 (WP-4966) adds `PpRecord::dir_bytes` (the directive bytes)
-/// and the skipped `PpRecord::counter_at` and `PpRecord::written`; WP-4975
-/// makes `MacroDef`'s flags and `PpRecord::flags` atomics and shares
-/// definitions as `Arc`s.
-pub(crate) const FORMAT_VERSION: u32 = 291;
+/// Version 291 (WP-4828) adds the skipped scratch counter `Sema::emitted_failures`.
+/// Version 292 (WP-4899) marks transient `ManglingState::journal` as `#[snap(skip)]`.
+/// Version 293 (WP-4790) carries selection-place to `Deduction`/`PartialMatch`
+/// key links (`subst_place_attempts`, including `SpecEntry { spec, entry }`),
+/// `PLACE_INCOMPLETE` flags (`subst_place_incomplete`: `Unswept*`,
+/// `UnrecordedSelection`, `ConstEval`, `DeductionGuide`), pattern-place nodes
+/// and `pattern_heads`, `Templates::nns_component_locs`, and
+/// `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit,
+/// TypeQuery, ThrowInit, NewInit}` in written references.
+/// Version 294 (WP-4966) adds `PpRecord::dir_bytes` (the directive bytes
+/// and where each `_Pragma` that ran is written or taken in) and
+/// `PpRecord::counter_at` (where each `__COUNTER__` expanded is), and the
+/// skipped `PpRecord::written`; WP-4975 makes `MacroDef`'s flags and
+/// `PpRecord::flags` atomics and shares definitions as `Arc`s.
+pub(crate) const FORMAT_VERSION: u32 = 294;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

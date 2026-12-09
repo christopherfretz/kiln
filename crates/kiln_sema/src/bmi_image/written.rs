@@ -53,6 +53,9 @@ enum Key {
     Tmpl(u32),
     /// The function record of an ordered leading return type list.
     Leading(u32),
+    /// Component-head locations `(at, head)` for a dependent NNS whose
+    /// `WrittenKey::Nns` was shifted to `nns_start` under clang 22 compat.
+    NnsHead(Vec<NnsRec>),
 }
 
 impl Writer<'_, '_, '_> {
@@ -87,6 +90,29 @@ impl Writer<'_, '_, '_> {
             let locs: Vec<u32> = v.iter().filter_map(|&l| self.loc(l).ok()).collect();
             if let Some(&first) = locs.first() {
                 out.push((first, WrittenRec { key, locs }));
+            }
+        }
+        let mut nns_heads: kiln_source::fx::FxHashMap<NnsId, Vec<(u32, u32)>> =
+            kiln_source::fx::FxHashMap::default();
+        for (&(n, at), &head) in &self.s.templ.nns_component_locs {
+            if self.nns_carried(n)
+                && let (Ok(a), Ok(h)) = (self.loc(at), self.loc(head))
+            {
+                nns_heads.entry(n).or_default().push((a, h));
+            }
+        }
+        for (n, mut pairs) in nns_heads {
+            if let Ok(steps) = self.nns_steps(n) {
+                pairs.sort_unstable();
+                pairs.dedup();
+                if let Some(&(first, _)) = pairs.first() {
+                    let mut locs = Vec::with_capacity(pairs.len() * 2);
+                    for (a, h) in pairs {
+                        locs.push(a);
+                        locs.push(h);
+                    }
+                    out.push((first, WrittenRec { key: Key::NnsHead(steps), locs }));
+                }
             }
         }
         let mut leading: Vec<(u32, &[Loc])> = self
@@ -623,6 +649,10 @@ pub(super) fn encode_written(w: &mut Wr, v: &[WrittenRec]) {
                 w.u8(3);
                 w.u32(*rec);
             }
+            Key::NnsHead(s) => {
+                w.u8(4);
+                w.steps(s);
+            }
         }
         w.len(r.locs.len());
         for &l in &r.locs {
@@ -640,6 +670,7 @@ pub(super) fn decode_written(r: &mut Rd<'_>) -> Res<Vec<WrittenRec>> {
             1 => Key::Nns(r.steps()?),
             2 => Key::Tmpl(r.u32()?),
             3 => Key::Leading(r.u32()?),
+            4 => Key::NnsHead(r.steps()?),
             _ => return bad("bad written-location key"),
         };
         let k = r.count(4)?;
@@ -707,6 +738,11 @@ pub(super) fn validate_written(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> R
                 super::steps_ok(img, s, img.decls.len())
                     && s.iter().all(|st| !matches!(st, NnsRec::Ty(q, _) if !qref_ok(*q)))
             }
+            Key::NnsHead(s) => {
+                super::steps_ok(img, s, img.decls.len())
+                    && s.iter().all(|st| !matches!(st, NnsRec::Ty(q, _) if !qref_ok(*q)))
+                    && r.locs.len() % 2 == 0
+            }
             Key::Leading(rec) => {
                 img.decls
                     .get(*rec as usize)
@@ -767,6 +803,19 @@ impl Sema<'_, '_> {
                     let d = ids[*rec as usize];
                     let locs = r.locs.iter().map(|&l| main.get(l)).collect();
                     self.templ.leading_type_locs.insert(d, locs);
+                    continue;
+                }
+                Key::NnsHead(s) => {
+                    let mut qt = |me: &mut Self, q: QRef| me.image_ty(img, tys, ids, q);
+                    if let Some(n) = self.image_nns(img, s, ids, &mut qt) {
+                        for pair in r.locs.chunks_exact(2) {
+                            let at = main.get(pair[0]);
+                            let head = main.get(pair[1]);
+                            if at.is_valid() && head.is_valid() {
+                                self.templ.nns_component_locs.insert((n, at), head);
+                            }
+                        }
+                    }
                     continue;
                 }
             };

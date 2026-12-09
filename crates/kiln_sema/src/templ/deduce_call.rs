@@ -562,6 +562,9 @@ impl Sema<'_, '_> {
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let Some(k) = key {
+            self.note_selection_attempt_key(k);
+        }
         if r.is_err() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
             self.record_discarded_attempt(lookup, key, caller, memo_hit, was_repeat);
@@ -3242,6 +3245,7 @@ impl Sema<'_, '_> {
         let &ule = self.ovl.template_id_refs.get(&r)?;
         let member_form = addr
             && self.ast.exprs.operand(x) == r
+            && self.ast.exprs.get(r).kind() != ExprKind::MemberExpr
             && self.ast.templates.expr_nns.get(ule).is_some();
         Some(OverloadSetArg { ule, addr, member_form })
     }

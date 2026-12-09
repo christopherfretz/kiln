@@ -2804,6 +2804,84 @@ mod behaviour {
         assert_eq!(s.code, 0, "{}", s.stderr);
         assert_eq!(diags(&s), diags(&r));
     }
+
+    const WP4899_PCH_H: &str = "\
+template<class T, class U = decltype([]{})> int h(T) { return 1; }
+namespace B {
+  template<class T, class U, class V = decltype([]{})>
+  constexpr auto h(T, U) { return 2; }
+  inline constexpr int (*hp_hdr)(int, long) = &h<int, long>;
+}
+struct C {
+  template<class T, class U = decltype([]{})> static int h(T) { return 3; }
+};
+";
+
+    /// WP-4899: lambda discriminators for function templates with default
+    /// template argument lambdas survive PCH snapshot restoration identically
+    /// to textual replay and match clang 19/22's textual inclusion (unlike
+    /// `clang -include-pch`, which restarts lambda numbering in the consumer
+    /// and collides symbols).
+    #[test]
+    fn pch_snapshot_default_template_arg_lambda_mangling() {
+        let d = scratch("wp4899-default-arg-lambda-pch");
+        write(
+            &d,
+            &[
+                ("h.h", WP4899_PCH_H),
+                (
+                    "m.cpp",
+                    "int (*p_global)(int) = &h<int>;\n\
+                     constexpr int (*p_ns)(int, long) = &B::h<int, long>;\n\
+                     int (*p_mem)(int) = &C::h<int>;\n\
+                     int use() { return p_global(1) + B::hp_hdr(1, 2L) + p_ns(1, 2L) + p_mem(1); }\n",
+                ),
+            ],
+        );
+        produce(&d, &["-std=c++20"], "c++-header", "h.h", "h.pch");
+        let replay = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "h.pch",
+                "-fno-kiln-pch-snapshot",
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "replay.ll",
+                "m.cpp",
+            ],
+        );
+        let snap = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-include-pch",
+                "h.pch",
+                "-v",
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "snap.ll",
+                "m.cpp",
+            ],
+        );
+        assert!(restored(&snap), "{}", snap.stderr);
+        assert_eq!((replay.code, snap.code), (0, 0), "{}", snap.stderr);
+        let replay_ir = std::fs::read_to_string(d.join("replay.ll")).unwrap();
+        let snap_ir = std::fs::read_to_string(d.join("snap.ll")).unwrap();
+        assert_eq!(snap_ir, replay_ir);
+        for sym in [
+            "_Z1hIiUlvE0_EiT_",
+            "_ZN1B1hIilNS_UlvE0_EEEDaT_T0_",
+            "_ZN1B1hIilNS_UlvE2_EEEDaT_T0_",
+            "_ZN1C1hIiNS_UlvE0_EEEiT_",
+        ] {
+            assert!(snap_ir.contains(sym), "missing {sym} in IR:\n{snap_ir}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// WP-1415: a PCH is byte-reproducible (spec/pch.md "Reproducibility").
@@ -3540,6 +3618,87 @@ template <class... Ts> void bad_pack_inst(auto x) {\n\
             );
             assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4831 PCH control: `&s.sf<int>` (static member function template-id
+    /// through an object) inside a template declared in a PCH header preserves
+    /// its overload set across PCH snapshot restore and retargets cleanly in
+    /// the consumer while keeping base side-effects.
+    #[test]
+    fn pch_snapshot_preserves_member_template_id_object_address() {
+        let d = scratch("wp4831-member-template-id-object-address");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(
+            d.join("h.h"),
+            "struct S {\n\
+                 template<class T> static constexpr int sf(T) { return 1; }\n\
+                 template<class T, class U> static constexpr int sf(T, U) { return 2; }\n\
+                 template<class T> constexpr int mix2(T) const { return 50; }\n\
+                 template<class T, class U> static constexpr int mix2(T, U) { return 60; }\n\
+             };\n\
+             constexpr S gs{};\n\
+             constexpr S make_s(int &n) { ++n; return S{}; }\n\
+             template<class P> constexpr P g_obj() { S s{}; P p = &s.sf<int>; return p; }\n\
+             template<class P> constexpr P g_ptr() { S s{}; S *sp = &s; P p = &sp->sf<int>; return p; }\n\
+             template<class P> constexpr P g_qual() { S s{}; P p = &s.S::sf<int>; return p; }\n\
+             template<class P> constexpr P g_global() { P p = &gs.sf<int>; return p; }\n\
+             template<class P> constexpr P g_mix2() { S s{}; P p = &s.mix2<int>; return p; }\n\
+             template<class P> constexpr int g_se(int a, long b) {\n\
+                 int n = 0; P p = &make_s(n).sf<int>; return n * 10 + p(a, b);\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "static_assert(g_obj<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(g_obj<int(*)(int)>()(1) == 1);\n\
+             static_assert(g_ptr<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(g_qual<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(g_global<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(g_mix2<int(*)(int, long)>()(1, 2L) == 60);\n\
+             static_assert(g_se<int(*)(int, long)>(1, 2L) == 12);\n",
+        )
+        .unwrap();
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let use_pch = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "-fsyntax-only",
+                "consumer.cpp",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let use_err = String::from_utf8_lossy(&use_pch.stderr);
+        assert!(use_pch.status.success(), "PCH consumer failed:\n{use_err}");
+        assert!(
+            use_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{use_err}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

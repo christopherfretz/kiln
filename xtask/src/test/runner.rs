@@ -113,6 +113,9 @@ pub struct Config {
     /// Under `--pch-diff snapshot`, the shapes the run's producers took
     /// (WP-1404, [`crate::util::pch_diff::producer_shape`]).
     pub pch_producers: ProducerShapes,
+    /// Aggregated written-reference place-incomplete census across swept
+    /// well-formed tests (`--written-ref-keys-sweep`).
+    pub keys_sweep_census: std::sync::Mutex<crate::written_refs::CensusReport>,
 }
 
 /// The debug-info sweep's configuration.
@@ -1952,13 +1955,19 @@ impl Test<'_> {
         let mode: &[&str] = if expects_error {
             &["-fsyntax-only", "-ferror-limit=0", "-fkiln-written-ref-keys", "-fkiln-decl-extents"]
         } else {
-            &["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-decl-extents"]
+            &[
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-written-ref-census",
+            ]
         };
         let mut cmd = self.command(&compiler, &swept, mode, None);
         cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
         let o = self.exec("the compiler", &cmd, timeout)?;
         check_keys_sweep_health(&self.case.name, &o, true)?;
         let stderr = o.stderr_str();
+        let stdout = if expects_error { String::new() } else { o.stdout_str() };
 
         // Pass 2: keys-off producers and consumer in `<dir>/keys-off/`,
         // comparing every producer and the consumer against pass 1.
@@ -1976,6 +1985,12 @@ impl Test<'_> {
         plain_res?;
 
         if expects_error || o.success() {
+            if !expects_error && o.success() {
+                let mut census =
+                    self.cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned");
+                census.files += 1;
+                census.ingest(&stdout);
+            }
             return Ok(());
         }
         Err(Problem::Fail(format!(

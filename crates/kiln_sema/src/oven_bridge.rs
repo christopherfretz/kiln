@@ -605,7 +605,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let mut lent = self.spare_oven.take().unwrap_or_else(|| Box::new(Oven::new(oven.budget())));
         std::mem::swap(oven, &mut *lent);
         self.oven = Some(lent);
+        let const_eval_pushed = self.push_const_eval_stamp();
         let r = f(self);
+        self.pop_const_eval_stamp(const_eval_pushed);
         if let Some(mut o) = self.oven.take() {
             std::mem::swap(oven, &mut *o);
             self.spare_oven = Some(o);
