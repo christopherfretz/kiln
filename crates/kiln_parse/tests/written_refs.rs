@@ -34368,3 +34368,105 @@ void use(Tag t, M& m_ref) {
         }
     }
 }
+
+/// Immediate (`consteval`) constructors (`[expr.const]`, `[over.match.ctor]`,
+/// `[dcl.init.general]/16.6.2`) are wrapped in `ConstantExpr` by
+/// `check_immediate_invocation`, so `SelectedCtor` (`spec/ast.md` §18.14.12,
+/// §18.15.2) must peel `ConstantExpr` and record the underlying
+/// `CXXConstructExpr` / `CXXTemporaryObjectExpr` as its `TokenLessCause::Expr`
+/// so `Ast::token_less_for` finds the row. Also covers `catch (T e)`
+/// (`[except.handle]`) constructor selection.
+#[test]
+fn wp5013_selected_ctor_consteval_and_catch() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{RefLookup, SelectionPlace, TokenLessCause, TokenLessRole};
+
+    const SRC: &str = "\
+struct C {
+  consteval C(int) {}
+  consteval C(long, long) {}
+  template <class T, class = typename T::nope> C(T&&);
+  template <class T, class U, class = typename T::nope> C(T&&, U&&);
+};
+struct M {
+  M() = default;
+  M(const M&);
+  template <class T, class = typename T::nope> M(T&&);
+};
+template <class T> void mk_imm() { T a(1); (void)T(2, 3); (void)a; }
+template <class T> void ct() { try {} catch (T e) { (void)e; } }
+void use() {
+  C direct(3);
+  (void)C(4, 5);
+  mk_imm<C>();
+  ct<M>();
+  try {} catch (M e) { (void)e; }
+  (void)direct;
+}
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            let sc_rows: Vec<_> = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .collect();
+            // 4 consteval sites (`direct(3)`, `C(4, 5)`, `mk_imm<C>` `a(1)` & `T(2, 3)`)
+            // + 2 catch sites (`ct<M>` `catch (T e)` & non-template `catch (M e)`).
+            assert_eq!(sc_rows.len(), 6, "compat={clang_compat}: expected 6 rows:\n{dump}");
+
+            let const_inners: std::collections::HashSet<kiln_ast::ExprId> =
+                (1..=u32::try_from(ast.exprs.len()).expect("expr count fits u32"))
+                    .map(kiln_ast::ExprId::new)
+                    .filter(|&e| ast.exprs.get(e).kind() == ExprKind::ConstantExpr)
+                    .map(|e| ast.exprs.operand(e))
+                    .collect();
+
+            let (mut peeled_construct, mut peeled_temp_obj) = (0usize, 0usize);
+            for &(tl_id, row) in &sc_rows {
+                assert_eq!(row.how, RefLookup::Member);
+                assert!(row.entity.is_some());
+                assert!(!ast.subst_attempts_at(SelectionPlace::TokenLess(tl_id)).is_empty());
+                let TokenLessCause::Expr(ctor_expr) = row.cause else {
+                    panic!(
+                        "compat={clang_compat}: expected Expr cause, got {:?}:\n{dump}",
+                        row.cause
+                    );
+                };
+                let kind = ast.exprs.get(ctor_expr).kind();
+                assert_ne!(kind, ExprKind::ConstantExpr, "must peel ConstantExpr:\n{dump}");
+                assert!(
+                    matches!(kind, ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr),
+                    "compat={clang_compat}: unexpected cause kind {kind:?}:\n{dump}"
+                );
+                assert!(
+                    ast.token_less_for(TokenLessCause::Expr(ctor_expr))
+                        .any(|r| r.role == TokenLessRole::SelectedCtor && r.loc == row.loc),
+                    "compat={clang_compat}: token_less_for({ctor_expr:?}) missed row:\n{dump}"
+                );
+                if const_inners.contains(&ctor_expr) {
+                    if kind == ExprKind::CXXConstructExpr {
+                        peeled_construct += 1;
+                    } else {
+                        peeled_temp_obj += 1;
+                    }
+                }
+            }
+            assert_eq!(peeled_construct, 2, "compat={clang_compat}: CXXConstructExpr:\n{dump}");
+            assert_eq!(
+                peeled_temp_obj, 2,
+                "compat={clang_compat}: CXXTemporaryObjectExpr:\n{dump}"
+            );
+        });
+    }
+}

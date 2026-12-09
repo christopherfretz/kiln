@@ -1868,6 +1868,9 @@ impl Sema<'_, '_> {
                     cur = self.ast.exprs.operand(cur);
                 }
                 ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    if self.is_err_expr(cur) {
+                        return None;
+                    }
                     let ctor = self.ast.exprs.constructor(cur);
                     return (self.kind_of(ctor) == DeclKind::CXXConstructor).then_some((cur, ctor));
                 }
@@ -1889,6 +1892,11 @@ impl Sema<'_, '_> {
         attempts: &mut crate::written_keys::AttemptBuf,
     ) -> bool {
         use crate::performer::Performer;
+
+        debug_assert!(matches!(
+            self.ast.exprs.get(ctor_expr).kind(),
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+        ));
 
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
@@ -1958,6 +1966,11 @@ impl Sema<'_, '_> {
     /// unrecorded declared performer head is open (e.g. unswept site or
     /// implicit special-member synthesis): emits no row and propagates
     /// `attempts` to the enclosing performer/sink.
+    ///
+    /// Peels `built` through [`Self::selected_ctor_of_expr`] (e.g. `ConstantExpr`
+    /// wrapping a `consteval` constructor call, `[expr.const]`) so the recorded
+    /// `TokenLessCause::Expr` always points at the underlying `CXXConstructExpr`
+    /// or `CXXTemporaryObjectExpr`.
     pub(crate) fn finish_selected_ctor_attempts(
         &mut self,
         sel: crate::class::Selected,
@@ -1977,18 +1990,14 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
             return;
         }
-        let Selected::Found(ctor) = sel else {
+        let Selected::Found(_) = sel else {
             self.propagate_selection_attempts(attempts);
             return;
         };
-        let Some(ctor_expr) = built.filter(|&e| !self.is_err_expr(e)) else {
+        let Some((ctor_expr, ctor)) = built.and_then(|e| self.selected_ctor_of_expr(e)) else {
             self.propagate_selection_attempts(attempts);
             return;
         };
-        if self.kind_of(ctor) != DeclKind::CXXConstructor {
-            self.propagate_selection_attempts(attempts);
-            return;
-        }
         let Some(head) = self.current_unrecorded_ctor_head() else {
             self.propagate_selection_attempts(attempts);
             return;

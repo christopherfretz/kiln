@@ -1,11 +1,13 @@
 // Selected-constructor token-less rows (`TokenLessRole::SelectedCtor`,
-// spec/ast.md §18.14.12, §18.15.2, WP-5013):
+// spec/ast.md §18.14.12, §18.15.2, WP-5013; C++ [class.base.init],
+// [dcl.init.general]/16.6.2, [over.match.ctor], [except.handle], [expr.const]):
 // - Template specialization mem-initializers (member, same-class move/copy,
 //   and pack-expanded bases), direct-init, direct-list-init, functional casts,
-//   `new T(x)`, default-init, value-init, and non-template direct-init /
-//   mem-init record `selected-ctor -> <ctor>` with `how=member` (and `found=`
-//   for constructor templates) and link their selection attempts to that
-//   proving `TokenLess` place.
+//   `new T(x)`, default-init, value-init, `catch (T e)` exception handlers,
+//   `consteval` constructors, and non-template direct-init / mem-init record
+//   `selected-ctor -> <ctor>` with `how=member` (and `found=` for constructor
+//   templates) and link their selection attempts to that proving `TokenLess`
+//   place.
 // - Sites where no constructor is selected (`__is_constructible`) fail closed
 //   with `reason=unrecorded-selection`, and attempt-free constructors emit no
 //   `selected-ctor` row.
@@ -50,6 +52,11 @@ struct Plain {
   Plain(int);
 };
 
+struct Imm {
+  consteval Imm(int) {}
+  template <class T, class = typename T::nope> Imm(T&&);
+};
+
 template <class T> struct Box {
   T v;
   Box() : v(7) {}
@@ -80,6 +87,13 @@ template <class T> void mk_default() {
   (void)d;
 }
 
+template <class T> void ct() {
+  try {
+  } catch (T e) {
+    (void)e;
+  }
+}
+
 struct DirectMem {
   TmplCtor tc;
   DirectMem(Tag t) : tc(t) {}
@@ -95,6 +109,9 @@ void use(Tag t, M& m_ref) {
   mk<M>();
   mk<N>();
   mk_default<Def>();
+  ct<M>();
+  Imm imm(1);
+  (void)Imm(2);
   TmplCtor direct_tc(t);
   DirectMem dm(t);
   Plain p(1);
@@ -102,6 +119,7 @@ void use(Tag t, M& m_ref) {
   (void)bn;
   (void)hm;
   (void)multi;
+  (void)imm;
   (void)direct_tc;
   (void)dm;
   (void)p;
