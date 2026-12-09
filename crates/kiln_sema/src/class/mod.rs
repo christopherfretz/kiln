@@ -25,6 +25,7 @@ mod member_name;
 mod member_rules;
 pub(crate) mod members;
 mod special;
+pub(crate) use special::{PendingDeleted, PendingTidUse};
 mod temporary;
 mod r#virtual;
 

@@ -38,6 +38,17 @@ pub(crate) enum SpecialFriendKind {
 #[derive(Clone, Copy)]
 struct PerSpec(Option<DeclId>);
 
+/// Outcome of attempting to match `friend R A::f(params)` against a
+/// member function template specialization of `A`.
+enum MemberTemplateSpecFriend {
+    /// No member function template specialization matched (fall through).
+    NoMatch,
+    /// Matched a specialization, but the friend was an ill-formed definition.
+    Rejected,
+    /// Matched and befriended the specialization.
+    Matched(DeclId),
+}
+
 impl SpecialFriendKind {
     /// The row kind of a friend naming this special member.
     pub(crate) const fn form_kind(self) -> FriendFormKind {
@@ -1255,6 +1266,7 @@ impl Sema<'_, '_> {
         let tag_binding = self.pending_friend_tag_binding.take();
         self.pending_unsupported_friend = false;
         self.pending_qualified_friend = None;
+        self.templ.rejected_defaulted_friend_spec = None;
         let Some(d) = d else {
             return self.declare_friend_type(ds, base, record, (owned, tag_binding), friend_loc);
         };
@@ -1360,16 +1372,19 @@ impl Sema<'_, '_> {
         }
         if head.is_none()
             && let Some(class) = d.qualifier
-            && let Some(fd) = self.declare_member_template_spec_friend(
+        {
+            match self.declare_member_template_spec_friend(
                 record,
                 ds,
                 d,
                 ty,
                 d.fn_decl_name(name),
                 class,
-            )
-        {
-            return Some(fd);
+            ) {
+                MemberTemplateSpecFriend::Matched(fd) => return Some(fd),
+                MemberTemplateSpecFriend::Rejected => return None,
+                MemberTemplateSpecFriend::NoMatch => {}
+            }
         }
         if head.is_some() {
             self.mark_pattern_next();
@@ -1399,7 +1414,7 @@ impl Sema<'_, '_> {
         } else {
             d
         };
-        let f = self.act_on_function(ds, ty, d, name, true);
+        let f = self.act_on_function(ds, ty, d, name, true, false);
         if concrete_qualified_def && !self.ast.decls.get(f).has(kiln_ast::decl::DeclFlags::INVALID)
         {
             self.report_qualified_friend_def(d);
@@ -2359,6 +2374,62 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [class.friend]/6: a function template specialization cannot be
+    /// defined in a friend declaration (clang `err_friend_function_spec_definition`;
+    /// a qualified friend definition gets `err_qualified_friend_def` instead).
+    /// Returns true when the definition was rejected.
+    fn reject_friend_spec_def(&mut self, d: &Declarator, loc: Loc) -> bool {
+        if !(self.templ.fn_def_next && self.inst.stack.is_empty()) {
+            return false;
+        }
+        if d.qualifier_nns.is_some() {
+            // A dependent qualifier was already diagnosed by `declare_friend_impl`.
+            if self.qualified_friend_def(d) == Some(false) {
+                self.report_qualified_friend_def(d);
+            }
+        } else {
+            self.error(DiagId::sema_friend_function_spec_def, loc);
+        }
+        if d.defaulted {
+            self.templ.rejected_defaulted_friend_spec = Some((d.op_name, loc));
+        }
+        true
+    }
+
+    /// Emits the follow-on `= default` diagnostic for a rejected friend
+    /// function template specialization (`friend void g<>(B*) = default;` or
+    /// `friend bool operator==<>(C, C) = default;`) without mutating the
+    /// specialization.
+    pub fn act_on_defaulted_rejected_friend_spec(&mut self, kw_loc: Loc) {
+        use kiln_ast::names::OverloadedOperator as O;
+        let Some((op, name_loc)) = self.templ.rejected_defaulted_friend_spec.take() else {
+            return;
+        };
+        let pre20 = self.std < kiln_lex::Std::Cxx20;
+        let cmp = match op {
+            Some(O::EqualEqual) => Some(0u8),
+            Some(O::Spaceship) if !pre20 => Some(1),
+            Some(O::ExclaimEqual) => Some(2),
+            Some(O::Less | O::LessEqual | O::Greater | O::GreaterEqual) if !pre20 => Some(3),
+            _ => None,
+        };
+        if let Some(kind) = cmp {
+            if pre20 {
+                let d = self.diag(DiagId::sema_ext_defaulted_comparison, kw_loc);
+                self.emit(d);
+            }
+            let note = self.diag(DiagId::note_previous_declaration, name_loc);
+            let d = self
+                .diag(DiagId::sema_defaulted_cmp_non_first_in_class, name_loc)
+                .arg(kind)
+                .with_note(note);
+            self.emit(d);
+        } else {
+            let d = self.diag(DiagId::sema_default_not_special, kw_loc).arg(u8::from(!pre20));
+            self.emit(d);
+        }
+    }
+
     /// `friend R f<args>(params);` ([temp.friend]/1.3): befriends the
     /// specialization of a function template found by lookup of `name`
     /// that the declared type deduces ([temp.deduct.decl]); in a
@@ -2390,6 +2461,10 @@ impl Sema<'_, '_> {
         let templates = self.function_templates_in(&found.decls);
         let explicit = Some(self.ast.types.arg_list(&sid.args));
         let m = self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?;
+        if self.reject_friend_spec_def(d, loc) {
+            self.discard_resolved_nttp_exprs(&sid.args);
+            return None;
+        }
         if let Some(id) = d.id_ref {
             self.note_written_spec_template(id, m.template);
         }
@@ -2474,6 +2549,10 @@ impl Sema<'_, '_> {
             // template never instantiated, WP-3846).
             Some(self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?)
         };
+        if self.reject_friend_spec_def(d, loc) {
+            self.discard_resolved_nttp_exprs(&sid.args);
+            return None;
+        }
         let target = FriendTarget::Type { ty, owned_tag: None };
         let fd = self.builder().friend(record, loc, target);
         if self.in_unnamed_class() && ds.loc.is_valid() {
@@ -2602,16 +2681,18 @@ impl Sema<'_, '_> {
         ty: QualType,
         name: DeclName,
         class: DeclId,
-    ) -> Option<DeclId> {
+    ) -> MemberTemplateSpecFriend {
         if d.spec_id.is_some()
             || self.kind_of(class) != DeclKind::CXXRecord
             || self.is_dependent_ctx(class)
             || self.ast.types.is_dependent(ty)
             || !self.ast.types.is_function(ty)
         {
-            return None;
+            return MemberTemplateSpecFriend::NoMatch;
         }
-        let def = self.ast.definition(class)?;
+        let Some(def) = self.ast.definition(class) else {
+            return MemberTemplateSpecFriend::NoMatch;
+        };
         let found: Vec<DeclId> = self.ast.lookup_local(def, name).iter().collect();
         let templates = self.function_templates_in(&found);
         if templates.is_empty()
@@ -2623,14 +2704,20 @@ impl Sema<'_, '_> {
                         .is_some_and(|cty| self.same_ignoring_exc_spec(cty, ty))
             })
         {
-            return None;
+            return MemberTemplateSpecFriend::NoMatch;
         }
         let loc = d.name_loc();
         if let Some(l) = ds.constinit {
             self.error(DiagId::sema_constinit_non_var, l);
         }
         let cx = friend_decl_specs(ds).0.constexpr_kind();
-        let m = self.match_function_spec_quiet(&templates, name, ty, loc)?;
+        let Some(m) = self.match_function_spec_quiet(&templates, name, ty, loc) else {
+            return MemberTemplateSpecFriend::NoMatch;
+        };
+        if self.reject_friend_spec_def(d, loc) {
+            self.templ.cur = None;
+            return MemberTemplateSpecFriend::Rejected;
+        }
         let spec = m.spec;
         if d.late_noexcept.is_some() && !self.in_template() {
             self.resolve_exception_spec(spec, loc);
@@ -2649,7 +2736,7 @@ impl Sema<'_, '_> {
         }
         let (row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, name);
         self.record_friend_form(fd, row, spec_locs);
-        Some(fd)
+        MemberTemplateSpecFriend::Matched(fd)
     }
 
     fn befriend_spec(&mut self, record: DeclId, spec: DeclId, loc: Loc) -> DeclId {
