@@ -192,6 +192,7 @@ impl Sema<'_, '_> {
     /// Commits all provisional use entries belonging to template-id `e`
     /// (keyed by its `UnresolvedLookupExpr` via [`Sema::overload_set_of`]).
     pub(crate) fn commit_template_id_use(&mut self, e: ExprId) {
+        self.confirm_written_template_id_routes(e);
         if self.special.pending_tid_uses.is_empty() {
             return;
         }

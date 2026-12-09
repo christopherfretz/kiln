@@ -1,0 +1,34 @@
+tok ( dropped.cpp:493:b0
+tok ( dropped.cpp:493:b1
+tok void dropped.cpp:493:b2
+tok ) dropped.cpp:493:b3
+tok 0 dropped.cpp:493:b4
+tok ) dropped.cpp:493:b5
+def dropped.cpp:320 NDEBUG file dir dropped.cpp:312..dropped.cpp:328 = 1
+def dropped.cpp:351 assert(e) file dir dropped.cpp:343..dropped.cpp:370 = ( ( void ) 0 )
+param dropped.cpp:351 0 e dropped.cpp:358 uses none
+def dropped.cpp:436 EAT(x) file dir dropped.cpp:428..dropped.cpp:442 =
+param dropped.cpp:436 0 x dropped.cpp:440 uses none
+skipped-def dropped.cpp:377 assert fn dir dropped.cpp:377..dropped.cpp:420 cond dropped.cpp:371
+exp dropped.cpp:482 EAT def dropped.cpp:436 end dropped.cpp:490 empty args a0=dropped.cpp:486..dropped.cpp:490/3
+exp dropped.cpp:493 assert def dropped.cpp:351 end dropped.cpp:509 args a0=dropped.cpp:500..dropped.cpp:509/5
+cond dropped.cpp:329 ifdef taken cond dropped.cpp:335..dropped.cpp:342 group dropped.cpp:342..dropped.cpp:371
+read dropped.cpp:329 tested NDEBUG dropped.cpp:320 at dropped.cpp:336
+cond dropped.cpp:371 else not-taken open dropped.cpp:329 cond dropped.cpp:376..dropped.cpp:376 group dropped.cpp:376..dropped.cpp:421
+cond dropped.cpp:421 endif closes open dropped.cpp:329 cond dropped.cpp:427..dropped.cpp:427
+record complete
+fate dropped.cpp:361 ( exp dropped.cpp:493 delivered dropped.cpp:493:b0
+fate dropped.cpp:362 ( exp dropped.cpp:493 delivered dropped.cpp:493:b1
+fate dropped.cpp:363 void exp dropped.cpp:493 delivered dropped.cpp:493:b2
+fate dropped.cpp:367 ) exp dropped.cpp:493 delivered dropped.cpp:493:b3
+fate dropped.cpp:368 0 exp dropped.cpp:493 delivered dropped.cpp:493:b4
+fate dropped.cpp:369 ) exp dropped.cpp:493 delivered dropped.cpp:493:b5
+fate dropped.cpp:486 L dropped dropped.cpp:482 a0
+fate dropped.cpp:487 :: dropped dropped.cpp:482 a0
+fate dropped.cpp:489 v dropped dropped.cpp:482 a0
+fate dropped.cpp:500 L dropped dropped.cpp:493 a0
+fate dropped.cpp:501 :: dropped dropped.cpp:493 a0
+fate dropped.cpp:503 v dropped dropped.cpp:493 a0
+fate dropped.cpp:505 == dropped dropped.cpp:493 a0
+fate dropped.cpp:508 1 dropped dropped.cpp:493 a0
+fates-check received 23 written 31 unrecorded 0 mismatches 0
