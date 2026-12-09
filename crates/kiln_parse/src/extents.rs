@@ -89,6 +89,36 @@ impl Parser<'_, '_> {
         r
     }
 
+    /// Records `locus` as declaration `d`'s point of declaration
+    /// ([basic.scope.pdecl], spec/ast.md §4.6, §19.2; WP-3930), unless the
+    /// row already carries one.
+    #[inline]
+    pub(crate) fn ext_locus(&mut self, d: Option<DeclId>, locus: Loc) {
+        if let Some(d) = d
+            && locus.is_valid()
+            && let Some(e) = self.ext_row(d)
+            && !e.locus.is_valid()
+        {
+            e.locus = locus;
+        }
+    }
+
+    /// [`Self::ext_locus`] for `d` and, when `d` is a structured binding
+    /// declaration, each of its bindings.
+    pub(crate) fn ext_locus_with_bindings(&mut self, d: Option<DeclId>, locus: Loc) {
+        let Some(d) = d else { return };
+        if !self.ext_on() || !locus.is_valid() {
+            return;
+        }
+        self.ext_locus(Some(d), locus);
+        if let Some(list) = self.s.ast.decls.decomp_bindings(d) {
+            let bindings: Vec<DeclId> = self.s.ast.lists.iter::<DeclId>(list).collect();
+            for b in bindings {
+                self.ext_locus(Some(b), locus);
+            }
+        }
+    }
+
     /// `d`'s row (created when missing, and shared with the template `d`
     /// is the pattern of), when recording.
     pub(crate) fn ext_row(&mut self, d: DeclId) -> Option<&mut DeclExtent> {
@@ -166,6 +196,7 @@ impl Parser<'_, '_> {
             if let Some(e) = self.ext_row(ns) {
                 e.name = name;
                 e.qual = qual;
+                e.locus = if name.hi.is_valid() { name.hi } else { open };
             }
         }
         self.ext_finish(opened, begin);
@@ -282,6 +313,9 @@ impl Parser<'_, '_> {
                 if !e.own.lo.is_valid() {
                     e.own = full;
                 }
+                if !e.locus.is_valid() {
+                    e.locus = hi;
+                }
             }
         }
         self.finish_ambient_for_decls(decls, begin);
@@ -341,12 +375,14 @@ impl Parser<'_, '_> {
         if !self.ext_on() {
             return;
         }
+        let locus = self.prev_end();
         if let Some(e) = self.ext_row(v) {
             e.full = Span::new(begin, end);
             e.own = Span::new(decl.loc, end);
             e.name = decl.id_span;
             e.qual = decl.id_qual;
             e.specs_end = specs_end;
+            e.locus = locus;
             e.end = DeclEnd::Other;
         }
         self.ext_bindings_inner(v);
@@ -372,6 +408,7 @@ impl Parser<'_, '_> {
             e.full = full;
             e.own = full;
             e.name = name;
+            e.locus = if name.hi.is_valid() { name.hi } else { full.hi };
             e.end = DeclEnd::Other;
         }
     }
@@ -388,6 +425,7 @@ impl Parser<'_, '_> {
             if let Some(e) = self.ext_row(l) {
                 e.own = name;
                 e.name = name;
+                e.locus = name.hi;
             }
         }
         let decls: Vec<DeclId> = labels.iter().map(|&(l, _)| l).collect();
@@ -406,6 +444,7 @@ impl Parser<'_, '_> {
             e.full = full;
             e.own = full;
             e.name = name;
+            e.locus = full.hi;
             e.end = DeclEnd::Other;
         }
     }
@@ -419,6 +458,7 @@ impl Parser<'_, '_> {
         if !self.ext_on() {
             return;
         }
+        let locus = self.prev_end();
         let vars: Vec<(Loc, DeclId)> = self
             .s
             .ast
@@ -440,6 +480,7 @@ impl Parser<'_, '_> {
                 e.full = full;
                 e.own = full;
                 e.name = name;
+                e.locus = locus;
                 e.end = DeclEnd::Other;
             }
         }
@@ -549,7 +590,9 @@ impl Parser<'_, '_> {
     /// binding's `full` and `end` are the declaration's.
     pub(crate) fn ext_bindings_inner(&mut self, v: DeclId) {
         self.ext_bindings(v);
-        let Some((full, end)) = self.s.ast.decl_extents.get(v).map(|e| (e.full, e.end)) else {
+        let Some((full, end, locus)) =
+            self.s.ast.decl_extents.get(v).map(|e| (e.full, e.end, e.locus))
+        else {
             return;
         };
         let Some(list) = self.s.ast.decls.decomp_bindings(v) else { return };
@@ -558,6 +601,9 @@ impl Parser<'_, '_> {
             if let Some(e) = self.ext_row(b) {
                 e.full = full;
                 e.end = end;
+                if !e.locus.is_valid() {
+                    e.locus = locus;
+                }
             }
         }
     }
@@ -602,10 +648,14 @@ impl Parser<'_, '_> {
     /// The head of tag `d`'s specifier at `kw` (its class-key or `enum`):
     /// its own range starts there, with its name after qualifier `qual`.
     pub(crate) fn ext_tag_head(&mut self, d: DeclId, kw: Loc, qual: Loc, name: Span) {
+        let locus = if name.hi.is_valid() { name.hi } else { self.prev_end() };
         if let Some(e) = self.ext_row(d) {
             e.own = Span::new(kw, Loc::INVALID);
             e.name = name;
             e.qual = qual;
+            if !e.locus.is_valid() {
+                e.locus = locus;
+            }
         }
     }
 
