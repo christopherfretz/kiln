@@ -358,6 +358,7 @@ impl Sema<'_, '_> {
             self.synth_noted.set(0);
         }
         self.synth.pop();
+        self.check_dangling_expr_attempts_on_home_exit();
         self.ctx = saved.ctx;
         self.func = saved.func;
         self.cleanup = saved.cleanup;
@@ -1167,7 +1168,28 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let sel = self.select_special(class, k, rq, Quals::NONE);
+        let sel = if !self.has_open_declared_performer()
+            && let InitEntity::Field(f) = entity
+        {
+            self.with_field_selection_place(f, |s| s.select_special(class, k, rq, Quals::NONE))
+        } else {
+            let field_place = if self.has_open_declared_performer() {
+                None
+            } else {
+                match entity {
+                    InitEntity::Base { .. } => self
+                        .synth
+                        .last()
+                        .and_then(|s| self.ast.decls.get(s.member).ctx())
+                        .or_else(|| {
+                            self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx())
+                        })
+                        .and_then(|owner| self.base_type_performer(owner, class)),
+                    InitEntity::Field(_) | InitEntity::Var => None,
+                }
+            };
+            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE))
+        };
         let args: &[ExprId] = match &arg {
             Some(a) => std::slice::from_ref(a),
             None => &[],
@@ -1621,10 +1643,10 @@ impl Sema<'_, '_> {
         let mut stmts: Vec<StmtId> = Vec::new();
         let mut invalid = false;
         for (idx, spec) in self.indexed_bases(class) {
-            if self.base_class(&spec).is_none() {
+            let Some(base_rec) = self.base_class(&spec) else {
                 invalid = true;
                 continue;
-            }
+            };
             let path = self.ast.lists.push_raw(&[idx]);
             let from = self.param_ref(p, other_ty, loc);
             let from_ty =
@@ -1649,7 +1671,10 @@ impl Sema<'_, '_> {
                 ValueCategory::LValue,
                 Some(path),
             );
-            match self.assign_subobject(spec.ty, to, from, loc) {
+            let base_place = self.base_type_performer(class, base_rec);
+            match self
+                .with_selection_place(base_place, |s| s.assign_subobject(spec.ty, to, from, loc))
+            {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }
@@ -1688,7 +1713,7 @@ impl Sema<'_, '_> {
                 let this = self.builder().this_expr(this_ty, false, loc);
                 self.field_access(this, m, obj_q, true, loc)
             };
-            match self.assign_subobject(fty, to, from, loc) {
+            match self.with_field_selection_place(m, |s| s.assign_subobject(fty, to, from, loc)) {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }

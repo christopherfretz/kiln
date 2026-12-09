@@ -114,23 +114,37 @@
 69:25-69:29  nns  'Fold' -> Fold@65:54 in=static_assert@69:1
 69:64-69:68  type  'type' -> Common<unsigned int, short, long>::type@64:60 q=69:25 in=static_assert@69:1
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> rows=1 unaccounted=0
+keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> place=written:nns@61:25
+keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[0]=CommonResult
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[1]=P1
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[2]=P2
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[3]=Void<typename CommonResult::type>
 keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> place=written:nns@69:25
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[0]=CommonResult
 keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[1]=Pack<short, long>
 keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[2]=Void<typename CommonResult::type>
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> rows=1 unaccounted=0
+keys  key=partial:Invocable@47:8<CallResult, long, false, void> place=written:nns@51:25
+keys  key=partial:Invocable@47:8<CallResult, long, false, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[0]=CallResult
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[1]=long
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[2]=false
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[3]=Void<typename CallResult::type>
 keys  key=partial:IteratorTraits@19:8<Iterator, void> rows=5 unaccounted=0
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@39:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@40:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@41:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@42:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=written:nns@43:25
+keys  key=partial:IteratorTraits@19:8<Iterator, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[0]=Iterator
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[1]=Void<typename Iterator::iterator_category, typename Iterator::value_type, typename Iterator::difference_type, typename Iterator::pointer, typename Iterator::reference>
 keys  key=partial:Rebind@9:8<Allocator, int, void> rows=2 unaccounted=0
+keys  key=partial:Rebind@9:8<Allocator, int, void> place=written:nns@15:25
+keys  key=partial:Rebind@9:8<Allocator, int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[0]=Allocator
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[1]=int
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template Allocator::template rebind<int>::other>

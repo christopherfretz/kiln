@@ -63,6 +63,8 @@ struct Synth {
     loc: Loc,
     /// The nesting depth of arrays (the iteration variable's number).
     depth: u32,
+    /// Current 0-based subobject ordinal matching `analyze.rs` (WP-4790 D8).
+    subobj_index: u32,
 }
 
 impl Sema<'_, '_> {
@@ -144,6 +146,27 @@ impl Sema<'_, '_> {
         self.ast.redecls_of(f).any(|r| self.ast.decls.function(r).is_some_and(|x| x.body.is_some()))
     }
 
+    /// Collects selection attempts and drains expression hand-overs built during
+    /// a defaulted-comparison synthesis step, linking them by the D8 place rule.
+    fn cmp_attempt_scope<R>(
+        &mut self,
+        f: DeclId,
+        index: Option<u32>,
+        body: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let expr_mark = self.ast.exprs.len();
+        let collecting = self.push_attempt_collector();
+        let out = body(self);
+        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if self.ast.written_refs.subst_keys_on() {
+            self.drain_expr_attempts_since(expr_mark, &mut attempts);
+            self.attach_cmp_attempts(f, index, attempts);
+        } else {
+            self.recycle_attempt_vec(attempts);
+        }
+        out
+    }
+
     /// Builds the body of defaulted comparison `d` (the synthesis context
     /// pushed): its subobject comparisons exclude `d` and use the
     /// operator lookups captured at its `= default`.
@@ -154,8 +177,8 @@ impl Sema<'_, '_> {
             &mut self.scopes,
             crate::scope::ScopeStack::from(vec![Scope::new(ScopeKind::Function, Some(d))]),
         );
-        let mut sx = Synth { f: d, k, loc, depth: 0 };
-        let r = self.cmp_build(&mut sx);
+        let mut sx = Synth { f: d, k, loc, depth: 0, subobj_index: 0 };
+        let r = self.cmp_attempt_scope(d, None, |s| s.cmp_build(&mut sx));
         self.scopes = saved_scopes;
         self.special.cmp.exclude = saved_ex;
         r
@@ -254,7 +277,10 @@ impl Sema<'_, '_> {
             self.cmp_visit_subobjects(sx, class, quals, &mut out)?;
         } else {
             let obj = self.cmp_complete_object(sx)?;
-            out.push(self.cmp_visit_expanded(sx, plval, obj)?);
+            let f = sx.f;
+            let piece =
+                self.cmp_attempt_scope(f, Some(0), |s| s.cmp_visit_expanded(sx, plval, obj))?;
+            out.push(piece);
         }
         Some(out)
     }
@@ -293,7 +319,12 @@ impl Sema<'_, '_> {
                 ValueCategory::LValue,
                 Some(path),
             );
-            out.push(self.cmp_visit_subobject(sx, t, (l, r))?);
+            let idx = sx.subobj_index;
+            let f = sx.f;
+            let piece =
+                self.cmp_attempt_scope(f, Some(idx), |s| s.cmp_visit_subobject(sx, t, (l, r)));
+            sx.subobj_index += 1;
+            out.push(piece?);
         }
         let fields: Vec<DeclId> = self
             .ast
@@ -328,7 +359,12 @@ impl Sema<'_, '_> {
             let rq = self.ast.types.effective_quals(self.ety(r));
             let l = self.field_access(l, fd, lq, false, sx.loc);
             let r = self.field_access(r, fd, rq, false, sx.loc);
-            out.push(self.cmp_visit_subobject(sx, t, (l, r))?);
+            let idx = sx.subobj_index;
+            let f = sx.f;
+            let piece =
+                self.cmp_attempt_scope(f, Some(idx), |s| s.cmp_visit_subobject(sx, t, (l, r)));
+            sx.subobj_index += 1;
+            out.push(piece?);
         }
         Some(())
     }

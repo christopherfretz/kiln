@@ -82,7 +82,15 @@ impl Sema<'_, '_> {
                     let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK);
                     (at, pack, true)
                 }
-                PatternNode::Decl(_) | PatternNode::Oper(_, _) => continue,
+                // WP-4790's place tags alias an entry already reached through
+                // its own node.
+                PatternNode::Decl(_)
+                | PatternNode::Oper(_, _)
+                | PatternNode::DeclType(_)
+                | PatternNode::ExprType(_)
+                | PatternNode::ExprRow(_)
+                | PatternNode::Base(..)
+                | PatternNode::MemInit(..) => continue,
             };
             let r = refs.get(wid);
             if r.flags & REF_DEPENDENT == 0 {

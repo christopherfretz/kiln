@@ -686,6 +686,11 @@ impl Sema<'_, '_> {
         let Some(or) = self.ast.types.as_record(o.ty) else {
             return Ics::bad(BadKind::NoConversion, o.ty, param);
         };
+        // A class currently being defined (`DefinitionBits::BEING_DEFINED`)
+        // already has its base-clause attached (`defined_class` in
+        // `is_derived_from`), so a member call in a trailing return type,
+        // `noexcept`-specifier, or NSDMI converts the implicit object argument
+        // to a base class (clang `TryObjectArgumentInitialization`; WP-4814).
         let derived = if same_class(self, or, cls) {
             false
         } else if is_derived_from(self, or, cls) {

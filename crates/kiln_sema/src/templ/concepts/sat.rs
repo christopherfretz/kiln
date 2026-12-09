@@ -786,7 +786,15 @@ impl Sema<'_, '_> {
             f
         };
         let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
-        let this_ty = function_of(self, entity).and_then(|g| self.method_this_type(g));
+        let this_ty = function_of(self, entity).and_then(|g| {
+            if self.is_lambda_call_op(g) {
+                let closure = self.ast.decls.get(g).ctx()?;
+                let id = self.ast.closure_lambda(closure)?;
+                self.closure_enclosing_this(closure, id, false)
+            } else {
+                self.method_this_type(g)
+            }
+        });
         ((params > 0).then_some(param_fn), this_ty)
     }
 
