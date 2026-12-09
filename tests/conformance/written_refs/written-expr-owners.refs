@@ -11,8 +11,8 @@
 15:47-15:48  expr  'f' -> f@10:15 spec=g<long>@15:24 adl-ns= routes=ord(::->f@10:15)
 15:47-15:48  expr  'f' -> f@9:15 spec=g<short>@15:24 adl-ns= routes=ord(::->f@9:15)
 15:49-15:50  type  'T' -> T@15:16 in=g@15:24
-16:15-16:16  spec-target  'g' -> g@15:24 in=(tu)
-16:47-16:48  expr  'f' -> f@10:15 in=(tu) adl-ns= routes=ord(::->f@10:15)
+16:15-16:16  spec-target  'g' -> g@15:24 in=g<long>@15:24
+16:47-16:48  expr  'f' -> f@10:15 in=g<long>@15:24 adl-ns= routes=ord(::->f@10:15)
 18:15-18:16  elaborated  'g' -> g@15:24 args=18:16-18:22 in=Host::@18:15
 18:49-18:50  expr  'f' -> f@10:15 in=Host::@18:15 adl-ns= routes=ord(::->f@10:15)
 21:18-21:19  expr  'f' -> f@10:15 in=X<8>::m@21:26 adl-ns= routes=ord(::->f@10:15)
@@ -25,8 +25,8 @@
 27:29-27:30  expr  'f' -> f@10:15 in=c_new@27:6 adl-ns= routes=ord(::->f@10:15)
 27:27-27:28  concept  'C' -> C@25:34 in=c_new@27:6
 27:23-27:26  operator  'new' -> operator new@? in=c_new@27:6 how=qualified
-29:17-29:18  expr  'f' -> f@10:15 in=(tu) adl-ns= routes=ord(::->f@10:15)
-29:15-29:16  spec-target  'h' -> h@28:22 in=(tu)
+29:17-29:18  expr  'f' -> f@10:15 in=h<8>@28:22 adl-ns= routes=ord(::->f@10:15)
+29:15-29:16  spec-target  'h' -> h@28:22 in=h<8>@28:22
 30:14-30:15  template  'X' -> X@20:24 in=p@30:20
 30:25-30:26  expr  'p' -> p@30:20 in=destroy@30:6
 30:31-30:32  expr  'f' -> f@10:15 in=destroy@30:6 adl-ns= routes=ord(::->f@10:15)

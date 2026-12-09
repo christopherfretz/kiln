@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 296)
+u32 FORMAT_VERSION                      little-endian (now 297)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -388,6 +388,12 @@ as `Arc`s.
 Version 296 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 `RegionPart::BaseClause` spans in `WrittenRefsSection` (spec/ast.md §18.14)
 and bumps `SATISFACTION_KEY_POLICY` to `"13"`.
+
+Version 297 (WP-4976) adds `SourceManager::volatile_locs` (sorted file
+locations where a `_Pragma` ran or a `__COUNTER__` expanded), so
+`SourceManager::editable_range` and `editable_file_range` refuse non-empty
+spans taking them in across PCH snapshot restores too (even without
+`-fkiln-pp-record`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
