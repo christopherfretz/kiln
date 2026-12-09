@@ -657,7 +657,7 @@ int main() { return b.v == 1 ? 0 : 1; }
     // of the same name): nominating a namespace with `int llvm` before
     // `using namespace llvm::detail;` keeps `llvm::detail` unambiguous.
     let nested_src = "namespace llvm { namespace detail { struct Big { int v; }; } }
-namespace acme { int llvm = 0; }
+namespace acme { namespace detail { int other(); } int llvm = 0; }
 namespace holder { using namespace acme; }
 /*B*/
 using namespace llvm::detail;
