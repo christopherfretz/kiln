@@ -312,6 +312,11 @@ impl Sema<'_, '_> {
                     .ast
                     .types
                     .nns_flags(q.nns)
+                    .contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+                || self
+                    .ast
+                    .types
+                    .nns_flags(q.nns)
                     .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
                     && self.kind_of(q.ctx) != DeclKind::CXXRecord)
         {
@@ -1515,6 +1520,11 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         };
+        // [dcl.attr.deprecated]/4: naming the enumeration (or its alias)
+        // in a using-enum-declaration is a use of that type name (clang's
+        // `getTypeName` -> `DiagnoseUseOfDecl`), checked before the enum
+        // and completeness checks.
+        self.diagnose_type_name_use(td, name_loc);
         let Some(e) = self.ast.types.as_enum(ty) else {
             let msg = self.diag(DiagId::sema_using_enum_not_enum, name_loc).arg(written);
             self.emit(msg);
@@ -1527,6 +1537,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_using_enum_is_dependent, name_loc);
             return None;
         }
+        self.check_name_access_as(name, qual.map(|q| q.ctx), td, name_loc, LookupKind::Ordinary);
         self.mark_type_referenced(td);
         let ud = self.using_enum_of(e, &written, name_loc);
         if let Some(q) = qual {
@@ -1555,6 +1566,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_using_enum_is_dependent, loc);
             return None;
         }
+        self.diagnose_type_name_use(e, loc);
         self.mark_type_referenced(e);
         Some(self.using_enum_of(e, &written, loc))
     }

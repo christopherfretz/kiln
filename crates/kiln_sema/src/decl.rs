@@ -931,7 +931,7 @@ impl Sema<'_, '_> {
             return match sp {
                 SpecialName::Constructor(n) => sym_str(self, n),
                 SpecialName::Destructor(n) => format!("~{}", sym_str(self, n)),
-                SpecialName::Operator(op) => format!("operator{}", op.spelling()),
+                SpecialName::Operator(op) => self.decl_name_str(DeclName::operator(op)),
                 SpecialName::LiteralOperator(x) => format!("operator\"\"{}", sym_str(self, x)),
                 SpecialName::Conversion(t) => format!("operator {}", self.ty_arg(t)),
                 SpecialName::DeductionGuide(t) => self.decl_name_str(self.ast.decls.get(t).name()),
@@ -4667,11 +4667,20 @@ impl Sema<'_, '_> {
         // function's are `act_on_function`'s (`drop_invalid_fn_quals`).
         false
     }
-    /// [temp.explicit]/1 (clang `ActOnExplicitInstantiation`): an
-    /// explicit instantiation cannot be `inline`, and that of a function
-    /// cannot be `constexpr` or `consteval`. Diagnosed; the instantiation
-    /// proceeds.
-    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, ty: QualType) {
+    /// [temp.explicit]/1, [dcl.stc]/1 (clang `ActOnExplicitInstantiation`):
+    /// an explicit instantiation cannot have a storage class, cannot be
+    /// `inline`, and that of a function cannot be `constexpr` or `consteval`.
+    /// Diagnosed; the instantiation proceeds.
+    fn check_explicit_inst_specifiers(&mut self, ds: &DeclSpec, d: &Declarator, ty: QualType) {
+        if let Some((storage, at)) = ds.storage
+            && storage != StorageSpec::Typedef
+        {
+            let len = u32::try_from(storage.spelling().len()).unwrap_or(0);
+            let msg = self
+                .diag(DiagId::sema_explicit_inst_storage_class, d.name_loc())
+                .range(Span::new(at, at.with_offset(len)));
+            self.emit(msg);
+        }
         if let Some(l) = ds.inline {
             let msg = self
                 .diag(DiagId::sema_explicit_inst_inline, l)
@@ -5073,9 +5082,21 @@ impl Sema<'_, '_> {
             self.templ.cur = None;
             return None;
         }
-        if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head() {
-            self.check_explicit_inst_specifiers(ds, ty);
-        }
+        let ds_inst;
+        let ds = if head.is_none() && self.templ.explicit_inst.is_some() && self.at_explicit_head()
+        {
+            self.check_explicit_inst_specifiers(ds, d, ty);
+            if ds.storage.is_some_and(|(s, _)| s != StorageSpec::Typedef) {
+                let mut c = ds.clone();
+                c.storage = None;
+                ds_inst = c;
+                &ds_inst
+            } else {
+                ds
+            }
+        } else {
+            ds
+        };
         // WP-810: a non-default `target_version` version is hidden, as
         // clang hides it without the `fmv` target feature (src/fmv.rs).
         if !ds.is_typedef() && self.ast.types.is_function(ty) {
@@ -5124,6 +5145,27 @@ impl Sema<'_, '_> {
                 // No template to specialize: a plain, invalid function.
                 Err(()) => invalid = true,
             }
+        }
+        if let Some(op) = d.op_name
+            && (ds.is_typedef() || !self.ast.types.is_function(ty))
+        {
+            // [over.oper.general]/6: an operator function is a function.
+            self.templ.cur = None;
+            if self.at_explicit_head() {
+                self.templ.explicit_spec = None;
+                self.templ.explicit_inst = None;
+            }
+            if !invalid {
+                if ds.is_typedef() {
+                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
+                } else {
+                    let m = self
+                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
+                        .arg(self.decl_name_str(DeclName::operator(op)));
+                    self.emit(m);
+                }
+            }
+            return None;
         }
         if let Some((ext, template_loc)) =
             self.templ.explicit_inst.filter(|_| self.at_explicit_head())
@@ -5239,23 +5281,6 @@ impl Sema<'_, '_> {
             };
             attrs.push(self.ast.attrs.push(node));
         }
-        if let Some(op) = d.op_name
-            && (ds.is_typedef() || !self.ast.types.is_function(ty))
-        {
-            // [over.oper.general]/6: an operator function is a function.
-            self.templ.cur = None;
-            if !invalid {
-                if ds.is_typedef() {
-                    self.error(DiagId::sema_typedef_not_identifier, d.name_loc());
-                } else {
-                    let m = self
-                        .diag(DiagId::sema_operator_overload_variable, d.name_loc())
-                        .arg(format!("operator{}", op.spelling()));
-                    self.emit(m);
-                }
-            }
-            return None;
-        }
         if ds.is_typedef() || !self.ast.types.is_function(ty) {
             // `explicit` was reported by `unsupported_declarator`.
             self.function_specifiers_on_object(ds, d, false);
@@ -5282,7 +5307,7 @@ impl Sema<'_, '_> {
         let decl = if ds.is_typedef() {
             self.act_on_typedef(ds, ty, d, name, false)
         } else if self.ast.types.is_function(ty) {
-            self.act_on_function(ds, ty, d, name, false)
+            self.act_on_function(ds, ty, d, name, false, invalid)
         } else if d.ctx == DeclaratorContext::Member
             && !matches!(ds.storage, Some((StorageSpec::Static, _)))
         {
@@ -6500,6 +6525,7 @@ impl Sema<'_, '_> {
         d: &Declarator,
         name: Symbol,
         friend: bool,
+        invalid: bool,
     ) -> DeclId {
         let (ctx, lexical) = self.decl_contexts(d);
         let ctx = if friend && d.qualifier.is_none() {
@@ -6518,7 +6544,7 @@ impl Sema<'_, '_> {
         let dep_member_friend = friend && d.qualifier.is_some() && self.is_dependent_ctx(ctx);
         let mut spec = FnSpec::new();
         let block = self.in_local_scope();
-        let mut invalid_decl = false;
+        let mut invalid_decl = invalid;
         match ds.storage {
             Some((StorageSpec::Static, loc)) if method && !in_class => {
                 self.error(DiagId::sema_static_out_of_class, loc);
@@ -6585,12 +6611,13 @@ impl Sema<'_, '_> {
         } else {
             ty
         };
-        // [except.spec]/9: a class-specific deallocation function without
-        // an exception specification is non-throwing (C++11 on: C++03
-        // has no such rule, clang gates it on C++11 as well).
+        // [except.spec]/9: a deallocation function without an exception
+        // specification is non-throwing (C++11 on: C++03 has no such rule,
+        // clang gates it on C++11 as well).
         let ty = match d.op_name {
             Some(OverloadedOperator::Delete | OverloadedOperator::ArrayDelete)
-                if method
+                if (method
+                    || self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace)
                     && self.std >= kiln_lex::Std::Cxx11
                     && self.written_exc_spec(ty) == ExcSpec::None =>
             {
@@ -6748,17 +6775,19 @@ impl Sema<'_, '_> {
             None => self.decl_name_str(dname),
         };
         // A replaceable global allocation or deallocation function
-        // redeclares the implicit one ([new.delete]/2).
+        // redeclares the implicit one ([new.delete]/2). A function template
+        // never redeclares an implicit non-template one and matches prior
+        // template declarations through `find_prev_function` (WP-4813).
         let global_new_delete = !method
             && !friend
+            && self.templ.cur.is_none()
             && self.kind_of(self.ast.redecl_context(ctx)) != DeclKind::Namespace
             && is_global_alloc_op(d.op_name);
-        // A friend naming a global `operator new`/`delete` redeclares the
-        // implicit ones too ([basic.stc.dynamic.general]/2): they are
-        // declared before its redeclaration lookup, as clang does
-        // (WP-2540; a friend in a templated class still redeclares
-        // nothing until instantiated).
-        if friend
+        // A friend or template naming a global `operator new`/`delete`
+        // declares the implicit ones first ([basic.stc.dynamic.general]/2),
+        // as clang does (WP-2540; a friend in a templated class still
+        // redeclares nothing until instantiated).
+        if (friend || self.templ.cur.is_some())
             && !method
             && is_global_alloc_op(d.op_name)
             && self.kind_of(self.ast.redecl_context(ctx)) == DeclKind::TranslationUnit
@@ -7900,7 +7929,7 @@ impl Sema<'_, '_> {
                 // [basic.stc.dynamic.deallocation]/1-2 (`alloc_decl`).
                 if !friend
                     && !self.ast.decls.get(f).flags().contains(DeclFlags::INVALID)
-                    && (self.check_new_delete_scope(f, &fname)
+                    && (self.check_new_delete_scope(f, &fname, false)
                         || !self.check_new_delete_signature(f, op, new_fn.head.is_some(), &fname))
                 {
                     self.invalidate(f);
@@ -8211,16 +8240,18 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_param_original_ty(pd, o);
             }
             self.ast.decls.set_param_static_array(pd, p.array_static);
-            if p.range.0.is_valid() && p.range.0 != p.loc {
-                let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+            if p.range.0.is_valid() {
+                if p.range.0 != p.loc {
+                    let _ = self.ast.decls.cold.begin_loc.insert(pd, p.range.0);
+                    if p.type_loc.is_valid()
+                        && p.type_loc != p.loc
+                        && self.is_instantiation_dependent_type(p.ty)
+                    {
+                        self.type_spec_locs.insert(pd, p.type_loc);
+                    }
+                }
                 if self.is_instantiation_dependent_type(p.ty) {
                     self.note_decl_type_span(pd, p.range.0, p.range.0, p.range.0, p.type_after);
-                }
-                if p.type_loc.is_valid()
-                    && p.type_loc != p.loc
-                    && self.is_instantiation_dependent_type(p.ty)
-                {
-                    self.type_spec_locs.insert(pd, p.type_loc);
                 }
             }
             // A block-scope function's, where the local-friend notes
@@ -9712,6 +9743,9 @@ impl Sema<'_, '_> {
         h.lexical = Some(lexical);
         self.mark_pattern_next();
         let v = self.builder().var(h, ty, spec, prev_ok);
+        if !ext && prev_ok.is_none() {
+            self.assign_local_index(v, ds);
+        }
         if prev_ok.is_some_and(|p| {
             self.ast.member_spec_info(self.ast.first(p)).is_some_and(|(_, i)| {
                 i.kind == kiln_ast::templates::SpecKind::ExplicitSpecialization
@@ -10257,14 +10291,21 @@ impl Sema<'_, '_> {
             self.ast.decls.mark_var(v, style);
         }
         self.check_self_reference(v, e, direct);
+        // [class.temporary]/6: the temporaries the variable binds live as
+        // long as it does (spec/sema-class.md §5.4). Extend before finishing
+        // the full-expression so constant-initialization folding inside
+        // `finish_immediate_invocations` sees each extended temporary's
+        // storage duration and `LifetimeExtendedTemporary` decl.
+        if !self.is_err_expr(e)
+            && !self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
+        {
+            self.extend_temporaries(v, e);
+        }
         self.note_checked_var_init_full_expr(v);
         let name_loc = self.ast.decls.get(v).loc();
         let e = self.act_on_full_expr_at(e, name_loc);
         let _ = self.builder().set_var_init(v, e);
-        // [class.temporary]/6: the temporaries the variable binds live as
-        // long as it does (spec/sema-class.md §5.4).
         if !self.is_err_expr(e) {
-            self.extend_temporaries(v, e);
             self.check_var_lifetime(v, e);
             // [class.dtor]/15 (spec/sema-class.md §4.8).
             let vty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
@@ -12780,11 +12821,21 @@ impl Sema<'_, '_> {
             if let (Some(p), true) = (prev, is_enum) {
                 self.check_enum_redecl(p, scoped, fixed, nloc, use_);
             }
+            let is_explicit_inst =
+                self.templ.explicit_inst.is_some() && use_ == TagUse::Declaration;
             let qualified_member = prev.is_some()
                 && !member_class_spec
                 && !extraneous_head
                 && matches!(use_, TagUse::Definition | TagUse::Declaration);
             if let Some(p) = prev {
+                if member_class_spec
+                    && let Some(q) = qualifier
+                    && matches!(use_, TagUse::Definition | TagUse::Declaration)
+                    && !is_explicit_inst
+                {
+                    let s = self.ast.symbols().as_str(n).to_owned();
+                    self.diagnose_qualified_tag(q, &s, nloc, qual_nns, None, true);
+                }
                 if member_class_spec && !self.check_member_tag_spec(p, nloc) {
                     // [temp.expl.spec]/7, diagnosed: a definition is
                     // still parsed, as an unrelated class.
@@ -12863,6 +12914,22 @@ impl Sema<'_, '_> {
                 if !self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc) {
                     self.diag_qualified_tag_not_found(keyword, n, nloc, q, use_, head.is_some());
                 }
+                if matches!(use_, TagUse::Definition | TagUse::Declaration)
+                    && !extraneous_head
+                    && !is_explicit_inst
+                {
+                    let cur = self.qualified_decl_scope();
+                    if !matches!(
+                        self.kind_of(cur),
+                        DeclKind::CXXRecord
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::ClassTemplatePartialSpecialization
+                    ) && self.ast.first(cur) != self.ast.first(q)
+                        && self.encloses(cur, q)
+                    {
+                        self.diagnose_template_in_declaration_name(qual_nns, None, nloc);
+                    }
+                }
                 // The recovery tag of a reference is invalid and hidden, so
                 // a later `struct A::X` is not found (clang's recovery).
                 conflict |= use_ == TagUse::Reference;
@@ -12870,7 +12937,8 @@ impl Sema<'_, '_> {
             if qualified_member && let Some(q) = qualifier {
                 self.check_qualified_member_tag(q, n, nloc);
                 let s = self.ast.symbols().as_str(n).to_owned();
-                self.diagnose_qualified_tag(q, &s, nloc);
+                let nns = (!is_explicit_inst).then_some(qual_nns).flatten();
+                self.diagnose_qualified_tag(q, &s, nloc, nns, None, false);
                 // `export struct S::N {}` ([module.interface]/1; WP-1159).
                 self.module_check_export_member(q, &s, nloc);
             }
@@ -14910,27 +14978,36 @@ impl Sema<'_, '_> {
             self.emit(d);
             return Some(None);
         }
-        // clang's `BuildExpr`: `m.size()`, `m.data()`.
-        let call = |s: &mut Self, sym: Symbol| {
-            let f = s.act_on_member(m, sym, at, at, false);
-            if s.is_err_expr(f) {
-                return None;
-            }
-            let c = s.act_on_call(f, &[], at, at);
-            (!s.is_err_expr(c) && !s.expr_is_value_dependent(c)).then_some(c)
-        };
-        let size = call(self, size_sym);
-        let data = call(self, data_sym);
-        let size_t = self.size_type();
-        let ccp = self.const_char_ptr(QualType::CHAR);
-        let Some(size) = self.static_assert_message_conv(size, size_t, "0", "std::size_t", at)
-        else {
-            return Some(None);
-        };
-        let Some(data) = self.static_assert_message_conv(data, ccp, "1", "const char *", at) else {
-            return Some(None);
-        };
-        Some(Some((size, data)))
+        // clang's `BuildExpr`: `m.size()`, `m.data()`. Synthesize and convert
+        // these probe calls in a constant-evaluated context ([dcl.pre]/12) so
+        // `consteval` `size()`/`data()` members never enqueue immediate
+        // invocations when the assertion holds.
+        self.enter_constant_evaluated();
+        let res = (|| {
+            let call = |s: &mut Self, sym: Symbol| {
+                let f = s.act_on_member(m, sym, at, at, false);
+                if s.is_err_expr(f) {
+                    return None;
+                }
+                let c = s.act_on_call(f, &[], at, at);
+                (!s.is_err_expr(c) && !s.expr_is_value_dependent(c)).then_some(c)
+            };
+            let size = call(self, size_sym);
+            let data = call(self, data_sym);
+            let size_t = self.size_type();
+            let ccp = self.const_char_ptr(QualType::CHAR);
+            let Some(size) = self.static_assert_message_conv(size, size_t, "0", "std::size_t", at)
+            else {
+                return Some(None);
+            };
+            let Some(data) = self.static_assert_message_conv(data, ccp, "1", "const char *", at)
+            else {
+                return Some(None);
+            };
+            Some(Some((size, data)))
+        })();
+        self.exit_constant_evaluated(None);
+        res
     }
 
     /// The `size()` or `data()` call `e` of a `static_assert` message
@@ -15428,6 +15505,7 @@ impl Sema<'_, '_> {
             };
             let h = if invalid { h.flags(DeclFlags::IMPLICIT.with(DeclFlags::INVALID)) } else { h }; // ledger: born invalid
             let v = self.builder().var(h, ty, VarSpec::new().with_storage(storage), None);
+            self.assign_local_index(v, ds);
             self.note_born_invalid(v);
             // The unnamed object is default-initialized ([dcl.init.general]/7;
             // clang `ActOnUninitializedDecl` from

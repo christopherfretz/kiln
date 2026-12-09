@@ -217,6 +217,7 @@ sema_template_different_requires_clause = Error (0) "requires clause differs in 
 sema_template_different_type_constraint = Error (0) "type constraint differs in template redeclaration";
 sema_template_expansion_into_fixed_list = Error (1) "pack expansion used as argument for non-pack parameter of {0:alias template|concept}";
 sema_template_implicit_instantiate_undefined = Error (1) "implicit instantiation of undefined template '{0}'";
+sema_template_in_declaration_name = ExtWarn [TemplateInDeclarationName] (0) "'template' cannot be used after a declarative nested name specifier";
 sema_template_instantiate_within_definition = Error (2) "{0:implicit|explicit} instantiation of template '{1}' within its own definition";
 sema_template_kw_refers_to_non_template = Error (1) "'{0}' following the 'template' keyword does not refer to a template";
 sema_template_kw_refers_to_type_template = Error (2) "'{0}' is expected to be a non-type template, but instantiated to a {1:class|type alias} template";
@@ -411,7 +412,11 @@ sema_using_decl_conflict = Error (0) "target of using declaration conflicts with
 sema_using_decl_conflict_reverse = Error (0) "declaration conflicts with target of using declaration already in scope";
 sema_using_decl_constructor = Error (0) "using declaration cannot refer to a constructor";
 sema_using_decl_constructor_not_in_direct_base = Error (2) "{0} is not a direct base of {1}, cannot inherit constructors";
-sema_using_decl_empty_pack = Error (1) "member using declaration '{0}' instantiates to an empty pack";
+// [namespace.udecl], [temp.variadic] (WP-4920; clang
+// `err_using_decl_empty_pack`, "%select{|member}0 using declaration %1
+// instantiates to an empty pack"; the leading space when `{0} == 0` matches
+// clang 19 and 22).
+sema_using_decl_empty_pack = Error (2) "{0:|member} using declaration '{1}' instantiates to an empty pack";
 sema_using_decl_friend = Error (0) "cannot befriend target of using declaration";
 sema_using_decl_nested_name_specifier_is_not_class = Error (1) "using declaration in class refers into '{0}', which is not a class";
 sema_using_decl_not_base_class = Error (2) "using declaration refers into '{0}', which is not a base class of '{1}'";
