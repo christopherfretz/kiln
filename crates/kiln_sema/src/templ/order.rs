@@ -1915,7 +1915,7 @@ impl Sema<'_, '_> {
                 let Some(e) = s.ast.types.profile_expr(pr) else {
                     return false;
                 };
-                let Ok(se) = Substituter::new(s, &args).expr(e) else {
+                let Ok(se) = Substituter::new(s, &args).constant_operand(e) else {
                     return false;
                 };
                 let pexc = s.act_on_noexcept_spec(se, loc, loc);

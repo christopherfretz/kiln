@@ -660,7 +660,7 @@ impl Sema<'_, '_> {
         qual: Option<crate::using::Qualifier>,
         loc: Loc,
     ) -> ExprId {
-        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, None, loc)
+        self.member_access_in(base, b, obj_ty, def, arrow, name, qual, None, None, loc)
     }
 
     /// [`Self::member_access`] with an optional non-dependent base class
@@ -669,7 +669,11 @@ impl Sema<'_, '_> {
     /// `bound_base` rather than `def` so dependent bases cannot shadow or
     /// conflict with it, while keeping `qual = None` (preserving virtual
     /// dispatch) and `naming = def`.
-    #[allow(clippy::too_many_arguments, reason = "the operands of a member access")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the operands of a member access"
+    )]
     pub(crate) fn member_access_in(
         &mut self,
         base: ExprId,
@@ -680,6 +684,7 @@ impl Sema<'_, '_> {
         name: kiln_ast::names::DeclName,
         qual: Option<crate::using::Qualifier>,
         bound_base: Option<DeclId>,
+        pre_found: Option<crate::lookup::Found>,
         loc: Loc,
     ) -> ExprId {
         // `e.N::m` ([expr.ref]/4, [basic.lookup.qual]/1): `m` is looked
@@ -687,8 +692,17 @@ impl Sema<'_, '_> {
         // or one of its bases.
         let search_def = bound_base.unwrap_or(def);
         let look = qual.map_or(search_def, |q| q.ctx);
-        self.declare_implicit_named(look, name);
-        let mut found = self.member_lookup(qual, search_def, look, name, loc);
+        let mut found = if let Some(mut f) = pre_found {
+            if qual.is_none() {
+                f.naming = Some(def);
+            } else if f.naming.is_none() {
+                f.naming = Some(look);
+            }
+            f
+        } else {
+            self.declare_implicit_named(look, name);
+            self.member_lookup(qual, search_def, look, name, loc)
+        };
         self.drop_invalid_members(&mut found);
         if self.diagnose_member_ambiguity(&found, name, loc) {
             return self.recover_member_lookup(base, loc, look);
@@ -2832,7 +2846,15 @@ impl Sema<'_, '_> {
                 let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(declared));
                 let e = self.build_member_expr(b, m, ty, arrow, loc, extra);
                 if self.unevaluated == 0 && kind == DeclKind::CXXMethod {
-                    self.mark_function_referenced(m, loc);
+                    if let Some(ule) = self.deferring_template_id_use {
+                        if self.in_template() {
+                            self.exc_spec_needed(m, loc);
+                        } else {
+                            self.defer_template_id_use(ule, e, m, loc, false);
+                        }
+                    } else {
+                        self.mark_function_referenced(m, loc);
+                    }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
                 } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
@@ -3772,6 +3794,9 @@ impl Sema<'_, '_> {
                 let _ = self.ast.templates.expr_begin.insert(x, b);
             }
             self.keep_template_id_end(e, x);
+            if let Some(&ule) = self.ovl.template_id_refs.get(&e) {
+                let _ = self.ovl.template_id_refs.insert(x, ule);
+            }
             x
         };
         // A conversion function is a member function too: `&S::operator
@@ -3785,13 +3810,22 @@ impl Sema<'_, '_> {
             if self.is_pure_virtual(d) {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);
                 self.exc_spec_needed(d, at);
+                self.note_immediate_ref(operand, d);
             } else if self.unevaluated == 0 {
-                self.mark_function_referenced(d, at);
+                if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
+                    if self.in_template() {
+                        self.exc_spec_needed(d, at);
+                    } else {
+                        self.defer_template_id_use(ule, operand, d, at, true);
+                    }
+                } else {
+                    self.mark_function_referenced(d, at);
+                    self.note_immediate_ref(operand, d);
+                }
             } else {
                 self.exc_spec_needed(d, at);
+                self.note_immediate_ref(operand, d);
             }
-            // [expr.const]/18: `&C::f` of an immediate member function.
-            self.note_immediate_ref(operand, d);
         }
         // [expr.unary.op]/3.1: `&C::f` of an explicit object member
         // function is an ordinary pointer to function.
