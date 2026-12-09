@@ -134,6 +134,17 @@ pub enum TagUse {
     Friend,
 }
 
+/// Caller context when [`Sema::act_on_tag_impl`] performs a `TagUse::Reference`
+/// lookup: a normal elaborated-type-specifier, a qualified friend tag
+/// (`TUK_Friend`, carrying the out-slot for any using-shadow), or an explicit
+/// instantiation's tag lookup (`[extern] template struct N::S;`, which emits no
+/// deprecation warning).
+enum TagRefMode<'a> {
+    Normal,
+    Friend(&'a mut Option<DeclId>),
+    ExplicitInst,
+}
+
 /// Outcome of matching a namespace-qualified friend function (template)
 /// against declarations in its qualifier namespace ([dcl.meaning.general]/2,
 /// [namespace.udecl]/10; WP-3825).
@@ -12751,7 +12762,17 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc, None)
+        self.act_on_tag_impl(
+            keyword,
+            name,
+            qualifier,
+            None,
+            use_,
+            scoped,
+            fixed,
+            loc,
+            TagRefMode::Normal,
+        )
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -12808,7 +12829,7 @@ impl Sema<'_, '_> {
             scoped,
             fixed,
             loc,
-            None,
+            TagRefMode::Normal,
         ))
     }
 
@@ -12827,7 +12848,7 @@ impl Sema<'_, '_> {
         scoped: u32,
         fixed: Option<QualType>,
         loc: Loc,
-        friend_via: Option<&mut Option<DeclId>>,
+        ref_mode: TagRefMode<'_>,
     ) -> DeclId {
         if use_ == TagUse::Declaration
             && let Some((_, nloc)) = name
@@ -12838,9 +12859,18 @@ impl Sema<'_, '_> {
             // elaborated-type-specifier ([temp.explicit]/3); it must be a
             // member class of a class template specialization (clang's
             // `ActOnExplicitInstantiation` for a tag, through `ActOnTag` as
-            // a reference).
-            let p =
-                self.act_on_tag(keyword, name, qualifier, TagUse::Reference, scoped, fixed, loc);
+            // a reference, without deprecation diagnostics).
+            let p = self.act_on_tag_impl(
+                keyword,
+                name,
+                qualifier,
+                None,
+                TagUse::Reference,
+                scoped,
+                fixed,
+                loc,
+                TagRefMode::ExplicitInst,
+            );
             if let Some(inst) = self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc) {
                 return inst;
             }
@@ -12857,6 +12887,12 @@ impl Sema<'_, '_> {
         }
         let extraneous_head = self.extraneous_tag_head.take().map(|d| self.emit(d)).is_some();
         let nested = std::mem::take(&mut self.nested_tag);
+        let is_friend_ref = matches!(ref_mode, TagRefMode::Friend(_));
+        let is_explicit_inst_ref = matches!(ref_mode, TagRefMode::ExplicitInst);
+        let friend_via = match ref_mode {
+            TagRefMode::Friend(via) => Some(via),
+            TagRefMode::Normal | TagRefMode::ExplicitInst => None,
+        };
         if use_ == TagUse::Friend {
             return self.act_on_friend_tag(keyword, name, qualifier, scoped, fixed, loc);
         }
@@ -13023,14 +13059,18 @@ impl Sema<'_, '_> {
                     // (Not marked referenced: clang `ActOnTag` marks no
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
-                    // In clang < 22, elaborated-type-specifier tag lookup
-                    // resolves injected-class-names (own, enclosing, inherited,
-                    // or class-qualified) to the attribute-less implicit record
+                    // In clang < 22 (and for `TUK_Friend` in all versions),
+                    // elaborated-type-specifier tag lookup resolves
+                    // injected-class-names (own, enclosing, inherited, or
+                    // class-qualified) to the attribute-less implicit record
                     // and emits no availability diagnostic; clang 22 diagnoses
-                    // the class itself.
-                    let injected = self.clang_compat < 22
-                        && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
-                    self.diagnose_type_name_use(p, nloc, injected);
+                    // non-friend tag references on the class itself. Explicit
+                    // instantiation tag lookup emits no availability warning.
+                    if !is_explicit_inst_ref {
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
+                    }
                     return p;
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {
@@ -13481,7 +13521,7 @@ impl Sema<'_, '_> {
                 scoped,
                 fixed,
                 loc,
-                Some(&mut via),
+                TagRefMode::Friend(&mut via),
             );
             if qualifier.is_some() && !self.is_invalid_decl(d) {
                 self.prepare_friend_tag_binding(Qualified, Some(d), via, false);
@@ -13510,6 +13550,10 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                if !ambiguous {
+                    let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
+                }
                 let via = self.ast.shadow_using(raw);
                 self.prepare_friend_tag_binding(
                     rule,
@@ -13520,6 +13564,9 @@ impl Sema<'_, '_> {
                 return p;
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
+            if !ambiguous {
+                self.diagnose_type_name_use(p, nloc, false);
+            }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
