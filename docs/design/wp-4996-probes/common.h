@@ -1,0 +1,13 @@
+template <class T, T v> struct IC { static constexpr T value = v; };
+template <class T> T &&declval() noexcept;
+void probe(int) noexcept;
+void probe(long);
+template <class S, S> struct SameType { using type = int; struct N {}; enum E {}; };
+template <class S, S> struct SameDecl;
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <bool B, class A, class C> struct CondT { using type = A; };
+template <class A, class C> struct CondT<false, A, C> { using type = C; };
+template <class T> struct Inner { template <class U = T> Inner() noexcept(noexcept(probe(declval<U>()))); };
+template <class T> struct W { Inner<T> m; };
+struct Tag {};

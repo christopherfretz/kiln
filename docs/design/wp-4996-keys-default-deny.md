@@ -1,272 +1,362 @@
 # WP-4996 design: VarInit / ConstexprBody keys by default-deny proof rules
 
-Reference tree: PR #1570 head 882a69e2cd43 (base d2753e5735f6). Line numbers are of that head.
+Reference tree: PR #1570 head 8ebb1c0e8834 (base d2753e5735f6). Line numbers are of that head, in
+crates/kiln_sema/src/written_keys.rs unless a file is named.
 Spec: spec/ast.md §18.14 (keys, 11640), §18.14.3 (key scopes, 12003), §18.14.11 (completeness account, 12570; the
-PR's VarInit/ConstexprBody text 12711-12752), §18.14.12 (attempt records, 12983).
+VarInit/ConstexprBody text 12715-12800), §18.14.12 (attempt records, 13051).
 
 ## 1. Diagnosis
 
-The r1/r2 close accounting decides completeness by enumerating hazards and defaulting to "complete":
-`note_expr_eval_deps_for_scope` (written_keys.rs:4627), `note_constexpr_body_eval_deps` (4716),
-`noexcept_operand_has_dependent_exc_spec` (4565), `has_dependent_exception_spec_rec` (4312),
-`record_special_has_dependent_exc_spec` (4437), `record_dtor_has_dependent_exc_spec` (4539),
-`field_has_dependent_default_init` (4415). Every arm ends in `_ => false`, so each expression form nobody listed is
-complete. F2, F3 and F4 are three instances; `can_throw` (crates/kiln_sema/src/except.rs:461) alone has eleven consult
-points (callee type, member callee, constructor, bound-temporary destructor, operator new, delete + destructor,
-dynamic_cast, throw, default argument, default member initializer, elided copy) and overload resolution adds implicit
-conversions, special members and non-selected candidates, none of which leaves a row.
-The base already has the right polarity for values: `is_pure_dependent_value_expr` (3813) is a paired walk over the
-pattern and the concrete expression whose default arm is `false` (3907). The two new kinds must use the same polarity.
+The first close accounting enumerated hazards and defaulted to "complete": every expression form nobody listed was
+complete. `can_throw` (crates/kiln_sema/src/except.rs:461) alone has eleven consult points, and overload resolution
+adds conversions, special members and non-selected candidates, none of which leaves a row. The rules below replace
+it: a form is complete only when it is on a closed list.
 
-## 2. Soundness model (chosen): default-deny proof rules over the key's own extent
+A closed list of forms is not enough when a predicate under a form is open. Three shapes show it at this head:
+ - a walk over a SUBSTITUTED type that looks for hazards (`type_fn_targs_exc_fixed`, 5155) cannot be closed. Sugar
+   that carried `&U::f` (the qualifier of a member typedef, nested class or enumeration, an alias template-id) is
+   not part of the canonical type, so the walk never meets the function whose specification was read;
+ - a signature that may read the VALUE of a dependent static data member (`U::value`) consults that member's
+   initializer, which is instantiated on demand and has a key of its own that nobody delegated to;
+ - checking the SELECTED callee only (`is_declval_shaped`, 5518) says nothing when the callee name has a second
+   overload: which one was selected is decided by their signatures.
+Open arms at this head, all removed by §5: the default arm `_ => true` (5209), the dropped `Elaborated` qualifier
+(5188), the own-`spec_info`-only `Record` arm (5206) and the argument arm `_ => {}` (5241) of that walk; the
+`allow_addr_arg` value and address forms (4585-4612) and the flag's descent through qualifiers, alias underlying
+types and nested arguments; literals and non-type parameters accepted for a parameter of any type (4572-4582);
+`signature_is_inert` (4620) running on the member of the class specialization, where the class parameters are
+already substituted and 4445 / 4682 accept the result unseen; rows without a function entity and the key's outcome
+ignored at 5090; the member-call spellings of R2 (5301, 5325); the callee's lookup result never enumerated (5535);
+a context chain that ends short of the translation unit accepted (4804).
 
-A VarInit or ConstexprBody key is complete only if its whole initializer / body is built from forms on a closed list,
-and each listed form carries a proof that every fact it consulted is one of:
+## 2. Soundness model: default-deny proof rules over the key's own extent
+
+A VarInit or ConstexprBody key is complete only if its whole initializer / body is built from forms on a closed
+list, and each listed form carries a proof that every fact it consulted is one of:
  (a) a row or linked delegation of this key (existing machinery, region account §18.14.11);
- (b) written on the declaration of a row entity, with no substitution in between (checked by `exc_spec_is_fixed`, §5);
- (c) a property of non-templated code and builtin types only (the WP-4641 boundary the older kinds already use).
-Anything else, including every expression kind added to kiln later, charges one miss. Because a VarInit/ConstexprBody
-key commits only when its account is 0 (`finish_recorded_key`, 5741-5805, keep), a charged key does not exist, and
-every reader (`collect_var_init_delegation` 4278, `collect_constexpr_body_delegation` 4291) then charges its own miss.
+ (b) written on the declaration of a row entity, with no substitution in between (`exc_spec_is_fixed`, §5);
+ (c) a property of non-templated code and builtin types only (the boundary the older kinds already use).
+Anything else, including every node kind added to kiln later, charges one miss. A VarInit/ConstexprBody key commits
+only when its account is 0 (`finish_recorded_key`, 6465), so a charged key does not exist, and every reader
+(`collect_var_init_delegation` 4326, `collect_constexpr_body_delegation` 4339) then charges its own miss.
 
-"Own extent" is defined so that nothing falls between keys:
+Every predicate is a closed grammar: a list of accepted node kinds with the rule for each child (qualifier,
+template name, template argument of every kind, function type parts), and `false` for every other kind, at every
+level of recursion and at the depth limit. No predicate searches a tree for hazards. Concrete facts are read at
+fixed positions that the written grammar determines; if the expected node is not there the answer is `false`.
+
+Own extent, so that nothing falls between keys:
  - the pattern and concrete expression trees of the initializer / return expression;
- - every type WRITTEN in those trees (explicit template arguments, qualifiers, cast targets): they must be inert (§5),
-   so no constant evaluation can hide inside a type;
- - the signature of every overload candidate of an accepted call, selected or not. A deduction that succeeds commits
-   no key (`close_deduction_key`, `DeductionClose::Succeeded => None`, ~2770), so nobody else accounts for what its
-   signature evaluated; it therefore belongs to this key and must be inert too.
-Outside the extent, and relied on exactly as every existing kind relies on it:
- - P1: the rows that a selected specialization's own declaration produced live in specs() under that specialization,
-   and comparison takes "keys of every outcome together with the specialization rows in specs()" (§18.14.12);
+ - every type written in those trees (explicit template arguments, cast targets): inert (§5);
+ - the WRITTEN declaration of every overload candidate of an accepted call, selected or not: the member of the
+   class template (or partial specialization) pattern at the end of the candidate's `instantiated_from` chain,
+   where the class parameters and the candidate's own parameters are both still dependent. Class arguments are
+   substituted into a candidate when the owner class is instantiated and explicit arguments when the call is
+   resolved; neither commits a key (`close_deduction_key`, 2789: `DeductionClose::Succeeded => None`, 2814), so
+   both belong to this key and both must evaluate nothing.
+Outside the extent, relied on exactly as every existing kind relies on it:
+ - P1: the rows that the selected specialization's own declaration produced live in specs() under it, and
+   comparison takes the keys of every outcome together with the specialization rows in specs() (§18.14.12).
  - P2: a failed deduction is a Deduction key with its own account, reached by an attempt edge (`note_attempt_edge`,
-   6567); classes completed on the way have their own PartialMatch / BaseClause keys.
+   7291). A class specialization completed on the way is a substitution of its own: its partial selection is its
+   PartialMatch key, its base clause its BaseClause key, and its member declarations (typedef types, declared
+   function types, the set of member names) are instantiated with the class and are its rows in specs(). These
+   keys prove nothing about them and hold them to the bar the base holds them to for every kind (§10).
+ - L: P1 and P2 never cover a part of a declaration that is instantiated on demand: an exception specification, a
+   variable's initializer (and a type deduced from it), a function body (and a return type deduced from it), a
+   default argument, a default member initializer. An exception specification may be consulted only with the proof
+   `exc_spec_is_fixed`. No listed form reaches any other on-demand part, and the grammars enforce it: no value of a
+   variable is read, no call is evaluated, no placeholder type and no default argument is accepted.
+To keep P2 small, a candidate's deduction may look into another class at exactly one place, the address argument
+of §5, whose result is read back from the concrete type. Every other qualified name in a signature may depend on
+the class parameters only: such a lookup happens once per class specialization and cannot fail softly.
 
-Why it cannot fail open: there is one predicate per shape, its default arm is `false`, it runs on the concrete tree
-kiln actually built plus static (pattern-level, cache-independent) signature checks, and it never reasons about what
-a form might consult: a form is accepted only when its consults are listed in this document. The rejected
-alternative, "the evaluation records what it consulted", is not available cheaply: `callee_can_throw` (except.rs:610)
-reads the specification off the callee expression's type, `resolve_operand_exc_specs` (~384) instantiates deferred
-specifications in real instantiation frames, and `written_key_owner_for` (7510) ends at such frames by design, so
-those events never reach the key. It would also miss consults skipped on a warm path (a specialization formed earlier).
+Rejected alternative, recording what the evaluation consulted: `resolve_operand_exc_specs` (except.rs:384)
+instantiates in real frames, where `written_key_owner_for` (8234) ends by design, and a warm path skips the consult.
+Given up in stage 1 (they charge): every noexcept operand that is not a call of a fixed functor on scalar
+arguments; every probe whose candidate has `decltype`, a default template argument, a value read, or a qualified
+name that depends on the candidate's own parameters (member-type detection); evaluated calls.
 
-What is given up in stage 1: every noexcept operand that is not a call of a fixed functor on arithmetic arguments;
-every probe whose candidate signature contains `decltype`, an alias-template-id or a default template argument;
-evaluated calls and reads of other dependent-initializer variables inside a VarInit/ConstexprBody. They charge.
+## 3. Stage 1a: VarInit, the sizeof probe
 
-## 3. Stage 1a: VarInit, the sizeof probe (ships alone)
+`is_pure_dependent_value_expr` (3829) carries `closed: Option<usize>` (the key-scope index). With `None` behaviour
+is that of the base. With `Some`, the `UnaryExprOrTypeTraitExpr` arm tries R1 after `is_pure_size_or_align_trait`
+(4002) fails. `close_var_init_scope` (4355, called from templ/subst/decls.rs:594) adds one miss when the walk fails.
 
-Thread a new parameter `closed: Option<usize>` (the key-scope index) through `is_pure_dependent_value_expr` and its
-helpers. All existing callers pass `None`; with `None` behaviour must be byte-identical to the base. With `Some`, the
-`UnaryExprOrTypeTraitExpr` arm (3845) tries rule R1 after `is_pure_size_or_align_trait` (3961) fails.
+R1, `sizeof(CALL)` (`is_closed_r1_sizeof_probe`, 4833): pattern and concrete nodes are both `sizeof` with an
+expression operand, and the concrete operand, after `ParenExpr`, is a `CallExpr` for which ALL hold (else `false`):
+ 1. The callee is a direct `DeclRefExpr` to a function `F`. `F` is a static non-template member function `M`, or
+    an implicit instantiation (not an explicit specialization) of a static member function template `M`. `ctx(M)`
+    is the class `C` that owns the variable. A row of this scope has `entity == F`, without ADL or using-directive
+    data. The pattern callee has no qualifier, or a qualifier that names `C`.
+ 2. Candidate set = every member of `C` with `M`'s name. Each is a static member function or static member
+    function template (anything else, including a using-declaration: `false`), and its written declaration passes
+    `signature_is_inert` (§5). The row's routes, if recorded, name exactly this set; the declarations of a pattern
+    `UnresolvedLookupExpr` are all members of the pattern class with that name.
+ 3. Every explicit template argument written on the pattern callee is a type and passes `inert_type`.
+ 4. Every concrete argument is a literal (integer, bool, character, floating, `nullptr`), optionally inside one
+    `static_cast` with an `is_safe_builtin_cast` (95) kind whose written type is inert, under `ParenExpr` and
+    implicit casts of such kinds; the pattern argument has the same shape. The type of the literal, and of the
+    `static_cast` if present, is arithmetic, `nullptr_t`, or a pointer to arithmetic or void
+    (`is_r2_scalar_arg_type`, 5460), so no candidate's viability asks a class for its bases or conversions. No
+    `CXXDefaultArgExpr`: the argument count equals `F`'s parameter count (at least that if `F` has an ellipsis).
+ 5. Every concrete parameter type of `F`, reference-stripped and canonical, is not a record. The call's canonical
+    type is not a reference and passes `type_has_fixed_layout` (3742).
+ 6. Address-probe parameters (§5): if `M` has one, `addr_sites_proved(F)`; for every other candidate that has
+    one, `failed_candidate_proved`.
+Proof: selection among candidates with scalar arguments and pointer / non-record parameters uses builtin
+conversions only (c). The written signatures evaluate nothing and, apart from the address argument, look up
+nothing that depends on the explicit arguments; what they name is recorded by the `F` row, by P1 and by P2. The
+address argument's lookup result is read from the concrete type and its target is fixed (b). The result is
+`sizeof` of a fixed-layout type.
 
-R1, `sizeof(CALL)`: concrete and pattern nodes are both `sizeof` with an expression operand, and the concrete operand,
-after `ParenExpr`, is a `CallExpr` for which ALL of these hold (else `false`):
- 1. The callee is a direct `DeclRefExpr` to a function `F`; `F` is a specialization of a static member function
-    template `M` (or is a static non-template member function); `ctx(M)` is the class `C` that owns the variable; a
-    row of this scope has `entity == F`. The pattern callee has no qualifier, or a qualifier that names `C`.
- 2. Candidate set = every member of `C` with `M`'s name (class-scope lookup hides bases and suppresses ADL,
-    [basic.lookup.argdep]/1). Each must be a static member function or function template (a using-declaration, a
-    non-static member, anything else: `false`), and each must pass `signature_is_inert` (§5).
- 3. Every explicit template argument written on the pattern callee is a type and passes `inert_type` (§5).
- 4. Every concrete argument is a literal (integer, bool, character, `nullptr`) under `ParenExpr`, implicit casts with
-    `is_safe_builtin_cast` (95), or a `static_cast` with such a cast kind to an inert type. No `CXXDefaultArgExpr`:
-    the argument count equals `F`'s parameter count unless `F` is variadic.
- 5. Every parameter type of `F` (concrete), reference-stripped, is not a record; the call's type passes
-    `type_has_fixed_layout` (3730).
- 6. For every declaration-valued template argument reachable in `F`'s concrete parameter and return types that is a
-    function: `exc_spec_is_fixed` (§5). (The converted-constant check of `&U::f` against a pointer-to-noexcept
-    parameter reads that specification.)
-Proof for R1: selection among candidates with literal arguments and pointer / non-dependent scalar / ellipsis
-parameters uses builtin conversions only (c); which candidate signatures formed is recorded by the `F` row, by
-attempt edges (P2), and by P1; inert signatures evaluate nothing that is not a row; the result is `sizeof` of a
-fixed-layout type.
+Consumer result, read from llvm/Support/FormatVariadicDetails.h: `has_FormatProvider<T>::value =
+(sizeof(test<llvm::format_provider<Decayed>>(nullptr)) == 1)` with `template <typename U> static char
+test(SameType<Signature_format, &U::format> *)`, `template <typename U> static double test(...)`,
+`Decayed = std::decay_t<T>`, `Signature_format = void (*)(const Decayed &, llvm::raw_ostream &, StringRef)` and
+`template <typename T, T> struct SameType;`. The explicit argument is a class template-id over a member typedef of
+an alias template-id whose pattern is `typename decay<_Tp>::type`: inert, class parameters only. Candidate 1 has
+one address-probe parameter: its first argument is a typedef of a pointer to a function type with inert
+parameters (the `Function` arm of `inert_type` is required), its second is `&U::format` for a non-type parameter
+of the first parameter's type. Candidate 2 has no parameters. With a provider, the selected parameter is
+canonically a pointer to `SameType<void (*)(const X &, raw_ostream &, StringRef), &format_provider<X>::format>`,
+and `format` is the only member of that name, a plain static function without an exception specification declared
+in the selected (partial or explicit) specialization itself. Without one, candidate 1 fails with a Deduction key
+whose row for `U::format` has no entity. Both cases stay complete, and `uses_format_provider<T>`'s base-clause key
+links the VarInit key (`add_dependent_value_misses`, 6570). `has_StreamOperator` (`enable_if_t`, `decltype`) charges.
 
-VarInit close in `var_init_with_place` (templ/subst/decls.rs ~496-650): replace the call to
-`note_expr_eval_deps_for_scope` by `ok_closed = is_pure_dependent_value_expr(init, Some(c), None, 0, Some(ks))`; when
-false, add one miss to the scope before `key_scope_close_as`. The pure-initializer early-out (`is_pure_var_init`)
-stays as it is (pure initializers need no key).
+## 4. Stage 1b: ConstexprBody, noexcept of a fixed functor call
 
-Consumer result: `has_FormatProvider<T>::value = (sizeof(test<llvm::format_provider<Decayed>>(nullptr)) == 1)` with
-candidates `char test(SameType<Signature_format, &U::format> *)` and `double test(...)` passes R1 for both target
-arguments (`const char *const &`, `const unsigned int &`): the explicit argument is a class template-id over a
-typedef of `decay_t<T>` (inert), candidate 1 is a pointer to a class template-id whose arguments are a non-dependent
-type and `&U::format` (allowed for the selected candidate, rule 6 checks `format_provider<X>::format`, whose pattern
-has no exception specification), candidate 2 has no parameters. `uses_format_provider<T>`'s base-clause key then
-links the VarInit key (existing code in `add_dependent_value_misses`, 5846) and reads `uses_format_member<T>::value`
-exactly as at the base. `uses_stream_operator` and the `decltype(probe(declval<U>()))*` shape charge in stage 1
-(`enable_if_t<...>` / `decltype` in the candidate signature).
+Body shape (`close_constexpr_body_scope`, 4379; `single_return_operand`, 4400): pattern and concrete bodies are a
+`CompoundStmt` with exactly one statement, a `ReturnStmt` with an operand; anything else is a miss. The return
+expression is checked with the paired walk (`closed = Some(ks)`); a `DeclRefExpr` to a `ParmVar` is `false` (3972).
+The `CXXNoexceptExpr` arm applies R2.
 
-## 4. Stage 1b: ConstexprBody, noexcept of a fixed functor call (same PR or the next one)
+R2, `noexcept(E)` (`is_closed_r2_noexcept_functor_call`, 5276): after `ParenExpr`,
+ 1. the concrete operand is a `CXXOperatorCallExpr` for `operator()` and the pattern operand is a `CallExpr` whose
+    callee is the object expression. A member-call spelling (`.operator()(...)`) on either side is `false`: its
+    member name and qualifier are written parts no predicate examines. The selected function `f` is a non-template,
+    non-static member function named `operator()`; a row of this scope has `entity == f`.
+ 2. The object expression, under `ParenExpr` and `NoOp` casts only, is declval-shaped. Its type, reference- and
+    cv-stripped, is a record `R` that is non-templated (§5); `ctx(f)` is `R`; every member of `R` named
+    `operator()` is a plain non-static member function (no template, no using-declaration).
+ 3. `f` has no ellipsis and as many parameters as there are arguments. Every argument, paired with its pattern
+    (one pack expansion allowed), is declval-shaped or a literal, under `ParenExpr` and implicit casts with
+    `is_safe_builtin_cast` only, and at every level its type, reference- and cv-stripped, is arithmetic,
+    `nullptr_t`, or a pointer to arithmetic or void.
+ 4. The call's own type is a reference or a non-class type (no temporary, no destructor).
+ 5. `exc_spec_is_fixed` holds for `f` and for every declval-shaped callee. No other node kind occurs under the
+    operand: each walker above ends in `false`.
+Declval-shaped (`is_declval_shaped`, 5518): a `CallExpr` with zero arguments on both sides, and
+ - pattern callee: an `UnresolvedLookupExpr` with no qualifier or a namespace-only qualifier, EVERY declaration in
+   whose lookup result (`Ast::unresolved_decls`) is a redeclaration of one function template `G`; or a `DeclRefExpr`
+   (the call was not dependent). A second template, a non-template function or any other declaration in the
+   result: `false`. With zero arguments ADL has no associated entities and adds nothing;
+ - concrete callee: a direct `DeclRefExpr` to `g`, an implicit instantiation of `G` (not an explicit
+   specialization); `G` is declared at namespace scope; `g` has exactly one template argument `X`, a type, no
+   function parameters and no ellipsis; the pattern's explicit argument passes `inert_type`;
+ - the call's canonical type and value category equal `X&&` after reference collapsing; `exc_spec_is_fixed(g)`.
+`G`'s signature is deliberately not required to be inert: libstdc++ declares `auto declval() noexcept ->
+decltype(__declval<_Tp>(0))`. With one template in the set nothing is selected. Substituting its declaration can
+only succeed or make the body ill-formed, and then no key commits; on success the operand reads two facts from
+`g`: its exception specification (fixed, b) and the call's type (checked to be a function of `X` alone).
+The functor needs no such rule: `R` is non-templated, so its `operator()` set, its inherited conversion functions
+(surrogate candidates) and every conversion from a scalar argument are (c), and a selected surrogate is not an
+`operator()` call (rule 1).
+Proof for R2: `can_throw` on this tree reads exactly the callee types of the listed calls (except.rs:493-500; no
+other arm can fire because no other node kind is present); those specifications are fixed (b); `R` and the scalar
+argument types come from the key's template arguments through inert types.
 
-Body shape: pattern and concrete bodies are a `CompoundStmt` with exactly one statement, a `ReturnStmt` with an
-operand. Anything else (declarations, `if`, loops, a second statement, try blocks, defaulted bodies): miss. The
-return expression is checked with the same paired walk (`closed = Some(ks)`); a `DeclRefExpr` to a `ParmVar` is
-`false` (the key has no argument values in its identity). The `CXXNoexceptExpr` arm applies rule R2.
+Consumer result, read from libstdc++ 14 `<type_traits>`: `__call_is_nt<_Fn, _Args...>(__invoke_other)` is `return
+noexcept(std::declval<_Fn>()(std::declval<_Args>()...));`. `std::declval` is one template (a declaration and a
+definition), declared `noexcept`; `hash<int>` is an explicit specialization declaring one `size_t operator()(int)
+const noexcept`. `__call_is_nothrow<const hash<int>&, const int&>` stays complete through the linked key. The four
+member-pointer overloads (`.*`, a local `using`), lambdas, function pointers and templated functors charge.
 
-R2, `noexcept(E)`: the concrete operand, after `ParenExpr`, is one object call:
- 1. Node kind `CXXOperatorCallExpr` for `operator()` (or `CXXMemberCallExpr` naming `operator()`); the selected
-    function `f` is a non-template, non-static member function; a row of this scope has `entity == f`.
- 2. The object expression is declval-shaped (below); its type, reference- and cv-stripped, is a record `R` that is
-    non-templated (§5). The definition of `R` itself declares at least one `operator()`, and every member of `R`
-    named `operator()` is a plain function (no template, no using-declaration).
- 3. Every other argument is declval-shaped or a literal, under implicit casts with `is_safe_builtin_cast` only, and
-    its type, reference- and cv-stripped, is arithmetic, `nullptr_t`, or a pointer to arithmetic or void.
- 4. The call's own type is a non-class type or a reference (no temporary, so no destructor is consulted).
- 5. `exc_spec_is_fixed` holds for `f` and for every declval-shaped callee.
- 6. No other node kind occurs anywhere under the operand (`CXXDefaultArgExpr`, `CXXBindTemporaryExpr`,
-    `MaterializeTemporaryExpr`, constructs, `new`, `delete`, casts other than rule 3's: `false`).
-Declval-shaped: a `CallExpr` with zero arguments whose callee is a direct `DeclRefExpr` to a specialization `g` of a
-namespace-scope function template with exactly one template argument `X`, a type; the pattern's explicit argument
-passes `inert_type`; and the call's type and value category equal `X&&` after reference collapsing. The last check
-makes the result a function of `X` alone, whatever `g`'s declaration computed.
-Proof for R2: `can_throw` on this tree reads exactly the callee types of the listed calls (arms at except.rs:494-500;
-no other arm can fire because no other node kind is present); those specifications are fixed (b); `R` and the
-arithmetic argument types make the candidate set, surrogate call functions and conversions properties of
-non-templated code (c); `R` and the argument types come from the key's template arguments through inert types.
+## 5. Shared predicates (closed grammars)
 
-ConstexprBody close in templ/class.rs (~3320) and templ/funcs.rs (~534): replace `note_constexpr_body_eval_deps` by
-the body-shape test plus the paired walk; on failure add one miss.
+`written(d)`: follow `instantiated_from` from `d` (for a member template: the template and its templated function)
+to the end, at most 8 steps; a longer chain is `false`. `own` is the set of template parameters of the candidate
+itself (by declaration; a canonical parameter by depth); it is empty for types written in an initializer or body.
+`inert_type` carries `own` and a flag `q`, set once the walk is inside a qualifier.
 
-Consumer result: `std::__call_is_nt<const hash<int>&, const int&>(__invoke_other)` is
-`return noexcept(std::declval<_Fn>()(std::declval<_Args>()...));`. `hash<int>` is an explicit specialization
-(non-templated) declaring `size_t operator()(int) const noexcept`; `declval` is declared `noexcept` in its pattern.
-The ConstexprBody key is complete, and `std::__call_is_nothrow<...>`'s base-clause key links it (5846, existing).
-The other four `__call_is_nt` overloads (member pointers, a `using` declaration in the body), lambdas, function
-pointers and functors that are template instantiations charge. If 1b is not shipped, every noexcept charges and
-only the two `uses_format_provider` target keys become complete.
+`inert_type(t)` (4437; the `allow_addr_arg` parameter is removed from the whole family), by `TypeView`:
+ - `Invalid`, an error type, depth over 32: false.
+ - not instantiation-dependent: true (resolved when the template was defined; the same for every key).
+ - `TemplateTypeParm`, `CanonTemplateTypeParm`: false if `q` and the parameter is in `own`; else true.
+ - `Pointer`, `LValueRef`, `RValueRef`, `Paren`, `ExtQual`, `PackExpansion`: the inner type.
+ - `Typedef`, `Using`: the underlying type. `SubstTemplateTypeParm`: the replacement.
+ - `Elaborated`: `inert_nns` of the qualifier if present, and the named type.
+ - `DependentName`: `inert_nns` of the qualifier.
+ - `TemplateSpecialization`: `inert_template_id`; if it is an alias, the underlying type is present and inert.
+ - `Function`: the return type and every parameter type are inert, and the exception specification is `None`,
+   `BasicNoexcept`, `Nothrow`, `DynamicNone` or `NothrowAttr` (no expression).
+ - every other kind: false. That includes a dependent `Record` or `Enum`, `InjectedClassName`, `MemberPointer`,
+   every array kind (a bound is an expression), `Decltype`, `DependentDecltype`, `TypeOf`, `UnaryTransform`, `Auto`,
+   `DeducedTemplateSpecialization`, `DependentTemplateSpecialization`, `PackIndexing`, `Attributed`, `Splice`.
+`inert_nns(n)` (4522) sets `q`. `Global`: true. `Namespace`, `NamespaceAlias`: the prefix, if any. `Type`: the
+prefix, if any, and `inert_type` of the type. `Identifier`: a prefix is present and inert. `Splice`: false.
+`inert_template_id(name, args)` (4479, 4543, 4550). Name: `Template(d)` with `d` a class template or alias
+template whose head has no constraint; `Qualified`: `inert_nns` and the underlying name; else false. Every default
+argument of `d` is not instantiation-dependent (a dependent default is a lookup the template-id does not show);
+an alias template's pattern type is inert. Each argument is matched to its parameter by position (a trailing
+parameter pack takes the rest; no parameter: false):
+ - `Type`: the parameter is a type parameter and the type is inert. `Pack`: each element by this list.
+ - `Expr`, `Profile` (its expression; none: false): the parameter is a non-type parameter whose declared type is
+   not dependent and not a class type, and the expression passes `inert_value_expr`.
+ - `Value`: its type is not dependent (converted when the template was defined).
+ - `Template`, `TemplateExpansion`, `Null`: false.
+`inert_value_expr(e)` (4568), after `ParenExpr`: an integer, bool, character, floating or `nullptr` literal; or a
+`DeclRefExpr` to a non-type template parameter that is not a pack and whose declared type is not dependent and not
+a class type. Everything else is false: a qualified or dependent-scope name (the value of a static data member, an
+enumerator, a variable template), `&`, `sizeof`, `noexcept`, a call, an operator, a cast. A non-dependent constant
+that kiln keeps as an expression is a miss in stage 1. No candidate, selected or failed, may read a value.
 
-## 5. Shared predicates (new, all default-deny)
+`signature_is_inert(W)` (4620), on a written declaration `W`:
+ - `W` is a static member function, or a static member function template whose parameters are all type parameters
+   (packs allowed) without defaults or constraints; no requires-clause.
+ - no function default argument; the declared exception specification has no expression (as for `Function`).
+ - the return type has no placeholder and is inert.
+ - each parameter type is one of (a function parameter pack is none of them):
+   (i) not instantiation-dependent and, reference-stripped, not a record;
+   (ii) inert as a whole and, after stripping references, cv, `Paren` and sugar, a `Pointer`;
+   (iii) an address-probe parameter.
+Address-probe parameter: after `Paren` and cv, a `Pointer` to (after cv and an `Elaborated` with a namespace-only
+qualifier) a `TemplateSpecialization` of a class template `S` (not an alias) that passes `inert_template_id`
+except that one or more arguments are address arguments. An address argument at index `j`:
+ - is a `UnaryOperator` `&` whose operand, without parentheses, is a `DependentScopeDeclRefExpr` without template
+   arguments whose qualifier is exactly one type parameter `P` in `own`, not a pack;
+ - `S`'s parameter `j` is a non-type parameter, not a pack, whose declared type is a non-dependent pointer to
+   function, or is `S`'s own type parameter `i < j` where argument `i` is inert and, through sugar and `Paren`, a
+   `Pointer` to `Function`.
+The address form is accepted nowhere else: not in a qualifier, an alias template-id, a nested argument, a return
+type, a default argument or an explicit argument. The function is known only after substitution, and a walk over
+the substituted type cannot be closed (§1); at this one position the canonical concrete type must still contain
+the converted argument, so it is read there and nothing is searched.
+`addr_sites_proved(F)` (replaces 5155-5270): for each address-probe parameter `i` of `written(M)` and each address
+index `j`: the canonical type of `F`'s parameter `i` is `Pointer` to `Record(d)`; `spec_info(d)` names `S`; its
+canonical argument `j` is a `Value` whose constant is a pointer to a function `f` with no offset; `K`, the
+canonical argument of `F` for `P`, is a record; and `addr_target_is_fixed(f, K)`. Any other shape: false.
+`addr_target_is_fixed(f, K)`: `ctx(f)` is `K` (a direct member, so no base clause took part in the lookup), and
+every member of `K` with `f`'s name, `f` included, is a member function that is not a template or a
+specialization of one, has no trailing requires-clause on itself or its pattern chain, has no placeholder in its
+written return type (`TypeFlags::UNDEDUCED`, or `Auto` on the instantiated type), and passes `exc_spec_is_fixed`.
+A using-declaration, a function template, a variable or anything else of that name: false. Proof: the overload set
+of `&K::id` is `K`'s own plain functions; resolving it against the target compares declared function types
+(`K`'s declarations, P2) and reads exception specifications (b); nothing is deduced, checked for satisfaction or
+instantiated on demand (L).
+`failed_candidate_proved(ks, cand)` (replaces 5090), for a non-selected candidate with an address-probe parameter:
+the scope has at least one delegation of kind `Deduction` for `cand`; EVERY such delegation resolves to a committed
+key with a numeric account and outcome `Failed` or `Rejected`; and in every row of each key, every declaration in
+`entity`, `found` and the routes is a class, enumeration, typedef, alias or class / alias template declaration, or
+a member function with `addr_target_is_fixed(f, K)` where `K` is the record the key's arguments give for `P` (no
+record: false). A row without a declaration (the name was not found) passes; any other declaration kind is false.
+A candidate with an address-probe parameter that was neither selected nor failed this way: false.
 
-`inert_type(t)`, on a pattern-level type, by `TypeView`: a non-instantiation-dependent type: true.
-`TemplateTypeParm`: true. `Pointer`, `LValueRef`, `RValueRef`, `ExtQual`, `Elaborated`, `Using`: the inner type.
-`Typedef`: its underlying type. `TemplateSpecialization` whose template is a declared class or alias template (not a
-template template parameter): every argument is a type that is inert, a pack expansion of one, or an expression that
-is a literal or a `DeclRefExpr` to a non-type template parameter. `DependentName`: its qualifier is inert.
-`PackExpansion`: its pattern. Everything else (`Decltype`, `DependentSizedArray`, `Function`, `MemberPointer`,
-`DependentTemplateSpecialization`, `PackIndexing`, ...): false. Depth limit 32: false.
-
-`signature_is_inert(M)`, on the candidate as declared in the class specialization `C` (only its own template
-parameters are still dependent): no requires-clause; template parameters are type parameters or packs without a
-default, or non-type parameters of non-dependent type without a default; no function default arguments; the declared
-exception specification is `None` or `BasicNoexcept`; the return type is inert; every parameter type,
-reference-stripped, is a non-dependent non-record type or a `Pointer` whose pointee is inert. Only for the candidate
-that was selected, an expression template argument may also be `&Q::id` or `Q::id` with `Q` inert (the name is a row
-in specs() under `F`, P1; rule R1.6 covers its specification).
-
-`exc_spec_is_fixed(f)`: `f` is a function, not a constructor or destructor, not implicit, not defaulted. Walk `f`
-and its pattern chain (`spec_info(f).template`'s templated declaration, then `instantiated_from`, to the end): on a
-declaration that is a template pattern or a member of one, the declared `ExcSpec` (kiln_ast/src/types/func.rs:340)
-must be `None`, `Nothrow`, `DynamicNone`, `NothrowAttr` or `BasicNoexcept`; on a non-templated declaration
-`NoexceptExpr` is also accepted. `f`'s own resolved specification must not be `Deferred` or `DependentNoexcept`.
-Anything else: false.
-
-Non-templated record: its definition and every enclosing context have no `DEPENDENT_CTX`, no `instantiated_from`,
-and `spec_info` is absent or `ExplicitSpecialization`; no enclosing context is a function (local classes, closures).
+`exc_spec_is_fixed(f)` (4719, unchanged): `f` is a function, not a constructor or destructor, not implicit, not
+defaulted. On `f` and every redeclaration along its pattern chain, a template pattern or member of one declares
+`None`, `Nothrow`, `DynamicNone`, `NothrowAttr` or `BasicNoexcept`; a non-templated declaration may also have a
+non-dependent `NoexceptExpr`. `f`'s resolved specification is not `Deferred` or `DependentNoexcept`. A chain longer
+than 32 or a missing type: false.
+Non-templated record (4799): its definition and every enclosing context up to the translation unit have no
+`DEPENDENT_CTX`, no `instantiated_from`, `spec_info` absent or `ExplicitSpecialization`, and none is a function or
+a closure type. A chain that ends anywhere but at the translation unit: false.
 
 ## 6. Key identity
 
-Confirm r2 (`var_init_key_identity_with_pattern` 4196, `constexpr_body_key_identity` 4240): static data member or
-member function of a class template specialization = `(first(pattern member), canonical class arguments)`; the
-pattern member pins the partial specialization, the arguments pin the class; fail closed for explicit
-specializations, dependent arguments, a parent selected through a partial whose PartialMatch key has a miss
-(`accepted_partial_has_miss` 3320), a parent that is a specialization of a member class template (F1), and anything
-deeper than one non-template nesting level (`base_clause_key_identity` 4862 returns None). Variable templates:
-`(first(template), canonical arguments)`, None for explicit specializations, partial-derived specializations and
-templates that have any partial specialization.
-One addition, the same rule as 4862 applies to the parent: in both functions' `spec_info` branch return None when
-`instantiated_from(info.template).is_some()`, i.e. for a member function template or member variable template of a
-class template specialization (`O<A>::f<int>`, `O<A>::v<int>`) and for friend function templates defined in a class
-template. Their identity would not carry the enclosing arguments; this is F1 one level down.
-PCH and BMI: no identity state is serialized beyond `(kind, template, args, extra)`; a reader recomputes the identity
-from the entity and looks the key up; an absent key is a miss. Because only account-0 keys commit, a carried key is
-complete by construction.
+Unchanged (`var_init_key_identity_with_pattern` 4237, `constexpr_body_key_identity` 4284), with every fail-closed
+case of this head: explicit specializations, dependent arguments, a parent selected through a partial whose
+PartialMatch key has a miss (3337), a parent that is a specialization of a member class template, nesting deeper
+than one non-template level (5586), member function / variable templates of class template specializations, and
+variable templates with any partial specialization. Nothing beyond `(kind, template, args, extra)` is serialized;
+an absent key is a miss; only account-0 keys commit, so a carried key is complete by construction.
 
 ## 7. Keep / delete / rewrite
 
-Keep: `SubstKind::{VarInit, ConstexprBody}`, RegionPart 11/12, `note_var_init_region` / `note_constexpr_body_region`
-(templ/mod.rs ~3189) and the parser calls; scope opening conditions in decls.rs, class.rs, funcs.rs;
-`constexpr_eval_instantiations` (oven_bridge.rs:707); `selection_home_key_scope` (1454); both identity functions and
-both `collect_*_delegation`; the delegation linking in `add_dependent_value_misses` (5846) and in
-`note_key_constexpr_eval` (3427); `collect_binding_partial_delegations` / `collect_accepted_partial_delegation`
-(3250/3271, stricter than the base); `DeducedDefaultAttempt::delegations`; the withhold-unless-0 rule (5800);
-carry code in kiln_ast/src/written_refs_carry.rs, pch_snapshot.rs, bmi_image/refs.rs.
-Delete: the seven enumerating functions named in §1, and their call sites.
-Rewrite: the three close sites (§3, §4); `is_pure_dependent_value_expr` gains `closed` and the R1/R2 arms.
-Revert: the `|| self.is_pure_var_init(source, Some(concrete))` widening in `note_satisfaction_var_template_init`
-(3503-3545). It relaxes Satisfaction keys from own-parameter purity to general purity, is not needed by this
-package, and was not reviewed as a Satisfaction change.
-Formats: PCH 295 / policy 14 and BMI 190 stay (two serialized enum values, new delegation targets). This design adds
-no serialized state. Take the next free numbers at merge if main has moved.
-Spec: rewrite §18.14.11 lines 12711-12752. Replace the fail-closed enumeration by the rule of §2 ("complete only for
-the listed forms; every other form is a miss"), list R1, R2 and the three predicates normatively, and state P1/P2.
+Keep: both `SubstKind`s, RegionPart 11/12, the region notes, scope opening, both identity functions, both
+`collect_*_delegation`, the delegation linking (6570, 3444, 3267, 3288), the withhold-unless-0 rule, the carry
+code, R1 conditions 1-3 and 5, R2 conditions 2-5, `is_r2_argument` (5478), `pair_r2_pattern_args` (5416),
+`exc_spec_is_fixed`.
+Delete: `type_fn_targs_exc_fixed`, `arg_list_fn_targs_exc_fixed`, `const_val_fns_exc_fixed` (5155-5270);
+`failed_deduction_allows_addr_arg` (5090); the `allow_addr_arg` parameter and its arms (4585-4612); the member-call
+arms of R2 (5301, 5325).
+Rewrite: `signature_is_inert` on written declarations with the three parameter shapes; `inert_type` with `own`,
+`q` and the `Function` arm; `inert_template_id` with parameter correspondence; `inert_value_expr`; the scalar type
+test in `is_r1_literal_arg` (5117); the one-template test in `is_declval_shaped`; the last return of the
+non-templated record walk. No serialized state is added; format numbers do not move.
+Spec: §18.14.11 (12728-12800) lists R1, R2 and every predicate of §5 normatively as closed grammars, states P1,
+P2 and L, and replaces "function-valued declaration template argument reachable in" by the address-probe rule.
 
-## 8. Tests (tests/conformance/written_refs, one file per group, `-fkiln-written-ref-keys`)
+## 8. Tests (tests/conformance/written_refs, `-fkiln-written-ref-keys`; every repro valid on clang 19 and 22)
 
-Must charge (base-clause key `unaccounted != 0`, no var-init / constexpr-body key in the dump):
- - F1 `O<A>::I<int>::v` for two `A`; plus `O<A>::f<int>()` constexpr member template and `O<A>::v<int>` (§6).
- - F2 implicit move constructor / destructor of `W<T>` with member `Inner<T>`.
- - F3 and its variants (template default constructor; forwarding constructor beating a deleted copy; template
-   `operator=` with a defaulted move assignment).
- - F4 `noexcept(delete declval<D<T>*>())`, user and implicit destructor.
- - One per remaining consult point: `new`, placement new, conversion function, user-defined binary operator,
-   `typeid`, `throw`, call through function pointer and through pointer to member, default argument, aggregate with
-   a default member initializer, `sizeof(W<T>)`, lambda call, `dynamic_cast` to reference.
- - noexcept of a functor that is a template instantiation (`F<T>` with `operator() noexcept(noexcept(probe(...)))`,
-   and with plain `noexcept`): both charge in stage 1.
- - sizeof probes that R1 must reject: candidate `test(EI<noexcept(W<U>())> *)`; return type `char (&)[1 +
-   noexcept(W<U>())]`; candidate with `class = enable_if_t<...>`; candidate taking `Wrap<U>` by value; candidate
-   brought by a using-declaration; explicit argument `X<noexcept(W<T>())>`; callee qualified by another class
-   `Q<T>::test<T>(nullptr)`; argument `declval<T>()`; `SameType<void (*)() noexcept, &U::f>` where `U::f` has a
-   dependent specification (R1.6); the `decltype(probe(declval<U>()))*` shape; a body with two statements; a body
-   returning a parameter.
+Must charge (base-clause key `unaccounted != 0`, no var-init / constexpr-body key in the dump); the existing
+charging files stay:
+ - address argument off position: `typename SameType<Sig, &U::f>::type *`, `::N *`, `::E *`; an alias template
+   `SameA<Sig, &U::f> *` whose pattern drops it; `Box<typename SameType<Sig, &U::f>::type> *`; in the return
+   type; qualified by `Prov<T>` instead of `U`.
+ - address target not fixed, as the selected and as the failing candidate: `f` with a dependent specification; a
+   deduced return type; a member function template; a plain function overloaded with a template; a static data
+   member with a deduced type; `f` inherited from a base chosen by a dependent condition.
+ - value reads: `EI<U::value, int>::type *` with `Prov<T>::value = noexcept(probe(declval<T>()))` and with the
+   constructor-template chain; the same in the failing candidate (`EI<!U::value, int>`); an enumerator; `sizeof(U)`;
+   C++20: literal `0` for a parameter of type `U` with a constexpr converting constructor; a class-type non-type
+   parameter with a constexpr conversion function used as a `bool` argument.
+ - class parameters: a non-template candidate `test(typename CondT<noexcept(W<T>()), int *, int>::type)`; the same
+   through a member typedef of the owner class.
+ - names that depend on the candidate's parameters: `typename U::enabler::type *`, `typename X<U>::type *`,
+   `decay_t<U> *`; `Box<U> *` where `Box` has the default argument `typename T::tag`.
+ - candidate shape: default template argument; non-type template parameter; `auto` return type; function
+   parameter pack; `noexcept(expr)` on the candidate; `decltype` in a parameter; a class-type parameter; the
+   argument `static_cast<D<T> *>(nullptr)` against `test(B<T> *)`; an explicitly specialized selected template.
+ - R2: two `g` templates selected by `EI<noexcept(W<T>()), T &&>` / `EI<!noexcept(W<T>()), T &&>`; the same with
+   `P<T>::value`; the two templates in different namespaces joined by using-declarations; `g` with a defaulted
+   function parameter; a two-template name as an argument (`h<T>()`); `declval<F>().operator()(...)`; a template
+   `operator()`; a using-declared `operator()`; `operator()` only in a base.
 Must be complete (`unaccounted=0` with a linked var-init / constexpr-body delegation):
- - reduction of `has_FormatProvider` / `uses_format_provider` with a provider chosen by partial specialization, for
-   a pointer type and an integer type; the missing-provider case must show an attempt-edge delegation;
- - reduction of libstdc++ 14 `__call_is_nt` / `__call_is_nothrow` for an explicit-specialization functor with
-   `noexcept` and one without (value false, still complete), zero and two arithmetic arguments;
- - warm path: the same traits read a second time, and read after the specialization of `test` was already formed by
-   an earlier unrelated use (the key must not depend on deduction having run inside the scope).
-Carry: the two positive reductions defined in a PCH and in a module interface, read by the consumer TU: complete
-there with the same delegation; one charging case stays charged after carry.
-Sweeps: `KILN_VERIFY_WRITTEN_REFS` clean on the written_refs suite and on the census corpus; regenerate
-tests/written_refs_census/llvm-support-cxx17.txt and check (1) no count rises against the base d2753e5735f6,
-(2) the `uses_format_provider` leaf family shrinks, `uses_stream_operator` (19) is unchanged, `std::__call_is_nothrow`
-(234) shrinks only by the fixed-functor instances, (3) var-init / constexpr-body key counts fall far below r2's
-18718 / 32382 (those were the enumeration's default arm). Dump the three target keys from the real headers and attach
-the lines to the PR.
+ - the `has_FormatProvider` / `uses_format_provider` reduction with `Sig` a member typedef of a function pointer
+   over `decay_t<T>`: a provider chosen by partial specialization, one by explicit specialization, one whose class
+   has a second plain `format` overload, a `noexcept` target with a plain `noexcept` `f`; the missing-provider
+   case with its attempt-edge delegation;
+ - the `__call_is_nt` reduction with a libstdc++-shaped `declval` (`auto dv() noexcept ->
+   decltype(declval_<T>(0))` over two `declval_` overloads) and with a single `template <class T> auto g() noexcept
+   -> T &&;`; functors with and without `noexcept`; zero and two scalar arguments;
+ - warm paths: the traits read twice, and read after `test<...>` was formed by an unrelated use.
+Boundary, complete by P2 and pinned so that a change of the boundary is visible:
+ - `char test(typename Prov<T>::sel *)` against `double test(...)` with the argument `static_cast<int *>(nullptr)`,
+   where `Prov<T>::sel` is a member typedef computed from `noexcept(W<T>())`: a declaration of `Prov<T>`, read
+   through class parameters only.
+Carry and sweeps: unchanged (PCH and module interface; `KILN_VERIFY_WRITTEN_REFS` on the suite and the census
+corpus). Against this head no census count may rise, the `uses_format_provider` leaf family and the fixed-functor
+`std::__call_is_nothrow` instances must not grow, and var-init / constexpr-body key counts may only fall. Dump the
+target keys from the real headers.
 
 ## 9. Riskiest points
 
-1. That the tree checked at close is everything that was consulted. The static signature and inert-type checks exist
-   because a deduction can be skipped when the specialization already exists; the warm tests above are the guard.
-   If any R1/R2 condition turns out to need a dynamic fact (an event that fired during this scope), stop and fail
-   closed instead; do not add an event-based exception.
-2. Candidate enumeration for R1 (members of `C` by name). If kiln's lookup result for the call is available on the
-   row, compare it with the enumeration and deny on any difference.
-3. `closed = None` must leave the older kinds unchanged: the census for kinds other than base-clause may not move.
-4. Widening later: a new form is added only with a written proof in §18.14.11 of the (a)/(b)/(c) shape and a
-   charging test for each consult point of that form.
+1. P2. A member typedef (or base clause) of another class that hides an evaluation changes a probe's value with
+   no row of this key. These keys treat it as that class's declaration, at the base's bar (§10). Without P2 no
+   probe that names a library typedef can be proven: `Decayed = std::decay_t<T>` alone would cost every
+   `uses_format_provider` key. The boundary test pins it; raising the bar belongs with §10.
+2. Written declarations. If kiln cannot reach the pattern member of a candidate, or represents the owner's member
+   typedef of a function pointer in a way the `Typedef` / `Function` arms do not meet, the positive reductions
+   charge. That is the safe direction; check the real-header dump first.
+3. Positional reads (`addr_sites_proved`, parameter correspondence in `inert_template_id`): when the expected node
+   is not at the position, deny; never fall back to a search.
+4. `closed = None` must leave the older kinds unchanged: the census for kinds other than base-clause may not move.
+   A later widening needs a written (a)/(b)/(c) proof, a closed grammar per predicate and a charging test per consult.
 
-## 10. Observed outside this package (file separately; do not fix here)
+## 10. Outside this package (WP-5018)
 
-The constant-evaluation hook of the older kinds skips these operands without charging
-(`note_key_constexpr_eval`, 3440-3444: `RequiresExpr | CXXNoexceptExpr | UnaryExprOrTypeTraitExpr |
-ExpressionTraitExpr => continue`), and non-pure builtin traits fall in its `_ => false` arm. Probe on a current main
-build:
-  template <class T, bool B = noexcept(W<T>())> struct X : IC<bool, B> {};
-gives `default:X<int>#1 rows=0 unaccounted=0` and the same for `<long>`, while the two values differ through the F3
-constructor template. That is the F3 class in the DefaultArg kind; by reading, BaseClause, Alias and NttpType
-arguments behave the same. The new kinds here are held to the stricter bar within their own extent; keys they reach
-keep their own accounts (P2), so a decision is needed on whether the older kinds are raised to the same bar.
-Also worth one check: a base-clause argument reading a variable template whose initializer is
-`__is_base_of(B, D)` (libstdc++ `is_base_of_v`, not in `is_pure_type_trait`, 61) is complete at the base.
+The constant-evaluation hook of the older kinds skips `RequiresExpr`, `CXXNoexceptExpr`, `UnaryExprOrTypeTraitExpr`
+and `ExpressionTraitExpr` operands without charging (`note_key_constexpr_eval`, 3444). `template <class T, bool B =
+noexcept(W<T>())> struct X : IC<bool, B> {};` gives a complete DefaultArg key for two `T` whose values differ
+through a constructor template; BaseClause, Alias and NttpType arguments behave the same by reading. Member
+declarations of a class specialization have rows in specs() and no account. P2 inherits exactly this bar, so the
+decision whether the older kinds are raised to the bar of §2 also decides risk 1 of §9.
 
-## 11. Stage 2 (each item only with its own proof and charging tests)
+## 11. Stage 2 (each item only with its own proof, closed grammar and charging tests)
 
-Candidate signatures with `decltype` operands and alias-template-ids (`uses_stream_operator`, the
-`decltype(probe(declval<U>()))*` probe); arguments of class type; functors that are template instantiations with
-fixed member specifications; evaluated reads of variables and calls with committed VarInit / ConstexprBody keys;
-bodies with local `using` declarations (the member-pointer `__call_is_nt` overloads); a recorder inside `can_throw`
-(one implementation, every specification read through one helper) before any construct, temporary, new or delete
-form is admitted.
+Qualified names that depend on the candidate's own parameters (member-type detection), with the found member read
+back from the concrete type; address arguments at other positions and member pointers; value reads of variables
+with a committed VarInit key, by delegation; `decltype` operands in signatures; arguments of class type; functors
+that are template instantiations with fixed member specifications; evaluated calls with committed ConstexprBody
+keys; a recorder inside `can_throw` before any construct, temporary, new or delete form is admitted.
