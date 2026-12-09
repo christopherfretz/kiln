@@ -429,6 +429,12 @@ pub struct TemplState {
     /// a formed invalid declaration, a later deduction's substitution
     /// failure without a reason (WP-1857).
     pub(crate) fn_spec_unformed: kiln_source::fx::FxHashSet<DeclId>,
+    /// Function template specializations whose substituted signature
+    /// (or explicit-specifier) evaluated an operand no written proof
+    /// covers, with written-reference keys on (spec/ast.md §18.14.11,
+    /// WP-5018): a deduction in a key's region that forms or finds one
+    /// charges the key. Carried in PCH snapshots.
+    pub(crate) fn_spec_eval_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution

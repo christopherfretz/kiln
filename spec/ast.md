@@ -12736,11 +12736,16 @@ Over-reporting is acceptable; under-reporting is a defect.
     `IntegerLiteral`;
   - `sizeof`, `alignof`, `__alignof`, and `__datasizeof` on a
     non-dependent or non-pack type-parameter operand whose **substituted**
-    canonical type has a fixed layout: builtin, `_BitInt`, pointer,
-    reference, member pointer, `_Complex`, `_Atomic`, vector, constant
-    array of fixed-layout element, non-instantiated `enum`, or a defined
+    canonical type has a fixed layout. They read the referenced type of
+    a reference ([expr.sizeof]/2, [expr.alignof]/3), so a top-level
+    reference is stripped first and `sizeof(S<T> &)` is the layout of
+    `S<T>` (WP-5018). Fixed-layout types: builtin, `_BitInt`, pointer,
+    member pointer, `_Complex`, vector, `_Atomic(T)` whose value type
+    `T` has a fixed layout (its layout is `T`'s), constant array of
+    fixed-layout element, non-instantiated `enum`, or a defined
     non-template, non-instantiated `record` whose bases and fields
-    recursively have fixed layout (a non-template record whose layout
+    recursively have fixed layout (a reference member is pointer-sized
+    and has a fixed layout; a non-template record whose layout
     depends on an unrelated template specialization, e.g. through an
     array bound such as `struct SA { char a[Tm<4>::v]; }`, lies outside
     this check, consistent with WP-4641's boundary for non-templated
@@ -12829,7 +12834,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   so such a form charges by default-deny (WP-5018): a `noexcept`
   expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
   whose substituted type operand, or expression operand's type, has no
-  fixed layout (the fixed-layout rule above), any other
+  fixed layout (the fixed-layout rule above: a reference operand is
+  read through to the referenced type, `_Atomic(T)` as `T`), any other
   `UnaryExprOrTypeTraitExpr`, a builtin type trait outside the 28 pure
   traits listed below, an array type trait, an expression trait,
   `__builtin_offsetof`, `typeid`, and a requires-expression count one miss
@@ -12847,6 +12853,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   requirement with `noexcept` charges one miss where it is checked,
   in every key kind, as does a deduced default of a function template
   accepted for a call in the key's region.
+  A call in the key's region whose deduction substitutes the callee's
+  signature (return and parameter types, explicitly specified or
+  deduced, and a pending explicit-specifier) charges the key one miss
+  when that substitution's evaluations reach any of the above
+  (unevaluated operand forms, variable template reads, calls and
+  constructions with dependent constexpr definitions), whether the
+  deduction is accepted or rejected (WP-5018): a succeeding `Deduction`
+  key commits nothing (§18.14.3) and a failed one does not account for
+  evaluations, so no other key holds that evidence. This applies to
+  every key kind with a constant-evaluation account (Alias included),
+  and through nested deductions (a call in the callee's signature).
+  The specialization keeps the answer (`fn_spec_eval_miss`, recorded
+  whenever its signature is substituted with keys on and carried in PCH
+  snapshots), so a deduction that finds it already formed, or memoized
+  as failed, charges exactly as the first did. An evaluation inside a
+  class instantiation or another key's scope reached from the signature
+  belongs to that instantiation or key, as in the key's own region.
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,

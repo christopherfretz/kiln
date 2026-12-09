@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 295)
+u32 FORMAT_VERSION                      little-endian (now 296)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -384,6 +384,11 @@ locations, so a span in a restored prefix taking one in is `Made`). The
 query tables (`written`) are not written (`#[snap(skip)]`). WP-4975 makes
 `MacroDef`'s flags and `PpRecord::flags` atomics and shares definitions
 as `Arc`s.
+
+Version 296 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+template specializations whose substituted signature evaluated an operand
+no written-reference key row records (spec/ast.md §18.14.11); a deduction
+in a key's region that finds one formed charges the key as the first did.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -307,11 +307,28 @@ pub(crate) struct KeyScopeMark {
     misses: u16,
 }
 
-/// Evidence from an omitted function-template default that has no key of
-/// its own. Only an accepted deduction commits it to the caller.
+/// Evidence from a deduction for a call in a key's region that has no key
+/// of its own: an omitted function-template default (committed to the
+/// caller only when the deduction is accepted) and the callee's
+/// substituted signature (committed either way, WP-5018).
 #[derive(Debug)]
 struct DeducedDefaultAttempt {
     caller: KeyScopeMark,
+    depth: usize,
+    missed: bool,
+    /// The callee's substituted signature evaluated an operand no
+    /// written proof covers (WP-5018): charged to the caller whether the
+    /// deduction is accepted or rejected.
+    signature_missed: bool,
+}
+
+/// A function template specialization's signature being substituted
+/// (`get_function_spec_signature`, `finish_function_spec_explicit`):
+/// whether a constant evaluation in it reached an operand no written
+/// proof covers (WP-5018). The specialization keeps the answer for
+/// later deductions that find it formed.
+#[derive(Debug)]
+struct SignatureEval {
     depth: usize,
     missed: bool,
 }
@@ -569,6 +586,9 @@ pub(crate) struct KeyScopes {
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
     deduced_default_attempts: Vec<DeducedDefaultAttempt>,
+    /// The function template specialization signatures being
+    /// substituted, innermost last (WP-5018).
+    signature_evals: Vec<SignatureEval>,
     /// Written partial matches and function deductions in progress. Each
     /// can leave an occurrence miss if the attempt fails after lookup.
     pub(crate) substitution_attempts: Vec<crate::written_specs::WrittenLookupAttempt>,
@@ -696,6 +716,7 @@ impl KeyScopes {
             && self.partial_misses.is_empty()
             && self.substitution_attempts.is_empty()
             && self.deduced_default_attempts.is_empty()
+            && self.signature_evals.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -3282,7 +3303,7 @@ impl Sema<'_, '_> {
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
         let Some(caller) = self.key_scope_mark() else { return false };
         if caller.misses != 0
-            || !accounts_for_dependent_values(self.key_scopes.scopes[caller.index as usize].kind)
+            || !charges_constant_evaluation(self.key_scopes.scopes[caller.index as usize].kind)
         {
             return false;
         }
@@ -3290,15 +3311,32 @@ impl Sema<'_, '_> {
             caller,
             depth: self.inst.stack.len(),
             missed: false,
+            signature_missed: false,
         });
         true
     }
 
-    pub(crate) fn end_deduced_default_attempt(&mut self, active: bool, accepted: bool) {
-        if active
-            && let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
-            && accepted
-            && attempt.missed
+    /// Ends the deduction attempt begun by
+    /// [`Self::begin_deduced_default_attempt`]. `signature_missed`: the
+    /// specialization the deduction formed or found (accepted or not)
+    /// has a signature that evaluated an unproven operand
+    /// ([`Self::deduced_signature_missed`]).
+    pub(crate) fn end_deduced_default_attempt(
+        &mut self,
+        active: bool,
+        accepted: bool,
+        signature_missed: bool,
+    ) {
+        if !active {
+            if signature_missed {
+                // A deduction in an enclosing attempt's or signature's
+                // region (a call in a callee's signature).
+                self.note_deduced_eval_miss();
+            }
+            return;
+        }
+        if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
+            && ((accepted && attempt.missed) || attempt.signature_missed || signature_missed)
             && self.key_scope_records(KeyScopeId(attempt.caller.index))
         {
             let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
@@ -3328,6 +3366,147 @@ impl Sema<'_, '_> {
         {
             attempt.missed = true;
         }
+    }
+
+    /// Whether frames `from..` keep a deduction's own region: the
+    /// transparent frames of `written_key_owner_for`, a function
+    /// template's default and prior-argument frames, and nested
+    /// deductions. Any other frame (a class instantiation, a constraint
+    /// check, a key scope of another kind) has its own account.
+    fn frames_in_deduction_region(&self, from: usize) -> bool {
+        let Some(frames) = self.inst.stack.frames.get(from..) else { return false };
+        frames.iter().all(|f| {
+            if f.key_scope != 0
+                && self
+                    .key_scopes
+                    .scopes
+                    .get((f.key_scope - 1) as usize)
+                    .is_none_or(|s| s.kind != SubstKind::Deduction)
+            {
+                return false;
+            }
+            match f.kind {
+                FrameKind::LambdaSubstitution
+                | FrameKind::BindingInit
+                | FrameKind::RequirementInstantiation
+                | FrameKind::PartialOrderingTtp
+                | FrameKind::DeducedArgSubstitution
+                | FrameKind::ExplicitArgSubstitution => true,
+                FrameKind::DefaultTemplateArg
+                | FrameKind::DefaultArgChecking
+                | FrameKind::PriorArgSubstitution => {
+                    self.kind_of(f.template) == DeclKind::FunctionTemplate
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// Whether a constant evaluation runs while the innermost deduction
+    /// attempt substitutes its callee's signature (return and parameter
+    /// types, explicit or deduced) for a call in the caller key's region,
+    /// outside a deduced default ([`Self::in_deduced_default_attempt`]).
+    /// A succeeding `Deduction` key commits nothing (§18.14.3), so what
+    /// that evaluation reads is the caller's to account (WP-5018).
+    fn in_deduced_signature_attempt(&self) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
+        let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
+        self.inst.stack.frames.get(attempt.depth).is_some_and(|f| {
+            matches!(f.kind, FrameKind::DeducedArgSubstitution | FrameKind::ExplicitArgSubstitution)
+        }) && self.key_scope_records(KeyScopeId(attempt.caller.index))
+            && !self.in_deduced_default_attempt()
+            && self.frames_in_deduction_region(attempt.depth + 1)
+    }
+
+    /// Whether a constant evaluation runs in the region of the innermost
+    /// function template specialization signature being substituted.
+    fn in_signature_eval(&self) -> bool {
+        self.key_scopes
+            .signature_evals
+            .last()
+            .is_some_and(|e| self.frames_in_deduction_region(e.depth))
+    }
+
+    /// Whether a constant evaluation with no charging key scope of its
+    /// own can charge a deduction attempt's caller or the signature
+    /// being substituted.
+    fn in_deduced_eval_attempt(&self) -> bool {
+        (!self.key_scopes.deduced_default_attempts.is_empty()
+            && (self.in_deduced_default_attempt() || self.in_deduced_signature_attempt()))
+            || self.in_signature_eval()
+    }
+
+    /// Records a miss of a constant evaluation outside a charging key
+    /// scope: on the deduced default being accepted
+    /// ([`Self::note_deduced_default_miss`]), on the signature of the
+    /// innermost deduction attempt, and on the specialization signature
+    /// being substituted.
+    fn note_deduced_eval_miss(&mut self) {
+        self.note_deduced_default_miss();
+        if self.in_deduced_signature_attempt()
+            && let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut()
+        {
+            attempt.signature_missed = true;
+        }
+        self.note_signature_eval_miss();
+    }
+
+    fn note_signature_eval_miss(&mut self) {
+        if self.in_signature_eval()
+            && let Some(e) = self.key_scopes.signature_evals.last_mut()
+        {
+            e.missed = true;
+        }
+    }
+
+    /// Begins substituting a function template specialization's
+    /// signature (WP-5018). `false` when keys are off.
+    pub(crate) fn begin_signature_eval(&mut self) -> bool {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return false;
+        }
+        self.key_scopes
+            .signature_evals
+            .push(SignatureEval { depth: self.inst.stack.len(), missed: false });
+        true
+    }
+
+    /// Ends [`Self::begin_signature_eval`]: `spec` keeps whether its
+    /// signature evaluated an unproven operand, for every later
+    /// deduction that finds it formed (warm or cold alike). A signature
+    /// substituted in an enclosing one's region is part of it.
+    pub(crate) fn end_signature_eval(&mut self, active: bool, spec: DeclId) {
+        if active
+            && let Some(e) = self.key_scopes.signature_evals.pop()
+            && e.missed
+        {
+            let _ = self.templ.fn_spec_eval_miss.insert(spec);
+            self.note_signature_eval_miss();
+        }
+    }
+
+    /// Whether the specialization a deduction of `ft` formed or found
+    /// (`r`; a rejected one by its failure's arguments) has a signature
+    /// that evaluated an unproven operand ([`Self::end_signature_eval`]).
+    pub(crate) fn deduced_signature_missed(
+        &self,
+        ft: DeclId,
+        r: &Result<DeclId, Box<crate::templ::deduce_call::DeductionFailure>>,
+    ) -> bool {
+        if self.templ.fn_spec_eval_miss.is_empty() {
+            return false;
+        }
+        let spec = match r {
+            Ok(spec) => Some(*spec),
+            Err(f) => f.args.and_then(|args| {
+                self.ast
+                    .templates
+                    .find_spec(self.ast.first(ft), self.ast.types.canonical_args(args))
+            }),
+        };
+        spec.is_some_and(|spec| self.templ.fn_spec_eval_miss.contains(&spec))
     }
 
     /// Function deduction keeps an accepted default's rows under the
@@ -3365,14 +3544,16 @@ impl Sema<'_, '_> {
     }
 
     /// Charges one miss for expression `e` to the key scope that owns the
-    /// current constant evaluation, or to the deduced default being
-    /// accepted. For operands whose value no written proof covers
-    /// (spec/ast.md §18.14.11, WP-5018).
+    /// current constant evaluation, or to the deduction attempt (deduced
+    /// default or signature) whose caller accounts for it, and to the
+    /// specialization signature being substituted. For operands whose
+    /// value no written proof covers (spec/ast.md §18.14.11, WP-5018).
     pub(crate) fn note_key_unproven_operand(&mut self, e: ExprId) {
         if let Some(owner) = self.constexpr_eval_owner() {
             self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+            self.note_signature_eval_miss();
         } else {
-            self.note_deduced_default_miss();
+            self.note_deduced_eval_miss();
         }
     }
 
@@ -3402,7 +3583,7 @@ impl Sema<'_, '_> {
                     // region, as a `decltype` operand would be: only its
                     // type's layout is read.
                     .or_else(|| ex.children(e, &self.ast.lists).first().map(|&c| ex.get(c).ty()))
-                    .is_some_and(|ty| self.type_has_fixed_layout(ty, &mut FxHashSet::default(), 0))
+                    .is_some_and(|ty| self.size_operand_has_fixed_layout(ty))
             }
             ExprKind::TypeTraitExpr => is_pure_type_trait(ex.type_trait(e)),
             ExprKind::RequiresExpr => kind == Some(SubstKind::Satisfaction),
@@ -3419,9 +3600,12 @@ impl Sema<'_, '_> {
         let scope = self.constexpr_eval_owner();
         let owner = scope.map(|owner| owner.0 as usize);
         let owner_kind = owner.map(|i| self.key_scopes.scopes[i].kind);
-        if owner.is_none() && !self.in_deduced_default_attempt() {
+        if owner.is_none() && !self.in_deduced_eval_attempt() {
             return;
         }
+        // A specialization's signature substituted directly in a key's
+        // region charges that key and is kept with the specialization.
+        let signature = owner.is_some() && self.in_signature_eval();
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let mut descend = true;
@@ -3443,8 +3627,11 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     if let Some(owner) = scope {
                         self.note_key_var_template_init(owner, e);
+                        if signature && self.var_template_init_needs_charge(e) {
+                            self.note_signature_eval_miss();
+                        }
                     } else if self.var_template_init_needs_charge(e) {
-                        self.note_deduced_default_miss();
+                        self.note_deduced_eval_miss();
                         break;
                     }
                     false
@@ -3465,8 +3652,11 @@ impl Sema<'_, '_> {
             if dependent {
                 if let Some(index) = owner {
                     self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
+                    if signature {
+                        self.note_signature_eval_miss();
+                    }
                 } else {
-                    self.note_deduced_default_miss();
+                    self.note_deduced_eval_miss();
                     break;
                 }
             }
@@ -3719,7 +3909,24 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// Whether `ty` has a layout fixed without instantiating a template record.
+    /// Whether the value of `sizeof` / `alignof` / `__datasizeof` applied
+    /// to `ty` is fixed without instantiating a template record. Both read
+    /// the referenced type of a reference ([expr.sizeof]/2,
+    /// [expr.alignof]/3), so a top-level reference is stripped; an
+    /// `_Atomic` type's layout is its value type's ([`Self::type_has_fixed_layout`]).
+    fn size_operand_has_fixed_layout(&self, ty: QualType) -> bool {
+        let ast = &self.ast;
+        let canon = ast.types.canonical(ty);
+        let referenced = match ast.types.view(canon.ty()) {
+            TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
+            _ => canon,
+        };
+        self.type_has_fixed_layout(referenced, &mut FxHashSet::default(), 0)
+    }
+
+    /// Whether `ty` has a layout fixed without instantiating a template
+    /// record. A reference member is pointer-sized; an `_Atomic` type has
+    /// its value type's layout.
     fn type_has_fixed_layout(
         &self,
         ty: QualType,
@@ -3739,8 +3946,8 @@ impl Sema<'_, '_> {
             | TypeView::RValueRef(_)
             | TypeView::MemberPointer { .. }
             | TypeView::Complex(_)
-            | TypeView::Atomic(_)
             | TypeView::Vector { .. } => true,
+            TypeView::Atomic(t) => self.type_has_fixed_layout(t, seen, depth + 1),
             TypeView::ConstantArray(a) => self.type_has_fixed_layout(a.elem, seen, depth + 1),
             TypeView::Enum(d) => ast.instantiated_from(d).is_none(),
             TypeView::Record(d) => {
@@ -3975,7 +4182,7 @@ impl Sema<'_, '_> {
             return false;
         };
         self.pure_type_param_matches(src_ty, conc_ty, own_params)
-            && self.type_has_fixed_layout(conc_ty, &mut FxHashSet::default(), 0)
+            && self.size_operand_has_fixed_layout(conc_ty)
     }
 
     fn is_pure_builtin_type_trait(

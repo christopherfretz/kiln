@@ -382,7 +382,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord::counter_at` (where each `__COUNTER__` expanded is), and the
 /// skipped `PpRecord::written`; WP-4975 makes `MacroDef`'s flags and
 /// `PpRecord::flags` atomics and shares definitions as `Arc`s.
-pub(crate) const FORMAT_VERSION: u32 = 295;
+pub(crate) const FORMAT_VERSION: u32 = 296;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

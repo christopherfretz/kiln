@@ -1,0 +1,115 @@
+9:20-9:21  type  'T' -> T@9:17 in=IC@9:32
+9:54-9:55  type  'T' -> T@9:17 in=IC::value@9:56
+9:64-9:65  expr  'v' -> v@9:22 in=IC::value@9:56
+10:31-10:32  type  'T' -> T@10:17 in=S::a@10:33
+11:45-11:46  type  'T' -> T@11:17 in=Id::type@11:38
+13:20-13:22  spec-target  'En' -> En@12:24 in=En@13:20
+14:51-14:52  type  'T' -> T@14:17 in=D@14:64
+14:49-14:50  template  'S' -> S@10:27 in=D@14:64
+14:81-14:82  expr  'Z' -> Z@14:29 in=D@14:64
+14:68-14:70  base  'IC' -> IC@9:32 in=D@14:64
+15:60-15:61  type  'T' -> T@15:17 in=A@15:26
+15:58-15:59  template  'S' -> S@10:27 in=A@15:26
+15:30-15:32  template  'IC' -> IC@9:32 in=A@15:26
+16:51-16:52  type  'T' -> T@16:17 in=N@16:72
+16:49-16:50  template  'S' -> S@10:27 in=N@16:72
+16:20-16:22  template  'IC' -> IC@9:32 in=N@16:72
+17:37-17:38  expr  'V' -> V@16:57 in=N::value@17:29
+17:39-17:44  member  'value' -> (dependent) in=N::value@17:29
+17:39-17:44  member  'value' -> IC<unsigned int, 1>::value@9:56 spec=N<char>::value@17:29
+17:39-17:44  member  'value' -> IC<unsigned int, 1>::value@9:56 spec=N<int>::value@17:29
+19:45-19:47  base  'IC' -> IC@9:32 in=P@19:41
+20:29-20:30  type  'T' -> T@20:17 in=P@20:27
+20:63-20:64  type  'T' -> T@20:17 in=P@20:27
+20:61-20:62  template  'S' -> S@10:27 in=P@20:27
+20:41-20:43  nns  'En' -> En@12:24 in=P@20:27
+20:75-20:79  type  'type' -> (dependent) q=20:41 in=P@20:27 dep-lookup=type-member
+20:75-20:79  type  'type' -> En<true>::type@13:37 key=partial:P@20:27<char, void>
+20:75-20:79  type  'type' -> En<true>::type@13:37 key=partial:P@20:27<int, void>
+20:27-20:28  spec-target  'P' -> P@19:41 in=P@20:27
+20:83-20:85  base  'IC' -> IC@9:32 in=P@20:27
+21:50-21:51  type  'T' -> T@21:17 in=C@21:28
+21:48-21:49  template  'S' -> S@10:27 in=C@21:28
+22:39-22:40  type  'T' -> T@22:17 in=Derived@22:27
+22:37-22:38  base  'D' -> D@14:64 in=Derived@22:27
+23:15-23:16  nns  'D' -> D@14:64 in=static_assert@23:1
+23:23-23:28  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=23:15 in=static_assert@23:1
+23:36-23:37  nns  'D' -> D@14:64 in=static_assert@23:1
+23:45-23:50  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=23:36 in=static_assert@23:1
+24:15-24:16  nns  'A' -> A@15:26 in=static_assert@24:1
+24:23-24:28  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=24:15 in=static_assert@24:1
+24:36-24:37  nns  'A' -> A@15:26 in=static_assert@24:1
+24:45-24:50  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=24:36 in=static_assert@24:1
+25:15-25:16  nns  'N' -> N@16:72 in=static_assert@25:1
+25:23-25:28  expr  'value' -> N<int>::value@17:29 q=25:15 in=static_assert@25:1
+25:36-25:37  nns  'N' -> N@16:72 in=static_assert@25:1
+25:45-25:50  expr  'value' -> N<char>::value@17:29 q=25:36 in=static_assert@25:1
+26:15-26:16  nns  'P' -> P@19:41 in=static_assert@26:1
+26:23-26:28  expr  'value' -> IC<bool, true>::value@9:56 q=26:15 in=static_assert@26:1
+26:32-26:33  nns  'P' -> P@19:41 in=static_assert@26:1
+26:41-26:46  expr  'value' -> IC<bool, true>::value@9:56 q=26:32 in=static_assert@26:1
+27:15-27:16  concept  'C' -> C@21:28 in=static_assert@27:1
+27:25-27:26  concept  'C' -> C@21:28 in=static_assert@27:1
+28:15-28:22  nns  'Derived' -> Derived@22:27 in=static_assert@28:1
+28:29-28:34  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=28:15 in=static_assert@28:1
+31:60-31:61  type  'T' -> T@31:17 in=K@31:79
+31:57-31:59  nns  'Id' -> Id@11:27 in=K@31:79
+31:64-31:68  type  'type' -> (dependent) q=31:57 in=K@31:79 dep-lookup=type-member
+31:64-31:68  type  'type' -> Id<int>::type@11:38 spec=K@31:79
+31:64-31:68  type  'type' -> Id<int>::type@11:38 key=default:K@31:79<int>#1
+31:96-31:97  expr  'Z' -> Z@31:29 in=K@31:79
+31:83-31:85  base  'IC' -> IC@9:32 in=K@31:79
+32:15-32:16  nns  'K' -> K@31:79 in=static_assert@32:1
+32:23-32:28  expr  'value' -> IC<unsigned int, 4>::value@9:56 q=32:15 in=static_assert@32:1
+keys  key=alias:A@15:26<char> rows=0 unaccounted=1
+keys  key=alias:A@15:26<char> root[0]=IC<unsigned int, sizeof(_Atomic(S<char>) &)>
+keys  key=alias:A@15:26<char> unaccounted-misses=1
+keys  key=alias:A@15:26<int> rows=0 unaccounted=1
+keys  key=alias:A@15:26<int> root[0]=IC<unsigned int, sizeof(_Atomic(S<int>) &)>
+keys  key=alias:A@15:26<int> unaccounted-misses=1
+keys  key=default:D@14:64<char>#1 rows=0 unaccounted=1
+keys  key=default:D@14:64<char>#1 root[0]=1
+keys  key=default:D@14:64<char>#1 unaccounted-misses=1
+keys  key=default:D@14:64<int>#1 rows=0 unaccounted=1
+keys  key=default:D@14:64<int>#1 root[0]=1
+keys  key=default:D@14:64<int>#1 unaccounted-misses=1
+keys  key=default:D@14:64<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:D@14:64<type-parameter-0-0>#1 root[0]=alignof(_Atomic(S<T>))
+keys  key=default:K@31:79<int>#1 rows=1 unaccounted=0
+keys  key=default:K@31:79<int>#1 root[0]=4
+keys  key=nttp-type:N@16:72<char>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@16:72<char>#1 root[0]=IC<unsigned int, alignof(_Atomic(S<char>))>
+keys  key=nttp-type:N@16:72<char>#1 unaccounted-misses=1
+keys  key=nttp-type:N@16:72<int>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@16:72<int>#1 root[0]=IC<unsigned int, alignof(_Atomic(S<int>))>
+keys  key=nttp-type:N@16:72<int>#1 unaccounted-misses=1
+keys  key=partial:P@20:27<char, void> rows=1 unaccounted=1
+keys  key=partial:P@20:27<char, void> place=written:nns@26:32
+keys  key=partial:P@20:27<char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@20:27<char, void> root[0]=char
+keys  key=partial:P@20:27<char, void> root[1]=typename En<(alignof(_Atomic(S<char>)) > 0)>::type
+keys  key=partial:P@20:27<char, void> unaccounted-misses=1
+keys  key=partial:P@20:27<int, void> rows=1 unaccounted=1
+keys  key=partial:P@20:27<int, void> place=written:nns@26:15
+keys  key=partial:P@20:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@20:27<int, void> root[0]=int
+keys  key=partial:P@20:27<int, void> root[1]=typename En<(alignof(_Atomic(S<int>)) > 0)>::type
+keys  key=partial:P@20:27<int, void> unaccounted-misses=1
+keys  key=sat:C@21:28<char> rows=0 unaccounted=1
+keys  key=sat:C@21:28<char> root[0]=alignof(_Atomic(S<char>)) > 0
+keys  key=sat:C@21:28<char> unaccounted-misses=1
+keys  key=sat:C@21:28<int> rows=0 unaccounted=1
+keys  key=sat:C@21:28<int> root[0]=alignof(_Atomic(S<int>)) > 0
+keys  key=sat:C@21:28<int> unaccounted-misses=1
+token-less  15:43  builtin-conversion -> (builtin) in=A@15:26 spec=A@15:26 how=builtin
+token-less  16:33  builtin-conversion -> (builtin) in=N@16:72 spec=N@16:72 how=builtin
+token-less  20:70  builtin-conversion -> (builtin) in=P@20:27 how=builtin
+token-less  21:57  builtin-conversion -> (builtin) in=C@21:28 how=builtin
+token-less  23:31  builtin-conversion -> (builtin) in=static_assert@23:1 how=builtin
+token-less  23:53  builtin-conversion -> (builtin) in=static_assert@23:1 how=builtin
+token-less  24:31  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin
+token-less  24:53  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin
+token-less  25:31  builtin-conversion -> (builtin) in=static_assert@25:1 how=builtin
+token-less  25:53  builtin-conversion -> (builtin) in=static_assert@25:1 how=builtin
+token-less  28:37  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  32:32  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin

@@ -558,7 +558,8 @@ impl Sema<'_, '_> {
             outcome: None,
         };
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
-        self.end_deduced_default_attempt(default_attempt, r.is_ok());
+        let signature_missed = self.deduced_signature_missed(ft, &r);
+        self.end_deduced_default_attempt(default_attempt, r.is_ok(), signature_missed);
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
         let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
