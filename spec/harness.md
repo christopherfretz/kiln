@@ -2561,23 +2561,25 @@ if the first fails, so one cannot hide the other:
    a grown `None` share is a FAIL; a test file that is no unit is a
    SKIP). Selected by `--step kiln`, takes the same `--shard`;
    `--oracle-only` skips it.
-8. **Written-reference keys sweep** (WP-4804, WP-4812, WP-4827, WP-4834): `cargo xtask test --compiler
+8. **Written-reference keys sweep** (WP-4804, WP-4812, WP-4827, WP-4834, WP-4910): `cargo xtask test --compiler
    <that kiln> --written-ref-keys-sweep tests/conformance`, printed as
    `corpus (kiln --written-ref-keys-sweep)`. Compiles every non-preprocessor
    conformance test (well-formed, `compile-fail`, `verify`, `as-header-unit`,
-   and prebuilt module/header-unit/PCH inputs) with
+   prebuilt module/header-unit/PCH inputs, and every non-foreign `unit:` TU;
+   `clang-unit:` files are skipped without skipping the test's kiln TUs) with
    `-fsyntax-only -fkiln-written-ref-keys -fkiln-decl-extents` (plus
    `-ferror-limit=0` on error-expecting tests) and
    `KILN_VERIFY_WRITTEN_REFS=1` (with at least a 300s timeout on module,
    header-unit, and `import std` tests) so any ICE, panic, crash, hang,
    duplicate substitution-key header, or `kiln internal check failed`
    anywhere in `tests/conformance` (and any compile failure on well-formed
-   tests) fails CI. On every swept test, also rebuilds all prebuilt header
-   units, modules, and any `pch:` without keys in an isolated scratch
-   subdirectory (`keys-off/` vs `keys-on/`) and compiles the consumer with keys
-   off against those keys-off artifacts, failing if exit status or the parsed
+   tests, including in `unit:` TUs) fails CI. On every swept test, also
+   rebuilds all prebuilt header units, modules, and any `pch:` without keys
+   in an isolated scratch subdirectory (`keys-off/` vs `keys-on/`) and
+   compiles the consumer and every non-foreign `unit:` TU with keys off
+   against those keys-off artifacts, failing if exit status or the parsed
    diagnostic sequence (including multiplicity and order) differs on any
-   producer or on the consumer. Selected by `--step kiln`,
+   producer, consumer, or `unit:` TU. Selected by `--step kiln`,
    takes the same `--shard`; `--oracle-only` skips it.
 
 `ci` then prints one line per corpus run, `xtask ci: corpus (<run>): <line>`,

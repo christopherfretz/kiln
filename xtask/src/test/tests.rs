@@ -1790,6 +1790,10 @@ case "$src" in
             exit 1
         fi
         ;;
+    *broken_unit.cpp)
+        echo "$src:1:1: error: broken unit error" >&2
+        exit 1
+        ;;
     *foreign_unit.cpp)
         echo "kiln++: error: clang-unit must not be compiled by sweep" >&2
         exit 1
@@ -1826,6 +1830,7 @@ fn written_ref_keys_sweep_unit_drift_and_verifier() {
         ("foreign_unit.cpp", "int foreign_helper() { return 1; }\n"),
         ("drift_unit.cpp", "int drift_helper() { return 1; }\n"),
         ("verifier_unit.cpp", "int verify_helper() { return 1; }\n"),
+        ("broken_unit.cpp", "int broken_helper() { return 1; }\n"),
     ] {
         std::fs::write(inputs.join(name), body).unwrap();
     }
@@ -1859,6 +1864,13 @@ fn written_ref_keys_sweep_unit_drift_and_verifier() {
             "//@ expect: run\n\
              //@ std: c++20\n\
              //@ unit: Inputs/verifier_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_broken.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/broken_unit.cpp\n\
              int main() { return 0; }\n",
         ),
     ];
@@ -1939,6 +1951,18 @@ fn written_ref_keys_sweep_unit_drift_and_verifier() {
             .contains("written-reference internal check failed on unit `Inputs/verifier_unit.cpp`"),
         "{}",
         verify_fail.details
+    );
+
+    // Matching compile error in both passes on a well-formed test's `unit:` TU
+    // still fails through the well-formed unit exit-status gate.
+    let broken_fail = find("unit_broken.cpp");
+    assert_eq!(broken_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        broken_fail.details.contains(
+            "compiler failed on unit `Inputs/broken_unit.cpp` with -fkiln-written-ref-keys"
+        ) && broken_fail.details.contains("broken unit error"),
+        "{}",
+        broken_fail.details
     );
 }
 
