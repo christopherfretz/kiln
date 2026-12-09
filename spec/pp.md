@@ -2568,6 +2568,34 @@ from a snapshot, refusing every span as the compile without it does;
 through a real `.pch` against `-include`) and
 `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
 
+**Replacement-list token spans (`PpRecord::body_tokens`, WP-5023).**
+`PpRecord::body_tokens(sm, def, first, last) -> Option<Written>` returns
+the source bytes `[lo, hi)` of body tokens `first..=last` (inclusive,
+0-based indices into `def.def.body`) in macro definition `def`'s
+replacement list, with `place = Place::Body { def, toks: (first, last) }`.
+Unlike `written_range`, it queries the definition directly rather than an
+expansion span, so it accepts any contiguous slice of replacement-list
+tokens—including `#`, `##` (and digraphs `%:` / `%:%:`), parameter
+names, `__VA_OPT__`, and bodies spanning line continuations (`\` +
+newline, including splices inside a token)—without changing any answer of
+`written_range`. It returns `None` when the record is not `PpRecordScope::Full`
+(`Structure` does not record definitions), `def` is out of range,
+`first > last`, `last >= def.def.body.len()` (including empty bodies),
+the record hit `LOC_SPACE_EXHAUSTED`, `def` did not come from a source
+file (`DefSource::File` with `spelling_has_current_source`, refusing
+builtins, predefines, `-D`, and buffers without current disk-backed
+source text), or
+the end locations do not span a valid byte range in one file entry.
+Because `MacroDef::body` already preserves every token's file span across
+snapshot serialization, `body_tokens` requires no additional serialized
+state and works identically on definitions restored from a disk-backed
+PCH snapshot, as well as concurrently across
+threads. Tests: `crates/kiln_pp/tests/pp_record_written.rs`
+(`body_tokens_covers_object_function_continuations_ops_bounds_and_non_file`,
+`body_tokens_survives_snapshot_prefix_restore`) and
+`crates/kiln_driver/src/pch_snapshot.rs`
+(`body_tokens_survives_real_pch_restore`).
+
 #### Thread safety (WP-4975)
 
 A tooling client shares one record with worker threads, reading it

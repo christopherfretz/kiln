@@ -961,3 +961,268 @@ fn take_record_gives_the_record() {
     let r = Run { sm: &sm, interner: &interner, rec: &rec, dec: decoded(&rec), toks: &toks };
     assert_eq!(r.written("1", 0, 1), "body 0..0 of ONE `1`");
 }
+
+/// Helper: locate the `DefIx` of macro `name` in `rec` (last definition with
+/// that name).
+fn find_def(rec: &PpRecord, interner: &Interner, name: &str) -> kiln_pp::DefIx {
+    rec.defs()
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, d)| interner.as_str(d.def.name()) == name)
+        .map_or_else(
+            || panic!("no macro definition named {name}"),
+            |(i, _)| kiln_pp::DefIx::from_index(i),
+        )
+}
+
+/// spec/pp.md "Written ranges" (WP-5023): `PpRecord::body_tokens` returns the
+/// inclusive replacement-list byte span for object-like and function-like
+/// macros, line continuations (between and within tokens, LF and CRLF),
+/// `#` / `##` / parameter / `__VA_OPT__` tokens, out-of-range and non-file
+/// refusals (`None`), decoded parity, `Structure` scope, and agreement with
+/// `written_range` without changing `written_range`'s own refusals.
+#[test]
+fn body_tokens_covers_object_function_continuations_ops_bounds_and_non_file() {
+    let src = concat!(
+        "#define EMPTY\n",
+        "#define OBJ alpha::beta + 42\n",
+        "#define FN(a, b) lib::X86::a + b\n",
+        "#define CONT(x) a::\\\n",
+        "  be\\\r\n",
+        "ta + \\\n",
+        "  x\n",
+        "#define OPS(a, b) #a ## _mid ## b\n",
+        "#define DIGRAPH(x) %:x %:%: y\n",
+        "#define VOPT(a, ...) a __VA_OPT__(+ __VA_ARGS__)\n",
+        "int v1 = OBJ;\n",
+        "int v2 = FN(1, 2);\n",
+        "int v3 = CONT(3);\n",
+        "const char *v4 = OPS(hello, world);\n",
+        "int v5 = VOPT(1, 2);\n",
+        "int v6 = __LINE__;\n",
+    );
+    with_opts(
+        src,
+        |o| {
+            o.defines.push(("CLI_DEF".to_owned(), Some("1 + 2".to_owned())));
+        },
+        |r| {
+            let text = |w: Written| &r.sm.text(w.file)[w.lo as usize..w.hi as usize];
+            let check = |def: kiln_pp::DefIx, first: u32, last: u32, want: &str| {
+                let w = r
+                    .rec
+                    .body_tokens(r.sm, def, first, last)
+                    .unwrap_or_else(|| panic!("expected Some for {def:?} {first}..={last}"));
+                assert_eq!(r.dec.body_tokens(r.sm, def, first, last), Some(w));
+                assert_eq!(w.place, Place::Body { def, toks: (first, last) });
+                assert_eq!(text(w), want);
+            };
+
+            // Object-like macro: `alpha`, `::`, `beta`, `+`, `42` (indices 0..=4).
+            let obj = find_def(r.rec, r.interner, "OBJ");
+            check(obj, 0, 0, "alpha");
+            check(obj, 0, 2, "alpha::beta");
+            check(obj, 2, 4, "beta + 42");
+            check(obj, 0, 4, "alpha::beta + 42");
+
+            // Function-like macro: `lib`, `::`, `X86`, `::`, `a`, `+`, `b` (0..=6).
+            let func = find_def(r.rec, r.interner, "FN");
+            check(func, 0, 2, "lib::X86");
+            check(func, 4, 4, "a");
+            check(func, 0, 6, "lib::X86::a + b");
+
+            // Line continuations (LF, CRLF, and within an identifier token):
+            // `a`, `::`, `be\\\r\nta`, `+`, `x` (0..=4).
+            let cont = find_def(r.rec, r.interner, "CONT");
+            check(cont, 2, 2, "be\\\r\nta");
+            check(cont, 0, 2, "a::\\\n  be\\\r\nta");
+            check(cont, 0, 4, "a::\\\n  be\\\r\nta + \\\n  x");
+
+            // `#` and `##` operators: `#`, `a`, `##`, `_mid`, `##`, `b` (0..=5).
+            let ops = find_def(r.rec, r.interner, "OPS");
+            check(ops, 0, 0, "#");
+            check(ops, 0, 1, "#a");
+            check(ops, 2, 2, "##");
+            check(ops, 0, 5, "#a ## _mid ## b");
+
+            // Digraph `#` / `##`: `%:`, `x`, `%:%:`, `y` (0..=3).
+            let dig = find_def(r.rec, r.interner, "DIGRAPH");
+            check(dig, 0, 1, "%:x");
+            check(dig, 2, 2, "%:%:");
+            check(dig, 0, 3, "%:x %:%: y");
+
+            // Variadic `__VA_OPT__`: `a`, `__VA_OPT__`, `(`, `+`, `__VA_ARGS__`, `)` (0..=5).
+            let vopt = find_def(r.rec, r.interner, "VOPT");
+            check(vopt, 1, 5, "__VA_OPT__(+ __VA_ARGS__)");
+            check(vopt, 0, 5, "a __VA_OPT__(+ __VA_ARGS__)");
+
+            // Out-of-range and empty-body refusals (`None`).
+            let empty = find_def(r.rec, r.interner, "EMPTY");
+            assert_eq!(r.rec.body_tokens(r.sm, empty, 0, 0), None);
+            assert_eq!(r.rec.body_tokens(r.sm, obj, 3, 2), None); // first > last
+            assert_eq!(r.rec.body_tokens(r.sm, obj, 0, 5), None); // last == len
+            assert_eq!(r.rec.body_tokens(r.sm, obj, 5, 5), None); // first == len
+            assert_eq!(r.rec.body_tokens(r.sm, obj, 0, u32::MAX), None);
+            let bad_def = kiln_pp::DefIx::from_index(r.rec.defs().len());
+            assert_eq!(r.rec.body_tokens(r.sm, bad_def, 0, 0), None);
+            assert_eq!(
+                r.rec.body_tokens(r.sm, kiln_pp::DefIx::from_index(u32::MAX as usize), 0, 0),
+                None
+            );
+
+            // Command-line (`-D`), predefine, and builtin definitions -> `None`.
+            let cli = find_def(r.rec, r.interner, "CLI_DEF");
+            assert_eq!(r.rec.body_tokens(r.sm, cli, 0, 0), None);
+            let predef = find_def(r.rec, r.interner, "__STDC__");
+            assert_eq!(r.rec.body_tokens(r.sm, predef, 0, 0), None);
+            let builtin = find_def(r.rec, r.interner, "__LINE__");
+            assert_eq!(r.rec.body_tokens(r.sm, builtin, 0, 0), None);
+
+            // Existing `written_range` behaviour is unchanged, and every
+            // `Place::Body` returned by `written_range` matches `body_tokens`.
+            assert_eq!(r.written("alpha", 0, 3), "body 0..2 of OBJ `alpha::beta`");
+            let (_, obj_span) = r.span("alpha", 0, 3);
+            let w_obj = r.query(obj_span).unwrap();
+            assert_eq!(r.rec.body_tokens(r.sm, obj, 0, 2), Some(w_obj));
+            // `FN(1, 2)`: `lib::X86` is `Body`, `lib::X86::1` is `Mixed`.
+            assert_eq!(r.written("lib", 0, 3), "body 0..2 of FN `lib::X86`");
+            assert_eq!(r.written("lib", 0, 5), "Mixed");
+        },
+    );
+
+    // `Structure` scope does not record definitions, so `body_tokens` returns `None`.
+    with_opts(
+        "#define S_MAC foo::bar\nint x = S_MAC;\n",
+        |o| o.pp_record_scope = PpRecordScope::Structure,
+        |r| {
+            assert!(r.rec.defs().is_empty());
+            assert_eq!(r.rec.body_tokens(r.sm, kiln_pp::DefIx::from_index(0), 0, 0), None);
+        },
+    );
+}
+
+/// spec/pp.md "Written ranges" (WP-5023): `PpRecord::body_tokens` works on
+/// macros defined in a disk-backed snapshot-restored PCH prefix and agrees
+/// byte-for-byte with the live compile, while refusing a virtual-only snapshot
+/// prefix whose text has no current disk backing.
+#[test]
+fn body_tokens_survives_snapshot_prefix_restore() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir =
+        TempDir(std::env::temp_dir().join(format!("kiln-body-tokens-snap-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+
+    let prefix = concat!(
+        "#define P_OBJ ns::val\n",
+        "#define P_CONT(x) lib::\\\n",
+        "  X86::x\n",
+        "#define P_OPS(e) lib::FEATURE_##e\n",
+    );
+    let prefix_path = dir.0.join("prefix.h");
+    std::fs::write(&prefix_path, prefix).unwrap();
+    let main = "int a = P_OBJ;\nint b = P_CONT(z);\nint c = P_OPS(AVX);\n";
+    let opts = || {
+        let mut o = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut o.predefines);
+        o.main_is_header = true;
+        o.pp_record = true;
+        o
+    };
+
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts());
+    pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    pp.enter_main_file(sm.load_file(&prefix_path).unwrap());
+    let _ = tokens(&sm, &mut pp);
+    pp.end_main_file().unwrap();
+    let mut we = Writer::new();
+    engine.snap_put(&mut we).unwrap();
+    let mut w = Writer::new();
+    pp.snap_put(&mut w).unwrap();
+    pp.snap_put_record(&mut w);
+    let (snap_engine, snap_pp) = (we.into_bytes(), w.into_bytes());
+    let (snap_interner, snap_sm) = (to_bytes(&interner), to_bytes(&sm));
+    let mf = sm.add_virtual("t.cpp", main.to_owned()).unwrap();
+    pp.enter_next_main_file(mf).unwrap();
+    let _ = tokens(&sm, &mut pp);
+    let live = pp.record().unwrap();
+
+    let interner2: Interner = from_bytes(&snap_interner).unwrap();
+    let sm2: SourceManager = from_bytes(&snap_sm).unwrap();
+    let mut engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+    engine2.snap_restore(&mut Reader::new(&snap_engine)).unwrap();
+    let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts());
+    pp2.set_include_resolver(Box::new(MemoryResolver::new()));
+    let mut r = Reader::new(&snap_pp);
+    pp2.snap_restore(&mut r).unwrap();
+    assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let mf2 = sm2.add_virtual("t.cpp", main.to_owned()).unwrap();
+    pp2.enter_next_main_file(mf2).unwrap();
+    let _ = tokens(&sm2, &mut pp2);
+    let restored = pp2.record().unwrap();
+
+    for (name, first, last, want) in [
+        ("P_OBJ", 0, 2, "ns::val"),
+        ("P_CONT", 0, 4, "lib::\\\n  X86::x"),
+        ("P_OPS", 0, 2, "lib::FEATURE_"),
+        ("P_OPS", 0, 4, "lib::FEATURE_##e"),
+    ] {
+        let d_live = find_def(live, &interner, name);
+        let d_rest = find_def(restored, &interner2, name);
+        let wl = live.body_tokens(&sm, d_live, first, last).expect("live body_tokens");
+        let wr = restored.body_tokens(&sm2, d_rest, first, last).expect("restored body_tokens");
+        assert_eq!(&sm.text(wl.file)[wl.lo as usize..wl.hi as usize], want);
+        assert_eq!(&sm2.text(wr.file)[wr.lo as usize..wr.hi as usize], want);
+        assert_eq!((wr.lo, wr.hi), (wl.lo, wl.hi));
+        assert_eq!(wr.place, Place::Body { def: d_rest, toks: (first, last) });
+        assert_eq!(decoded(restored).body_tokens(&sm2, d_rest, first, last), Some(wr));
+    }
+
+    // Virtual prefix (no disk file) has no current source after snapshot restore -> `None`.
+    assert_virtual_snapshot_prefix_refused(&opts);
+}
+
+fn assert_virtual_snapshot_prefix_refused(opts: &impl Fn() -> PpOptions) {
+    let vi = Interner::new();
+    let vsm = SourceManager::new();
+    let veng = DiagEngine::new(&vsm, &DiagOptions::default(), MemorySink::new());
+    let mut vpp = Preprocessor::new(&vsm, &veng, &vi, opts());
+    vpp.set_include_resolver(Box::new(MemoryResolver::new()));
+    vpp.enter_main_file(
+        vsm.add_virtual("virt_prefix.h", "#define V_OBJ a::b\n".to_owned()).unwrap(),
+    );
+    let _ = tokens(&vsm, &mut vpp);
+    vpp.end_main_file().unwrap();
+    let mut vwe = Writer::new();
+    veng.snap_put(&mut vwe).unwrap();
+    let mut vw = Writer::new();
+    vpp.snap_put(&mut vw).unwrap();
+    vpp.snap_put_record(&mut vw);
+    let (vsnap_e, vsnap_pp) = (vwe.into_bytes(), vw.into_bytes());
+    let vi2: Interner = from_bytes(&to_bytes(&vi)).unwrap();
+    let vsm2: SourceManager = from_bytes(&to_bytes(&vsm)).unwrap();
+    let mut veng2 = DiagEngine::new(&vsm2, &DiagOptions::default(), MemorySink::new());
+    veng2.snap_restore(&mut Reader::new(&vsnap_e)).unwrap();
+    let mut vpp2 = Preprocessor::new(&vsm2, &veng2, &vi2, opts());
+    vpp2.set_include_resolver(Box::new(MemoryResolver::new()));
+    let mut vr = Reader::new(&vsnap_pp);
+    vpp2.snap_restore(&mut vr).unwrap();
+    assert_eq!(vpp2.snap_restore_record(&mut vr).unwrap(), RecordCarry::Restored);
+    vr.finish().unwrap();
+    let vmf = vsm2.add_virtual("vt.cpp", "int x = V_OBJ;\n".to_owned()).unwrap();
+    vpp2.enter_next_main_file(vmf).unwrap();
+    let _ = tokens(&vsm2, &mut vpp2);
+    let vrec = vpp2.record().unwrap();
+    let vd = find_def(vrec, &vi2, "V_OBJ");
+    assert_eq!(vrec.body_tokens(&vsm2, vd, 0, 2), None);
+}

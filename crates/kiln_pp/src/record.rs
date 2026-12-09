@@ -84,6 +84,14 @@ impl DefIx {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// The definition at position `i` of [`PpRecord::defs`].
+    ///
+    /// # Panics
+    /// If `i` does not fit in a `u32`.
+    pub fn from_index(i: usize) -> DefIx {
+        DefIx(u32::try_from(i).expect("a definition index"))
+    }
 }
 
 impl ExpIx {
