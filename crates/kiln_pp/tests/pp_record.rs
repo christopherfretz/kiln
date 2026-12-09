@@ -454,6 +454,34 @@ fn param_use_kinds() {
     });
 }
 
+/// Inside `#__VA_OPT__(...)` (and `%:__VA_OPT__(...)`), direct `#` operands
+/// stay `Stringized` (even before `##`), `##`/`%:%:` operands are
+/// `PasteOperand` with `in_va_opt: true`, and other parameters stay
+/// `Stringized` with `in_va_opt: true`.
+#[test]
+fn param_uses_hash_va_opt_paste() {
+    let src = "\
+#define M(...) #__VA_OPT__(__VA_ARGS__ ## _s)
+#define N(a, ...) #__VA_OPT__(a ## x a)
+#define H(a, ...) #__VA_OPT__(#a ## x)
+#define D(...) %:__VA_OPT__(__VA_ARGS__ %:%: _s)
+";
+    with_record(src, MemoryResolver::new(), |_, interner, rec, _| {
+        let uses = |name: &str, param: usize| -> Vec<(u32, ParamUse, bool)> {
+            let d = rec.defs().iter().position(|d| interner.as_str(d.def.name()) == name).unwrap();
+            let ix = rec.def_of(&rec.defs()[d].def).unwrap();
+            rec.param_uses(ix, param).into_iter().map(|u| (u.tok, u.kind, u.in_va_opt)).collect()
+        };
+        assert_eq!(uses("M", 0), [(3, ParamUse::PasteOperand, true)]);
+        assert_eq!(
+            uses("N", 0),
+            [(3, ParamUse::PasteOperand, true), (6, ParamUse::Stringized, true)]
+        );
+        assert_eq!(uses("H", 0), [(4, ParamUse::Stringized, true)]);
+        assert_eq!(uses("D", 0), [(3, ParamUse::PasteOperand, true)]);
+    });
+}
+
 /// Every expansion, through the definitions'.
 fn all_exps(rec: &PpRecord) -> Vec<ExpIx> {
     let mut v: Vec<ExpIx> = rec

@@ -20,6 +20,7 @@ constraint-dependent-trait.h:16:59-16:61  type  'No' -> No@constraint-dependent-
 constraint-dependent-trait.h:16:38-16:42  nns  'Cond' -> Cond@constraint-dependent-trait.h:12:44 in=BaseTrait@constraint-dependent-trait.h:16:26
 constraint-dependent-trait.h:16:64-16:68  base  'type' -> (dependent) q=constraint-dependent-trait.h:16:38 in=BaseTrait@constraint-dependent-trait.h:16:26 dep-lookup=type-member
 constraint-dependent-trait.h:16:64-16:68  base  'type' -> Cond<false, Yes, No>::type@constraint-dependent-trait.h:12:57 spec=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:64-16:68  base  'type' -> Cond<false, Yes, No>::type@constraint-dependent-trait.h:12:57 key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X>
 constraint-dependent-trait.h:18:57-18:58  type  'T' -> T@constraint-dependent-trait.h:18:16 in=e@constraint-dependent-trait.h:18:73
 constraint-dependent-trait.h:18:47-18:56  nns  'EnumTrait' -> EnumTrait@constraint-dependent-trait.h:3:26 in=e@constraint-dependent-trait.h:18:73
 constraint-dependent-trait.h:18:61-18:66  expr  'value' -> (dependent) q=constraint-dependent-trait.h:18:47 in=e@constraint-dependent-trait.h:18:73 dep-lookup=type-member
@@ -116,6 +117,7 @@ constraint-dependent-trait.h:56:64-56:66  type  'No' -> No@constraint-dependent-
 constraint-dependent-trait.h:56:43-56:47  nns  'Cond' -> Cond@constraint-dependent-trait.h:12:44 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
 constraint-dependent-trait.h:56:69-56:73  base  'type' -> (dependent) q=constraint-dependent-trait.h:56:43 in=OwnMemberTrait@constraint-dependent-trait.h:56:26 dep-lookup=type-member
 constraint-dependent-trait.h:56:69-56:73  base  'type' -> Cond<false, Yes, No>::type@constraint-dependent-trait.h:12:57 spec=OwnMemberTrait<N::X>@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:69-56:73  base  'type' -> Cond<false, Yes, No>::type@constraint-dependent-trait.h:12:57 key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X>
 constraint-dependent-trait.h:60:35-60:36  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
 constraint-dependent-trait.h:60:23-60:34  nns  'StableTrait' -> StableTrait@constraint-dependent-trait.h:49:26 in=Stable@constraint-dependent-trait.h:59:27
 constraint-dependent-trait.h:60:39-60:44  expr  'fixed' -> (dependent) q=constraint-dependent-trait.h:60:23 in=Stable@constraint-dependent-trait.h:59:27 dep-lookup=type-member
@@ -147,6 +149,10 @@ constraint-dependent-trait.h:61:81-61:83  operator  '==' -> (builtin) key=sat:St
 constraint-dependent-trait.h:62:22-62:23  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:62:1 routes=ord(::->N@constraint-dependent-trait.h:1:11)
 constraint-dependent-trait.h:62:25-62:26  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:62:22 in=static_assert@constraint-dependent-trait.h:62:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
 constraint-dependent-trait.h:62:15-62:21  concept  'Stable' -> Stable@constraint-dependent-trait.h:59:27 in=static_assert@constraint-dependent-trait.h:62:1
+keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> rows=1 unaccounted=0
+keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
+keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> rows=1 unaccounted=0
+keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> rows=1 unaccounted=0 unsatisfied
@@ -171,9 +177,8 @@ keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> root[0]=requires 
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> unaccounted-misses=1
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> root[0]=requires { }
-keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> root[0]=BaseTrait<N::X>::value
-keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> unaccounted-misses=1
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> root[0]=static_cast<bool>(EnumTrait<X>::value)
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> unaccounted-misses=1
