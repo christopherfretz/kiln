@@ -382,7 +382,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord::counter_at` (where each `__COUNTER__` expanded is), and the
 /// skipped `PpRecord::written`; WP-4975 makes `MacroDef`'s flags and
 /// `PpRecord::flags` atomics and shares definitions as `Arc`s.
-pub(crate) const FORMAT_VERSION: u32 = 295;
+/// Version 296 (WP-4976) adds `SourceManager::volatile_locs` (sorted file
+/// locations where a `_Pragma` ran or a `__COUNTER__` expanded) so
+/// `SourceManager::editable_range` and `editable_file_range` refuse spans
+/// taking them in across PCH snapshot restores too.
+pub(crate) const FORMAT_VERSION: u32 = 296;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -2903,9 +2907,15 @@ int g = a + b;
                 let in_f = |l: &kiln_source::Loc| sm.offset_of(*l).is_some_and(|(g, _)| g == f);
                 let anchor = rec.exps().iter().map(|x| x.name).find(in_f).unwrap();
                 let at = |o| sm.loc_in_range_of(anchor, o).unwrap();
+                let span = Span::new(at(lo), at(hi));
                 // The file by its name: the two compiles number files apart.
-                rec.written_range(sm, Span::new(at(lo), at(hi)))
-                    .map(|w| (sm.file_name(w.file).ends_with(name), w.lo, w.hi, w.place))
+                let written = rec
+                    .written_range(sm, span)
+                    .map(|w| (sm.file_name(w.file).ends_with(name), w.lo, w.hi, w.place));
+                let editable = sm
+                    .editable_file_range(span)
+                    .map(|(ef, elo, ehi)| (sm.file_name(ef).ends_with(name), elo, ehi));
+                (written, editable)
             })
         };
 
@@ -2923,10 +2933,13 @@ int g = a + b;
         .unwrap();
         assert_eq!(live.errors, 0);
         let live = live.value.unwrap();
-        for ((_, needle, want), got) in cases.iter().zip(&live) {
-            match want {
-                Some(w) => assert_eq!(got, &Err(*w), "live {needle}"),
-                None => assert!(got.is_ok(), "live {needle}: {got:?}"),
+        for ((_, needle, want), (got_w, got_e)) in cases.iter().zip(&live) {
+            if let Some(w) = want {
+                assert_eq!(got_w, &Err(*w), "live written_range {needle}");
+                assert_eq!(got_e, &None, "live editable_file_range {needle}");
+            } else {
+                assert!(got_w.is_ok(), "live written_range {needle}: {got_w:?}");
+                assert!(got_e.is_some(), "live editable_file_range {needle}: {got_e:?}");
             }
         }
 

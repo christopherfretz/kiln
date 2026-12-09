@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 295)
+u32 FORMAT_VERSION                      little-endian (now 296)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -384,6 +384,12 @@ locations, so a span in a restored prefix taking one in is `Made`). The
 query tables (`written`) are not written (`#[snap(skip)]`). WP-4975 makes
 `MacroDef`'s flags and `PpRecord::flags` atomics and shares definitions
 as `Arc`s.
+
+Version 296 (WP-4976) adds `SourceManager::volatile_locs` (sorted file
+locations where a `_Pragma` ran or a `__COUNTER__` expanded), so
+`SourceManager::editable_range` and `editable_file_range` refuse non-empty
+spans taking them in across PCH snapshot restores too (even without
+`-fkiln-pp-record`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
