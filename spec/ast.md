@@ -7012,7 +7012,7 @@ edit of this name changes": the unit to check again. The cases
 |---|---|
 | a declarator of a simple declaration or a member declaration (a variable, a function declaration, a field, a `typedef` name) or an exception-declaration (`catch (...)` has none; WP-4805) | its declarator and initializer, bit-field width or `= 0`; the decl-specifier-seq when it is the group's first (§18.3.1), and for an exception-declaration (named or unnamed) its type-specifier-seq, declarator, and attributes |
 | a function definition | its decl-specifiers, declarator and body (outside the declarations nested in it); for a lambda, its call operator holds its template-head (template parameter types, type-constraints, defaults, template-head requires-clause), exception-specification, trailing return type, trailing requires-clause and body (captures stay with the enclosing declaration per §18.4, and parameters hold their own types and default arguments; WP-3718) |
-| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018) |
+| a function parameter | its type and default argument (also late-parsed): so in `typedef void F(S);` the unnamed parameter holds `S`, as in a function declaration. For a friend declaration whose declarator creates no function declaration of its own (a friend function template specialization, deduced member template specialization, special member friend, or `[temp.friend]/5` member friend) and for any nested prototype parameter of a qualified friend declarator, sema adopts the prototype `ParmVar` onto the `Friend` declaration (or the befriending class on error recovery) rather than leaving it owned by a non-enclosing qualifier scope (WP-4018). For an explicit instantiation of a function (`[extern] template ...;`), sema adopts its declarator `ParmVar`s onto the directive's written declaration (or the lexically enclosing context when the directive matched nothing; WP-5011) |
 | a field with a default member initializer | the initializer, also late-parsed |
 | a concept definition | its constraint-expression |
 | an alias-declaration (an alias template's pattern) | its type-id |
@@ -7020,15 +7020,22 @@ edit of this name changes": the unit to check again. The cases
 | a `static_assert` | its condition and message: the `StaticAssert` declaration (a `DeclId` without a name; the dump prints `static_assert@<line>:<col>` of its keyword) |
 | a template | its template-head (each template parameter's type and default argument, the requires-clause): held by the templated declaration, the same declaration that holds the rest of the template's names (a function template's function, a class template's class, an alias template's alias, a variable template's variable); where no template owns the head's parameter list (a class or variable template partial specialization, an out-of-line member of a class template), the declaration the head's declaration declared; an enclosing head (`template<class T> template<class U>`) is held by the same declaration |
 | stage 3: a using-declarator, a namespace alias, a tag declared by a class-, enum- or elaborated-type-specifier | its qualifier and name (the target of an alias); a tag its class-head-name and qualifier, an explicit or partial class specialization's template name |
+| an explicit instantiation of a class, function, or variable (`template ...;` and `extern template ...;`, WP-5011) | its decl-specifiers / return type, declarator-id qualifier and qualifier template arguments, declarator-id (`spec-target`), explicit template arguments, trailing return type, exception-specification, and attributes: held by the directive's written declaration (`take_explicit_inst_named()`, i.e. the per-directive explicit-instantiation redeclaration or the specialization declaration named by the directive, WP-4738), with direct function parameters holding their own types and adopted onto that declaration and nested function-prototype parameters claiming it as their canonical text owner (§18.3.2) |
 | a using-directive (WP-3901) | its qualifier and the nominated namespace's name: its `nns` and `using-directive` entries, at namespace and block scope and when a macro writes it; the `UsingDirective` declaration (a `DeclId` without a name; the dump prints `using-directive@<line>:<col>` of its `using`) |
 
 Not holders: a template parameter (its names are the template's: an
 edit of them changes the template's signature, and the parameter is no
 unit of its own), a requires-expression's parameter scope (its names
 are held by the context around it), a friend's tag names (held by the
-class granting friendship) and an explicit instantiation of a function or variable (it
-declares nothing; its names are held by the context its qualifier
-enters).
+class granting friendship), and an ill-formed explicit instantiation of a
+function or variable that matches no declaration (no `explicit_inst_named`;
+its names are held by the lexically enclosing context around it — the
+translation unit, a namespace, a linkage-specification or an export block,
+never the context its qualifier enters — via `Sema::written_holder_ctx`
+unwinding active declarator qualifier scopes in `Sema::declarator_records`
+and `Parser::parse_simple_declaration_delayed` claiming the entries onto
+`self.s.context()` after `act_on_exit_declarator_scope_for` restores it,
+WP-4880/WP-4983/WP-5011).
 
 Mechanism: an entry is recorded with sema's current lexical context
 (`Sema::written_holder_ctx`: `Sema::ctx`, unwinding any active
@@ -7050,9 +7057,14 @@ contains the entry (never an implicit template instantiation without
 source text of its own and never a declaration whose extent excludes
 the entry, WP-4880). The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
-entries. An explicit class instantiation's specialization claims its
-qualifier and name, including later occurrences that reuse the
-specialization. A template head's mark is taken at `template`; when the
+entries. An explicit class instantiation's specialization or directive
+redeclaration claims its qualifier, template arguments and name (with
+`claim_written_names`), including later occurrences that reuse the
+specialization; an explicit function or variable instantiation likewise
+adopts its declarator parameters (`adopt_explicit_inst_params`) and
+claims its written names and prototype parameters (`claim_written_names`)
+onto its directive declaration (`take_explicit_inst_named()`, falling
+back to `self.s.context()` when ill-formed and unmatched; WP-5011). A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else
@@ -7173,11 +7185,14 @@ claims them; if no declaration claims them they are never published
   declarations claim prototype parameters in their head attributes (for
   example `struct alignas(sizeof(void (*)(Num))) AL {};`) for the
   declared tag without changing `WrittenRef::enclosing` rows.
-- **Unowned shapes.** Explicit instantiations of function and variable
-  templates (`template void hi<void (*)(Tag)>(void (*)(Tag));`,
-  `template int v<void (*)(Tag)>;`) declare nothing (§18.3), so prototype
-  parameters inside them stay unowned (`prototype_param_owner` returns
-  `None`).
+- **Explicit instantiations and unowned shapes (WP-5011).** Matched explicit
+  instantiations of class, function, and variable templates
+  (`template void hi<void (*)(Tag)>(void (*)(Tag));`,
+  `template int v<void (*)(Tag)>;`) claim their nested function-prototype
+  parameters onto the directive's written declaration (`prototype_param_owner`
+  returns `Some(inst_named)`). Only an ill-formed explicit instantiation that
+  matches no declaration leaves prototype parameters unowned
+  (`prototype_param_owner` returns `None`).
 
 Nested prototypes never chain to another `ParmVar`: an outer declaration's
 claim assigns every prototype `ParmVar` created after its mark that is
@@ -7560,9 +7575,10 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
   (`template void S<int>::g();`, `template S<int>::S();`, `template
   int S<int>::n;`), that member (`Sema::note_written_inst_target`, a
   sema exception to §18.1: the target is known only after matching;
-  the parser records the entry once the declaration is done). An
-  explicit instantiation of a function or variable declares nothing:
-  its names are enclosed by the context around it;
+  the parser records the entry once the declaration is done). A matched
+  explicit instantiation of a function or variable encloses its names
+  with its directive declaration (§18.3, WP-5011); an unmatched
+  ill-formed one falls back to the lexically enclosing context around it;
 - type-constraints (`parse_concept_name_or`), role `concept`: the
   concept name of a type-constraint in a template parameter list
   ([temp.param]/2), of a constrained placeholder (`C auto x`,
