@@ -1809,7 +1809,25 @@ pub enum MacroState { Undefined, Defined(u32) }
     namespace, or adds or removes an alias, a type, a using-declaration
     or a using-directive. A lookup that walks a directive whose written
     name may change is `NsViewError::Unanswerable(directive)`; a
-    using-declaration's set is `NotRecomputed`. Moving functions and
+    using-declaration's set is `NotRecomputed`. Under an exact-site view
+    (`NamespaceLookupAt`, without an in-place rename, WP-4969), when the
+    coarse name-touch check flags a `UsingDirective`, `NamespaceAlias`,
+    or namespace-qualified `Using` declaration, kiln verifies its written
+    namespace path at its exact point of declaration (or paste site when
+    added via `add`) under the counterfactual view itself
+    (`[namespace.udir]`, `[basic.lookup.unqual]`, `[basic.lookup.qual]`,
+    using `LookupKind::Namespace` for the terminal component of a
+    using-directive or namespace alias and `LookupKind::Nested` for
+    qualifier components): if the path still unambiguously denotes the
+    original target namespace (for example, `using namespace llvm; using
+    namespace detail;` when a second root holding `acme::detail` is
+    unnominated in `new_ns` or nominated only after `using namespace
+    detail;`), the directive/alias/qualifier is certified safe so later
+    lookups at queried points report real ambiguities (`Ambiguous` /
+    `QualifierUnstable`) rather than `Unanswerable`; if the written
+    path is ambiguous, names another namespace or nothing, encounters an
+    unplaced edit, or cycles, it is refused (`Unanswerable(decl)` /
+    `NotRecomputed`). Moving functions and
     variables refuses only as stated above: a possible conflict or
     redeclaration in the new namespace (with a friend a moved class
     carries there too), a partial move, a variable moved apart from the
