@@ -1205,6 +1205,11 @@ impl Sema<'_, '_> {
                 return Ok(d);
             }
         }
+        // Drop any `deprecated`/`unavailable` inherited from the primary
+        // template while `spec` was `SpecKind::Undeclared` (clang
+        // `CheckTemplateIdType`): an explicit specialization carries only its
+        // own class-head attributes.
+        self.drop_inherited_avail_attrs(spec);
         self.ast.templates.update_spec(i, |s| {
             s.kind = SpecKind::ExplicitSpecialization;
             s.from = spec;

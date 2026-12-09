@@ -644,8 +644,18 @@ impl Sema<'_, '_> {
 
     /// A template-id naming class template specialization `spec`, with
     /// the template name at `loc` (clang `CheckTemplateIdType`), also
-    /// when re-formed by substitution.
+    /// when re-formed by substitution. Copies `deprecated`/`unavailable`
+    /// from the primary template onto an undeclared specialization before
+    /// diagnosing (clang `InstantiateAttrsForDecl`), so a later implicit
+    /// or explicit instantiation matching a plain partial specialization
+    /// retains it, while a specialization first formed by an explicit
+    /// instantiation matching a plain partial does not acquire it.
     pub(crate) fn diagnose_template_id_use(&mut self, spec: DeclId, loc: Loc) {
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && info.kind == SpecKind::Undeclared
+        {
+            self.inherit_primary_avail_attrs(spec, info.template);
+        }
         self.diagnose_deprecated(spec, loc);
     }
 

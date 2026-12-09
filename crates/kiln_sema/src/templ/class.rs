@@ -1980,7 +1980,9 @@ impl Sema<'_, '_> {
                 self.builder().relocate_spec(spec, at);
             }
         }
-        self.inherit_primary_avail_attrs(spec, tmpl);
+        if matched.is_none() {
+            self.inherit_primary_avail_attrs(spec, tmpl);
+        }
         // The primary's attributes are instantiated onto the
         // specialization (clang `InstantiateClass` `InstantiateAttrs`):
         // from here it prints by its `preferred_name` typedef.
@@ -2015,10 +2017,10 @@ impl Sema<'_, '_> {
 
     /// Preserves `deprecated`/`unavailable` from `tmpl`'s primary template
     /// redeclaration chain onto `spec` (clang `CheckTemplateIdType`
-    /// `InstantiateAttrsForDecl`), ahead of `class_body_attrs`, so a
-    /// forward-declared deprecated template or a deprecated primary matched by
-    /// a plain partial specialization keeps its attribute after instantiation.
-    fn inherit_primary_avail_attrs(&mut self, spec: DeclId, tmpl: DeclId) {
+    /// `InstantiateAttrsForDecl` for an undeclared specialization, and
+    /// `InstantiateClass` when instantiating from the primary template), so a
+    /// forward-declared deprecated primary keeps its attribute on `spec`.
+    pub(crate) fn inherit_primary_avail_attrs(&mut self, spec: DeclId, tmpl: DeclId) {
         let Some(primary_pat) = self.pattern_of(tmpl) else { return };
         let latest_pat = self.ast.latest(primary_pat);
         let mut inherited = Vec::new();
@@ -2032,6 +2034,26 @@ impl Sema<'_, '_> {
         }
         if !inherited.is_empty() {
             self.builder().append_attrs(spec, &inherited);
+        }
+    }
+
+    /// Drops `deprecated`/`unavailable` attributes inherited onto `spec` while
+    /// it was `SpecKind::Undeclared`, before turning it into an explicit
+    /// specialization (which carries only its own class-head attributes).
+    pub(crate) fn drop_inherited_avail_attrs(&mut self, spec: DeclId) {
+        let inherited: Vec<kiln_ast::AttrId> = self
+            .ast
+            .lists
+            .iter::<kiln_ast::AttrId>(self.ast.attrs.of_decl(spec))
+            .filter(|&a| {
+                matches!(
+                    self.ast.attrs.get(a).kind,
+                    kiln_ast::attr::AttrKind::DEPRECATED | kiln_ast::attr::AttrKind::UNAVAILABLE
+                )
+            })
+            .collect();
+        for a in inherited {
+            self.builder().remove_attr(spec, a);
         }
     }
 

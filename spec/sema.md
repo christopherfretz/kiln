@@ -4947,10 +4947,17 @@ instantiation unless stated.
     `CheckTypenameType`). The deprecation is the decl's own attribute
     (on any redeclaration; instantiated member class declarations and
     member class template patterns copy `deprecated`/`unavailable` from
-    their pattern declarations via `member_class_decl_attrs`, and class
-    template instantiations preserve `deprecated`/`unavailable` from
-    their primary template's redeclaration chain before copying the
-    definition's remaining attributes via `class_body_attrs`, WP-4982),
+    their pattern declarations via `member_class_decl_attrs`, an
+    undeclared class template specialization copies `deprecated`/`unavailable`
+    from its primary template's redeclaration chain on template-id use via
+    `inherit_primary_avail_attrs` — matching clang's `CheckTemplateIdType`
+    `InstantiateAttrsForDecl`, dropped by `drop_inherited_avail_attrs` if
+    later declared as an explicit specialization — and instantiations from
+    the primary template likewise preserve primary-template
+    `deprecated`/`unavailable` ahead of `class_body_attrs`, while an
+    explicit instantiation matching a non-deprecated partial specialization
+    does not acquire the primary's attributes unless an earlier undeclared
+    template-id use copied them; WP-4982),
     else an undeclared specialization's pattern's (an explicit
     specialization has its own class-head attributes); a typedef/alias
     looks through to its class or enum and

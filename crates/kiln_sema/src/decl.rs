@@ -20113,8 +20113,11 @@ impl Sema<'_, '_> {
             // before (WP-2830).
             attrs.retain(|&a| self.ast.attrs.get(a).kind != AttrKind::ALIGNED);
         }
-        if !attrs.is_empty() {
-            let _ = self.builder().attach_attrs(d, &attrs);
+        if !attrs.is_empty()
+            && self.builder().attach_attrs(d, &attrs).is_err()
+            && self.ast.attrs.of_decl(d) == kiln_ast::ids::ListId::EMPTY
+        {
+            self.builder().append_attrs(d, &attrs);
         }
     }
 

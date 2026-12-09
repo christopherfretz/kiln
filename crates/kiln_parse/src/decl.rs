@@ -3790,6 +3790,7 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
+        let collecting = self.s.push_attempt_collector();
         let r = self.s.act_on_class_template_id_tag(
             keyword,
             tmpl,
@@ -3802,6 +3803,7 @@ impl Parser<'_, '_> {
             kw_loc,
             (arg_lo, arg_hi),
         );
+        let tag_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         let named = instantiation.or_else(|| r.as_ref().ok().and_then(|(d, _)| *d));
@@ -3820,6 +3822,14 @@ impl Parser<'_, '_> {
             let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
             if let Some(id) = id {
                 ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));
+                if !tag_attempts.is_empty() {
+                    self.s.attach_selection_attempts(
+                        kiln_sema::performer::Performer::written_type(id, range.lo),
+                        tag_attempts,
+                    );
+                }
+            } else if !tag_attempts.is_empty() {
+                self.s.propagate_selection_attempts(tag_attempts);
             }
             if role == RefRole::Elaborated {
                 ds.friend_written_ref = id;
@@ -3831,6 +3841,8 @@ impl Parser<'_, '_> {
             if let (Some(q), Some(d), RefRole::SpecTarget) = (qmark, named, role) {
                 self.s.claim_written_names(Some(q), Some(d));
             }
+        } else if !tag_attempts.is_empty() {
+            self.s.propagate_selection_attempts(tag_attempts);
         }
         // Each written occurrence has its own extent, including a
         // rejected instantiation that names an existing specialization.
