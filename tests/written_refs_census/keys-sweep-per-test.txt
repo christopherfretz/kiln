@@ -248,7 +248,7 @@ tests/conformance/meta.const.eval/eval-mode-decomp-cwg3135-run.cpp unrecorded-se
 tests/conformance/meta.const.eval/eval-mode-shapes-run.cpp unrecorded-selection=29
 tests/conformance/meta.const.eval/eval-mode-structured-binding-run.cpp unrecorded-selection=29
 tests/conformance/meta.const.eval/is-constant-evaluated-wrapper-run.cpp unrecorded-selection=80
-tests/conformance/meta.define.static/array-from-ranges.cpp unswept:spec-replay=3 unrecorded-selection=387
+tests/conformance/meta.define.static/array-from-ranges.cpp unswept:spec-replay=3 unrecorded-selection=388
 tests/conformance/meta.define.static/define-static-libcxx.cpp unswept:spec-replay=9 unrecorded-selection=270
 tests/conformance/meta.define.static/define-static-libstdcxx.cpp unswept:spec-replay=4 unrecorded-selection=342
 tests/conformance/meta.define.static/iterated-range-budget.cpp unswept:spec-replay=2 unrecorded-selection=226
