@@ -99,6 +99,7 @@ pub use record::{
     SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro,
     SkippedMacroIx, SkippedMacroKind, SpelledIn, StackEvent, StackKind, Undef, Use,
 };
+pub use record::{NoWritten, Place, Written};
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{
     Characteristic, DirGroup, DropReason, DroppedDir, HeaderFs, MemoryFs, OverlayFs, RealFs,

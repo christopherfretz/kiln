@@ -2237,6 +2237,82 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.include/record` (including `skipped-group.cpp`) and
 `cpp.embed/record`.
 
+#### Written ranges (WP-4966)
+
+`PpRecord::written_range(sm, span) -> Result<Written, NoWritten>` gives
+the bytes a token span is written as, and where, in one answer, so that
+a tooling client can edit a name written in file text, in an argument's
+text or in a replacement list. `span` is half-open, from the first
+token's location to the end of the last (the locations the parser
+received). `Written { file, lo, hi, place }` names the bytes `[lo, hi)`
+of `sm.text(file)`; `place` is `Place::File`, `Place::Arg { exp, arg }`
+or `Place::Body { def, toks: (first, last) }`.
+
+- **W1.** `Ok` means that replacing the bytes `[lo, hi)` replaces
+  exactly the span's tokens, at every landing of them, and nothing else.
+  `File`: `editable_file_range` rule 1 (both ends file locations; rules
+  2 and 3 take in an invocation, whose result is written elsewhere, so
+  under W2 such a span is `Mixed`). `Arg`: rule 4 (both ends in one use
+  of one parameter move to their immediate spelling, repeatedly), applied
+  *before* rule 3, so a span that is a whole expansion made of one
+  argument gives the argument's bytes (`ID(foo)` with `#define ID(x) x`
+  gives `foo`, where `editable_file_range` gives `ID(foo)`). `Body`:
+  both ends in one replacement-list entry; the bytes are that part of
+  the `#define`, inside its replacement list, holding no newline other
+  than the one of a line splice. What each landing then is (delivered,
+  stringized, pasted, dropped, invoked) is not this query's answer; the
+  bytes are the only written copy of the span's tokens.
+- **W2.** The span's tokens must be written in one place, as
+  themselves. Refusals, `NoWritten`:
+  - `Made`: an end of the span is spelled in scratch space (a `#` or
+    `##` result, a builtin's, `_Pragma` text, `#embed` bytes), or a
+    replacement-list range holds a `#` or `##` operation (an operand or
+    operator of a paste, a `#` of a function-like macro). Checked before
+    `Mixed`.
+  - `Mixed`: the tokens are not all written in one place (`legacy::T`
+    with `T` a parameter; `NS::f` with `#define NS a`; the two uses of
+    `TWICE(x) x + x`; argument tokens next to body tokens), or the bytes
+    hold text that is none of the span's tokens: an invocation written
+    inside them, whatever it expanded to (`a::ID(b)::c`, `d EMPTY e`), a
+    parameter or `__VA_OPT__` markup of a replacement list, a macro
+    invoked on rescan of the body range. An invocation inside the bytes
+    is `Mixed` even when what it made is in scratch space.
+  - `NotAFile`: the bytes are not a source file's (the predefines and
+    `<command line>`, a declaration image, a buffer whose text is not the
+    file's, a definition that `spelled_in` gives `Outside` for).
+  - `Directive`: the bytes hold a directive line (a `#` or `%:` after
+    white space, comments included, holding a newline), a replacement-list
+    range holds a newline that is not a splice (a block comment across
+    lines), the first token's logical line is a directive line (a `#`
+    or `%:` first after blanks on it), or an argument hop or the body is
+    an expansion flagged `IN_DIRECTIVE`.
+  - `Regrouped`: an argument hop goes through an expansion flagged
+    `REGROUPED`.
+  - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
+    a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
+    a restored snapshot prefix; a macro entry the record did not see made.
+- **W3.** `Arg.exp` is the innermost invocation written in that file
+  whose argument holds the bytes: the last argument hop, whose argument
+  is written in the file (`ID(ID(L::v))` gives the inner `ID`;
+  `#define APPLY F` with `APPLY(L::v)` gives `F`'s expansion); `arg` is
+  that argument's index. An argument written in another macro's
+  replacement list ends in that list: `Body` of that definition.
+  `Body.toks` are the inclusive body token indices of `def` the bytes
+  cover (`#define M() a::b::c` gives `0..4`).
+- **W4.** The place agrees with `spelled_in` of every token of the span:
+  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes.
+
+Cost: one entry lookup per end and argument hop, and a binary search in
+a sorted table of every expansion's name location (4 bytes an
+expansion), built on the first query and rebuilt when expansions were
+added since; it is counted in `bytes()` and not carried by a snapshot
+(the field is skipped). The query changes no token, diagnostic or
+`Loc`, and no existing query's answer. Tests:
+`crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases 1–6, 13 and 14
+with the place printed, `ID(foo)`, `#define M() a::b::c`, a name split
+by a splice in a `#define`, an argument written in a body, and one test
+for each refusal; every `Ok` is checked against `spelled_in`).
+
 ### Shadow preprocessing (WP-3906)
 
 A client edits some files (*volatile*) and treats the rest (*stable*) as

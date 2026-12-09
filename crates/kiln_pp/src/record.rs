@@ -60,10 +60,12 @@ macro_rules! record_methods {
 mod carry;
 mod shadow;
 mod stage3;
+mod written;
 pub use carry::RecordCarry;
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
+pub use written::{NoWritten, Place, Written};
 
 /// A definition's index in [`PpRecord::defs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
@@ -1262,6 +1264,10 @@ pub struct PpRecord {
     /// not carried by a snapshot.
     #[snap(skip)]
     shadow: Option<Box<RecShadow>>,
+    /// The expansions' name locations for [`PpRecord::written_range`],
+    /// built on first use; not carried by a snapshot.
+    #[snap(skip)]
+    written: std::cell::RefCell<written::NameIndex>,
 }
 
 /// A conditional's kind and outcome bits.
@@ -1319,6 +1325,7 @@ record_methods! {
             main_file: None,
             s3: stage3::Stage3::default(),
             shadow: None,
+            written: std::cell::RefCell::default(),
         }
     }
 
@@ -2264,6 +2271,7 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
+            + self.written.borrow().bytes()
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
             });

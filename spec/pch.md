@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 290)
+u32 FORMAT_VERSION                      little-endian (now 291)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -362,6 +362,10 @@ instantiation after a PCH restore reports type-constraint argument-list errors
 at the placeholder keyword while satisfaction errors point at
 `NewExtra::type_loc` (`tests/pch_snapshot.rs`
 `pch_snapshot_preserves_constrained_new_auto_locs`).
+
+Version 291 (WP-4966) adds `PpRecord::written`, the name index of
+`PpRecord::written_range` (spec/pp.md "Written ranges"), built on first
+use and not written (`#[snap(skip)]`); the encoded bytes are unchanged.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
