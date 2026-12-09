@@ -29,11 +29,11 @@ use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
-    SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE,
+    RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -271,6 +271,7 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    call_args_len: usize,
     misses: u16,
 }
 
@@ -404,6 +405,11 @@ pub(crate) struct KeyScope {
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Overload-set expressions deferred under this scope (for probe rollback).
     pub(crate) pending_exprs: Vec<ExprId>,
+    /// The argument count of each unqualified call resolved under this scope
+    /// whose callee is a keyed row's entry, as `(entry, count)` (WP-4997):
+    /// what [`Sema::repeat_rows_equal`] reads to discard a newly visible
+    /// candidate by arity. A discarded pack probe truncates it with the rows.
+    call_args: Vec<(WrittenRefId, u32)>,
     /// In `Skip` mode, the first failed child substitution observed during this
     /// run so repeat checks can match `FailReason::CHILD` and its target edge.
     skip_failed_child: Option<SubstDelegation>,
@@ -979,14 +985,45 @@ fn routes_equal_modulo_fn_redecl(ast: &Ast, a: Option<RouteSetId>, b: Option<Rou
     })
 }
 
-/// Whether keyed rows `a` and `b` agree on every field, naming a found
-/// function or function template modulo redeclaration identity
-/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
-fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
-    if a == b {
-        return true;
+/// Whether the complete route record `repeat` is the complete route record
+/// `committed` plus routes whose `found` each satisfy `discarded` (WP-4997,
+/// spec/ast.md §18.14.12): the same looked-up names and flags, and every
+/// committed route matched by a distinct repeat route of the same kind
+/// whose `found` is the same function modulo redeclaration identity. That
+/// match is an equivalence, so matching greedily finds a full one whenever
+/// one exists. A record without [`ROUTES_COMPLETE`] does not list every
+/// candidate and never matches here.
+fn routes_extend_by_discarded(
+    ast: &Ast,
+    committed: Option<RouteSetId>,
+    repeat: Option<RouteSetId>,
+    discarded: impl Fn(DeclId) -> bool,
+) -> bool {
+    let (Some(x), Some(y)) = (committed, repeat) else { return false };
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.route_flags_of(x) & ROUTES_COMPLETE == 0
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() >= ry.len()
+    {
+        return false;
     }
-    let SubstRef { entry, entity, found, adl, udir, naming_class, routes, flags, how } = *a;
+    let mut used = vec![false; ry.len()];
+    let all_matched = rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    });
+    all_matched && ry.iter().zip(&used).all(|(s, &u)| u || discarded(s.found))
+}
+
+/// Whether keyed rows `a` and `b` agree on every field but `routes`, naming
+/// a found function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`]).
+fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
     entry == b.entry
         && adl == b.adl
         && udir == b.udir
@@ -995,12 +1032,23 @@ fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bo
         && how == b.how
         && same_opt_fn_modulo_redecl(ast, entity, b.entity)
         && same_opt_fn_modulo_redecl(ast, found, b.found)
-        && routes_equal_modulo_fn_redecl(ast, routes, b.routes)
 }
 
-/// [`subst_row_equal_modulo_fn_redecl`] over two row runs, in order.
-fn subst_rows_equal_modulo_fn_redecl(ast: &Ast, a: &[SubstRef], b: &[SubstRef]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| subst_row_equal_modulo_fn_redecl(ast, x, y))
+/// Whether keyed rows `a` and `b` agree on every field, naming a found
+/// function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
+fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    a == b
+        || (subst_row_equal_but_routes(ast, a, b)
+            && routes_equal_modulo_fn_redecl(ast, a.routes, b.routes))
+}
+
+/// The argument count of every call recorded in `call_args` whose callee is
+/// `entry`, when there is at least one and they agree (WP-4997).
+fn call_arg_count(call_args: &[(WrittenRefId, u32)], entry: WrittenRefId) -> Option<u32> {
+    let mut counts = call_args.iter().filter(|&&(w, _)| w == entry).map(|&(_, n)| n);
+    let n = counts.next()?;
+    counts.all(|m| m == n).then_some(n)
 }
 
 /// Whether a shadow `Skip` repeat's buffered delegations are consistent with
@@ -1286,6 +1334,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -1359,6 +1408,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -3162,9 +3212,10 @@ impl Sema<'_, '_> {
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
                 let committed = self.ast.written_refs.subst_rows(existing);
-                let rows_covered = s.rows.iter().all(|r| {
-                    committed.iter().any(|c| subst_row_equal_modulo_fn_redecl(&self.ast, c, r))
-                });
+                let rows_covered = s
+                    .rows
+                    .iter()
+                    .all(|r| committed.iter().any(|c| self.repeat_row_equal(c, r, &s.call_args)));
                 let delegs_covered = s
                     .delegations
                     .iter()
@@ -3229,11 +3280,13 @@ impl Sema<'_, '_> {
             self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
         {
             // A row naming another redeclaration of the same found function
-            // or function template is the same row (WP-4985).
-            let rows_differ = !subst_rows_equal_modulo_fn_redecl(
-                &self.ast,
+            // or function template is the same row (WP-4985), and so is one
+            // whose routes add only candidates its call discards by arity
+            // (WP-4997).
+            let rows_differ = !self.repeat_rows_equal(
                 self.ast.written_refs.subst_rows(existing),
                 &s.rows,
+                &s.call_args,
             );
             let refs = &mut self.ast.written_refs;
             let prev = *refs.subst_key(existing);
@@ -4881,8 +4934,7 @@ impl Sema<'_, '_> {
             return;
         }
         let refs = &self.ast.written_refs;
-        let rows_differ =
-            !subst_rows_equal_modulo_fn_redecl(&self.ast, refs.subst_rows(existing), &s.rows);
+        let rows_differ = !self.repeat_rows_equal(refs.subst_rows(existing), &s.rows, &s.call_args);
         let delegations_differ = !shadow_repeat_delegations_consistent(
             refs.subst_delegations(existing),
             s.delegations.as_slice(),
@@ -5680,6 +5732,93 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The unqualified call of the overload set `x`, whose keyed row is
+    /// pending in a recording scope, has `nargs` arguments (WP-4997).
+    pub(crate) fn key_scope_note_call_args(&mut self, x: ExprId, nargs: usize) {
+        let Some((w, scope)) = self.ast.written_refs.subst_pending_of(x) else { return };
+        if self.key_scopes.recording(scope).is_some() {
+            let call = (w, u32::try_from(nargs).unwrap_or(u32::MAX));
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            if !s.call_args.contains(&call) {
+                s.call_args.push(call);
+            }
+        }
+    }
+
+    /// Whether a call with `nargs` arguments discards the candidate `found`
+    /// (a using-shadow's target) by arity alone, before deduction or any
+    /// conversion (WP-4997, spec/ast.md §18.14.12): a non-member function
+    /// or function template every redeclaration of which, as known now,
+    /// either requires more than `nargs` arguments ([dcl.fct.default]; a
+    /// function parameter pack requires none) or, with no function
+    /// parameter pack and no ellipsis, has fewer than `nargs` parameters
+    /// ([over.match.viable]/2, [temp.deduct.call]/1). Reading every
+    /// redeclaration counts a default argument any of them adds, including
+    /// one a redeclaration after a using-declaration makes visible through
+    /// it ([dcl.fct.default]/9). Anything else is never discarded.
+    fn arity_discards_candidate(&self, found: DeclId, nargs: u32) -> bool {
+        let target = self.ast.strip_shadow(found);
+        let template = match self.kind_of(target) {
+            DeclKind::FunctionTemplate => true,
+            k if k.is_function() => false,
+            _ => return false,
+        };
+        let function = |d: DeclId| if template { self.templated_function(d) } else { Some(d) };
+        if function(target).is_none_or(|f| self.is_member_or_builtin_fn(f)) {
+            return false;
+        }
+        let n = nargs as usize;
+        let mut types = Vec::new();
+        self.ast.redecls_of(target).all(|d| {
+            let Some(f) = function(d) else { return false };
+            let Some(fd) = self.ast.decls.function(f) else { return false };
+            let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
+            if self.ast.types.proto(ty).is_none() {
+                return false;
+            }
+            let variadic = self.fn_param_types(f, &mut types);
+            let params = self.ast.lists.len(fd.params);
+            let pack = types.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some())
+                || self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
+                    self.ast
+                        .decls
+                        .param(p)
+                        .is_none_or(|x| x.flags & kiln_ast::decl::ParamData::PACK != 0)
+                });
+            self.fn_min_args(f) > n || (!variadic && !pack && params.max(types.len()) < n)
+        })
+    }
+
+    /// Whether a repeat's row `r` is the committed row `c` (WP-4985), or
+    /// differs from it only in routes that add candidates the row's call
+    /// discards by arity ([`Self::arity_discards_candidate`]), with the
+    /// call's argument count from `call_args` (WP-4997).
+    fn repeat_row_equal(
+        &self,
+        c: &SubstRef,
+        r: &SubstRef,
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        subst_row_equal_modulo_fn_redecl(&self.ast, c, r)
+            || (subst_row_equal_but_routes(&self.ast, c, r)
+                && call_arg_count(call_args, r.entry).is_some_and(|n| {
+                    routes_extend_by_discarded(&self.ast, c.routes, r.routes, |d| {
+                        self.arity_discards_candidate(d, n)
+                    })
+                }))
+    }
+
+    /// [`Self::repeat_row_equal`] over two row runs, in order.
+    fn repeat_rows_equal(
+        &self,
+        committed: &[SubstRef],
+        repeat: &[SubstRef],
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        committed.len() == repeat.len()
+            && committed.iter().zip(repeat).all(|(c, r)| self.repeat_row_equal(c, r, call_args))
+    }
+
     /// Records that overload set `x` for entry `w` was deferred under `scope`.
     pub(crate) fn key_scope_note_deferred(&mut self, scope: ScopeRef, w: WrittenRefId, x: ExprId) {
         if self.key_scopes.recording(scope).is_some() {
@@ -5769,6 +5908,7 @@ impl Sema<'_, '_> {
             events_len: s.events.len(),
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
+            call_args_len: s.call_args.len(),
             misses: s.misses,
         }
     }
@@ -5923,6 +6063,7 @@ impl Sema<'_, '_> {
         s.concrete_dedup_hits = m.concrete_dedup_hits;
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
+        s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };

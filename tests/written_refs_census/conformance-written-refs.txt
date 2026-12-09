@@ -1,6 +1,6 @@
-files=379
-spec-misses=14
-spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 8  discarded-no-key 1
+files=382
+spec-misses=15
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 9  discarded-no-key 1
 withheld-run=139
 inert-key-commits=11
 dependent-no-account-commits=0
@@ -12,7 +12,7 @@ kind=alias keys=104 complete=103 no-account=0 rows=112 unkeyed=9 failed=28 rejec
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=deduce keys=66 complete=51 no-account=0 rows=71 unkeyed=0 failed=65 rejected=1 diverged=15
+kind=deduce keys=84 complete=60 no-account=0 rows=89 unkeyed=0 failed=83 rejected=1 diverged=24
   unaccounted by role:   expr 1
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -42,6 +42,7 @@ spec-misses by template:
   misses=2 tus=1 frame=instantiation template=k
   misses=1 tus=1 frame=discarded-no-key template=PDepAgg
   misses=1 tus=1 frame=instantiation template=R
+  misses=1 tus=1 frame=committed-repeat template=n9::Val::Val
   misses=1 tus=1 frame=committed-repeat template=probe
   misses=1 tus=1 frame=committed-repeat template=q1
   misses=1 tus=1 frame=committed-repeat template=q2
@@ -57,6 +58,12 @@ unaccounted leaves by template family:
   kind=sat unaccounted=0 no-account=4 tus=1 template=f(A)::(anonymous class)::operator()
   kind=sat unaccounted=3 no-account=0 tus=3 template=Nested
   kind=sat unaccounted=0 no-account=3 tus=1 template=non_templ()::(anonymous class)::operator()
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q1
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q2
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q3
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q4
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q5
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=q7
   kind=default unaccounted=2 no-account=0 tus=2 template=Direct
   kind=default unaccounted=2 no-account=0 tus=2 template=Parent
   kind=default unaccounted=2 no-account=0 tus=2 template=Sel
@@ -114,19 +121,16 @@ unaccounted leaves by template family:
   kind=sat unaccounted=2 no-account=0 tus=2 template=j
   kind=sat unaccounted=2 no-account=0 tus=2 template=nested
   kind=alias unaccounted=1 no-account=0 tus=1 template=B
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=n9::Val::Val
   kind=deduce unaccounted=1 no-account=0 tus=1 template=probe
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q1
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q10
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q11
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q12
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q13
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q14
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q2
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q3
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q4
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q5
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q6
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q6n::V::V
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=q7
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=q7b
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q8
   kind=deduce unaccounted=1 no-account=0 tus=1 template=q9
   kind=default unaccounted=1 no-account=0 tus=1 template=HasSize
@@ -192,21 +196,24 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=soundness::DtorBox::~DtorBox<T>
   kind=sat unaccounted=1 no-account=0 tus=1 template=soundness::ViaWrapper
 diverged keys by template:
+  kind=deduce keys=2 tus=2 template=q1
+  kind=deduce keys=2 tus=2 template=q2
+  kind=deduce keys=2 tus=2 template=q3
+  kind=deduce keys=2 tus=2 template=q4
+  kind=deduce keys=2 tus=2 template=q5
+  kind=deduce keys=2 tus=2 template=q7
   kind=default keys=2 tus=2 template=Sel
   kind=alias keys=1 tus=1 template=B
+  kind=deduce keys=1 tus=1 template=n9::Val::Val
   kind=deduce keys=1 tus=1 template=probe
-  kind=deduce keys=1 tus=1 template=q1
   kind=deduce keys=1 tus=1 template=q10
   kind=deduce keys=1 tus=1 template=q11
   kind=deduce keys=1 tus=1 template=q12
   kind=deduce keys=1 tus=1 template=q13
   kind=deduce keys=1 tus=1 template=q14
-  kind=deduce keys=1 tus=1 template=q2
-  kind=deduce keys=1 tus=1 template=q3
-  kind=deduce keys=1 tus=1 template=q4
-  kind=deduce keys=1 tus=1 template=q5
+  kind=deduce keys=1 tus=1 template=q6
   kind=deduce keys=1 tus=1 template=q6n::V::V
-  kind=deduce keys=1 tus=1 template=q7
+  kind=deduce keys=1 tus=1 template=q7b
   kind=deduce keys=1 tus=1 template=q8
   kind=deduce keys=1 tus=1 template=q9
   kind=default keys=1 tus=1 template=HasSize

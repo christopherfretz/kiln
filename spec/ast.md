@@ -13045,7 +13045,8 @@ redeclaration that changes the failing run's rows, failure point or
 failure reason, adds a route (a new overload or using-declaration),
 changes a route's kind (a hidden friend redeclared at namespace scope:
 `adl-friend` to `adl-ns`), adds a using-shadow, or changes the state
-above, marks the key diverged. A redeclaration that turns a failed
+above, marks the key diverged, except for a route to a candidate the call
+discards by arity (below). A redeclaration that turns a failed
 attempt into a successful substitution (an `auto` or `constexpr` function
 defined, or a default argument that makes the only candidate viable,
 between the runs) is not covered: the committed key stays `failed` and is
@@ -13061,6 +13062,45 @@ test by `-default`. No small test reaches the memoized-replay row check,
 the failed-key binding coverage of `finish_failed_key`, or the
 `SpecUnkeyedKind` marking of a repeat's twin rows with a row that names
 another redeclaration; they apply the same comparison.
+
+A new overload declared between two runs adds a route, and that keeps the
+key diverged, except when the repeated call discards the new candidate by
+arity alone (WP-4997). A recording scope notes the argument count of each
+unqualified call whose callee is one of its rows' entries, after
+substitution (`KeyScope::call_args`). A repeat's row then also equals the
+committed row when every field but `routes` compares as above, both route
+records are `ROUTES_COMPLETE` with the same looked-up names and flags,
+each committed route matches a distinct repeat route as above, and each
+unmatched repeat route's `found` is a candidate that the row's call
+discards by arity. That candidate, a using-shadow's target, is a
+non-member function or function template, and each of its redeclarations
+known at the comparison either requires more arguments than the call has
+(a function parameter pack requires none) or has fewer parameters than the
+call has arguments, with no function parameter pack and no ellipsis.
+Overload resolution drops such a candidate before deduction or any
+conversion ([over.match.viable]/2, [temp.deduct.call]/1), so it cannot
+change the attempt. Reading every redeclaration counts a default argument
+any of them adds, including one that a redeclaration after a
+using-declaration makes visible through it ([dcl.fct.default]); the
+declarations a using-declaration introduces are fixed at its point
+([namespace.udecl]), so a later overload in the nominated namespace is no
+route through it. The count is fixed by the attempt: the key's identity
+fixes the substituted arguments, so a call in the pattern expands to the
+same argument list in every run, and a row whose entry was called with two
+different counts, or whose count was not noted (an operator, a member
+call), is compared as before. A pack expansion written in the call can
+give another key a different count, and that key compares its own call. A
+candidate whose arity depends on its template arguments (a function
+parameter pack, a parameter defaulted for `enable_if`), one with an
+ellipsis, and one that fails only in deduction or conversion still keep the
+key diverged. The extra route is the only per-candidate evidence the rule
+ignores: anything else a new candidate leaves (a delegation, another row,
+a different outcome or failure point) is compared exactly and still marks
+the key diverged. The rule applies to the `Deduction` repeat, the
+memoized-replay row check and the verifier's shadow repeat, which compare
+whole rows; the binding coverage checks and the `SpecUnkeyedKind`
+coverage test compare no routes. Tests:
+`tests/conformance/written_refs/attempt-new-overload-{arity,diverge,pch,pch-include}.cpp`.
 
 When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`

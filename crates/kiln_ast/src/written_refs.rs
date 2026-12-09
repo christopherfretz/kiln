@@ -4879,6 +4879,11 @@ impl WrittenRefs {
         self.subst.pending.insert(x, (entry, scope));
     }
 
+    /// The keyed half of the pending resolution of `x`, left pending.
+    pub fn subst_pending_of(&self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
+        if self.subst.pending.is_empty() { None } else { self.subst.pending.get(&x).copied() }
+    }
+
     /// Takes the keyed half of the pending resolution of `x`.
     pub fn take_subst_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
