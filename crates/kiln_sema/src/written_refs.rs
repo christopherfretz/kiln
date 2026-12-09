@@ -5302,6 +5302,14 @@ impl Sema<'_, '_> {
             self.written_walk_prov.unconfirmed_tid_routes.remove(&u);
         }
         let same_key = self.winner_lookup_key(old) == self.winner_lookup_key(new);
+        // Unqualified class-member template-ids need no route refresh here
+        // (WP-4974): `old` and `new` come from the same unqualified
+        // `lookup_in_class_unqual` scope, so `note_function_name_routes`
+        // already attached the identical `implicit_member_entry_routes` set
+        // for `(old, old_found)` (same name, class context, and
+        // `semantic_parent` of `found`); class-template pattern members stay
+        // unresolved until instantiation (WP-4971) and dispatch to
+        // `repoint_written_spec` above.
         if let Some(name) = self.unqualified_function_name(&r, new) {
             if same_key && self.ast.written_refs.routes_complete(id) {
                 return;
@@ -5312,16 +5320,6 @@ impl Sema<'_, '_> {
                 .and_then(|c| c.routes)
                 .unwrap_or_else(|| self.ast.written_refs.intern_routes(&[name], &[], 0));
             self.ast.written_refs.set_routes(id, set);
-        } else if r.role == RefRole::Expr
-            && r.qualifier.link() == QualLink::None
-            && r.flags & REF_MEMBER == 0
-            && self.is_class_member_fn(new)
-        {
-            let name = self.ast.decls.get(self.winner_lookup_key(new)).name();
-            if name != DeclName::EMPTY {
-                let rs = self.implicit_member_entry_routes(new, r.found, name);
-                self.ast.written_refs.set_routes(id, rs);
-            }
         } else if self.written_namespace_qualifier(id, &r).is_some() && !same_key {
             let udir =
                 ule.and_then(|u| self.qualified_written_udir(&r, u, true)).unwrap_or_default();
