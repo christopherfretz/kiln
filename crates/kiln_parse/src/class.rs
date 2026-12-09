@@ -1809,6 +1809,7 @@ impl Parser<'_, '_> {
         }
         let saved_depr = self.s.enter_member_depr_init(var);
         let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
+        let access_level = (!is_fn).then(|| self.s.begin_delayed_init_access());
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1830,6 +1831,9 @@ impl Parser<'_, '_> {
         }
         if let Some(level) = depr_level {
             self.s.end_delayed_deprecation_to(level, var);
+        }
+        if let Some(level) = access_level {
+            self.s.end_delayed_init_access(level, var);
         }
         self.s.exit_member_depr_init(saved_depr);
     }

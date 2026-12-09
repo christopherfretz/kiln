@@ -242,6 +242,16 @@ mangling and diagnostics ignore it, and it lives in the expression bits
 the PCH snapshot and the BMI image already carry (WP-1928;
 `basic.lookup.argdep/adl-call-flag-ast.cpp`,
 `basic.lookup.argdep/adl-call-flag-instantiation-ast.cpp`).
+When an unqualified, ADL-eligible call has only a single non-template
+candidate, `resolve_unresolved_call_inner` still routes it through
+`OverloadCandidateSet` whenever the candidate is constrained,
+arity-non-viable ([over.match.viable]/2), has an undeduced placeholder
+return type, or is deleted (WP-5002;
+`over.match.viable/sole-candidate-auto-deleted-arity.cpp`,
+`written_refs/failed-attempt-sole-auto-arity.cpp`), so non-viable calls
+diagnose "no matching function" (and leave failed substitution keys with
+`fail=sema_ovl_no_viable_function_in_call`) before use checks (deduced
+return type, deletion, deprecation, or body instantiation) fire.
 
 ### 2.3 Member calls ([over.match.call]/2)
 `x.f(a)`, `p->f(a)`, implicit `this->f(a)` build a UME when member lookup

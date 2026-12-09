@@ -719,7 +719,7 @@ impl Sema<'_, '_> {
         // instantiation note is not lost when its frame pops.
         if !self.inst.stack.is_sfinae()
             && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| {
-                ctx == self.access_start()
+                self.delayed_access_ctx_matches(ctx)
                     && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
             })
         {
@@ -1759,6 +1759,52 @@ impl Sema<'_, '_> {
         if let Some(checks) = self.dependent_access.get(&p).cloned() {
             self.dependent_access.entry(n).or_default().extend(checks);
         }
+    }
+
+    /// Opens a delay point for a variable initializer (clang's
+    /// `ParsingDeclRAIIObject` stays active across the initializer, so
+    /// initializer errors like arity diagnostics precede delayed access
+    /// checks). Always non-exempt ([temp.spec.general]/6 exempts only the
+    /// declarator, not the initializer) and leaves deprecation delay points
+    /// untouched (managed by [`Sema::begin_delayed_init_deprecation`]).
+    pub fn begin_delayed_init_access(&mut self) -> usize {
+        let level = self.delayed_access_depth.len();
+        self.delayed_access_depth.push((self.delayed_access.len(), self.ctx, false));
+        level
+    }
+
+    /// Closes the initializer delay point opened at `level` by
+    /// [`Sema::begin_delayed_init_access`], running its access checks in
+    /// `decl`'s context without popping deprecation delay points.
+    pub fn end_delayed_init_access(&mut self, level: usize, decl: Option<DeclId>) {
+        while self.delayed_access_depth.len() > level {
+            let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
+            self.run_delayed_access(start, exempt, decl);
+        }
+    }
+
+    /// Whether the current access context is `ctx`, walking past enclosing
+    /// lambda bodies and requires-expression bodies (neither opens an
+    /// undelayed access scope in clang, whereas a local class or nested
+    /// non-lambda function does).
+    fn delayed_access_ctx_matches(&self, target: DeclId) -> bool {
+        let mut cur = self.access_start();
+        for _ in 0..4096 {
+            if cur == target {
+                return true;
+            }
+            if let Some(l) = self.ast.call_op_lambda(cur) {
+                let closure = self.ast.exprs.lambdas.get(l).closure;
+                let Some(parent) = self.ast.decls.get(closure).ctx() else { return false };
+                cur = parent;
+            } else if self.kind_of(cur) == DeclKind::RequiresExprBody {
+                let Some(parent) = self.ast.decls.get(cur).ctx() else { return false };
+                cur = parent;
+            } else {
+                return false;
+            }
+        }
+        false
     }
 
     /// Opens a delay point: access checks until the matching

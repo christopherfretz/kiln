@@ -41,6 +41,48 @@ fn expr_call_arity() {
     p.assert_diag("note: candidate function not viable: requires 1 argument, but 2 were provided");
 }
 
+/// [over.match.viable]/2, [class.access]/7: arity-non-viable sole-candidate
+/// ADL calls diagnose "no matching function" before deduced-return-type use
+/// checks, and variable initializers delay access checks so arity diagnostics
+/// precede access diagnostics (matching clang).
+#[test]
+fn expr_call_sole_candidate_arity_and_access_order() {
+    let p = parse("namespace n { struct K {}; auto f(const K &, int); } auto x = f(n::K{});");
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:63 error: no matching function for call to 'f'",
+            "1:33 note: candidate function not viable: requires 2 arguments, but 1 was provided",
+        ]
+    );
+
+    let p = parse(
+        "struct K {}; struct W { private: static int k(const K &, int); }; int x = W::k(K{});",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:83 error: too few arguments to function call, expected 2, have 1",
+            "1:45 note: 'k' declared here",
+            "1:78 error: 'k' is a private member of 'W'",
+            "1:45 note: declared private here",
+        ]
+    );
+
+    let p = parse(
+        "struct K {}; struct W { private: static int k(const K &, int); }; void f() { W::k(K{}); }",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:81 error: 'k' is a private member of 'W'",
+            "1:45 note: declared private here",
+            "1:86 error: too few arguments to function call, expected 2, have 1",
+            "1:45 note: 'k' declared here",
+        ]
+    );
+}
+
 /// [expr.call]: variadic arguments undergo default promotions.
 #[test]
 fn expr_call_variadic_promotion() {

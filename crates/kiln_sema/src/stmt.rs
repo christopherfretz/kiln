@@ -1120,7 +1120,7 @@ impl Sema<'_, '_> {
         &mut self,
         v: Option<DeclId>,
         has_init: bool,
-    ) -> (u32, u32, Option<DeclId>, Option<usize>) {
+    ) -> (u32, u32, Option<DeclId>, Option<usize>, Option<usize>) {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1130,13 +1130,20 @@ impl Sema<'_, '_> {
         });
         let depr = std::mem::replace(&mut self.depr_init, v);
         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
-        (quiet, discarded, depr, depr_level)
+        let access_level = has_init.then(|| self.begin_delayed_init_access());
+        (quiet, discarded, depr, depr_level, access_level)
     }
 
     /// After a variable's initializer.
     pub fn exit_var_initializer(
         &mut self,
-        (quiet, discarded, depr, depr_level): (u32, u32, Option<DeclId>, Option<usize>),
+        (quiet, discarded, depr, depr_level, access_level): (
+            u32,
+            u32,
+            Option<DeclId>,
+            Option<usize>,
+            Option<usize>,
+        ),
     ) {
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
@@ -1150,6 +1157,9 @@ impl Sema<'_, '_> {
         }
         if let Some(level) = depr_level {
             self.end_delayed_deprecation_to(level, self.depr_init);
+        }
+        if let Some(level) = access_level {
+            self.end_delayed_init_access(level, self.depr_init);
         }
         self.depr_init = depr;
     }
