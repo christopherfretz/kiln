@@ -8522,6 +8522,34 @@ fn explicit_args_template_id_value_routes_complete() {
         }
     }
     assert!(saw_subst, "expected keyed SubstRef row for HasRetarget<int>");
+
+    // WP-4970: unqualified overloaded member function templates retargeted by
+    // `[over.over]` (member-retarget branch of `repoint_written_name`):
+    // non-template class gets complete empty routes (`routes=none`), while the
+    // dependent-base variant stays fail-closed `Incomplete`.
+    for line in [245u32, 246] {
+        let id = expr_on(line, "m");
+        let entity = refs.get(id).entity.expect("retargeted member entity");
+        assert_eq!(
+            line_col(&sm, ast.decls.get(entity).loc()).0,
+            243,
+            "member retarget line {line} must point to two-parameter overload ({})",
+            qname(entity)
+        );
+        assert_eq!(refs.route_state(id), RouteState::Complete, "member retarget line {line}");
+        assert!(refs.routes(id).is_empty(), "member retarget line {line}");
+    }
+    let dep_retarget_bm = expr_on(255, "bm");
+    let bm_entity = refs.get(dep_retarget_bm).entity.expect("retargeted dependent-base entity");
+    assert_eq!(
+        line_col(&sm, ast.decls.get(bm_entity).loc()).0,
+        251,
+        "dependent-base retarget must point to two-parameter overload ({})",
+        qname(bm_entity)
+    );
+    assert_eq!(refs.route_state(dep_retarget_bm), RouteState::Incomplete);
+    assert!(refs.routes(dep_retarget_bm).is_empty());
+    assert!(refs.get(dep_retarget_bm).would_be_dependent());
 }
 
 /// WP-3885: direct (non-overloaded) unqualified calls (block-scope using,
