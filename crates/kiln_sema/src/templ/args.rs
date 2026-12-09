@@ -2692,7 +2692,14 @@ impl Sema<'_, '_> {
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
         let source = if dependent { self.written_default_param(tmpl, p) } else { p };
-        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
+        // `templ.default_locs` is filled only while parsing, so a template
+        // imported from a module image has no entry: search from the
+        // parameter that wrote the default (just before its `=`), not from
+        // `at`, which may be the template's declarator-id after it.
+        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or_else(|| {
+            let l = self.decl_loc(source);
+            if l.is_valid() { l } else { at }
+        });
         let mut default_key = None;
         let mut expected_key = None;
         let mut default_deleg = None;

@@ -7230,6 +7230,7 @@ impl Sema<'_, '_> {
             }
         }
         self.image_member_constraints(img, &ids);
+        self.image_seed_lambda_numbers(img, &ids);
         self.image_written(img, &mut tys, &ids, main);
         self.image_nttp_defaults(&nttp_defaults, &built);
         self.image_late_nx(img, &ids, &built);

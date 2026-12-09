@@ -3332,11 +3332,13 @@ errors.
      specialization also takes the `nodiscard`/`pure`/`const` of the
      template's other declarations (`function_spec_attrs`;
      spec/landed/sema/WP-491.md).
-   - A member typedef or alias-declaration gets the pattern's `aligned`
-     attributes, a dependent operand substituted (`var_align_attrs` in
-     `typedef_decl_in`; clang `InstantiateAttrs`; WP-335): libc++'s
-     `atomic_ref` names its object through `typedef _Tp _Aligned_Tp
-     __attribute__((aligned(required_alignment)))`.
+   - A member typedef or alias-declaration gets the pattern's attributes
+     (`class_attrs` in `typedef_decl_in`; clang
+     `TemplateDeclInstantiator::VisitTypedefNameDecl` → `InstantiateAttrs`;
+     WP-335, WP-4835): `aligned` (with a dependent operand substituted, as in
+     libc++'s `atomic_ref` `typedef _Tp _Aligned_Tp
+     __attribute__((aligned(required_alignment)))`), `[[deprecated]]`,
+     `availability`, `warn_unused_result`, etc.
    - **member declarations**. [temp.inst]/3 decides what happens to each
      kind of member:
 
@@ -4392,8 +4394,11 @@ and the §6.2 tests.
   one at 19. An alias specialization is therefore substituted once per
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
-  later use reuses both. A result whose substitution checked access or
-  had an error trapped by a SFINAE context is not cached (below).
+  later use reuses both. A result whose substitution checked access,
+  checked availability/deprecation (`availability_checked`, including
+  clang 22 `typename T::X` deprecation diagnostics on member typedefs,
+  WP-4835), created a lambda, or had an error trapped by a SFINAE context
+  is not cached (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a
@@ -4428,11 +4433,15 @@ and the §6.2 tests.
   at the names as written (§5.8 is off: `Substituter::written_locs =
   false`). The "in instantiation of template type alias 'X' requested
   here" frame is still pushed at the use. Access checks
-  ([class.access]/4) use clang's context: the use site for an alias at
-  namespace scope, the alias's class for a member alias (clang's
-  `CheckTemplateIdType` enters the alias's context only when it is not a
-  file context). The override is `Sema::access_ctx`, read by
-  `access_start` and cleared by `in_inst_context`.
+  ([class.access]/4), deprecation context, and lambda numbering use
+  clang's context: the use site only for an alias directly in
+  `TranslationUnit | Namespace`, and the alias's own declaration context
+  otherwise (class member, `LinkageSpec` `extern "C++" { ... }`, or
+  `Export` `export ...` / `export { ... }`, matching clang's
+  `CheckTemplateIdType` entering the alias's context whenever
+  `!Alias->getDeclContext()->isFileContext()`; WP-3956, WP-4861). The
+  override is `Sema::access_ctx`, read by `access_start` and cleared by
+  `in_inst_context`.
 - clang re-substitutes the alias at every use, so an access error repeats
   per use. kiln does not cache a result whose substitution ran an access
   check (`Sema::access_checks` changed), and a check made directly in an

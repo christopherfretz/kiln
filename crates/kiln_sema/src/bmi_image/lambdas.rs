@@ -942,6 +942,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Seeds `lambda_mangle.numbers` from imported namespace/TU-scoped
+    /// closures once call-operator types and template constraints are built.
+    pub(super) fn image_seed_lambda_numbers(&mut self, img: &Image, ids: &[DeclId]) {
+        for r in &img.lambdas.recs {
+            if r.number == 0 || r.context != NONE || r.call_op == NONE {
+                continue;
+            }
+            let Some(&closure) = ids.get(r.closure as usize) else { continue };
+            let Some(&op) = ids.get(r.call_op as usize) else { continue };
+            self.seed_imported_lambda_number(closure, op);
+        }
+    }
+
     /// An [`F::LB`](super::body::F::LB) slot: the lambda of record `k`,
     /// its capture initializers set.
     pub(super) fn image_lambda_inits(

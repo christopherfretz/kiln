@@ -372,7 +372,14 @@ impl Sema<'_, '_> {
     /// clang's template argument binding string, `[with T = int, N = 3]`,
     /// for the parameters of `tmpl` and the arguments `args`.
     pub(crate) fn template_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, false)
+        self.args_desc(tmpl, args, false, false)
+    }
+
+    /// [`Sema::template_args_desc`] for a `DeducedArgSubstitution` frame:
+    /// undeduced (`Null`) arguments print as `(no value)` (clang's
+    /// `getTemplateArgumentBindingsText`).
+    pub(crate) fn deduced_frame_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
+        self.args_desc(tmpl, args, false, true)
     }
 
     /// [`Sema::template_args_desc`] for arguments a deduction produced
@@ -382,15 +389,16 @@ impl Sema<'_, '_> {
     /// in the call or the explicit arguments carries its written sugar
     /// ([`Sema::written_bare`]).
     pub(crate) fn deduced_args_desc(&self, tmpl: DeclId, args: ArgListId) -> String {
-        self.args_desc(tmpl, args, true)
+        self.args_desc(tmpl, args, true, false)
     }
 
-    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool) -> String {
+    fn args_desc(&self, tmpl: DeclId, args: ArgListId, deduced: bool, show_null: bool) -> String {
         let params = self.template_params(tmpl);
         let list = self.ast.types.args(args).to_vec();
         let mut parts = Vec::with_capacity(params.len());
         for (i, (p, a)) in params.iter().zip(list).enumerate() {
             let arg = match a.view() {
+                kiln_ast::types::ArgView::Null if show_null => "(no value)".to_owned(),
                 kiln_ast::types::ArgView::Null => continue,
                 kiln_ast::types::ArgView::Type(q)
                     if deduced && self.ast.types.canonical(q) == q =>

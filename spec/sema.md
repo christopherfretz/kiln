@@ -3370,11 +3370,21 @@ instantiation unless stated.
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
   fallbacks. An alias template-id checks the availability of the alias
-  declaration, including cached substitutions and instantiated member
-  aliases (WP-4486). While parsing an alias template's own type-id, uses of
+  declaration—including `[[deprecated]]`, `__attribute__((unavailable))`,
+  and platform `availability`, across cached substitutions, substituted
+  dependent template-ids, and instantiated member aliases (WP-4486,
+  WP-4849). While parsing an alias template's own type-id, uses of
   another alias template are diagnosed when substitution revisits them.
   An alias type-id whose substitution checks availability is substituted
-  again at each use because the use context can suppress the diagnostic.
+  again at each use because the use context can suppress the diagnostic;
+  non-function declaration delay points defer warnings produced outside
+  SFINAE and diagnostic captures when the active stack consists solely of
+  translation-unit or namespace-scope alias-template frames
+  (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang's
+  `DeclContext::isFileContext`), leaving member `using`
+  alias-declarations, member alias templates, and `LinkageSpec`/`Export`
+  alias templates undelayed with their instantiation notes (WP-4835,
+  WP-4849).
   A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
@@ -4838,10 +4848,13 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, and a template-id
+    elaborated-type-specifier that refers to a class, a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
-    instantiation notes). A non-dependent `typename NNS::id`
+    instantiation notes), and at clang compat 22 only a dependent member
+    type `typename T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
+    warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
@@ -4866,7 +4879,8 @@ instantiation unless stated.
     template-head, decl-specifiers and first declarator
     (`begin_delayed_deprecation`, reused across the templated member
     declaration so template-head uses are checked against the declared
-    member), while `enter_member_depr_init` wraps in-place static member
+    member, and closed before a member `using` declaration), while
+    `enter_member_depr_init` wraps in-place static member
     initializers without making class members module-exposure owners
     (WP-4854); they are dropped when the declared entity is deprecated or in a deprecated
     context, discarded with a dropped access delay point (specialization
@@ -4878,7 +4892,42 @@ instantiation unless stated.
     delayed access checks per `[class.access]/1`, `/4`,
     `[class.access.general]/4`; dependent deprecated uses in an alias
     template still diagnose at instantiation), and otherwise join the
-    enclosing point. Delay applies only outside instantiation.
+    enclosing point. Delay applies outside instantiation and inside pure
+    translation-unit / namespace-scope alias-template frames
+    (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang
+    `DeclContext::isFileContext`; member `using` alias-declarations,
+    member alias templates, and alias templates directly inside
+    `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+    `export { ... }`) blocks are not delayed, matching clang; WP-4835)
+    and variable-template declaration instantiations
+    (`VarTemplateInstantiation`, matching clang
+    `BuildVariableInstantiation`; WP-4850) at an active declaration delay
+    point: non-function decl-specifiers/declarators, block-scope and
+    `for`-init declarations starting with a cv-qualifier (`const`,
+    `volatile`, `restrict`), storage-class specifier (`static`, `extern`,
+    `thread_local`, `register`, `mutable`), `inline`, `constexpr`,
+    `constinit`, `typedef`, or `signed`/`unsigned`/`short`/`long` when
+    the next token is not `(` (known gap, WP-4903: other leading
+    type-specifier keywords such as `int`, `char`, `bool`, `double`,
+    `void`, or `struct` are not yet delayed at block / `for`-init scope
+    and currently emit an extra alias note that clang omits), and
+    in-place variable / static-member
+    initializers (`begin_delayed_init_deprecation` /
+    `end_delayed_deprecation_to`, including lambda expressions nested
+    within an initializer while resetting across non-lambda local
+    classes; WP-4850); the same frame guard gates both initializer
+    suppressions (`in_depr_init_context`, WP-4861): a namespace-scope
+    variable initializer and an in-class static data member initializer
+    (WP-4854) each suppress a warning only when every active template
+    frame is delayable, so a deprecated use reached through a dependent
+    member, `extern "C++"`, or `export` alias template inside a
+    `[[deprecated]]` static member initializer still warns, as clang 19
+    and 22 do. Warnings emitted inside an
+    alias-template frame are marked `allow_duplicate` so repeated uses at
+    the alias's `using` location each warn (while `availability_checked`
+    keeps the alias uncached), and availability warnings are skipped
+    during `-fkiln-written-ref-keys` canonical-root replay
+    (`replaying_alias_root`) so keys-on and keys-off diagnostics agree.
     `warn_alias_template_availability` checks `[[deprecated]]` and
     `__attribute__((unavailable))` on alias template patterns on all
     targets (not only targets with an availability platform).
