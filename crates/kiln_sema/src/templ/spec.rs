@@ -427,12 +427,6 @@ impl Sema<'_, '_> {
                 Ok((Some(spec), self.spec_tag_type(keyword, name, args, spec)))
             }
             TagForm::Reference => {
-                let list = self.ast.types.arg_list(args);
-                let dependent = self
-                    .ast
-                    .types
-                    .arg_list_flags(list)
-                    .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
                 // [temp.friend]/9: `template<class U> friend struct
                 // Y<U*>;` would declare a partial specialization.
                 if use_ == TagUse::Friend && self.take_template_head(qualifier).is_some() {
@@ -442,6 +436,10 @@ impl Sema<'_, '_> {
                     self.emit(d);
                     return Err(());
                 }
+                let injected = self.injected_template_args(name, args);
+                let args = injected.as_deref().unwrap_or(args);
+                let list = self.ast.types.arg_list(args);
+                let dependent = self.template_id_dependent(name, list);
                 // A dependent `friend struct X<T>;` ([class.friend]/3,
                 // [temp.friend]) stays a dependent type in the pattern's
                 // `FriendDecl`; each instantiation of the class befriends
@@ -452,9 +450,16 @@ impl Sema<'_, '_> {
                 // `It<T, true>` names ([temp.type]/1, WP-3270).
                 if dependent {
                     let t = self.dependent_tag_template_id(name, tmpl, args, &locs, name_loc)?;
+                    if self.is_instantiation_dependent_type(t) {
+                        self.note_written_loc(
+                            crate::templ::written::WrittenKey::Type(t.without_quals()),
+                            name_loc,
+                        );
+                    }
                     return Ok((None, self.ast.types.elaborated(keyword, None, t)));
                 }
                 let spec = self.get_class_spec(tmpl, args, &locs, name_loc)?;
+                self.diagnose_template_id_use(spec, name_loc);
                 let resolved_list = self.resolved_written_arg_list(args);
                 if !self.tag_matches(spec, keyword) {
                     // clang `ActOnTagTemplateIdType`, naming the
@@ -471,6 +476,12 @@ impl Sema<'_, '_> {
                 let rec = self.tag_type(spec);
                 let t =
                     self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
+                if self.is_instantiation_dependent_type(t) {
+                    self.note_written_loc(
+                        crate::templ::written::WrittenKey::Type(t.without_quals()),
+                        name_loc,
+                    );
+                }
                 Ok((Some(spec), self.ast.types.elaborated(keyword, None, t)))
             }
         }

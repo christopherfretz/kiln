@@ -4923,9 +4923,12 @@ instantiation unless stated.
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
     elaborated-type-specifier that refers to a class, a template-id
-    naming a class template specialization (`class_template_type`, at
-    the template-name, on parse and on substitution, the latter with
-    instantiation notes), and at clang compat 22 only a dependent member
+    naming a class template specialization (`class_template_type` and
+    `act_on_class_template_id_tag`, at the template-name, on parse and on
+    substitution — recording written locations for instantiation-dependent
+    elaborated template-ids so each substituted occurrence diagnoses at its
+    own source location, WP-4884 — the latter with instantiation notes), and
+    at clang compat 22 only a dependent member
     type `typename T::X` substituted to a deprecated or unavailable
     member type (`TypeView::DependentName`, WP-4835; clang 19 does not
     warn on `typename T::X`). A non-dependent `typename NNS::id`
@@ -4939,8 +4942,11 @@ instantiation unless stated.
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
     A class specialization is named with its written arguments plus
-    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a function
-    specialization with its converted arguments, every name scoped
+    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a class or
+    variable template partial specialization with its arguments as written
+    (`X<T *>`, preserving typedefs, qualifiers, written non-type expressions,
+    and omitting defaults, falling back to converted arguments; WP-4884); a
+    function specialization with its converted arguments, every name scoped
     (`visit_format_arg<(lambda at …), std::basic_format_context<char *,
     char>>`, clang `getNameForDiagnostic`; WP-303); both print typed
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a

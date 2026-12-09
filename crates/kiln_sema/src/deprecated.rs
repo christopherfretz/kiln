@@ -215,6 +215,15 @@ impl Sema<'_, '_> {
                 let names = names.typed_args_of(d);
                 kiln_ast::types::write_arg_list_scoped_of(types, &names, d, args, &mut name);
             }
+        } else if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            // clang `ClassTemplatePartialSpecializationDecl::getNameForDiagnostic`
+            // / `VarTemplatePartialSpecializationDecl::getNameForDiagnostic`:
+            // prints the specialization's arguments as written (preserving
+            // typedefs, qualifiers, written expressions, and omitting defaults),
+            // falling back to the converted arguments.
+            let names = crate::names::sema_names(self);
+            let args = self.ast.templates.args_as_written(d).unwrap_or(i.args);
+            kiln_ast::types::write_arg_list(&self.ast.types, &names, args, &mut name);
         }
         name
     }
