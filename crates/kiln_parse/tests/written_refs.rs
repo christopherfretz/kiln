@@ -25184,6 +25184,7 @@ template <class T, class U = typename Wrap<typename T::X>::type> struct CleanDef
 template <class T, typename Wrap<typename T::X>::type N> struct CleanNttp {};
 template <class T> using CleanAlias = typename Wrap<typename T::X>::type;
 template <class T> using ErroredAlias = typename Box<T::value>::type;
+template <class T> using TrivialAlias = T;
 
 void f() {
   // Error-recovered controls (including cached replay of an errored alias).
@@ -25193,15 +25194,100 @@ void f() {
   ErroredAlias<Narrow> bad_cached_1;
   ErroredAlias<Narrow> bad_cached_2;
 
-  // Clean completions after earlier errors.
+  // Clean completions after earlier errors (including a trivial alias that
+  // completes without a committed key).
   CleanDef<Pub> ok_def;
   CleanNttp<Pub, 1> ok_nttp;
   CleanAlias<Pub> ok_alias;
+  TrivialAlias<Pub> ok_trivial;
   (void)bad_def; (void)bad_nttp; (void)bad_alias;
   (void)bad_cached_1; (void)bad_cached_2;
-  (void)ok_def; (void)ok_nttp; (void)ok_alias;
+  (void)ok_def; (void)ok_nttp; (void)ok_alias; (void)ok_trivial;
 }
 ";
+
+/// Returns completed substitutions in `completed` matching `(kind, tmpl<arg, ...>)`
+/// by top-level declaration name (WP-4838).
+fn wp4826_matching_completed(
+    ast: &kiln_ast::Ast,
+    interner: &Interner,
+    completed: &kiln_source::fx::FxHashSet<kiln_ast::written_refs::SubstDelegation>,
+    kind: kiln_ast::written_refs::SubstKind,
+    tmpl: &str,
+    arg: &str,
+) -> Vec<kiln_ast::written_refs::SubstDelegation> {
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::ArgView;
+
+    let find = |name: &str| {
+        let sym = interner.intern(name);
+        let id = ast
+            .decls
+            .members(ast.tu)
+            .find(|&id| ast.decls.get(id).name() == DeclName::ident(sym))
+            .unwrap_or_else(|| panic!("missing top-level decl {name}"));
+        ast.first(id)
+    };
+    let (tmpl_id, arg_id) = (find(tmpl), find(arg));
+    completed
+        .iter()
+        .copied()
+        .filter(|&d| {
+            d.kind == kind
+                && ast.first(d.template) == tmpl_id
+                && ast.types.args(d.args).first().is_some_and(|a| {
+                    matches!(
+                        a.view(),
+                        ArgView::Type(q) if ast.types.as_record(q).map(|r| ast.first(r)) == Some(arg_id)
+                    )
+                })
+        })
+        .collect()
+}
+
+fn wp4826_assert_controls(
+    ast: &kiln_ast::Ast,
+    interner: &Interner,
+    completed: &kiln_source::fx::FxHashSet<kiln_ast::written_refs::SubstDelegation>,
+    cases: &[(kiln_ast::written_refs::SubstDelegation, &str, &str)],
+) {
+    use kiln_ast::written_refs::SubstKind;
+
+    for &(d, tmpl, _) in cases {
+        assert_eq!(
+            wp4826_matching_completed(ast, interner, completed, d.kind, tmpl, "Pub"),
+            vec![d],
+            "expected clean {tmpl}<Pub> ({:?}) in completed_written_substitutions",
+            d.kind,
+        );
+    }
+    // Clean trivial alias completes without a committed key and must be allowed.
+    let trivial = wp4826_matching_completed(
+        ast,
+        interner,
+        completed,
+        SubstKind::Alias,
+        "TrivialAlias",
+        "Pub",
+    );
+    assert_eq!(trivial.len(), 1, "trivial alias must reach completed_written_substitutions");
+    assert!(ast.written_refs.is_delegation_trivial(ast, trivial[0]));
+    assert!(ast.written_refs.subst_delegation_key(trivial[0]).is_none());
+
+    // Specific error-recovered control identities must be absent from completed.
+    for (kind, tmpl, arg) in [
+        (SubstKind::DefaultArg, "CleanDef", "Priv"),
+        (SubstKind::NttpType, "CleanNttp", "Priv"),
+        (SubstKind::Alias, "CleanAlias", "Priv"),
+        (SubstKind::Alias, "ErroredAlias", "Narrow"),
+    ] {
+        let leaked = wp4826_matching_completed(ast, interner, completed, kind, tmpl, arg);
+        assert!(
+            leaked.is_empty(),
+            "error-recovered control {tmpl}<{arg}> ({kind:?}) leaked into completed_written_substitutions: {leaked:?}"
+        );
+    }
+}
 
 #[test]
 fn wp4826_clean_completions_after_earlier_error_reach_verifier() {
@@ -25279,21 +25365,14 @@ fn wp4826_clean_completions_after_earlier_error_reach_verifier() {
         matches[0]
     };
     let cases = [
-        (find_clean(SubstKind::DefaultArg, "DefaultArg"), "has no DefaultArg key"),
-        (find_clean(SubstKind::NttpType, "NttpType"), "has no NttpType key"),
-        (find_clean(SubstKind::Alias, "Alias"), "has no Alias key"),
+        (find_clean(SubstKind::DefaultArg, "DefaultArg"), "CleanDef", "has no DefaultArg key"),
+        (find_clean(SubstKind::NttpType, "NttpType"), "CleanNttp", "has no NttpType key"),
+        (find_clean(SubstKind::Alias, "Alias"), "CleanAlias", "has no Alias key"),
     ];
-    for &d in &completed {
-        if matches!(d.kind, SubstKind::DefaultArg | SubstKind::NttpType | SubstKind::Alias) {
-            assert!(
-                sema.ast.written_refs.subst_delegation_key(d).is_some(),
-                "error-recovered {d:?} leaked into completed_written_substitutions"
-            );
-        }
-    }
+    wp4826_assert_controls(&sema.ast, &interner, &completed, &cases);
 
     // 3. Dropping each clean key's index entry fires its exact missing-key fault.
-    for (d, expected_msg) in cases {
+    for (d, _, expected_msg) in cases {
         assert!(sema.ast.written_refs.drop_subst_key_index(d.kind, d.template, d.args, d.extra));
         let mark = sink.diagnostics().len();
         sema.report_written_ref_faults();
@@ -28308,6 +28387,79 @@ int h_plain(bool b, Plain* p) { (void)(b ? *p : make_plain()); return 0; }
             !ast.token_less_selections().any(|r| r.role == TokenLessRole::ConditionalArm),
             "attempt-free conditional arm must emit zero ConditionalArm rows:\n{dump}"
         );
+    });
+
+    // 6. `[expr.cond]/4` one-way unification failed-direction probes (`r2l` in
+    //    `u1`, `l2r` in `u2`) link to their own source arm's `ConditionalArm`
+    //    row (`#1` at `3:35`, `#0` at `4:35`), never to the winning arm's
+    //    `ConvertingCtor` row.
+    let src_oneway = "\
+struct A { A(); template <class T, class = typename T::nope> A(T&&); };
+struct C { C(); template <class T, class = typename T::nope> C(T&&); C(const A&); };
+void u1(bool b, A* ap) { (void)(b ? *ap : C()); }
+void u2(bool b, A* ap) { (void)(b ? C() : *ap); }
+";
+    with_ast_options(src_oneway, &make_opts(kiln_lex::Std::Cxx20), 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+
+        let a_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 1
+            })
+            .map(|(id, _)| id)
+            .expect("A::A<C> key");
+        // `ConditionalArm` with `entity == None` records no selected function,
+        // so §18.14.12 classifies this key as `UnrecordedSelection` (non-proving).
+        assert_eq!(
+            refs.subst_place_incomplete(a_key),
+            Some(kiln_ast::written_refs::PlaceIncomplete::UnrecordedSelection),
+            "{dump}"
+        );
+        let mut a_places: Vec<((u32, u32), u32)> = ast
+            .subst_attempt_places(a_key)
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConditionalArm, "{dump}");
+                    assert_eq!(
+                        row.entity, None,
+                        "failed unification probe uses builtin row:\n{dump}"
+                    );
+                    (line_col(sm, row.loc), row.index)
+                }
+                other => panic!("expected ConditionalArm for A<C>, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        a_places.sort_unstable();
+        assert_eq!(a_places, vec![((3, 35), 1), ((4, 35), 0)], "{dump}");
+
+        let c_key = refs
+            .subst_keys()
+            .find(|&(_, k)| {
+                k.kind == SubstKind::Deduction
+                    && line_col(sm, ast.decls.get(k.template).loc()).0 == 2
+            })
+            .map(|(id, _)| id)
+            .expect("C::C<A&> key");
+        assert_eq!(refs.subst_place_incomplete(c_key), None, "{dump}");
+        let mut c_places: Vec<(u32, u32)> = ast
+            .subst_attempt_places(c_key)
+            .iter()
+            .map(|&p| match p {
+                SelectionPlace::TokenLess(tl_id) => {
+                    let row = ast.token_less(tl_id);
+                    assert_eq!(row.role, TokenLessRole::ConvertingCtor, "{dump}");
+                    line_col(sm, row.loc)
+                }
+                other => panic!("expected ConvertingCtor for C<A&>, got {other:?}:\n{dump}"),
+            })
+            .collect();
+        c_places.sort_unstable();
+        assert_eq!(c_places, vec![(3, 37), (4, 43)], "{dump}");
     });
 }
 
@@ -32346,4 +32498,239 @@ CleanProbe<NoFoo> p2;
     let (cache_len, errors) = run(errored_then_clean);
     assert_eq!(cache_len, 2, "clean A<Ok> and CleanProbe<NoFoo> must both cache in alias_cache");
     assert_eq!(errors.len(), 2, "clean uses must add no errors: {errors:?}");
+}
+
+/// WP-4843 (`[temp.param]`, `[temp.res.dep]`, `[temp.names]`, `spec/ast.md`
+/// §18.9.4, §18.14.2): pattern-level member template `DefaultArg` substitution
+/// `B::template MemRebind<U>::v` must record `SUBST_DEPENDENT` rows for both
+/// the dependent `RefRole::Nns` (`MemRebind`) and terminal `RefRole::Expr` (`v`)
+/// entries so the pattern-level key has `unaccounted=0` alongside the complete
+/// concrete instantiated keys.
+#[test]
+fn wp4843_member_template_default_dependent_nns_repro() {
+    use kiln_ast::written_refs::{RefRole, SUBST_DEPENDENT, SubstKind};
+
+    let repro = "\
+struct Base { struct In { template <class X> struct Rebind { static constexpr int m = 9; }; }; };
+template <class T> struct Box : T { using typename T::In; template <class U, int N = In::template Rebind<U>::m> struct MemRebind { static constexpr int v = N; }; };
+template <class B> struct User { template <class U, int N = B::template MemRebind<U>::v> struct Y { static constexpr int v = N; }; static constexpr int b = Y<char>::v; };
+int r = User<Box<Base>>::b;
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(repro, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let (mut saw_pattern_y, mut saw_inst_y, mut saw_box_mem) = (false, false, false);
+            for (id, k) in refs.subst_keys() {
+                assert_eq!(k.unaccounted(), Some(0), "compat={clang_compat}\n{dump}");
+                if k.kind != SubstKind::DefaultArg {
+                    continue;
+                }
+                let rows = refs.subst_rows(id);
+                let is_inst = ast.instantiated_from(k.template).is_some();
+                let name =
+                    ast.decls.get(k.template).name().as_ident().map(|s| ast.symbols().as_str(s));
+                match (name, is_inst) {
+                    (Some("Y"), false) => {
+                        saw_pattern_y = true;
+                        assert_eq!(rows.len(), 2, "compat={clang_compat}\n{dump}");
+                        let mut roles = Vec::new();
+                        for row in rows {
+                            assert!(
+                                row.entity.is_none() && row.flags & SUBST_DEPENDENT != 0,
+                                "compat={clang_compat}: expected SUBST_DEPENDENT row\n{dump}"
+                            );
+                            roles.push(refs.get(row.entry).role);
+                        }
+                        assert!(
+                            roles.contains(&RefRole::Nns) && roles.contains(&RefRole::Expr),
+                            "compat={clang_compat}: roles={roles:?}\n{dump}"
+                        );
+                    }
+                    (Some("Y"), true) => {
+                        saw_inst_y = true;
+                        assert_eq!(rows.len(), 2, "compat={clang_compat}\n{dump}");
+                        assert!(
+                            rows.iter()
+                                .all(|r| r.entity.is_some() && r.flags & SUBST_DEPENDENT == 0),
+                            "compat={clang_compat}: instantiated key rows must be concrete\n{dump}"
+                        );
+                    }
+                    (Some("MemRebind"), true) => {
+                        saw_box_mem = true;
+                        assert_eq!(rows.len(), 3, "compat={clang_compat}\n{dump}");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(saw_pattern_y && saw_inst_y && saw_box_mem, "compat={clang_compat}\n{dump}");
+            assert!(!dump.contains("unaccounted-silent="), "compat={clang_compat}\n{dump}");
+        });
+    }
+}
+
+const WP4843_SIBLINGS_SRC: &str = "\
+struct Base {
+  struct Inner {
+    static constexpr int v = 1;
+    static constexpr int f(char) { return 2; }
+    using type = int;
+    template <class Z> struct Deep { static constexpr int d = 2; using type = Z; };
+    template <class Z> struct TT { static constexpr int v = 7; };
+  };
+  template <class X> struct Mem {
+    static constexpr int v = 3;
+    static constexpr int f(X) { return 4; }
+    using type = X;
+    template <class Z> struct Nested { static constexpr int w = 4; using type = Z; };
+  };
+  template <class X> struct TT {};
+};
+template <int N> struct IntWrap { static constexpr int v = N; };
+
+template <class B> struct S {
+  template <class U, class R = typename B::template Mem<U>::type>
+  struct Y1 { using type = R; };
+  using t1 = typename Y1<char>::type;
+
+  template <class U, int N = B::Inner::v>
+  struct Y2 { static constexpr int v = N; };
+  static constexpr int v2 = Y2<char>::v;
+
+  template <class U, class R = typename B::Inner::type>
+  struct Y3 { using type = R; };
+  using t3 = typename Y3<char>::type;
+
+  template <class U, int N = B::template Mem<U>::template Nested<U>::w>
+  struct Y4 { static constexpr int v = N; };
+  static constexpr int v4 = Y4<char>::v;
+
+  template <class U, class R = typename B::Inner::template Deep<U>::type>
+  struct Y5 { using type = R; };
+  using t5 = typename Y5<char>::type;
+
+  template <class U, template <class> class F = B::template TT>
+  struct Y6 { using type = F<U>; };
+  using t6 = typename Y6<char>::type;
+
+  template <class U, template <class> class F = B::template Mem<U>::template Nested>
+  struct Y7 { using type = F<U>; };
+  using t7 = typename Y7<char>::type;
+
+  template <class U, template <class> class F = B::Inner::template TT>
+  struct Y8 { static constexpr int v = F<U>::v; };
+  static constexpr int v8 = Y8<char>::v;
+
+  template <class U, int N = B::template Mem<U>::f(U{})>
+  struct Y9 { static constexpr int v = N; };
+  static constexpr int v9 = Y9<char>::v;
+
+  template <class U, int N = B::template Mem<U>::v>
+  static constexpr int var = N;
+  static constexpr int v10 = var<char>;
+
+  template <class U, int N = B::template Mem<U>::v>
+  using A = IntWrap<N>;
+  using a11 = A<char>;
+
+  template <class... Us> struct PackHolder {
+    template <class W, int N = (0 + ... + B::template Mem<Us>::v)>
+    struct P { static constexpr int v = N; };
+    static constexpr int pv = P<char>::v;
+  };
+
+  template <class U, int N = decltype(B{})::Inner::v>
+  struct Y12 { static constexpr int v = N; };
+  static constexpr int v12 = Y12<char>::v;
+
+  template <class U, class R = int B::Inner::template Deep<U>::*>
+  struct Y13 { using type = R; };
+  using t13 = typename Y13<char>::type;
+
+  template <class U, int N = Base::template Mem<U>::v + B::template Mem<U>::v>
+  struct Y14 { static constexpr int v = N; };
+  static constexpr int v14 = Y14<char>::v;
+};
+
+using test_all = S<Base>;
+int check = test_all::v2 + test_all::v4 + test_all::v8 + test_all::v9 + test_all::v10
+          + test_all::a11::v + test_all::PackHolder<>::pv
+          + test_all::PackHolder<char, int>::pv + test_all::v12 + test_all::v14;
+";
+
+/// WP-4843 (`[temp.param]`, `[temp.res.dep]`, `[temp.names]`, `spec/ast.md`
+/// §18.9.4, §18.14.2): sibling qualified-dependent NNS shapes across member
+/// class, variable, and alias template defaults (type defaults, identifier NNS,
+/// nested multi-level NNS, template-template defaults, qualified calls,
+/// `decltype` qualifiers, pointer-to-member qualifiers, pack expansions, and
+/// mixed concrete + still-dependent defaults) must all produce complete
+/// pattern-level `DefaultArg` keys (`unaccounted=0`, zero silent entries).
+#[test]
+fn wp4843_member_template_default_dependent_nns_siblings() {
+    use kiln_ast::written_refs::SubstKind;
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(WP4843_SIBLINGS_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let mut pattern_rows = std::collections::BTreeMap::new();
+            for (id, k) in refs.subst_keys() {
+                assert_eq!(k.unaccounted(), Some(0), "compat={clang_compat}\n{dump}");
+                if k.kind == SubstKind::DefaultArg && ast.instantiated_from(k.template).is_none() {
+                    let name = ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s).to_owned())
+                        .unwrap_or_default();
+                    pattern_rows.insert(name, refs.subst_rows(id).len());
+                }
+            }
+            let expected: &[(&str, usize)] = &[
+                ("A", 2),
+                ("P", 4),
+                ("Y1", 2),
+                ("Y2", 2),
+                ("Y3", 2),
+                ("Y4", 3),
+                ("Y5", 3),
+                ("Y6", 1),
+                ("Y7", 2),
+                ("Y8", 2),
+                ("Y9", 2),
+                ("Y12", 2),
+                ("Y13", 2),
+                ("Y14", 4),
+                ("var", 2),
+            ];
+            for &(name, want_rows) in expected {
+                assert_eq!(
+                    pattern_rows.get(name).copied(),
+                    Some(want_rows),
+                    "compat={clang_compat}: pattern DefaultArg key for '{name}'\n{dump}"
+                );
+            }
+            assert!(!dump.contains("unaccounted-silent="), "compat={clang_compat}\n{dump}");
+        });
+    }
 }

@@ -943,14 +943,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         nns: NnsId,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) {
-        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+        if !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        if r == n && !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
         let at = self.template_name_loc(n, loc);
-        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
-        let i = v.partition_point(|&l| l < at);
-        if v.get(i) != Some(&at) {
-            v.insert(i, at);
+        if r != n {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
         }
         // A guessed occurrence stands for no entry: the instantiation that
         // resolves it then finds no node, a miss.
@@ -961,11 +966,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
-        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
-            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
-        });
-        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        let new = PatternNode::Template(r, at);
+        if r != n {
+            self.sema.ast.written_refs.note_pattern_node(new, w);
+        }
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
+            self.sema.note_keyed_still_dependent(w, key, old, new);
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_nns(w, key, Some(nns));
         let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
         self.sema.finish_carry_node(carry_mark, kept);
     }
@@ -2324,7 +2336,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             kiln_ast::types::TypeView::UnresolvedUsing(d) => {
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let i = self.find_instantiated_decl(d, nl)?;
-                if i == d { Err(SubstFail) } else { Ok(self.decl_type(i)) }
+                if i != d {
+                    Ok(self.decl_type(i))
+                } else if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    // Still dependent: `d`'s enclosing template level is
+                    // retained (a member template's default template argument
+                    // `In::k` substituted for an in-class use in the enclosing
+                    // template; WP-4842), as in `TypeView::UnresolvedUsing`.
+                    Ok(ty)
+                } else {
+                    Err(SubstFail)
+                }
             }
             kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
                 let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));

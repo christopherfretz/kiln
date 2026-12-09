@@ -9175,11 +9175,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation. A pointer-to-member declarator's class type
-  (`int T::X::*`) uses its terminal qualifier's written location and
-  links that qualifier's `Nns` entry to the class type's pattern node.
-  Substitution of the class type records the lookup through that entry,
-  including in a key scope or as a miss under the ordinary failure rules.
+  instantiation (and, under a recording substitution key scope, records
+  a `SUBST_DEPENDENT` keyed row alongside any qualifier components that
+  already bound; §18.14.2, WP-4843). A pointer-to-member declarator's
+  class type (`int T::X::*`) uses its terminal qualifier's written
+  location and links that qualifier's `Nns` entry to the class type's
+  pattern node. Substitution of the class type records the lookup
+  through that entry, including in a key scope or as a miss under the
+  ordinary failure rules.
   An `UnresolvedUsing` type (`using typename T::In;`) appearing as a
   qualifier component (`In::k`, `typename In::type`,
   `In::template Rebind<U>::m`) is substituted with qualifier use rather
@@ -11947,7 +11950,12 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 - `SUBST_DEPENDENT` (1): the entry was substituted under the key and is
   still dependent; its name is resolved by a later substitution. No
-  entity, `how` `None`.
+  entity, `how` `None`. During a still-dependent carry (an expression,
+  dependent type, or dependent template name whose qualifier remains
+  dependent), each dependent qualifier component (`RefRole::Nns`) that
+  likewise remains dependent records a `SUBST_DEPENDENT` row on the
+  recording key scope, while any qualifier component whose prefix bound
+  during that step records its concrete row (WP-4843).
 - `SUBST_EXPANDED` (64): the row's entry is not written in the key's own
   template. It was reached through an alias template-id that the key's
   pattern keeps only as its expansion ([temp.alias]/2). The table notes
@@ -13354,13 +13362,16 @@ special-member, type-trait, and partial-specialization match attempts:
     `-fkiln-written-ref-keys` is enabled and at least one attempt attaches to
     an arm whose copy-initialization or unification conversion has no UDC or
     built-in conversion row of its own (such as same-class or derived-to-base
-    copy-initialization or a non-UDC unification arm), a
+    copy-initialization, a failed one-way `[expr.cond]/4` unification probe, or
+    a non-UDC unification arm), a
     `TokenLessRole::ConditionalArm` row (`conditional-arm[0]` for the true arm,
     `conditional-arm[1]` for the false arm) is recorded at the `?` token's
     location and the arm's attempts link to that `TokenLess` place (never to
     the other arm, `cond_arm_place` fallback in `[expr.cond]/6`, or the
-    enclosing function's declared return type). In keys-off mode, or when no
-    attempt links to an arm, no `ConditionalArm` row is emitted.
+    enclosing function's declared return type). Any unattributed `[expr.cond]/6`
+    overload attempt is never merged onto arm `0` (asserted empty in debug
+    builds and marked `PLACE_INCOMPLETE(Unplaced)` otherwise). In keys-off mode,
+    or when no attempt links to an arm, no `ConditionalArm` row is emitted.
   - *Defaulted comparisons (`==`, `<=>`, `!=`, `<`, `<=`, `>`, `>=`):*
     attempts from both analysis (`analyze_cmp`, `explain_cmp_not_constexpr`) and
     body synthesis (`build_cmp_body`, wrapped by `cmp_attempt_scope` so no

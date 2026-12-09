@@ -905,19 +905,24 @@ impl Substituter<'_, '_, '_> {
                 }
                 let at = self.written(WrittenKey::Type(q), loc);
                 // The instantiated using-declaration's named type.
+                let carry_mark = self.sema.attempt_carry_mark();
                 let i = self.find_instantiated_decl(d, at)?;
-                if i == d {
-                    return Err(SubstFail);
+                if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    // Still dependent: either `d`'s enclosing template level is
+                    // retained (e.g., substituting a member template's default
+                    // template argument for an in-class use in the enclosing
+                    // template; `[temp.arg.general]`, `[namespace.udecl]`) or
+                    // partial instantiation redeclared `d` as a still-dependent
+                    // `UnresolvedUsingTypename`.
+                    let r = if i == d {
+                        q
+                    } else {
+                        QualType::unqual(self.sema.ast.types.unresolved_using_type(i))
+                    };
+                    self.rebuilt_still_dependent(q, loc, r, carry_mark);
+                    return Ok(r);
                 }
                 let ty = self.decl_type(i);
-                if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
-                    if self.sema.ast.written_refs.has_pattern_nodes() {
-                        let inner = QualType::unqual(self.sema.ast.types.unresolved_using_type(i));
-                        let carry_mark = self.sema.attempt_carry_mark();
-                        self.rebuilt_still_dependent(q, loc, inner, carry_mark);
-                    }
-                    return Ok(ty);
-                }
                 // What the name names in this specialization: the
                 // declaration the using-declaration's shadow stands for
                 // (spec/ast.md §18.9.4). As a qualifier component (`In::k`),
@@ -1122,7 +1127,7 @@ impl Substituter<'_, '_, '_> {
                 // through `typename T::X` (`CheckTypenameType` -> `DiagnoseUseOfDecl`);
                 // Clang 19 does not (WP-4835).
                 if !failed && self.sema.clang_compat >= 22 {
-                    self.sema.diagnose_type_name_use(d, loc);
+                    self.sema.diagnose_type_name_use(d, loc, false);
                 }
                 // What the name resolved to in this specialization
                 // (spec/ast.md §18.9).
