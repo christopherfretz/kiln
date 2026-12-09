@@ -15606,6 +15606,222 @@ void run_local() { CheckLocal<int>::go(); }
     }
 }
 
+/// spec/ast.md §18.14.11 (WP-4994): `SubstKind::BaseClause` keys and
+/// delegations account for `void_t`/SFINAE partial-specialization bases
+/// (alias-mediated and direct, matching and SFINAE-failing) and pack-expansion
+/// base arguments/base-specifiers (type, alias, NTTP, TTP, empty, and combined
+/// pack + partial bases), while keeping impure constexpr ADL partial bases
+/// fail-closed through the delegation graph.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies P partial bases, K pack bases, transitive delegations, and soundness controls at compat 19 and 22"
+)]
+fn wp4994_base_clause_partials_packs_and_delegations() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/subst-base-clause-partials-and-packs.cpp"
+    );
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut clean_delegated = [
+                ("HArAlias", "DArAlias", 0usize, 2usize),
+                ("HArDirect", "DArDirect", 0, 2),
+                ("HHasMAlias", "DHasMAlias", 0, 2),
+                ("HHasMDirect", "DHasMDirect", 0, 2),
+                ("HHasMBase", "DHasMBase", 0, 2),
+                ("HPack", "DPack", 0, 1),
+                ("HAliasPack", "DAliasPack", 0, 1),
+                ("HEmptyPack", "DPackWrap", 0, 1),
+                ("HNttp", "DNttp", 0, 1),
+                ("HTtp", "DTtp", 0, 1),
+                ("HMulti", "Multi", 0, 1),
+                ("HKPlusP", "KPlusP", 0, 2),
+            ];
+            let mut saw_struct_part_pure = false;
+            let mut saw_non_pack_pure = false;
+            let mut saw_d_has_m_base_partial_deleg = false;
+            let mut saw_d_has_m_direct_partial_deleg = false;
+            let mut saw_d_has_m_alias_chain = false;
+            let mut saw_bad_direct_miss = false;
+            let mut saw_bad_arg_chain = false;
+            let mut saw_bad_alias_chain = false;
+
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                if key.kind == SubstKind::DefaultArg {
+                    if name == Some("HStructPart") {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert!(
+                            !refs
+                                .subst_delegations(id)
+                                .iter()
+                                .any(|d| d.kind == SubstKind::BaseClause),
+                            "structural partial base should stay pure (compat {compat}):\n{dump}"
+                        );
+                        saw_struct_part_pure = true;
+                        continue;
+                    }
+                    if name == Some("HNonPack") {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert!(
+                            !refs
+                                .subst_delegations(id)
+                                .iter()
+                                .any(|d| d.kind == SubstKind::BaseClause),
+                            "non-pack base should stay pure (compat {compat}):\n{dump}"
+                        );
+                        saw_non_pack_pure = true;
+                        continue;
+                    }
+                    if name == Some("HBadDirect") {
+                        assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        saw_bad_direct_miss = true;
+                        continue;
+                    }
+                    if name == Some("HBadArg") {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        let d = refs
+                            .subst_delegations(id)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::BaseClause
+                                    && decl_name(d.template) == Some("DBadArg")
+                            })
+                            .expect("HBadArg must delegate to BaseClause(DBadArg)");
+                        let target = refs.subst_delegation_key(d).unwrap();
+                        assert_eq!(
+                            refs.subst_key(target).unaccounted(),
+                            Some(1),
+                            "DBadArg must surface impure BadP miss (compat {compat}):\n{dump}"
+                        );
+                        saw_bad_arg_chain = true;
+                        continue;
+                    }
+                    if name == Some("HBadAlias") {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        let d_base = refs
+                            .subst_delegations(id)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::BaseClause
+                                    && decl_name(d.template) == Some("DBadAlias")
+                            })
+                            .expect("HBadAlias must delegate to BaseClause(DBadAlias)");
+                        let base_id = refs.subst_delegation_key(d_base).unwrap();
+                        let d_alias = refs
+                            .subst_delegations(base_id)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::Alias
+                                    && decl_name(d.template) == Some("bad_p_t")
+                            })
+                            .expect("DBadAlias must delegate to Alias(bad_p_t) even when warm");
+                        let alias_id = refs.subst_delegation_key(d_alias).unwrap();
+                        let part_id = refs
+                            .subst_attempts_at(SelectionPlace::Subst(alias_id))
+                            .iter()
+                            .copied()
+                            .find(|&pid| {
+                                let pk = refs.subst_key(pid);
+                                pk.kind == SubstKind::PartialMatch
+                                    && decl_name(pk.template) == Some("BadP")
+                            })
+                            .expect("bad_p_t must link PartialMatch(BadP) via SelectionPlace");
+                        assert_eq!(
+                            refs.subst_key(part_id).unaccounted(),
+                            Some(1),
+                            "BadP partial must surface impure miss (compat {compat}):\n{dump}"
+                        );
+                        saw_bad_alias_chain = true;
+                        continue;
+                    }
+                    if let Some((_, target_base, count, _)) =
+                        clean_delegated.iter_mut().find(|(n, _, _, _)| Some(*n) == name)
+                    {
+                        assert_eq!(key.unaccounted(), Some(0), "{name:?} compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}:\n{dump}");
+                        let deleg = refs.subst_delegations(id).iter().copied().find(|&d| {
+                            d.kind == SubstKind::BaseClause
+                                && decl_name(d.template) == Some(*target_base)
+                                && refs.is_delegation_linked(ast, d)
+                        });
+                        assert!(
+                            deleg.is_some(),
+                            "{name:?} must delegate to BaseClause({target_base}) (compat {compat}):\n{dump}"
+                        );
+                        let target_id = refs.subst_delegation_key(deleg.unwrap()).unwrap();
+                        assert_eq!(
+                            refs.subst_key(target_id).unaccounted(),
+                            Some(0),
+                            "BaseClause({target_base}) must be clean (compat {compat}):\n{dump}"
+                        );
+                        *count += 1;
+                    }
+                } else if key.kind == SubstKind::BaseClause {
+                    if name == Some("DHasMBase")
+                        && refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::PartialMatch
+                                && decl_name(d.template) == Some("HasM")
+                                && refs.is_delegation_linked(ast, d)
+                        })
+                    {
+                        saw_d_has_m_base_partial_deleg = true;
+                    }
+                    if name == Some("DHasMDirect")
+                        && refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::PartialMatch
+                                && decl_name(d.template) == Some("HasM")
+                                && refs.is_delegation_linked(ast, d)
+                        })
+                    {
+                        saw_d_has_m_direct_partial_deleg = true;
+                    }
+                    if name == Some("DHasMAlias")
+                        && refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::Alias
+                                && decl_name(d.template) == Some("has_m_t")
+                                && refs.subst_delegation_key(d).is_some_and(|aid| {
+                                    refs.subst_delegations(aid).iter().any(|&pd| {
+                                        pd.kind == SubstKind::PartialMatch
+                                            && decl_name(pd.template) == Some("HasM")
+                                            && refs.is_delegation_linked(ast, pd)
+                                    })
+                                })
+                        })
+                    {
+                        saw_d_has_m_alias_chain = true;
+                    }
+                }
+            }
+
+            for (name, _, got, want) in clean_delegated {
+                assert_eq!(got, want, "{name} count (compat {compat}):\n{dump}");
+            }
+            assert!(
+                saw_struct_part_pure
+                    && saw_non_pack_pure
+                    && saw_d_has_m_base_partial_deleg
+                    && saw_d_has_m_direct_partial_deleg
+                    && saw_d_has_m_alias_chain
+                    && saw_bad_direct_miss
+                    && saw_bad_arg_chain
+                    && saw_bad_alias_chain,
+                "missing expected WP-4994 assertions (compat {compat}):\n{dump}"
+            );
+        });
+    }
+}
+
 /// spec/ast.md §18.16.1 (WP-4730): failed unqualified implicit-`this`
 /// overloaded member calls record empty `Complete` route sets (`routes=none`)
 /// on non-template entry rows, class-template specialization rows, and

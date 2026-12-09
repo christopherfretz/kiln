@@ -46,7 +46,7 @@ use kiln_ast::written_refs::{
     TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
     WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -443,7 +443,7 @@ struct FailureRec {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DelegRec {
     kind: u8,
-    /// The producer had a failed or rejected target with a numeric account.
+    /// The producer had a committed target key with a numeric account.
     accounted_attempt: bool,
     template: u32,
     args: Vec<ArgRec>,
@@ -1191,7 +1191,6 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return key_map;
         }
-        let has_attempts = t.subst_keys().any(|(_, key)| accounted_attempt(key));
         for (id, k) in t.subst_keys() {
             let rows = t.subst_rows(id);
             let rec = (|| {
@@ -1247,9 +1246,9 @@ impl Writer<'_, '_, '_> {
                     };
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
-                        accounted_attempt: has_attempts
-                            && t.subst_delegation_key(d)
-                                .is_some_and(|id| accounted_attempt(t.subst_key(id))),
+                        accounted_attempt: t
+                            .subst_delegation_key(d)
+                            .is_some_and(|id| t.subst_key(id).unaccounted().is_some()),
                         template: self.ref_word(d.template)?,
                         args: self
                             .spec_arg_recs_with_holes(
@@ -3903,21 +3902,22 @@ impl Sema<'_, '_> {
             }
         }
         // Resolve these edges after any later target in the image has been imported.
-        let refs = &mut self.ast.written_refs;
         for (id, records) in attempt_callers {
-            let lost = refs
+            let lost = self
+                .ast
+                .written_refs
                 .subst_delegations(id)
                 .iter()
                 .zip(records)
                 .filter(|&(&d, record)| {
                     record.accounted_attempt
-                        && !refs
-                            .subst_delegation_key(d)
-                            .is_some_and(|id| accounted_attempt(refs.subst_key(id)))
+                        && !self.ast.written_refs.is_delegation_linked(&self.ast, d)
                 })
                 .count();
             if lost != 0 {
-                refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
+                self.ast
+                    .written_refs
+                    .note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
         if left_keys != 0 {
@@ -4126,11 +4126,6 @@ impl Sema<'_, '_> {
             }
         }
     }
-}
-
-fn accounted_attempt(key: &SubstKey) -> bool {
-    matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-        && key.unaccounted().is_some()
 }
 
 #[cfg(test)]

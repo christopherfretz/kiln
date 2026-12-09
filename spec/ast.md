@@ -12693,7 +12693,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   recorded by `Sema::note_base_clause_region`) that has a pack-expansion
   base-specifier or a dependent base-specifier type that is not provably
   pure (such as a value-dependent base template argument, `decltype(...)`
-  base, or non-pure alias/member base), it commits a `SubstKind::BaseClause`
+  base, base selected by a `void_t`/SFINAE partial specialization directly or
+  through an alias template, pack-expansion base argument or base-specifier,
+  or non-pure alias/member base; WP-4986, WP-4994), it commits a
+  `SubstKind::BaseClause`
   key (outcome `Substituted`, `region_decl` = the pattern definition, root
   slots = one `RootTag::Type` per substituted base class) capturing all
   base-clause lookup rows, sub-substitutions (`Alias`, `DefaultArg`,
