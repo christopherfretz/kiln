@@ -660,7 +660,14 @@ and prints the run's totals as `written-ref-keys-sweep census (files=N):
   has a section in `tests/written_refs_census/keys-sweep-per-test.txt`:
   on any swept test whose count of a reason is above that test's
   ceiling there (`<test> <reason>=<n> ...` lines, a test or reason not
-  listed has ceiling 0). Only this per-test check is sound in a shard: a
+  listed has ceiling 0). The file holds one line per test, sorted by test
+  name within each section, so parallel changes conflict only where they
+  insert adjacent lines; parsing rejects an unsorted or repeated line.
+  For each test whose counts rose or that is not listed, the failure
+  prints `add to [<arch>] in
+  tests/written_refs_census/keys-sweep-per-test.txt:` and then the
+  test's line in canonical form with all its current counts, ready to
+  paste in place (replacing the test's old line). Only this per-test check is sound in a shard: a
   shard sees a fraction of the suite, and a rise inside it stays far
   below the suite's ceiling, while a test's ceiling is checked in full by
   whichever shard runs the test, whatever the shard count. GitHub CI runs

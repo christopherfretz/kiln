@@ -1010,10 +1010,15 @@ fn keys_sweep_ratchet(
             );
             if !v.errs.is_empty() {
                 errs.extend(v.errs);
+                errs.push(
+                    "a test's count may only fall; if the rise is intended, add (or replace) each \
+                     test's line below, in sorted order, or rerun the full sweep with --update"
+                        .to_owned(),
+                );
                 errs.push(format!(
-                    "a test's count may only fall; if the rise is intended, rerun the sweep with \
-                     --update to record it in {KEYS_SWEEP_PER_TEST_FILE}"
+                    "add to [{arch}] in tests/written_refs_census/{KEYS_SWEEP_PER_TEST_FILE}:"
                 ));
+                errs.extend(v.paste);
             }
         }
         None => {
