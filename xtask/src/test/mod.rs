@@ -730,6 +730,15 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
                 "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
                 rep.files, rep.written_rows_under_declared_performer
             );
+            if !rep.subst_place_incomplete.is_empty() {
+                let parts: Vec<String> =
+                    rep.subst_place_incomplete.iter().map(|(r, n)| format!("{r} {n}")).collect();
+                let _ = writeln!(
+                    text,
+                    "written-ref-keys-sweep census: subst-place-incomplete (not ratcheted): {}",
+                    parts.join("  ")
+                );
+            }
             let conf_root = cfg.root.join("tests/conformance");
             let resolve = |p: &Path| {
                 let abs = if p.is_absolute() { p.to_path_buf() } else { cfg.root.join(p) };
@@ -771,6 +780,13 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
                 if unplaced != 0 {
                     keys_sweep_ratchet_errs.push(format!(
                         "written-ref-keys-sweep: observed {unplaced} `unplaced` key(s) (must be 0)"
+                    ));
+                }
+            }
+            for (kind_reason, n) in &rep.subst_place_incomplete {
+                if kind_reason.ends_with(" unplaced") {
+                    keys_sweep_ratchet_errs.push(format!(
+                        "written-ref-keys-sweep: observed {n} `{kind_reason}` key(s) (must be 0)"
                     ));
                 }
             }

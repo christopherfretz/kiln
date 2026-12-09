@@ -26,6 +26,7 @@ spec-miss  11:78 spec=R@12:8 frame=instantiation
 16:15-16:16  nns  'P' -> P@13:40 in=static_assert@16:1
 16:21-16:22  expr  'v' -> P<S>::v@14:72 q=16:15 in=static_assert@16:1
 keys  key=default:R@12:8<S>#1 rows=2 unaccounted=2
+keys  key=default:R@12:8<S>#1 place=subst:partial:P@14:26<S, void>
 keys  key=default:R@12:8<S>#1 root[0]=void_t<decltype(...())>
 keys  key=default:R@12:8<S>#1 unaccounted-silent=11:78 type 'X'
 keys  key=default:R@12:8<S>#1 unaccounted-misses=1

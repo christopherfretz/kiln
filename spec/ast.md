@@ -13420,7 +13420,8 @@ special-member, type-trait, and partial-specialization match attempts:
     `Deduction` or `PartialMatch` key — recursively the selections at all of
     `outer_key`'s own linked places).
 - **Completeness, `PLACE_INCOMPLETE`, and consumer contract:** every
-  `Deduction` or `PartialMatch` key carries a per-key completeness mark read via
+  key (every kind since WP-4981; see "Places of the other key kinds" below)
+  carries a per-key completeness mark read via
   `WrittenRefs::subst_place_incomplete(key) -> Option<PlaceIncomplete>` (and
   printed in the dump as `place=unplaced` or `place=unplaced reason=<reason>`).
   `PlaceIncomplete` variants are ordered strictly by precedence (lower numeric
@@ -13472,6 +13473,12 @@ special-member, type-trait, and partial-specialization match attempts:
      evaluation outside any instantiation/synth frame.
   8. `DeductionGuide` (tag `7`, dump `place=unplaced reason=deduction-guide`):
      alias-template CTAD guide building.
+  9. `ClassDefinition` (tag `8`, dump `place=unplaced reason=class-definition`,
+     WP-4981): a key of another kind than an attempt substituted while a
+     class template's definition is replayed — its base clause or a member
+     declaration, the innermost instantiation frame being
+     `ClassInstantiation` or `MemberClass` — where no row owns it. Never set
+     on a `Deduction` or `PartialMatch` key.
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
@@ -13493,7 +13500,8 @@ special-member, type-trait, and partial-specialization match attempts:
   `SpecRef` (36 bytes), `TokenLessSelection` (48 bytes), and `SubstKey` (24
   bytes) unchanged and allocating nothing when `-fkiln-written-ref-keys` is off.
   `Ast::subst_attempts_at(place)` / `WrittenRefs::subst_attempts_at(place)`
-  returns the `Deduction`/`PartialMatch` keys tried at `place`;
+  returns the keys tried, substituted or reused at `place` (every kind since
+  WP-4981);
   `Ast::subst_attempt_places(key)` / `WrittenRefs::subst_attempt_places(key)`
   returns every live `SelectionPlace` that tried or reused `key`;
   `WrittenRefs::subst_place_incomplete(key)` returns the key's
@@ -13520,16 +13528,20 @@ special-member, type-trait, and partial-specialization match attempts:
   `tokenless:<role>[#<index>]@<pos>[ in=<spec>]`, or `subst:<header>`), plus
   `place=unplaced` (for `Unplaced`) or `place=unplaced reason=<reason>` (for
   `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
-  `unswept:ambient`, `unrecorded-selection`, `const-eval`, or
-  `deduction-guide`) when `subst_place_incomplete(key)` is `Some(_)`.
+  `unswept:ambient`, `unrecorded-selection`, `const-eval`,
+  `deduction-guide`, or `class-definition`) when `subst_place_incomplete(key)` is
+  `Some(_)`.
   Non-keys dumps (`-fkiln-dump-written-refs` without `-fkiln-written-ref-keys`)
   are unchanged. Under `-fkiln-dump-written-ref-census`, `dump_subst_census`
-  also prints per-reason `census-place-incomplete <reason> <count>` counts and
+  also prints per-reason `census-place-incomplete <reason> <count>` counts
+  (over `Deduction` and `PartialMatch` keys only), per kind and reason
+  `census-subst-place-incomplete <kind> <reason> <count>` counts over the
+  other kinds (WP-4981; reported by the keys sweep, not ratcheted, any
+  `unplaced` failing it), and
   `census-written-rows-under-declared-performer <count>`.
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
-  `subst_attempt_places`, live and in-bounds places, `Deduction`/`PartialMatch`
-  key kind restriction, and absence of self-links
+  `subst_attempt_places`, live and in-bounds places, and absence of self-links
   (`SelectionPlace::Subst(k) -> k`); (2) owner agreement (zero rejected links
   from `sink_attempt` / `link_attempt`, verified in isolation via the hidden
   `fault_no_boundary` test hook); (3) **head agreement**: whenever `sink_attempt`
@@ -13537,7 +13549,7 @@ special-member, type-trait, and partial-specialization match attempts:
   equal `performer.head`; any mismatch records a `"misheaded link"`, refuses
   the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification;
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
-  (5) completeness (every committed `Deduction` and `PartialMatch` key has
+  (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an
   accepted non-`Unplaced` reason — `Unswept*`, `UnrecordedSelection`,
   `ConstEval`, or `DeductionGuide` — when `subst_keys_complete()`). Per-suite
@@ -13548,13 +13560,72 @@ special-member, type-trait, and partial-specialization match attempts:
   `conformance-keys-sweep`): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
   it must be removed.
+- **Places of the other key kinds (WP-4981):** an `Alias`, `DefaultArg`,
+  `Satisfaction` or `NttpType` key is placed by the same rule and the same
+  sink as an attempt, so every key kind that can appear as a `Subst(k)` place
+  has a complete place list or a `PLACE_INCOMPLETE` reason:
+  - *When:* when its key scope closes with a committed key
+    (`close_attempt_key_with_omission`, in the home the scope leaves), and at
+    every reuse that opens no key scope (`note_subst_key_use`: an alias
+    specialization's cached type, a cached satisfaction result, a replayed
+    failed memo).
+  - *Where:* in a `Key(scope)` home, `Subst(owner)` of the enclosing key when
+    that scope closes (a failed alias of a function template's default
+    template argument is placed at the deduction key that substituted it;
+    a keyless close rehomes it as for an attempt); in a `Unit` or `Entity`
+    home, the innermost collector's place, else the declared performer's.
+  - *Fail closed, never guessed:* such a key never makes a site create an
+    on-demand token-less row (`decl-init`, `return-init`, `type-query`,
+    `throw-init`, `new-init`, `decltype-scope`, `lambda-capture`): when a
+    site's attempts are only keys of other kinds, they are marked
+    `unswept:hook` and no row is made (`shed_non_attempt_keys`). A key whose
+    declared performer's row is not at the performer's head is refused with
+    the performer's unswept reason in every mode (an attempt is refused
+    `Unplaced` only under `KILN_VERIFY_WRITTEN_REFS=1`). A key that
+    closes in a home entered without a boundary while a collector of another
+    home is open is `unswept:ambient`. Inside a template substitution with
+    no collector and no performer, a key substituted while a class template's
+    definition is replayed (its base clause or a member declaration) is
+    `class-definition`, any other `unswept:spec-replay`. Outside a
+    substitution (an explicit specialization or instantiation head, a
+    partial specialization's more-specialized check, a diagnostic's
+    constraint check) it is `unswept:hook`, where an attempt would be
+    `Unplaced`.
+  - *Per kind* (the reasons a key of each kind can carry instead of a
+    complete place list):
+    - `Alias`: placed where the alias template-id is written (`written`,
+      `nns`), at the specialization or row whose substitution named it
+      (`spec`, `spec-entry`, `tokenless`), or at the enclosing key
+      (`subst:...`), at its first substitution and at every cache hit;
+      otherwise `class-definition`, `unswept:spec-replay`, `unswept:hook`
+      or `unswept:ambient`.
+    - `DefaultArg`: placed at the template-id or row whose omitted argument
+      it supplied, or at the enclosing key (a function template's default
+      argument at its deduction key); otherwise the same four reasons.
+    - `Satisfaction`: placed at the expression, call or row whose constraint
+      check it is, or at the enclosing key (a nested concept or an
+      alias's requirement), at its first check and at every cached result;
+      otherwise the same four reasons.
+    - `NttpType`: placed at the template-id whose non-type argument it
+      typed, or at the enclosing key; otherwise the same four reasons.
+    A replayed failed memo places the failed key it delegates to, of any of
+    these kinds. `Unplaced` on a key of these kinds (a rejected link) is a
+    defect: it fails `KILN_VERIFY_WRITTEN_REFS=1` and the keys sweep.
+  - *Unchanged for attempts:* `Deduction` and `PartialMatch` keys keep every
+    place, reason, delegation and row they had; only these keys derive
+    `UnrecordedSelection`, and only they are counted by
+    `census-place-incomplete` and its ratchet.
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
   module declaration images (`IMAGE_VERSION = 188`, `place_attempts`,
   `place_incomplete` with tags `0`–`7` failing closed on unknown bytes,
   `pattern_heads`, `Key::NnsHead` tag `4`, and `nodes` tags `5`–`9`) carry,
-  remap, and validate all live links and incomplete flags.
+  remap, and validate all live links and incomplete flags. Since WP-4981
+  (PCH identity `written-reference attempt evidence` policy `4`,
+  `IMAGE_VERSION = 189`) the links and flags of
+  every key kind are carried and validated (a key in range, of any kind) and
+  `place_incomplete` adds tag `8` (`ClassDefinition`).
 
 ### 18.15 Token-less selections (WP-3706)
 

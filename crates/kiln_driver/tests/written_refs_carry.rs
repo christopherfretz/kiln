@@ -548,10 +548,28 @@ fn thread_safety_arguments_keep_the_image() {
 /// A dump without the substitution keys' own lines (spec/ast.md
 /// §18.14.6): the keyed rows, the `keys` block and the key gaps.
 fn without_key_lines(dump: &str) -> String {
+    // An on-demand token-less row (spec/ast.md §18.15, WP-4790) is made only
+    // for selection attempts, so only with keys on.
+    let on_demand = |l: &str| {
+        l.strip_prefix("token-less  ").and_then(|r| r.split_once("  ")).is_some_and(|(_, r)| {
+            [
+                "decl-init ",
+                "lambda-capture ",
+                "decltype-scope ",
+                "return-init ",
+                "type-query ",
+                "throw-init ",
+                "new-init ",
+            ]
+            .iter()
+            .any(|role| r.starts_with(role))
+        })
+    };
     let is_key_line = |l: &str| {
         l.contains(" key=")
             || l.starts_with("keys  ")
             || (l.starts_with("unrecorded  ") && l.contains(" keys "))
+            || on_demand(l)
     };
     let mut out = String::with_capacity(dump.len());
     for l in dump.lines().filter(|l| !is_key_line(l)) {

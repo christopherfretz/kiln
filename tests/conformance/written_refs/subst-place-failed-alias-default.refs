@@ -1,0 +1,19 @@
+8:45-8:46  nns  'C' -> C@8:17 in=iter_of@8:26
+8:48-8:56  type  'iterator' -> (dependent) q=8:45 in=iter_of@8:26 dep-lookup=type-member
+8:48-8:56  type  'iterator' -> (unresolved) key=alias:iter_of@8:26<lib::V &> failed
+11:36-11:37  type  'C' -> C@11:17 in=lib::f@11:44
+11:28-11:35  template  'iter_of' -> iter_of@8:26 in=lib::f@11:44
+11:46-11:47  type  'C' -> C@11:17 in=(anonymous)@11:50
+12:13-12:14  type  'V' -> lib::V@10:8 in=(anonymous)@12:16
+16:3-16:6  nns  'lib' -> lib@9:11 in=legacy::v@16:10 routes=ord(::->lib@9:11)
+16:8-16:9  type  'V' -> lib::V@10:8 q=16:3 in=legacy::v@16:10 routes=qual(lib@9:11->lib::V@10:8)
+17:10-17:13  nns  'lib' -> lib@9:11 in=legacy::use@15:5 routes=ord(::->lib@9:11)
+17:15-17:16  expr  'f' -> lib::f@12:5 q=17:10 in=legacy::use@15:5 routes=qual(lib@9:11->lib::f@11:44),qual(lib@9:11->lib::f@12:5)
+17:17-17:18  expr  'v' -> legacy::v@16:10 in=legacy::use@15:5
+keys  key=alias:iter_of@8:26<lib::V &> rows=1 unaccounted=0 failed
+keys  key=alias:iter_of@8:26<lib::V &> fail=sema_nested_name_spec_non_tag at=8:48
+keys  key=alias:iter_of@8:26<lib::V &> place=subst:deduce:lib::f(type-parameter-0-0 &&) -> int template<type-parameter-0-0, type-parameter-0-1><lib::V &>#default1/e0
+keys  key=deduce:lib::f(type-parameter-0-0 &&) -> int template<type-parameter-0-0, type-parameter-0-1><lib::V &>#default1/e0 rows=0 unaccounted=0 failed
+keys  key=deduce:lib::f(type-parameter-0-0 &&) -> int template<type-parameter-0-0, type-parameter-0-1><lib::V &>#default1/e0 fail=child child=alias:iter_of@8:26<lib::V &>
+keys  key=deduce:lib::f(type-parameter-0-0 &&) -> int template<type-parameter-0-0, type-parameter-0-1><lib::V &>#default1/e0 delegation=alias:iter_of@8:26<lib::V &>
+keys  key=deduce:lib::f(type-parameter-0-0 &&) -> int template<type-parameter-0-0, type-parameter-0-1><lib::V &>#default1/e0 place=written:expr@17:15

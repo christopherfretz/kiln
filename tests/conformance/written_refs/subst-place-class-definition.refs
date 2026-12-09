@@ -1,0 +1,91 @@
+14:72-14:73  expr  'B' -> B@14:16 in=mini::bool_constant::value@14:64
+15:48-15:49  expr  'B' -> B@15:16 in=mini::bool_c@15:25
+15:34-15:47  template  'bool_constant' -> mini::bool_constant@14:26 in=mini::bool_c@15:25
+17:57-17:58  type  'T' -> T@16:17 in=mini::is_constructible_impl@17:7
+17:60-17:61  type  'A' -> A@16:29 in=mini::is_constructible_impl@17:7
+17:31-17:37  template  'bool_c' -> mini::bool_c@15:25 in=mini::is_constructible_impl@17:7
+19:49-19:50  type  'T' -> T@18:17 in=mini::is_constructible@19:8
+19:52-19:53  type  'A' -> A@18:29 in=mini::is_constructible@19:8
+19:27-19:48  base  'is_constructible_impl' -> mini::is_constructible_impl@17:7 in=mini::is_constructible@19:8
+21:43-21:44  type  'T' -> T@21:17 in=mini::enable_if@21:27
+21:27-21:36  spec-target  'enable_if' -> mini::enable_if@20:40 in=mini::enable_if@21:27
+21:61-21:62  type  'T' -> T@21:17 in=mini::enable_if::type@21:54
+22:74-22:75  expr  'B' -> B@22:16 in=mini::enable_if_t@22:41
+22:77-22:78  type  'T' -> T@22:25 in=mini::enable_if_t@22:41
+22:64-22:73  nns  'enable_if' -> mini::enable_if@20:40 in=mini::enable_if_t@22:41
+22:81-22:85  type  'type' -> (dependent) q=22:64 in=mini::enable_if_t@22:41 dep-lookup=type-member
+22:81-22:85  type  'type' -> mini::enable_if<true>::type@21:54 spec=mini::enable_if_t@22:41
+22:81-22:85  type  'type' -> mini::enable_if<true>::type@21:54 key=alias:mini::enable_if_t@22:41<true, void>
+23:50-23:51  type  'T' -> T@23:17 in=mini::base@23:61
+23:28-23:49  template  'is_constructible_impl' -> mini::is_constructible_impl@17:7 in=mini::base@23:61
+24:41-24:42  type  'T' -> T@24:17 in=mini::holder@24:27
+24:36-24:40  base  'base' -> mini::base@23:61 in=mini::holder@24:27
+25:47-25:48  type  'T' -> T@24:17 in=mini::holder::constructible@25:9
+25:50-25:51  type  'T' -> T@24:17 in=mini::holder::constructible@25:9
+25:25-25:46  template  'is_constructible_impl' -> mini::is_constructible_impl@17:7 in=mini::holder::constructible@25:9
+26:3-26:4  type  'T' -> T@24:17 in=mini::holder::v@26:5
+27:59-27:60  type  'T' -> T@24:17 in=mini::holder::holder<T>@28:12
+27:62-27:63  type  'U' -> U@27:19 in=mini::holder::holder<T>@28:12
+27:42-27:58  nns  'is_constructible' -> mini::is_constructible@19:8 in=mini::holder::holder<T>@28:12
+27:66-27:71  expr  'value' -> (dependent) q=27:42 in=mini::holder::holder<T>@28:12 dep-lookup=type-member
+27:66-27:71  expr  'value' -> mini::bool_constant<true>::value@14:64 spec=mini::holder<lib::P>::holder<lib::P, void>@28:12 naming=mini::is_constructible<lib::P, lib::P>@19:8
+27:30-27:41  template  'enable_if_t' -> mini::enable_if_t@22:41 in=mini::holder::holder<T>@28:12
+28:19-28:20  type  'U' -> U@27:19 in=u@28:23
+28:28-28:29  mem-init  'v' -> mini::holder::v@26:5 in=mini::holder::holder<T>@28:12 would-be-dep
+28:42-28:43  type  'U' -> U@27:19 in=mini::holder::holder<T>@28:12
+28:48-28:49  expr  'u' -> u@28:23 in=mini::holder::holder<T>@28:12
+34:39-34:40  nns  'C' -> C@34:19 in=lib::R::R@34:52
+34:42-34:50  type  'iterator' -> (dependent) q=34:39 in=lib::R::R@34:52 dep-lookup=type-member
+34:42-34:50  type  'iterator' -> (unresolved) key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 naming=lib::P@36:8 failed
+34:54-34:55  type  'C' -> C@34:19 in=(anonymous)@34:58
+37:3-37:4  type  'R' -> lib::R@32:8 in=lib::P::r@37:5
+38:14-38:15  type  'R' -> lib::R@32:8 in=x@38:18
+38:23-38:24  mem-init  'r' -> lib::P::r@37:5 in=lib::P::P@38:12
+38:37-38:38  type  'R' -> lib::R@32:8 in=lib::P::P@38:12
+38:43-38:44  expr  'x' -> x@38:18 in=lib::P::P@38:12
+43:3-43:7  nns  'mini' -> mini@13:11 in=legacy::h@43:24 routes=ord(::->mini@13:11)
+43:16-43:19  nns  'lib' -> lib@31:11 in=legacy::h@43:24 routes=ord(::->lib@31:11)
+43:21-43:22  type  'P' -> lib::P@36:8 q=43:16 in=legacy::h@43:24 routes=qual(lib@31:11->lib::P@36:8)
+43:9-43:15  template  'holder' -> mini::holder@24:27 q=43:3 in=legacy::h@43:24 routes=qual(mini@13:11->mini::holder@24:27)
+43:27-43:30  nns  'lib' -> lib@31:11 in=legacy::h@43:24 routes=ord(::->lib@31:11)
+43:32-43:33  type  'P' -> lib::P@36:8 q=43:27 in=legacy::h@43:24 routes=qual(lib@31:11->lib::P@36:8)
+43:34-43:37  nns  'lib' -> lib@31:11 in=legacy::h@43:24 routes=ord(::->lib@31:11)
+43:39-43:40  type  'R' -> lib::R@32:8 q=43:34 in=legacy::h@43:24 routes=qual(lib@31:11->lib::R@32:8)
+44:10-44:14  nns  'mini' -> mini@13:11 in=legacy::use@42:5 routes=ord(::->mini@13:11)
+44:23-44:26  nns  'lib' -> lib@31:11 in=legacy::use@42:5 routes=ord(::->lib@31:11)
+44:28-44:29  type  'P' -> lib::P@36:8 q=44:23 in=legacy::use@42:5 routes=qual(lib@31:11->lib::P@36:8)
+44:16-44:22  nns  'holder' -> mini::holder@24:27 q=44:10 in=legacy::use@42:5 routes=qual(mini@13:11->mini::holder@24:27)
+44:32-44:45  nns  'constructible' -> mini::holder<lib::P>::constructible@25:9 q=44:16 in=legacy::use@42:5
+44:47-44:52  expr  'value' -> mini::bool_constant<true>::value@14:64 q=44:32 in=legacy::use@42:5
+keys  key=alias:mini::bool_c@15:25<false> rows=0 unaccounted=0
+keys  key=alias:mini::bool_c@15:25<false> place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<>...>
+keys  key=alias:mini::bool_c@15:25<false> root[0]=bool_constant<false>
+keys  key=alias:mini::bool_c@15:25<true> rows=0 unaccounted=0
+keys  key=alias:mini::bool_c@15:25<true> place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
+keys  key=alias:mini::bool_c@15:25<true> root[0]=bool_constant<true>
+keys  key=alias:mini::enable_if_t@22:41<true, void> rows=1 unaccounted=0
+keys  key=alias:mini::enable_if_t@22:41<true, void> place=written:template@43:9
+keys  key=alias:mini::enable_if_t@22:41<true, void> root[0]=typename enable_if<true, void>::type
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> rows=0 unaccounted=0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> place=subst:default:mini::base@23:61<lib::P>#1
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> root[0]=bool_c<__is_constructible(lib::P)>
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> rows=0 unaccounted=0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> delegation=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> place=unplaced reason=class-definition
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> root[0]=bool_c<__is_constructible(lib::P, lib::P)>
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 fail=sema_typename_nested_not_found at=34:42
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7
+keys  key=default:mini::base@23:61<lib::P>#1 rows=0 unaccounted=0
+keys  key=default:mini::base@23:61<lib::P>#1 place=unplaced reason=class-definition
+keys  key=default:mini::base@23:61<lib::P>#1 root[0]=mini::is_constructible_impl<lib::P>
+keys  key=default:mini::base@23:61<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:mini::base@23:61<type-parameter-0-0>#1 place=written:base@24:36
+keys  key=default:mini::base@23:61<type-parameter-0-0>#1 root[0]=mini::is_constructible_impl<T>
+keys  key=partial:mini::enable_if@21:27<true, void> rows=0 unaccounted=0
+keys  key=partial:mini::enable_if@21:27<true, void> place=subst:alias:mini::enable_if_t@22:41<true, void>
+keys  key=partial:mini::enable_if@21:27<true, void> root[0]=true
+keys  key=partial:mini::enable_if@21:27<true, void> root[1]=void
+token-less  17:38  type-query -> (none) in=mini::is_constructible_impl@17:7 spec=mini::is_constructible_impl@17:7

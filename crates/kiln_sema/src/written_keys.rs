@@ -1403,6 +1403,13 @@ impl Sema<'_, '_> {
             attempt_keys,
             sfinae_attempt_keys,
         );
+        // WP-4981: a key of another kind than an attempt is placed where it
+        // was substituted, from the home the closed scope leaves.
+        if !s.kind.is_selection_attempt()
+            && let Some(k) = owner_key
+        {
+            self.note_selection_attempt_key(k);
+        }
         self.recycle_key_scope(s);
         (key, omit_parent_edge)
     }
@@ -1667,6 +1674,18 @@ impl Sema<'_, '_> {
             .is_some_and(|open| open.iter().any(|f| f.kind != FrameKind::BindingInit))
     }
 
+    /// Whether the innermost instantiation frame replays a class template's
+    /// definition (`ClassInstantiation` or `MemberClass`): its base clause or
+    /// a member declaration, not a function body or an initializer
+    /// (spec/ast.md §18.14.12, WP-4981).
+    fn in_class_definition_replay(&self) -> bool {
+        let floor = self.synth.last().map_or(0, |s| s.inst_depth);
+        let frames = self.inst.stack.frames.get(floor..).unwrap_or_default();
+        frames.last().is_some_and(|f| {
+            matches!(f.kind, FrameKind::ClassInstantiation | FrameKind::MemberClass)
+        })
+    }
+
     /// Pushes a D3 constant-evaluation boundary stamp when `lend_oven` re-enters
     /// sema from the Oven.
     #[inline]
@@ -1820,10 +1839,24 @@ impl Sema<'_, '_> {
             return;
         };
         if self.key_scopes.verified_inst_patterns.is_some()
+            && self.is_attempt_key(a.key)
             && let Some(row_loc) =
                 self.ast.written_refs.selection_place_head_mismatch(place, performer.head())
         {
             self.ast.written_refs.note_misheaded_attempt(place, a.key, performer.head(), row_loc);
+            return;
+        }
+        // WP-4981: a key of another kind than an attempt is checked in every
+        // mode (its dump must not depend on the verifier) and, misheaded, is
+        // refused as unswept by the performer's kind ("head or refuse").
+        if !self.is_attempt_key(a.key)
+            && self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+        {
+            self.ast.written_refs.note_place_incomplete(a.key, performer.unswept_reason());
             return;
         }
         self.sink_link(place, a.key, owner);
@@ -1898,6 +1931,10 @@ impl Sema<'_, '_> {
                 let cur_home = NotedHome::Key { scope: scope_id, serial };
                 if let Some(c) = self.key_scopes.attempt_collectors.last()
                     && !self.has_boundary_since(c.stamp)
+                    // WP-4981: a key of another kind than an attempt that
+                    // closes beside a collector of another home is placed
+                    // at the enclosing key instead.
+                    && (c.home == Some(cur_home) || self.is_attempt_key(a.key))
                 {
                     if !self.key_scopes.fault_no_boundary {
                         debug_assert_eq!(
@@ -1925,6 +1962,16 @@ impl Sema<'_, '_> {
                 if let Some(c) = self.key_scopes.attempt_collectors.last()
                     && !self.has_boundary_since(c.stamp)
                 {
+                    // WP-4981: a key of another kind than an attempt can
+                    // close in a home entered without a boundary (a
+                    // constraint checked in its template's context); the
+                    // collector open there belongs to another home.
+                    if c.home != Some(cur_home) && !self.is_attempt_key(a.key) {
+                        self.ast
+                            .written_refs
+                            .note_place_incomplete(a.key, PlaceIncomplete::UnsweptAmbient);
+                        return;
+                    }
                     if !self.key_scopes.fault_no_boundary {
                         debug_assert_eq!(
                             c.home,
@@ -1958,12 +2005,53 @@ impl Sema<'_, '_> {
                 // `unswept:spec-replay`, never guessed from rows. Outside a
                 // substitution there is no replay to blame: `Unplaced`.
                 if self.in_template_substitution() {
+                    // WP-4981: a key of another kind than an attempt
+                    // substituted while a class template's definition (a
+                    // base clause or a member declaration) is replayed has
+                    // no row to own it: `class-definition`.
+                    if !self.is_attempt_key(a.key) && self.in_class_definition_replay() {
+                        self.ast
+                            .written_refs
+                            .note_place_incomplete(a.key, PlaceIncomplete::ClassDefinition);
+                        return;
+                    }
                     self.sink_attempt(Performer::unswept(SiteKind::SpecReplay), a);
                     return;
                 }
-                self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+                // WP-4981: no site sweeps a key of another kind than an
+                // attempt there (an explicit specialization or instantiation
+                // head, a compiler-initiated check): `unswept:hook`.
+                let reason = if self.is_attempt_key(a.key) {
+                    PlaceIncomplete::Unplaced
+                } else {
+                    PlaceIncomplete::UnsweptHook
+                };
+                self.ast.written_refs.note_place_incomplete(a.key, reason);
             }
         }
+    }
+
+    /// Whether `key` is a `Deduction` or `PartialMatch` key, a candidate a
+    /// selection tries (WP-4981: every other kind is placed too, but never
+    /// makes a site create an on-demand row).
+    #[inline]
+    fn is_attempt_key(&self, key: SubstKeyId) -> bool {
+        self.ast.written_refs.subst_key(key).kind.is_selection_attempt()
+    }
+
+    /// Before a site creates an on-demand token-less row for `attempts`
+    /// (spec/ast.md §18.15.2): when they hold no `Deduction` or
+    /// `PartialMatch` key, only keys of other kinds, no row is created for
+    /// them; they are marked `unswept:hook` and `attempts` is emptied
+    /// (WP-4981). Returns whether it was.
+    pub(crate) fn shed_non_attempt_keys(&mut self, attempts: &mut AttemptBuf) -> bool {
+        if attempts.is_empty() || attempts.iter().any(|a| self.is_attempt_key(a.key)) {
+            return false;
+        }
+        for a in attempts.drain(..) {
+            self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::UnsweptHook);
+        }
+        true
     }
 
     /// Records a `Deduction` or `PartialMatch` key stamped with the current
@@ -1976,6 +2064,12 @@ impl Sema<'_, '_> {
     ///    declared performer (`with_selection_place`) with no boundary since
     ///    open, else marks `PLACE_INCOMPLETE(Unplaced)`. Never falls through to
     ///    an outer home.
+    ///
+    /// A key of another kind (WP-4981) is placed by the same rule, except
+    /// that it skips a collector of another home, is `class-definition` or
+    /// `unswept:hook` where an attempt would be `unswept:spec-replay` or
+    /// `Unplaced` (see `route_attempt`), and never makes a site create an
+    /// on-demand row (`shed_non_attempt_keys`).
     pub(crate) fn note_selection_attempt_key(&mut self, key: SubstKeyId) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -1984,6 +2078,23 @@ impl Sema<'_, '_> {
             return;
         };
         self.route_attempt(a);
+    }
+
+    /// Places a key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) where it was substituted or reused
+    /// (spec/ast.md §18.14.12, WP-4981): the committed key of identity `d`,
+    /// if any, is routed like an attempt from the current home, to the
+    /// enclosing key (`Subst`), the site's collector or declared performer,
+    /// or a fail-closed `PLACE_INCOMPLETE` reason. A substitution that ran
+    /// under a key scope is placed when that scope closes; this is for a
+    /// reuse that opened none (a cached result).
+    pub(crate) fn note_subst_key_use(&mut self, d: SubstDelegation) {
+        if !self.ast.written_refs.subst_keys_on() || d.kind.is_selection_attempt() {
+            return;
+        }
+        if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+            self.note_selection_attempt_key(k);
+        }
     }
 
     /// Test hook: stamps `key` in the current home and sends it directly to
@@ -2595,8 +2706,8 @@ impl Sema<'_, '_> {
             && self.push_attempt_collector()
         {
             let r = f(self);
-            let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            let mut attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() && !self.shed_non_attempt_keys(&mut attempts) {
                 let enclosing_spec = self.lambda_enclosing_spec(closure);
                 if let Some(tl) = self.note_token_less_lambda_capture_in_special(
                     kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(field)),
@@ -6885,9 +6996,16 @@ mod tests {
             assert!(key.is_some());
             s.report_written_ref_faults();
             let diagnostics = sink.take();
-            assert_eq!(diagnostics.len(), 1);
-            assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
-            assert!(diagnostics[0].message.contains("lacks atomic constraint roots"));
+            // WP-4981: a Satisfaction key committed with no selection place
+            // and no `PLACE_INCOMPLETE` reason is reported as well.
+            assert_eq!(diagnostics.len(), 2);
+            assert!(diagnostics.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("lacks atomic constraint roots"))
+            );
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("has no linked selection place"))
+            );
         });
     }
 

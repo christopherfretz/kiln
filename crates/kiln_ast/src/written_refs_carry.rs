@@ -507,11 +507,8 @@ impl WrittenRefs {
         let mut places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>> =
             FxHashMap::default();
         for &(place, key) in &s.subst_place_attempts {
-            let Some(k) = s.subst_keys.get(key.index()) else {
+            if key.index() >= s.subst_keys.len() {
                 return Err("a selection attempt link names a key out of range");
-            };
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                return Err("a selection attempt link names a non-attempt key kind");
             }
             if place == SelectionPlace::Subst(key) {
                 return Err("a selection attempt link references itself");
@@ -544,11 +541,8 @@ impl WrittenRefs {
             return Err("place-incomplete flags out of order or duplicate");
         }
         for &(key, _) in &s.subst_place_incomplete {
-            let Some(k) = s.subst_keys.get(key.index()) else {
+            if key.index() >= s.subst_keys.len() {
                 return Err("a place-incomplete flag names a key out of range");
-            };
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                return Err("a place-incomplete flag names a non-attempt key kind");
             }
         }
         let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> = s
@@ -3502,9 +3496,6 @@ mod tests {
             let dup = s.subst_place_attempts[0];
             s.subst_place_attempts.insert(0, dup);
         });
-        check_bad("non-attempt target key", &|s| {
-            s.subst_place_attempts = vec![(SelectionPlace::Written(w0), alias_key)];
-        });
         check_bad("self-link", &|s| {
             s.subst_place_attempts = vec![(SelectionPlace::Subst(ded_key), ded_key)];
         });
@@ -3527,13 +3518,23 @@ mod tests {
                 vec![(SelectionPlace::Written(w0), SubstKeyId::from_index(99))];
         });
         check_bad("place-incomplete out of order", &|s| s.subst_place_incomplete.swap(0, 1));
-        check_bad("place-incomplete non-attempt key", &|s| {
-            s.subst_place_incomplete = vec![(alias_key, PlaceIncomplete::Unplaced as u8)];
-        });
         check_bad("place-incomplete out-of-range key", &|s| {
             s.subst_place_incomplete =
                 vec![(SubstKeyId::from_index(99), PlaceIncomplete::Unplaced as u8)];
         });
+        // A key of another kind than an attempt carries its places and
+        // reason too (WP-4981), including `ClassDefinition` (tag 8).
+        let mut other_kind = section.clone();
+        other_kind.subst_place_attempts.push((SelectionPlace::Written(w1), alias_key));
+        other_kind.subst_place_attempts.sort_unstable();
+        other_kind.subst_place_incomplete.push((alias_key, PlaceIncomplete::ClassDefinition as u8));
+        other_kind.subst_place_incomplete.sort_unstable();
+        let decoded = WrittenRefs::from_section(other_kind, true).unwrap();
+        assert_eq!(decoded.subst_attempt_places(alias_key), &[SelectionPlace::Written(w1)]);
+        assert_eq!(
+            decoded.subst_place_incomplete(alias_key),
+            Some(PlaceIncomplete::ClassDefinition)
+        );
         // Unknown reason byte in a PCH snapshot fails closed to `Unplaced`.
         let mut unknown_reason = section.clone();
         unknown_reason.subst_place_incomplete = vec![(ded_key, 250)];

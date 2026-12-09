@@ -105,32 +105,54 @@
 58:25-58:37  type  'ConcreteImpl' -> ConcreteImpl@57:7 in=static_assert@58:1
 58:39-58:43  template  'Impl' -> Impl@56:58 in=static_assert@58:1
 keys  key=alias:BoxUse@10:25<long> rows=0 unaccounted=0
+keys  key=alias:BoxUse@10:25<long> place=written:template@12:21
+keys  key=alias:BoxUse@10:25<long> place=written:template@17:20
 keys  key=alias:BoxUse@10:25<long> root[0]=Box<long>
 keys  key=default:Box@9:67<int, Traits<int>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<int, Traits<int>>#2 place=written:template@11:16
+keys  key=default:Box@9:67<int, Traits<int>>#2 place=written:template@14:16
+keys  key=default:Box@9:67<int, Traits<int>>#2 place=written:template@16:15
 keys  key=default:Box@9:67<int, Traits<int>>#2 root[0]=Alloc<int>
 keys  key=default:Box@9:67<int>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<int>#1 place=written:template@11:16
+keys  key=default:Box@9:67<int>#1 place=written:template@14:16
+keys  key=default:Box@9:67<int>#1 place=written:template@16:15
 keys  key=default:Box@9:67<int>#1 root[0]=Traits<int>
 keys  key=default:Box@9:67<long, Traits<long>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<long, Traits<long>>#2 place=subst:alias:BoxUse@10:25<long>
 keys  key=default:Box@9:67<long, Traits<long>>#2 root[0]=Alloc<long>
 keys  key=default:Box@9:67<long>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<long>#1 place=subst:alias:BoxUse@10:25<long>
 keys  key=default:Box@9:67<long>#1 root[0]=Traits<long>
 keys  key=default:Box@9:67<type-parameter-0-0, Traits<type-parameter-0-0>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<type-parameter-0-0, Traits<type-parameter-0-0>>#2 place=written:template@10:34
 keys  key=default:Box@9:67<type-parameter-0-0, Traits<type-parameter-0-0>>#2 root[0]=Alloc<T>
 keys  key=default:Box@9:67<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<type-parameter-0-0>#1 place=written:template@10:34
 keys  key=default:Box@9:67<type-parameter-0-0>#1 root[0]=Traits<T>
 keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0
+keys  key=default:Impl@56:58<int, void>#2 place=written:template@57:22
 keys  key=default:Impl@56:58<int, void>#2 root[0]=true
 keys  key=default:Late@30:51<Bound>#1 rows=1 unaccounted=0
+keys  key=default:Late@30:51<Bound>#1 place=written:template@31:19
+keys  key=default:Late@30:51<Bound>#1 place=written:template@33:23
 keys  key=default:Late@30:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Member@22:51<Bound>#1 rows=1 unaccounted=0
+keys  key=default:Member@22:51<Bound>#1 place=written:template@23:22
+keys  key=default:Member@22:51<Bound>#1 place=written:template@25:21
 keys  key=default:Member@22:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Select@50:61<1U, Counted>#2 rows=2 unaccounted=0
+keys  key=default:Select@50:61<1U, Counted>#2 place=written:template@51:24
 keys  key=default:Select@50:61<1U, Counted>#2 root[0]=true
 keys  key=default:variable@36:53<Bound>#1 rows=1 unaccounted=0
+keys  key=default:variable@36:53<Bound>#1 place=written:expr@37:33
+keys  key=default:variable@36:53<Bound>#1 place=written:expr@39:32
 keys  key=default:variable@36:53<Bound>#1 root[0]=typename Bound::X
 keys  key=sat:FunctionAfter@46:27<Bound> rows=1 unaccounted=0
+keys  key=sat:FunctionAfter@46:27<Bound> place=written:concept@47:15
 keys  key=sat:FunctionAfter@46:27<Bound> root[0]=requires (Bound t) { }
 keys  key=sat:FunctionBefore@43:27<Bound> rows=1 unaccounted=0
+keys  key=sat:FunctionBefore@43:27<Bound> place=written:concept@44:15
 keys  key=sat:FunctionBefore@43:27<Bound> root[0]=requires (Bound t) { }
 token-less  49:51  builtin-conversion -> (builtin) in=Counted::size@49:44 how=builtin
 token-less  51:31  builtin-conversion -> (builtin) in=ConcreteSelect@51:7 how=builtin
