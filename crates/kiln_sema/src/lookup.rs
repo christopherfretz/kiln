@@ -156,7 +156,7 @@ pub(crate) struct FailedOperWalk {
 }
 
 /// The recorded lookup for a candidate of a pending overload set.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WrittenNameCandidate {
     pub decl: DeclId,
     pub routes: Option<RouteSetId>,
@@ -248,6 +248,18 @@ pub(crate) struct WrittenWalkScratch {
     /// §18.16.4, WP-3961): filled by one scan of the holder's members,
     /// then extended by `note_udir_decl` as directives are declared.
     pub udir_decls: FxHashMap<DeclId, FxHashMap<DeclId, Vec<DeclId>>>,
+    /// Early-resolved multi-template-ids parsed inside a template body whose
+    /// route sets stay fail-closed until a non-dependent use confirms or
+    /// retargets them at parse time (WP-4964).
+    pub unconfirmed_tid_routes: FxHashMap<kiln_ast::ExprId, kiln_ast::written_refs::WrittenRefId>,
+    /// Per-specialization and keyed written-reference rows pushed for an
+    /// early-resolved template-id during instantiation, so
+    /// `repoint_written_name` can update them if a target type retargets the
+    /// expression (WP-4964).
+    pub spec_repoints: FxHashMap<
+        kiln_ast::ExprId,
+        (kiln_ast::written_refs::WrittenRefId, crate::written_specs::WrittenPush, Option<DeclId>),
+    >,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

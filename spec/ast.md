@@ -13510,11 +13510,19 @@ function receives the same ordinary routes as a call selecting that
 function, including using-shadows and each proven using-directive path.
 Non-call names do not perform argument-dependent lookup. Overload sets
 preserve ordinary routes by candidate at the point of lookup. A function
-template specialization uses its primary template's lookup key. When
-definition-time routes are unavailable, the set is incomplete. This
-includes template-ids resolved before the written name was recorded,
-such as `&f<int>` when the parser resolves it directly, and template-ids
-retargeted to a different template without route evidence.
+template specialization uses its primary template's lookup key. An
+explicit-argument function template-id used as a value (`&f<int>`,
+function-to-pointer decay, reference binding, NTTP, `static_cast`,
+`auto` deduction, operator template-id) carries its original lookup's
+provenance through early single-specialization resolution and through
+`[over.over]` retargeting (both at parse time and on `SpecRef`/`SubstRef`
+rows during template instantiation, WP-4964). When definition-time
+routes cannot be proved complete, the set stays fail-closed
+(`Incomplete`): this includes an early-resolved overloaded template-id
+inside a template body whose target type remains dependent and may
+retarget to a different template across instantiations, an unqualified
+member template exposed to a dependent base, and template-ids without
+original lookup provenance (such as typo-corrected names).
 
 **Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
