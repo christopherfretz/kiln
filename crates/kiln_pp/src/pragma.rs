@@ -138,6 +138,10 @@ impl Preprocessor<'_, '_> {
         if let Some((def, parent)) = rec {
             let div = self.shadow_builtin(crate::Builtin::Pragma, seq0);
             exp = self.rec_builtin_expansion(&def, at.lo, rp.tok.span.lo, parent, div);
+            if let Some(r) = self.record.as_deref_mut() {
+                r.fate_puncts(exp, [lp.tok.span.lo, rp.tok.span.lo].into_iter());
+                r.fate_pragma_op(exp, s.tok.span.lo);
+            }
             self.rec_cur = exp;
         }
         let toks = self.lex_pragma_string(&text, Span::new(at.lo, rp.tok.span.hi), at);

@@ -3,10 +3,11 @@
 //! in a replacement list ([`PpRecord::fates`]).
 //!
 //! While recording ([`crate::PpRecordScope::Full`] only) the preprocessor
-//! adds four small logs to the record: the runs of tokens it delivered to
-//! its client, the `(` and `,` of every function-like invocation, whether
-//! each expansion that met `__VA_OPT__` took it, and the extent of every
-//! directive line. Everything else is read from the tables the record
+//! adds five small logs to the record: the runs of tokens it delivered to
+//! its client, the `(` and `,` of every function-like invocation (and the
+//! `(` and `)` of every `_Pragma`), the string operand of every `_Pragma`,
+//! whether each expansion that met `__VA_OPT__` took it, and the extent of
+//! every directive line. Everything else is read from the tables the record
 //! already keeps and from the source manager's argument entries, in an
 //! index built on the first query (and rebuilt when the record grew).
 //!
@@ -139,8 +140,11 @@ pub(crate) struct FateLog {
     runs: Vec<(Loc, Loc)>,
     /// The end of the last delivered token.
     last_hi: Loc,
-    /// The `(` and each `,` of a function-like invocation, with its index.
+    /// The `(` and `,` of every function-like invocation and the `(` and `)`
+    /// of every `_Pragma`, with its expansion index.
     puncts: Vec<(Loc, u32)>,
+    /// The string-literal operand of every `_Pragma`, with its expansion index.
+    pragma_ops: Vec<(Loc, u32)>,
     /// Each expansion that tested `__VA_OPT__`, with whether it was taken.
     va_opt: Vec<(u32, bool)>,
     /// Each directive line: its `#` and the end of its line.
@@ -152,7 +156,7 @@ impl FateLog {
     pub(super) fn bytes(&self) -> usize {
         use std::mem::size_of;
         (self.runs.capacity() + self.dirs.capacity()) * size_of::<(Loc, Loc)>()
-            + self.puncts.capacity() * size_of::<(Loc, u32)>()
+            + (self.puncts.capacity() + self.pragma_ops.capacity()) * size_of::<(Loc, u32)>()
             + self.va_opt.capacity() * size_of::<(u32, bool)>()
             + self.index.borrow().as_deref().map_or(0, FateIndex::bytes)
     }
@@ -162,14 +166,17 @@ impl FateLog {
 #[derive(Debug, Default)]
 struct FateIndex {
     /// What the index was built from (rebuilt when any changed).
-    key: [usize; 10],
+    key: [usize; 11],
     runs: Vec<(Loc, Loc)>,
     dirs: Vec<(Loc, Loc)>,
     /// `(name, exp)`.
     names: Vec<(Loc, u32)>,
-    /// `(punctuation, exp)`: `(`, `,`, `)` of function-like invocations.
+    /// `(punctuation, exp)`: `(`, `,`, `)` of function-like invocations and
+    /// `(`, `)` of `_Pragma`.
     puncts: Vec<(Loc, u32)>,
-    /// `(name, end, exp)` of builtin invocations with operands.
+    /// `(operand, exp)`: string-literal operand of `_Pragma`.
+    pragma_ops: Vec<(Loc, u32)>,
+    /// `(name, end, exp)` of non-`_Pragma` builtin invocations with operands.
     builtins: Vec<(Loc, Loc, u32)>,
     /// `(token, exp, arg)` of every collected argument token.
     arg_of: Vec<(Loc, u32, u32)>,
@@ -194,7 +201,8 @@ impl FateIndex {
         use std::mem::size_of;
         size_of::<FateIndex>()
             + (self.runs.capacity() + self.dirs.capacity()) * size_of::<(Loc, Loc)>()
-            + (self.names.capacity() + self.puncts.capacity()) * size_of::<(Loc, u32)>()
+            + (self.names.capacity() + self.puncts.capacity() + self.pragma_ops.capacity())
+                * size_of::<(Loc, u32)>()
             + self.builtins.capacity() * size_of::<(Loc, Loc, u32)>()
             + self.arg_of.capacity() * size_of::<(Loc, u32, u32)>()
             + self.ops.capacity() * size_of::<(Loc, Loc, OpKind)>()
@@ -369,12 +377,20 @@ impl PpRecord {
     }
 
     /// Function-like invocation `e` was read with its `(` and `,` at
-    /// `puncts` (its `)` is [`super::Expansion::end`]).
+    /// `puncts` (its `)` is [`super::Expansion::end`]), or `_Pragma`
+    /// invocation `e` was read with its `(` and `)` at `puncts`.
     pub(crate) fn fate_puncts(&mut self, e: u32, puncts: impl Iterator<Item = Loc>) {
         if !self.is_full() || e as usize >= self.exps.len() {
             return;
         }
         self.fates.puncts.extend(puncts.filter(|l| l.is_valid()).map(|l| (l, e)));
+    }
+
+    /// `_Pragma` invocation `e` consumed string-literal operand `op` (WP-4972).
+    pub(crate) fn fate_pragma_op(&mut self, e: u32, op: Loc) {
+        if self.is_full() && (e as usize) < self.exps.len() && op.is_valid() {
+            self.fates.pragma_ops.push((op, e));
+        }
     }
 
     /// Expansion `e` tested `__VA_OPT__`: `taken` is whether the variadic
@@ -403,6 +419,7 @@ impl PpRecord {
             log.runs.len(),
             log.last_hi.to_raw() as usize,
             log.puncts.len(),
+            log.pragma_ops.len(),
             log.va_opt.len(),
             log.dirs.len(),
             sm.expansion_count() as usize,
@@ -415,7 +432,7 @@ impl PpRecord {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn build_fate_index(&self, sm: &SourceManager, key: [usize; 10]) -> FateIndex {
+    fn build_fate_index(&self, sm: &SourceManager, key: [usize; 11]) -> FateIndex {
         let log = &self.fates;
         let mut ix = FateIndex { key, ..FateIndex::default() };
         ix.runs.clone_from(&log.runs);
@@ -426,12 +443,13 @@ impl PpRecord {
         ix.va_opt.sort_unstable();
         ix.va_opt.dedup_by_key(|x| x.0);
         ix.puncts.clone_from(&log.puncts);
+        ix.pragma_ops.clone_from(&log.pragma_ops);
         for (i, x) in self.exps.iter().enumerate() {
             let e = i as u32;
             ix.names.push((x.name, e));
             let def = &self.defs[x.def.index()].def;
-            if def.builtin.is_some() {
-                if x.end != x.name && x.end.is_valid() {
+            if let Some(b) = def.builtin {
+                if b != crate::Builtin::Pragma && x.end != x.name && x.end.is_valid() {
                     ix.builtins.push((x.name, x.end, e));
                 }
             } else if def.function_like && x.end != x.name && x.end.is_valid() {
@@ -443,6 +461,7 @@ impl PpRecord {
         }
         ix.names.sort_unstable();
         ix.puncts.sort_unstable();
+        ix.pragma_ops.sort_unstable();
         ix.builtins.sort_unstable();
         ix.arg_of.sort_unstable();
         for base in self.mades() {
@@ -544,15 +563,6 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Whether the token at `l` is spelled `(` or `)` (a string literal,
-    /// `_Pragma`'s operand, never is).
-    fn is_paren(&self, l: Loc) -> bool {
-        let at = self.sm.spelling_loc(l);
-        self.sm.offset_of(at).is_some_and(|(f, o)| {
-            matches!(self.sm.text(f).as_bytes().get(o as usize), Some(b'(' | b')'))
-        })
-    }
-
     /// The fates of the token at `l`, read in stream `ctx`.
     fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) {
         if depth > MAX_DEPTH || !l.is_valid() {
@@ -576,15 +586,12 @@ impl Walk<'_> {
             self.out.push(Fate::Invoked { exp: ExpIx(e) });
             return;
         }
+        if let Some(e) = FateIndex::find(&ix.pragma_ops, l, here) {
+            self.out.push(Fate::Directive { exp: Some(ExpIx(e)) });
+            return;
+        }
         if let Some(e) = ix.builtin(self.sm, l, ctx) {
-            let def = &self.r.defs[self.r.exps[e as usize].def.index()].def;
-            // `_Pragma`'s string operand is consumed by the pragma; its
-            // parentheses are the invocation's, like any builtin's.
-            self.out.push(if def.builtin == Some(crate::Builtin::Pragma) && !self.is_paren(l) {
-                Fate::Directive { exp: Some(ExpIx(e)) }
-            } else {
-                Fate::Invoked { exp: ExpIx(e) }
-            });
+            self.out.push(Fate::Invoked { exp: ExpIx(e) });
             return;
         }
         match ctx {
@@ -655,6 +662,7 @@ impl Walk<'_> {
         let consumed = self.ix.collector(l, pre).is_some()
             || FateIndex::find(&self.ix.names, l, |x| self.ix.ctx_of(x) == pre).is_some()
             || FateIndex::find(&self.ix.puncts, l, |x| self.ix.ctx_of(x) == pre).is_some()
+            || FateIndex::find(&self.ix.pragma_ops, l, |x| self.ix.ctx_of(x) == pre).is_some()
             || self.ix.builtin(self.sm, l, pre).is_some();
         let mut plain_done = false;
         for &(tok, sub) in &uses {

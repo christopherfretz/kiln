@@ -1873,17 +1873,22 @@ walk deeper than 512 steps.
 Recorded for it, in `Full` scope only, while preprocessing: the runs of
 delivered tokens (`Preprocessor::next_item`; a run is one buffer range
 or expansion entry with only white space between its tokens), the `(`
-and each argument-ending `,` of every function-like invocation, whether
-each expansion that tested `__VA_OPT__` took it, and each directive's
-`#` and end of line. The rest comes from the tables above and the
-source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown. Not carried by a PCH snapshot
-(the field is `#[snap(skip)]`, `FORMAT_VERSION` 291 for the schema): a
-prefix restored without a record is `RESTORED`, so every list ends with
-`Unrecorded`; a record carried with the snapshot keeps its tables but
-not the prefix's logs, so a walk through the prefix's delivered tokens,
-punctuation or `__VA_OPT__` ends in `Unrecorded` (the prefix's tokens are
-not received in the consuming run).
+and each argument-ending `,` of every function-like invocation (and the
+`(` and `)` of every `_Pragma`), the string-literal operand of every
+`_Pragma` (WP-4972, so wrapped, nested-wrapped, and
+stringized-then-pragma `_Pragma` forms yield exact `Invoked` /
+`Directive { exp }` fates across separate argument/scratch expansion
+entries), whether each expansion that tested `__VA_OPT__` took it, and
+each directive's `#` and end of line. The rest comes from the tables
+above and the source manager's argument entries, in an index built on
+the first query and rebuilt when the record has grown. Not carried by a
+PCH snapshot (the field is `#[snap(skip)]`, `FORMAT_VERSION` 291 for
+the schema): a prefix restored without a record is `RESTORED`, so every
+list ends with `Unrecorded`; a record carried with the snapshot keeps
+its tables but not the prefix's logs, so a walk through the prefix's
+delivered tokens, punctuation, `_Pragma` operands or `__VA_OPT__` ends
+in `Unrecorded` (the prefix's tokens are not received in the consuming
+run).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
