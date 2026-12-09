@@ -1809,7 +1809,25 @@ pub enum MacroState { Undefined, Defined(u32) }
     namespace, or adds or removes an alias, a type, a using-declaration
     or a using-directive. A lookup that walks a directive whose written
     name may change is `NsViewError::Unanswerable(directive)`; a
-    using-declaration's set is `NotRecomputed`. Moving functions and
+    using-declaration's set is `NotRecomputed`. Under an exact-site view
+    (`NamespaceLookupAt`, without an in-place rename, WP-4969), when the
+    coarse name-touch check flags a `UsingDirective`, `NamespaceAlias`,
+    or namespace-qualified `Using` declaration, kiln verifies its written
+    namespace path at its exact point of declaration (or paste site when
+    added via `add`) under the counterfactual view itself
+    (`[namespace.udir]`, `[basic.lookup.unqual]`, `[basic.lookup.qual]`,
+    using `LookupKind::Namespace` for the terminal component of a
+    using-directive or namespace alias and `LookupKind::Nested` for
+    qualifier components): if the path still unambiguously denotes the
+    original target namespace (for example, `using namespace llvm; using
+    namespace detail;` when a second root holding `acme::detail` is
+    unnominated in `new_ns` or nominated only after `using namespace
+    detail;`), the directive/alias/qualifier is certified safe so later
+    lookups at queried points report real ambiguities (`Ambiguous` /
+    `QualifierUnstable`) rather than `Unanswerable`; if the written
+    path is ambiguous, names another namespace or nothing, encounters an
+    unplaced edit, or cycles, it is refused (`Unanswerable(decl)` /
+    `NotRecomputed`). Moving functions and
     variables refuses only as stated above: a possible conflict or
     redeclaration in the new namespace (with a friend a moved class
     carries there too), a partial move, a variable moved apart from the
@@ -3049,9 +3067,53 @@ token for macro invocation. A trailing return uses a rooted
 declarator after `auto` and checks each relocated type or template name
 and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
-A variable gives `TrailingReturnForm`. Under a non-empty counterfactual,
-both `respell_admissible` and `respell_namespace_declarator_admissible`
-also fail closed with `SignatureUnstable` when any name or construct in
+A variable gives `TrailingReturnForm`. The declarator-id of a
+namespace-scope function may also be an operator-function-id or a
+literal-operator-id, including a function template's (`[over.oper]`,
+`[over.literal]`; WP-4963). A plain rooted spelling such as
+`Big ::ns::operator+(...)` glues onto the return type
+(`QualifierGlues`), so both rooted forms apply:
+`Big (::ns::operator+)(...)` and `auto ::ns::operator+(...) -> Big`. The
+operator tokens stay verbatim inside the parentheses or after `auto`. The
+namespace, edit-site, macro-boundary and return-type checks are the
+identifier's, and a comment or macro expansion inside the
+operator-function-id still refuses every form (`TriviaInExtent`,
+`InsideMacroInvocation`). `respell_namespace_declarator_in_place`
+shares these forms. An explicit specialization of an operator template
+(`template<> bool ns::operator< <int>(...)`) is a specialization target,
+not a redeclaration row, and every form refuses it with `DeclarativeRow`.
+A class member's operator, conversion function, constructor or destructor
+keeps only the unrooted member form (`UnsupportedForm`).
+
+Ptr-operators of the return type may stand between the
+decl-specifier-seq and a namespace function's or variable's qualified
+declarator-id, for an identifier, operator-function-id or
+literal-operator-id (`[dcl.ptr]`, `[dcl.ref]`; WP-4968): each `*` with
+its attributes and cv-qualifiers, and each `&` or `&&` with its
+attributes, as in `Big &ns::operator+=(...)`, `Big *const ns::f()` or
+`Big &[[attr]] ns::f()`. The plain rooted spelling `Big &::ns::f()` does
+not glue, since the ptr-operator separates it from the return type. The
+parenthesized form wraps only the qualified declarator-id and leaves the
+ptr-operators in place: `Big &(::ns::operator+=)(...)`. The trailing
+return moves the decl-specifiers and the ptr-operators together, with
+their cv-qualifiers and attributes, so the replaced span runs from the
+return type to the last ptr-operator: `auto ::ns::operator+=(...) ->
+Big &`. Each relocated ptr-operator word is checked for a macro at the
+insertion point. An attribute argument clause holding a name, a
+pp-number or a literal with a ud-suffix would be looked up after the
+parameters and the declarator's namespace, so the trailing form refuses
+it with `TrailingReturnLookup` (`[[clang::annotate_type("t", N)]]` binds
+a parameter `N`); the parenthesized form keeps it in place. A pointer to
+member (`int X::*ns::f()`), a parenthesized declarator (a function
+returning a pointer to function or a reference to an array,
+`int (*ns::f())(int)`, or `Big &(ns::f)(...)`), an alternative token
+(`bitand`), a vendor qualifier, and any ptr-operator before a class
+member's declarator-id keep only the unrooted form (`UnsupportedForm`);
+a comment or macro expansion among the ptr-operators refuses the rooted
+forms with `TriviaInExtent` or `InsideMacroInvocation`.
+
+Under a non-empty counterfactual, both `respell_admissible` and
+`respell_namespace_declarator_admissible` also fail closed with `SignatureUnstable` when any name or construct in
 a kept namespace-scope function or function-template declarator's own
 signature (template head, return type, parameter types, trailing return,
 exception specification, or requires-clauses; outside default arguments
@@ -9175,11 +9237,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation. A pointer-to-member declarator's class type
-  (`int T::X::*`) uses its terminal qualifier's written location and
-  links that qualifier's `Nns` entry to the class type's pattern node.
-  Substitution of the class type records the lookup through that entry,
-  including in a key scope or as a miss under the ordinary failure rules.
+  instantiation (and, under a recording substitution key scope, records
+  a `SUBST_DEPENDENT` keyed row alongside any qualifier components that
+  already bound; §18.14.2, WP-4843). A pointer-to-member declarator's
+  class type (`int T::X::*`) uses its terminal qualifier's written
+  location and links that qualifier's `Nns` entry to the class type's
+  pattern node. Substitution of the class type records the lookup
+  through that entry, including in a key scope or as a miss under the
+  ordinary failure rules.
   An `UnresolvedUsing` type (`using typename T::In;`) appearing as a
   qualifier component (`In::k`, `typename In::type`,
   `In::template Rebind<U>::m`) is substituted with qualifier use rather
@@ -11947,7 +12012,12 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 - `SUBST_DEPENDENT` (1): the entry was substituted under the key and is
   still dependent; its name is resolved by a later substitution. No
-  entity, `how` `None`.
+  entity, `how` `None`. During a still-dependent carry (an expression,
+  dependent type, or dependent template name whose qualifier remains
+  dependent), each dependent qualifier component (`RefRole::Nns`) that
+  likewise remains dependent records a `SUBST_DEPENDENT` row on the
+  recording key scope, while any qualifier component whose prefix bound
+  during that step records its concrete row (WP-4843).
 - `SUBST_EXPANDED` (64): the row's entry is not written in the key's own
   template. It was reached through an alias template-id that the key's
   pattern keeps only as its expansion ([temp.alias]/2). The table notes
@@ -13537,9 +13607,12 @@ special-member, type-trait, and partial-specialization match attempts:
   `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
   `cargo xtask written-refs census --check` and
   `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
-  `conformance-keys-sweep`): a count may only fall, an unlisted reason with
+  `conformance-keys-sweep <arch>`, one per host architecture): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
-  it must be removed.
+  it must be removed. The keys sweep also holds each conformance test to
+  its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
+  (WP-4965), which a CI shard can check exactly (spec/harness.md
+  "Keys-sweep ratchet").
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
@@ -13957,11 +14030,19 @@ function receives the same ordinary routes as a call selecting that
 function, including using-shadows and each proven using-directive path.
 Non-call names do not perform argument-dependent lookup. Overload sets
 preserve ordinary routes by candidate at the point of lookup. A function
-template specialization uses its primary template's lookup key. When
-definition-time routes are unavailable, the set is incomplete. This
-includes template-ids resolved before the written name was recorded,
-such as `&f<int>` when the parser resolves it directly, and template-ids
-retargeted to a different template without route evidence.
+template specialization uses its primary template's lookup key. An
+explicit-argument function template-id used as a value (`&f<int>`,
+function-to-pointer decay, reference binding, NTTP, `static_cast`,
+`auto` deduction, operator template-id) carries its original lookup's
+provenance through early single-specialization resolution and through
+`[over.over]` retargeting (both at parse time and on `SpecRef`/`SubstRef`
+rows during template instantiation, WP-4964). When definition-time
+routes cannot be proved complete, the set stays fail-closed
+(`Incomplete`): this includes an early-resolved overloaded template-id
+inside a template body whose target type remains dependent and may
+retarget to a different template across instantiations, an unqualified
+member template exposed to a dependent base, and template-ids without
+original lookup provenance (such as typo-corrected names).
 
 **Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a

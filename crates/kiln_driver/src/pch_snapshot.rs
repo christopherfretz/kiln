@@ -375,12 +375,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and `pattern_heads`, `Templates::nns_component_locs`, and
 /// `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit,
 /// TypeQuery, ThrowInit, NewInit}` in written references.
-/// Version 294 (WP-4966) adds `PpRecord::dir_bytes` (the directive bytes
+/// Version 294 (WP-4967) adds `PpRecord::fates` (not carried: `#[snap(skip)]`,
+/// named by the schema).
+/// Version 295 (WP-4966) adds `PpRecord::dir_bytes` (the directive bytes
 /// and where each `_Pragma` that ran is written or taken in) and
 /// `PpRecord::counter_at` (where each `__COUNTER__` expanded is), and the
 /// skipped `PpRecord::written`; WP-4975 makes `MacroDef`'s flags and
 /// `PpRecord::flags` atomics and shares definitions as `Arc`s.
-pub(crate) const FORMAT_VERSION: u32 = 294;
+pub(crate) const FORMAT_VERSION: u32 = 295;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -446,6 +448,7 @@ fn excluded(args: &Args) -> Args {
         pp_record_resolve_skipped: d.pp_record_resolve_skipped,
         dump_pp_record: d.dump_pp_record,
         dump_pp_record_source_order: d.dump_pp_record_source_order,
+        dump_pp_record_fates: d.dump_pp_record_fates,
         // Shadow preprocessing is the consumer's own: a restored prefix
         // is `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing").
         pp_shadow_volatile: d.pp_shadow_volatile,

@@ -59,11 +59,13 @@ macro_rules! record_methods {
 }
 
 mod carry;
+mod fates;
 mod lazy;
 mod shadow;
 mod stage3;
 mod written;
 pub use carry::RecordCarry;
+pub use fates::{Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
@@ -1266,6 +1268,11 @@ pub struct PpRecord {
     /// not carried by a snapshot.
     #[snap(skip)]
     shadow: Option<Box<RecShadow>>,
+    /// What became of each written token ([`PpRecord::fates`]): the
+    /// delivered runs, invocation punctuation, `__VA_OPT__` outcomes and
+    /// directive lines, with their index; not carried by a snapshot.
+    #[snap(skip)]
+    fates: fates::FateLog,
     /// Every file location where a `__COUNTER__` that was expanded is
     /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
     /// sorted, without repeats; carried by a snapshot (a span of the
@@ -1374,6 +1381,7 @@ record_methods! {
             main_file: None,
             s3: stage3::Stage3::default(),
             shadow: None,
+            fates: fates::FateLog::default(),
             counter_at: Vec::new(),
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
@@ -2324,6 +2332,7 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
+            + self.fates.bytes()
             + self.counter_at.capacity() * size_of::<Loc>()
             + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
             + self.written.built().map_or(0, written::NameIndex::bytes)

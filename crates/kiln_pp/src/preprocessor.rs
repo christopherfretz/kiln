@@ -1536,6 +1536,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         loop {
             let item = self.next_item_kept();
             if !self.imacros_discard {
+                if let PpItem::Token(t) = &item
+                    && t.kind != TokKind::Eof
+                    && let Some(r) = self.record.as_deref_mut()
+                {
+                    r.fate_delivered(self.sm, t.span.lo, t.span.hi);
+                }
                 return item;
             }
             // An `-imacros` file: its tokens and the `##` after it go; its
@@ -1742,6 +1748,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
+        if let Some(r) = self.record.as_deref_mut()
+            && self.sm.same_entry_distance(self.dir_hash, eod.span.lo).is_some()
+        {
+            r.fate_directive(self.dir_hash, eod.span.lo);
+        }
         self.rec_directive_end(eod.span.lo, true);
         let digest_override = self.pending_dir_digest_override.take();
         if let Some((hash_loc, kind, active)) = self.pending_dir_obs.take() {

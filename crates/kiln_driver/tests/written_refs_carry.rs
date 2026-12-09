@@ -9864,6 +9864,161 @@ static_assert(TwoUsingsAfter<BaseM, BaseP>{}.dmi == 8);
     assert_eq!((wr_res.errors, wr_res.value), (0, Some(())), "{:?}", wr_res.first_error);
 }
 
+const WP4843_CARRY_HEADER: &str = "\
+struct Base {
+  struct In {
+    template <class X> struct Rebind { static constexpr int m = 9; };
+    using type = int;
+  };
+  template <class X> struct TT { static constexpr int v = 7; };
+};
+template <class T> struct Box : T {
+  using typename T::In;
+  template <class U, int N = In::template Rebind<U>::m>
+  struct MemRebind { static constexpr int v = N; };
+};
+template <class B> struct User {
+  template <class U, int N = B::template MemRebind<U>::v>
+  struct Y { static constexpr int v = N; };
+  template <class U, template <class> class F = B::template TT>
+  struct Z { static constexpr int v = F<U>::v; };
+  static constexpr int b = Y<char>::v;
+  static constexpr int z = Z<char>::v;
+};
+";
+
+const WP4843_CARRY_MODULE: &str = "\
+export module wp4843m;
+export struct Base {
+  struct In {
+    template <class X> struct Rebind { static constexpr int m = 9; };
+  };
+};
+export template <class T> struct Box : T {
+  using typename T::In;
+  template <class U, int N = In::template Rebind<U>::m>
+  struct MemRebind { static constexpr int v = N; };
+};
+export template <class B> struct User {
+  template <class U, int N = B::template MemRebind<U>::v>
+  struct Y { static constexpr int v = N; };
+  static constexpr int b = Y<char>::v;
+};
+";
+
+/// WP-4843 (`[temp.param]`, `[temp.res.dep]`, `[temp.names]`, `[module.import]`,
+/// `spec/ast.md` §18.10, §18.14.2): pattern-level member template `DefaultArg`
+/// keys with still-dependent qualified NNS rows (`SUBST_DEPENDENT`) survive
+/// PCH snapshot and C++20 module BMI round-trips with `unaccounted=0` and zero
+/// silent entries under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp4843_member_template_default_dependent_nns_pch_and_bmi_round_trip() {
+    let dir = scratch("wp4843-dependent-nns-carry");
+    std::fs::write(dir.join("hdr.h"), WP4843_CARRY_HEADER).unwrap();
+    std::fs::write(dir.join("tu.cpp"), "int r = User<Box<Base>>::b;\n").unwrap();
+    std::fs::write(dir.join("wp4843m.cppm"), WP4843_CARRY_MODULE).unwrap();
+    std::fs::write(dir.join("use_mod.cpp"), "import wp4843m;\nint r = User<Box<Base>>::b;\n")
+        .unwrap();
+
+    let run_verified = |args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // 1. PCH round-trip matches direct `-include` and has zero silent entries.
+    let direct = run_verified(&[
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-fkiln-dump-written-refs",
+        "-fkiln-dump-written-ref-census",
+        "-include",
+        "hdr.h",
+        "tu.cpp",
+    ]);
+    assert_eq!(direct.code, 0, "direct:\n{}", direct.stderr);
+    assert!(
+        direct.stdout.contains("nns  'MemRebind' -> (dependent) key=default:User::Y@")
+            && direct.stdout.contains("template  'TT' -> (dependent) key=default:User::Z@"),
+        "expected dependent NNS and template rows:\n{}",
+        direct.stdout
+    );
+    assert!(!direct.stdout.contains("unaccounted-silent="), "direct:\n{}", direct.stdout);
+    assert!(!direct.stdout.contains("silent=nns:"), "direct:\n{}", direct.stdout);
+
+    let pch_build = run_verified(&[
+        "-std=c++20",
+        "-fkiln-written-ref-keys",
+        "-x",
+        "c++-header",
+        "hdr.h",
+        "-o",
+        "hdr.h.pch",
+    ]);
+    assert_eq!(pch_build.code, 0, "pch build:\n{}", pch_build.stderr);
+
+    let pch_use = run_verified(&[
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-written-ref-keys",
+        "-fkiln-dump-written-refs",
+        "-fkiln-dump-written-ref-census",
+        "-include-pch",
+        "hdr.h.pch",
+        "tu.cpp",
+    ]);
+    assert_eq!(pch_use.code, 0, "pch use:\n{}", pch_use.stderr);
+    assert_eq!(pch_use.stdout, direct.stdout, "PCH dump must match direct include");
+
+    // 2. C++20 module BMI round-trip preserves the complete pattern-level key.
+    let bmi_build = run_verified(&[
+        "-std=c++20",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "wp4843m.cppm",
+        "-o",
+        "wp4843m.pcm",
+    ]);
+    assert_eq!(bmi_build.code, 0, "bmi build:\n{}", bmi_build.stderr);
+
+    let bmi_use = run_verified(&[
+        "-std=c++20",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-ref-keys",
+        "-fkiln-dump-written-refs",
+        "-fkiln-dump-written-ref-census",
+        "-fmodule-file=wp4843m=wp4843m.pcm",
+        "use_mod.cpp",
+    ]);
+    assert_eq!(bmi_use.code, 0, "bmi use:\n{}", bmi_use.stderr);
+    assert!(
+        bmi_use.stdout.contains("nns  'MemRebind' -> (dependent) key=default:User::Y@")
+            && bmi_use.stdout.contains("keys  key=default:User::Y@")
+            && bmi_use.stdout.contains("<char>#1 rows=2 unaccounted=0"),
+        "expected complete carried pattern-level key after BMI import:\n{}",
+        bmi_use.stdout
+    );
+    assert!(!bmi_use.stdout.contains("unaccounted-silent="), "bmi:\n{}", bmi_use.stdout);
+    assert!(!bmi_use.stdout.contains("silent=nns:"), "bmi:\n{}", bmi_use.stdout);
+}
+
 /// WP-4790 selection-place design matrix (`docs/design/wp-4790-selection-places.md`
 /// §5, Case 8 PCH twin & Case 9 module BMI image twin):
 /// - Prefix/module holds `Box<T>{T m; Box():m(7){}}`, `mk<T>(){T x(42);}`,
