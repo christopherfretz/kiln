@@ -355,7 +355,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 281 (WP-4832) removes `OverloadState::template_id_queued` (replaced by the
 /// transient `SpecialState::pending_tid_uses`).
 /// Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls`.
-pub(crate) const FORMAT_VERSION: u32 = 282;
+/// Version 283 (WP-4854) adds `Sema::member_depr_init`.
+/// Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
+pub(crate) const FORMAT_VERSION: u32 = 284;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -1147,6 +1147,10 @@ pub struct Sema<'a, 'sm> {
     /// The declaration whose initializer is being parsed: a use in it is
     /// in that declaration's context for deprecation.
     pub(crate) depr_init: Option<DeclId>,
+    /// The static data member whose in-class initializer is being parsed:
+    /// suppresses deprecation/availability warnings in its context without
+    /// making the class member a module-exposure owner ([basic.link]/15.1.2).
+    pub(crate) member_depr_init: Option<DeclId>,
     /// The next delay point drops its checks (the declaration of an
     /// explicit instantiation or specialization; [`Sema::exempt_next_delayed_access`]).
     pub(crate) exempt_next_delay: bool,
@@ -1889,6 +1893,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_deprecations: Vec::new(),
             depr_points: Vec::new(),
             depr_init: None,
+            member_depr_init: None,
             exempt_next_delay: false,
             explicit_conv: false,
             cast_ignores_base_access: false,

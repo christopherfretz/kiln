@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 282)
+u32 FORMAT_VERSION                      little-endian (now 284)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -342,6 +342,12 @@ field, replaced by transient provisional use deferral in
 Version 282 (WP-4927) adds `ImmState::pattern_const_eval_calls` recording
 template-pattern calls built inside an immediate function context or
 manifestly constant-evaluated operand (`spec/sema.md` §5.10).
+
+Version 283 (WP-4854) adds `Sema::member_depr_init`, the static data
+member whose in-class initializer is being parsed (`spec/sema.md`
+"Deprecation warnings").
+
+Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
