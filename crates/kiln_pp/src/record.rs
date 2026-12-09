@@ -1268,11 +1268,6 @@ pub struct PpRecord {
     /// of its line through its line terminator, and every skipped group;
     /// `(lo, hi)` file locations, in reading order, touching rows joined.
     dir_bytes: Vec<(Loc, Loc)>,
-    /// Every output token spelled in scratch space (`Full` scope), with the
-    /// file location it was expanded at, in output order; not carried by a
-    /// snapshot (a restored prefix has no written range).
-    #[snap(skip)]
-    made_out: Vec<(Loc, Loc)>,
     /// The tables of [`PpRecord::written_range`], built on first use; not
     /// carried by a snapshot.
     #[snap(skip)]
@@ -1335,7 +1330,6 @@ record_methods! {
             s3: stage3::Stage3::default(),
             shadow: None,
             dir_bytes: Vec::new(),
-            made_out: Vec::new(),
             written: std::cell::RefCell::default(),
         }
     }
@@ -2282,7 +2276,7 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
-            + (self.dir_bytes.capacity() + self.made_out.capacity()) * size_of::<(Loc, Loc)>()
+            + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
             + self.written.borrow().bytes()
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8

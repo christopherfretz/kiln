@@ -87,7 +87,6 @@ record_methods! {
         }
         self.s3.narrow_to_structure();
         self.dir_bytes = Vec::new();
-        self.made_out = Vec::new();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its

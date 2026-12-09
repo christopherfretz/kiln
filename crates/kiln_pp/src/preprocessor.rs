@@ -1560,7 +1560,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         };
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
-            self.rec_made_out(t.span.lo);
         }
         if self.macro_history.is_some()
             && t.span.lo.is_macro()
@@ -1771,21 +1770,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             end = f.base.with_offset(f.lx.offset());
         }
         self.rec_directive_end(end, false);
-    }
-
-    /// While recording (`Full`): the token at the macro location `at` is
-    /// output; one spelled in scratch space is kept for written ranges.
-    fn rec_made_out(&mut self, at: Loc) {
-        if !self.rec_full() {
-            return;
-        }
-        let sm = self.sm;
-        if sm.is_written_in_scratch_space(sm.spelling_loc(at)) {
-            let top = sm.expansion_loc(at);
-            if let Some(r) = self.record.as_deref_mut() {
-                r.push_made_out(top, at);
-            }
-        }
     }
 
     /// While recording (`Full`): the start of the line holding the first

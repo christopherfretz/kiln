@@ -367,8 +367,7 @@ Version 291 (WP-4966) adds to `PpRecord`, for `PpRecord::written_range`
 (spec/pp.md "Written ranges"): `dir_bytes`, the bytes of every directive
 read and of every skipped group, written (one `(Loc, Loc)` row each, so a
 span in a restored prefix that meets a directive is `Directive`); and
-`made_out` (the output tokens spelled in scratch space) and `written`
-(the query tables), not written (`#[snap(skip)]`).
+`written` (the query tables), not written (`#[snap(skip)]`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

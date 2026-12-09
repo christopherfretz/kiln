@@ -14,7 +14,7 @@ use kiln_pp::{
     RecordCarry, SpelledIn, Written,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
-use kiln_source::{Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
 /// One run's record and the tokens the parser got, `(span, spelling)`.
 struct Run<'a> {
@@ -86,15 +86,32 @@ impl Run<'_> {
         self.show(r)
     }
 
-    /// W4: the place agrees with `spelled_in` of a token at `at`.
+    /// W4: the place agrees with `spelled_in` of a token at `at`, or (for
+    /// `File` and `Arg`) the token comes from an invocation the bytes take
+    /// in: stepping out of its expansions (an argument to where it is
+    /// written, a replacement list to its invocation) reaches the bytes.
     fn check_agrees(&self, w: Written, at: Loc, s: &str) {
         let inside = |l: Loc| {
-            let (f, o) = self.sm.offset_of(l).unwrap();
-            f == w.file && (w.lo..w.hi).contains(&o)
+            self.sm.offset_of(l).is_some_and(|(f, o)| f == w.file && (w.lo..w.hi).contains(&o))
         };
         let got = self.rec.spelled_in(self.sm, at);
         let ok = match (w.place, got) {
-            (Place::File, SpelledIn::File(l)) | (Place::Arg { .. }, SpelledIn::Arg(l)) => inside(l),
+            (Place::File, SpelledIn::File(l)) | (Place::Arg { .. }, SpelledIn::Arg(l))
+                if inside(l) =>
+            {
+                true
+            }
+            (Place::File | Place::Arg { .. }, _) => {
+                let mut l = at;
+                while l.is_macro() && !inside(l) {
+                    let info = self.sm.expansion_info(l).unwrap();
+                    l = match info.kind {
+                        ExpansionKind::MacroArg => self.sm.immediate_spelling_loc(l),
+                        _ => info.expansion.lo,
+                    };
+                }
+                inside(l)
+            }
             (Place::Body { def, .. }, SpelledIn::Body(d, l)) => d == def && inside(l),
             _ => false,
         };
@@ -142,15 +159,16 @@ fn kr4_case_1_check() {
         assert_eq!(r.editable("L", 0, 3), Some("L::ok"));
         assert_eq!(r.written("fail", 0, 1), "body 7..7 of CHECK `fail`");
         assert_eq!(r.written("\"L::ok(x)\"", 0, 1), "Made");
-        // The bytes `fail(#c)` hold a `#` operation.
-        assert_eq!(r.written("fail", 0, 4), "Made");
+        // The bytes `fail(#c)` hold a `#` operation; no end is made.
+        assert_eq!(r.written("fail", 0, 4), "Mixed");
         // `(c)`: a parameter between body tokens.
         assert_eq!(r.written("(", 1, 8), "Mixed");
     });
 }
 
 /// [cpp.subst]: KR4 case 2. Either use of the argument is the argument's
-/// text; the whole expansion is not written in one place.
+/// text; the whole expansion is the invocation's bytes (W1 `File` by
+/// `editable_file_range` rule 3).
 #[test]
 fn kr4_case_2_twice() {
     let src = "#define TWICE(x) x + x\nint r = TWICE(L::v);\n";
@@ -158,9 +176,10 @@ fn kr4_case_2_twice() {
         assert_eq!(r.written("L", 0, 3), "arg 0 of TWICE#0 `L::v`");
         assert_eq!(r.written("L", 1, 3), "arg 0 of TWICE#0 `L::v`");
         assert_eq!(r.written("+", 0, 1), "body 1..1 of TWICE `+`");
-        assert_eq!(r.written("L", 0, 7), "Mixed");
-        // editable_file_range rule 3 gives the invocation instead.
+        assert_eq!(r.written("L", 0, 7), "file `TWICE(L::v)`");
         assert_eq!(r.editable("L", 0, 7), Some("TWICE(L::v)"));
+        // Part of the expansion: one use and a body token.
+        assert_eq!(r.written("L", 0, 4), "Mixed");
     });
 }
 
@@ -206,12 +225,15 @@ fn kr4_case_5_paste() {
     });
 }
 
-/// [cpp.stringize]: KR4 case 6. The string is made.
+/// [cpp.stringize]: KR4 case 6. The string is made: `Made` when it is not
+/// a whole expansion; as one, the invocation's bytes.
 #[test]
 fn kr4_case_6_stringize() {
-    let src = "#define STR(x) #x\nconst char* s = STR(L::T);\n";
+    let src = "#define STR(x) #x\n#define STRB(x) #x \"!\"\nauto s = STR(L::T), t = STRB(L::T);\n";
     with_record(src, |r| {
-        assert_eq!(r.written("\"L::T\"", 0, 1), "Made");
+        assert_eq!(r.written("\"L::T\"", 0, 1), "file `STR(L::T)`");
+        assert_eq!(r.written("\"L::T\"", 1, 1), "Made");
+        assert_eq!(r.written("\"L::T\"", 1, 2), "file `STRB(L::T)`");
     });
 }
 
@@ -280,49 +302,96 @@ fn argument_in_a_body() {
     });
 }
 
-/// W2 `Mixed`: tokens written in two places, or bytes holding an
-/// invocation.
+/// W1, W2 `Mixed`: bytes taking in whole invocations are `File`; tokens
+/// written in two places that no file bytes stand for are `Mixed`.
 #[test]
 fn refused_mixed() {
     let src = "\
-#define M(T) legacy::T
+#define M(T) legacy::T::f
 #define NS a
 #define ID(x) x
 #define EMPTY
-M(x) NS::f a::ID(b)::c d EMPTY e
+#define NS2 a::b
+M(x) NS::f a::ID(b)::c d EMPTY e NS2::g
 ";
     with_record(src, |r| {
         assert_eq!(r.written("legacy", 0, 3), "Mixed");
+        assert_eq!(r.written("legacy", 0, 5), "file `M(x)`");
         assert_eq!(r.written("legacy", 0, 2), "body 0..1 of M `legacy::`");
-        assert_eq!(r.written("a", 0, 3), "Mixed");
-        assert_eq!(r.written("a", 1, 5), "Mixed");
-        assert_eq!(r.written("d", 0, 2), "Mixed");
+        assert_eq!(r.written("a", 0, 3), "file `NS::f`");
+        assert_eq!(r.written("a", 1, 5), "file `a::ID(b)::c`");
+        assert_eq!(r.written("d", 0, 2), "file `d EMPTY e`");
         assert_eq!(r.written("b", 0, 1), "arg 0 of ID#2 `b`");
+        // Part of `NS2`'s expansion and file text.
+        assert_eq!(r.written("b", 1, 3), "Mixed");
     });
 }
 
-/// W2 `Made`: a token in scratch space, a body range holding `#` or `##`.
+/// W1: file bytes taking in a whole invocation are `File`.
+#[test]
+fn file_bytes_with_an_invocation() {
+    let src = "#define ONE 1\nint v = 2 + ONE + 4;\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("2", 0, 5), "file `2 + ONE + 4`");
+        // Where it is written first: the replacement list.
+        assert_eq!(r.written("1", 0, 1), "body 0..0 of ONE `1`");
+        assert_eq!(r.written("+", 0, 2), "file `+ ONE`");
+    });
+}
+
+/// W3: an invocation written inside an argument. The bytes of its result
+/// are in the outer invocation's argument; a token of its own argument is
+/// in its argument (whatever the body around it).
+#[test]
+fn nested_invocation_in_an_argument() {
+    let src = "#define F(x) (x)\n#define G(x) x\nint m; int v = F(F(m) * 4) + G(G(m) * 4);\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("m", 1, 1), "arg 0 of F#1 `m`");
+        assert_eq!(r.written("(", 1, 3), "arg 0 of F#0 `F(m)`");
+        assert_eq!(r.written("(", 1, 5), "arg 0 of F#0 `F(m) * 4`");
+        assert_eq!(r.written("(", 0, 7), "file `F(F(m) * 4)`");
+        assert_eq!(r.written("m", 2, 1), "arg 0 of G#3 `m`");
+        // The whole outer expansion: its invocation.
+        assert_eq!(r.written("m", 2, 3), "file `G(G(m) * 4)`");
+    });
+}
+
+/// W2 `Made`: an end in scratch space where no file bytes stand for the
+/// span; a whole expansion is the invocation's bytes.
 #[test]
 fn refused_made() {
-    let src = "#define CAT(a, b) a ## b\n#define S(x) q #x r\nCAT(L, v) S(t) __LINE__\n";
+    let src = "\
+#define CAT(a, b) a ## b
+#define S(x) q #x r
+#define LN __LINE__ + 1
+CAT(L, v) S(t) __LINE__ LN
+";
     with_record(src, |r| {
         assert_eq!(r.written("Lv", 0, 1), "Made");
-        assert_eq!(r.written("q", 0, 3), "Made");
+        assert_eq!(r.written("q", 0, 3), "file `S(t)`");
         assert_eq!(r.written("q", 0, 1), "body 0..0 of S `q`");
-        assert_eq!(r.written("3", 0, 1), "Made");
+        assert_eq!(r.written("\"t\"", 0, 1), "Made");
+        assert_eq!(r.written("\"t\"", 0, 2), "Made");
+        assert_eq!(r.written("q", 0, 2), "Made");
+        assert_eq!(r.written("4", 0, 1), "file `__LINE__`");
+        assert_eq!(r.written("4", 1, 1), "Made");
+        assert_eq!(r.written("4", 1, 3), "file `LN`");
     });
 }
 
-/// `NotAFile`: a body token of a command-line definition.
+/// `NotAFile`: a body token of a command-line definition (the whole
+/// expansion is the invocation's bytes).
 #[test]
 fn refused_not_a_file() {
     let src = "int v = NS::f;\n";
     with_opts(
         src,
-        |o| o.defines.push(("NS".to_owned(), Some("L".to_owned()))),
+        |o| o.defines.push(("NS".to_owned(), Some("L Q".to_owned()))),
         |r| {
             assert_eq!(r.written("L", 0, 1), "NotAFile");
-            assert_eq!(r.written("L", 0, 3), "Mixed");
+            assert_eq!(r.written("L", 0, 2), "file `NS`");
+            assert_eq!(r.written("L", 0, 4), "file `NS::f`");
+            assert_eq!(r.written("Q", 0, 3), "Mixed");
             assert_eq!(r.written("f", 0, 1), "file `f`");
         },
     );
@@ -335,7 +404,7 @@ fn refused_directive() {
     let src = "\
 #define F(x) x
 #define B() a /*
-*/ ::b
+*/ ::b + 1
 int v = a::
 #if 1
 w;
@@ -349,6 +418,7 @@ int u = B();
         assert_eq!(r.written("a", 0, 2), "file `a::`");
         assert_eq!(r.written("a", 1, 3), "Directive");
         assert_eq!(r.written("::", 1, 2), "body 1..2 of B `::b`");
+        assert_eq!(r.written("a", 1, 5), "file `B()`");
         // `k` of `#if F(k)`: the argument of an expansion in a directive,
         // and the file token on the directive line.
         let (sm, rec) = (r.sm, r.rec);
@@ -469,29 +539,32 @@ fn directive_lines_adversarial() {
     });
 }
 
-/// W2 `Made` before `Mixed`: a token of the span in scratch space made by
-/// an invocation written inside the bytes (in the file, in a body), or
-/// wholly between the invocations holding the ends; not one made outside
-/// the span.
+/// W1 and W2: a scratch-space token inside the span is no refusal when
+/// file bytes take in the invocations making it (in the file, a whole
+/// body); `Made` needs an end in scratch space, else `Mixed`.
 #[test]
-fn made_before_mixed() {
+fn made_ends_only() {
     let src = "int a, b;\nint v[] = {a, __LINE__, b};\n";
-    with_record(src, |r| assert_eq!(r.written("a", 1, 5), "Made"));
+    with_record(src, |r| assert_eq!(r.written("a", 1, 5), "file `a, __LINE__, b`"));
     let src = "\
 #define CAT(a, b) a ## b
 #define N a::CAT(x,y)::c
 #define M a
 #define P CAT(x,y) a
+#define R a CAT(x,y) b + 1
 int v = a::CAT(x,y)::c + N;
 int w[] = {M, __LINE__, b};
 int u[] = {P, b};
+int t[] = {R};
 ";
     with_record(src, |r| {
-        assert_eq!(r.written("a", 0, 5), "Made");
-        assert_eq!(r.written("a", 1, 5), "Made");
+        assert_eq!(r.written("a", 0, 5), "file `a::CAT(x,y)::c`");
+        assert_eq!(r.written("a", 1, 5), "file `N`");
         assert_eq!(r.written("a", 1, 2), "body 0..1 of N `a::`");
-        assert_eq!(r.written("a", 2, 5), "Made");
+        assert_eq!(r.written("a", 1, 3), "Made");
+        assert_eq!(r.written("a", 2, 5), "file `M, __LINE__, b`");
         assert_eq!(r.written("a", 3, 3), "Mixed");
+        assert_eq!(r.written("a", 4, 3), "Mixed");
     });
 }
 
@@ -554,13 +627,11 @@ fn directive_line_bounds() {
     });
 }
 
-/// W2: `Made` only when a token of the span is in scratch space. A token
-/// made in scratch space and dropped (an argument whose parameter is not
-/// used) is none of the span's: `Mixed` for the invocation in the bytes,
-/// in the file and in a body. A scratch token after the first token of the
-/// span in the invocation holding it, or before the last, is in the span.
+/// W1, W2: invocations taken in whole are part of the file bytes, also
+/// when they made (or made and dropped) tokens in scratch space; a span
+/// ending in scratch space no file bytes stand for is `Made`.
 #[test]
-fn made_only_for_tokens_in_the_span() {
+fn scratch_tokens_in_whole_invocations() {
     let src = "\
 #define K(x) 0
 #define USE(x) K(x)
@@ -574,10 +645,10 @@ int u[] = {N};
 int t[] = {a, DROP(__LINE__), b};
 ";
     with_record(src, |r| {
-        assert_eq!(r.written("a", 1, 5), "Mixed");
-        assert_eq!(r.written("a", 2, 5), "Mixed");
-        assert_eq!(r.written("a", 3, 5), "Mixed");
-        assert_eq!(r.written("a", 4, 4), "Mixed");
+        assert_eq!(r.written("a", 1, 5), "file `a, USE(__LINE__), b`");
+        assert_eq!(r.written("a", 2, 5), "file `a, USE(CAT(x,y)), b`");
+        assert_eq!(r.written("a", 3, 5), "file `N`");
+        assert_eq!(r.written("a", 4, 4), "file `a, DROP(__LINE__), b`");
     });
     let src = "\
 #define CAT(a, b) a ## b
@@ -588,8 +659,8 @@ int w[] = {Q, b};
 int u[] = {b, P};
 ";
     with_record(src, |r| {
-        assert_eq!(r.written("a", 1, 4), "Made");
-        assert_eq!(r.written("b", 2, 4), "Made");
+        assert_eq!(r.written("a", 1, 4), "file `Q, b`");
+        assert_eq!(r.written("b", 2, 4), "file `b, P`");
         assert_eq!(r.written("b", 2, 3), "Made");
         assert_eq!(r.written("a", 1, 1), "body 0..0 of Q `a`");
     });

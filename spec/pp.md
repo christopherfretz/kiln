@@ -2249,68 +2249,91 @@ of `sm.text(file)`; `place` is `Place::File`, `Place::Arg { exp, arg }`
 or `Place::Body { def, toks: (first, last) }`.
 
 - **W1.** `Ok` means that replacing the bytes `[lo, hi)` replaces
-  exactly the span's tokens, at every landing of them, and nothing else.
-  `File`: `editable_file_range` rule 1 (both ends file locations; rules
-  2 and 3 take in an invocation, whose result is written elsewhere, so
-  under W2 such a span is `Mixed`). `Arg`: rule 4 (both ends in one use
-  of one parameter move to their immediate spelling, repeatedly), applied
-  *before* rule 3, so a span that is a whole expansion made of one
-  argument gives the argument's bytes (`ID(foo)` with `#define ID(x) x`
-  gives `foo`, where `editable_file_range` gives `ID(foo)`). `Body`:
-  both ends in one replacement-list entry; the bytes are that part of
-  the `#define`, inside its replacement list, holding no newline other
-  than the one of a line splice. What each landing then is (delivered,
-  stringized, pasted, dropped, invoked) is not this query's answer; the
-  bytes are the only written copy of the span's tokens.
-- **W2.** The span's tokens must be written in one place, as
-  themselves. Refusals, `NoWritten`:
-  - `Made`: a token of the span (an output token from the first through
-    the last) is spelled in scratch space (a `#` or `##` result, a
-    builtin's, `_Pragma` text, `#embed` bytes): an end
-    (`CAT(L, v)`), or one between (`{a, __LINE__, b}`,
-    `a::CAT(x,y)::c`, `q #x r` of a replacement list, `a xy , b` from
-    `#define Q a CAT(x,y)` in `{Q, b}`). Checked before `Mixed`. A token
-    made in scratch space that is not output (an argument dropped by
-    `#define K(x) 0` in `USE(__LINE__)` with `#define USE(x) K(x)`, a
-    pasted name invoked) is none of the span's: `Mixed`.
-  - `Mixed`: the tokens are not all written in one place (`legacy::T`
-    with `T` a parameter; `NS::f` with `#define NS a`; the two uses of
-    `TWICE(x) x + x`; argument tokens next to body tokens), or the bytes
-    hold text that is none of the span's tokens: an invocation written
-    inside them, whatever it expanded to (`a::ID(b)::c`, `d EMPTY e`), a
-    parameter or `__VA_OPT__` markup of a replacement list, a macro
-    invoked on rescan of the body range.
+  exactly the span's tokens, at every landing of them, and nothing else,
+  where an invocation the bytes take in whole stands for its result. The
+  place is found in two steps:
+  1. *Where the tokens are written.* While both ends lie in one use of
+     one parameter they move to their immediate spelling
+     (`editable_file_range` rule 4), level by level; the walk ends in file
+     text (both ends file locations: `File`, or `Arg` after a move),
+     in one replacement-list entry (`Body`: the bytes are that part of the
+     `#define`, inside its replacement list, holding no newline other
+     than the one of a line splice), or in no place. So a span that is a
+     whole expansion made of one argument gives the argument's bytes
+     (`ID(foo)` with `#define ID(x) x` gives `foo`), and one that is a
+     whole replacement list gives the list (`M()` with `#define M()
+     a::b::c` gives `a::b::c`).
+  2. Failing that, *the file bytes `editable_file_range` gives* (rules
+     1-3, after the same moves of rule 4): the bytes take in whole
+     invocations, whose results are their tokens (`2 + ONE + 4` with
+     `#define ONE 1`; `NS::f` with `#define NS a`; the whole expansion of
+     `TWICE(x) x + x`; `{a, USE(__LINE__), b}` whatever `USE` made or
+     dropped). The query calls `SourceManager::editable_range`, and walks
+     its levels only to find the one whose rules 1-3 gave the bytes
+     (`file_loc_at_macro_start` and `file_loc_at_macro_end` of the ends at
+     that level) and the moves before it (for W3); `File`, or `Arg` (W3).
+  What each landing then is (delivered, stringized, pasted, dropped,
+  invoked) is not this query's answer; the bytes are the only written
+  copy of the span's tokens.
+- **W2.** Refusals, `NoWritten`, where neither step gives bytes, or the
+  bytes found fail a check:
+  - `Made`: no bytes, and the first or the last token of the span is
+    spelled in scratch space (a `#` or `##` result, a builtin's, `_Pragma`
+    text, `#embed` bytes): `Lv` of `CAT(L, v)` (the paste's entry has no
+    file range), `"t"` of `S(t)` with `#define S(x) q #x r`, the `3` of
+    `#define LN __LINE__ + 1`. A token in scratch space between the ends
+    is no refusal when the bytes take in the invocation that made it.
+  - `Mixed`: no bytes, and no end in scratch space: tokens written in two
+    places (`legacy::T` of `#define M(T) legacy::T::f`; part of an
+    expansion and file text, `b::g` with `#define NS2 a::b`; argument
+    tokens next to body tokens) or a replacement-list range holding text
+    that is none of its tokens (a parameter, a `#` or `##` operation,
+    `__VA_OPT__` markup, a macro invoked on rescan of the range, `a xy b`
+    of `#define R a CAT(x,y) b + 1`).
   - `NotAFile`: the bytes are not a source file's (the predefines and
     `<command line>`, a declaration image, a buffer whose text is not the
-    file's, a definition that `spelled_in` gives `Outside` for).
+    file's, a definition that `spelled_in` gives `Outside` for). A whole
+    expansion of such a definition is its invocation's bytes.
   - `Directive`: the file bytes meet a directive's bytes or a skipped
     group's ("Directive bytes" below), a replacement-list range holds a
-    newline that is not a splice (a block comment across lines), or an
-    argument hop or the body is an expansion flagged `IN_DIRECTIVE`.
-  - `Regrouped`: an argument hop goes through an expansion flagged
+    newline that is not a splice (a block comment across lines), or a
+    move of rule 4 or the body is an expansion flagged `IN_DIRECTIVE`.
+  - `Regrouped`: a move of rule 4 goes through an expansion flagged
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
     a restored snapshot prefix (that is not `Directive`); a macro entry
-    the record did not see made.
+    the record did not see made; a level of `editable_range` that does
+    not give its bytes (a malformed table).
 
-  Order: `Unknown` for the record and span; then, end by end and hop by
-  hop, `Made` or `Unknown` for an end, `Regrouped` and `Directive` for a
-  hop's expansion; then for file bytes `Made` (scratch space), `Mixed`
-  (ends in two file entries), `Directive`, `Unknown` (snapshot prefix),
-  `NotAFile`, `Mixed` (an invocation in the bytes); for a body range
-  `NotAFile`, `Mixed`, then `Directive` for a newline. Every `Mixed` is
-  `Made` when a token of the span is in scratch space.
+  Order: `Unknown` for the record and span. Then step 1: move by move,
+  `Regrouped` and `Directive` for the move's expansion; at an end in a
+  macro entry, `Made` (an `#embed` or made entry) or `Unknown`; for file
+  text `Made` (scratch space), `Mixed` (two file entries), `Directive`,
+  `Unknown` (snapshot prefix), `NotAFile`, `Unknown` (offsets); for a body
+  range `Unknown`, `Regrouped`/`Directive`, `NotAFile`, `Mixed`, then
+  `Directive` for a newline. Any refusal of step 1 goes on to step 2 when
+  `editable_range` gives bytes: its moves with the same checks, then the
+  checks of file text on its bytes, whose refusal is the answer. Without
+  bytes, the refusal of step 1, with `Mixed` read as `Made` when an end
+  is in scratch space.
 - **W3.** `Arg.exp` is the innermost invocation written in that file
-  whose argument holds the bytes: the last argument hop, whose argument
-  is written in the file (`ID(ID(L::v))` gives the inner `ID`;
-  `#define APPLY F` with `APPLY(L::v)` gives `F`'s expansion); `arg` is
-  that argument's index. An argument written in another macro's
+  whose argument holds the bytes. In step 1 it is the last move's
+  (`ID(ID(L::v))` gives the inner `ID`; `#define APPLY F` with
+  `APPLY(L::v)` gives `F`'s expansion); in step 2, the innermost of the
+  moves taken whose argument, as recorded (`args`), is file text holding
+  the bytes: with `#define F(x) (x)`, the result `(m)` of the inner
+  invocation in `F(F(m) * 4)` gives the outer `F`'s argument bytes
+  `F(m)`, its `m` the inner one's `m`, `(m) * 4` the outer's `F(m) * 4`.
+  `arg` is that argument's index. An argument written in another macro's
   replacement list ends in that list: `Body` of that definition.
   `Body.toks` are the inclusive body token indices of `def` the bytes
   cover (`#define M() a::b::c` gives `0..4`).
 - **W4.** The place agrees with `spelled_in` of every token of the span:
-  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes.
+  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes; or, for
+  `File` and `Arg`, the token comes from an invocation the bytes take in
+  (stepping out of its expansions, an argument to its immediate spelling
+  and a replacement list to its invocation, reaches the bytes).
 
 **Directive bytes.** The preprocessor records the bytes of each
 directive it reads, as it reads it (not by lexing the text again): from
@@ -2341,44 +2364,29 @@ record or the restored one: the predefines, the command line and
 declaration images are `NotAFile`, and a prefix whose record was not
 carried is `Unknown`.
 
-**Output tokens in scratch space.** With recording on (`Full`), every
-output token whose spelling is in scratch space is kept with the file
-location it was expanded at, in output order (not carried by a
-snapshot). A span holds one when its location chain (the token's
-location, the location it was expanded at, outward to a file location)
-is ordered between the chains of the span's first token and of its last:
-compared at the first location where two chains differ, when both are
-in one entry (the order of a replacement list, an argument's tokens at
-their parameter's use, an invocation's result at its name). When two
-chains part in two entries the order is not known and the token is not
-counted (`Mixed`, not `Made`).
-
-Cost: one entry lookup per end and argument hop; per directive read,
-one `(Loc, Loc)` row (8 bytes; rows touching the one before are joined,
-so consecutive directive lines are one row), carried by a snapshot; per
-output token spelled in scratch space, one 8-byte row and a lookup of
-its spelling while recording (only for tokens from macros, beside
-`SourceManager::record_macro_output`); and, built on the first query
-and rebuilt when the record grew, a sorted table of every expansion's
-name location (4 bytes an expansion), the directive rows sorted and
-joined, and the scratch-space rows sorted by where they were expanded
-(8 bytes each), each a binary search per query, with the location
-chains of the scratch-space rows within the span's outermost
-invocations compared (at most 65536). All are counted in `bytes()`; the
-query tables and the scratch-space rows are not carried by a snapshot
-(skipped fields). The query changes no token, diagnostic or `Loc`, and
-no existing query's answer. Tests:
-`crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases 1–6, 13 and 14
-with the place printed, `ID(foo)`, `#define M() a::b::c`, a name split
-by a splice in a `#define`, an argument written in a body, one test for
-each refusal, directives after a literal continued by a splice with
-blanks or CR LF, after a lone CR, after a multi-line comment and after a
-non-breaking space in each spelling, a raw string literal holding `#`,
-`%:`, a splice before `#`, prefixed literals, `??/` in comments, skipped
-groups, the lines around a directive, a snapshot's prefix, `Made` before
-`Mixed` and `Made` only for tokens of the span; every `Ok` is checked
-against `spelled_in`) and `crates/kiln_lex/tests/flags_directives.rs`
-(`lex_line_start`).
+Cost: one entry lookup per end and move of rule 4, and, when step 1
+gives no place, one `editable_range` and a walk of its levels; per
+directive read, one `(Loc, Loc)` row (8 bytes; rows touching the one
+before are joined, so consecutive directive lines are one row), carried
+by a snapshot; and, built on the first query and rebuilt when the record
+grew, a sorted table of every expansion's name location (4 bytes an
+expansion; a replacement-list range must not hold an invocation) and the
+directive rows sorted and joined (8 bytes each), each a binary search per
+query. All are counted in `bytes()`; the query tables are not carried by
+a snapshot (a skipped field). Recording adds no work per output token.
+The query changes no token, diagnostic or `Loc`, and no existing query's
+answer. Tests: `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases
+1–6, 13 and 14 with the place printed, `ID(foo)`, `#define M() a::b::c`,
+a name split by a splice in a `#define`, an argument written in a body,
+file bytes taking in an invocation (`2 + ONE + 4`), an invocation inside
+an argument (`F(F(m) * 4)`), one test for each refusal, directives after
+a literal continued by a splice with blanks or CR LF, after a lone CR,
+after a multi-line comment and after a non-breaking space in each
+spelling, a raw string literal holding `#`, `%:`, a splice before `#`,
+prefixed literals, `??/` in comments, skipped groups, the lines around a
+directive, a snapshot's prefix, `Made` only for an end, and scratch-space
+tokens in whole invocations; every `Ok` is checked against `spelled_in`)
+and `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
 
 ### Shadow preprocessing (WP-3906)
 

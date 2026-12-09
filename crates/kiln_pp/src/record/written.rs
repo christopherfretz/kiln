@@ -4,7 +4,6 @@
 //! are none.
 
 use std::cell::RefMut;
-use std::cmp::Ordering;
 
 use kiln_lex::Punct;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
@@ -50,13 +49,14 @@ pub struct Written {
 /// Why a token span has no [`Written`] range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoWritten {
-    /// The span's tokens are not all written in one place (a parameter
-    /// next to body tokens, an invocation's result next to file text, two
-    /// uses of an argument), or its bytes hold text that is none of its
-    /// tokens (an invocation, `__VA_OPT__`).
+    /// The span's tokens are not written as one run of file bytes: part of
+    /// an invocation's result next to file text, body tokens next to a
+    /// parameter's, part of a replacement list holding an invocation or
+    /// markup, and no end in scratch space.
     Mixed,
-    /// A token of the span is spelled in scratch space (`#`, `##`, a
-    /// builtin, `_Pragma` text, `#embed`).
+    /// Not written as one run of file bytes, and its first or last token
+    /// is spelled in scratch space (`#`, `##`, a builtin, `_Pragma` text,
+    /// `#embed`).
     Made,
     /// The tokens are written outside every source file (the predefines,
     /// the command line, a declaration image, a buffer whose text is not
@@ -74,35 +74,27 @@ pub enum NoWritten {
 }
 
 /// The tables of [`PpRecord::written_range`], built on first use and
-/// rebuilt when the record grew: every expansion's name location (a span's
-/// bytes must not hold an invocation), the directive bytes sorted and
-/// joined, and the output tokens spelled in scratch space by where they
-/// were expanded.
+/// rebuilt when the record grew: every expansion's name location (a
+/// replacement-list range must not hold an invocation), and the directive
+/// bytes sorted and joined.
 #[derive(Debug, Default)]
 pub(super) struct NameIndex {
-    /// `exps`, `dir_bytes` and `made_out` lengths when built.
-    upto: (usize, usize, usize),
+    /// `exps` and `dir_bytes` lengths when built.
+    upto: (usize, usize),
     names: Vec<u32>,
     /// `(lo, hi)` raw file locations, sorted, disjoint.
     dirs: Vec<(u32, u32)>,
-    /// `(expansion location, token location)` raw, sorted.
-    made: Vec<(u32, u32)>,
 }
 
 impl NameIndex {
     pub(super) fn bytes(&self) -> usize {
-        self.names.capacity() * size_of::<u32>()
-            + (self.dirs.capacity() + self.made.capacity()) * size_of::<(u32, u32)>()
+        self.names.capacity() * size_of::<u32>() + self.dirs.capacity() * size_of::<(u32, u32)>()
     }
 }
 
 /// Bound on the argument hops of one query (every hop moves to an older
 /// entry, so a chain is finite; the bound only guards a malformed table).
 const MAX_HOPS: u32 = 4096;
-
-/// Bound on the output tokens spelled in scratch space looked at for one
-/// query (beyond it `Made` is not found and the answer stays `Mixed`).
-const MAX_MADE: usize = 1 << 16;
 
 record_methods! {
     /// The bytes `span`'s tokens are written as, with their place (spec/pp.md
@@ -124,17 +116,36 @@ impl PpRecord {
         if !span.lo.is_valid() || !span.hi.is_valid() || span.lo == span.hi {
             return Err(NoWritten::Unknown);
         }
-        match self.hops(sm, span.lo, span.hi) {
-            Err(NoWritten::Mixed) if self.made_in(sm, span.lo, span.hi) => Err(NoWritten::Made),
-            r => r,
+        // W1: where the tokens are written (an argument's text, a part of a
+        // replacement list, file text); failing that, the file bytes that
+        // `editable_range` gives (taking in whole invocations); failing
+        // that, the refusal.
+        let e = match self.levels(sm, span.lo, span.hi, None) {
+            Ok(w) => return Ok(w),
+            Err(e) => e,
+        };
+        match sm.editable_range(span) {
+            Some(file) => self.levels(sm, span.lo, span.hi, Some(file)),
+            None if e == NoWritten::Mixed && end_made(sm, span.lo, span.hi) => Err(NoWritten::Made),
+            None => Err(e),
         }
     }
 
-    /// The written range of `[lo, hi)`, or why there is none, `Mixed`
-    /// standing for `Made` too when a token of the span is in scratch
-    /// space and no end is.
-    fn hops(&self, sm: &SourceManager, mut lo: Loc, mut hi: Loc) -> Result<Written, NoWritten> {
-        let mut arg = None;
+    /// The written range of `[lo, hi)`. Both ends in one argument use move
+    /// to their immediate spelling (`editable_file_range` rule 4), level by
+    /// level. With `file` (the span's `editable_range`), the walk stops at
+    /// the level where rules 1-3 map the ends to the file, whose bytes are
+    /// `file`; without, it ends in file text or a replacement list, or
+    /// refuses (`Mixed` standing for `Made` too).
+    fn levels(
+        &self,
+        sm: &SourceManager,
+        mut lo: Loc,
+        mut hi: Loc,
+        file: Option<Span>,
+    ) -> Result<Written, NoWritten> {
+        // The argument hops taken, outermost first.
+        let mut hops: Vec<(ExpIx, u32)> = Vec::new();
         for _ in 0..MAX_HOPS {
             if lo > hi
                 && sm.entry_bounds(lo).is_some()
@@ -143,8 +154,20 @@ impl PpRecord {
                 // Inverted in one location space.
                 return Err(NoWritten::Unknown);
             }
-            match (sm.is_macro_loc(lo), sm.is_macro_loc(hi)) {
-                (false, false) => return self.written_file(sm, lo, hi, arg),
+            let (mlo, mhi) = (sm.is_macro_loc(lo), sm.is_macro_loc(hi));
+            if let Some(f) = file {
+                // Rules 1-3 at this level: the ends as file locations.
+                let a = if mlo { sm.file_loc_at_macro_start(lo) } else { Some(lo) };
+                let b = if mhi { sm.file_loc_at_macro_end(hi) } else { Some(hi) };
+                if let (Some(a), Some(b)) = (a, b) {
+                    if (a, b) != (f.lo, f.hi) {
+                        return Err(NoWritten::Unknown);
+                    }
+                    return self.written_file(sm, f.lo, f.hi, self.arg_holding(&hops, f));
+                }
+            }
+            match (mlo, mhi) {
+                (false, false) => return self.written_file(sm, lo, hi, hops.last().copied()),
                 (true, true) => {}
                 (true, false) => return Err(self.end_refusal(sm, lo)),
                 (false, true) => return Err(self.end_refusal(sm, hi)),
@@ -163,12 +186,9 @@ impl PpRecord {
                         return Err(NoWritten::Unknown);
                     };
                     self.check_exp(exp)?;
-                    if a.base == b.base && self.invoked_in(lo, hi) {
-                        return Err(NoWritten::Mixed);
-                    }
                     lo = sm.immediate_spelling_loc(lo);
                     hi = sm.immediate_spelling_loc(hi);
-                    arg = Some((exp, i));
+                    hops.push((exp, i));
                 }
                 (ExpansionKind::Macro { .. }, ExpansionKind::Macro { .. }) if a.base == b.base => {
                     return self.written_body(sm, a.base, lo, hi);
@@ -177,6 +197,16 @@ impl PpRecord {
             }
         }
         Err(NoWritten::Unknown)
+    }
+
+    /// W3: the innermost of the invocations `hops` went through whose
+    /// argument, written in the file, holds the bytes `f`.
+    fn arg_holding(&self, hops: &[(ExpIx, u32)], f: Span) -> Option<(ExpIx, u32)> {
+        hops.iter().rev().copied().find(|&(exp, i)| {
+            self.args(exp)
+                .nth(i as usize)
+                .is_some_and(|a| a.span.lo.is_file() && a.span.lo <= f.lo && f.hi <= a.span.hi)
+        })
     }
 
     /// `Made` or `Unknown` for an end in a made or unrecorded entry.
@@ -243,9 +273,6 @@ impl PpRecord {
         };
         if a >= b || sm.text(file).len() < b as usize {
             return Err(NoWritten::Unknown);
-        }
-        if self.invoked_in(lo, hi) {
-            return Err(NoWritten::Mixed);
         }
         let place = match arg {
             None => Place::File,
@@ -363,18 +390,10 @@ impl PpRecord {
         }
     }
 
-    /// While recording: the token at `at`, expanded at the file location
-    /// `top`, is output and spelled in scratch space.
-    pub(crate) fn push_made_out(&mut self, top: Loc, at: Loc) {
-        if self.is_full() && top.is_file() {
-            self.made_out.push((top, at));
-        }
-    }
-
     /// The tables, brought up to date.
     fn index(&self) -> RefMut<'_, NameIndex> {
         let mut ix = self.written.borrow_mut();
-        let now = (self.exps.len(), self.dir_bytes.len(), self.made_out.len());
+        let now = (self.exps.len(), self.dir_bytes.len());
         if ix.upto.0 != now.0 {
             let mut names: Vec<u32> =
                 self.exps.iter().filter(|x| x.name.is_valid()).map(|x| x.name.to_raw()).collect();
@@ -396,13 +415,6 @@ impl PpRecord {
             dirs.shrink_to_fit();
             ix.dirs = dirs;
         }
-        if ix.upto.2 != now.2 {
-            let mut made: Vec<(u32, u32)> =
-                self.made_out.iter().map(|&(at, t)| (at.to_raw(), t.to_raw())).collect();
-            made.sort_unstable();
-            made.shrink_to_fit();
-            ix.made = made;
-        }
         ix.upto = now;
         ix
     }
@@ -421,65 +433,14 @@ impl PpRecord {
         let p = ix.dirs.partition_point(|&(_, end)| end <= lo.to_raw());
         ix.dirs.get(p).is_some_and(|&(start, _)| start < hi.to_raw())
     }
-
-    /// Whether a token output between the first token of `[lo, hi)` and
-    /// its last (both included) is spelled in scratch space. The output
-    /// order of two tokens is the order of their locations in the first
-    /// entry where the chains of locations they were expanded at part.
-    /// Where that is not known (they part in two entries), the token is
-    /// not counted.
-    fn made_in(&self, sm: &SourceManager, lo: Loc, hi: Loc) -> bool {
-        // A location in the last token: its start is not known.
-        let last = Loc::from_raw(hi.to_raw().wrapping_sub(1));
-        let (Some(lc), Some(hc)) = (chain(sm, lo), chain(sm, last)) else { return false };
-        let (top_lo, top_hi) = (lc[0].to_raw(), hc[0].to_raw());
-        let ix = self.index();
-        let p = ix.made.partition_point(|&(at, _)| at < top_lo);
-        for &(at, tok) in ix.made[p..].iter().take(MAX_MADE) {
-            if at > top_hi {
-                break;
-            }
-            let Some(tc) = chain(sm, Loc::from_raw(tok)) else { continue };
-            if matches!(order(sm, &tc, &lc), Some(Ordering::Greater | Ordering::Equal))
-                && matches!(order(sm, &tc, &hc), Some(Ordering::Less | Ordering::Equal))
-            {
-                return true;
-            }
-        }
-        false
-    }
 }
 
-/// `at` and the locations it was expanded at (the invocation of a
-/// replacement list, the parameter of an argument), outermost (a file
-/// location) first.
-fn chain(sm: &SourceManager, mut at: Loc) -> Option<Vec<Loc>> {
-    let mut v = vec![at];
-    while at.is_macro() {
-        if v.len() > MAX_HOPS as usize {
-            return None;
-        }
-        at = sm.expansion_info(at)?.expansion.lo;
-        if !at.is_valid() {
-            return None;
-        }
-        v.push(at);
-    }
-    v.reverse();
-    Some(v)
-}
-
-/// The output order of two tokens by their [`chain`]s: at the first
-/// location where they differ, when both are in one entry; `Equal` when one
-/// chain starts the other.
-fn order(sm: &SourceManager, x: &[Loc], y: &[Loc]) -> Option<Ordering> {
-    for (&a, &b) in x.iter().zip(y) {
-        if a != b {
-            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-            return sm.same_entry_distance(lo, hi).map(|_| a.cmp(&b));
-        }
-    }
-    Some(Ordering::Equal)
+/// Whether the first or the last token of `[lo, hi)` is spelled in scratch
+/// space.
+fn end_made(sm: &SourceManager, lo: Loc, hi: Loc) -> bool {
+    // A location in the last token: its start is not known.
+    let last = Loc::from_raw(hi.to_raw().wrapping_sub(1));
+    [lo, last].into_iter().any(|l| sm.is_written_in_scratch_space(sm.spelling_loc(l)))
 }
 
 /// Whether every newline of a replacement list's bytes ends a line splice.
