@@ -3061,13 +3061,41 @@ namespace, edit-site, macro-boundary and return-type checks are the
 identifier's, and a comment or macro expansion inside the
 operator-function-id still refuses every form (`TriviaInExtent`,
 `InsideMacroInvocation`). `respell_namespace_declarator_in_place`
-shares these forms. A ptr-operator before the declarator-id
-(`Big &ns::operator<<(...)`) keeps only the unrooted form
-(`UnsupportedForm`), as for an identifier. A class member's operator,
-conversion function, constructor or destructor keeps only the unrooted
-member form (`UnsupportedForm`). Under a non-empty counterfactual,
-both `respell_admissible` and `respell_namespace_declarator_admissible`
-also fail closed with `SignatureUnstable` when any name or construct in
+shares these forms. An explicit specialization of an operator template
+(`template<> bool ns::operator< <int>(...)`) is a specialization target,
+not a redeclaration row, and every form refuses it with `DeclarativeRow`.
+A class member's operator, conversion function, constructor or destructor
+keeps only the unrooted member form (`UnsupportedForm`).
+
+Ptr-operators of the return type may stand between the
+decl-specifier-seq and a namespace function's or variable's qualified
+declarator-id, for an identifier, operator-function-id or
+literal-operator-id (`[dcl.ptr]`, `[dcl.ref]`; WP-4968): each `*` with
+its attributes and cv-qualifiers, and each `&` or `&&` with its
+attributes, as in `Big &ns::operator+=(...)`, `Big *const ns::f()` or
+`Big &[[attr]] ns::f()`. The plain rooted spelling `Big &::ns::f()` does
+not glue, since the ptr-operator separates it from the return type. The
+parenthesized form wraps only the qualified declarator-id and leaves the
+ptr-operators in place: `Big &(::ns::operator+=)(...)`. The trailing
+return moves the decl-specifiers and the ptr-operators together, with
+their cv-qualifiers and attributes, so the replaced span runs from the
+return type to the last ptr-operator: `auto ::ns::operator+=(...) ->
+Big &`. Each relocated ptr-operator word is checked for a macro at the
+insertion point. An attribute argument clause holding a name, a
+pp-number or a literal with a ud-suffix would be looked up after the
+parameters and the declarator's namespace, so the trailing form refuses
+it with `TrailingReturnLookup` (`[[clang::annotate_type("t", N)]]` binds
+a parameter `N`); the parenthesized form keeps it in place. A pointer to
+member (`int X::*ns::f()`), a parenthesized declarator (a function
+returning a pointer to function or a reference to an array,
+`int (*ns::f())(int)`, or `Big &(ns::f)(...)`), an alternative token
+(`bitand`), a vendor qualifier, and any ptr-operator before a class
+member's declarator-id keep only the unrooted form (`UnsupportedForm`);
+a comment or macro expansion among the ptr-operators refuses the rooted
+forms with `TriviaInExtent` or `InsideMacroInvocation`.
+
+Under a non-empty counterfactual, both `respell_admissible` and
+`respell_namespace_declarator_admissible` also fail closed with `SignatureUnstable` when any name or construct in
 a kept namespace-scope function or function-template declarator's own
 signature (template head, return type, parameter types, trailing return,
 exception specification, or requires-clauses; outside default arguments

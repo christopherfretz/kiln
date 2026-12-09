@@ -71,22 +71,23 @@ int main() {
 ";
 
 /// `(written declarator-id, operator or literal suffix, relocated return)`.
-/// A declarator with a ptr-operator before its declarator-id (`Big &op`)
-/// keeps only the unrooted form, as for an identifier (`UnsupportedForm`).
+/// `None` would mean only the unrooted form certifies. Since WP-4968 a
+/// ptr-operator before the declarator-id (`Big &op`) moves with the return
+/// type, written here with no space: `auto::legacy::...` (see wp4968.rs).
 const OPERATORS: [(&str, Result<OverloadedOperator, &str>, Option<&str>); 5] = [
     ("detail::operator+", Ok(OverloadedOperator::Plus), Some("Big")),
     ("detail::operator-", Ok(OverloadedOperator::Minus), Some("Big")),
     ("detail::operator==", Ok(OverloadedOperator::EqualEqual), Some("bool")),
-    ("detail::operator<<", Ok(OverloadedOperator::LessLess), None),
+    ("detail::operator<<", Ok(OverloadedOperator::LessLess), Some("Big &")),
     ("detail::operator\"\"_big", Err("_big"), Some("Big")),
 ];
 
-fn offsets(fe: &FrontEnd<'_, '_>, span: Span) -> Range<usize> {
+pub(super) fn offsets(fe: &FrontEnd<'_, '_>, span: Span) -> Range<usize> {
     let off = |loc| usize::try_from(fe.sm.offset_of(loc).unwrap().1).unwrap();
     off(span.lo)..off(span.hi)
 }
 
-fn apply_edits(source: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+pub(super) fn apply_edits(source: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
     edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then(b.0.end.cmp(&a.0.end)));
     let mut out = source.to_owned();
     for (range, text) in edits {
@@ -131,7 +132,7 @@ fn form_edits(
 
 /// Compiles and runs `source` with `clang++-<compat>` (skipped when absent),
 /// or checks that clang rejects it.
-fn clang(scratch: &Scratch, label: &str, source: &str, compat: u8, accept: bool) {
+pub(super) fn clang(scratch: &Scratch, label: &str, source: &str, compat: u8, accept: bool) {
     let path = scratch.write(&format!("{label}-{compat}.cpp"), source);
     let exe = path.with_extension("run");
     let compiler = format!("clang++-{compat}");
@@ -163,11 +164,11 @@ fn operator_name(ast: &Ast, name: Result<OverloadedOperator, &str>) -> DeclName 
 
 /// The first declaration of the entity `declared` redeclares (its template
 /// for a function template's pattern).
-fn entity(ast: &Ast, declared: DeclId) -> DeclId {
+pub(super) fn entity(ast: &Ast, declared: DeclId) -> DeclId {
     ast.first(ast.described_template(declared).unwrap_or(declared))
 }
 
-fn detail_member(ast: &Ast, path: [&str; 2], name: DeclName) -> DeclId {
+pub(super) fn detail_member(ast: &Ast, path: [&str; 2], name: DeclName) -> DeclId {
     let detail = ns(ast, &path);
     let found = ast.lookup_local(detail, name).single().unwrap_or_else(|| panic!("{name:?}"));
     ast.first(found)
@@ -332,7 +333,7 @@ fn ambiguous_detail_operator_declarators_take_rooted_forms() {
         assert!(edited[2].contains(
             "template<class T> auto ::legacy::detail::operator-(const Big &a, T b) -> Big {"
         ));
-        assert!(edited[2].contains("Big &legacy::detail::operator<<(Big &a, int b) {"));
+        assert!(edited[2].contains("auto::legacy::detail::operator<<(Big &a, int b) -> Big & {"));
         assert!(
             edited[2]
                 .contains("auto ::legacy::detail::operator\"\"_big(unsigned long long v) -> Big {")
