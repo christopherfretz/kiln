@@ -152,6 +152,15 @@ quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:919 clang 19 ends `for (usi
 quirk tests/conformance/stmt.pre/p2360-for-probe.cpp:261 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:283 clang 19 gives `if (using U = long; ...)` DeclStmt an invalid end
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:334 clang 19 gives `switch (using V = int; ...)` DeclStmt an invalid end
+# A direct-initialization `Res v(0, rm())` / `Res v{0, rm()}` in a class
+# template whose argument calls a member of the current instantiation
+# through an implicit `this`: kiln binds the constructor at definition
+# (the call is not type-dependent, [temp.dep.expr]/5) and its
+# CXXConstructExpr begins at the variable's name, as clang's does once
+# resolved; clang 19 and 22 take the call as type-dependent and keep an
+# unresolved ParenListExpr / InitListExpr beginning at the `(` / `{`.
+quirk tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp:1205 clang keeps `v(0, rm())` unresolved (a dependent implicit-`this` call)
+quirk tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp:1395 clang keeps `v{0, rm()}` unresolved (a dependent implicit-`this` call)
 # A `~decltype(...)` destructor name: clang 19 ends the member access
 # at the `~`.
 quirk tests/conformance/written_refs/destructor-written-types.cpp:1917 clang 19 ends `iv.~decltype (iv)` at the `~`
