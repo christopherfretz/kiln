@@ -158,7 +158,6 @@
 141:30-141:31  expr  'N' -> N@139:46 in=ClassNttp::v@141:26
 141:32-141:33  member  'x' -> (dependent) in=ClassNttp::v@141:26
 141:32-141:33  member  'x' -> n1::S::x@15:9 spec=ClassNttp<n1::A, S{42}>::v@141:26
-141:32-141:33  member  'x' -> n1::S::x@15:9 key=var-init:ClassNttp::v@141:26<n1::A, n1::S{42}>
 143:25-143:27  nns  'n1' -> n1@12:11 in=static_assert@143:1 routes=ord(::->n1@12:11)
 143:29-143:30  type  'A' -> n1::A@13:8 q=143:25 in=static_assert@143:1 routes=qual(n1@12:11->n1::A@13:8)
 143:15-143:24  nns  'ClassNttp' -> ClassNttp@140:8 in=static_assert@143:1
@@ -168,7 +167,6 @@ keys  key=alias:ProbeAlias@55:7<Bad> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=alias:ProbeAlias@55:7<Bad> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0
 keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
-keys  key=constexpr-body:fn_explicit@83:15<n1::A, '\x00'> rows=0 unaccounted=0
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
@@ -234,7 +232,6 @@ keys  key=sat:ProbeSat@49:9<n1::A> rows=0 unaccounted=0
 keys  key=sat:ProbeSat@49:9<n1::A> root[0]=requires { }
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> rows=0 unaccounted=0
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> root[0]=Integral<decltype(0)>
-keys  key=var-init:ClassNttp::v@141:26<n1::A, n1::S{42}> rows=1 unaccounted=0
 token-less  29:31  builtin-conversion -> (builtin) in=NT@30:8 spec=NT@30:8 how=builtin
 token-less  32:35  builtin-conversion -> (builtin) in=NT::n@32:31 how=builtin
 token-less  49:46  builtin-conversion -> (builtin) in=ProbeSat@49:9 spec=ProbeSat@49:9 how=builtin

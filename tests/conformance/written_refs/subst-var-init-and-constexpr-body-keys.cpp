@@ -2,145 +2,142 @@
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: subst-var-init-and-constexpr-body-keys.refs
-// WP-4996: SubstKind::VarInit and SubstKind::ConstexprBody keys close
-// dependent-value accounts on traits whose static member initializers probe
-// overload resolution (sizeof(test<T>(nullptr)) == 1) or whose base-clauses
-// call dependent constexpr helpers (noexcept(...)), while failing closed when
-// an initializer or constexpr body depends on unrecorded evaluation.
+// WP-4996: Positive Stage-1 reductions for SubstKind::VarInit (R1 sizeof
+// probe) and SubstKind::ConstexprBody (R2 noexcept of a fixed functor call),
+// covering partial-specialization providers, explicit-specialization functors,
+// missing-provider attempt-edge delegation, and warm-path reads.
 
 template <class T, T v>
 struct IC {
   static constexpr T value = v;
 };
-template <bool B, class T = void>
-struct EI {};
+
 template <class T>
-struct EI<true, T> {
+struct remove_ref {
   using type = T;
 };
+template <class T>
+struct remove_ref<T &> {
+  using type = T;
+};
+template <class T>
+struct remove_ref<T &&> {
+  using type = T;
+};
+template <class T>
+struct remove_cv {
+  using type = T;
+};
+template <class T>
+struct remove_cv<const T> {
+  using type = T;
+};
+template <class T>
+using decay_t = typename remove_cv<typename remove_ref<T>::type>::type;
 
 template <class T>
 T &&declval() noexcept;
 
-// --- Shape 1: static member SFINAE probe (success and failure, cold and warm) ---
-struct Stream {};
-Stream &operator<<(Stream &, int);
+// --- R1: has_format_provider / uses_format_provider ---
+template <class T, T>
+struct SameType;
+
+struct OutStream {};
+struct StrView {};
+
+template <class T, class Enable = void>
+struct format_provider;
+
+template <>
+struct format_provider<int> {
+  static void format(const int &, OutStream &, StrView);
+};
+
+template <class P>
+struct format_provider<P *> {
+  static void format(P *const &, OutStream &, StrView);
+};
+
+struct Missing {};
 
 template <class T>
-struct has_stream {
+class has_format_provider {
+ public:
+  using Decayed = decay_t<T>;
+  typedef void (*Sig)(const Decayed &, OutStream &, StrView);
+
   template <class U>
-  static char test(decltype(declval<Stream &>() << declval<U>(), 0) *);
+  static char test(SameType<Sig, &U::format> *);
   template <class U>
   static double test(...);
-  static bool const value = (sizeof(test<T>(static_cast<int *>(nullptr))) == 1);
+
+  static bool const value =
+      (sizeof(test<format_provider<Decayed>>(0)) == 1);
 };
 
 template <class T>
-struct uses_stream : IC<bool, has_stream<T>::value> {};
-
-// Deferred inline constexpr static member form.
-template <class T>
-struct has_stream_ce {
-  template <class U>
-  static char test(decltype(declval<Stream &>() << declval<U>(), 0) *);
-  template <class U>
-  static double test(...);
-  static constexpr bool value = (sizeof(test<T>(static_cast<int *>(nullptr))) == 1);
-};
+struct uses_format_provider : IC<bool, has_format_provider<T>::value> {};
 
 template <class T>
-struct uses_stream_ce : IC<bool, has_stream_ce<T>::value> {};
+struct uses_format_provider2 : IC<bool, has_format_provider<T>::value> {};
 
-// Variable template form.
-template <class T>
-inline constexpr bool has_stream_v = has_stream<T>::value;
+// Warm path: form test<format_provider<int>> from an unrelated use before
+// has_format_provider<const int &>::value is evaluated.
+using PreFormedTest =
+    decltype(has_format_provider<const int &>::template test<
+             format_provider<int>>(0));
 
-template <class T>
-struct uses_stream_v : IC<bool, has_stream_v<T>> {};
+// Pointer (partial specialization), integer (explicit specialization + warm
+// test specialization), and missing provider (attempt-edge delegation).
+static_assert(uses_format_provider<const char *const &>::value);
+static_assert(uses_format_provider<const int &>::value);
+static_assert(!uses_format_provider<const Missing &>::value);
 
-// Warm instantiation before uses_stream<long>.
-constexpr bool warm_stream_long = has_stream<long>::value;
+// Warm path: second read of the same traits.
+static_assert(uses_format_provider2<const char *const &>::value);
+static_assert(uses_format_provider2<const int &>::value);
+static_assert(!uses_format_provider2<const Missing &>::value);
 
-struct NoStream {};
-
-template <class T, typename EI<uses_stream<T>::value>::type * = nullptr>
-int pick_stream(T) {
-  return 1;
-}
-template <class T, typename EI<!uses_stream<T>::value>::type * = nullptr>
-int pick_stream(T) {
-  return 2;
-}
-
-int s_ok = pick_stream(1);
-int s_fail = pick_stream(NoStream{});
-int s_warm = pick_stream(1L);
-static_assert(uses_stream_ce<int>::value);
-static_assert(!uses_stream_ce<NoStream>::value);
-static_assert(uses_stream_v<int>::value);
-static_assert(!uses_stream_v<NoStream>::value);
-
-// --- Shape 2: constexpr helper calling noexcept(...) (0/1/2 args, throwing/nothrow) ---
-struct InvokeTag {};
+// --- R2: libstdc++ 14 __call_is_nt / __call_is_nothrow reduction ---
+struct InvokeOther {};
 
 template <class Fn, class... Args>
-constexpr bool call_is_nt(InvokeTag) {
+constexpr bool call_is_nt(InvokeOther) {
   return noexcept(declval<Fn>()(declval<Args>()...));
 }
 
 template <class Fn, class... Args>
-struct call_is_nothrow : IC<bool, call_is_nt<Fn, Args...>(InvokeTag{})> {};
+struct call_is_nothrow : IC<bool, call_is_nt<Fn, Args...>(InvokeOther{})> {};
 
-struct NoThrowFn {
-  void operator()(int) const noexcept;
+template <class Fn, class... Args>
+struct call_is_nothrow2 : IC<bool, call_is_nt<Fn, Args...>(InvokeOther{})> {};
+
+template <class T>
+struct Hash;
+
+template <>
+struct Hash<int> {
+  unsigned long operator()(int) const noexcept;
 };
-struct ThrowFn {
-  void operator()(int) const;
+
+template <>
+struct Hash<long> {
+  unsigned long operator()(long) const;
 };
+
 struct ZeroArgNt {
   void operator()() const noexcept;
 };
+
 struct TwoArgNt {
-  void operator()(int, double) const noexcept;
+  int operator()(int, double) const noexcept;
 };
 
-static_assert(call_is_nothrow<NoThrowFn, int>::value);
-static_assert(!call_is_nothrow<ThrowFn, int>::value);
+static_assert(call_is_nothrow<const Hash<int> &, const int &>::value);
+static_assert(!call_is_nothrow<const Hash<long> &, const long &>::value);
 static_assert(call_is_nothrow<ZeroArgNt>::value);
 static_assert(call_is_nothrow<TwoArgNt, int, double>::value);
 
-// --- Fail-closed controls ---
-// 1. Callee inside noexcept(...) has a dependent noexcept(expr) specifier.
-template <class T>
-struct DepNoexcept {
-  void operator()(int) const noexcept(sizeof(T) == 4);
-};
-static_assert(call_is_nothrow<DepNoexcept<int>, int>::value);
-
-// 2. Constexpr helper with a discarded if-constexpr branch.
-template <class T>
-constexpr bool if_ce_helper() {
-  if constexpr (sizeof(T) == 4) {
-    return sizeof(has_stream<T>::template test<T>(nullptr)) == 1;
-  } else {
-    return sizeof(has_stream<T>::template test<T>(nullptr)) == 1;
-  }
-}
-template <class T>
-struct uses_if_ce : IC<bool, if_ce_helper<T>()> {};
-static_assert(uses_if_ce<int>::value);
-
-// 3. Static member initializer calling a dependent constexpr constructor.
-template <class T>
-struct DepCtor {
-  int k;
-  constexpr DepCtor()
-      : k(sizeof(has_stream<T>::template test<T>(nullptr)) == 1 ? 1 : 0) {}
-};
-template <class T>
-struct has_ctor_init {
-  static constexpr bool value = DepCtor<T>{}.k == 1;
-};
-template <class T>
-struct uses_ctor_init : IC<bool, has_ctor_init<T>::value> {};
-static_assert(uses_ctor_init<int>::value);
+// Warm path: second read of the same constexpr-body traits.
+static_assert(call_is_nothrow2<const Hash<int> &, const int &>::value);
+static_assert(!call_is_nothrow2<const Hash<long> &, const long &>::value);

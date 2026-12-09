@@ -165,7 +165,6 @@
 93:43-93:44  type  'T' -> T@93:16 in=x@93:45
 93:57-93:66  expr  'check_adl' -> (dependent) in=call_adl@93:34 def=0+adl
 93:57-93:66  expr  'check_adl' -> adl_ns::check_adl@91:16 spec=call_adl<adl_ns::S>@93:34 how=adl adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=adl-ns(adl_ns@89:11->adl_ns::check_adl@91:16)
-93:57-93:66  expr  'check_adl' -> adl_ns::check_adl@91:16 key=constexpr-body:call_adl@93:34<adl_ns::S> how=adl adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=adl-ns(adl_ns@89:11->adl_ns::check_adl@91:16)
 93:67-93:68  expr  'x' -> x@93:45 in=call_adl@93:34
 94:51-94:59  expr  'call_adl' -> (dependent) in=ImpureAdlBase@94:26 def=1+adl
 94:51-94:59  expr  'call_adl' def=call_adl@93:34
@@ -234,8 +233,9 @@ keys  key=base-clause:ExprBase@29:26<int> rows=1 unaccounted=0
 keys  key=base-clause:ExprBase@29:26<int> root[0]=BoolBase<(int(-1) < int(0))>
 keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=0
 keys  key=base-clause:FinalBase@26:26<Final> root[0]=BoolBase<__is_final(Final)>
-keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=0
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> root[0]=BoolBase<call_adl(adl_ns::S{})>
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> unaccounted-misses=1
 keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0
 keys  key=base-clause:NestedValBase@38:26<Final> root[0]=BoolBase<!EmptyBase<Final>::value>
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> rows=0 unaccounted=0
@@ -246,7 +246,6 @@ keys  key=base-clause:SizeBase@18:26<int> rows=0 unaccounted=0
 keys  key=base-clause:SizeBase@18:26<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
 keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0
 keys  key=base-clause:TrivBase@28:26<Empty> root[0]=BoolBase<__is_trivially_copyable(Empty)>
-keys  key=constexpr-body:call_adl@93:34<adl_ns::S> rows=1 unaccounted=0
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26

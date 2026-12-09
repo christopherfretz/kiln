@@ -73,17 +73,19 @@ keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> rows=1 unaccount
 keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> root[0]=In::v
-keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> unaccounted-misses=1
+keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> root[0]=In::v
-keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> unaccounted-misses=1
+keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> root[0]=Tr<N::X>::value
+keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> unaccounted-misses=1
 keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> root[0]=Constant<N::X>::value
 keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> root[0]=requires (S<N::X> u) { }
-keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> root[0]=Tr<N::X>::value
-keys  key=var-init:S::In::v@constraint-dependent-initializer.h:5:37<N::X> rows=0 unaccounted=0
-keys  key=var-init:Tr::value@constraint-dependent-initializer.h:3:53<N::X> rows=0 unaccounted=0
+keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> unaccounted-misses=1

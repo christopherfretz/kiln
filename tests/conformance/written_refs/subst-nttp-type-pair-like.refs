@@ -107,5 +107,3 @@ keys  key=partial:HasPairGate@58:8<int, int, void> place=unplaced reason=unrecor
 keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
-keys  key=var-init:IsDef::value@20:27<NoDef> rows=0 unaccounted=0
-keys  key=var-init:IsDef::value@20:27<int> rows=0 unaccounted=0

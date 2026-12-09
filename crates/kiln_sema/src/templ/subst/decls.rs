@@ -591,7 +591,7 @@ impl Substituter<'_, '_, '_> {
                 let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
                 let ok = concrete.is_some_and(|c| !self.sema.is_pure_var_init(init, Some(c)));
                 if ok && let Some(c) = concrete {
-                    self.sema.note_expr_eval_deps_for_scope(ks, c);
+                    self.sema.close_var_init_scope(ks, v, init, c);
                 }
                 self.sema.key_scope_close_as(
                     ks,

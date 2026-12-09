@@ -21,8 +21,6 @@
 32:59-32:65  expr  'select' def=r::select@27:29 udir=r@30:1
 32:59-32:65  expr  'select' -> l::select@26:29 spec=use<int>@32:33 udir=l@29:1 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29)
 32:59-32:65  expr  'select' -> r::select@27:29 spec=use<long>@32:33 udir=r@30:1 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29)
-32:59-32:65  expr  'select' -> l::select@26:29 key=constexpr-body:use@32:33<int> udir=l@29:1 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29)
-32:59-32:65  expr  'select' -> r::select@27:29 key=constexpr-body:use@32:33<long> udir=r@30:1 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29)
 32:66-32:67  expr  't' -> t@32:39 in=use@32:33
 33:15-33:18  expr  'use' -> use<int>@32:33 found=use@32:33 in=static_assert@33:1 adl-ns= routes=ord(::->use@32:33)
 33:30-33:33  expr  'use' -> use<long>@32:33 found=use@32:33 in=static_assert@33:1 adl-ns= routes=ord(::->use@32:33)
@@ -40,8 +38,6 @@
 44:8-44:11  redecl  'Tag' -> redeclared::Tag@43:8 in=redeclared::Tag@44:8
 46:1-46:11  nns  'redeclared' -> redeclared@42:11 in=same_tag@46:17 routes=ord(::->redeclared@42:11)
 46:13-46:16  type  'Tag' -> redeclared::Tag@43:8 q=46:1 in=same_tag@46:17 routes=qual(redeclared@42:11->redeclared::Tag@44:8)
-keys  key=constexpr-body:use@32:33<int> rows=1 unaccounted=0
-keys  key=constexpr-body:use@32:33<long> rows=1 unaccounted=0
 keys  key=partial:C@36:26<int, void> rows=1 unaccounted=0
 keys  key=partial:C@36:26<int, void> place=written:template@39:1
 keys  key=partial:C@36:26<int, void> place=unplaced reason=unrecorded-selection

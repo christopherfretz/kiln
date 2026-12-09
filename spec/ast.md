@@ -12712,7 +12712,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   chain, or hits a walk/completeness limit, the caller fails closed with a
   miss, and impure dependent constexpr calls or initializers inside the
   base-clause itself charge misses on the `BaseClause` key unless delegated.
-  For `VarInit` and `ConstexprBody` (WP-4996), when a concrete static data
+  For `VarInit` and `ConstexprBody` (WP-4996;
+  `docs/design/wp-4996-keys-default-deny.md`), when a concrete static data
   member or variable template specialization instantiates a non-pure
   value-dependent initializer (`Substituter::var_init_with_place`,
   `RegionPart::VarInit` recorded by `Sema::note_var_init_region`), or when a
@@ -12720,29 +12721,96 @@ Over-reporting is acceptable; under-reporting is a defect.
   function with a dependent body is instantiated for constant evaluation
   (`instantiate_function_spec_definition` / `Substituter::function_def`,
   `RegionPart::ConstexprBody` recorded by `Sema::note_constexpr_body_region`),
-  it records its lookup rows, sub-substitutions, and evaluation dependencies
-  under `accounts_for_dependent_values` with an empty root while remaining
+  it records its lookup rows and sub-substitutions under
+  `accounts_for_dependent_values` with an empty root while remaining
   transparent to `SelectionHome` (its expressions and declarations stay in
-  their enclosing entity home so selection places are undisturbed). Close
-  accounting inspects the instantiated initializer/body and fails closed on
-  dependent `noexcept(expr)`/`Deferred` callees inside `noexcept(...)`
-  (including implicit or defaulted special members whose base classes,
-  non-static fields, temporary destructors, or dependent default member
-  initializers carry a dependent exception specification),
-  non-fixed-layout `sizeof`/`alignof` operands, user-defined or constructor
-  conversions, variable templates with partial specializations, indirect or
-  virtual evaluated calls, dependent constructors/default member initializers,
-  unlinked dependent `constexpr` calls, and unlinked dependent variable
-  initializers. Member-class fallbacks require a `CXXRecord` parent that is
-  not a member class template specialization and whose selected partial
-  specialization has no miss (preventing key collisions across enclosing
-  template arguments), and variable-template `VarInit` identities exclude
-  explicit specializations and templates with partial specializations. A `VarInit` or `ConstexprBody` key commits only when its
-  own completeness account is `0` (withheld otherwise), and is never treated
-  as `linked-trivial`; any enclosing `Satisfaction`, `PartialMatch`,
-  `DefaultArg`, `NttpType`, `BaseClause`, `VarInit`, or `ConstexprBody` key
-  (including accepted omitted function-template defaults via
-  `DeducedDefaultAttempt`) that reads the variable or evaluates the
+  their enclosing entity home so selection places are undisturbed).
+  Close accounting uses **default-deny proof rules**: a `VarInit` or
+  `ConstexprBody` key is complete **only** when its whole initializer (for
+  `VarInit`) or its single `return <expr>;` body (for `ConstexprBody`, where
+  both pattern and concrete bodies are single-statement `CompoundStmt`s
+  containing one `ReturnStmt` with an operand and no `ParmVar` reference) is
+  built strictly from pure dependent value forms (`is_pure_dependent_value_expr`
+  with `closed = Some(ks)`) plus the closed proof rules **R1** and **R2**
+  below; every other form, including any future expression or statement form,
+  charges one miss. Each listed form proves that every consulted fact is
+  either (a) a row or linked delegation of the key, (b) written on the
+  declaration of a row entity with no substitution in between
+  (`exc_spec_is_fixed`), or (c) a property of non-templated code and builtin
+  types only, relying outside the key's own extent on (P1) selected
+  specialization rows in `specs()` and (P2) committed failed `Deduction` /
+  `PartialMatch` / `BaseClause` keys reached via attempt edges:
+  - **R1 (`VarInit`, `sizeof(CALL)`):** both pattern and concrete nodes are
+    `sizeof` over an expression operand whose unwrapped operand (after
+    `ParenExpr`) is a `CallExpr` where (1) the concrete callee is a direct
+    `DeclRefExpr` to a static member function or specialization of a static
+    member function template `M` owned by the variable's owning class `C`,
+    recorded in a row of the scope, with the pattern callee unqualified or
+    naming `C`; (2) every member of `C` with `M`'s name is a static member
+    function or static member function template passing `signature_is_inert`
+    (with `&Q::id` / `Q::id` allowed only for the selected candidate or a
+    failed candidate delegated via a committed `Deduction` key whose function
+    rows all satisfy `exc_spec_is_fixed`); (3) every explicit template
+    argument on the pattern callee is a type passing `inert_type`; (4) every
+    concrete argument is a literal under `ParenExpr`, safe builtin implicit
+    casts (`is_safe_builtin_cast`), or `static_cast` with a safe builtin cast
+    kind to an inert type, with no `CXXDefaultArgExpr` and argument count
+    matching `F`'s parameters (or `>=` when variadic); (5) every concrete
+    parameter type (reference-stripped) is a non-record type and the call's
+    type satisfies `type_has_fixed_layout`; and (6) every function-valued
+    declaration template argument reachable in `F`'s concrete parameter and
+    return types satisfies `exc_spec_is_fixed`.
+  - **R2 (`ConstexprBody`, `noexcept(E)`):** the unwrapped operand (after
+    `ParenExpr`) is a `CXXOperatorCallExpr` for `operator()` or
+    `CXXMemberCallExpr` naming `operator()` where (1) the selected callee `f`
+    is a non-template, non-static member function recorded in a row of the
+    scope; (2) the object expression (after `ParenExpr` / `NoOp` qualification
+    cast) is declval-shaped (zero-arg direct `CallExpr` to a specialization of
+    a namespace-scope function template with one inert type argument `X` whose
+    type and value category match `X&&` after reference collapsing, with
+    `exc_spec_is_fixed`) and its cv/ref-stripped type is a non-templated
+    record `R` directly declaring at least one `operator()` with all
+    `operator()` members plain non-template non-static methods; (3) every call
+    argument (paired with pattern args, including a pack expansion) is
+    declval-shaped or a literal under safe builtin implicit casts only, with
+    cv/ref-stripped arithmetic, `nullptr_t`, or pointer-to-arithmetic-or-void
+    type, and argument count equals `f`'s non-variadic parameter count; (4)
+    the call's type is a reference or non-class type (no temporary
+    destructor); (5) `exc_spec_is_fixed` holds for `f` and every declval-shaped
+    callee; and (6) no other expression node kind appears under the operand.
+  - **Shared default-deny predicates:** `inert_type` accepts only
+    non-instantiation-dependent types, `TemplateTypeParm`, pointers,
+    references, `Paren`, `ExtQual`, `Typedef`, `Using`, `Elaborated`,
+    `SubstTemplateTypeParm`, `PackExpansion`, `DependentName` over an inert
+    qualifier, and `TemplateSpecialization` of a declared class or alias
+    template with inert type/pack/literal/`NonTypeTemplateParm` arguments (and
+    `&Q::id` / `Q::id` with inert `Q` when permitted by R1); `signature_is_inert`
+    requires no requires-clause, no defaulted/constrained template parameters,
+    no template template parameters, non-dependent NTTP types, no function
+    default arguments, `None`/`BasicNoexcept`/`Nothrow` exception spec, inert
+    return type, and reference-stripped parameters that are either
+    non-dependent non-record types or pointers to inert types;
+    `exc_spec_is_fixed` rejects constructors, destructors, implicit/defaulted
+    functions, and `Deferred`/`DependentNoexcept` specs, requiring every
+    templated declaration along `f`'s pattern chain to have
+    `None`/`Nothrow`/`DynamicNone`/`NothrowAttr`/`BasicNoexcept` (non-templated
+    declarations also accept non-dependent `NoexceptExpr`); a non-templated
+    record has a definition and enclosing contexts with no `DEPENDENT_CTX`, no
+    `instantiated_from`, no non-explicit `spec_info`, and no enclosing
+    function/closure.
+  Key identity (`var_init_key_identity_with_pattern`,
+  `constexpr_body_key_identity`) rejects explicit specializations,
+  `instantiated_from(info.template).is_some()` (member function/variable
+  templates of class template specializations and friend function templates),
+  variable templates with partial specializations or partial-derived
+  specializations, member-class parents that are member class template
+  specializations or have an accepted partial with a miss, and nesting deeper
+  than one non-template member class. A `VarInit` or `ConstexprBody` key
+  commits only when its own completeness account is `0` (withheld otherwise),
+  and is never treated as `linked-trivial`; any enclosing `Satisfaction`,
+  `PartialMatch`, `DefaultArg`, `NttpType`, `BaseClause`, `VarInit`, or
+  `ConstexprBody` key (including accepted omitted function-template defaults
+  via `DeducedDefaultAttempt`) that reads the variable or evaluates the
   `constexpr` call delegates to the committed key (`SubstDelegation`) when
   present with a numeric account, and otherwise fails closed with a miss.
   Callers binding a specialization selected from a non-structural partial

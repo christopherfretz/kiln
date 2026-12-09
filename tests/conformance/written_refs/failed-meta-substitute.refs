@@ -773,12 +773,6 @@ kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_o
 27:60-27:65  type  'Empty' -> Empty@11:8 in=static_assert@27:1
 keys  key=alias:AliasType@12:25<Empty> rows=1 unaccounted=0 failed
 keys  key=alias:AliasType@12:25<Empty> fail=sema_typename_nested_not_found at=12:49
-keys  key=constexpr-body:std::basic_string_view::data@kiln_meta.h:107:22<char8_t> rows=0 unaccounted=0
-keys  key=constexpr-body:std::basic_string_view::data@kiln_meta.h:107:22<char> rows=0 unaccounted=0
-keys  key=constexpr-body:std::basic_string_view::size@kiln_meta.h:108:23<char8_t> rows=0 unaccounted=0
-keys  key=constexpr-body:std::basic_string_view::size@kiln_meta.h:108:23<char> rows=0 unaccounted=0
-keys  key=constexpr-body:std::meta::exception::__copy@kiln_meta.h:204:18<char8_t> rows=0 unaccounted=0
-keys  key=constexpr-body:std::meta::exception::__copy@kiln_meta.h:204:18<char> rows=0 unaccounted=0
 keys  key=default:DefaultType@13:54<Empty>#1 rows=1 unaccounted=0 failed
 keys  key=default:DefaultType@13:54<Empty>#1 fail=sema_typename_nested_not_found at=13:41
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 rows=0 unaccounted=0
