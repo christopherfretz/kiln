@@ -721,7 +721,9 @@ impl Parser<'_, '_> {
         let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
             base_colon = self.loc();
+            let base_wmark = self.s.ast.written_refs.len() as u32;
             self.parse_base_clause(r, &mut bases, record_clauses.then_some(&mut base_items));
+            self.s.note_base_clause_region(r, base_wmark);
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);

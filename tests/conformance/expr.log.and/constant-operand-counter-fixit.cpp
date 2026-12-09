@@ -1,8 +1,8 @@
-// [expr.log.and], [cpp.predefined] (WP-4976): clang-parity diagnostic
-// fix-its (`Sema::file_fixits`) map through `editable_range_raw` (skipping
-// rule 6's volatile `_Pragma` / `__COUNTER__` refusal), so
-// `-Wconstant-logical-operand` keeps its removal fix-it on `x && __COUNTER__`
-// and `x && NEXT` as clang 19 and 22 do (spec/sema.md §7.10.1).
+// [expr.log.and], [cpp.predefined] (WP-4976): `-Wconstant-logical-operand`
+// on `x && __COUNTER__` and `x && NEXT` warns as clang 19 and 22 do. This
+// case checks the diagnostics only; the removal fix-its (mapped through
+// `editable_range_raw`, skipping rule 6's volatile refusal) are checked in
+// the kiln_driver test `fixits_over_counter_like_clang` (spec/sema.md §7.10.1).
 //@ strict-diags
 //@ diag: 18:12 warning "use of logical '&&' with constant operand"
 //@ diag: 18:12 note "use '&' for a bitwise operation"

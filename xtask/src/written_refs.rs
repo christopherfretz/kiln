@@ -90,6 +90,7 @@ pub(crate) struct KindStats {
     pub reason_deleg_default: u64,
     pub reason_deleg_nttp: u64,
     pub reason_deleg_attempt: u64,
+    pub reason_deleg_base: u64,
     pub reason_ttp_head: u64,
     pub reason_nttp_type: u64,
     pub reason_reach_short: u64,
@@ -851,6 +852,7 @@ impl CensusReport {
                     "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
                     "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
                     "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
+                    "unlinked_base" => attempt.reason_deleg_base = v.parse().unwrap_or(0),
                     "failed" => attempt.failed = v.parse().unwrap_or(0),
                     "rejected" => attempt.rejected = v.parse().unwrap_or(0),
                     "diverged" => attempt.diverged = v.parse().unwrap_or(0),
@@ -881,6 +883,7 @@ impl CensusReport {
             st.reason_deleg_default += unlinked_default;
             st.reason_deleg_nttp += unlinked_nttp;
             st.reason_deleg_attempt += attempt.reason_deleg_attempt;
+            st.reason_deleg_base += attempt.reason_deleg_base;
             st.failed += attempt.failed;
             st.rejected += attempt.rejected;
             st.diverged += attempt.diverged;
@@ -993,6 +996,9 @@ impl CensusReport {
             }
             if st.reason_deleg_attempt != 0 {
                 let _ = write!(out, "  delegation:attempt {}", st.reason_deleg_attempt);
+            }
+            if st.reason_deleg_base != 0 {
+                let _ = write!(out, "  delegation:base-clause {}", st.reason_deleg_base);
             }
             out.push('\n');
             let _ = write!(
@@ -1242,6 +1248,7 @@ impl CensusReport {
                         "delegation:default" => st.reason_deleg_default = v,
                         "delegation:nttp" => st.reason_deleg_nttp = v,
                         "delegation:attempt" => st.reason_deleg_attempt = v,
+                        "delegation:base-clause" => st.reason_deleg_base = v,
                         "ttp-head" => st.reason_ttp_head = v,
                         "nttp-type" => st.reason_nttp_type = v,
                         "reach-short" => st.reason_reach_short = v,
@@ -1335,6 +1342,7 @@ impl CensusReport {
                 ("delegation:default", got.reason_deleg_default, base.reason_deleg_default),
                 ("delegation:nttp", got.reason_deleg_nttp, base.reason_deleg_nttp),
                 ("delegation:attempt", got.reason_deleg_attempt, base.reason_deleg_attempt),
+                ("delegation:base-clause", got.reason_deleg_base, base.reason_deleg_base),
                 ("diverged", got.diverged, base.diverged),
                 ("ttp-head", got.reason_ttp_head, base.reason_ttp_head),
                 ("nttp-type", got.reason_nttp_type, base.reason_nttp_type),
