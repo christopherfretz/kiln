@@ -336,6 +336,19 @@ pub(crate) struct CarriedLookupCheck {
     pub(crate) recorded: u32,
 }
 
+/// A failed deduction or partial specialization match that is neither
+/// committed as a key nor charged to an enclosing key (verifier-only,
+/// WP-4979).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DroppedAttempt {
+    /// `Deduction` or `PartialMatch`.
+    pub(crate) kind: SubstKind,
+    /// The function template or partial specialization (first declaration).
+    pub(crate) template: DeclId,
+    /// Where the attempt was made.
+    pub(crate) loc: Loc,
+}
+
 #[derive(Debug)]
 pub(crate) struct FailedAttemptCheck {
     pub(crate) owner: DeclId,
@@ -566,6 +579,11 @@ pub(crate) struct KeyScopes {
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
     /// discarded attempts (WP-4670 PR 5).
     pub(crate) non_attempt_spec_misses: Option<FxHashSet<(DeclId, Loc)>>,
+    /// Verifier-only ledger of failed function template deductions and
+    /// partial specialization matches that buffered evidence but lost their
+    /// key to a recording gap and had no enclosing key to charge (WP-4979):
+    /// the attempt is lost.
+    pub(crate) dropped_attempts: Option<Vec<DroppedAttempt>>,
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
@@ -892,6 +910,7 @@ impl Sema<'_, '_> {
         self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
+        self.key_scopes.dropped_attempts = verify.then(Vec::new);
         if !verify {
             self.key_scopes.shadow_failed_repeats.clear();
         }
@@ -1213,6 +1232,36 @@ impl Sema<'_, '_> {
             .scopes
             .get(id.0 as usize)
             .is_some_and(|s| !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+    }
+
+    /// Whether open scope `id` can lose its key only to a recording gap
+    /// (WP-4979): it buffered evidence, and none of the reasons that make an
+    /// attempt's result unfit for a key applies — a new closure (`!stable`),
+    /// a diagnosed error, the instantiation depth limit, dependent `args`, a
+    /// shadow replay, or the attempt-key table limit (§18.14.12). Such an
+    /// attempt that still commits no key must charge its caller.
+    pub(crate) fn key_scope_droppable(
+        &self,
+        id: KeyScopeId,
+        stable: bool,
+        args: Option<ArgListId>,
+    ) -> bool {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
+        let dependent = args.is_some_and(|a| {
+            self.ast
+                .types
+                .arg_list_flags(a)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        });
+        has_evidence
+            && stable
+            && !dependent
+            && !s.shadow_dependent
+            && !self.inst.fatal
+            && self.diags.error_count() == s.errors
+            && self.key_scopes.shadow_alias_replays == 0
+            && !self.ast.written_refs.subst_attempt_limit_reached()
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -5731,6 +5780,28 @@ impl Sema<'_, '_> {
         self.key_scope_records(id).then(|| self.key_scope_mark_for(id))
     }
 
+    /// A failed `kind` attempt (`Deduction` or `PartialMatch`) of
+    /// `template` at `loc` buffered evidence but lost its key to a recording
+    /// gap (§18.14.12): its caller's answer depends on a run nobody can read, so
+    /// the caller is charged a miss. With no recording caller the attempt is
+    /// lost, a verifier fault (WP-4979).
+    pub(crate) fn note_dropped_attempt(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        caller: Option<KeyScopeMark>,
+        loc: Loc,
+    ) {
+        let charged = caller.is_some_and(|m| {
+            self.key_scopes.scopes.get(m.index as usize).is_some_and(|s| s.serial == m.serial)
+                && self.key_scope_records(KeyScopeId(m.index))
+        });
+        self.note_rejected_deduction_miss(caller);
+        if !charged && let Some(v) = &mut self.key_scopes.dropped_attempts {
+            v.push(DroppedAttempt { kind, template, loc });
+        }
+    }
+
     /// The rejected deduction's evidence cannot commit with its own key.
     /// Charge its caller once unless another miss already reached that key.
     pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
@@ -7065,6 +7136,68 @@ mod tests {
                 extra: unit.raw(),
             };
             assert!(!s.is_errored_written_substitution(Some(other)));
+        });
+    }
+
+    /// WP-4979: a failed deduction or partial match that reached written
+    /// names but committed no key must be charged to a recording enclosing
+    /// key. With no caller (the old behaviour for a failure inside a qualified
+    /// dependent template-id) the verifier fails; a recording caller is
+    /// charged one miss instead and the verifier stays quiet.
+    #[test]
+    fn verifies_dropped_attempts_are_charged() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("d.cpp", "f(1);".to_owned()).unwrap();
+            let loc = s.diags.sm().loc(f, 0);
+            let loc2 = s.diags.sm().loc(f, 2);
+            let ft = dummy_fn_template(s, 1);
+            s.set_verify_written_substitutions(true);
+
+            // Neither committed nor charged: both kinds fault.
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, loc);
+            s.note_dropped_attempt(SubstKind::PartialMatch, ft, None, loc2);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "expected two dropped-attempt faults: {diags:?}");
+            assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(diags[0].message.contains("failed deduction attempt"), "{diags:?}");
+            assert!(diags[1].message.contains("failed partial specialization match"));
+            assert!(diags.iter().all(|d| d.message.contains("charged no enclosing key")));
+
+            // A recording enclosing key is charged exactly one miss per mark.
+            s.key_scopes.dropped_attempts = Some(Vec::new());
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, ft, ft, Loc::INVALID));
+            let outer = s.key_scope_open(SubstKind::PartialMatch, ft, args, 0, Some(args)).unwrap();
+            let mark = s.key_scope_mark();
+            assert!(mark.is_some());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            assert_eq!(s.key_scopes.scopes[outer.0 as usize].misses, 1);
+            let _ = s.key_scope_close(outer, false);
+            s.pop_inst_frame();
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty(), "a charged caller accounts the attempt");
+
+            // A stale mark (its scope closed) charges nothing, so it faults.
+            assert!(s.key_scopes.scopes.get(outer.0 as usize).is_none());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, s.diags.sm().loc(f, 4));
+            assert_eq!(s.key_scopes.dropped_attempts.as_ref().map(Vec::len), Some(1));
+            s.report_written_ref_faults();
+            assert_eq!(sink.take().len(), 1, "a stale caller mark must not hide a drop");
+        });
+
+        // Outside verifier mode nothing is collected.
+        with_diagnostics(|s, sink| {
+            let ft = dummy_fn_template(s, 1);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, Loc::INVALID);
+            assert!(s.key_scopes.dropped_attempts.is_none());
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
         });
     }
 

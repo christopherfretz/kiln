@@ -12935,7 +12935,20 @@ replay failure on a semantically completed alias, dependent arguments, a
 `SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
 per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 `1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
-prevent committing an attempt key. A `Failed` key carries its reached rows
+prevent committing an attempt key. A failed nested-name-specifier component
+whose qualifier chain was fully bound at the definition (every component
+recorded with its entity and none dependent, such as `::lib::id<...>` or
+`lib::O::In<...>` wrapping a failed `typename C::iterator`) is not an
+unsupported lookup: the failure was recorded at the inner entry, so the
+attempt keeps its scope and commits the same key as the unqualified
+spelling (WP-4979). A dependent field designator that fails in SFINAE
+(a non-aggregate, or no such field) records an unresolved designator row in
+the attempt's key rather than poisoning it. A failed `Deduction` or
+`PartialMatch` attempt whose scope buffered evidence (a row, delegation or
+miss) but commits no key although none of a new closure, a diagnosed error,
+the depth limit, dependent arguments, a shadow replay or the attempt-key
+table limit applies — that is, it lost its key to a recording gap such as a
+poisoned scope — charges one miss to its recording enclosing key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field records the
@@ -13118,7 +13131,10 @@ from the row store (committed `WrittenRefs` rows and open committing `KeyScope`
 buffers) rather than reading `recorded_lookups` or `charged_lookups`—and actual
 `WrittenRefs` rows/`SpecMiss` entries without consulting `kept_reached`); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
-them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
+them; reports such a key-less failed `Deduction` or `PartialMatch` attempt
+(evidence buffered, withheld only by a recording gap) that charged no
+recording enclosing key, since at top level nothing reads it (WP-4979); and
+shadow-compares `Skip` repeats of committed failed `PartialMatch`,
 `Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,
 repeat-only or reordered delegations, or omitted non-`Deduction` delegations
 (e.g. `census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
