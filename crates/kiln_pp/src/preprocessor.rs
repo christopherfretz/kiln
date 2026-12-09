@@ -752,6 +752,9 @@ pub struct Preprocessor<'a, 'd> {
     /// The `Eod` location of the directive finished last (its logical
     /// line's newline, or the end of the file).
     pub(crate) dir_end: Loc,
+    /// While recording (`Full`): the start of the line of the directive
+    /// being read, recorded with its end when it finishes (invalid: none).
+    pub(crate) rec_dir_start: Loc,
     /// While recording: the inclusion row of the directive being read,
     /// whose end is set when it finishes (`u32::MAX`: none), and the
     /// expansion count before its operand was expanded (`u32::MAX`: none or
@@ -874,6 +877,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_pragma: u32::MAX,
             rec_scratch_depth: 0,
             dir_end: Loc::INVALID,
+            rec_dir_start: Loc::INVALID,
             rec_inc: u32::MAX,
             rec_inc_exp0: u32::MAX,
             rec_import_at: Loc::INVALID,
@@ -1556,6 +1560,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         };
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
+            self.rec_made_out(t.span.lo);
         }
         if self.macro_history.is_some()
             && t.span.lo.is_macro()
@@ -1679,9 +1684,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     }
 
     /// Starts reading a directive line in the top file frame (after its
-    /// `#`): the lexer yields `Eod` at the end of the line; comments are
-    /// not returned.
-    pub(crate) fn start_directive(&mut self) {
+    /// first token at `at`, the `#`): the lexer yields `Eod` at the end of
+    /// the line; comments are not returned.
+    pub(crate) fn start_directive(&mut self, at: Loc) {
+        self.rec_dir_start = self.rec_line_start(at);
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.lx.set_in_directive(true);
             f.lx.set_keep_comments(false);
@@ -1727,6 +1733,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
+        self.rec_directive_end(eod.span.lo, true);
         let digest_override = self.pending_dir_digest_override.take();
         if let Some((hash_loc, kind, active)) = self.pending_dir_obs.take() {
             self.record_observed_directive(hash_loc, eod.span.lo, kind, active, digest_override);
@@ -1756,11 +1763,78 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = false;
         let keep = self.lex_opts.keep_comments;
+        let mut end = Loc::INVALID;
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.lx.set_in_directive(false);
             f.lx.set_mode(kiln_lex::LexMode::Normal);
             f.lx.set_keep_comments(keep);
+            end = f.base.with_offset(f.lx.offset());
         }
+        self.rec_directive_end(end, false);
+    }
+
+    /// While recording (`Full`): the token at the macro location `at` is
+    /// output; one spelled in scratch space is kept for written ranges.
+    fn rec_made_out(&mut self, at: Loc) {
+        if !self.rec_full() {
+            return;
+        }
+        let sm = self.sm;
+        if sm.is_written_in_scratch_space(sm.spelling_loc(at)) {
+            let top = sm.expansion_loc(at);
+            if let Some(r) = self.record.as_deref_mut() {
+                r.push_made_out(top, at);
+            }
+        }
+    }
+
+    /// While recording (`Full`): the start of the line holding the first
+    /// token of a directive at `at`, lexed from the top file frame (spec/pp.md
+    /// "Written ranges"); `at` itself when the lexer has gone past its line.
+    fn rec_line_start(&self, at: Loc) -> Loc {
+        if !self.rec_full() || !at.is_file() {
+            return Loc::INVALID;
+        }
+        match self.cur_file_ref() {
+            Some(f) if self.sm.same_entry_distance(f.base, at).is_some() => {
+                match at.to_raw().checked_sub(f.base.to_raw()) {
+                    Some(off) => f.base.with_offset(f.lx.line_start().min(off)),
+                    None => at,
+                }
+            }
+            _ => at,
+        }
+    }
+
+    /// While recording: the directive being read ends at `end`, its `Eod`
+    /// (`nl`: the line terminator there is the directive's too) or the end
+    /// of a module directive. Its bytes from its line's start are recorded.
+    fn rec_directive_end(&mut self, end: Loc, nl: bool) {
+        let start = std::mem::replace(&mut self.rec_dir_start, Loc::INVALID);
+        if start.is_valid() {
+            let end = self.dir_line_end(start, end, nl);
+            if let Some(r) = self.record.as_deref_mut() {
+                r.push_directive_bytes(start, end);
+            }
+        }
+    }
+
+    /// The end of directive bytes from `start` to `end` in one file: past
+    /// the line terminator at `end` when `nl`; when `end` is not in
+    /// `start`'s entry, that entry's end.
+    pub(crate) fn dir_line_end(&self, start: Loc, end: Loc, nl: bool) -> Loc {
+        if !end.is_valid() || self.sm.same_entry_distance(start, end).is_none() {
+            return self.sm.entry_bounds(start).map_or(start, |(_, last)| last);
+        }
+        let Some((file, off)) = self.sm.offset_of(end).filter(|_| nl) else { return end };
+        let t = self.sm.text(file).as_bytes();
+        let off = off as usize;
+        let n = match (t.get(off), t.get(off + 1)) {
+            (Some(b'\r'), Some(b'\n')) => 2,
+            (Some(b'\n' | b'\r'), _) => 1,
+            _ => 0,
+        };
+        end.with_offset(n)
     }
 
     /// Pushes `t` back onto the top file frame.

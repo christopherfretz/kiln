@@ -363,9 +363,12 @@ at the placeholder keyword while satisfaction errors point at
 `NewExtra::type_loc` (`tests/pch_snapshot.rs`
 `pch_snapshot_preserves_constrained_new_auto_locs`).
 
-Version 291 (WP-4966) adds `PpRecord::written`, the name index of
-`PpRecord::written_range` (spec/pp.md "Written ranges"), built on first
-use and not written (`#[snap(skip)]`); the encoded bytes are unchanged.
+Version 291 (WP-4966) adds to `PpRecord`, for `PpRecord::written_range`
+(spec/pp.md "Written ranges"): `dir_bytes`, the bytes of every directive
+read and of every skipped group, written (one `(Loc, Loc)` row each, so a
+span in a restored prefix that meets a directive is `Directive`); and
+`made_out` (the output tokens spelled in scratch space) and `written`
+(the query tables), not written (`#[snap(skip)]`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

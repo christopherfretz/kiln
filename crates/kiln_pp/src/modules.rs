@@ -584,7 +584,7 @@ impl Preprocessor<'_, '_> {
     /// whose next token is `kw` (`module` / `import`) if `t` is `export`;
     /// queues its marker and performs the import.
     pub(crate) fn module_directive(&mut self, t: Token, export: bool, import: bool) {
-        self.start_directive();
+        self.start_directive(t.span.lo);
         if self.record.is_some() {
             self.rec_import_at = t.span.lo;
         }

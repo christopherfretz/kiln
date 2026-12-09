@@ -366,7 +366,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `DiagId::sema_new_returns_null`.
 /// Version 290 (WP-4913) adds `ConceptState::new_auto_locs` for constrained
 /// placeholder `new`-expression keyword locations across PCH restore.
-/// Version 291 (WP-4966) adds the skipped `PpRecord::written` name index.
+/// Version 291 (WP-4966) adds `PpRecord::dir_bytes` (the directive bytes)
+/// and the skipped `PpRecord::made_out` and `PpRecord::written`.
 pub(crate) const FORMAT_VERSION: u32 = 291;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

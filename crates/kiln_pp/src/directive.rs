@@ -126,7 +126,7 @@ impl<'a> Preprocessor<'a, '_> {
         crate::profile::count!(directives);
         self.dir_hash = hash.span.lo;
         self.note_directive_site(hash.span.lo);
-        self.start_directive();
+        self.start_directive(hash.span.lo);
         // For include-guard detection: were tokens read before this
         // directive? (Its own tokens count as read from here on.)
         let read_before = self.cur_file_ref().is_none_or(|f| f.mi.read_any);
@@ -180,6 +180,8 @@ impl<'a> Preprocessor<'a, '_> {
             self.emit(Diag::new(DiagId::pp_embedded_directive_ext, name.tok.span));
         }
         if self.opts.asm && !imacros && self.asm_passthrough(&name, dir) {
+            // Text, not a directive: its tokens are output.
+            self.rec_dir_start = Loc::INVALID;
             self.pending_dir_obs = None;
             self.asm_reinject(hash, name);
             return;
@@ -1645,7 +1647,7 @@ impl Preprocessor<'_, '_> {
                     continue;
                 }
             }
-            self.start_directive();
+            self.start_directive(t.span.lo);
             let name = PpTok::new(self.lex_raw_from(top));
             let dir = self.dir_of(&name);
             if self.opts.record_directives {
@@ -1740,6 +1742,14 @@ impl Preprocessor<'_, '_> {
         }
         self.quiet_lex = old_q;
         let end = self.cur_file_ref().map_or(start, |f| f.base.with_offset(f.lx.offset()));
+        if self.rec_full() {
+            // No token of a skipped group is output: its bytes are the
+            // directives' (spec/pp.md "Written ranges").
+            let hi = self.dir_line_end(start, end, false);
+            if let Some(r) = self.record.as_deref_mut() {
+                r.push_directive_bytes(start, hi);
+            }
+        }
         self.callbacks.source_range_skipped(Span::new(start, end));
     }
 

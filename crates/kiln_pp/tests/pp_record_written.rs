@@ -10,9 +10,10 @@ use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::{
-    MemoryResolver, NoWritten, Place, PpOptions, PpRecord, PpRecordScope, Preprocessor, SpelledIn,
-    Written,
+    MemoryResolver, NoWritten, Place, PpOptions, PpRecord, PpRecordScope, Preprocessor,
+    RecordCarry, SpelledIn, Written,
 };
+use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager, Span};
 
 /// One run's record and the tokens the parser got, `(span, spelling)`.
@@ -37,16 +38,21 @@ fn with_opts<R>(src: &str, cfg: impl FnOnce(&mut PpOptions), f: impl FnOnce(&Run
     let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
     pp.set_include_resolver(Box::new(MemoryResolver::new()));
     pp.enter_main_file(main);
+    let toks = tokens(&sm, &mut pp);
+    let rec = pp.record().expect("recording is on");
+    f(&Run { sm: &sm, interner: &interner, rec, toks: &toks })
+}
+
+/// The tokens to the end of the main file, `(span, spelling)`.
+fn tokens(sm: &SourceManager, pp: &mut Preprocessor<'_, '_>) -> Vec<(Span, String)> {
     let mut toks = Vec::new();
     loop {
         let t = pp.next();
         if t.kind == TokKind::Eof {
-            break;
+            return toks;
         }
-        toks.push((t.span, kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned()));
+        toks.push((t.span, kiln_lex::spelling(sm, &t, pp.lex_options()).into_owned()));
     }
-    let rec = pp.record().expect("recording is on");
-    f(&Run { sm: &sm, interner: &interner, rec, toks: &toks })
 }
 
 fn with_record<R>(src: &str, f: impl FnOnce(&Run<'_>) -> R) -> R {
@@ -433,18 +439,17 @@ fn directive_line_after_comment_and_cr() {
     }
 }
 
-/// The directive-line scan against the constructs that carry or end a
-/// line: a raw string literal holding newlines and a `#` (its C reading
-/// is followed too), a line comment ending in a splice, a `%:` directive,
-/// a CR in a block comment, a splice right before `#`, prefixed literals.
+/// The directives the preprocessor read, against the constructs that
+/// carry or end a line: a raw string literal holding newlines and a `#`
+/// (one token, no directive), a line comment ending in a splice, a `%:`
+/// directive, a CR in a block comment, a splice right before `#`, prefixed
+/// literals.
 #[test]
 fn directive_lines_adversarial() {
     let src = "const char* s = R\"(\n#define Q\n)\"; int a = b::c;\n";
     with_record(src, |r| {
         assert_eq!(r.written("b", 0, 3), "file `b::c`");
-        // In C, `"(` is a literal to the line's end and the `#define` is
-        // a directive: refused.
-        assert_eq!(r.written("const", 0, 6), "Directive");
+        assert_eq!(r.written("const", 0, 6), "file `const char* s = R\"(\n#define Q\n)\"`");
     });
     let src = "int a = 1; // c \\\n#define Q 1\nint v = Q;\n";
     with_record(src, |r| {
@@ -488,4 +493,154 @@ int u[] = {P, b};
         assert_eq!(r.written("a", 2, 5), "Made");
         assert_eq!(r.written("a", 3, 3), "Mixed");
     });
+}
+
+/// `Directive`: white space the lexer skips before a `#` keeps the line
+/// start, a non-breaking space written as itself or as a universal
+/// character name in each spelling ([lex.charset]).
+#[test]
+fn directive_after_unicode_white_space() {
+    for ws in ["\u{a0}", "\\U000000A0", "\\u{a0}", "\\N{NO-BREAK SPACE}"] {
+        let src = format!("int a = b\n{ws}#define Q 1\n+ c;\n");
+        with_record(&src, |r| {
+            assert_eq!(r.toks[r.find("b", 0) + 1].1, "+", "{ws:?}: the `#define` is a directive");
+            assert_eq!(r.written("b", 0, 3), "Directive", "{ws:?}");
+            assert_eq!(r.written("c", 0, 1), "file `c`", "{ws:?}");
+        });
+    }
+}
+
+/// A `??/` in a comment changes nothing (no trigraph is read there).
+#[test]
+fn trigraph_in_a_comment() {
+    for src in ["/* a ??/ */ int x;\n", "// a ??/ b\nint x;\n"] {
+        with_record(src, |r| assert_eq!(r.written("x", 0, 1), "file `x`", "{src:?}"));
+    }
+}
+
+/// `Directive`: the bytes of a skipped group, and of the directives in it,
+/// are a directive's (no token of them is output).
+#[test]
+fn skipped_group_bytes() {
+    let src =
+        "int a = b\n#if 0\nint z;\n#define Q\n#endif\n+ c;\n#if 1\nint d;\n#else\ny\n#endif\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("b", 0, 3), "Directive");
+        assert_eq!(r.written("c", 0, 1), "file `c`");
+        assert_eq!(r.written("d", 0, 1), "file `d`");
+        for needle in ["z;", "Q", "y"] {
+            let at = bytes_span(r, src, needle);
+            assert_eq!(r.show(r.rec.written_range(r.sm, at)), "Directive", "{needle}");
+        }
+    });
+}
+
+/// A directive's bytes run from the start of its line through its line
+/// terminator: the lines before and after it are file text, and a span
+/// ending before the line's terminator or starting after it does not meet
+/// it (replacing it removes or joins no directive line).
+#[test]
+fn directive_line_bounds() {
+    let src = "int v = a;\n  /* c */ #define Q 1\nint w = b;\n#define R";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 0, 2), "file `a;`");
+        assert_eq!(r.written("int", 1, 1), "file `int`");
+        assert_eq!(r.written("b", 0, 2), "file `b;`");
+        assert_eq!(r.written("a", 0, 4), "Directive");
+        for needle in ["  /* c", "c */", "\nint w"] {
+            let at = bytes_span(r, src, needle);
+            assert_eq!(r.show(r.rec.written_range(r.sm, at)), "Directive", "{needle:?}");
+        }
+    });
+}
+
+/// W2: `Made` only when a token of the span is in scratch space. A token
+/// made in scratch space and dropped (an argument whose parameter is not
+/// used) is none of the span's: `Mixed` for the invocation in the bytes,
+/// in the file and in a body. A scratch token after the first token of the
+/// span in the invocation holding it, or before the last, is in the span.
+#[test]
+fn made_only_for_tokens_in_the_span() {
+    let src = "\
+#define K(x) 0
+#define USE(x) K(x)
+#define CAT(a, b) a ## b
+#define DROP(x)
+#define N a, USE(__LINE__), b
+int a, b, xy;
+int v[] = {a, USE(__LINE__), b};
+int w[] = {a, USE(CAT(x,y)), b};
+int u[] = {N};
+int t[] = {a, DROP(__LINE__), b};
+";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 1, 5), "Mixed");
+        assert_eq!(r.written("a", 2, 5), "Mixed");
+        assert_eq!(r.written("a", 3, 5), "Mixed");
+        assert_eq!(r.written("a", 4, 4), "Mixed");
+    });
+    let src = "\
+#define CAT(a, b) a ## b
+#define Q a CAT(x,y)
+#define P CAT(x,y) a
+int a, b, xy;
+int w[] = {Q, b};
+int u[] = {b, P};
+";
+    with_record(src, |r| {
+        assert_eq!(r.written("a", 1, 4), "Made");
+        assert_eq!(r.written("b", 2, 4), "Made");
+        assert_eq!(r.written("b", 2, 3), "Made");
+        assert_eq!(r.written("a", 1, 1), "body 0..0 of Q `a`");
+    });
+}
+
+/// A PCH snapshot carries the directive bytes: a span in the prefix that
+/// meets a directive is `Directive`, one that does not is `Unknown` (a
+/// restored prefix has no written range), and the main file read after
+/// the restore is answered as usual.
+#[test]
+fn directive_bytes_carried_by_a_snapshot() {
+    let opts = || {
+        let mut o = PpOptions::new(Std::Cxx26);
+        PREDEFINES.clone_into(&mut o.predefines);
+        o.main_is_header = true;
+        o.pp_record = true;
+        o
+    };
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts());
+    pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    let prefix = "int a = b\n#define Q 1\n+ c;\nint d;\n";
+    pp.enter_main_file(sm.add_virtual("prefix.h", prefix.to_owned()).unwrap());
+    let mut toks = tokens(&sm, &mut pp);
+    pp.end_main_file().unwrap();
+    let mut we = Writer::new();
+    engine.snap_put(&mut we).unwrap();
+    let mut w = Writer::new();
+    pp.snap_put(&mut w).unwrap();
+    pp.snap_put_record(&mut w);
+    let (snap_engine, snap_pp) = (we.into_bytes(), w.into_bytes());
+
+    let interner: Interner = from_bytes(&to_bytes(&interner)).unwrap();
+    let sm: SourceManager = from_bytes(&to_bytes(&sm)).unwrap();
+    let mut engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    engine.snap_restore(&mut Reader::new(&snap_engine)).unwrap();
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts());
+    pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    let mut r = Reader::new(&snap_pp);
+    pp.snap_restore(&mut r).unwrap();
+    assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let main = sm.add_virtual("t.cpp", "int e = f\n#undef Q\n+ g; int h;\n".into()).unwrap();
+    pp.enter_next_main_file(main).unwrap();
+    toks.extend(tokens(&sm, &mut pp));
+    let rec = pp.record().unwrap();
+    let r = Run { sm: &sm, interner: &interner, rec, toks: &toks };
+    assert_eq!(r.written("b", 0, 3), "Directive");
+    assert_eq!(r.written("d", 0, 1), "Unknown");
+    assert_eq!(r.written("f", 0, 3), "Directive");
+    assert_eq!(r.written("h", 0, 1), "file `h`");
 }

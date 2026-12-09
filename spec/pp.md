@@ -2264,18 +2264,15 @@ or `Place::Body { def, toks: (first, last) }`.
   bytes are the only written copy of the span's tokens.
 - **W2.** The span's tokens must be written in one place, as
   themselves. Refusals, `NoWritten`:
-  - `Made`: a token of the span is spelled in scratch space (a `#` or
-    `##` result, a builtin's, `_Pragma` text, `#embed` bytes). Known
-    when an end is; when a replacement-list range holds a `#` or `##`
-    operation (an operand or operator of a paste, a `#` of a
-    function-like macro); and when an invocation written inside the
-    bytes, or in the file wholly between the invocations holding the
-    two ends, made a token in scratch space (in its result or in a
-    nested invocation's, all of which reach the span):
-    `{a, __LINE__, b}`, `a::CAT(x,y)::c`. Checked before `Mixed`. A
-    scratch token made by an invocation that holds an end of the span
-    may lie outside the span, so such a span is `Mixed` unless an end is
-    in scratch space.
+  - `Made`: a token of the span (an output token from the first through
+    the last) is spelled in scratch space (a `#` or `##` result, a
+    builtin's, `_Pragma` text, `#embed` bytes): an end
+    (`CAT(L, v)`), or one between (`{a, __LINE__, b}`,
+    `a::CAT(x,y)::c`, `q #x r` of a replacement list, `a xy , b` from
+    `#define Q a CAT(x,y)` in `{Q, b}`). Checked before `Mixed`. A token
+    made in scratch space that is not output (an argument dropped by
+    `#define K(x) 0` in `USE(__LINE__)` with `#define USE(x) K(x)`, a
+    pasted name invoked) is none of the span's: `Mixed`.
   - `Mixed`: the tokens are not all written in one place (`legacy::T`
     with `T` a parameter; `NS::f` with `#define NS a`; the two uses of
     `TWICE(x) x + x`; argument tokens next to body tokens), or the bytes
@@ -2286,26 +2283,24 @@ or `Place::Body { def, toks: (first, last) }`.
   - `NotAFile`: the bytes are not a source file's (the predefines and
     `<command line>`, a declaration image, a buffer whose text is not the
     file's, a definition that `spelled_in` gives `Outside` for).
-  - `Directive`: the bytes meet a directive line ("Directive lines"
-    below: they hold its `#`, or they start on it), a replacement-list
-    range holds a newline that is not a splice (a block comment across
-    lines), or an argument hop or the body is an expansion flagged
-    `IN_DIRECTIVE`.
+  - `Directive`: the file bytes meet a directive's bytes or a skipped
+    group's ("Directive bytes" below), a replacement-list range holds a
+    newline that is not a splice (a block comment across lines), or an
+    argument hop or the body is an expansion flagged `IN_DIRECTIVE`.
   - `Regrouped`: an argument hop goes through an expansion flagged
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
-    a restored snapshot prefix; a macro entry the record did not see made;
-    bytes of `File` or `Arg` text where the directive-line scan could not
-    tell (below).
+    a restored snapshot prefix (that is not `Directive`); a macro entry
+    the record did not see made.
 
   Order: `Unknown` for the record and span; then, end by end and hop by
   hop, `Made` or `Unknown` for an end, `Regrouped` and `Directive` for a
   hop's expansion; then for file bytes `Made` (scratch space), `Mixed`
-  (ends in two file entries), `Unknown` (snapshot prefix), `NotAFile`,
-  `Directive` and `Unknown` of the directive-line scan, `Made`, `Mixed`
-  (an invocation in the bytes); for a body range
-  `NotAFile`, `Made`, `Mixed`, then `Directive` for a newline.
+  (ends in two file entries), `Directive`, `Unknown` (snapshot prefix),
+  `NotAFile`, `Mixed` (an invocation in the bytes); for a body range
+  `NotAFile`, `Mixed`, then `Directive` for a newline. Every `Mixed` is
+  `Made` when a token of the span is in scratch space.
 - **W3.** `Arg.exp` is the innermost invocation written in that file
   whose argument holds the bytes: the last argument hop, whose argument
   is written in the file (`ID(ID(L::v))` gives the inner `ID`;
@@ -2317,52 +2312,73 @@ or `Place::Body { def, toks: (first, last) }`.
 - **W4.** The place agrees with `spelled_in` of every token of the span:
   `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes.
 
-**Directive lines.** Which bytes of a file are on a directive line is
-found by one scan of the whole file, as the lexer reads it
-(`record/written/lines.rs`), so that a logical line is known from its
-true start: a `#` after a block comment begun on an earlier line
-(`/*` newline `*/ #ifdef FOO`) starts a directive. Line terminators are
-LF, CR and CR LF; a splice is `\`, horizontal white space and a
-terminator (LF CR and CR LF count as one), everywhere but inside a raw
-string literal, including inside string and character literals and line
-comments; a literal ends at a terminator; only a block comment, a raw
-string literal and a splice carry a logical line past a terminator. A
-directive line runs from its `#` (or `%:`, `??=`, both counted as `#`;
-from the splices before it, where the lexer starts the token) to the
-terminator ending its logical line. Lexing depends on options the
-record does not keep: raw string literals (C++11, GNU C99, `$` `@` `` ` ``
-delimiters only in C++26), digit separators (C++14, C23), `//` in strict
-C89 (`//*` compiling, every `//` in `-E`), header-names after `include`,
-`include_next`, `import`, `embed`, `__has_include(` and `__has_embed(`,
-an unterminated or empty literal in assembler-with-cpp (its quote alone),
-`$` and non-ASCII characters (white space, or in an identifier or a
-pp-number). Where one of them could change what follows, every reading
-is followed (readings that meet again are joined), and a byte is on a
-directive line when it is in any reading. A `??/` (outside comments) or
-`??'` (outside comments and header-names), whose reading with trigraphs
-on differs, makes the rest of the file from the start of its logical
-line unknown, and so do more than 64 readings at once. The scan was
-checked against the lexer under eight option sets (C++26, C++11, C++03
-with trigraphs, strict C89 compiling and `-E`, GNU C99, C23,
-assembler-with-cpp) on random text built from the constructs above: no
-byte on a directive line was missed.
+**Directive bytes.** The preprocessor records the bytes of each
+directive it reads, as it reads it (not by lexing the text again): from
+the start of the directive's line, just after the last line terminator
+the lexer skipped as white space (LF, CR, CR LF; one in a block comment,
+a literal or a line splice continues the line), so the blanks, comments
+(`/*` newline `*/ #ifdef FOO`), line splices and white-space characters
+(U+00A0 as itself or as a universal character name) before its `#` or
+`%:` are in; through its `Eod` and the line terminator there (the
+terminator ends the directive's line: replacing bytes that hold it
+joins the next line to the directive). A module directive's run to the
+end of its `;`. Every directive the preprocessor recognizes is recorded:
+conditionals, `#include`, `#embed`, `#define`, `#pragma`, `#line`,
+`#error`, `#warning`, null and unknown directives, those met in a
+skipped group, and those in macro arguments; a line passed through as
+text in assembler-with-cpp is not. The bytes of a skipped group, from the
+`#` of the directive that starts skipping to the end of the one that
+ends it, are recorded too: no token of them is output. A span's bytes
+start at its first token and end at the end of its last, so bytes that
+end on the line before a directive or start on the line after it do not
+meet it (nor join, nor remove, a directive line); the span's first token
+in a directive meets it. Where the lexer has read past a directive's
+line when it starts (a token pushed back), its bytes start at its `#`.
+The bytes are carried by a PCH snapshot (a span in the restored prefix
+meeting them is `Directive`; one that does not is `Unknown`). Every
+source file whose text a `File` or `Arg` answer gives was read by this
+record or the restored one: the predefines, the command line and
+declaration images are `NotAFile`, and a prefix whose record was not
+carried is `Unknown`.
 
-Cost: one entry lookup per end and argument hop; a binary search in a
-sorted table of every expansion's name location and index (8 bytes an
-expansion) and a bit per expansion telling whether it or a nested one
-made a token in scratch space, built on the first query and rebuilt
-when expansions or entries were added since; and, per file queried, the
-directive lines (8 bytes each), scanned on its first query (linear in
-the file; a few ms a MB). All are counted in `bytes()` and not carried
-by a snapshot (the field is skipped). The query changes no token,
-diagnostic or `Loc`, and no existing query's answer. Tests:
+**Output tokens in scratch space.** With recording on (`Full`), every
+output token whose spelling is in scratch space is kept with the file
+location it was expanded at, in output order (not carried by a
+snapshot). A span holds one when its location chain (the token's
+location, the location it was expanded at, outward to a file location)
+is ordered between the chains of the span's first token and of its last:
+compared at the first location where two chains differ, when both are
+in one entry (the order of a replacement list, an argument's tokens at
+their parameter's use, an invocation's result at its name). When two
+chains part in two entries the order is not known and the token is not
+counted (`Mixed`, not `Made`).
+
+Cost: one entry lookup per end and argument hop; per directive read,
+one `(Loc, Loc)` row (8 bytes; rows touching the one before are joined,
+so consecutive directive lines are one row), carried by a snapshot; per
+output token spelled in scratch space, one 8-byte row and a lookup of
+its spelling while recording (only for tokens from macros, beside
+`SourceManager::record_macro_output`); and, built on the first query
+and rebuilt when the record grew, a sorted table of every expansion's
+name location (4 bytes an expansion), the directive rows sorted and
+joined, and the scratch-space rows sorted by where they were expanded
+(8 bytes each), each a binary search per query, with the location
+chains of the scratch-space rows within the span's outermost
+invocations compared (at most 65536). All are counted in `bytes()`; the
+query tables and the scratch-space rows are not carried by a snapshot
+(skipped fields). The query changes no token, diagnostic or `Loc`, and
+no existing query's answer. Tests:
 `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases 1–6, 13 and 14
 with the place printed, `ID(foo)`, `#define M() a::b::c`, a name split
 by a splice in a `#define`, an argument written in a body, one test for
-each refusal, directive lines after a literal continued by a splice
-with blanks or CR LF, after a lone CR and after a multi-line comment,
-the constructs above, and `Made` before `Mixed`; every `Ok` is checked
-against `spelled_in`) and the unit tests of `record/written/lines.rs`.
+each refusal, directives after a literal continued by a splice with
+blanks or CR LF, after a lone CR, after a multi-line comment and after a
+non-breaking space in each spelling, a raw string literal holding `#`,
+`%:`, a splice before `#`, prefixed literals, `??/` in comments, skipped
+groups, the lines around a directive, a snapshot's prefix, `Made` before
+`Mixed` and `Made` only for tokens of the span; every `Ok` is checked
+against `spelled_in`) and `crates/kiln_lex/tests/flags_directives.rs`
+(`lex_line_start`).
 
 ### Shadow preprocessing (WP-3906)
 

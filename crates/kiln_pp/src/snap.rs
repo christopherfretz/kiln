@@ -32,7 +32,7 @@
 //! | `syms`, `dirs` | rebuilt | by the consumer's [`Preprocessor::new`] from the restored interner (the same symbols) |
 //! | `date_time` | rebuilt | `__DATE__`/`__TIME__` of the consumer's compilation, on first use |
 //! | `module_lines` | rebuilt | by the next main file's entry |
-//! | `pool`, `arg_pool`, `paste_buf`, `dir_hash`, `dir_end` | transient | recycled buffers and the last directive's `#` and end: reset |
+//! | `pool`, `arg_pool`, `paste_buf`, `dir_hash`, `dir_end`, `rec_dir_start` | transient | recycled buffers, the last directive's `#` and end, and the line start of the one being read: reset |
 //! | `frames`, `markers`, `pending`, `include_depth` | transient, at rest | no file open, nothing queued |
 //! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
@@ -91,7 +91,7 @@ macro_rules! pp_fields {
                 features, callbacks, observers, comment_handler, state_hooks, builtin_lits, shadow],
             transient: [frames, markers, pending, if_ndef, include_depth, disable_expand, in_args,
                 arg_preexpand, parsing_if, va_scope, in_directive, dir_eod, quiet_lex,
-                imacros_discard, dir_hash, dir_end, fp_eval_pragma, name_gate, rec_cur,
+                imacros_discard, dir_hash, dir_end, rec_dir_start, fp_eval_pragma, name_gate, rec_cur,
                 rec_builtin, rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at,
                 rec_hu, pending_dir_obs, pending_dir_digest_override],
             scratch: [pool, arg_pool, paste_buf, timestamp_expansions, observed_directives,
@@ -428,6 +428,7 @@ impl Preprocessor<'_, '_> {
             rec_pragma: _,
             rec_scratch_depth: _,
             dir_end: _,
+            rec_dir_start: _,
             rec_inc: _,
             rec_inc_exp0: _,
             rec_import_at: _,

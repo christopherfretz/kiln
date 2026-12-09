@@ -86,6 +86,8 @@ record_methods! {
             }
         }
         self.s3.narrow_to_structure();
+        self.dir_bytes = Vec::new();
+        self.made_out = Vec::new();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its
@@ -124,6 +126,7 @@ record_methods! {
                 || !self.undefs.is_empty()
                 || !self.skipped_macros.is_empty()
                 || !self.aliases.is_empty()
+                || !self.dir_bytes.is_empty()
                 || self.incs.iter().any(|x| !x.provenance.is_empty())
                 || !self.s3.is_structure_clean())
         {
@@ -133,6 +136,9 @@ record_methods! {
     }
 
     fn check_inclusions(&self, file: &dyn Fn(FileId) -> bool) -> Result<(), &'static str> {
+        if self.dir_bytes.iter().any(|&(lo, hi)| !lo.is_file() || !hi.is_file() || lo > hi) {
+            return Err("directive bytes not a file range");
+        }
         let (nd, ne, nc, ni) =
             (self.defs.len(), self.exps.len(), self.conds.len(), self.incs.len());
         let opt = |v: u32, n: usize| v == NONE || (v as usize) < n;

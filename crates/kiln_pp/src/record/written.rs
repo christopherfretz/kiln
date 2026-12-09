@@ -3,17 +3,14 @@
 //! argument text of an invocation, or a replacement list), or why there
 //! are none.
 
+use std::cell::RefMut;
+use std::cmp::Ordering;
+
 use kiln_lex::Punct;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
-use kiln_source::fx::FxHashMap;
-
-use super::{
-    DefIx, EntryKind, ExpFlags, ExpIx, IX_MASK, IncContext, Origin, PpRecord, RecordFlags,
-};
+use super::{DefIx, ExpFlags, ExpIx, IncContext, Origin, PpRecord, RecordFlags};
 use crate::tok::PpTok;
-
-mod lines;
 
 /// Where the bytes of a [`Written`] range are written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,14 +56,14 @@ pub enum NoWritten {
     /// tokens (an invocation, `__VA_OPT__`).
     Mixed,
     /// A token of the span is spelled in scratch space (`#`, `##`, a
-    /// builtin, `_Pragma` text, `#embed`), or the bytes hold a `#` or `##`
-    /// operation of a replacement list.
+    /// builtin, `_Pragma` text, `#embed`).
     Made,
     /// The tokens are written outside every source file (the predefines,
     /// the command line, a declaration image, a buffer whose text is not
     /// the file's).
     NotAFile,
-    /// The bytes hold a directive line, or the span is in a directive.
+    /// The bytes meet a directive's (or a skipped group's), or the span is
+    /// in a directive.
     Directive,
     /// The bytes are in an invocation whose arguments error recovery
     /// regrouped.
@@ -76,33 +73,36 @@ pub enum NoWritten {
     Unknown,
 }
 
-/// The tables of [`PpRecord::written_range`], built on first use: every
-/// expansion's name location (a span's bytes must not hold an
-/// invocation), which expansions made a token in scratch space (theirs or
-/// a nested one's), and the directive lines of each file queried.
+/// The tables of [`PpRecord::written_range`], built on first use and
+/// rebuilt when the record grew: every expansion's name location (a span's
+/// bytes must not hold an invocation), the directive bytes sorted and
+/// joined, and the output tokens spelled in scratch space by where they
+/// were expanded.
 #[derive(Debug, Default)]
 pub(super) struct NameIndex {
-    /// `exps.len()` and `entries.len()` when `names` and `made` were built.
-    upto: (usize, usize),
-    /// Name location and `ExpIx`, sorted.
-    names: Vec<(u32, u32)>,
-    /// One bit per expansion.
-    made: Vec<u64>,
-    lines: FxHashMap<FileId, lines::Lines>,
+    /// `exps`, `dir_bytes` and `made_out` lengths when built.
+    upto: (usize, usize, usize),
+    names: Vec<u32>,
+    /// `(lo, hi)` raw file locations, sorted, disjoint.
+    dirs: Vec<(u32, u32)>,
+    /// `(expansion location, token location)` raw, sorted.
+    made: Vec<(u32, u32)>,
 }
 
 impl NameIndex {
     pub(super) fn bytes(&self) -> usize {
-        self.names.capacity() * size_of::<(u32, u32)>()
-            + self.made.capacity() * size_of::<u64>()
-            + self.lines.capacity() * (size_of::<(FileId, lines::Lines)>() + 1)
-            + self.lines.values().map(lines::Lines::bytes).sum::<usize>()
+        self.names.capacity() * size_of::<u32>()
+            + (self.dirs.capacity() + self.made.capacity()) * size_of::<(u32, u32)>()
     }
 }
 
 /// Bound on the argument hops of one query (every hop moves to an older
 /// entry, so a chain is finite; the bound only guards a malformed table).
 const MAX_HOPS: u32 = 4096;
+
+/// Bound on the output tokens spelled in scratch space looked at for one
+/// query (beyond it `Made` is not found and the answer stays `Mixed`).
+const MAX_MADE: usize = 1 << 16;
 
 record_methods! {
     /// The bytes `span`'s tokens are written as, with their place (spec/pp.md
@@ -121,10 +121,19 @@ impl PpRecord {
         if !self.is_full() || self.flags.get().0 & gaps != 0 {
             return Err(NoWritten::Unknown);
         }
-        let (mut lo, mut hi) = (span.lo, span.hi);
-        if !lo.is_valid() || !hi.is_valid() || lo == hi {
+        if !span.lo.is_valid() || !span.hi.is_valid() || span.lo == span.hi {
             return Err(NoWritten::Unknown);
         }
+        match self.hops(sm, span.lo, span.hi) {
+            Err(NoWritten::Mixed) if self.made_in(sm, span.lo, span.hi) => Err(NoWritten::Made),
+            r => r,
+        }
+    }
+
+    /// The written range of `[lo, hi)`, or why there is none, `Mixed`
+    /// standing for `Made` too when a token of the span is in scratch
+    /// space and no end is.
+    fn hops(&self, sm: &SourceManager, mut lo: Loc, mut hi: Loc) -> Result<Written, NoWritten> {
         let mut arg = None;
         for _ in 0..MAX_HOPS {
             if lo > hi
@@ -137,8 +146,8 @@ impl PpRecord {
             match (sm.is_macro_loc(lo), sm.is_macro_loc(hi)) {
                 (false, false) => return self.written_file(sm, lo, hi, arg),
                 (true, true) => {}
-                (true, false) => return Err(self.end_refusal(sm, lo, hi, lo)),
-                (false, true) => return Err(self.end_refusal(sm, lo, hi, hi)),
+                (true, false) => return Err(self.end_refusal(sm, lo)),
+                (false, true) => return Err(self.end_refusal(sm, hi)),
             }
             let (Some(a), Some(b)) = (sm.expansion_info(lo), sm.expansion_info(hi)) else {
                 return Err(NoWritten::Unknown);
@@ -154,10 +163,8 @@ impl PpRecord {
                         return Err(NoWritten::Unknown);
                     };
                     self.check_exp(exp)?;
-                    if a.base == b.base
-                        && let Some(why) = self.invoked_in(lo, hi)
-                    {
-                        return Err(why);
+                    if a.base == b.base && self.invoked_in(lo, hi) {
+                        return Err(NoWritten::Mixed);
                     }
                     lo = sm.immediate_spelling_loc(lo);
                     hi = sm.immediate_spelling_loc(hi);
@@ -166,26 +173,10 @@ impl PpRecord {
                 (ExpansionKind::Macro { .. }, ExpansionKind::Macro { .. }) if a.base == b.base => {
                     return self.written_body(sm, a.base, lo, hi);
                 }
-                _ => return Err(self.mixed(sm, lo, hi)),
+                _ => return Err(NoWritten::Mixed),
             }
         }
         Err(NoWritten::Unknown)
-    }
-
-    /// `Mixed`, or `Made` when an invocation written in the file wholly
-    /// between the invocations holding `lo` and `hi` made a token in
-    /// scratch space: those tokens are in the span. (Scratch tokens of the
-    /// invocations holding the ends may be outside it, so they are not
-    /// looked at.)
-    fn mixed(&self, sm: &SourceManager, lo: Loc, hi: Loc) -> NoWritten {
-        let flo = if lo.is_macro() { sm.expansion_span(lo).hi.with_offset(1) } else { lo };
-        let fhi = sm.expansion_loc(hi);
-        let made = flo.is_file()
-            && fhi.is_file()
-            && flo < fhi
-            && sm.same_entry_distance(flo, fhi).is_some()
-            && self.invoked_in(flo, fhi) == Some(NoWritten::Made);
-        if made { NoWritten::Made } else { NoWritten::Mixed }
     }
 
     /// `Made` or `Unknown` for an end in a made or unrecorded entry.
@@ -201,15 +192,12 @@ impl PpRecord {
         }
     }
 
-    /// Why the span `[lo, hi)` with one end at the macro location `at` and
-    /// the other in a file has no range.
-    fn end_refusal(&self, sm: &SourceManager, lo: Loc, hi: Loc, at: Loc) -> NoWritten {
+    /// Why a span with one end at the macro location `at` and the other in
+    /// a file has no range.
+    fn end_refusal(&self, sm: &SourceManager, at: Loc) -> NoWritten {
         match sm.expansion_info(at) {
             None => NoWritten::Unknown,
-            Some(i) => match self.plain_end(i.kind, i.base) {
-                Err(why) => why,
-                Ok(()) => self.mixed(sm, lo, hi),
-            },
+            Some(i) => self.plain_end(i.kind, i.base).err().unwrap_or(NoWritten::Mixed),
         }
     }
 
@@ -239,6 +227,9 @@ impl PpRecord {
         if sm.same_entry_distance(lo, hi).is_none() {
             return Err(NoWritten::Mixed);
         }
+        if self.meets_directive(lo, hi) {
+            return Err(NoWritten::Directive);
+        }
         if sm.is_snapshot_prefix_loc(lo) {
             return Err(NoWritten::Unknown);
         }
@@ -250,18 +241,11 @@ impl PpRecord {
         let (Some((file, a)), Some((_, b))) = (sm.offset_of(lo), sm.offset_of(hi)) else {
             return Err(NoWritten::Unknown);
         };
-        let text = sm.text(file);
-        if a >= b || text.len() < b as usize {
+        if a >= b || sm.text(file).len() < b as usize {
             return Err(NoWritten::Unknown);
         }
-        self.written
-            .borrow_mut()
-            .lines
-            .entry(file)
-            .or_insert_with(|| lines::scan(text.as_bytes()))
-            .check(a, b)?;
-        if let Some(why) = self.invoked_in(lo, hi) {
-            return Err(why);
+        if self.invoked_in(lo, hi) {
+            return Err(NoWritten::Mixed);
         }
         let place = match arg {
             None => Place::File,
@@ -299,12 +283,8 @@ impl PpRecord {
         if first > last || last >= mac.body.len() {
             return Err(NoWritten::Unknown);
         }
-        match (self.body_markup(mac, first, last), self.invoked_in(lo, hi)) {
-            (Some(NoWritten::Made), _) | (_, Some(NoWritten::Made)) => {
-                return Err(NoWritten::Made);
-            }
-            (Some(why), _) | (_, Some(why)) => return Err(why),
-            (None, None) => {}
+        if self.body_markup(mac, first, last) || self.invoked_in(lo, hi) {
+            return Err(NoWritten::Mixed);
         }
         let (Some((file, start)), Some((f2, end))) =
             (sm.offset_of(sm.spelling_loc(lo)), sm.offset_of(sm.spelling_loc(hi)))
@@ -323,15 +303,10 @@ impl PpRecord {
         Ok(Written { file, lo: start, hi: end, place: Place::Body { def, toks } })
     }
 
-    /// Why body tokens `first..=last` of `mac` are not written as themselves: a `#`
-    /// or `##` operation (`Made`), a parameter or `__VA_OPT__` markup
-    /// (`Mixed`); `Made` first.
-    fn body_markup(
-        &self,
-        mac: &crate::macros::MacroDef,
-        first: usize,
-        last: usize,
-    ) -> Option<NoWritten> {
+    /// Whether body tokens `first..=last` of `mac` hold text that is not
+    /// output as itself: a `#` or `##` operation, a parameter, `__VA_OPT__`
+    /// markup.
+    fn body_markup(&self, mac: &crate::macros::MacroDef, first: usize, last: usize) -> bool {
         let body = &mac.body;
         let param = |tok: &PpTok| {
             mac.function_like && tok.ident().is_some_and(|s| mac.param_index(s).is_some())
@@ -366,67 +341,152 @@ impl PpRecord {
                 va_parens == 0
             };
             if k >= first {
-                if paste(k) || (mac.function_like && tok.is_punct(Punct::Hash)) {
-                    return Some(NoWritten::Made);
-                }
-                mixed |= closes || param(tok);
+                mixed |= closes
+                    || param(tok)
+                    || paste(k)
+                    || (mac.function_like && tok.is_punct(Punct::Hash));
             }
             k += 1;
         }
-        mixed.then_some(NoWritten::Mixed)
+        mixed
     }
 
-    /// `Made` when an expansion whose name is in `[lo, hi)` (one location
-    /// space) made a token in scratch space, or a nested one did; `Mixed`
-    /// when there is one; else `None`.
-    fn invoked_in(&self, lo: Loc, hi: Loc) -> Option<NoWritten> {
+    /// While recording: the bytes `[lo, hi)` of one file are a directive's
+    /// or a skipped group's.
+    pub(crate) fn push_directive_bytes(&mut self, lo: Loc, hi: Loc) {
+        if !self.is_full() || !lo.is_file() || !hi.is_file() || lo >= hi {
+            return;
+        }
+        match self.dir_bytes.last_mut() {
+            Some(last) if last.0 <= lo && lo <= last.1 => last.1 = last.1.max(hi),
+            _ => self.dir_bytes.push((lo, hi)),
+        }
+    }
+
+    /// While recording: the token at `at`, expanded at the file location
+    /// `top`, is output and spelled in scratch space.
+    pub(crate) fn push_made_out(&mut self, top: Loc, at: Loc) {
+        if self.is_full() && top.is_file() {
+            self.made_out.push((top, at));
+        }
+    }
+
+    /// The tables, brought up to date.
+    fn index(&self) -> RefMut<'_, NameIndex> {
         let mut ix = self.written.borrow_mut();
-        if ix.upto != (self.exps.len(), self.entries.len()) {
-            let mut names: Vec<(u32, u32)> = (self.exps.iter().enumerate())
-                .filter(|(_, x)| x.name.is_valid())
-                .map(|(i, x)| (x.name.to_raw(), i as u32))
-                .collect();
+        let now = (self.exps.len(), self.dir_bytes.len(), self.made_out.len());
+        if ix.upto.0 != now.0 {
+            let mut names: Vec<u32> =
+                self.exps.iter().filter(|x| x.name.is_valid()).map(|x| x.name.to_raw()).collect();
             names.sort_unstable();
             names.shrink_to_fit();
-            let mut made = vec![0u64; self.exps.len().div_ceil(64)];
-            for &(_, v) in &self.entries {
-                if EntryKind::from_bits(v >> 28).made().is_none() {
-                    continue;
-                }
-                let mut e = v & IX_MASK;
-                for _ in 0..MAX_HOPS {
-                    let (w, bit) = (e as usize / 64, 1u64 << (e % 64));
-                    if e == IX_MASK || w >= made.len() || made[w] & bit != 0 {
-                        break;
-                    }
-                    made[w] |= bit;
-                    e = self.exps[e as usize].parent & IX_MASK;
+            ix.names = names;
+        }
+        if ix.upto.1 != now.1 {
+            let mut v: Vec<(u32, u32)> =
+                self.dir_bytes.iter().map(|&(lo, hi)| (lo.to_raw(), hi.to_raw())).collect();
+            v.sort_unstable();
+            let mut dirs: Vec<(u32, u32)> = Vec::with_capacity(v.len());
+            for (lo, hi) in v {
+                match dirs.last_mut() {
+                    Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                    _ => dirs.push((lo, hi)),
                 }
             }
-            ix.names = names;
-            ix.made = made;
-            ix.upto = (self.exps.len(), self.entries.len());
+            dirs.shrink_to_fit();
+            ix.dirs = dirs;
         }
-        let p = ix.names.partition_point(|&(n, _)| n < lo.to_raw());
-        let mut why = None;
-        for &(n, e) in &ix.names[p..] {
-            if n >= hi.to_raw() {
+        if ix.upto.2 != now.2 {
+            let mut made: Vec<(u32, u32)> =
+                self.made_out.iter().map(|&(at, t)| (at.to_raw(), t.to_raw())).collect();
+            made.sort_unstable();
+            made.shrink_to_fit();
+            ix.made = made;
+        }
+        ix.upto = now;
+        ix
+    }
+
+    /// Whether an expansion's name is in `[lo, hi)` (one location space).
+    fn invoked_in(&self, lo: Loc, hi: Loc) -> bool {
+        let ix = self.index();
+        let p = ix.names.partition_point(|&n| n < lo.to_raw());
+        ix.names.get(p).is_some_and(|&n| n < hi.to_raw())
+    }
+
+    /// Whether the file bytes `[lo, hi)` meet a directive's or a skipped
+    /// group's.
+    fn meets_directive(&self, lo: Loc, hi: Loc) -> bool {
+        let ix = self.index();
+        let p = ix.dirs.partition_point(|&(_, end)| end <= lo.to_raw());
+        ix.dirs.get(p).is_some_and(|&(start, _)| start < hi.to_raw())
+    }
+
+    /// Whether a token output between the first token of `[lo, hi)` and
+    /// its last (both included) is spelled in scratch space. The output
+    /// order of two tokens is the order of their locations in the first
+    /// entry where the chains of locations they were expanded at part.
+    /// Where that is not known (they part in two entries), the token is
+    /// not counted.
+    fn made_in(&self, sm: &SourceManager, lo: Loc, hi: Loc) -> bool {
+        // A location in the last token: its start is not known.
+        let last = Loc::from_raw(hi.to_raw().wrapping_sub(1));
+        let (Some(lc), Some(hc)) = (chain(sm, lo), chain(sm, last)) else { return false };
+        let (top_lo, top_hi) = (lc[0].to_raw(), hc[0].to_raw());
+        let ix = self.index();
+        let p = ix.made.partition_point(|&(at, _)| at < top_lo);
+        for &(at, tok) in ix.made[p..].iter().take(MAX_MADE) {
+            if at > top_hi {
                 break;
             }
-            if ix.made.get(e as usize / 64).is_some_and(|w| w & (1 << (e % 64)) != 0) {
-                return Some(NoWritten::Made);
+            let Some(tc) = chain(sm, Loc::from_raw(tok)) else { continue };
+            if matches!(order(sm, &tc, &lc), Some(Ordering::Greater | Ordering::Equal))
+                && matches!(order(sm, &tc, &hc), Some(Ordering::Less | Ordering::Equal))
+            {
+                return true;
             }
-            why = Some(NoWritten::Mixed);
         }
-        why
+        false
     }
+}
+
+/// `at` and the locations it was expanded at (the invocation of a
+/// replacement list, the parameter of an argument), outermost (a file
+/// location) first.
+fn chain(sm: &SourceManager, mut at: Loc) -> Option<Vec<Loc>> {
+    let mut v = vec![at];
+    while at.is_macro() {
+        if v.len() > MAX_HOPS as usize {
+            return None;
+        }
+        at = sm.expansion_info(at)?.expansion.lo;
+        if !at.is_valid() {
+            return None;
+        }
+        v.push(at);
+    }
+    v.reverse();
+    Some(v)
+}
+
+/// The output order of two tokens by their [`chain`]s: at the first
+/// location where they differ, when both are in one entry; `Equal` when one
+/// chain starts the other.
+fn order(sm: &SourceManager, x: &[Loc], y: &[Loc]) -> Option<Ordering> {
+    for (&a, &b) in x.iter().zip(y) {
+        if a != b {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            return sm.same_entry_distance(lo, hi).map(|_| a.cmp(&b));
+        }
+    }
+    Some(Ordering::Equal)
 }
 
 /// Whether every newline of a replacement list's bytes ends a line splice.
 fn only_spliced_newlines(t: &[u8]) -> bool {
     let mut i = 0;
     while i < t.len() {
-        let n = lines::splice_len(t, i);
+        let n = splice_len(t, i);
         if n > 0 {
             i += n;
         } else if matches!(t[i], b'\n' | b'\r') {
@@ -436,6 +496,23 @@ fn only_spliced_newlines(t: &[u8]) -> bool {
         }
     }
     true
+}
+
+/// The length of a line splice at `i` (`\`, horizontal white space, a
+/// line terminator: LF, CR, and in a splice LF CR and CR LF), or 0.
+fn splice_len(t: &[u8], i: usize) -> usize {
+    if t.get(i) != Some(&b'\\') {
+        return 0;
+    }
+    let mut k = i + 1;
+    while matches!(t.get(k), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
+        k += 1;
+    }
+    match (t.get(k), t.get(k + 1)) {
+        (Some(b'\r'), Some(b'\n')) | (Some(b'\n'), Some(b'\r')) => k + 2 - i,
+        (Some(b'\n' | b'\r'), _) => k + 1 - i,
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
