@@ -2704,9 +2704,24 @@ fn dependent_initializer_misses_are_reachable_from_callers() {
                     assert!(refs.is_delegation_linked(ast, *edge));
                     assert_eq!(key.unaccounted(), Some(0));
                     assert_eq!(refs.subst_key(target).outcome, outcome);
-                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(0));
                     assert_eq!(refs.subst_rows(target).len(), 1);
-                    assert_eq!(refs.subst_misses(target), 1);
+                    assert_eq!(refs.subst_misses(target), 0);
+                    let [var_edge] = refs.subst_delegations(target) else {
+                        panic!("expected one VarInit delegation on constraint for {name:?}");
+                    };
+                    assert_eq!(var_edge.kind, SubstKind::VarInit);
+                    assert!(refs.is_delegation_linked(ast, *var_edge));
+                    let var_key = refs.subst_delegation_key(*var_edge).expect("var-init key");
+                    assert_eq!(refs.subst_key(var_key).unaccounted(), Some(0));
+                    let [has_bar_edge] = refs.subst_delegations(var_key) else {
+                        panic!("expected VarInit -> HasBar delegation for {name:?}");
+                    };
+                    assert_eq!(has_bar_edge.kind, SubstKind::Satisfaction);
+                    assert!(refs.is_delegation_linked(ast, *has_bar_edge));
+                    let has_bar_key = refs.subst_delegation_key(*has_bar_edge).expect("HasBar key");
+                    assert_eq!(refs.subst_key(has_bar_key).outcome, outcome);
+                    assert_eq!(refs.subst_rows(has_bar_key).len(), 1);
                     checked += 1;
                 }
                 assert_eq!(checked, 4);
@@ -2749,11 +2764,18 @@ fn dependent_trait_misses_are_reachable_from_callers() {
                             }
                             "Nested" | "TypeArg" => {
                                 assert_eq!(key.outcome, outcome, "{name:?}");
-                                assert_eq!(key.unaccounted(), Some(1), "{name:?}");
-                                assert_eq!(refs.subst_misses(id), 1, "{name:?}");
+                                assert_eq!(key.unaccounted(), Some(0), "{name:?}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name:?}");
+                                assert!(
+                                    refs.subst_delegations(id).iter().any(|&e| {
+                                        e.kind == SubstKind::ConstexprBody
+                                            && refs.is_delegation_linked(ast, e)
+                                    }),
+                                    "{name:?} must delegate to linked ConstexprBody(FunctionTrait::f)"
+                                );
                                 evaluated += 1;
                             }
-                            "E" | "I" | "F" => {
+                            "E" | "I" => {
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("expected one constraint delegation for {name:?}");
                                 };
@@ -2774,6 +2796,36 @@ fn dependent_trait_misses_are_reachable_from_callers() {
                                     .count();
                                 assert_eq!(bindings, 1, "{name:?}");
                                 assert_eq!(refs.subst_misses(target), 1, "{name:?}");
+                                checked += 1;
+                            }
+                            "F" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one constraint delegation for F");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("constraint key");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_key(target).outcome, outcome, "F");
+                                assert_eq!(refs.subst_key(target).unaccounted(), Some(0), "F");
+                                let bindings = refs
+                                    .subst_rows(target)
+                                    .iter()
+                                    .filter(|row| row.entity.is_some())
+                                    .count();
+                                assert_eq!(bindings, 1, "F");
+                                assert_eq!(refs.subst_misses(target), 0, "F");
+                                let [body_edge] = refs.subst_delegations(target) else {
+                                    panic!("expected ConstexprBody delegation from sat:f");
+                                };
+                                assert_eq!(body_edge.kind, SubstKind::ConstexprBody);
+                                assert!(refs.is_delegation_linked(ast, *body_edge));
+                                let body_key =
+                                    refs.subst_delegation_key(*body_edge).expect("body key");
+                                assert!(refs.subst_delegations(body_key).iter().any(|&e| {
+                                    e.kind == SubstKind::Satisfaction
+                                        && refs.is_delegation_linked(ast, e)
+                                }));
                                 checked += 1;
                             }
                             "B" => {
@@ -2928,6 +2980,10 @@ void run_unkeyable() { check_unkeyable_base<N::X>(); }
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks warm/cold partial, default, and VarInit/ConstexprBody delegations across proof matrix"
+)]
 fn accepted_dependent_values_keep_partial_and_default_misses() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -2958,14 +3014,28 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 "P" | "Member" | "TypeSource" | "ValueSource",
                             ) if key.outcome == SubstOutcome::Substituted => {
                                 assert!(accepted);
-                                assert_eq!(key.unaccounted(), Some(1));
-                                assert_eq!(refs.subst_misses(id), 1);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_misses(id), 0);
                                 assert_eq!(refs.subst_rows(id).len(), 1);
+                                assert!(
+                                    refs.subst_delegations(id).iter().any(|&e| {
+                                        e.kind == SubstKind::VarInit
+                                            && refs.is_delegation_linked(ast, e)
+                                    }),
+                                    "PartialMatch {name:?} must delegate to VarInit(Tr::value)"
+                                );
                                 accepted_matches += 1;
                             }
                             (SubstKind::DefaultArg, "Direct") => {
-                                assert_eq!(key.unaccounted(), Some(1));
-                                assert_eq!(refs.subst_misses(id), 1);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_misses(id), 0);
+                                assert!(
+                                    refs.subst_delegations(id).iter().any(|&e| {
+                                        e.kind == SubstKind::VarInit
+                                            && refs.is_delegation_linked(ast, e)
+                                    }),
+                                    "DefaultArg Direct must delegate to VarInit(Tr::value)"
+                                );
                                 dependent_defaults += 1;
                             }
                             (
@@ -2974,9 +3044,21 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 | "TypeFromPartial" | "ValueFromPartial",
                             ) => {
                                 assert_eq!(key.outcome, outcome, "{name:?}");
+                                assert_eq!(key.unaccounted(), Some(0), "{name:?}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name:?}");
                                 if accepted {
-                                    assert_eq!(key.unaccounted(), Some(1), "{name:?}");
-                                    assert_eq!(refs.subst_misses(id), 1, "{name:?}");
+                                    let expected_kind = match ast.symbols().as_str(name) {
+                                        "DeducedDefault" => SubstKind::VarInit,
+                                        "EvaluatedDefault" => SubstKind::ConstexprBody,
+                                        _ => SubstKind::PartialMatch,
+                                    };
+                                    assert!(
+                                        refs.subst_delegations(id).iter().any(|&e| {
+                                            e.kind == expected_kind
+                                                && refs.is_delegation_linked(ast, e)
+                                        }),
+                                        "{name:?} must delegate to {expected_kind:?} (warm={warm:?})"
+                                    );
                                 }
                                 caller_checks += 1;
                             }
@@ -2989,7 +3071,11 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 assert!(refs.is_delegation_linked(ast, *edge));
                                 let default =
                                     refs.subst_delegation_key(*edge).expect("default key");
-                                assert_eq!(refs.subst_misses(default), 1);
+                                assert_eq!(refs.subst_misses(default), 0);
+                                assert!(refs.subst_delegations(default).iter().any(|&e| {
+                                    e.kind == SubstKind::VarInit
+                                        && refs.is_delegation_linked(ast, e)
+                                }));
                                 caller_checks += 1;
                             }
                             (SubstKind::Satisfaction, "Explicit" | "Stable" | "StableMember") => {
@@ -3215,9 +3301,18 @@ fn variable_template_initializers_link_their_concept_accounts() {
                             }
                             "Projected" => {
                                 assert_eq!(key.outcome, outcome);
-                                assert_eq!(key.unaccounted(), Some(1));
-                                assert_eq!(refs.subst_misses(id), 1);
-                                assert!(refs.subst_delegations(id).is_empty());
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_misses(id), 0);
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected VarInit delegation for Projected");
+                                };
+                                assert_eq!(edge.kind, SubstKind::VarInit);
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                let var_key = refs.subst_delegation_key(*edge).expect("var key");
+                                assert!(refs.subst_delegations(var_key).iter().any(|&e| {
+                                    e.kind == SubstKind::Satisfaction
+                                        && refs.is_delegation_linked(ast, e)
+                                }));
                                 fallback += 1;
                             }
                             "ExplicitValue" | "Fixed" | "Unevaluated" => {
@@ -3278,20 +3373,34 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             }
                             "Call" | "AnotherCall" | "Combine" | "ProjectedClass"
                             | "ProjectedVar" | "ProjectedDefault" | "ReadIsB" | "ReqIsB"
-                            | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
+                            | "ProjectedPure" | "Impure" | "Unrelated" => {
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                if name != "ProjectedPure" {
+                                    assert!(
+                                        refs.subst_delegations(id).iter().any(|&e| {
+                                            e.kind == SubstKind::VarInit
+                                                && refs.is_delegation_linked(ast, e)
+                                        }),
+                                        "{name} must delegate to linked VarInit"
+                                    );
+                                }
+                                missed += 1;
+                            }
+                            "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
+                                assert!(refs.subst_delegations(id).is_empty(), "{name}");
                                 if name == "LocalDestructible"
                                     && key.outcome == SubstOutcome::Unsatisfied
                                 {
-                                    let [edge] = refs.subst_delegations(id) else {
-                                        panic!("failed partial edge")
-                                    };
-                                    let child = refs.subst_delegation_key(*edge).unwrap();
-                                    assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
-                                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
-                                } else {
-                                    assert!(refs.subst_delegations(id).is_empty(), "{name}");
+                                    assert!(
+                                        refs.subst_keys().any(|(_, child)| {
+                                            child.kind == SubstKind::PartialMatch
+                                                && child.outcome == SubstOutcome::Failed
+                                        }),
+                                        "expected failed PartialMatch key for can_end_impl<Bad>"
+                                    );
                                 }
                                 missed += 1;
                             }
@@ -15498,20 +15607,26 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                         base_clause_keys += 1;
                     }
                     (SubstKind::Satisfaction, Some("BoxFour"), _)
-                    | (
-                        SubstKind::Satisfaction,
-                        None,
-                        Some("DtorBox" | "DtOr" | "DtNeg" | "DtEq" | "DtCmp"),
-                    )
-                    | (
-                        SubstKind::DefaultArg,
-                        Some(
-                            "UseOr" | "UseNeg" | "UseEq" | "UseCmp" | "UseCondEnum" | "UseCondConv",
-                        ),
-                        _,
-                    ) => {
+                    | (SubstKind::Satisfaction, None, Some("DtorBox"))
+                    | (SubstKind::DefaultArg, Some("UseCondConv"), _) => {
                         assert_eq!(key.unaccounted(), Some(1), "{name:?}/{ctx_name:?}");
                         assert_eq!(refs.subst_misses(id), 1, "{name:?}/{ctx_name:?}");
+                        impure_missed += 1;
+                    }
+                    (SubstKind::Satisfaction, None, Some("DtOr" | "DtNeg" | "DtEq" | "DtCmp"))
+                    | (
+                        SubstKind::DefaultArg,
+                        Some("UseOr" | "UseNeg" | "UseEq" | "UseCmp" | "UseCondEnum"),
+                        _,
+                    ) => {
+                        assert_eq!(key.unaccounted(), Some(0), "{name:?}/{ctx_name:?}");
+                        assert_eq!(refs.subst_misses(id), 0, "{name:?}/{ctx_name:?}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&e| {
+                                e.kind == SubstKind::VarInit && refs.is_delegation_linked(ast, e)
+                            }),
+                            "{name:?}/{ctx_name:?} must delegate to linked VarInit"
+                        );
                         impure_missed += 1;
                     }
                     _ => {}
@@ -15601,8 +15716,16 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                         "BaseClause root must record substituted base types (compat {compat}):\n{dump}"
                     );
                     if name == Some("ImpureAdlBase") {
-                        assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
-                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 0, "compat {compat}:\n{dump}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::ConstexprBody
+                                    && decl_name(d.template) == Some("call_adl")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "ImpureAdlBase must delegate to ConstexprBody(call_adl) compat {compat}:\n{dump}"
+                        );
                         impure_adl_base += 1;
                     } else if let Some((_, count)) =
                         expected_clean_bases.iter_mut().find(|(n, _)| Some(*n) == name)
@@ -15664,8 +15787,15 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                         let target_id = refs.subst_delegation_key(deleg.unwrap()).unwrap();
                         assert_eq!(
                             refs.subst_key(target_id).unaccounted(),
-                            Some(1),
-                            "HoldAdl must reach ImpureAdlBase's miss (compat {compat}):\n{dump}"
+                            Some(0),
+                            "HoldAdl must reach ImpureAdlBase's ConstexprBody delegation (compat {compat}):\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(target_id).iter().any(|&d| {
+                                d.kind == SubstKind::ConstexprBody
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "ImpureAdlBase must link to ConstexprBody (compat {compat}):\n{dump}"
                         );
                     }
                     *count += 1;
@@ -15797,6 +15927,189 @@ void run_lam_local() {
                     && saw_lam_local_miss,
                 "missing edge-case keys (fwd={saw_fwd_base}, hold={saw_hold_fwd}, local={saw_local_miss}, fn_local={saw_fn_local_miss}, lam_local={saw_lam_local_miss}, compat={compat}):\n{dump}"
             );
+        });
+    }
+}
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4996): `SubstKind::VarInit` and
+/// `SubstKind::ConstexprBody` keys account for static member / variable
+/// template SFINAE probes (cold and warm, success and failure) and dependent
+/// `constexpr` `noexcept(...)` helpers (0/1/2 args, throwing/nothrow), while
+/// failing closed on dependent `noexcept(expr)` callees, discarded
+/// `if constexpr` branches, and dependent constructors.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies VarInit and ConstexprBody delegation graphs and fail-closed controls at compat 19 and 22"
+)]
+fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-keys.cpp"
+    );
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut uses_stream_count = 0usize;
+            let mut uses_stream_ce_count = 0usize;
+            let mut uses_stream_v_count = 0usize;
+            let mut var_init_with_failed_deduce = 0usize;
+            let mut call_is_nothrow_ok = 0usize;
+            let mut call_is_nothrow_fail_closed = 0usize;
+            let mut uses_if_ce_fail_closed = 0usize;
+            let mut uses_ctor_init_fail_closed = 0usize;
+
+            for (id, key) in refs.subst_keys() {
+                match (key.kind, decl_name(key.template)) {
+                    (SubstKind::BaseClause, Some("uses_stream")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "uses_stream compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::VarInit
+                                    && decl_name(d.template) == Some("value")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "uses_stream must delegate to VarInit(has_stream::value) (compat {compat}):\n{dump}"
+                        );
+                        uses_stream_count += 1;
+                    }
+                    (SubstKind::BaseClause, Some("uses_stream_ce")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "uses_stream_ce compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::VarInit
+                                    && decl_name(d.template) == Some("value")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "uses_stream_ce must delegate to VarInit (compat {compat}):\n{dump}"
+                        );
+                        uses_stream_ce_count += 1;
+                    }
+                    (SubstKind::BaseClause, Some("uses_stream_v")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "uses_stream_v compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::VarInit
+                                    && decl_name(d.template) == Some("has_stream_v")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "uses_stream_v must delegate to VarInit(has_stream_v) (compat {compat}):\n{dump}"
+                        );
+                        uses_stream_v_count += 1;
+                    }
+                    (SubstKind::VarInit, Some("value")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        assert!(
+                            refs.subst_root(id).is_empty(),
+                            "VarInit keeps empty root:\n{dump}"
+                        );
+                        if refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::Deduction
+                                && refs.subst_delegation_key(d).is_some_and(|k| {
+                                    refs.subst_key(k).outcome == SubstOutcome::Failed
+                                })
+                        }) {
+                            var_init_with_failed_deduce += 1;
+                        }
+                    }
+                    (SubstKind::BaseClause, Some("call_is_nothrow")) => {
+                        if key.unaccounted() == Some(0) {
+                            assert!(
+                                refs.subst_delegations(id).iter().any(|&d| {
+                                    d.kind == SubstKind::ConstexprBody
+                                        && decl_name(d.template) == Some("call_is_nt")
+                                        && refs.is_delegation_linked(ast, d)
+                                }),
+                                "call_is_nothrow must delegate to ConstexprBody(call_is_nt) (compat {compat}):\n{dump}"
+                            );
+                            call_is_nothrow_ok += 1;
+                        } else {
+                            assert_eq!(
+                                key.unaccounted(),
+                                Some(1),
+                                "DepNoexcept must fail closed with miss=1 (compat {compat}):\n{dump}"
+                            );
+                            assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                            call_is_nothrow_fail_closed += 1;
+                        }
+                    }
+                    (SubstKind::ConstexprBody, Some("call_is_nt")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "ConstexprBody compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_root(id).is_empty(),
+                            "ConstexprBody keeps empty root:\n{dump}"
+                        );
+                    }
+                    (SubstKind::ConstexprBody, Some("if_ce_helper")) => {
+                        panic!(
+                            "if_ce_helper with discarded branch must be withheld (compat {compat}):\n{dump}"
+                        );
+                    }
+                    (SubstKind::BaseClause, Some("uses_if_ce")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "uses_if_ce must fail closed:\n{dump}"
+                        );
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        uses_if_ce_fail_closed += 1;
+                    }
+                    (SubstKind::BaseClause, Some("uses_ctor_init")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "uses_ctor_init must fail closed:\n{dump}"
+                        );
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        uses_ctor_init_fail_closed += 1;
+                    }
+                    _ => {}
+                }
+            }
+
+            assert_eq!(
+                uses_stream_count, 3,
+                "cold ok, cold fail, warm ok (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                uses_stream_ce_count, 2,
+                "deferred constexpr ok+fail (compat {compat}):\n{dump}"
+            );
+            assert_eq!(uses_stream_v_count, 2, "var-template ok+fail (compat {compat}):\n{dump}");
+            assert_eq!(
+                var_init_with_failed_deduce, 2,
+                "has_stream<NoStream> and has_stream_ce<NoStream> (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                call_is_nothrow_ok, 4,
+                "NoThrowFn, ThrowFn, ZeroArgNt, TwoArgNt (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                call_is_nothrow_fail_closed, 1,
+                "DepNoexcept<int> (compat {compat}):\n{dump}"
+            );
+            assert_eq!(uses_if_ce_fail_closed, 1, "compat {compat}:\n{dump}");
+            assert_eq!(uses_ctor_init_fail_closed, 1, "compat {compat}:\n{dump}");
         });
     }
 }
@@ -16414,13 +16727,9 @@ const PURE_DEPENDENT_VALUE_ARMS_PURE: &[&str] = &[
     "UseStaticCast",
     "UseFuncCast",
 ];
-const PURE_DEPENDENT_VALUE_ARMS_IMPURE: &[&str] = &[
-    "UseCondEnumCond",
-    "UseCondEnumArms",
-    "UseCondClassTemp",
-    "UseCondClassVar",
-    "UseCondClassCond",
-];
+const PURE_DEPENDENT_VALUE_ARMS_IMPURE: &[&str] =
+    &["UseCondClassTemp", "UseCondClassVar", "UseCondClassCond"];
+const PURE_DEPENDENT_VALUE_ARMS_VAR_INIT: &[&str] = &["UseCondEnumCond", "UseCondEnumArms"];
 const PURE_DEPENDENT_VALUE_ARMS_KINDS: &[kiln_ast::expr::ExprKind] = {
     use kiln_ast::expr::ExprKind;
     &[
@@ -16458,6 +16767,7 @@ fn pure_dependent_value_expr_all_arms_and_conditional_op() {
             }
             let refs = &ast.written_refs;
             let mut pure_seen = std::collections::HashSet::new();
+            let mut var_init_seen = std::collections::HashSet::new();
             let mut impure_seen = std::collections::HashSet::new();
             let mut dtor_pure = 0;
             for (id, key) in refs.subst_keys() {
@@ -16474,6 +16784,19 @@ fn pure_dependent_value_expr_all_arms_and_conditional_op() {
                         assert_eq!(key.unaccounted(), Some(0), "{n} compat {compat}");
                         assert_eq!(refs.subst_misses(id), 0, "{n} compat {compat}");
                         pure_seen.insert(n);
+                    }
+                    (SubstKind::DefaultArg, Some(n), _)
+                        if PURE_DEPENDENT_VALUE_ARMS_VAR_INIT.contains(&n) =>
+                    {
+                        assert_eq!(key.unaccounted(), Some(0), "{n} compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "{n} compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&e| {
+                                e.kind == SubstKind::VarInit && refs.is_delegation_linked(ast, e)
+                            }),
+                            "{n} compat {compat} must delegate to linked VarInit"
+                        );
+                        var_init_seen.insert(n);
                     }
                     (SubstKind::DefaultArg, Some(n), _)
                         if PURE_DEPENDENT_VALUE_ARMS_IMPURE.contains(&n) =>
@@ -16494,6 +16817,11 @@ fn pure_dependent_value_expr_all_arms_and_conditional_op() {
                 pure_seen.len(),
                 PURE_DEPENDENT_VALUE_ARMS_PURE.len(),
                 "compat {compat}: {pure_seen:?}"
+            );
+            assert_eq!(
+                var_init_seen.len(),
+                PURE_DEPENDENT_VALUE_ARMS_VAR_INIT.len(),
+                "compat {compat}: {var_init_seen:?}"
             );
             assert_eq!(
                 impure_seen.len(),
@@ -16832,7 +17160,8 @@ template<class T, class = void> struct InnerTrait { static constexpr int v = 1; 
 template<class T> struct InnerTrait<T, typename T::no_such_type> { static constexpr int v = 2; };
 
 template<class T> struct CachedBox {
-    static constexpr int v = sizeof(inner_probe(declval<T>())) + InnerTrait<T>::v;
+    using u = decltype(inner_probe(declval<T>()), InnerTrait<T>::v);
+    static constexpr int v = 1;
 };
 
 template<class T> using OuterFail = decltype(CachedBox<T>::v, missing_fn(declval<T>()));
@@ -18196,6 +18525,10 @@ fn deduction_nns_access_failure_records_at() {
 /// marks, and fails closed when an NTTP type or argument conversion evaluates
 /// a dependent constexpr body.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies NTTP-type ADL rebinding, ConstexprBody delegations, and fail-closed ctor control"
+)]
 fn wp4720_nttp_type_keys_rebind_adl_and_fail_closed_on_dependent_values() {
     use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
 
@@ -18258,6 +18591,14 @@ template <class T, decltype(g(mk<T>())) N = Wrap<T>{}> struct DefConvNttp {
     static constexpr int v = N;
 };
 DefConvNttp<n1::A> dc;
+
+// Constructor conversion has no ConstexprBody key and must stay fail-closed.
+template <class T> struct CtorWrap {
+    int n;
+    constexpr CtorWrap(int) : n(sizeof(f(mk<T>()))) {}
+};
+template <class T, int N = CtorWrap<T>{1}.n> struct DefCtorNttp { static constexpr int v = N; };
+DefCtorNttp<n1::A> dcn;
 ";
     for compat in [19, 22] {
         with_keys_in_compat(dep_val_src, compat, |ast, _| {
@@ -18266,22 +18607,50 @@ DefConvNttp<n1::A> dc;
             let mut saw_arr = false;
             let mut saw_check = false;
             let mut saw_def = false;
+            let mut saw_ctor = false;
             for (id, key) in refs.subst_keys() {
                 match (key.kind, name(key.template)) {
                     (SubstKind::NttpType, Some("ArrPtr")) => {
-                        assert_eq!(key.unaccounted(), Some(1), "ArrPtr compat {compat}");
-                        assert_eq!(refs.subst_misses(id), 1, "ArrPtr compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(0), "ArrPtr compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "ArrPtr compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&e| {
+                                e.kind == SubstKind::ConstexprBody
+                                    && name(e.template) == Some("pick_sz")
+                                    && refs.is_delegation_linked(ast, e)
+                            }),
+                            "ArrPtr must delegate to ConstexprBody(pick_sz) compat {compat}"
+                        );
                         saw_arr = true;
                     }
                     (SubstKind::Satisfaction, Some("CheckConv")) => {
-                        assert_eq!(key.unaccounted(), Some(1), "CheckConv compat {compat}");
-                        assert_eq!(refs.subst_misses(id), 1, "CheckConv compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(0), "CheckConv compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "CheckConv compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&e| {
+                                e.kind == SubstKind::ConstexprBody
+                                    && refs.is_delegation_linked(ast, e)
+                            }),
+                            "CheckConv must delegate to ConstexprBody(Wrap::operator int) compat {compat}"
+                        );
                         saw_check = true;
                     }
                     (SubstKind::DefaultArg, Some("DefConvNttp")) => {
-                        assert_eq!(key.unaccounted(), Some(1), "DefConvNttp compat {compat}");
-                        assert_eq!(refs.subst_misses(id), 1, "DefConvNttp compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(0), "DefConvNttp compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "DefConvNttp compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&e| {
+                                e.kind == SubstKind::ConstexprBody
+                                    && refs.is_delegation_linked(ast, e)
+                            }),
+                            "DefConvNttp must delegate to ConstexprBody(Wrap::operator int) compat {compat}"
+                        );
                         saw_def = true;
+                    }
+                    (SubstKind::DefaultArg, Some("DefCtorNttp")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "DefCtorNttp compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 1, "DefCtorNttp compat {compat}");
+                        saw_ctor = true;
                     }
                     (SubstKind::NttpType, Some("ConvNttp" | "DefConvNttp")) => {
                         assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
@@ -18289,7 +18658,7 @@ DefConvNttp<n1::A> dc;
                     _ => {}
                 }
             }
-            assert!(saw_arr && saw_check && saw_def, "compat {compat}");
+            assert!(saw_arr && saw_check && saw_def && saw_ctor, "compat {compat}");
         });
     }
 }

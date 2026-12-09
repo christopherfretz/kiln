@@ -153,6 +153,7 @@ keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> rows=1 
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> rows=1 unaccounted=0
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
+keys  key=constexpr-body:FunctionTrait::f@constraint-dependent-trait.h:10:25<N::X> rows=0 unaccounted=0
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> rows=1 unaccounted=0 unsatisfied
@@ -163,18 +164,16 @@ keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> rows=1 unaccounted=
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> root[0]=requires { }
-keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> unaccounted-misses=1
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> rows=6 unaccounted=0
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[0]=static_cast<bool>(StableTrait<X>::fixed)
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[1]=StableTrait<X>::f()
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[2]=StableTrait<N::X>::value
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[3]=OwnMemberTrait<N::X>::own
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[4]=ImplicitTrait<X>::fixed == 1
-keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> rows=2 unaccounted=0 unsatisfied
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> root[0]=requires { }
-keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> unaccounted-misses=1
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> root[0]=requires { }
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=0 unsatisfied
@@ -182,9 +181,8 @@ keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> root[0]=BaseTrait<N::X>
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> root[0]=static_cast<bool>(EnumTrait<X>::value)
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> unaccounted-misses=1
-keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> root[0]=FunctionTrait<X>::f()
-keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> unaccounted-misses=1
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> rows=2 unaccounted=1 unsatisfied
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> root[0]=ImplicitTrait<X>::value == 2
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> unaccounted-misses=1

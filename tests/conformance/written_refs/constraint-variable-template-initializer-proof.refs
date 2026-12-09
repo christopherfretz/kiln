@@ -14,6 +14,7 @@ constraint-variable-template-initializer.h:7:27-7:31  spec-target  'flag' -> fla
 constraint-variable-template-initializer.h:8:62-8:63  nns  'T' -> T@constraint-variable-template-initializer.h:8:16 in=projected@constraint-variable-template-initializer.h:8:34
 constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> (dependent) q=constraint-variable-template-initializer.h:8:62 in=projected@constraint-variable-template-initializer.h:8:34 dep-lookup=type-member
 constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> Field::Type@constraint-variable-template-initializer.h:3:22 spec=projected<Field>@constraint-variable-template-initializer.h:8:34
+constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> Field::Type@constraint-variable-template-initializer.h:3:22 key=var-init:projected@constraint-variable-template-initializer.h:8:34<Field>
 constraint-variable-template-initializer.h:8:46-8:52  concept  'HasBar' -> HasBar@constraint-variable-template-initializer.h:5:27 in=projected@constraint-variable-template-initializer.h:8:34
 constraint-variable-template-initializer.h:12:24-12:25  type  'X' -> N::X@constraint-variable-template-initializer.h:1:22 in=(anonymous)@constraint-variable-template-initializer.h:12:25
 constraint-variable-template-initializer.h:12:37-12:38  type  'Y' -> N::Y@constraint-variable-template-initializer.h:1:35 in=(anonymous)@constraint-variable-template-initializer.h:12:38
@@ -68,13 +69,15 @@ keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> rows=0
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> root[0]=flag
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> rows=0 unaccounted=0
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> root[0]=flag
-keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> rows=0 unaccounted=1
+keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> rows=0 unaccounted=0
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> root[0]=projected
-keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> unaccounted-misses=1
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> rows=0 unaccounted=0
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> root[0]=requires { }
 keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> rows=0 unaccounted=0
 keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> root[0]=flag
+keys  key=var-init:flag@constraint-variable-template-initializer.h:6:34<N::X> rows=0 unaccounted=0
+keys  key=var-init:flag@constraint-variable-template-initializer.h:6:34<N::Y> rows=0 unaccounted=0
+keys  key=var-init:projected@constraint-variable-template-initializer.h:8:34<Field> rows=1 unaccounted=0
 token-less  constraint-variable-template-initializer.h:21:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer.h:21:1 how=builtin
 token-less  constraint-variable-template-initializer.h:21:29  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer.h:21:1 how=builtin
 token-less  constraint-variable-template-initializer.h:30:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer.h:30:1 how=builtin

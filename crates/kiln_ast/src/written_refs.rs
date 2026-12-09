@@ -2543,11 +2543,17 @@ pub enum SubstKind {
     /// A class template specialization's or member class's base-clause was
     /// substituted ([class.derived], [temp.inst]/3; WP-4986).
     BaseClause = 7,
+    /// A static data member's or variable template specialization's dependent
+    /// initializer was substituted ([temp.inst]/4, WP-4996).
+    VarInit = 8,
+    /// A dependent `constexpr`/`consteval` function body was instantiated for
+    /// constant evaluation (WP-4996).
+    ConstexprBody = 9,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 7] = [
+    pub const ALL: [SubstKind; 9] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
@@ -2555,6 +2561,8 @@ impl SubstKind {
         SubstKind::Deduction,
         SubstKind::NttpType,
         SubstKind::BaseClause,
+        SubstKind::VarInit,
+        SubstKind::ConstexprBody,
     ];
 
     /// The kind of discriminant `b`.
@@ -2572,6 +2580,8 @@ impl SubstKind {
             SubstKind::Deduction => "deduce",
             SubstKind::NttpType => "nttp-type",
             SubstKind::BaseClause => "base-clause",
+            SubstKind::VarInit => "var-init",
+            SubstKind::ConstexprBody => "constexpr-body",
         }
     }
 }
@@ -2611,7 +2621,13 @@ impl SubstOutcome {
         match self {
             Self::Substituted => true,
             Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
-            Self::Failed => !matches!(kind, SubstKind::Satisfaction | SubstKind::BaseClause),
+            Self::Failed => !matches!(
+                kind,
+                SubstKind::Satisfaction
+                    | SubstKind::BaseClause
+                    | SubstKind::VarInit
+                    | SubstKind::ConstexprBody
+            ),
             Self::Rejected => matches!(kind, SubstKind::Deduction),
         }
     }
@@ -2823,6 +2839,10 @@ pub enum RegionPart {
     Explicit = 9,
     /// A class template pattern's base-clause (`: B1, B2`; WP-4986).
     BaseClause = 10,
+    /// A dependent static data member's or variable template's initializer (WP-4996).
+    VarInit = 11,
+    /// A dependent `constexpr`/`consteval` function's body (WP-4996).
+    ConstexprBody = 12,
 }
 
 impl RegionPart {
@@ -2840,6 +2860,8 @@ impl RegionPart {
             8 => Some(RegionPart::Noexcept),
             9 => Some(RegionPart::Explicit),
             10 => Some(RegionPart::BaseClause),
+            11 => Some(RegionPart::VarInit),
+            12 => Some(RegionPart::ConstexprBody),
             _ => None,
         }
     }
@@ -2866,6 +2888,8 @@ impl RegionPart {
             ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
             SubstKind::BaseClause => matches!(self, RegionPart::BaseClause),
+            SubstKind::VarInit => matches!(self, RegionPart::VarInit),
+            SubstKind::ConstexprBody => matches!(self, RegionPart::ConstexprBody),
         }
     }
 }

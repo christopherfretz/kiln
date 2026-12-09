@@ -446,6 +446,10 @@ impl Sema<'_, '_> {
     /// Instantiates the definition of function template specialization
     /// `f` from the pattern's definition `pdef` (body `body`) at `poi`
     /// ([temp.inst]/5, §4.4).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "instantiates function spec body with optional ConstexprBody key scope"
+    )]
     pub(crate) fn instantiate_function_spec_definition(
         &mut self,
         f: DeclId,
@@ -530,7 +534,41 @@ impl Sema<'_, '_> {
                 // template member's (`templ/class.rs`).
                 inits_failed = sub.ctor_initializer(f, pdef);
             }
+            let constexpr_body_key_scope = if sub.sema.key_scopes.constexpr_eval_instantiations != 0
+                && sub.sema.ast.written_refs.subst_keys_on()
+                && sub.sema.inst.stack.frames.last().is_some_and(|fr| {
+                    fr.key_scope == 0
+                        && fr.entity == f
+                        && fr.kind == crate::templ::stack::FrameKind::FunctionSpec
+                })
+                && sub
+                    .sema
+                    .ast
+                    .written_refs
+                    .has_subst_region_for(pdef, kiln_ast::written_refs::SubstKind::ConstexprBody)
+                && sub.sema.body_may_need_dependent_lookup(body)
+                && let Some((template, args)) = sub.sema.constexpr_body_key_identity(f)
+            {
+                sub.sema.key_scope_open_with_region(
+                    kiln_ast::written_refs::SubstKind::ConstexprBody,
+                    template,
+                    pdef,
+                    args,
+                    0,
+                    None,
+                )
+            } else {
+                None
+            };
             let b = sub.body(body);
+            if let Some(ks) = constexpr_body_key_scope {
+                sub.sema.note_constexpr_body_eval_deps(ks, b);
+                sub.sema.key_scope_close_as(
+                    ks,
+                    true,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             let discarded = std::mem::take(&mut sub.discarded);
             sub.sema.mark_template_arg_uses(pdef, &discarded);
             // After the body: a deduced return type is known

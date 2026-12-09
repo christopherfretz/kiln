@@ -11691,11 +11691,11 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6), `BaseClause` (7) |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6), `BaseClause` (7), `VarInit` (8), `ConstexprBody` (9) |
 | `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on `PartialMatch`, `DefaultArg`, `Alias`, `Deduction`, or `NttpType`; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template; or for `BaseClause`, the class template (including an instantiated member class template) or depth-0 member class pattern whose base-clause was substituted |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step; or for `BaseClause`, the class specialization's (or enclosing depth-0 specialization's) canonical arguments |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template; for `BaseClause`, the class template (including an instantiated member class template) or depth-0 member class pattern whose base-clause was substituted; for `VarInit`, the variable template or pattern static data member whose initializer was substituted; or for `ConstexprBody`, the function template or pattern `constexpr`/`consteval` member function whose body was instantiated |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step; for `BaseClause`, the class specialization's (or enclosing depth-0 specialization's) canonical arguments; for `VarInit`, the variable specialization's or enclosing class specialization's canonical arguments; or for `ConstexprBody`, the function specialization's or enclosing class specialization's canonical arguments |
 | `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg` and `NttpType`: the written parameter declaration (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
@@ -12711,7 +12711,40 @@ Over-reporting is acceptable; under-reporting is a defect.
   prefix/BMI), has an incomplete partial-specialization match in its base
   chain, or hits a walk/completeness limit, the caller fails closed with a
   miss, and impure dependent constexpr calls or initializers inside the
-  base-clause itself charge misses on the `BaseClause` key. Pure dependent
+  base-clause itself charge misses on the `BaseClause` key unless delegated.
+  For `VarInit` and `ConstexprBody` (WP-4996), when a concrete static data
+  member or variable template specialization instantiates a non-pure
+  value-dependent initializer (`Substituter::var_init_with_place`,
+  `RegionPart::VarInit` recorded by `Sema::note_var_init_region`), or when a
+  concrete `constexpr`/`consteval` non-constructor function template or member
+  function with a dependent body is instantiated for constant evaluation
+  (`instantiate_function_spec_definition` / `Substituter::function_def`,
+  `RegionPart::ConstexprBody` recorded by `Sema::note_constexpr_body_region`),
+  it records its lookup rows, sub-substitutions, and evaluation dependencies
+  under `accounts_for_dependent_values` with an empty root while remaining
+  transparent to `SelectionHome` (its expressions and declarations stay in
+  their enclosing entity home so selection places are undisturbed). Close
+  accounting inspects the instantiated initializer/body and fails closed on
+  dependent `noexcept(expr)`/`Deferred` callees inside `noexcept(...)`,
+  non-fixed-layout `sizeof`/`alignof` operands, user-defined or constructor
+  conversions, variable templates with partial specializations, indirect or
+  virtual evaluated calls, dependent constructors/default member initializers,
+  unlinked dependent `constexpr` calls, and unlinked dependent variable
+  initializers. Member-class fallbacks require a `CXXRecord` parent whose
+  selected partial specialization has no miss, and variable-template `VarInit`
+  identities exclude explicit specializations and templates with partial
+  specializations. A `VarInit` or `ConstexprBody` key commits only when its
+  own completeness account is `0` (withheld otherwise), and is never treated
+  as `linked-trivial`; any enclosing `Satisfaction`, `PartialMatch`,
+  `DefaultArg`, `NttpType`, `BaseClause`, `VarInit`, or `ConstexprBody` key
+  (including accepted omitted function-template defaults via
+  `DeducedDefaultAttempt`) that reads the variable or evaluates the
+  `constexpr` call delegates to the committed key (`SubstDelegation`) when
+  present with a numeric account, and otherwise fails closed with a miss.
+  Callers binding a specialization selected from a non-structural partial
+  specialization whose committed `PartialMatch` key carries rows or
+  delegations likewise delegate to that `PartialMatch` key so warm callers
+  preserve the transitive dependency chain. Pure dependent
   base-specifier chains (WP-4696) need no `BaseClause` key or delegation.
   A dependent base-specifier type is pure when it is
   non-instantiation-dependent, a non-pack type parameter, or built from

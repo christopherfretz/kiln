@@ -15,9 +15,11 @@
 25:19-25:20  type  'T' -> T@24:16 in=from_decltype@24:33
 25:25-25:30  expr  'value' -> (dependent) q=specifier:25:10 in=from_decltype@24:33 dep-lookup=type-member
 25:25-25:30  expr  'value' -> Base::value@7:24 spec=from_decltype<W<int>>@24:33 naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
+25:25-25:30  expr  'value' -> Base::value@7:24 key=constexpr-body:from_decltype@24:33<W<int>> naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
 28:10-28:12  nns  'Ts' -> Ts@27:19 in=from_pack@27:37
 28:20-28:25  expr  'value' -> (dependent) q=28:10 in=from_pack@27:37 dep-lookup=type-member
 28:20-28:25  expr  'value' -> Base::value@7:24 spec=from_pack<W<int>, W<long>>@27:37 naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
+28:20-28:25  expr  'value' -> Base::value@7:24 key=constexpr-body:from_pack@27:37<pack<W<int>, W<long>>...> naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
 30:29-30:30  template  'W' -> W@12:26 in=static_assert@30:1
 30:15-30:28  expr  'from_decltype' -> from_decltype<W<int>>@24:33 found=from_decltype@24:33 in=static_assert@30:1 adl-ns= routes=ord(::->from_decltype@24:33)
 31:25-31:26  template  'W' -> W@12:26 in=static_assert@31:1
@@ -48,3 +50,5 @@ keys  key=alias:OrdinaryPack@44:29<pack<W<int>>...> rows=1 unaccounted=0
 keys  key=alias:OrdinaryPack@44:29<pack<W<int>>...> root[0]=List<typename W<int>::result>
 keys  key=alias:PackMember@40:7<pack<W<int>, W<long>>...> rows=1 unaccounted=0
 keys  key=alias:PackMember@40:7<pack<W<int>, W<long>>...> root[0]=typename W<int>::result
+keys  key=constexpr-body:from_decltype@24:33<W<int>> rows=1 unaccounted=0
+keys  key=constexpr-body:from_pack@27:37<pack<W<int>, W<long>>...> rows=1 unaccounted=0

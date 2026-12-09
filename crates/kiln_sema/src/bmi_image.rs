@@ -201,7 +201,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
 /// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 /// `RegionPart::BaseClause` region spans for dependent class base-clauses.
-pub(crate) const IMAGE_VERSION: u32 = 189;
+/// Version 190 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+/// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
+pub(crate) const IMAGE_VERSION: u32 = 190;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

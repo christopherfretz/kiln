@@ -155,6 +155,8 @@ keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x
 keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
+keys  key=var-init:v@52:24<int> rows=0 unaccounted=0
+keys  key=var-init:v@52:24<long> rows=0 unaccounted=0
 token-less  12:25  builtin-conversion -> (builtin) in=C::Use@12:9 how=builtin
 token-less  16:25  builtin-conversion -> (builtin) in=C::Use@16:9 how=builtin
 token-less  21:41  builtin-conversion -> (builtin) in=D@21:51 how=builtin

@@ -69,3 +69,7 @@ keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1 unsatisfied
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> root[0]=ok
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-silent=non-template-constraint-indirect.h:21:49 expr 'ok'
+keys  key=var-init:Conjoined::ok@non-template-constraint-indirect.h:16:25<N::X> rows=0 unaccounted=0
+keys  key=var-init:Member::ok@non-template-constraint-indirect.h:8:25<N::X> rows=0 unaccounted=0
+keys  key=var-init:Static::ok@non-template-constraint-indirect.h:12:25<N::X> rows=0 unaccounted=0
+keys  key=var-init:Templated::ok@non-template-constraint-indirect.h:20:25<N::X> rows=0 unaccounted=0

@@ -148,19 +148,18 @@ keys  key=sat:KDf@34:27<n::A> rows=0 unaccounted=0
 keys  key=sat:KDf@34:27<n::A> root[0]=CDf<n::A>
 keys  key=sat:KKey@36:27<n::A> rows=0 unaccounted=0
 keys  key=sat:KKey@36:27<n::A> root[0]=CKey<n::A>
-keys  key=sat:KSDf@37:27<n::A> rows=2 unaccounted=1
+keys  key=sat:KSDf@37:27<n::A> rows=2 unaccounted=0
 keys  key=sat:KSDf@37:27<n::A> root[0]=SDf<A>::v == sizeof(int)
-keys  key=sat:KSDf@37:27<n::A> unaccounted-misses=1
 keys  key=sat:KSize@35:27<n::A> rows=0 unaccounted=0
 keys  key=sat:KSize@35:27<n::A> root[0]=CSize<n::A>
-keys  key=sat:KVD@38:27<n::A> rows=1 unaccounted=1
+keys  key=sat:KVD@38:27<n::A> rows=1 unaccounted=0
 keys  key=sat:KVD@38:27<n::A> root[0]=vd<n::A> == sizeof(int)
-keys  key=sat:KVD@38:27<n::A> unaccounted-misses=1
 keys  key=sat:RCDf@40:27<n::A> rows=0 unaccounted=0
 keys  key=sat:RCDf@40:27<n::A> root[0]=requires { }
-keys  key=sat:RSDf@41:27<n::A> rows=2 unaccounted=1
+keys  key=sat:RSDf@41:27<n::A> rows=2 unaccounted=0
 keys  key=sat:RSDf@41:27<n::A> root[0]=requires { }
-keys  key=sat:RSDf@41:27<n::A> unaccounted-misses=1
+keys  key=var-init:SDf::v@28:40<n::A, 0> rows=0 unaccounted=0
+keys  key=var-init:vd@30:20<n::A, 1> rows=0 unaccounted=0
 token-less  21:30  builtin-conversion -> (builtin) in=CDf@22:9 spec=CDf@22:9 how=builtin
 token-less  23:30  builtin-conversion -> (builtin) in=CSize@24:9 spec=CSize@24:9 how=builtin
 token-less  25:30  builtin-conversion -> (builtin) in=CKey@26:9 spec=CKey@26:9 how=builtin
