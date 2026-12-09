@@ -13,7 +13,7 @@
 51:18-51:19  nns  'C' -> C@11:8 in=(tu)
 51:21-51:22  expr  'm' -> C::m@12:7 q=51:18 in=(tu)
 51:14-51:16  spec-target  'em' -> em@50:33 in=(tu)
-54:44-54:45  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu) routes=incomplete
+54:44-54:45  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu) routes=ord(::->g@16:24)
 54:14-54:16  spec-target  'eg' -> eg@53:30 in=(tu)
 57:22-57:23  expr  'g' -> g<int>@16:24 found=g@16:24 in=(tu) routes=ord(::->g@16:24)
 57:14-57:21  spec-target  'eg_bare' -> eg_bare@56:30 in=(tu)
@@ -80,7 +80,7 @@
 106:21-106:22  nns  'C' -> C@11:8 in=Sm@106:17
 106:24-106:25  expr  'm' -> C::m@12:7 q=106:21 in=Sm@106:17
 106:17-106:19  spec-target  'Sm' -> Sm@105:36 in=Sm@106:17
-108:47-108:48  expr  'g' -> g<int>@16:24 found=g@16:24 in=Sg@108:17 routes=incomplete
+108:47-108:48  expr  'g' -> g<int>@16:24 found=g@16:24 in=Sg@108:17 routes=ord(::->g@16:24)
 108:17-108:19  spec-target  'Sg' -> Sg@107:33 in=Sg@108:17
 109:11-109:14  type  'Box' -> Box@20:8 in=Sb@109:25
 110:20-110:23  type  'Box' -> Box@20:8 in=Sb@110:17
@@ -107,7 +107,7 @@
 124:37-124:38  expr  'm' -> C::m@12:7 q=124:34 in=Pm@124:27
 124:27-124:29  spec-target  'Pm' -> Pm@123:45 in=Pm@124:27
 126:30-126:31  type  'T' -> T@126:17 in=Pg@126:27
-126:60-126:61  expr  'g' -> g<int>@16:24 found=g@16:24 in=Pg@126:27 routes=incomplete
+126:60-126:61  expr  'g' -> g<int>@16:24 found=g@16:24 in=Pg@126:27 routes=ord(::->g@16:24)
 126:27-126:29  spec-target  'Pg' -> Pg@125:42 in=Pg@126:27
 127:20-127:23  type  'Box' -> Box@20:8 in=Pb@127:34
 128:30-128:31  type  'T' -> T@128:17 in=Pb@128:27
@@ -119,7 +119,7 @@
 132:16-132:17  nns  'C' -> C@11:8 in=Dm@132:44
 132:31-132:32  nns  'C' -> C@11:8 in=Dm@132:44
 132:34-132:35  expr  'm' -> C::m@12:7 q=132:31 in=Dm@132:44
-133:54-133:55  expr  'g' -> g<int>@16:24 found=g@16:24 in=Dg@133:70 routes=incomplete
+133:54-133:55  expr  'g' -> g<int>@16:24 found=g@16:24 in=Dg@133:70 routes=ord(::->g@16:24)
 134:11-134:14  type  'Box' -> Box@20:8 in=Db@134:38
 134:19-134:22  type  'Box' -> Box@20:8 in=Db@134:38
 134:24-134:25  nns  'C' -> C@11:8 in=Db@134:38

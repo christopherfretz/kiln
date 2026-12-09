@@ -40,10 +40,14 @@ keys  key=alias:R@15:25<legacy::S> fail=sema_ovl_no_viable_function_in_call at=1
 keys  key=partial:HasP@21:26<legacy::W, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasP@21:26<legacy::W, void> fail=child child=alias:P@16:25<legacy::W>
 keys  key=partial:HasP@21:26<legacy::W, void> delegation=alias:P@16:25<legacy::W>
+keys  key=partial:HasP@21:26<legacy::W, void> place=written:nns@23:16
+keys  key=partial:HasP@21:26<legacy::W, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasP@21:26<legacy::W, void> root[0]=legacy::W
 keys  key=partial:HasP@21:26<legacy::W, void> root[1]=failed
 keys  key=partial:HasR@19:26<legacy::S, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasR@19:26<legacy::S, void> fail=child child=alias:R@15:25<legacy::S>
 keys  key=partial:HasR@19:26<legacy::S, void> delegation=alias:R@15:25<legacy::S>
+keys  key=partial:HasR@19:26<legacy::S, void> place=written:nns@22:16
+keys  key=partial:HasR@19:26<legacy::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasR@19:26<legacy::S, void> root[0]=legacy::S
 keys  key=partial:HasR@19:26<legacy::S, void> root[1]=failed

@@ -193,7 +193,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 187 (WP-4927) adds `COLD_PATTERN_CONST_EVAL` (bit 26, flag only)
 /// carrying `ImmState::pattern_const_eval_calls` (pattern calls built inside
 /// an immediate function context or manifestly constant-evaluated operand).
-pub(crate) const IMAGE_VERSION: u32 = 187;
+/// Version 188 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
+/// links (`place_attempts`), `place_incomplete` flags (`Unswept*`,
+/// `UnrecordedSelection`, `ConstEval`, `DeductionGuide`; unknown bytes fail
+/// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
+/// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
+/// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
+pub(crate) const IMAGE_VERSION: u32 = 188;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

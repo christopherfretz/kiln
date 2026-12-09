@@ -2009,6 +2009,10 @@ impl Sema<'_, '_> {
     }
 
     /// `return e;` ([stmt.return]).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "return-statement checks, deduction, copy-init, and NRVO"
+    )]
     pub fn act_on_return(&mut self, value: Option<ExprId>, loc: Loc) -> StmtId {
         let value = match value {
             Some(e) if self.diagnose_unexpanded_written(e, "expression", None) => {
@@ -2034,7 +2038,16 @@ impl Sema<'_, '_> {
                 let value = value.map(|e| self.act_on_full_expr(e));
                 return self.builder().return_stmt(value, None, loc);
             }
-            ret = self.deduce_return(value, loc);
+            let collecting = self.push_attempt_collector();
+            ret = self.with_selection_place(None, |s| s.deduce_return(value, loc));
+            let ded_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !ded_attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                    ded_attempts,
+                );
+            }
         }
         // A `return` in a lambda whose call operator has a GNU
         // `noreturn` function type (spec/types.md §5.4; not
@@ -2079,24 +2092,46 @@ impl Sema<'_, '_> {
                     // A `void` operand of a non-void function is an
                     // ill-formed copy-initialization ([stmt.return]/2,
                     // [dcl.init.general]/16), as in clang.
-
-                    candidate = self.copy_elision_candidate(e, ret);
-                    let e = self.return_operand(e, ret, fdecl, loc);
-                    let c = self.convert_for_init(e, ret, ConvCtx::Return);
-                    if !self.is_err_expr(c) {
-                        self.check_return_lifetime(c, ret);
-                        self.warn_new_returns_null(fdecl, c, loc);
+                    // Link return copy-init / conversion attempts to the
+                    // conversion's UDC row if one is emitted, else to an
+                    // on-demand `ReturnInit` row at the `return` keyword
+                    // (spec/ast.md §18.14.12, §18.15.2).
+                    let ret_collecting = self.push_attempt_collector();
+                    let (cand, final_e) = self.with_selection_place(None, |s| {
+                        let cand = s.copy_elision_candidate(e, ret);
+                        let e = s.return_operand(e, ret, fdecl, loc);
+                        let c = s.convert_for_init(e, ret, ConvCtx::Return);
+                        if !s.is_err_expr(c) {
+                            s.check_return_lifetime(c, ret);
+                            s.warn_new_returns_null(fdecl, c, loc);
+                        }
+                        // When the return type is dependent (e.g. a generic
+                        // lambda's deduced `auto`), `convert_for_init` skips
+                        // inserting `LValueToRValue` until instantiation; if
+                        // the declared return type is not already a reference,
+                        // potential results of `c` may undergo lvalue-to-rvalue
+                        // conversion at instantiation and must not be diagnosed
+                        // as odr-uses yet ([basic.def.odr]/5, WP-4011).
+                        let declared_ret = auto_ret.unwrap_or(ret);
+                        let deferred_ret_l2r = ret_dep && !s.ast.types.is_reference(declared_ret);
+                        let final_e = s.act_on_full_expr_in(c, loc, deferred_ret_l2r);
+                        (cand, final_e)
+                    });
+                    candidate = cand;
+                    let ret_attempts =
+                        if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    if !ret_attempts.is_empty() {
+                        if let Some(place) = self.udc_performer_of_expr(final_e, e) {
+                            self.attach_selection_attempts_held(place, ret_attempts);
+                        } else {
+                            self.finish_token_less_site_attempts(
+                                loc,
+                                kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                                ret_attempts,
+                            );
+                        }
                     }
-                    // When the return type is dependent (e.g. a generic
-                    // lambda's deduced `auto`), `convert_for_init` skips
-                    // inserting `LValueToRValue` until instantiation; if
-                    // the declared return type is not already a reference,
-                    // potential results of `c` may undergo lvalue-to-rvalue
-                    // conversion at instantiation and must not be diagnosed
-                    // as odr-uses yet ([basic.def.odr]/5, WP-4011).
-                    let declared_ret = auto_ret.unwrap_or(ret);
-                    let deferred_ret_l2r = ret_dep && !self.ast.types.is_reference(declared_ret);
-                    Some(self.act_on_full_expr_in(c, loc, deferred_ret_l2r))
+                    Some(final_e)
                 }
             }
         };
@@ -2232,12 +2267,18 @@ impl Sema<'_, '_> {
         if self.ast.types.is_dependent(ret) || self.expr_is_type_dependent(e) {
             return moved;
         }
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, f, None, loc, |s| {
+        let _ = f;
+        let tu = self.ast.tu;
+        let tl_mark = self.token_less_rollback_mark();
+        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 let c = s.convert_for_init(moved, ret, ConvCtx::Return);
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
                 !s.is_err_expr(c)
             })
         });
+        self.rollback_token_less(tl_mark);
         match r {
             Some((true, Ok(()))) => moved,
             Some((_, Err(Some(d))))

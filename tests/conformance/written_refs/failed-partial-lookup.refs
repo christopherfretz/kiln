@@ -27,6 +27,8 @@
 keys  key=partial:S@18:8<X, void, void> rows=2 unaccounted=0 failed
 keys  key=partial:S@18:8<X, void, void> fail=sema_typename_nested_not_found at=18:51
 keys  key=partial:S@18:8<X, void, void> not-reached=after-failure at=19:32
+keys  key=partial:S@18:8<X, void, void> place=subst:sat:Selects@21:27<X>
+keys  key=partial:S@18:8<X, void, void> place=subst:sat:SelectsAgain@22:27<X>
 keys  key=partial:S@18:8<X, void, void> root[0]=X
 keys  key=partial:S@18:8<X, void, void> root[1]=failed
 keys  key=partial:S@18:8<X, void, void> root[2]=-

@@ -398,7 +398,13 @@ impl Sema<'_, '_> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let loc = self.ast.exprs.get(ule).loc();
         let cands = self.set_candidates(ule);
-        self.template_candidates(cands, explicit, loc, target)
+        let place = self
+            .pending_written_ref(ule)
+            .map(|w| crate::performer::Performer::written_expr(w, loc))
+            .or_else(|| self.expr_row_performer(ule));
+        self.with_collected_selection_place(place, |s| {
+            s.template_candidates(cands, explicit, loc, target)
+        })
     }
 
     /// Of `cands`, the specializations of the templates deduced from
@@ -992,20 +998,27 @@ impl Sema<'_, '_> {
             && self
                 .referenced_decl_of_callee(r)
                 .is_some_and(|d| !self.address_matches(d, (fnty, member)));
+        let ule_loc = self.ast.exprs.get(ule).loc();
+        let rerun_place = self
+            .pending_written_ref(ule)
+            .map(|w| crate::performer::Performer::written_expr(w, ule_loc))
+            .or_else(|| self.expr_row_performer(ule));
         let run = |s: &mut Self| {
-            s.holding_pending_uses(|s| {
-                for (d, _) in s.ule_candidates(ule) {
-                    // `AddMatchingTemplateFunction` deduces only the
-                    // templates whose kind of member the target can point
-                    // to.
-                    if s.kind_of(d) != DeclKind::FunctionTemplate
-                        || s.is_implicit_object_member(s.templated_or_self(d)) != member
-                    {
-                        continue;
+            s.with_collected_selection_place(rerun_place, |s| {
+                s.holding_pending_uses(|s| {
+                    for (d, _) in s.ule_candidates(ule) {
+                        // `AddMatchingTemplateFunction` deduces only the
+                        // templates whose kind of member the target can point
+                        // to.
+                        if s.kind_of(d) != DeclKind::FunctionTemplate
+                            || s.is_implicit_object_member(s.templated_or_self(d)) != member
+                        {
+                            continue;
+                        }
+                        let _ = s.deduce_funcaddr(d, explicit, fnty, loc);
                     }
-                    let _ = s.deduce_funcaddr(d, explicit, fnty, loc);
-                }
-                s.discard_explicit_nttp_resolutions(explicit);
+                    s.discard_explicit_nttp_resolutions(explicit);
+                });
             });
         };
         if mismatched {
@@ -1210,6 +1223,10 @@ impl Sema<'_, '_> {
     /// [`Sema::resolve_address_of_overloaded`] with `extra` appended to
     /// the failure's notes (clang's `emitBadConversionNotes`: "passing
     /// argument to parameter 'p' here" for a default argument).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "resolves implicit-member and free overload addresses plus attempt links"
+    )]
     pub(crate) fn resolve_address_of_overloaded_noted(
         &mut self,
         e: ExprId,
@@ -1220,15 +1237,54 @@ impl Sema<'_, '_> {
         extra: Option<Diag>,
     ) -> Option<ExprId> {
         let (ule, matches) = if let Some((x, addr)) = self.implicit_member_operand(e) {
+            let wref = self.pending_written_ref(x);
+            let wspec = wref.is_none() && self.pending_written_spec(x);
+            if wspec {
+                self.ast.written_refs.watch_spec_last(x);
+            }
+            let collecting = self.push_attempt_collector();
             let matches = self.implicit_member_candidates(x, target);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if let [(d, f)] = matches[..] {
                 let m = &self.ovl.members[&x];
                 let (naming, nns) = (m.naming, m.nns);
                 let loc = self.ast.exprs.get(x).loc();
                 let r = self.finish_overload_ref(d, f, Some(naming), loc, nns, x, false);
+                if let Some(w) = wref {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::written_expr(w, loc),
+                        attempts,
+                    );
+                } else if wspec {
+                    let sid = self.ast.written_refs.take_spec_last(x);
+                    let _ = self.ast.written_refs.take_subst_last(x);
+                    self.ast.written_refs.unwatch_spec_last(x);
+                    if let Some(id) = sid {
+                        self.attach_selection_attempts(
+                            crate::performer::Performer::spec_expr(id, loc),
+                            attempts,
+                        );
+                    } else {
+                        self.propagate_selection_attempts(attempts);
+                    }
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
                 let at = self.begin_loc(e);
                 self.note_function_name_use(d, r, at, nns.is_none());
                 return Some(self.rebuild_over(e, x, r));
+            }
+            if wspec {
+                self.ast.written_refs.unwatch_spec_last(x);
+            }
+            if let Some(w) = wref {
+                let loc = self.ast.exprs.get(x).loc();
+                self.attach_selection_attempts(
+                    crate::performer::Performer::written_expr(w, loc),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
             }
             let explicit = self.ast.templates.expr_targs.get(x).copied();
             self.discard_explicit_nttp_resolutions(explicit);
@@ -1257,6 +1313,12 @@ impl Sema<'_, '_> {
             if let Some(r) = self.resolve_non_fn_target_template_id(e, ule, target, ctx) {
                 return Some(r);
             }
+            let wref = self.pending_written_ref(ule);
+            let wspec = wref.is_none() && self.pending_written_spec(ule);
+            if wspec {
+                self.ast.written_refs.watch_spec_last(ule);
+            }
+            let collecting = self.push_attempt_collector();
             // [over.over]/3: a function template's specialization deduced
             // from the target ([temp.deduct.funcaddr]); /5: a non-template
             // beats it, and of several the more specialized.
@@ -1264,6 +1326,7 @@ impl Sema<'_, '_> {
             let templates = self.address_template_candidates(ule, target);
             let loc = self.ast.exprs.get(ule).loc();
             let matches = self.prefer_non_templates(direct, templates, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if let [(d, f)] = matches[..] {
                 let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
                 let nns = self.ast.templates.expr_nns.get(ule).copied();
@@ -1272,6 +1335,26 @@ impl Sema<'_, '_> {
                 let saved = std::mem::replace(&mut self.address_operand, addr);
                 let r = self.finish_overload_ref(d, f, naming, loc, nns, ule, false);
                 self.address_operand = saved;
+                if let Some(w) = wref {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::written_expr(w, loc),
+                        attempts,
+                    );
+                } else if wspec {
+                    let sid = self.ast.written_refs.take_spec_last(ule);
+                    let _ = self.ast.written_refs.take_subst_last(ule);
+                    self.ast.written_refs.unwatch_spec_last(ule);
+                    if let Some(id) = sid {
+                        self.attach_selection_attempts(
+                            crate::performer::Performer::spec_expr(id, loc),
+                            attempts,
+                        );
+                    } else {
+                        self.propagate_selection_attempts(attempts);
+                    }
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
                 // clang diagnoses a deleted function at the start of the
                 // whole operand (its `&` or parenthesis).
                 let at = self.begin_loc(e);
@@ -1286,6 +1369,18 @@ impl Sema<'_, '_> {
                     let _ = self.ovl.template_id_refs.insert(r, ule);
                 }
                 return Some(self.rebuild_over(e, ule, r));
+            }
+            if wspec {
+                self.ast.written_refs.unwatch_spec_last(ule);
+            }
+            if let Some(w) = wref {
+                let loc = self.ast.exprs.get(ule).loc();
+                self.attach_selection_attempts(
+                    crate::performer::Performer::written_expr(w, loc),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
             }
             let explicit = self.ast.templates.expr_targs.get(ule).copied();
             self.discard_explicit_nttp_resolutions(explicit);
@@ -1356,35 +1451,42 @@ impl Sema<'_, '_> {
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let mut failed: Vec<(Loc, Diag)> = Vec::new();
         if detailed {
-            for &(d, _) in cands {
-                if self.kind_of(d) != DeclKind::FunctionTemplate {
-                    continue;
-                }
-                let at = self.ast.decls.get(d).loc();
-                match self.deduce_funcaddr(d, explicit, fnty, loc) {
-                    Err(f) if f.tdk != crate::templ::deduce::Tdk::Invalid => {
-                        failed.push((at, self.deduction_note(d, &f, at)));
+            let ule_loc = self.ast.exprs.get(ule).loc();
+            let note_place = self
+                .pending_written_ref(ule)
+                .map(|w| crate::performer::Performer::written_expr(w, ule_loc))
+                .or_else(|| self.expr_row_performer(ule));
+            self.with_collected_selection_place(note_place, |s| {
+                for &(d, _) in cands {
+                    if s.kind_of(d) != DeclKind::FunctionTemplate {
+                        continue;
                     }
-                    // A specialization whose type differs from the target's
-                    // in what deduction does not compare (the calling
-                    // convention, GNU `noreturn`, the Swift parameter ABIs):
-                    // clang's `DeduceTemplateArguments` checks it against
-                    // `ArgFunctionType` (`isSameOrCompatibleFunctionType`)
-                    // and notes the pair (WP-1857).
-                    Ok(spec) => {
-                        let member = self.is_implicit_object_member(self.templated_or_self(d));
-                        if !self.address_matches_ignoring_exc(spec, (fnty, member))
-                            && let Some(sty) = self.ast.decls.get(spec).ty()
-                        {
-                            let n = self
-                                .diag(DiagId::note_deduction_non_deduced_mismatch, at)
-                                .diff_args(self, sty, fnty);
-                            failed.push((at, n));
+                    let at = s.ast.decls.get(d).loc();
+                    match s.deduce_funcaddr(d, explicit, fnty, loc) {
+                        Err(f) if f.tdk != crate::templ::deduce::Tdk::Invalid => {
+                            failed.push((at, s.deduction_note(d, &f, at)));
                         }
+                        // A specialization whose type differs from the target's
+                        // in what deduction does not compare (the calling
+                        // convention, GNU `noreturn`, the Swift parameter ABIs):
+                        // clang's `DeduceTemplateArguments` checks it against
+                        // `ArgFunctionType` (`isSameOrCompatibleFunctionType`)
+                        // and notes the pair (WP-1857).
+                        Ok(spec) => {
+                            let member = s.is_implicit_object_member(s.templated_or_self(d));
+                            if !s.address_matches_ignoring_exc(spec, (fnty, member))
+                                && let Some(sty) = s.ast.decls.get(spec).ty()
+                            {
+                                let n = s
+                                    .diag(DiagId::note_deduction_non_deduced_mismatch, at)
+                                    .diff_args(s, sty, fnty);
+                                failed.push((at, n));
+                            }
+                        }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
-            }
+            });
             self.discard_explicit_nttp_resolutions(explicit);
         }
         let mut notes: Vec<Diag> = Vec::with_capacity(cands.len());
@@ -1551,6 +1653,10 @@ impl Sema<'_, '_> {
     /// (`IsStaticMemberFunctionFromBoundPointer`), unless it is a
     /// template-id; no match lists every
     /// candidate, the last declared first.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "resolves member overload addresses with diagnostics and attempt links"
+    )]
     fn resolve_member_address(
         &mut self,
         e: ExprId,
@@ -1560,7 +1666,14 @@ impl Sema<'_, '_> {
         ctx: AddrCtx,
         at: Loc,
     ) -> Option<ExprId> {
+        let wref = self.pending_written_ref(x);
+        let wspec = wref.is_none() && self.pending_written_spec(x);
+        if wspec {
+            self.ast.written_refs.watch_spec_last(x);
+        }
+        let collecting = self.push_attempt_collector();
         let matches = self.member_address_candidates(x, target);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let loc = self.ast.exprs.get(x).loc();
         if let [(d, f)] = matches[..] {
             let m = self.ovl.members.remove(&x)?;
@@ -1568,6 +1681,17 @@ impl Sema<'_, '_> {
             // (clang's `ResolveSingleFunctionTemplateSpecialization`), so
             // `o.f<K>` names the static member without the error.
             if !m.implicit && m.targs.is_none() && self.is_static_method(d) {
+                if wspec {
+                    self.ast.written_refs.unwatch_spec_last(x);
+                }
+                if let Some(w) = wref {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::written_expr(w, loc),
+                        attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
                 if !complain {
                     self.ovl.members.insert(x, m);
                     return None;
@@ -1577,10 +1701,41 @@ impl Sema<'_, '_> {
                 return Some(self.recover_err(&[m.base], loc));
             }
             self.resolve_written_ref(x, d, Some(f), Some(m.naming));
+            if let Some(w) = wref {
+                self.attach_selection_attempts(
+                    crate::performer::Performer::written_expr(w, loc),
+                    attempts,
+                );
+            } else if wspec {
+                let sid = self.ast.written_refs.take_spec_last(x);
+                let _ = self.ast.written_refs.take_subst_last(x);
+                self.ast.written_refs.unwatch_spec_last(x);
+                if let Some(id) = sid {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::spec_expr(id, loc),
+                        attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
             let r = self.finish_member_winner(&m, d, f, loc);
             self.retarget_written_ref(x, r);
             self.keep_template_id_end(x, r);
             return Some(self.rebuild_over(e, x, r));
+        }
+        if wspec {
+            self.ast.written_refs.unwatch_spec_last(x);
+        }
+        if let Some(w) = wref {
+            self.attach_selection_attempts(
+                crate::performer::Performer::written_expr(w, loc),
+                attempts,
+            );
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
         self.discard_explicit_nttp_resolutions(explicit);
