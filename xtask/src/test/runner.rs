@@ -744,7 +744,9 @@ impl Test<'_> {
         if let Some(reason) = unsupported_by(&spec, kind) {
             return (Status::Skip, Some(reason), String::new());
         }
-        if let Some(reason) = self.clang_unit_skip(&spec) {
+        if !self.cfg.written_ref_keys_sweep
+            && let Some(reason) = self.clang_unit_skip(&spec)
+        {
             return (Status::Skip, Some(reason), String::new());
         }
         if kind == CompilerKind::Gcc
@@ -1959,9 +1961,11 @@ impl Test<'_> {
         let o = self.exec("the compiler", &cmd, timeout)?;
         check_keys_sweep_health(&self.case.name, &o, true)?;
         let stderr = o.stderr_str();
+        let keys_units = self.sweep_units(&compiler, &swept, expects_error, timeout)?;
 
-        // Pass 2: keys-off producers and consumer in `<dir>/keys-off/`,
-        // comparing every producer and the consumer against pass 1.
+        // Pass 2: keys-off producers, consumer, and `unit:` TUs in
+        // `<dir>/keys-off/`, comparing every producer, the consumer, and
+        // every `unit:` TU against pass 1.
         let plain_res = self.run_keys_sweep_plain(
             &compiler,
             &swept,
@@ -1969,20 +1973,97 @@ impl Test<'_> {
             timeout,
             &keys_on_dir,
             &keys_producers,
+            &keys_units,
             &stderr,
             o.success(),
         );
         self.keys_sweep_plain = false;
         plain_res?;
 
-        if expects_error || o.success() {
-            return Ok(());
+        if !expects_error {
+            if !o.success() {
+                return Err(Problem::Fail(format!(
+                    "compiler failed with -fkiln-written-ref-keys ({})\n{}",
+                    o.describe_end(),
+                    indent(&stderr)
+                )));
+            }
+            for u in &keys_units {
+                if !u.ok {
+                    return Err(Problem::Fail(format!(
+                        "compiler failed on {} with -fkiln-written-ref-keys\n{}",
+                        u.label,
+                        indent(&u.stderr)
+                    )));
+                }
+            }
         }
-        Err(Problem::Fail(format!(
-            "compiler failed with -fkiln-written-ref-keys ({})\n{}",
-            o.describe_end(),
-            indent(&stderr)
-        )))
+        Ok(())
+    }
+
+    /// Compiles each non-foreign `unit:` translation unit of `spec` with
+    /// `-fsyntax-only` during `--written-ref-keys-sweep` (keys-on or keys-off
+    /// per `self.keys_sweep_plain`), rejecting crashes, ICEs, hangs, and
+    /// verifier failures and recording per-unit output for drift comparison
+    /// (WP-4910). `clang-unit:` files are compiled only by foreign clang and
+    /// are skipped.
+    fn sweep_units(
+        &mut self,
+        compiler: &Path,
+        spec: &TestSpec,
+        expects_error: bool,
+        timeout: Duration,
+    ) -> Result<Vec<KeysSweepUnit>, Problem> {
+        let mut out = Vec::new();
+        let keys_on = !self.keys_sweep_plain;
+        for (i, unit) in spec.units.iter().enumerate() {
+            if spec.unit_by_clang.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let src = self.module_source(unit);
+            if !src.is_file() {
+                return Err(Problem::Broken(format!(
+                    "`unit: {}`: no such file {}",
+                    unit.display(),
+                    src.display()
+                )));
+            }
+            let lang = if src.extension().is_some_and(|x| x == "c") { Lang::C } else { Lang::Cxx };
+            let other = lang != self.case.lang;
+            let mut c = Command::new(compiler);
+            crate::util::isolate_caches(&mut c);
+            c.current_dir(&self.cfg.root);
+            if self.is_kiln(compiler) {
+                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.verify_written_refs(&mut c, spec);
+            }
+            if lang == Lang::C {
+                c.args(["-x", "c"]);
+            } else if other {
+                c.args(["-x", "c++"]);
+            }
+            match (other, lang) {
+                (true, Lang::C) => c.arg("-std=c17"),
+                (true, Lang::Cxx) => c.arg("-std=c++26"),
+                (false, _) => c.arg(format!("-std={}", spec.std)),
+            };
+            c.args(self.no_crash_reports(compiler));
+            if let Some(n) = self.clang_compat(compiler, spec) {
+                c.arg(format!("-fclang-compat={n}"));
+            }
+            c.arg("-fsyntax-only");
+            if expects_error {
+                c.arg("-ferror-limit=0");
+            }
+            c.args(self.args_for(compiler, spec));
+            c.args(self.module_flags(compiler, spec, spec.modules.len()));
+            c.arg(&src);
+            let label = format!("unit `{}`", unit.display());
+            let o = self.exec("the compiler", &c, timeout)?;
+            check_keys_sweep_health(&label, &o, keys_on)?;
+            out.push(KeysSweepUnit { label, stderr: o.stderr_str(), ok: o.success() });
+        }
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments, reason = "keys-off pass compares against keys-on outputs")]
@@ -1994,6 +2075,7 @@ impl Test<'_> {
         timeout: Duration,
         keys_on_dir: &Path,
         keys_producers: &[KeysSweepUnit],
+        keys_units: &[KeysSweepUnit],
         keys_stderr: &str,
         keys_ok: bool,
     ) -> Result<(), Problem> {
@@ -2041,6 +2123,26 @@ impl Test<'_> {
             keys_ok,
         ) {
             return Err(Problem::Fail(diff));
+        }
+
+        let plain_units = self.sweep_units(compiler, swept, expects_error, timeout)?;
+        for (plain_u, keys_u) in plain_units.iter().zip(keys_units) {
+            if let Some(diff) = keys_sweep_unit_diag_diff(
+                Some(&keys_u.label),
+                &normalize_keys_sweep_stderr(&plain_u.stderr, &keys_off_dir),
+                &normalize_keys_sweep_stderr(&keys_u.stderr, keys_on_dir),
+                plain_u.ok,
+                keys_u.ok,
+            ) {
+                return Err(Problem::Fail(diff));
+            }
+        }
+        if plain_units.len() != keys_units.len() {
+            return Err(Problem::Fail(format!(
+                "unit count drifted with -fkiln-written-ref-keys (keys-off {}, keys-on {})",
+                plain_units.len(),
+                keys_units.len()
+            )));
         }
         Ok(())
     }
