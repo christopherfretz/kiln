@@ -1635,9 +1635,13 @@ impl Substituter<'_, '_, '_> {
         let no_kw = std::mem::take(&mut self.dtor_template_name);
         let Ok(ctx) = self.nns_context(n, loc) else { return Err(None) };
         let found = self.sema.lookup_qualified_dn(ctx, name, LookupKind::Ordinary);
+        // A probe re-running the lookup above: it must not count as a
+        // second bound lookup of the substitution attempt.
+        self.sema.suspend_attempt_lookup_count(true);
         let same_injected = name
             .as_ident()
             .is_some_and(|id| self.sema.ambiguous_injected_class_in(id, Some(ctx)).is_some());
+        self.sema.suspend_attempt_lookup_count(false);
         if !same_injected && self.sema.diagnose_member_ambiguity(&found, name, loc) {
             return Err(None);
         }
