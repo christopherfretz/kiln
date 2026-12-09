@@ -17716,29 +17716,22 @@ contributions guaranteed across every specialization:
   unaffected.
 - A dependent member type `typename Outer<T>::Inner` (or nested chain
   `Outer<T>::Mid::Inner` / `Outer<T>::template Nested<U>::Inner`) whose root
-  is a known class template resolves each segment through local declarations
-  (stripping `UsingShadow`), recursive non-dependent concrete base classes
-  (with diamond deduplication), and non-dependent `using`/`typedef` aliases
-  (and non-dependent alias templates), without expanding `Outer`'s template
-  arguments (`[basic.lookup.argdep]/3.2–/3.4`, C++23 /3.2–/3.3), whenever no
-  partial specialization, explicit specialization, explicit member-class
+  is a known class template adds the innermost enclosing namespace (with the
+  nested member and its enclosing class/template as bringers, without
+  expanding `Outer`'s template arguments; `[basic.lookup.argdep]/3.3–/3.4`,
+  C++23 /3.2–/3.3) only when the primary path declares the leaf directly as a
+  nested class or enumeration (`lookup_local`, not a `typedef`/alias/`using`-
+  declaration, inherited member, or injected-class-name) and no partial
+  specialization, explicit specialization, explicit member-class
   specialization, or member class template specialization visible in the unit
-  conflicts along the path:
-  - A templated nested class or enumeration contributes its innermost enclosing
-    namespace (with the nested member and its enclosing class/template as
-    bringers).
-  - A concrete class or enumeration inherited from a non-dependent base (or
-    brought in via a `using`-declaration) contributes its concrete associated
-    entities (the class/enum, its enclosing concrete class, its bases, and its
-    namespace).
-  - A non-dependent alias or `typedef` member (`using I = n3::X;`,
-    `typedef n3::X Td;`, chained aliases, or a non-dependent member alias
-    template) contributes the associated entities of its underlying type.
-  - `typename Outer<T>::template Nested<U>` for a member class template (direct
-    or inherited from a non-dependent base) contributes `Nested`'s concrete
-    enclosing class if any, `Nested`'s namespace (bringer `Nested`), and
-    `Nested`'s own template arguments; similarly for a dependent type template
-    template argument `Outer<T>::template Nested`.
+  redefines (or leaves undefined/base-inherited) any segment along the path;
+  similarly, `typename Outer<T>::template Nested<U>` for a directly declared
+  member class template adds `Nested`'s namespace (bringer `Nested`) and
+  `Nested`'s own template arguments. Every other dependent member on a known
+  class template — or any visible partial or explicit specialization that
+  redeclares the member (conflict or not) — fails closed by marking
+  `AssocIncompleteReason::UnresolvedDependentMember` (or `IncompleteClass` when
+  a pattern or specialization lacks a definition).
 - Bare template parameters (`T`, `Ts...`, `Ts...[0]`), nested unexpanded pack
   expansions (`Outer<Box<Ts>...>`, `int (*)(Box<Ts>...)`,
   `WTPack<Outer<Ts>::template Nested...>`), dependent names on unknown types
@@ -17759,10 +17752,10 @@ either concrete or dependent mode), `AssocSet` records every triggered
 multiple reasons in one walk are all preserved):
 
 - `AssocIncompleteReason::DepthLimit`: type, template-argument, pack,
-  nested-name-specifier, base-class lookup, dependent-member conflict-check, or
-  enclosing-context recursion exceeded `MAX_ASSOC_DEPTH` (64). For C++26 pack
-  indexing (`Ts...[I]`), an element's incomplete reasons propagate into the
-  result unless another element's complete associated set is empty (making the
+  nested-name-specifier, dependent-member conflict-check, or enclosing-context
+  recursion exceeded `MAX_ASSOC_DEPTH` (64). For C++26 pack indexing
+  (`Ts...[I]`), an element's incomplete reasons propagate into the result
+  unless another element's complete associated set is empty (making the
   intersection exact and empty).
 - `AssocIncompleteReason::MissingStdMeta`: `std::meta::info` was reached
   (`[basic.lookup.argdep]/3.1`), but `std::meta` was not found by the resolver
@@ -17774,32 +17767,41 @@ multiple reasons in one walk are all preserved):
   specialization) had no definition in the AST because it was never
   instantiated, so its base classes and what they associate are missing.
 - `AssocIncompleteReason::IncompleteClass`: an undefined primary class
-  template, member class pattern, partial specialization, explicit
-  specialization, or incomplete base class prevented dependent-member lookup or
-  specialization-conflict checking (when the primary pattern declares a
-  matching member and no defined specialization proves a conflict). Plain
-  never-defined non-template classes (`p::Impl*`, `p::UP<p::Impl>`) and
-  forward-declared explicit specializations (`fx::S<int>*`) queried directly as
-  associated classes have no base classes anywhere in the finished unit, so
-  their associated set is exact and does not set `IncompleteClass`.
+  template, member class pattern, partial specialization, or explicit
+  specialization prevented dependent-member lookup or specialization-conflict
+  checking. Plain never-defined non-template classes (`p::Impl*`,
+  `p::UP<p::Impl>`) and forward-declared explicit specializations
+  (`fx::S<int>*`) queried directly as associated classes have no base classes
+  anywhere in the finished unit (`[basic.lookup.argdep]/3.2`), so their
+  associated set is exact and unmarked (`AssocIncompleteReasons::NONE`).
 - `AssocIncompleteReason::InvalidType`: an invalid or error-recovery type
   (`TypeView::Invalid` or `BuiltinType::Error`) was reached while walking the
-  type, its dependent qualifiers, or its base specifiers.
-- `AssocIncompleteReason::UnresolvedDependentMember`: a dependent member type
-  or template (`typename O<T>::I`, `typename O<T>::template M<...>`, or an
-  intermediate dependent qualifier segment) on a known class template could not
-  be resolved without instantiating `O` (for example, `O` inherits from a
-  dependent base `T` or `Base<T>`, declares the member as a dependent alias,
-  dependent alias template, or unresolved `using`-declaration, or inherits the
-  member ambiguously from multiple bases).
+  type, its dependent qualifiers, or its concrete base specifiers.
+- `AssocIncompleteReason::UnresolvedDependentMember`: a dependent member name
+  or member template (`typename O<T>::I`, `typename O<T>::template M<...>`, a
+  dependent type template template argument, or an intermediate dependent
+  qualifier segment) on a known class template could not be proven directly
+  from the primary pattern alone — including members not declared directly via
+  `lookup_local` (inherited members, injected-class-names such as
+  `typename O<T>::Base` or `typename O<T>::O`, aliases/`typedef`s/`using`-
+  declarations, alias templates, or absent names) and any visible partial or
+  explicit specialization that redeclares the member (whether conflicting or
+  matching kind, or inheriting from a base without declaring the member
+  locally).
 
-Bare template parameters, non-type/variable/concept template arguments, nested
-unexpanded pack expansions, dependent `decltype`/`typeof(expr)`, plain
-never-defined non-template classes and forward-declared explicit
-specializations, opaque forward-declared enumerations, and dependent member
-names proven absent on a complete pattern (with only complete non-dependent
-bases) or proven conflicting with a defined specialization legitimately leave
-`incomplete_reasons() == AssocIncompleteReasons::NONE`.
+**When a set is unmarked (`is_complete() == true`):** every concrete walk whose
+associated specializations are defined (plus plain never-defined non-template
+classes, forward-declared explicit specializations, and opaque enumerations),
+every `std::meta::info` walk when `std::meta` is found, every dependent
+specialization of a known class template (`Box<T>`, `const O<T>&`), every
+top-level pack expansion (`const Box<Ts>&...`), every direct dependent member
+class/enum/member-class-template declared locally in a defined pattern with no
+visible partial or explicit specialization redeclaring the member (ordinary
+implicit instantiations do not mark), bare template parameters (`T`), non-type/
+variable/concept template arguments, nested unexpanded pack expansions,
+dependent `decltype`/`typeof(expr)`, and unknown-root dependent names
+(`typename T::Inner`), provided none exceeds `MAX_ASSOC_DEPTH` or encounters an
+invalid/error type.
 
 Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls
 `add_type_associated_concrete` (the concrete-type subset, matching clang's
@@ -17913,8 +17915,8 @@ results.
 `associated_entities_incomplete_missing_std_meta`,
 `associated_entities_incomplete_uninstantiated_specializations`,
 `associated_entities_incomplete_classes_and_dependent_members`,
-`associated_entities_dependent_member_bases_and_aliases`,
-`associated_entities_dependent_member_fail_closed`,
+`associated_entities_dependent_member_fail_closed_repros`,
+`associated_entities_dependent_member_direct_positive_controls`,
 `associated_entities_incomplete_combined_reasons_and_complete_controls`,
 `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,

@@ -3171,11 +3171,15 @@ fn associated_entities_incomplete_classes_and_dependent_members() {
     assert!(s_outer_fwd.is_incomplete());
     assert_eq!(s_outer_fwd.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
 
-    // Dependent member suppressed by *defined* conflicting member spec: proven not guaranteed, complete.
+    // Dependent member suppressed by *defined* conflicting member spec: fails closed with `UnresolvedDependentMember`.
     let s_outer_redef =
         associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 2));
     assert_eq!(u.format_assoc(&s_outer_redef), (vec![], vec![], vec![]));
-    assert!(s_outer_redef.is_complete());
+    assert!(s_outer_redef.is_incomplete());
+    assert_eq!(
+        s_outer_redef.incomplete_reasons(),
+        AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER
+    );
 
     // Dependent member with no conflicts: guaranteed `{dep_mem}`, complete.
     let s_outer_ok = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 3));
@@ -3183,175 +3187,148 @@ fn associated_entities_incomplete_classes_and_dependent_members() {
     assert!(s_outer_ok.is_complete());
 }
 
-/// WP-5009 (`spec/ast.md` §29.2): dependent member lookup resolves through
-/// non-dependent bases (single-level, multi-level, diamond), using-declarations,
-/// and non-dependent alias/typedef/alias-template members, while still checking
-/// visible specializations for conflicts.
+/// WP-5009 (`spec/ast.md` §29.2): strict fail-closed dependent member lookup
+/// marks `UnresolvedDependentMember` for inherited members, aliases/typedefs/
+/// using-declarations, injected-class-names, shared-namespace and disjoint
+/// specialization conflicts, redeclaring specializations, and absent members,
+/// while keeping direct template-id controls exact and unmarked.
 #[test]
-fn associated_entities_dependent_member_bases_and_aliases() {
+fn associated_entities_dependent_member_fail_closed_repros() {
     let u = parse(
         "namespace a { struct A {}; }\n\
          namespace n2 {\n\
-           struct Grand {\n\
-             struct GI {};\n\
-             template<class U> struct GM {};\n\
-           };\n\
-           struct Base : Grand {\n\
-             struct I {};\n\
-             enum class E { v };\n\
-             template<class U> struct M {};\n\
-           };\n\
-           struct Top { struct DI {}; };\n\
-           struct Left : Top {};\n\
-           struct Right : Top {};\n\
-           struct Diamond : Left, Right {};\n\
+           struct Base { struct I {}; template<class U> struct M {}; };\n\
+           struct Base2 { struct I {}; };\n\
          }\n\
-         namespace n3 {\n\
-           struct X {};\n\
-           struct Holder { struct Nested {}; };\n\
-         }\n\
-         namespace wt_ns { template<template<class> class TT, class T> struct WT {}; }\n\
+         namespace n3 { struct X {}; struct Y {}; struct Holder { struct Nested {}; }; }\n\
          namespace o {\n\
+           struct Other {};\n\
            template<class T> struct O : n2::Base {};\n\
-           template<class T> struct OD : n2::Diamond {};\n\
+           template<class T> struct Q {};\n\
            template<class T> struct U : n2::Base { using n2::Base::I; };\n\
            template<class T> struct P {\n\
              using I = n3::X;\n\
              typedef n3::X Td;\n\
-             using Chained = I;\n\
              using H = n3::Holder;\n\
-             template<class V> using ConstM = n3::X;\n\
+             template<class V> using AliasM = n3::X;\n\
            };\n\
+           template<class T> struct OC : n2::Base {};\n\
+           template<> struct OC<int> : n2::Base2 {};\n\
+           template<class T> struct PC { using I = n3::X; };\n\
+           template<> struct PC<int> { using I = n3::Y; };\n\
+           template<class T> struct QC { struct I {}; };\n\
+           template<> struct QC<int> { using I = o::Other; };\n\
            template<class T> struct OConflict : n2::Base {};\n\
            template<> struct OConflict<int> { struct I {}; };\n\
            template<class T> struct PConflict { using I = n3::X; };\n\
            template<> struct PConflict<int> { using I = int; };\n\
-           template<class T> struct PSame { using I = n3::X; };\n\
-           template<> struct PSame<int> { typedef n3::X I; };\n\
+           template<class T> struct DirectConflict { struct I {}; };\n\
+           template<> struct DirectConflict<int> { using I = int; };\n\
+           template<class T> struct DirectRedecl { struct I {}; };\n\
+           template<> struct DirectRedecl<int> { struct I {}; };\n\
+           template<class T> struct DirectPartialRedecl { struct I {}; };\n\
+           template<class T> struct DirectPartialRedecl<T*> { struct I {}; };\n\
+           template<class T> struct Empty {};\n\
+           template<class T> struct DepBase : T {};\n\
          }\n\
-         template<class T> void f_resolved(\n\
+         template<class T> void f_repros(\n\
            typename o::O<T>::I,\n\
            typename o::O<T>::template M<a::A>,\n\
            typename o::P<T>::I,\n\
            typename o::P<T>::Td,\n\
-           typename o::P<T>::Chained,\n\
            typename o::U<T>::I,\n\
-           typename o::O<T>::GI,\n\
-           typename o::O<T>::template GM<a::A>,\n\
-           typename o::OD<T>::DI,\n\
-           typename o::O<T>::E,\n\
+           typename o::P<T>::template AliasM<a::A>,\n\
            typename o::P<T>::H::Nested,\n\
-           typename o::P<T>::template ConstM<a::A>,\n\
-           wt_ns::WT<o::O<T>::template M, T>,\n\
+           typename o::O<T>::Base,\n\
+           typename o::O<T>::O,\n\
+           typename o::Q<T>::Q,\n\
+           const o::O<T>&,\n\
+           typename o::OC<T>::I,\n\
+           typename o::PC<T>::I,\n\
+           typename o::QC<T>::I,\n\
            typename o::OConflict<T>::I,\n\
            typename o::PConflict<T>::I,\n\
-           typename o::PSame<T>::I\n\
+           typename o::DirectConflict<T>::I,\n\
+           typename o::DirectRedecl<T>::I,\n\
+           typename o::DirectPartialRedecl<T>::I,\n\
+           typename o::Empty<T>::Absent,\n\
+           typename o::DepBase<T>::I\n\
          );\n",
     );
 
-    let check = |idx: usize, ns: &[&str], cls: &[&str], en: &[&str]| {
-        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_resolved", idx));
-        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), strs(en)), "f_resolved[{idx}]");
-        assert!(s.is_complete(), "f_resolved[{idx}] complete");
-        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "f_resolved[{idx}]");
-        s
-    };
-
-    let s_base = check(0, &["n2"], &["Base", "I"], &[]);
-    assert_eq!(u.assoc_bringers(&s_base), vec![("n2".to_owned(), strs(&["Base", "I"]))]);
-
-    let s_base_tmpl = check(1, &["a", "n2"], &["A", "Base"], &[]);
-    assert_eq!(
-        u.assoc_bringers(&s_base_tmpl),
-        vec![("a".to_owned(), strs(&["A"])), ("n2".to_owned(), strs(&["Base", "M"]))]
-    );
-
-    let s_alias = check(2, &["n3"], &["X"], &[]);
-    assert_eq!(u.assoc_bringers(&s_alias), vec![("n3".to_owned(), strs(&["X"]))]);
-
-    check(3, &["n3"], &["X"], &[]);
-    check(4, &["n3"], &["X"], &[]);
-    check(5, &["n2"], &["Base", "I"], &[]);
-    check(6, &["n2"], &["GI", "Grand"], &[]);
-    check(7, &["a", "n2"], &["A", "Grand"], &[]);
-    check(8, &["n2"], &["DI", "Top"], &[]);
-    check(9, &["n2"], &["Base"], &["E"]);
-    check(10, &["n3"], &["Holder", "Nested"], &[]);
-    check(11, &["n3"], &["X"], &[]);
-    let s_tt = check(12, &["n2", "wt_ns"], &["Base"], &[]);
-    assert_eq!(
-        u.assoc_bringers(&s_tt),
-        vec![("n2".to_owned(), strs(&["Base", "M"])), ("wt_ns".to_owned(), strs(&["WT"]))]
-    );
-    // Conflicting explicit specializations suppress guaranteed entities cleanly (complete).
-    check(13, &[], &[], &[]);
-    check(14, &[], &[], &[]);
-    // Equivalent typedef in explicit specialization preserves guarantee (complete).
-    check(15, &["n3"], &["X"], &[]);
-}
-
-/// WP-5009 (`spec/ast.md` §29.2): fail-closed audit for unresolvable dependent
-/// member lookups (dependent bases, dependent aliases, dependent alias
-/// templates, unresolved using-declarations, ambiguous multi-base lookup), vs
-/// complete negative/positive controls.
-#[test]
-fn associated_entities_dependent_member_fail_closed() {
-    let u = parse(
-        "namespace a { struct A {}; }\n\
-         namespace box { template<class T> struct Box {}; }\n\
-         namespace base_t {\n\
-           template<class T> struct B { struct I {}; template<class U> struct M {}; };\n\
-           struct EmptyBase {};\n\
-           struct Amb1 { struct I {}; };\n\
-           struct Amb2 { struct I {}; };\n\
-         }\n\
-         namespace o {\n\
-           template<class T> struct DepParamBase : T {};\n\
-           template<class T> struct DepTmplBase : base_t::B<T> {};\n\
-           template<class T> struct DepUsing : base_t::B<T> { using typename base_t::B<T>::I; };\n\
-           template<class T> struct DepAlias {\n\
-             using Id = T;\n\
-             using Wrapped = box::Box<T>;\n\
-             template<class V> using AliasT = box::Box<V>;\n\
-           };\n\
-           template<class T> struct AmbDerived : base_t::Amb1, base_t::Amb2 {};\n\
-           template<class T> struct LocalHidesDepBase : T { struct Local {}; };\n\
-           template<class T> struct CompleteEmpty : base_t::EmptyBase {};\n\
-         }\n\
-         template<class T> void f_fail_closed(\n\
-           typename o::DepParamBase<T>::I,\n\
-           typename o::DepTmplBase<T>::I,\n\
-           typename o::DepTmplBase<T>::template M<a::A>,\n\
-           typename o::DepUsing<T>::I,\n\
-           typename o::DepAlias<T>::Id,\n\
-           typename o::DepAlias<T>::Wrapped,\n\
-           typename o::DepAlias<T>::template AliasT<a::A>,\n\
-           typename o::AmbDerived<T>::I,\n\
-           typename o::LocalHidesDepBase<T>::Local,\n\
-           typename o::CompleteEmpty<T>::Absent\n\
-         );\n",
-    );
-
-    for idx in 0..=7 {
-        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_fail_closed", idx));
-        assert_eq!(u.format_assoc(&s), (vec![], vec![], vec![]), "fail_closed[{idx}]");
-        assert!(s.is_incomplete(), "fail_closed[{idx}] incomplete");
-        assert_eq!(
-            s.incomplete_reasons(),
-            AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER,
-            "fail_closed[{idx}] reason"
+    // Every non-direct or specialization-redeclared dependent member MUST be marked.
+    for idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", idx));
+        assert!(s.is_incomplete(), "f_repros[{idx}] must be incomplete");
+        assert!(
+            s.incomplete_reasons().contains(AssocIncompleteReason::UnresolvedDependentMember),
+            "f_repros[{idx}] must contain UnresolvedDependentMember, got {:?}",
+            s.incomplete_reasons()
         );
     }
 
-    // Local member hides dependent base: guaranteed `{o}`, complete.
-    let s_local = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_fail_closed", 8));
-    assert_eq!(u.format_assoc(&s_local), (strs(&["o"]), vec![], vec![]));
-    assert!(s_local.is_complete());
+    // Matching-kind redeclarations (`DirectRedecl`, `DirectPartialRedecl`) still keep `{o}`
+    // alongside the `UnresolvedDependentMember` mark.
+    for idx in [17, 18] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["o"]), vec![], vec![]), "redecl[{idx}]");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER);
+    }
 
-    // Member proven absent on a complete pattern with only complete non-dependent bases: complete.
-    let s_absent = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_fail_closed", 9));
-    assert_eq!(u.format_assoc(&s_absent), (vec![], vec![], vec![]));
-    assert!(s_absent.is_complete());
+    // Control `const o::O<T>&` (idx 10): exact `{o}` and unmarked.
+    let s_ctrl = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_repros", 10));
+    assert_eq!(u.format_assoc(&s_ctrl), (strs(&["o"]), vec![], vec![]));
+    assert!(s_ctrl.is_complete());
+    assert_eq!(s_ctrl.incomplete_reasons(), AssocIncompleteReasons::NONE);
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): direct nested classes, enums, and member
+/// templates on known class templates (with no specialization redeclaring the
+/// member, even when ordinary implicit instantiations exist) remain exact and
+/// unmarked.
+#[test]
+fn associated_entities_dependent_member_direct_positive_controls() {
+    let u = parse(
+        "namespace a { struct A {}; }\n\
+         namespace wt_ns { template<template<class> class TT, class T> struct WT {}; }\n\
+         namespace o {\n\
+           template<class T> struct Direct {\n\
+             struct I {};\n\
+             enum class E { v };\n\
+             struct Mid { struct Deep {}; };\n\
+             template<class U> struct M {};\n\
+           };\n\
+           Direct<double> implicit_inst;\n\
+           template<class T> struct Box { T v; };\n\
+           Box<a::A> concrete_box;\n\
+         }\n\
+         template<class T> void f_direct(\n\
+           typename o::Direct<T>::I,\n\
+           typename o::Direct<T>::E,\n\
+           typename o::Direct<T>::Mid::Deep,\n\
+           typename o::Direct<T>::template M<a::A>,\n\
+           wt_ns::WT<o::Direct<T>::template M, T>,\n\
+           const o::Box<T>&\n\
+         );\n",
+    );
+
+    let check = |idx: usize, ns: &[&str], cls: &[&str]| {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_direct", idx));
+        assert_eq!(u.format_assoc(&s), (strs(ns), strs(cls), vec![]), "f_direct[{idx}]");
+        assert!(s.is_complete(), "f_direct[{idx}] must be complete");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "f_direct[{idx}]");
+    };
+
+    check(0, &["o"], &[]);
+    check(1, &["o"], &[]);
+    check(2, &["o"], &[]);
+    check(3, &["a", "o"], &["A"]);
+    check(4, &["o", "wt_ns"], &[]);
+    check(5, &["o"], &[]);
+
+    let s_box = associated_entities_with_bringers(&u.ast, u.var_type("concrete_box"));
+    assert_eq!(u.format_assoc(&s_box), (strs(&["a", "o"]), strs(&["A", "Box"]), vec![]));
+    assert!(s_box.is_complete());
 }
 
 /// WP-5009 (`spec/ast.md` §29.2): multiple incomplete reasons triggered within
