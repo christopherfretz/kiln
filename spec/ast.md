@@ -9081,6 +9081,22 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   deduction. The caller delegates to existing keys of unselected partials
   that fit the argument shapes and counts a miss for compatible partials
   whose evidence is missing or came from unrecorded source.
+  Reusing an instantiated class (or member class) or variable template
+  specialization, the initializer of a variable template specialization
+  or static data member, or the definition of a function template
+  specialization or member function, also bypasses the attempts its
+  instantiation ran (WP-4987): the caller's key receives the delegations
+  and misses that the instantiation gave the key of the substitution that
+  first required it, once per caller key, where the caller requires the
+  entity again (completion linking, `link_completion`, for a class and for
+  a variable template specialization's declaration; for an initializer, a
+  reference that would instantiate it, or a repeated request for its
+  definition; for a function's definition, a repeated request for it or an
+  odr-use that would instantiate it at the use: constexpr, or a deduced
+  return type).
+  These caller events are kept per entity for the translation unit, not
+  carried: an entity restored from a PCH snapshot or a module image gives
+  none.
   A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
@@ -12997,7 +13013,13 @@ root (or `PartialMatch` canonical deduced arguments), and failure point
 uncovered bindings, canonical root mismatches, and their first failed
 lookup entry and child delegation, and shadow / `Deduction` repeats
 compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged (WP-4665). When a
+committed key as diverged (WP-4665). A repeat that reuses a class or
+variable template specialization, an initializer, or a function definition
+its first run instantiated receives that instantiation's delegations and
+misses from the reuse (§18.9.3, WP-4987), so it records the same
+delegations in the same order, the same failure point and outcome, and is
+not diverged for that reuse alone; a repeat whose own substitution differs
+still is. When a
 replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of

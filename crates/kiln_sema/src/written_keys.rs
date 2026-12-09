@@ -272,6 +272,47 @@ pub(crate) struct KeyScopeMark {
     delegations_len: usize,
     pending_len: usize,
     misses: u16,
+    given_len: usize,
+}
+
+/// Where a reuse of an instantiated entity reaches the caller events of its
+/// instantiation (§18.14.12, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum InstReach {
+    /// A class (or member class) or variable template specialization's
+    /// definition or declaration: reached by completion linking
+    /// ([`Sema::link_completion`]).
+    Definition,
+    /// A variable template specialization's or static data member's
+    /// initializer: reached when its definition is required again.
+    Initializer,
+    /// A function template specialization's or member function's
+    /// definition: reached when it is required again (a constexpr call).
+    Body,
+}
+
+impl InstReach {
+    /// The reach of an instantiation frame whose events a reuse replays.
+    fn of(kind: FrameKind) -> Option<Self> {
+        match kind {
+            FrameKind::ClassInstantiation
+            | FrameKind::MemberClass
+            | FrameKind::VarTemplateInstantiation => Some(Self::Definition),
+            FrameKind::VarTemplateInit | FrameKind::StaticDataMember => Some(Self::Initializer),
+            FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(Self::Body),
+            _ => None,
+        }
+    }
+}
+
+/// An attempt event a caller key received from a nested instantiation
+/// (§18.14.12, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallerEvent {
+    /// A delegation to a committed attempt key.
+    Edge(SubstDelegation),
+    /// One miss for an attempt that reached a lookup without committing.
+    Miss,
 }
 
 /// Evidence from an omitted function-template default that has no key of
@@ -428,6 +469,10 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// The instantiated entities whose caller events
+    /// ([`KeyScopes::inst_caller_events`]) this scope already received, live
+    /// or replayed (WP-4987).
+    inst_given: Vec<(DeclId, InstReach)>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -620,6 +665,12 @@ pub(crate) struct KeyScopes {
     /// Committed/reused `PartialMatch` keys tried for a class or variable
     /// template specialization, for R3 completion linking (WP-4790).
     pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
+    /// The attempt events a class or variable instantiation gave the key of
+    /// the substitution that required it, by instantiated entity and the
+    /// point a reuse reaches them (§18.14.12, WP-4987): a reuse gives its own
+    /// caller the same events, so a repeated attempt that finds the entity
+    /// already instantiated records what its first run recorded.
+    pub(crate) inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
     /// Node-keyed map from a conversion expression (`ConstructorConversion`,
     /// `CXXConstructExpr`, `UserDefinedConversion`, or `BuiltinConversion`) to
     /// the `(TokenLessId, is_udc)` handle returned when that row was created.
@@ -1108,6 +1159,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -1181,6 +1233,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -2688,6 +2741,7 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
@@ -5569,6 +5623,7 @@ impl Sema<'_, '_> {
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
             misses: s.misses,
+            given_len: s.inst_given.len(),
         }
     }
 
@@ -5628,6 +5683,7 @@ impl Sema<'_, '_> {
             let scope = &mut self.key_scopes.scopes[mark.index as usize];
             if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
                 scope.misses = scope.misses.saturating_add(1);
+                self.capture_inst_caller_event(KeyScopeId(mark.index), CallerEvent::Miss);
             }
         }
     }
@@ -5650,9 +5706,91 @@ impl Sema<'_, '_> {
         extra: u32,
     ) {
         let Some(mark) = mark else { return };
+        let id = KeyScopeId(mark.index);
         if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
+            && self.key_scope_records(id)
         {
-            self.key_scope_delegate_to(KeyScopeId(mark.index), kind, template, args, extra);
+            self.key_scope_delegate_to(id, kind, template, args, extra);
+            let extra = if matches!(
+                kind,
+                SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+            ) {
+                extra
+            } else {
+                0
+            };
+            let edge = SubstDelegation { kind, template, args, extra };
+            self.capture_inst_caller_event(id, CallerEvent::Edge(edge));
+        }
+    }
+
+    /// Records `event`, just given to caller scope `caller`, on every class,
+    /// variable or function instantiation ([`InstReach::of`]) between that
+    /// scope's frame and the innermost frame, so a later reuse of the
+    /// instantiated entity gives its own caller the same event (§18.14.12,
+    /// WP-4987). Nested instantiations each keep it: a reuse can reach any of
+    /// them.
+    fn capture_inst_caller_event(&mut self, caller: KeyScopeId, event: CallerEvent) {
+        let Some(s) = self.key_scopes.scopes.get(caller.0 as usize) else { return };
+        let floor = if s.frame == u32::MAX { 0 } else { s.frame as usize + 1 };
+        let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
+        let crossed: Vec<(DeclId, InstReach)> = frames
+            .iter()
+            .filter_map(|f| InstReach::of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .collect();
+        for key in crossed {
+            let events = self.key_scopes.inst_caller_events.entry(key).or_default();
+            if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
+                events.push(event);
+            }
+            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+            if !given.contains(&key) {
+                given.push(key);
+            }
+        }
+    }
+
+    /// A reuse of `entity`, already instantiated, at `reach`: gives the
+    /// current caller key the attempt events the instantiation gave its own
+    /// caller, once per caller scope (§18.14.12, WP-4987). The first run's
+    /// caller received them live; a repeated attempt that reuses the entity
+    /// thus records the same delegations, in the same place, and misses.
+    pub(crate) fn replay_inst_caller_events(&mut self, entity: DeclId, reach: InstReach) {
+        if self.key_scopes.inst_caller_events.is_empty() || self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let key = (self.ast.first(entity), reach);
+        if !self.key_scopes.inst_caller_events.contains_key(&key)
+            || self
+                .inst
+                .stack
+                .frames
+                .iter()
+                .any(|f| InstReach::of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
+        {
+            return;
+        }
+        let Some(mark) = self.deduction_caller_mark() else { return };
+        let caller = KeyScopeId(mark.index);
+        if self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+            return;
+        }
+        let events = self.key_scopes.inst_caller_events.get(&key).cloned().unwrap_or_default();
+        for event in events {
+            match event {
+                CallerEvent::Edge(d) => {
+                    self.note_attempt_edge(Some(mark), d.kind, d.template, d.args, d.extra);
+                }
+                CallerEvent::Miss => {
+                    let scope = &mut self.key_scopes.scopes[caller.0 as usize];
+                    scope.misses = scope.misses.saturating_add(1);
+                    self.capture_inst_caller_event(caller, CallerEvent::Miss);
+                }
+            }
+        }
+        let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+        if !given.contains(&key) {
+            given.push(key);
         }
     }
 
@@ -5723,6 +5861,7 @@ impl Sema<'_, '_> {
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
         s.misses = m.misses;
+        s.inst_given.truncate(m.given_len);
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
             self.ast.written_refs.prune_subst_pending(&s.pending_exprs[m.pending_len..], scope);
