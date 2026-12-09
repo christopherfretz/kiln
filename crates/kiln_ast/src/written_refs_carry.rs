@@ -634,6 +634,7 @@ impl WrittenRefs {
             key_place_incomplete,
             pattern_heads,
             inst_caller_events,
+            inst_caller_edges: FxHashMap::default(),
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),

@@ -1916,6 +1916,10 @@ struct SubstTable {
     /// point a reuse reaches them, in the order given (§18.9.3, WP-4987): a
     /// reuse gives its own caller the same events. Empty when keys are off.
     inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+    /// Sparse O(1) edge-dedup index for instantiations whose caller-event list
+    /// grows past a small linear threshold (WP-4999). Transient, empty for
+    /// short lists and when keys are off.
+    inst_caller_edges: FxHashMap<(DeclId, InstReach), FxHashSet<SubstDelegation>>,
     /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
     /// (§18.14.12, WP-4790). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,

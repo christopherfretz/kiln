@@ -445,8 +445,10 @@ pub(crate) struct KeyScope {
     existing_key: Option<SubstKeyId>,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already received, live
-    /// or replayed (WP-4987).
+    /// or replayed (WP-4987). Kept as a `Vec` for `key_scope_truncate` plus a
+    /// parallel `FxHashSet` for O(1) membership checks (WP-4999).
     inst_given: Vec<(DeclId, InstReach)>,
+    inst_given_set: FxHashSet<(DeclId, InstReach)>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -568,18 +570,25 @@ pub(crate) struct KeyScopes {
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,
-    /// For keyless instantiations (no recording `KeyScope` between the
-    /// instantiation frame and the attempt), records `(frame_depth, (entity, reach))`
-    /// pairs that have already delivered their caller events to that open
-    /// instantiation frame, so reusing the same nested entity twice within one
-    /// keyless instantiation does not duplicate `Miss` events (WP-4999).
-    /// Pruned when frames pop in `pop_inst_frame`.
-    pub(crate) keyless_inst_given: Vec<(usize, (DeclId, InstReach))>,
+    /// Maps an instantiation `(entity, reach)` that captured caller events to
+    /// `(live_floor, frame_serial)` of the open frame that captured them
+    /// (WP-4999). Any still-open enclosing frame at stack index
+    /// `d >= live_floor` with `frame.serial < frame_serial` was on the stack
+    /// above the floor for the entire instantiation and already received all
+    /// of its events live (O(1) check, no `O(d^2)` pair tracking).
+    pub(crate) keyless_inst_live: FxHashMap<(DeclId, InstReach), (usize, u64)>,
+    /// Per-open-frame (`InstFrame::serial`) set of already-completed
+    /// `(entity, reach)` keys replayed into that keyless instantiation frame
+    /// (WP-4999), preventing duplicate `Miss` events on repeated reuse within
+    /// the same frame. Removed in O(1) when the frame pops in `pop_inst_frame`.
+    pub(crate) keyless_inst_replayed: FxHashMap<u64, FxHashSet<(DeclId, InstReach)>>,
     /// Monotonic counter of keyless `CallerEvent::Miss` captures, mirroring
     /// `KeyScope::misses` so an outer unkeyed failed attempt does not
     /// double-charge a miss already captured by a nested failed attempt
     /// (WP-4999).
     pub(crate) keyless_inst_misses: u64,
+    /// Monotonic counter for [`InstFrame::serial`] (WP-4999).
+    pub(crate) next_frame_serial: u64,
     /// Active verifier-only shadow re-substitutions of cached dependent alias
     /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
     /// verification must not commit new keys or bump parse-local census
@@ -1140,6 +1149,7 @@ impl Sema<'_, '_> {
             open_collector,
             existing_key,
             inst_given: Vec::new(),
+            inst_given_set: FxHashSet::default(),
         });
         Some(KeyScopeId(id))
     }
@@ -1214,6 +1224,7 @@ impl Sema<'_, '_> {
             open_collector,
             existing_key: None,
             inst_given: Vec::new(),
+            inst_given_set: FxHashSet::default(),
         });
         Some(KeyScopeId(id))
     }
@@ -5792,33 +5803,24 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(floor) = self.inst_caller_floor(caller) else { return false };
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return false };
-        let crossed: Vec<(usize, (DeclId, InstReach))> = frames
+        let crossed: Vec<(u64, (DeclId, InstReach))> = frames
             .iter()
-            .enumerate()
-            .filter_map(|(off, f)| {
-                inst_reach_of(f.kind).map(|r| (floor + off, (self.ast.first(f.entity), r)))
+            .filter_map(|f| {
+                inst_reach_of(f.kind).map(|r| (f.serial, (self.ast.first(f.entity), r)))
             })
             .collect();
         if crossed.is_empty() {
             return false;
         }
-        for &(_, key) in &crossed {
+        for &(serial, key) in &crossed {
             self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
+            self.key_scopes.keyless_inst_live.insert(key, (floor, serial));
         }
         if let Some(id) = caller {
-            let given = &mut self.key_scopes.scopes[id.0 as usize].inst_given;
+            let scope = &mut self.key_scopes.scopes[id.0 as usize];
             for &(_, key) in &crossed {
-                if !given.contains(&key) {
-                    given.push(key);
-                }
-            }
-        } else {
-            for (i, &(outer_depth, _)) in crossed.iter().enumerate() {
-                for &(_, inner_key) in &crossed[i + 1..] {
-                    let pair = (outer_depth, inner_key);
-                    if !self.key_scopes.keyless_inst_given.contains(&pair) {
-                        self.key_scopes.keyless_inst_given.push(pair);
-                    }
+                if scope.inst_given_set.insert(key) {
+                    scope.inst_given.push(key);
                 }
             }
         }
@@ -5831,15 +5833,18 @@ impl Sema<'_, '_> {
     pub(crate) fn note_keyless_cached_deduction_miss(&mut self) {
         let Some(floor) = self.inst_caller_floor(None) else { return };
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
-        let targets: Vec<(DeclId, InstReach)> = frames
+        let targets: Vec<(u64, (DeclId, InstReach))> = frames
             .iter()
-            .filter_map(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .filter_map(|f| {
+                inst_reach_of(f.kind).map(|r| (f.serial, (self.ast.first(f.entity), r)))
+            })
             .collect();
         let mut noted = false;
-        for (entity, reach) in targets {
+        for (serial, key @ (entity, reach)) in targets {
             if !self.ast.written_refs.inst_caller_events(entity, reach).contains(&CallerEvent::Miss)
             {
                 self.ast.written_refs.note_inst_caller_event(entity, reach, CallerEvent::Miss);
+                self.key_scopes.keyless_inst_live.insert(key, (floor, serial));
                 noted = true;
             }
         }
@@ -5870,7 +5875,7 @@ impl Sema<'_, '_> {
         }
         if let Some(mark) = self.deduction_caller_mark() {
             let caller = KeyScopeId(mark.index);
-            if self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+            if self.key_scopes.scopes[caller.0 as usize].inst_given_set.contains(&key) {
                 return;
             }
             let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
@@ -5886,21 +5891,30 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
-            if !given.contains(&key) {
-                given.push(key);
+            let scope = &mut self.key_scopes.scopes[caller.0 as usize];
+            if scope.inst_given_set.insert(key) {
+                scope.inst_given.push(key);
             }
             return;
         }
         let Some(floor) = self.inst_caller_floor(None) else { return };
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
-        let targets: Vec<(usize, (DeclId, InstReach))> = frames
+        let live = self.key_scopes.keyless_inst_live.get(&key).copied();
+        let targets: Vec<(u64, (DeclId, InstReach))> = frames
             .iter()
             .enumerate()
             .filter_map(|(off, f)| {
-                let d = floor + off;
                 let k = (self.ast.first(f.entity), inst_reach_of(f.kind)?);
-                (!self.key_scopes.keyless_inst_given.contains(&(d, key))).then_some((d, k))
+                let depth = floor + off;
+                let received_live = live.is_some_and(|(live_floor, key_serial)| {
+                    depth >= live_floor && f.serial < key_serial
+                });
+                let already_replayed = self
+                    .key_scopes
+                    .keyless_inst_replayed
+                    .get(&f.serial)
+                    .is_some_and(|set| set.contains(&key));
+                (!received_live && !already_replayed).then_some((f.serial, k))
             })
             .collect();
         if targets.is_empty() {
@@ -5908,22 +5922,15 @@ impl Sema<'_, '_> {
         }
         let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
         let mut had_miss = false;
-        for &(depth, target) in &targets {
+        for &(serial, target) in &targets {
             for &event in &events {
                 self.ast.written_refs.note_inst_caller_event(target.0, target.1, event);
                 if matches!(event, CallerEvent::Miss) {
                     had_miss = true;
                 }
             }
-            self.key_scopes.keyless_inst_given.push((depth, key));
-        }
-        for (i, &(outer_depth, _)) in targets.iter().enumerate() {
-            for &(_, inner_target) in &targets[i + 1..] {
-                let pair = (outer_depth, inner_target);
-                if !self.key_scopes.keyless_inst_given.contains(&pair) {
-                    self.key_scopes.keyless_inst_given.push(pair);
-                }
-            }
+            self.key_scopes.keyless_inst_live.insert(target, (floor, serial));
+            self.key_scopes.keyless_inst_replayed.entry(serial).or_default().insert(key);
         }
         if had_miss {
             self.key_scopes.keyless_inst_misses =
@@ -5998,7 +6005,9 @@ impl Sema<'_, '_> {
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
         s.misses = m.misses;
-        s.inst_given.truncate(m.given_len);
+        for dropped in s.inst_given.drain(m.given_len..) {
+            s.inst_given_set.remove(&dropped);
+        }
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
             self.ast.written_refs.prune_subst_pending(&s.pending_exprs[m.pending_len..], scope);
@@ -11712,6 +11721,10 @@ mod tests {
     /// keyless reuse without duplicating `Miss`, prunes `keyless_inst_given`
     /// on frame pop, and allocates nothing when keys are off.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers keys-off, dedup, live delivery, suspend, and Skip isolation together"
+    )]
     fn keyless_inst_caller_events_isolation_and_dedup() {
         use kiln_ast::QualType;
         use kiln_ast::types::TemplateArg;
@@ -11733,7 +11746,8 @@ mod tests {
             s.note_rejected_deduction_miss(None, s.key_scopes.keyless_inst_misses);
             s.pop_inst_frame();
             assert!(!s.ast.written_refs.has_inst_caller_events());
-            assert!(s.key_scopes.keyless_inst_given.is_empty());
+            assert!(s.key_scopes.keyless_inst_live.is_empty());
+            assert!(s.key_scopes.keyless_inst_replayed.is_empty());
             s.ast.written_refs.set_keys_on(true);
 
             // (2) Keyless instantiation captures Edge and deduplicates nested Miss.
@@ -11751,15 +11765,33 @@ mod tests {
             );
 
             // (3) Keyless outer reuses `inner` twice -> gets `[Edge, Miss]` once;
-            // `keyless_inst_given` is pruned on pop.
+            // `keyless_inst_replayed` is pruned on pop. Also test nested live
+            // delivery (`outer2 -> mid2 -> inner` followed by `outer2` reusing
+            // both `mid2` and `inner` without duplicating `Miss`).
             assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer, outer, Loc::INVALID));
             s.replay_inst_caller_events(inner, R::Definition);
             s.replay_inst_caller_events(inner, R::Definition);
-            assert!(!s.key_scopes.keyless_inst_given.is_empty());
+            assert!(!s.key_scopes.keyless_inst_replayed.is_empty());
             s.pop_inst_frame();
-            assert!(s.key_scopes.keyless_inst_given.is_empty());
+            assert!(s.key_scopes.keyless_inst_replayed.is_empty());
             assert_eq!(
                 s.ast.written_refs.inst_caller_events(outer, R::Definition),
+                &[E::Edge(edge), E::Miss]
+            );
+
+            let outer2 = dummy_fn_template(s, 1);
+            let mid2 = dummy_fn_template(s, 1);
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer2, outer2, Loc::INVALID));
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, mid2, mid2, Loc::INVALID));
+            s.replay_inst_caller_events(inner, R::Definition);
+            s.pop_inst_frame();
+            // `outer2` already received `mid2`'s events live (and `inner`'s via replay).
+            s.replay_inst_caller_events(mid2, R::Definition);
+            s.replay_inst_caller_events(inner, R::Definition);
+            s.pop_inst_frame();
+            assert!(s.key_scopes.keyless_inst_replayed.is_empty());
+            assert_eq!(
+                s.ast.written_refs.inst_caller_events(outer2, R::Definition),
                 &[E::Edge(edge), E::Miss]
             );
 

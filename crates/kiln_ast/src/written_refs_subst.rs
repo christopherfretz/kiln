@@ -1097,10 +1097,32 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let events = self.subst.inst_caller_events.entry((entity, reach)).or_default();
-        if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
-            events.push(event);
+        let key = (entity, reach);
+        let events = self.subst.inst_caller_events.entry(key).or_default();
+        if let CallerEvent::Edge(d) = event {
+            const LINEAR_LIMIT: usize = 16;
+            if let Some(seen) = self.subst.inst_caller_edges.get_mut(&key) {
+                if !seen.insert(d) {
+                    return;
+                }
+            } else if events.len() >= LINEAR_LIMIT {
+                let mut seen: kiln_source::fx::FxHashSet<SubstDelegation> = events
+                    .iter()
+                    .filter_map(|e| match *e {
+                        CallerEvent::Edge(ed) => Some(ed),
+                        CallerEvent::Miss => None,
+                    })
+                    .collect();
+                let fresh = seen.insert(d);
+                self.subst.inst_caller_edges.insert(key, seen);
+                if !fresh {
+                    return;
+                }
+            } else if events.contains(&event) {
+                return;
+            }
         }
+        events.push(event);
     }
 
     /// Every instantiation's caller events, sorted by `(entity, reach)`,
@@ -1374,6 +1396,9 @@ impl WrittenRefs {
                         CallerEvent::Miss => true,
                     })
             });
+            if !t.inst_caller_edges.is_empty() {
+                t.inst_caller_edges.retain(|k, _| t.inst_caller_events.contains_key(k));
+            }
         }
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
@@ -1762,9 +1787,22 @@ impl WrittenRefs {
         let t = &self.subst.inst_caller_events;
         let slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
         let event = size_of::<CallerEvent>() as u64;
-        t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
-            (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
-        })
+        let (live, res) =
+            t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
+                (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
+            });
+        let e = &self.subst.inst_caller_edges;
+        if e.is_empty() {
+            return (live, res);
+        }
+        let eslot = (size_of::<((DeclId, InstReach), kiln_source::fx::FxHashSet<SubstDelegation>)>()
+            as u64)
+            * 2;
+        let dslot = (size_of::<SubstDelegation>() as u64) * 2;
+        e.values().fold(
+            (live + e.len() as u64 * eslot, res + e.capacity() as u64 * eslot),
+            |(l, r), s| (l + s.len() as u64 * dslot, r + s.capacity() as u64 * dslot),
+        )
     }
 
     /// The memory rows `written_refs.subst.regions` (count: region spans) and

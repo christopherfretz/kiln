@@ -248,6 +248,10 @@ pub struct InstFrame {
     /// The key scope the frame owns or borrows, as its index + 1
     /// (0: none; spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
+    /// Monotonic frame serial assigned by [`InstantiationStack::push`]
+    /// (WP-4999): uniquely identifies this open frame instance for O(1)
+    /// keyless caller-event live-delivery checks.
+    pub(crate) serial: u64,
     /// Local declarations instantiated so far while this frame's function
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
     /// before the body is attached to the declaration; WP-3953).
@@ -283,6 +287,7 @@ impl InstFrame {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            serial: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -608,6 +613,8 @@ impl Sema<'_, '_> {
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
         crate::designator::note_designator_expansion(kind);
+        self.key_scopes.next_frame_serial = self.key_scopes.next_frame_serial.wrapping_add(1);
+        let serial = self.key_scopes.next_frame_serial;
         self.inst.stack.push(InstFrame {
             kind,
             entity,
@@ -620,6 +627,7 @@ impl Sema<'_, '_> {
             start_nodes,
             child_ns: 0,
             key_scope: 0,
+            serial,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -645,9 +653,8 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
-        if !self.key_scopes.keyless_inst_given.is_empty() {
-            let depth = self.inst.stack.len();
-            self.key_scopes.keyless_inst_given.retain(|&(d, _)| d < depth);
+        if !self.key_scopes.keyless_inst_replayed.is_empty() {
+            self.key_scopes.keyless_inst_replayed.remove(&f.serial);
         }
         self.check_dangling_expr_attempts_on_home_exit();
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)
@@ -1057,6 +1064,7 @@ mod tests {
             child_ns: 0,
             trace: None,
             key_scope: 0,
+            serial: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
