@@ -1424,6 +1424,7 @@ impl Sema<'_, '_> {
         let mut expected_key = None;
         let mut nttp_deleg = None;
         let mut parent_owner = None;
+        let mut errors_before = 0;
         let mut trapped = 0;
         let mut saved_first = None;
         let mut attempt_mark = None;
@@ -1485,6 +1486,7 @@ impl Sema<'_, '_> {
                 }
             }
             if nttp_key.is_some() || expected_key.is_some() {
+                errors_before = self.diags.error_count();
                 trapped = self.sfinae_errors();
                 if nttp_key.is_some() {
                     if self.inst.stack.is_sfinae() {
@@ -1544,6 +1546,7 @@ impl Sema<'_, '_> {
                 nttp_deleg,
                 parent_owner,
                 r,
+                errors_before,
                 sfinae_trapped,
                 saved_first,
                 attempt_mark,
@@ -1609,6 +1612,7 @@ impl Sema<'_, '_> {
         deleg: Option<SubstDelegation>,
         parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<QualType, ()>,
+        errors_before: u32,
         sfinae_trapped: bool,
         saved_first: Option<kiln_diag::Diag>,
         attempt_mark: Option<(usize, usize)>,
@@ -1661,6 +1665,7 @@ impl Sema<'_, '_> {
             }
         }
         if !subst_failed
+            && self.diags.error_count() == errors_before
             && let Some(d) = expected
             && (!self.default_arg_prior_is_dependent(d.args)
                 || self
@@ -1870,6 +1875,9 @@ impl Sema<'_, '_> {
             // `DeduceAutoType` resolves a function template-id again.
             self.rerun_template_id_single(e);
             let d = conv::decay(self, e);
+            if self.is_err_expr(d) {
+                return Err(());
+            }
             pty = conv::strip_cv(self, self.ast.exprs.get(d).ty());
         } else if self.is_ctad_placeholder(pty) {
             // `template<C V>` of a class template `C`
@@ -1952,6 +1960,9 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             };
+            if self.is_err_expr(r) {
+                return Err(());
+            }
             resolved_written = Some(r);
             (r, self.ast.exprs.get(r).ty())
         } else {
@@ -2001,9 +2012,11 @@ impl Sema<'_, '_> {
             {
                 let from = self.begin_loc(e);
                 let from = if from.is_valid() { from } else { at };
+                let shown =
+                    if self.overload_set_of(e).is_some() { QualType::OVERLOAD } else { ety };
                 let d = self
                     .diag(DiagId::sema_cce_conversion_not_allowed, from)
-                    .arg(self.ty_arg(ety))
+                    .arg(self.ty_arg(shown))
                     .arg(self.ty_arg(pty));
                 let d = self.note_nttp_param(d, Some(self.ast.decls.get(p).loc()));
                 self.emit(d);
@@ -2679,11 +2692,19 @@ impl Sema<'_, '_> {
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
         let source = if dependent { self.written_default_param(tmpl, p) } else { p };
-        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
+        // `templ.default_locs` is filled only while parsing, so a template
+        // imported from a module image has no entry: search from the
+        // parameter that wrote the default (just before its `=`), not from
+        // `at`, which may be the template's declarator-id after it.
+        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or_else(|| {
+            let l = self.decl_loc(source);
+            if l.is_valid() { l } else { at }
+        });
         let mut default_key = None;
         let mut expected_key = None;
         let mut default_deleg = None;
         let mut parent_owner = None;
+        let mut errors_before = 0;
         let mut trapped = 0;
         let mut saved_first = None;
         let mut attempt_mark = None;
@@ -2727,6 +2748,7 @@ impl Sema<'_, '_> {
                 }
             }
             if default_key.is_some() || expected_key.is_some() {
+                errors_before = self.diags.error_count();
                 trapped = self.sfinae_errors();
                 if default_key.is_some() {
                     if self.inst.stack.is_sfinae() {
@@ -2804,6 +2826,7 @@ impl Sema<'_, '_> {
                     default_deleg,
                     parent_owner,
                     r,
+                    errors_before,
                     trapped,
                     saved_first,
                     attempt_mark,
@@ -2822,6 +2845,7 @@ impl Sema<'_, '_> {
                     default_deleg,
                     parent_owner,
                     r,
+                    errors_before,
                     trapped,
                     saved_first,
                     attempt_mark,
@@ -2847,6 +2871,7 @@ impl Sema<'_, '_> {
                 default_deleg,
                 parent_owner,
                 Err(()),
+                errors_before,
                 trapped,
                 saved_first,
                 attempt_mark,
@@ -2876,6 +2901,7 @@ impl Sema<'_, '_> {
             default_deleg,
             parent_owner,
             r,
+            errors_before,
             trapped,
             saved_first,
             attempt_mark,
@@ -2961,6 +2987,7 @@ impl Sema<'_, '_> {
         deleg: Option<SubstDelegation>,
         parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<TemplateArg, ()>,
+        errors_before: u32,
         trapped: u32,
         saved_first: Option<kiln_diag::Diag>,
         attempt_mark: Option<(usize, usize)>,
@@ -3039,6 +3066,7 @@ impl Sema<'_, '_> {
         }
         if !subst_failed
             && !aborted
+            && self.diags.error_count() == errors_before
             && let Some(d) = expected
             && (!self.default_arg_prior_is_dependent(d.args)
                 || self

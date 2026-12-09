@@ -3,11 +3,13 @@
 // at template definition time to a member of a non-dependent base binds to
 // that base's member and is not re-looked up across dependent bases at
 // instantiation (WP-4802). Covers non-static data members, writes, virtual
-// base dominance vs virtual override, explicit `this->` contrast, single and
-// overloaded member functions, member function templates, mixed
-// static/instance overloads, static members, ADL deferral combined with
-// WP-4785, lambdas, const methods, anonymous-union fields, grandbases,
-// default member initializers, partial specializations, and constexpr.
+// base dominance vs virtual override (explicit `this->` and qualified forms
+// under virtual dominance are diagnosed as ambiguous per `[temp.dep.type]/6` in
+// `dependent-base-qualified-member-dominance.cpp`), single and overloaded
+// member functions, member function templates, mixed static/instance overloads,
+// static members, ADL deferral combined with WP-4785, lambdas, const methods,
+// anonymous-union fields, grandbases, default member initializers, partial
+// specializations, and constexpr.
 //@ expect: run
 //@ std: c++20
 
@@ -97,8 +99,9 @@ template <class T> struct Small : Base, T {
 
 // Virtual base dominance: unqualified `field` / `fn()` / `ov()` / `mix()` /
 // `tmpl()` bind `VBase` at definition time, while `virtual int vf()` still
-// dispatches dynamically to `DomD::vf()` and explicit `this->field` sees
-// `DomD::field` (5).
+// dispatches dynamically to `DomD::vf()` (explicit `this->` forms under virtual
+// dominance are diagnosed as ambiguous per `[temp.dep.type]/6` in
+// `dependent-base-qualified-member-dominance.cpp`).
 struct VBase {
   int field = 1;
   assoc::Arg arg{};
@@ -141,7 +144,6 @@ template <class T> struct VSmall : VMid, T {
   int unqual_vov() { return vov(1) + vov(1.5); }
   int unqual_mix() { return mix(1) + mix(1.5); }
   int unqual_tmpl() { return tmpl(42) + tmpl<int>(42); }
-  int explicit_this() { return this->field; }
   int gen_lambda_unqual() {
     return [this](auto x) {
       return field + fn() + ov(x) + tmpl(x) + tmpl<int>(1);
@@ -157,9 +159,6 @@ template <class T> struct VSmall : VMid, T {
   }
   template <class U> int mfn_tmpl_unqual(U x) {
     return [this, x](auto y) { return field + ov(y) + tmpl(y) + ov(x); }(1);
-  }
-  int gen_lambda_explicit_this() {
-    return [this](auto x) { return this->field + this->ov(x) + this->tmpl(x); }(1);
   }
 };
 
@@ -226,8 +225,6 @@ int main() {
     return 11;
   if (vs.unqual_tmpl() != 2)
     return 12;
-  if (vs.explicit_this() != 5)
-    return 13;
   if (vs.gen_lambda_unqual() != 5)
     return 20;
   if (vs.gen_lambda_vov() != 7)
@@ -236,8 +233,6 @@ int main() {
     return 22;
   if (vs.mfn_tmpl_unqual(1.5) != 5)
     return 23;
-  if (vs.gen_lambda_explicit_this() != 15)
-    return 24;
 
   VSmall<PrivDomD> pvs;
   if (pvs.unqual_data() != 1)

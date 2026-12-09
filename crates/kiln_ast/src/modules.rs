@@ -427,9 +427,26 @@ impl crate::Ast {
     /// walk follows lexical contexts: a namespace first opened in the
     /// purview and reopened inside `extern "C++"` attaches what that
     /// reopening declares to the global module.
+    ///
+    /// A closure type created while substituting a template (for example a
+    /// default template argument of an imported module template instantiated
+    /// by another translation unit) is allocated under the consumer's `Owner`,
+    /// not the defining module's. Its enclosing non-TU declaration context
+    /// carries the purview owner where the closure belongs, so closures in a
+    /// named-module namespace inherit that module's attachment (`W<mod>`) and
+    /// global-module closures stay unattached even when instantiated inside
+    /// another named module.
     pub fn module_attachment(&self, d: DeclId) -> Option<&str> {
         use crate::decl::DeclKind;
-        let m = self.modules.purview_module(d)?;
+        let owner_decl = if self.closure_lambda(d).is_some() {
+            match self.decls.get(d).ctx() {
+                Some(ctx) if self.decls.get(ctx).kind() != DeclKind::TranslationUnit => ctx,
+                _ => d,
+            }
+        } else {
+            d
+        };
+        let m = self.modules.purview_module(owner_decl)?;
         // [module.unit]/7: a declaration within a linkage-specification
         // (at any depth: a member of a class or a local class in one)
         // is attached to the global module. Walk lexical contexts so an
@@ -539,5 +556,114 @@ mod tests {
                 true,  // 6: h_diamond (reached through h_dir as well as m)
             ]
         );
+    }
+
+    #[test]
+    fn closure_module_attachment_follows_enclosing_context() {
+        use crate::decl::{DeclFlags, LinkageLang};
+        use crate::lambda::LambdaData;
+        use crate::names::DeclName;
+        use crate::{Ast, DeclHead};
+        use kiln_source::Loc;
+
+        let mut ast = Ast::new(
+            std::sync::Arc::new(kiln_lex::Interner::new()),
+            crate::types::TypeContext::default(),
+        );
+        let tu = ast.tu;
+        ast.modules.active = true;
+        ast.modules.units = vec![
+            UnitInfo {
+                key: String::new(),
+                kind: UnitKind::Interface,
+                module: Some("m2".into()),
+                ..UnitInfo::default()
+            },
+            UnitInfo {
+                key: "m".into(),
+                kind: UnitKind::Interface,
+                module: Some("m".into()),
+                ..UnitInfo::default()
+            },
+        ];
+
+        // Imported module `m` purview declarations.
+        let imported_owner = Owner { unit: 1, purview: true, exported: true };
+        let next = ast.decls.next_id();
+        ast.modules.set_owner_from(next, imported_owner);
+        let n_sym = ast.symbols().intern("N");
+        let ns_imported = ast.builder().namespace(
+            DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID),
+            false,
+            None,
+        );
+        let ls_imported = ast.builder().linkage_spec(ns_imported, LinkageLang::Cxx, Loc::INVALID);
+        let ns_extern_cxx = ast.builder().namespace(
+            DeclHead::new(ls_imported, DeclName::ident(n_sym), Loc::INVALID),
+            false,
+            Some(ns_imported),
+        );
+
+        // Imported module `m` global module fragment namespace.
+        let gmf_owner = Owner { unit: 1, purview: false, exported: false };
+        let next = ast.decls.next_id();
+        ast.modules.set_owner_from(next, gmf_owner);
+        let ns_gmf = ast.builder().namespace(
+            DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID),
+            false,
+            Some(ns_extern_cxx),
+        );
+
+        // Current unit `m2` (unit 0) purview declarations.
+        let current_owner = Owner { unit: 0, purview: true, exported: true };
+        let next = ast.decls.next_id();
+        ast.modules.set_owner_from(next, current_owner);
+        let ns_current = ast.builder().namespace(
+            DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID),
+            false,
+            Some(ns_gmf),
+        );
+
+        let make_closure = |ast: &mut Ast, ctx: DeclId| {
+            let h = DeclHead::new(ctx, DeclName::EMPTY, Loc::INVALID).flags(DeclFlags::IMPLICIT);
+            let c = ast.builder().closure_record(h, false);
+            let id = ast.exprs.lambdas.push(LambdaData::new(c, Loc::INVALID));
+            ast.decls.set_closure(c, id);
+            c
+        };
+
+        // Closures allocated while unit 0 (`m2` purview) is active:
+        let c_in_imported = make_closure(&mut ast, ns_imported);
+        let c_in_linkage = make_closure(&mut ast, ls_imported);
+        let c_in_extern_cxx_ns = make_closure(&mut ast, ns_extern_cxx);
+        let c_in_gmf = make_closure(&mut ast, ns_gmf);
+        let c_in_current = make_closure(&mut ast, ns_current);
+        let c_at_tu = make_closure(&mut ast, tu);
+
+        assert_eq!(ast.module_attachment(c_in_imported), Some("m"));
+        assert_eq!(ast.module_attachment(c_in_linkage), None);
+        assert_eq!(ast.module_attachment(c_in_extern_cxx_ns), None);
+        assert_eq!(ast.module_attachment(c_in_gmf), None);
+        assert_eq!(ast.module_attachment(c_in_current), Some("m2"));
+        assert_eq!(ast.module_attachment(c_at_tu), Some("m2"));
+
+        // Closures allocated while unit 0 is a non-module TU (`purview: false`):
+        let non_mod_owner = Owner { unit: 0, purview: false, exported: false };
+        let next = ast.decls.next_id();
+        ast.modules.set_owner_from(next, non_mod_owner);
+        let ns_consumer = ast.builder().namespace(
+            DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID),
+            false,
+            Some(ns_current),
+        );
+        let consumer_in_imported = make_closure(&mut ast, ns_imported);
+        let consumer_in_linkage = make_closure(&mut ast, ls_imported);
+        let consumer_in_local = make_closure(&mut ast, ns_consumer);
+        let consumer_at_tu = make_closure(&mut ast, tu);
+
+        assert_eq!(ast.module_attachment(consumer_in_imported), Some("m"));
+        assert_eq!(ast.module_attachment(consumer_in_linkage), None);
+        assert_eq!(ast.module_attachment(consumer_in_local), None);
+        assert_eq!(ast.module_attachment(consumer_at_tu), None);
     }
 }

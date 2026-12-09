@@ -371,6 +371,10 @@ impl Sema<'_, '_> {
     ) -> bool {
         let declared = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);
         self.note_var_placeholder(v, declared);
+        let init = match init {
+            Initializer::Expr(e) => Initializer::Expr(self.resolve_single_overload_candidate(e)),
+            other => other,
+        };
         let (items, kind, init_ty) = match &init {
             Initializer::Expr(e) => (vec![Some(*e)], AutoInit::Expr, self.ety(*e)),
             Initializer::List(l) => {

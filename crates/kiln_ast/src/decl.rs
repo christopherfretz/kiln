@@ -1271,7 +1271,7 @@ impl VarEval {
     }
 }
 
-/// Hot payload of variable kinds (24 bytes, spec/ast.md §4.2).
+/// Hot payload of variable kinds (28 bytes, spec/ast.md §4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub struct VarData {
     /// Redeclaration link.
@@ -1284,6 +1284,19 @@ pub struct VarData {
     pub eval: VarEval,
     /// Template link.
     pub templ: TemplLink,
+    /// Stable 0-based index of a block-scope variable among its enclosing
+    /// function's or lambda call operator's local objects in locus order
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833), or
+    /// [`VarData::NO_LOCAL_INDEX`] when not a block-scope local object.
+    /// Instantiated locals carry their pattern variable's index.
+    pub local_index: u32,
+}
+
+impl VarData {
+    /// Sentinel value of [`VarData::local_index`] for variables that are not
+    /// block-scope local objects (globals, static data members, block-scope
+    /// `extern` declarations, and compiler-synthesized implicit variables).
+    pub const NO_LOCAL_INDEX: u32 = u32::MAX;
 }
 
 /// struct / class / union ([class.pre]).
@@ -2018,11 +2031,17 @@ pub struct ColdDeclData {
     /// to form (`DeclArena::subst_failed`, spec/ast.md §4.1 "Silent
     /// failures"; WP-3281). Every key is `INVALID`.
     pub subst_failed: ColdMap<DeclId, SubstFailedKind>,
-    /// The declared type as written (sugar and placeholder included) of a
-    /// variable whose type was deduced from a placeholder or a function
-    /// whose return type was deduced from a placeholder, recorded only
-    /// when the deduced part contains at least one written expression
-    /// (`DeclArena::written_decl_type`, spec/types.md §8.4; WP-3640).
+    /// The declared type as written before deduction or `[except.handle]/2`
+    /// decay (`DeclArena::written_decl_type`, spec/types.md §8.4):
+    /// - for a variable whose type was deduced from a placeholder or a
+    ///   function whose return type was deduced from a placeholder, recorded
+    ///   only when the deduced part contains at least one written expression
+    ///   (sugar and placeholder included; WP-3640);
+    /// - for a dependent exception-declaration (`VarSpec::is_exception_var`)
+    ///   whose written type is an array or function type before
+    ///   `[except.handle]/2` decay to pointer (WP-4805), so template
+    ///   substitution re-checks the undecayed type (`[dcl.array]/1`,
+    ///   `[except.handle]/2`) and records its written-ref occurrences.
     pub written_decl_type: ColdMap<DeclId, QualType>,
     /// The nested-name-specifier written on a declaration's declarator-id,
     /// tag head, `using enum`, or qualified friend (`Ast::decl_qualifier`,
@@ -2230,6 +2249,7 @@ impl Default for DeclArena {
                 spec: VarSpec::new(),
                 eval: VarEval::default(),
                 templ: TemplLink::NONE,
+                local_index: VarData::NO_LOCAL_INDEX,
             }],
             records: vec![RecordData {
                 redecl: DUMMY_REDECL,
@@ -3277,6 +3297,19 @@ impl DeclArena {
             self.bump_decl_gen();
         }
         r
+    }
+
+    /// Records the block-scope local object index (`Ast::local_index`,
+    /// spec/ast.md §4.2; WP-4833) on variable `v`.
+    pub fn set_local_index(&mut self, v: DeclId, index: u32) {
+        self.var_mut(v).local_index = index;
+    }
+
+    /// The block-scope local object index of declaration `d`
+    /// (`Ast::local_index`, spec/ast.md §4.2; WP-4833).
+    pub fn local_index(&self, d: DeclId) -> Option<u32> {
+        let idx = self.var(d)?.local_index;
+        (idx != VarData::NO_LOCAL_INDEX).then_some(idx)
     }
 
     /// Sets late variable bits ([`VarSpec::LATE`]: NRVO).

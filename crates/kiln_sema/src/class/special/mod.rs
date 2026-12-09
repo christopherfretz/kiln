@@ -203,6 +203,10 @@ pub(crate) struct PendingTidUse {
     /// `note_immediate_ref` after `mark_function_referenced` (`exempt` =
     /// `immediate_exempt()` sampled at the build); `None` otherwise.
     pub imm: Option<bool>,
+    /// `at` is a shared pattern node from `mark_shared_expr_referenced`:
+    /// escalating an instantiation on it must not mutate `at`'s
+    /// `ExprFlags::IMMEDIATE_ESCALATING` bit (other instantiations share `at`).
+    pub shared: bool,
 }
 
 /// The special-member state of [`Sema`] (spec/sema-class.md §8.3).

@@ -121,12 +121,21 @@ arguments are not dependent: SFINAE-selected static member templates
 instantiation, not reported ambiguous at the definition (WP-668; test
 `temp.dep.expr/member-template-overload-dependent-context.cpp`).
 
-`act_on_call` resolves a ULE/UME callee. Every other callee — `(g)(x)`,
-`N::f(x)` with one `f`, a single member `h.g(x)`, function pointers — takes
-the M2 direct path, whose errors use the initialization wording "cannot
-initialize a parameter of type 'H *' with an rvalue of type 'int'" +
-"passing argument to parameter here" (§13.2 item 3). `g(1)` with a single
-unqualified `g` *does* resolve: "no matching function for call to 'g'".
+`act_on_call` resolves a ULE/UME callee, including when wrapped in parentheses
+and one unary `&` (`(&f)(x)`, `(&t)(x)`, `(&t<A>)(x)`, `(&S::sf)(x)`, and
+unqualified `(&sf)(x)` inside a member function via `overload_operand` and
+`implicit_member_operand`; WP-4894). Through unary `&`, ADL is suppressed
+([basic.lookup.argdep]), non-static implicit-object member functions are
+excluded from candidates (only static and explicit-object functions remain),
+parentheses and `&` are rebuilt around the selected `DeclRefExpr` via
+`rebuild_over`, and `unwrap_call_callee` recovers the referenced function
+declaration for default arguments, call checks, and immediate-invocation
+evaluation. Every other callee — `(g)(x)`, `N::f(x)` with one `f`, a single
+member `h.g(x)`, function pointers — takes the M2 direct path, whose errors
+use the initialization wording "cannot initialize a parameter of type 'H *'
+with an rvalue of type 'int'" + "passing argument to parameter here" (§13.2
+item 3). `g(1)` with a single unqualified `g` *does* resolve: "no matching
+function for call to 'g'".
 
 A ULE outside a call goes to `resolve_address_of_overloaded` (§2.9) when
 there is a target type; otherwise "reference to overloaded function could
@@ -1719,7 +1728,13 @@ Where the code differs from (or details) the design above:
   Class scope first (bases included) unless `::new`/`::delete` or the
   type is incomplete, else global. The usual deallocation function
   prefers the alignment-matching one; in class scope the unsized one,
-  globally the sized one for a complete type. Nothing suitable in a class
+  globally the sized one for a complete type. Multiple equally preferred
+  usual deallocation functions (typed or untyped, in class scope or the
+  global namespace) are diagnosed as ambiguous (`[expr.delete]/10`,
+  `[basic.stc.dynamic.deallocation]`, `[over.match.best]`,
+  `[temp.func.order]`; `sema_ambiguous_suitable_delete_member`, WP-4853;
+  skipping a duplicate error when base-class lookup already diagnosed
+  ambiguity). Nothing suitable in a class
   is `sema_no_suitable_delete_member` plus `note_member_declared_named`
   per function found; a deleted class `operator new` is `sema_call_deleted_function`. A member
   `operator delete` without an exception specification is implicitly
@@ -1732,11 +1747,13 @@ Where the code differs from (or details) the design above:
   no viable candidate the notes are the overload set's, template
   candidates included. Without templates, `find_operator_new` first
   takes an exact-match fast path: with no placement arguments the
-  candidate whose leading parameters are `size_t` (and `align_val_t`);
-  with placement arguments, a candidate every argument matches exactly
+  unique unconstrained candidate whose leading parameters are `size_t`
+  (and `align_val_t`); with placement arguments, a unique unconstrained
+  candidate every argument matches exactly
   (`placement_arg_match`: same type, array decay; `new (p) T` with
   `void *p`, `new (std::nothrow) T`) in the first alignment form tried.
-  Anything else (a conversion on some placement argument) goes through
+  Multiple exact matches, constrained candidates, or any conversion on a
+  placement argument go through
   the same overload resolution as the template case ([expr.new]/20,
   [over.match.best]): a null pointer constant converts to `void *`
   ([conv.ptr]/1; `new (0) X`, `new (0) X[3]`, a class's own `operator
@@ -1933,6 +1950,31 @@ Where the code differs from (or details) the design above:
     template undiagnosed until instantiation (conforming IFNDR under
     [temp.res.general]/6; clang diagnoses eagerly; pinned by
     `tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`).
+  - [temp.deduct.funcaddr]/2, [dcl.spec.auto] (WP-4841): when
+    `resolve_single_template_id` finds a sole specialization whose return
+    type still contains an undeduced placeholder (`auto`, `decltype(auto)`,
+    constrained `C auto`, `auto&`, ...), it discards the probe's explicit
+    NTTP resolutions, rolls back its signature lambda numbers, and returns
+    the `UnresolvedLookupExpr` unresolved rather than building a reference
+    whose `check_undeduced_use` would eagerly instantiate the body. Target
+    contexts (`[over.over]`) then deduce against the target through
+    `resolve_address_of_overloaded` -> `deduce_funcaddr` ->
+    `deduced_return_mismatch`, instantiating a candidate's body only after
+    its parameter types match. Contexts without a function target type
+    resolve the deferred template-id late (`resolve_single_template_id_at_use`
+    through `resolve_single_overload_candidate`, `cast_overload_set`,
+    `address_match`, `resolve_address_of_overloaded_noted`,
+    `deduce_from_overload_set` for `auto`/`decltype(auto)` variables,
+    copy-list-init, `new auto`/`new decltype(auto)` (`deduce_new_auto`),
+    `auto(x)`, NTTP, and deduced returns,
+    `contextually_convert_to_bool`, `act_on_start_switch`,
+    `act_on_noexcept_expr`, `act_on_typeid`, `requires` requirements, and
+    range-for), using silent return-type deduction (`try_deduce_return_type`)
+    so undefined placeholder-return templates remain `<overloaded function
+    type>` as in clang (`tests/conformance/over.over/template-id-deduced-return-retarget-run.cpp`,
+    `template-id-deduced-return-errors.cpp`,
+    `tests/conformance/expr.new/new-auto-template-id-deduced-return-run.cpp`,
+    `new-auto-template-id-deduced-return-errors.cpp`).
   - [temp.deduct.call]/6 (WP-1493): as a call argument such a
     template-id is an overload set to deduction as well
     (`deduce_call_arg`): against a function-like `P` each member is
