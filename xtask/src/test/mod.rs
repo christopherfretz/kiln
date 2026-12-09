@@ -720,12 +720,10 @@ pub fn execute(opts: &Options) -> Result<Vec<TestResult>, String> {
     let mut keys_sweep_ratchet_errs = Vec::new();
     if opts.written_ref_keys_sweep {
         let rep = cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned").clone();
-        if rep.files != 0 {
-            let per_test =
-                cfg.keys_sweep_per_test.lock().expect("keys sweep per-test lock poisoned").clone();
-            keys_sweep_ratchet_errs =
-                keys_sweep_ratchet(&cfg.root, opts, &results, &rep, &per_test, &mut text);
-        }
+        let per_test =
+            cfg.keys_sweep_per_test.lock().expect("keys sweep per-test lock poisoned").clone();
+        keys_sweep_ratchet_errs =
+            keys_sweep_ratchet(&cfg.root, opts, &results, &rep, &per_test, &mut text);
     }
     print!("{text}");
     if !keys_sweep_ratchet_errs.is_empty() {
@@ -841,15 +839,19 @@ fn resolve_gcc(
 
 /// The written-ref keys sweep's ratchet (spec/harness.md "Keys-sweep
 /// ratchet"): prints the census line into `text` and returns the
-/// failures. `unplaced` must be 0 and every `unswept:*` reason must be
-/// known in any run; a run under `tests/conformance` also checks the suite
-/// ceilings of [`crate::written_refs::UNSWEPT_RATCHET_FILE`] (the whole
-/// suite only when unsharded and unfiltered, else as a partial run) and
-/// every swept test's own ceilings in
+/// failures. A run that swept nothing is not checked, unless it is the
+/// unsharded, unfiltered conformance run. `unplaced` must be 0 in any run;
+/// a run under `tests/conformance` also checks the host architecture's
+/// suite ceilings in [`crate::written_refs::UNSWEPT_RATCHET_FILE`] (the
+/// whole suite only when unsharded and unfiltered, else as a partial run)
+/// and every swept test's own ceilings in
 /// [`crate::written_refs::KEYS_SWEEP_PER_TEST_FILE`] (WP-4965), which a
-/// shard can enforce exactly. `--update` rewrites those per-test ceilings
-/// for the swept tests (a full run also prunes the tests that are gone
-/// and, without failures, rewrites the suite's ceilings).
+/// shard can enforce exactly; the unsharded, unfiltered run must also
+/// sweep every test listed there. An architecture without a section is
+/// not checked against it (a notice says so). `--update` rewrites the
+/// host architecture's per-test ceilings for the swept tests (a full run
+/// also prunes the tests that are gone and, without failures, rewrites
+/// that architecture's suite ceilings).
 #[allow(clippy::too_many_lines, reason = "one linear sequence of ratchet checks and updates")]
 fn keys_sweep_ratchet(
     root: &Path,
@@ -860,11 +862,26 @@ fn keys_sweep_ratchet(
     text: &mut String,
 ) -> Vec<String> {
     use crate::written_refs::{
-        CONFORMANCE_KEYS_SWEEP_SUITE, KEYS_SWEEP_PER_TEST_FILE, KeysSweepPerTest,
-        UNSWEPT_RATCHET_FILE, UnsweptRatchet,
+        KEYS_SWEEP_PER_TEST_FILE, KeysSweepPerTest, UNSWEPT_RATCHET_FILE, UnsweptRatchet,
+        keys_sweep_suite,
     };
     const CONF_PREFIX: &str = "tests/conformance/";
     let mut errs = Vec::new();
+    let conf_root = root.join("tests/conformance");
+    let resolve = |p: &Path| {
+        let abs = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
+        std::fs::canonicalize(&abs).unwrap_or(abs)
+    };
+    let conf_canon = std::fs::canonicalize(&conf_root).unwrap_or(conf_root);
+    let is_full_conf = opts.shard.is_none()
+        && opts.filter.is_none()
+        && (opts.paths.is_empty()
+            || (opts.paths.len() == 1 && resolve(&opts.paths[0]) == conf_canon));
+    // A partial run that swept nothing has nothing to check; the full run
+    // still checks, so a sweep that skipped every test cannot pass silently.
+    if rep.files == 0 && !is_full_conf {
+        return errs;
+    }
     let parts: Vec<String> = rep
         .place_incomplete_by_reason
         .iter()
@@ -877,16 +894,6 @@ fn keys_sweep_ratchet(
         "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
         rep.files, rep.written_rows_under_declared_performer
     );
-    let conf_root = root.join("tests/conformance");
-    let resolve = |p: &Path| {
-        let abs = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
-        std::fs::canonicalize(&abs).unwrap_or(abs)
-    };
-    let conf_canon = std::fs::canonicalize(&conf_root).unwrap_or(conf_root);
-    let is_full_conf = opts.shard.is_none()
-        && opts.filter.is_none()
-        && (opts.paths.is_empty()
-            || (opts.paths.len() == 1 && resolve(&opts.paths[0]) == conf_canon));
     let is_under_conf =
         opts.paths.is_empty() || opts.paths.iter().all(|p| resolve(p).starts_with(&conf_canon));
     let has_failures = results.iter().any(|r| {
@@ -908,6 +915,7 @@ fn keys_sweep_ratchet(
         .map(|(t, c)| (t.clone(), c.clone()))
         .collect();
     let arch = std::env::consts::ARCH;
+    let suite = keys_sweep_suite(arch);
     if opts.update {
         let mut tests = match KeysSweepPerTest::load(root) {
             Ok(t) => t,
@@ -937,31 +945,64 @@ fn keys_sweep_ratchet(
             let ratchet_path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
             match UnsweptRatchet::load(root) {
                 Ok(mut ratchet) => {
-                    ratchet.update_suite(CONFORMANCE_KEYS_SWEEP_SUITE, rep);
+                    ratchet.update_suite(&suite, rep);
                     if let Err(e) = std::fs::write(&ratchet_path, ratchet.format_text()) {
                         errs.push(format!("cannot write {}: {e}", ratchet_path.display()));
                     }
-                    let _ = writeln!(
-                        text,
-                        "updated {} [{CONFORMANCE_KEYS_SWEEP_SUITE}]",
-                        ratchet_path.display()
-                    );
+                    let _ = writeln!(text, "updated {} [{suite}]", ratchet_path.display());
                 }
                 Err(e) => errs.push(e),
             }
         }
     }
     match UnsweptRatchet::load(root) {
+        Ok(ratchet) if !ratchet.suites.contains_key(&suite) => {
+            let _ = writeln!(
+                text,
+                "written-ref-keys-sweep suite ratchet: no [{suite}] section in \
+                 {UNSWEPT_RATCHET_FILE}; suite ceilings not checked"
+            );
+            errs.extend(UnsweptRatchet::check_gates_only(&suite, rep));
+        }
         Ok(ratchet) if is_full_conf && !has_failures => {
-            errs.extend(ratchet.check_suite(CONFORMANCE_KEYS_SWEEP_SUITE, rep));
+            errs.extend(ratchet.check_suite(&suite, rep));
         }
-        Ok(ratchet) => {
-            errs.extend(ratchet.check_suite_partial(CONFORMANCE_KEYS_SWEEP_SUITE, rep));
-        }
+        Ok(ratchet) => errs.extend(ratchet.check_suite_partial(&suite, rep)),
         Err(e) => errs.push(e),
     }
-    match KeysSweepPerTest::load(root).map(|t| t.check(arch, &conf_tests)) {
-        Ok(Some(v)) => {
+    let per_test_file = match KeysSweepPerTest::load(root) {
+        Ok(t) => t,
+        Err(e) => {
+            errs.push(e);
+            return errs;
+        }
+    };
+    if is_full_conf {
+        // Every listed test must have been swept: a test skipped for want
+        // of a tool (GCC 16 for `%{gcc_toolchain}`), failing, or gone would
+        // otherwise drop out of the ratchet silently.
+        let selected: std::collections::BTreeMap<String, String> = results
+            .iter()
+            .map(|r| {
+                let outcome = match &r.reason {
+                    Some(why) => format!("{} ({why})", r.status.label()),
+                    None => r.status.label().to_owned(),
+                };
+                (r.name.clone(), outcome)
+            })
+            .collect();
+        let missing = per_test_file.not_swept(arch, &conf_tests, &selected);
+        if !missing.is_empty() {
+            errs.extend(missing);
+            errs.push(format!(
+                "an unsharded, unfiltered sweep must sweep every test listed in \
+                 {KEYS_SWEEP_PER_TEST_FILE} [{arch}]: run it on the CI toolchain (GCC 16.1 as \
+                 KILN_GCC, libc++ 19 headers), or rerun with --update to prune tests that are gone"
+            ));
+        }
+    }
+    match per_test_file.check(arch, &conf_tests) {
+        Some(v) => {
             let _ = writeln!(
                 text,
                 "written-ref-keys-sweep per-test ratchet [{arch}]: {} test(s) checked, {} rise(s), {} ceiling(s) could be lowered (--update)",
@@ -975,13 +1016,12 @@ fn keys_sweep_ratchet(
                 ));
             }
         }
-        Ok(None) => {
+        None => {
             let _ = writeln!(
                 text,
                 "written-ref-keys-sweep per-test ratchet: no [{arch}] section in {KEYS_SWEEP_PER_TEST_FILE}; not checked"
             );
         }
-        Err(e) => errs.push(e),
     }
     errs
 }

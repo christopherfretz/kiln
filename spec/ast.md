@@ -13534,7 +13534,7 @@ special-member, type-trait, and partial-specialization match attempts:
   `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
   `cargo xtask written-refs census --check` and
   `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
-  `conformance-keys-sweep`): a count may only fall, an unlisted reason with
+  `conformance-keys-sweep <arch>`, one per host architecture): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
   it must be removed. The keys sweep also holds each conformance test to
   its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
