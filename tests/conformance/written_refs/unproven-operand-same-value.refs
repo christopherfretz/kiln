@@ -1,0 +1,44 @@
+9:20-9:21  type  'T' -> T@9:17 in=IC@9:32
+9:54-9:55  type  'T' -> T@9:17 in=IC::value@9:56
+9:64-9:65  expr  'v' -> v@9:22 in=IC::value@9:56
+10:20-10:21  type  'T' -> T@10:17 in=declval@10:24
+14:23-14:24  type  'T' -> T@13:17 in=Inner::Inner<T>@14:26
+14:52-14:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@14:26 def=2+adl
+14:52-14:57  expr  'probe' def=probe@11:6
+14:52-14:57  expr  'probe' def=probe@12:6
+14:52-14:57  expr  'probe' -> probe@11:6 spec=Inner<int>::Inner<int>@14:26 adl-ns= routes=ord(::->probe@11:6)
+14:52-14:57  expr  'probe' -> probe@12:6 spec=Inner<long>::Inner<long>@14:26 adl-ns= routes=ord(::->probe@12:6)
+14:66-14:67  type  'U' -> U@14:19 in=Inner::Inner<T>@14:26
+14:58-14:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@14:26 def=1+adl
+14:58-14:65  expr  'declval' def=declval@10:24
+14:58-14:65  expr  'declval' -> declval<int>@10:24 found=declval@10:24 spec=Inner<int>::Inner<int>@14:26 adl-ns= routes=ord(::->declval@10:24)
+14:58-14:65  expr  'declval' -> declval<long>@10:24 found=declval@10:24 spec=Inner<long>::Inner<long>@14:26 adl-ns= routes=ord(::->declval@10:24)
+16:37-16:38  type  'T' -> T@16:17 in=W::m@16:40
+16:31-16:36  template  'Inner' -> Inner@13:27 in=W::m@16:40
+17:40-17:41  type  'T' -> T@17:17 in=X@17:54
+17:38-17:39  template  'W' -> W@16:27 in=X@17:54
+17:67-17:68  expr  'B' -> B@17:25 in=X@17:54
+17:58-17:60  base  'IC' -> IC@9:32 in=X@17:54
+18:50-18:51  type  'T' -> T@18:17 in=A@18:26
+18:48-18:49  template  'W' -> W@16:27 in=A@18:26
+18:30-18:32  template  'IC' -> IC@9:32 in=A@18:26
+19:15-19:16  nns  'X' -> X@17:54 in=static_assert@19:1
+19:23-19:28  expr  'value' -> IC<bool, true>::value@9:56 q=19:15 in=static_assert@19:1
+19:32-19:33  nns  'X' -> X@17:54 in=static_assert@19:1
+19:41-19:46  expr  'value' -> IC<bool, true>::value@9:56 q=19:32 in=static_assert@19:1
+20:15-20:16  nns  'A' -> A@18:26 in=static_assert@20:1
+20:23-20:28  expr  'value' -> IC<bool, true>::value@9:56 q=20:15 in=static_assert@20:1
+20:32-20:33  nns  'A' -> A@18:26 in=static_assert@20:1
+20:41-20:46  expr  'value' -> IC<bool, true>::value@9:56 q=20:32 in=static_assert@20:1
+keys  key=alias:A@18:26<int> rows=0 unaccounted=1
+keys  key=alias:A@18:26<int> root[0]=IC<bool, noexcept(W<int>())>
+keys  key=alias:A@18:26<int> unaccounted-misses=1
+keys  key=alias:A@18:26<long> rows=0 unaccounted=1
+keys  key=alias:A@18:26<long> root[0]=IC<bool, noexcept(W<long>())>
+keys  key=alias:A@18:26<long> unaccounted-misses=1
+keys  key=default:X@17:54<int>#1 rows=0 unaccounted=1
+keys  key=default:X@17:54<int>#1 root[0]=true
+keys  key=default:X@17:54<int>#1 unaccounted-misses=1
+keys  key=default:X@17:54<long>#1 rows=0 unaccounted=1
+keys  key=default:X@17:54<long>#1 root[0]=true
+keys  key=default:X@17:54<long>#1 unaccounted-misses=1

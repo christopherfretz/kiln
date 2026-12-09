@@ -1,0 +1,35 @@
+8:20-8:21  type  'T' -> T@8:17 in=IC@8:32
+8:54-8:55  type  'T' -> T@8:17 in=IC::value@8:56
+8:64-8:65  expr  'v' -> v@8:22 in=IC::value@8:56
+9:20-9:21  type  'T' -> T@9:17 in=declval@9:24
+13:23-13:24  type  'T' -> T@12:17 in=Inner::Inner<T>@13:26
+13:52-13:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@13:26 def=2+adl
+13:52-13:57  expr  'probe' def=probe@10:6
+13:52-13:57  expr  'probe' def=probe@11:6
+13:52-13:57  expr  'probe' -> probe@10:6 spec=Inner<int>::Inner<int>@13:26 adl-ns= routes=ord(::->probe@10:6)
+13:52-13:57  expr  'probe' -> probe@11:6 spec=Inner<long>::Inner<long>@13:26 adl-ns= routes=ord(::->probe@11:6)
+13:66-13:67  type  'U' -> U@13:19 in=Inner::Inner<T>@13:26
+13:58-13:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@13:26 def=1+adl
+13:58-13:65  expr  'declval' def=declval@9:24
+13:58-13:65  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=Inner<int>::Inner<int>@13:26 adl-ns= routes=ord(::->declval@9:24)
+13:58-13:65  expr  'declval' -> declval<long>@9:24 found=declval@9:24 spec=Inner<long>::Inner<long>@13:26 adl-ns= routes=ord(::->declval@9:24)
+15:37-15:38  type  'T' -> T@15:17 in=W::m@15:40
+15:31-15:36  template  'Inner' -> Inner@12:27 in=W::m@15:40
+16:40-16:41  type  'T' -> T@16:17 in=X@16:54
+16:38-16:39  template  'W' -> W@15:27 in=X@16:54
+16:67-16:68  expr  'B' -> B@16:25 in=X@16:54
+16:58-16:60  base  'IC' -> IC@8:32 in=X@16:54
+17:33-17:34  type  'T' -> T@17:17 in=u@17:27
+17:31-17:32  base  'X' -> X@16:54 in=u@17:27
+18:15-18:16  nns  'u' -> u@17:27 in=static_assert@18:1
+18:23-18:28  expr  'value' -> IC<bool, true>::value@8:56 q=18:15 in=static_assert@18:1
+19:16-19:17  nns  'u' -> u@17:27 in=static_assert@19:1
+19:25-19:30  expr  'value' -> IC<bool, false>::value@8:56 q=19:16 in=static_assert@19:1
+keys  key=default:X@16:54<int>#1 rows=0 unaccounted=1
+keys  key=default:X@16:54<int>#1 root[0]=true
+keys  key=default:X@16:54<int>#1 unaccounted-misses=1
+keys  key=default:X@16:54<long>#1 rows=0 unaccounted=1
+keys  key=default:X@16:54<long>#1 root[0]=false
+keys  key=default:X@16:54<long>#1 unaccounted-misses=1
+keys  key=default:X@16:54<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:X@16:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())

@@ -55,6 +55,39 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
     )
 }
 
+/// Kinds whose constant evaluations the evaluation hook accounts
+/// (`note_key_constexpr_eval`). An Alias key counts these misses but not
+/// the row-based value accounting of the other kinds (WP-4649).
+fn charges_constant_evaluation(kind: SubstKind) -> bool {
+    accounts_for_dependent_values(kind) || kind == SubstKind::Alias
+}
+
+/// How a key accounts for an evaluated read of a variable template
+/// specialization's initializer.
+enum VarInitAccount {
+    /// No account needed: not a variable template specialization, an
+    /// explicit specialization, a non-dependent initializer, or a pure own
+    /// expression of the key's arguments.
+    Complete,
+    /// Link this Satisfaction delegation.
+    Delegate(SubstDelegation),
+    /// Charge one miss.
+    Charge,
+}
+
+/// Counts one miss per distinct expression the evaluation hook charged.
+fn add_constexpr_lookup_misses(s: &mut KeyScope) {
+    let evaluated: FxHashSet<_> = s
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            ScopeEvent::ConstexprLookup(expr) => Some(*expr),
+            _ => None,
+        })
+        .collect();
+    s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
+}
+
 fn is_pure_type_trait(trait_kind: TypeTrait) -> bool {
     matches!(
         trait_kind,
@@ -3324,29 +3357,95 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The key scope whose constant evaluations the hook accounts
+    /// (`note_key_constexpr_eval`), if any.
+    fn constexpr_eval_owner(&self) -> Option<KeyScopeId> {
+        self.written_key_scope()
+            .filter(|s| charges_constant_evaluation(self.key_scopes.scopes[s.0 as usize].kind))
+    }
+
+    /// Charges one miss for expression `e` to the key scope that owns the
+    /// current constant evaluation, or to the deduced default being
+    /// accepted. For operands whose value no written proof covers
+    /// (spec/ast.md §18.14.11, WP-5018).
+    pub(crate) fn note_key_unproven_operand(&mut self, e: ExprId) {
+        if let Some(owner) = self.constexpr_eval_owner() {
+            self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+        } else {
+            self.note_deduced_default_miss();
+        }
+    }
+
+    /// Whether the value of the unevaluated operand form `e` (in a
+    /// constant evaluation owned by a key of kind `kind`) is covered by a
+    /// written proof (spec/ast.md §18.14.11, WP-5018). Default-deny: a
+    /// `sizeof` / `alignof` of a type with a fixed layout and one of the
+    /// pure type traits are covered. In a Satisfaction key, the
+    /// requires-expression is the key's own constraint, whose
+    /// requirements its Constraint region accounts for (a `noexcept`
+    /// requirement charges where it is checked). Every other form,
+    /// including every `noexcept`, `typeid`, `__offsetof` and expression
+    /// trait, is not.
+    fn unevaluated_operand_is_proven(&self, e: ExprId, kind: Option<SubstKind>) -> bool {
+        let ex = &self.ast.exprs;
+        match ex.get(e).kind() {
+            ExprKind::UnaryExprOrTypeTraitExpr => {
+                matches!(
+                    ex.trait_kind(e),
+                    TraitKind::SizeOf
+                        | TraitKind::AlignOf
+                        | TraitKind::PreferredAlignOf
+                        | TraitKind::DataSizeOf
+                ) && ex
+                    .trait_type_arg(e)
+                    // An expression operand was formed in the key's own
+                    // region, as a `decltype` operand would be: only its
+                    // type's layout is read.
+                    .or_else(|| ex.children(e, &self.ast.lists).first().map(|&c| ex.get(c).ty()))
+                    .is_some_and(|ty| self.type_has_fixed_layout(ty, &mut FxHashSet::default(), 0))
+            }
+            ExprKind::TypeTraitExpr => is_pure_type_trait(ex.type_trait(e)),
+            ExprKind::RequiresExpr => kind == Some(SubstKind::Satisfaction),
+            _ => false,
+        }
+    }
+
     /// Records calls and initializers that can contribute dependent lookup
     /// during constant evaluation. A nested requirement or template argument has
     /// its own evaluation even inside an unevaluated requires-expression.
+    /// An unevaluated operand form whose value no written proof covers
+    /// charges (WP-5018).
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
-        let scope = self.written_key_scope();
-        let owner = scope
-            .map(|owner| owner.0 as usize)
-            .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
-        let satisfaction =
-            scope.filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
+        let scope = self.constexpr_eval_owner();
+        let owner = scope.map(|owner| owner.0 as usize);
+        let owner_kind = owner.map(|i| self.key_scopes.scopes[i].kind);
         if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
+            let mut descend = true;
             let dependent = match self.ast.exprs.get(e).kind() {
+                // The operand of these forms is not walked: what it
+                // consults is not a call the walk can check. The form
+                // charges unless a written proof covers its value.
                 ExprKind::RequiresExpr
                 | ExprKind::CXXNoexceptExpr
                 | ExprKind::UnaryExprOrTypeTraitExpr
-                | ExprKind::ExpressionTraitExpr => continue,
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::OffsetOfExpr
+                | ExprKind::CXXTypeidExpr => {
+                    descend = false;
+                    !self.unevaluated_operand_is_proven(e, owner_kind)
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                    if let Some(owner) = satisfaction {
-                        self.note_satisfaction_var_template_init(owner, e);
+                    if let Some(owner) = scope {
+                        self.note_key_var_template_init(owner, e);
+                    } else if self.var_template_init_needs_charge(e) {
+                        self.note_deduced_default_miss();
+                        break;
                     }
                     false
                 }
@@ -3371,7 +3470,9 @@ impl Sema<'_, '_> {
                     break;
                 }
             }
-            self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
+            if descend {
+                self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
+            }
         }
         self.put_walk_stack(pending);
     }
@@ -3379,38 +3480,62 @@ impl Sema<'_, '_> {
     /// Recover the account of an evaluated variable template initializer,
     /// including when the specialization was instantiated before the caller.
     /// A definition-time binding can reach it without a dependent row.
-    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+    /// Every key kind with a constant-evaluation account applies it
+    /// (WP-4629 for Satisfaction, WP-5018 for the others).
+    fn note_key_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+        let args = self.key_scopes.scopes[owner.0 as usize].args;
+        match self.var_template_init_account(e, Some(args)) {
+            VarInitAccount::Complete => {}
+            VarInitAccount::Delegate(delegation) => self.key_scope_delegate_to(
+                owner,
+                delegation.kind,
+                delegation.template,
+                delegation.args,
+                delegation.extra,
+            ),
+            VarInitAccount::Charge => {
+                self.key_scopes.scopes[owner.0 as usize]
+                    .events
+                    .push(ScopeEvent::ConstexprLookup(e));
+            }
+        }
+    }
+
+    /// [`Self::note_key_var_template_init`] for a deduced default being
+    /// accepted: it has no key arguments to pin the initializer's
+    /// operands and cannot link a delegation, so anything but a
+    /// non-dependent initializer charges.
+    fn var_template_init_needs_charge(&self, e: ExprId) -> bool {
+        !matches!(self.var_template_init_account(e, None), VarInitAccount::Complete)
+    }
+
+    /// How a key accounts for the read of variable `e` (see
+    /// [`VarInitAccount`]).
+    fn var_template_init_account(&self, e: ExprId, key_args: Option<ArgListId>) -> VarInitAccount {
         let var = self.ast.exprs.decl(e);
-        let Some((_, info)) = self.ast.spec_info(var) else { return };
+        let Some((_, info)) = self.ast.spec_info(var) else { return VarInitAccount::Complete };
         if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
-            return;
+            return VarInitAccount::Complete;
         }
         let pattern = self.var_pattern_def(var).unwrap_or(info.from);
         let source = self.written_var_initializer(pattern);
         let concrete = self.written_var_initializer(var);
         if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
-            return;
+            return VarInitAccount::Complete;
         }
+        let Some(key_args) = key_args else { return VarInitAccount::Charge };
         if let Some((source, concrete)) = source.zip(concrete) {
             if let Some(delegation) = self.initializer_concept_account(source, concrete) {
-                self.key_scope_delegate_to(
-                    owner,
-                    delegation.kind,
-                    delegation.template,
-                    delegation.args,
-                    delegation.extra,
-                );
-                return;
+                return VarInitAccount::Delegate(delegation);
             }
-            let args = self.key_scopes.scopes[owner.0 as usize].args;
             if info.from_args.is_none()
                 && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
-                && self.initializer_is_pure_own_expr(info.template, args, source, concrete)
+                && self.initializer_is_pure_own_expr(info.template, key_args, source, concrete)
             {
-                return;
+                return VarInitAccount::Complete;
             }
         }
-        self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+        VarInitAccount::Charge
     }
 
     fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {
@@ -4780,6 +4905,8 @@ impl Sema<'_, '_> {
         s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
         if accounts_for_dependent_values(s.kind) {
             self.add_dependent_value_misses(s);
+        } else if charges_constant_evaluation(s.kind) {
+            add_constexpr_lookup_misses(s);
         }
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
@@ -4875,6 +5002,8 @@ impl Sema<'_, '_> {
         if complete {
             if accounts_for_dependent_values(s.kind) {
                 self.add_dependent_value_misses(s);
+            } else if charges_constant_evaluation(s.kind) {
+                add_constexpr_lookup_misses(s);
             }
             let account = self.compute_key_account(s, pending_left, AccountPrefix::Full);
             if s.dependent_args {
@@ -4952,15 +5081,7 @@ impl Sema<'_, '_> {
     /// Counts the dependent value lookups a completed run reached
     /// (constant evaluation, initializers, incomplete partials).
     fn add_dependent_value_misses(&mut self, s: &mut KeyScope) {
-        let evaluated: FxHashSet<_> = s
-            .events
-            .iter()
-            .filter_map(|event| match event {
-                ScopeEvent::ConstexprLookup(expr) => Some(*expr),
-                _ => None,
-            })
-            .collect();
-        s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
+        add_constexpr_lookup_misses(s);
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
         for row in &s.rows {

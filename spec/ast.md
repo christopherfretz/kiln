@@ -12825,9 +12825,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobject initializations need dependent lookup (WP-4647).
   Transitive dependence through non-templated callee code, virtual
   dispatch, or a function pointer is outside this check (WP-4641).
+  The walk does not enter the operand of an unevaluated operand form,
+  so such a form charges by default-deny (WP-5018): a `noexcept`
+  expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
+  whose substituted type operand, or expression operand's type, has no
+  fixed layout (the fixed-layout rule above), any other
+  `UnaryExprOrTypeTraitExpr`, a builtin type trait outside the 28 pure
+  traits listed below, an array type trait, an expression trait,
+  `__builtin_offsetof`, `typeid`, and a requires-expression count one miss
+  each. Their values read facts no row of the key records: exception
+  specifications, overload resolution and special member selection in
+  other instantiations, class layout, base classes. A miss is charged
+  whether or not the value differs between two arguments, because the
+  forms that decide it are not recorded. Only `sizeof` / `alignof` of a
+  fixed-layout type and the pure type traits have a written proof and
+  stay complete: the operand was formed in the key's own region, as a
+  `decltype` operand would be (an expression operand such as
+  `sizeof(E::last)` included), and only its type's layout is read. In a Satisfaction key, a requires-expression is
+  the key's own constraint and its requirements are accounted for by
+  the `Constraint` region, so it does not charge as a whole; a compound
+  requirement with `noexcept` charges one miss where it is checked,
+  in every key kind, as does a deduced default of a function template
+  accepted for a call in the key's region.
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
-  these dependent value uses. A key that binds a name supplied by an accepted
-  partial with a miss records a miss of its own. It looks up the actual
+  these dependent value uses. An Alias key counts the misses of this
+  evaluation walk (calls, constructions, default member initializers,
+  unevaluated operand forms, and variable template reads) too, but not
+  yet the row-based value accounting of the other kinds (WP-4649). A
+  key that binds a name supplied by an accepted partial with a miss
+  records a miss of its own. It looks up the actual
   matched partial and the specialization's canonical arguments, including
   the partial substituted into an instantiated member template. The same
   check applies when the specialization was formed earlier. An unavailable
@@ -12843,9 +12869,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   (WP-4529), reads of value-dependent variables through resolved
   dependent references (WP-4618), and the evaluation cases above
   (WP-4635). Other cases are known gaps.
-  A potentially evaluated reference to a variable template specialization
-  can delegate to the Satisfaction account of its direct dependent
-  concept-id initializer (WP-4629). This also covers a definition-time
+  A potentially evaluated reference to a variable template specialization,
+  in a key of any kind with a constant-evaluation account (WP-5018;
+  before, only in a Satisfaction key), can delegate to the Satisfaction
+  account of its direct dependent concept-id initializer (WP-4629). This also covers a definition-time
   binding with no dependent row, as in `K<T> = flag<T>` for
   `flag<T> = HasBar<T>`. The selected specialization provides the
   concrete initializer on cold and warm evaluations. A full mapping of

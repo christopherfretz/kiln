@@ -690,3 +690,4 @@ tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-select
 tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-partial.cpp unrecorded-selection=8

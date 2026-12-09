@@ -127,8 +127,9 @@ spec-miss  52:57 spec=PDepAgg@52:27 frame=discarded-no-key
 105:1-105:4  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:22-105:25  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:15-105:21  expr  'dep_fn' -> dep_fn<Agg>@91:22 found=dep_fn@91:22 in=use_dep@105:5 adl-ns= routes=ord(::->dep_fn@91:22)
-keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=0
+keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=1
 keys  key=default:PReq@62:64<S>#1 root[0]=true
+keys  key=default:PReq@62:64<S>#1 unaccounted-misses=1
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0
 keys  key=partial:PDepAgg@52:27<Agg, void> place=written:nns@94:15
 keys  key=partial:PDepAgg@52:27<Agg, void> place=unplaced reason=unrecorded-selection
