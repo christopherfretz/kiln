@@ -133,4 +133,4 @@ keys  key=partial:IteratorTraits@19:8<Iterator, void> root[1]=Void<typename Iter
 keys  key=partial:Rebind@9:8<Allocator, int, void> rows=2 unaccounted=0
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[0]=Allocator
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[1]=int
-keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template Allocator::template rebind<int>::other>
+keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template rebind<int>::other>

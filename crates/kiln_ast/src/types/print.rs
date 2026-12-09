@@ -2541,6 +2541,38 @@ impl Printer<'_> {
                     self.depth -= 1;
                     return;
                 }
+                // A substituted dependent-template qualifier whose prefix
+                // became concrete (`Outer<char>::template In<B>::`) wraps
+                // `Elaborated { nns: Some(prefix), named }` under the same
+                // `prefix` already printed above (clang's `SuppressScope`
+                // on a type component). Strip the redundant inner `nns`, and
+                // avoid duplicating `template ` when `template_kw` already
+                // emitted it.
+                let ty = match self.ctx.view(ty.ty()) {
+                    TypeView::Elaborated { nns: Some(inner_nns), named, .. }
+                        if prefix == Some(inner_nns) =>
+                    {
+                        named
+                    }
+                    _ => ty,
+                };
+                if template_kw
+                    && let TypeView::TemplateSpecialization { name, args, .. } =
+                        self.ctx.view(ty.ty())
+                    && let TemplateName::Qualified { template_kw: true, underlying, .. } =
+                        self.ctx.template_name_view(name)
+                {
+                    let saved_tag = self.suppress_tag;
+                    self.suppress_tag = true;
+                    let saved_dd = self.diag_desugar;
+                    self.diag_desugar &= !self.c22;
+                    self.with_scope(false, |p| p.template_id(underlying, args));
+                    self.diag_desugar = saved_dd;
+                    self.suppress_tag = saved_tag;
+                    self.push("::");
+                    self.depth -= 1;
+                    return;
+                }
                 // A substituted parameter (`T::` with `T = ns::S`) prints
                 // its canonical replacement under the same `SuppressScope`
                 // policy: `S::` (clang 19's `NestedNameSpecifier::print`).
