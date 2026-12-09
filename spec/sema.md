@@ -5915,7 +5915,20 @@ instantiation unless stated.
     `A` names the specialization (`A<int>::y`), and a substituted
     parameter head prints its canonical replacement without scope
     (`T::y` with `T = ns::S` prints `S::y`, clang's
-    `NestedNameSpecifier::print` `SuppressScope`) (WP-302).
+    `NestedNameSpecifier::print` `SuppressScope`) (WP-302). Likewise,
+    when a substituted `Nns::Type` component holds an `Elaborated` type
+    carrying the same `prefix` already printed for the enclosing
+    nested-name-specifier (such as `Outer<char>::template In<int>::` or
+    `Top<char>::template Level<short>::template Leaf<int>::`),
+    `Printer::nns` suppresses that redundant inner `Elaborated`
+    qualifier; at `-fclang-compat=22` (and in written-ref dumps) a
+    single `template ` keyword is printed, while at `-fclang-compat=19`
+    the `QualifiedTemplateName` repeats `template ` (`template template `)
+    to match clang 19, and `write_nns_resolved` preserves `template_kw`
+    on the final resolved type component at `-fclang-compat=19` so
+    `static_assert` requirements print `Outer<char>::template In<int>::v`
+    (`temp.names/dependent-template-qualifier-diag.cpp`,
+    `temp.names/dependent-template-qualifier-diag-19.cpp`, WP-4875).
   - A concept-id prints as clang's `ConceptReference::print`: its
     qualifier as written (kept through instantiation), the concept's
     name and all its converted arguments, types canonical

@@ -216,6 +216,7 @@ impl<'s> DiagNames<'s> {
             subst_key_args: self.key_arguments,
             subst_names: self.subst_names,
             positional_template_parms: self.positional_arg_profiles,
+            dedup_nns_template_kw: self.clang_compat >= 22,
             ..names
         }
     }
@@ -791,8 +792,14 @@ impl TypeNames for DiagNames<'_> {
                 out.push(')');
             }
             // Everything else (`noexcept(sizeof(int) == 4)` in a
-            // function type, ...) prints as clang's `printPretty`.
-            _ => TypeNames::write_expr(self.ast, expr, out),
+            // function type, ...) prints as clang's `printPretty`,
+            // preserving `dedup_nns_template_kw` for dependent
+            // nested-name-specifiers inside the expression (WP-4875).
+            _ => crate::dump::AstNames {
+                dedup_nns_template_kw: self.clang_compat >= 22,
+                ..crate::dump::AstNames::new(self.ast)
+            }
+            .write_expr(expr, out),
         }
     }
 
