@@ -15980,13 +15980,16 @@ This section is the promise kiln makes, and where it makes none.
   (`ovl.template_id_refs`, BMI `COLD_TEMPLATE_ID_REF`) to `MemberExpr`
   template-ids through an explicit object (`&s.sf<args>`, `&sp->sf<args>`,
   `&s.S::sf<args>`, `&this->S::sf<args>`): early resolution records the
-  synthetic `UnresolvedLookupExpr` (with `expr_begin` and template-id
-  end preserved via `keep_template_id_end` and pattern written-ref nodes
-  moved via `retarget_written_ref`), mixed static/non-static sets whose
-  explicit arguments select a non-static specialization (`&s.mix2<int>`)
-  stay as a `UnaryOperator(AddrOf)` over the `QualType::OVERLOAD` member
-  access (`member_overload_operand`), retargeting preserves the base
-  `MemberExpr` and refuses pointer-to-member targets, and
+  synthetic `UnresolvedLookupExpr` (with `expr_targs` and any qualifier
+  `expr_begin`, deliberately without a template-id `end_loc` so the unattached
+  carrier—and any transient `DeclRefExpr` rebuilt during `retarget_template_id`—
+  carries no orphan partial written extent, while the live `MemberExpr`
+  preserves the full `base.sf<args>` extent via `keep_template_id_end` and
+  pattern written-ref nodes move via `retarget_written_ref`, WP-4993), mixed
+  static/non-static sets whose explicit arguments select a non-static
+  specialization (`&s.mix2<int>`) stay as a `UnaryOperator(AddrOf)` over the
+  `QualType::OVERLOAD` member access (`member_overload_operand`), retargeting
+  preserves the base `MemberExpr` and refuses pointer-to-member targets, and
   `member_overload_as_lookup` / qualified `member_refs` tracking apply
   only to implicit-`this` accesses (so explicit-object qualified forms
   keep their object extent and base evaluation rather than converting to
