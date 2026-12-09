@@ -12663,11 +12663,21 @@ impl Sema<'_, '_> {
             if let (Some(p), true) = (prev, is_enum) {
                 self.check_enum_redecl(p, scoped, fixed, nloc, use_);
             }
+            let is_explicit_inst =
+                self.templ.explicit_inst.is_some() && use_ == TagUse::Declaration;
             let qualified_member = prev.is_some()
                 && !member_class_spec
                 && !extraneous_head
                 && matches!(use_, TagUse::Definition | TagUse::Declaration);
             if let Some(p) = prev {
+                if member_class_spec
+                    && let Some(q) = qualifier
+                    && matches!(use_, TagUse::Definition | TagUse::Declaration)
+                    && !is_explicit_inst
+                {
+                    let s = self.ast.symbols().as_str(n).to_owned();
+                    self.diagnose_qualified_tag(q, &s, nloc, qual_nns, None, true);
+                }
                 if member_class_spec && !self.check_member_tag_spec(p, nloc) {
                     // [temp.expl.spec]/7, diagnosed: a definition is
                     // still parsed, as an unrelated class.
@@ -12746,6 +12756,22 @@ impl Sema<'_, '_> {
                 if !self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc) {
                     self.diag_qualified_tag_not_found(keyword, n, nloc, q, use_, head.is_some());
                 }
+                if matches!(use_, TagUse::Definition | TagUse::Declaration)
+                    && !extraneous_head
+                    && !is_explicit_inst
+                {
+                    let cur = self.qualified_decl_scope();
+                    if !matches!(
+                        self.kind_of(cur),
+                        DeclKind::CXXRecord
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::ClassTemplatePartialSpecialization
+                    ) && self.ast.first(cur) != self.ast.first(q)
+                        && self.encloses(cur, q)
+                    {
+                        self.diagnose_template_in_declaration_name(qual_nns, None, nloc);
+                    }
+                }
                 // The recovery tag of a reference is invalid and hidden, so
                 // a later `struct A::X` is not found (clang's recovery).
                 conflict |= use_ == TagUse::Reference;
@@ -12753,7 +12779,8 @@ impl Sema<'_, '_> {
             if qualified_member && let Some(q) = qualifier {
                 self.check_qualified_member_tag(q, n, nloc);
                 let s = self.ast.symbols().as_str(n).to_owned();
-                self.diagnose_qualified_tag(q, &s, nloc);
+                let nns = (!is_explicit_inst).then_some(qual_nns).flatten();
+                self.diagnose_qualified_tag(q, &s, nloc, nns, None, false);
                 // `export struct S::N {}` ([module.interface]/1; WP-1159).
                 self.module_check_export_member(q, &s, nloc);
             }

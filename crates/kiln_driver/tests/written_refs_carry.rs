@@ -8720,6 +8720,242 @@ template <class V> struct Use {
     }
 }
 
+fn kiln_verified(dir: &Path, args: &[&str]) -> Out {
+    let o = Command::new(kilnpp())
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .env("KILN_SNAP_TIMING", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr,
+    }
+}
+
+const WP4857_PCH_HEADER: &str = "\
+using size_t = decltype(sizeof(0));
+template <class T> struct A {
+    template <class U> int f(U) { return 1; }
+    template <class U> static int v;
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+    template <class U> static void* operator new(size_t, U) noexcept { return nullptr; }
+};
+namespace N {
+    template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+}
+template <class T> template <class U> int A<T>::v = 1;
+template int A<long>::template f<long>(long);
+template int A<long>::template v<int>;
+template int A<long>::template operator()<long>(long);
+template int A<long>::template operator+<int>(int);
+template void* A<long>::template operator new<int>(size_t, int) noexcept;
+template int N::template operator\"\"_x<'a'>();
+template<> template<> int A<short>::template f<short>(short) { return 2; }
+template<> template<> int A<short>::template operator()<short>(short) { return 2; }
+template<> int N::template operator\"\"_x<'b'>() { return 2; }
+";
+
+const WP4857_PCH_CONSUMER: &str = "\
+template int A<char>::template f<char>(char);
+template int A<char>::template operator()<char>(char);
+template int N::template operator\"\"_x<'c'>();
+template<> template<> int A<int>::template f<int>(int) { return 3; }
+template<> template<> int A<int>::template operator()<int>(int) { return 3; }
+";
+
+/// WP-4857 ([temp.names]/5, [temp.explicit], [temp.expl.spec], [over.oper],
+/// [over.literal]): explicit instantiations and explicit specializations with
+/// `Q::template` declarator-ids carry their declarative written-reference rows
+/// and declaration-extent name spans cleanly across PCH snapshots with
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp4857_template_kw_declarator_pch_round_trip() {
+    let pch_dir = scratch("wp4857-pch");
+    std::fs::write(pch_dir.join("h.h"), WP4857_PCH_HEADER).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), WP4857_PCH_CONSUMER).unwrap();
+    let made = kiln_verified(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-pch-snapshot=write",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            "h.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "PCH build failed:\n{}", made.stderr);
+    let via_pch = kiln_verified(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-pch-snapshot=load",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-decl-extents",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "PCH load failed:\n{}", via_pch.stderr);
+    assert!(via_pch.stderr.contains("snapshot matches; restoring it"), "{}", via_pch.stderr);
+    let via_direct = kiln_verified(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-decl-extents",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "direct include failed:\n{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs direct parity");
+    for needle in [
+        "spec-target  'f' -> A<long>::f@",
+        "spec-target  'operator()' -> A<long>::operator()@",
+        "spec-target  'operator\"\"_x' -> N::operator\"\"_x@",
+        "spec-target  'f' -> A<char>::f@",
+        "spec-target  'operator()' -> A<char>::operator()@",
+    ] {
+        assert!(
+            via_pch.stdout.contains(needle),
+            "PCH dump missing `{needle}`:\n{}",
+            via_pch.stdout
+        );
+    }
+    assert!(
+        !via_pch.stdout.contains("'template "),
+        "PCH extent dump included `template` keyword in name:\n{}",
+        via_pch.stdout
+    );
+}
+
+/// WP-4857 ([temp.names]/5, [temp.explicit], [temp.expl.spec], [over.oper],
+/// [over.literal]): `Q::template` explicit instantiations and explicit
+/// specializations of templates imported from a C++20 module BMI declaration
+/// image verify cleanly with `KILN_VERIFY_WRITTEN_REFS=1` and match source
+/// replay.
+#[test]
+fn wp4857_template_kw_declarator_bmi_round_trip() {
+    let bmi_exported = "\
+template <class T> struct A {
+    template <class U> int f(U) { return 1; }
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+};
+namespace N {
+    template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+}
+";
+    let bmi_consumer = "\
+import wp4857_m;
+template int A<long>::template f<long>(long);
+template int A<long>::template operator()<long>(long);
+template int A<long>::template operator+<int>(int);
+template int N::template operator\"\"_x<'a'>();
+template<> template<> int A<short>::template f<short>(short) { return 2; }
+template<> template<> int A<short>::template operator()<short>(short) { return 2; }
+template<> int N::template operator\"\"_x<'b'>() { return 2; }
+";
+    let bmi_dir = scratch("wp4857-bmi");
+    std::fs::write(
+        bmi_dir.join("wp4857_m.cppm"),
+        format!("export module wp4857_m;\nexport {{\n{bmi_exported}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(bmi_dir.join("main_mod.cpp"), bmi_consumer).unwrap();
+    let made = kiln_verified(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-x",
+            "c++-module",
+            "wp4857_m.cppm",
+            "-o",
+            "wp4857_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "BMI precompile failed:\n{}", made.stderr);
+    let via_img = kiln_verified(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4857_m=wp4857_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "BMI image import failed:\n{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4857_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln_verified(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-decl-extents",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4857_m=wp4857_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "BMI replay import failed:\n{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    for needle in [
+        "spec-target  'f' -> A<long>::f@",
+        "spec-target  'operator()' -> A<long>::operator()@",
+        "spec-target  'operator+' -> A<long>::operator+@",
+        "spec-target  'operator\"\"_x' -> N::operator\"\"_x@",
+        "spec-target  'f' -> A<short>::f@",
+        "spec-target  'operator()' -> A<short>::operator()@",
+    ] {
+        assert!(
+            via_img.stdout.contains(needle),
+            "BMI dump missing `{needle}`:\n{}",
+            via_img.stdout
+        );
+    }
+}
+
 /// WP-4795 (`[basic.lookup.unqual]`, `[class.member.lookup]`; spec/ast.md
 /// §18.16.1): invariant P checks restored unqualified static-member call rows
 /// (and rows in error TUs) after PCH snapshot restore and BMI declaration-image

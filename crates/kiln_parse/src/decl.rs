@@ -2793,7 +2793,30 @@ impl Parser<'_, '_> {
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return true;
         }
+        let kw_span = self.tok().span;
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
+            let class_head = ds.friend.is_none()
+                && self.s.in_template_declaration()
+                && matches!(
+                    self.s.classify_name(n, Some(q.ctx)),
+                    NameClass::TypeTemplate(t)
+                        if self.s.ast.decls.get(t).kind()
+                            == kiln_ast::decl::DeclKind::ClassTemplate
+                )
+                && self.skip_template_args(self.pos() + 2).is_some_and(|(close, _)| {
+                    let after = self.tok_at(close + 1);
+                    matches!(after.kind, TokKind::Punct(Punct::LBrace | Punct::Colon | Punct::Semi))
+                        || (after.kind == TokKind::Punct(Punct::LSquare)
+                            && self.tok_at(close + 2).kind == TokKind::Punct(Punct::LSquare))
+                        || self
+                            .ident_of(after)
+                            .is_some_and(|id| self.s.ast.symbols().as_str(id) == "final")
+                });
+            if class_head {
+                self.bump();
+                self.tag_template_kw = Some(kw_span);
+                return false;
+            }
             let previous_type_name = self.last_tname;
             let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
             let ty = self.parse_qualified_type_rest(q, keyword, via);
@@ -2816,6 +2839,7 @@ impl Parser<'_, '_> {
         if matches!(class, NameClass::TypeTemplate(t)
             if self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate)
         {
+            self.tag_template_kw = Some(kw_span);
             return false;
         }
         self.bump();
@@ -3317,6 +3341,7 @@ impl Parser<'_, '_> {
         if is_class && use_ == TagUse::Definition && !Self::nested_tag_context(ctx) {
             self.s.act_explicit_inst_class_definition(self.loc());
         }
+        self.tag_template_kw = None;
         // [expr.prim.id.qual]/3: the nested-name-specifier of a
         // class-head-name or enum-head-name is declarative and cannot
         // contain a splice-scope-specifier; the definition declares
@@ -3703,6 +3728,7 @@ impl Parser<'_, '_> {
         let ext_qual = std::mem::replace(&mut self.ext_tag_qual, Loc::INVALID);
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let qmark = self.tag_mark.take();
+        let tag_template_kw = self.tag_template_kw.take();
         let mut name_end = Loc::INVALID;
         let arg_lo = self.s.written_ref_len();
         let mut arg_hi = arg_lo;
@@ -3737,6 +3763,7 @@ impl Parser<'_, '_> {
             tmpl,
             &args,
             qual,
+            tag_template_kw,
             use_,
             name_loc,
             (l_angle, r_angle),
@@ -4501,17 +4528,19 @@ impl Parser<'_, '_> {
             d.global_qualifier = global && qual.is_some();
             // `friend void Bq<8>::template t<1>();`: the `template`
             // keyword before a qualified template-id ([temp.names]/5),
-            // kept on the friend's row (spec/ast.md §23).
+            // kept on the friend's row (spec/ast.md §23) and warned on
+            // declarative nested-name-specifiers (`-Wtemplate-in-declaration-name`).
             if qual.is_some()
                 && self.at_kw(Kw::Template)
                 && ((self.ident_of(self.peek(1)).is_some() && self.peek_is(2, Punct::Less))
                     || self.operator_template_id_at(self.pos() + 1))
             {
-                self.bump();
                 d.template_kw = true;
+                d.template_kw_span = Some(self.bump().span);
             }
-            // The unqualified-id starts after the `template` keyword
-            // ([temp.names]/1), where its written-reference row is.
+            // Start the unqualified-id name span after any `Q::template`
+            // keyword ([temp.names]/5, spec/ast.md §19.2) so `extent.name.lo`
+            // aligns with the declarative written-reference row at the name.
             let id_lo = self.loc();
             if self.at(Punct::Tilde) || self.at_kw(Kw::Operator) {
                 d.qualifier = qual;

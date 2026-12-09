@@ -1609,14 +1609,20 @@ the first lex in a skipped group and at a split `>>`).
     which class types may then carry a nullability qualifier
     (`tests/conformance/dcl.type.class/nullability-on-classes-*.cpp`).
   - `class-key nested-name-specifier template simple-template-id`
-    ([dcl.type.elab]/1; `parse_tag_template_kw`, WP-1495): after a
+    ([dcl.type.elab]/1; `parse_tag_template_kw`, WP-1495, WP-4859): after a
     dependent qualifier the name is a dependent template-id type
-    (`friend class T::template X<int>;`); after a non-dependent one that
-    names a class template it is that class template's specialization;
-    a name that is not a template is `'X' following the 'template'
-    keyword does not refer to a template` with a `declared as a
-    non-template here` note, and a name with no `<` is
-    the missing template argument list error. `enum` takes no `template`.
+    (`friend class T::template X<int>;`), except in a non-friend template
+    declaration when the name resolves to a member `ClassTemplate` and the
+    template argument list is followed by a class-head token (`{`, `:`, `;`,
+    `[[`, or `final`), in which case `template` is consumed, its span is
+    recorded in `tag_template_kw`, and parsing continues on the class-head
+    specialization path (`struct A<T>::template Inner<U*> {};`); after a
+    non-dependent qualifier that names a class template it likewise records
+    `tag_template_kw` and enters the class template-id tag path; a name that
+    is not a template is `'X' following the 'template' keyword does not refer
+    to a template` with a `declared as a non-template here` note, and a name
+    with no `<` is the missing template argument list error. `enum` takes no
+    `template`.
   - After `template<>`, a class-key with a name `Q::identifier` whose
     qualifier is a typedef or alias of a class template specialization
     (`at_spec_member_tag_decl`) declares an explicit specialization
@@ -2279,6 +2285,16 @@ for `^^`, §5 for splices).
   declaration is dropped) and in `parse_tag_specifier` (a class or enum
   definition; the specifier is invalid). `template splice-specifier
   <args>` is WP-482.
+
+  In `parse_direct_declarator`, a `template` keyword immediately after a
+  declarator's nested-name-specifier is consumed and recorded on
+  `Declarator` (`template_kw` and `template_kw_span`) whenever
+  `template_kw_before_decl_template_id` sees a template-id declarator name:
+  either `ident <...>` or `operator op <...>` for any overloadable operator
+  token (`operator()`, `operator[]`, `operator new`, `operator new[]`,
+  `operator delete`, `operator delete[]`, `operator co_await`, `operator->*`,
+  and single-token operators; WP-4859). Sema diagnoses declarative uses of
+  `template` under `-Wtemplate-in-declaration-name` (spec/sema.md).
 
 ## 6. Statements and attributes
 

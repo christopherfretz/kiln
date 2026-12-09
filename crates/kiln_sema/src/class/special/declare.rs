@@ -655,7 +655,7 @@ impl Sema<'_, '_> {
                 return self
                     .act_on_explicit_special_template_spec(ds, d, &templates, name, ty, sloc);
             }
-        } else if matched.is_none()
+        } else if (matched.is_none() || d.spec_id.is_some())
             && !in_class
             && shape != Shape::Dtor
             && !member_only

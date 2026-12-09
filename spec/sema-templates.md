@@ -5091,7 +5091,28 @@ here because the GCC cases reaching them are template tests:
   inside `bind<E>`; WP-563, [temp.deduct.conv]/1,
   tests/conformance/temp.deduct.conv/conversion-template-in-enclosing-template-*.cpp).
 - **Sharing.** A non-dependent subtree is always shared (§3.3; there is
-  no switch). The checks clang would redo by rebuilding it are replayed
+  no switch). Before sharing, `Substituter::strip_shared_implicit` strips
+  outer implicit conversion (`ImplicitCastExpr`, using `udc_object` for
+  conversion-function calls), temporary-materialization
+  (`MaterializeTemporaryExpr`), and single-argument non-list construction
+  (`CXXConstructExpr`) wrappers—along with any `CXXBindTemporaryExpr`
+  wrapping only those implicit nodes—so a rebuilt enclosing action
+  (direct/copy/list initialization, call, operator, `new`, `return`)
+  re-analyzes the operand as written instead of re-resolving on an
+  already-converted value. Without stripping, re-resolution can pick the
+  wrong overload and emit wrong code (for example, calling a constrained
+  forwarding constructor template `P<const N*&, N*&>(U1&&, U2&&)` on the
+  already-converted pointer instead of the non-template
+  `P(const T1&, const T2&)` for `Res(0, rm())`, as in libstdc++
+  `_Rb_tree::_M_get_insert_hint_unique_pos`) in addition to recording phantom
+  `Deduction` attempts (WP-4864, WP-4887;
+  `tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp`,
+  `tests/conformance/temp.res/nondependent-init-overload-ir.cpp`,
+  `crates/kiln_driver/tests/codegen.rs` `libstdcxx_map_insert_hint_pair_ctor_ir`).
+  `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
+  around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
+  stay intact because the shared inner expression is not rebuilt. The
+  checks clang would redo by rebuilding it are replayed
   from what the definition recorded: designator warnings of a list
   (WP-196) and `-Wnull-dereference` (spec/sema.md §5.15, WP-235).
   A shared operand can sit inside a full-expression that is rebuilt

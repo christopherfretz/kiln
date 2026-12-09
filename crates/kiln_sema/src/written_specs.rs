@@ -2093,13 +2093,18 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
-            // A dependent friend specialization named by an identifier
-            // the parse made no node for (§18.9.4 "Misses"); an
-            // operator-function-id has no entry to miss, and one the
-            // pattern matched (`f<int>(int)`) has its target there.
+            // A dependent friend specialization (identifier,
+            // operator-function-id, or literal-operator-id) the parse
+            // made no node for (§18.9.4 "Misses"); one the pattern
+            // matched (`f<int>(int)`) has its target there.
             if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
                 && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
-                && row.name.as_ident().is_some()
+                && (row.name.as_ident().is_some()
+                    || matches!(
+                        row.name.kind(),
+                        kiln_ast::names::DeclNameKind::Operator
+                            | kiln_ast::names::DeclNameKind::LiteralOperator
+                    ))
                 && !self.inst.stack.is_sfinae()
             {
                 self.note_written_spec_miss(

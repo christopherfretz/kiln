@@ -6987,15 +6987,24 @@ declares nothing; its names are held by the context its qualifier
 enters).
 
 Mechanism: an entry is recorded with sema's current lexical context
-(`Sema::ctx`: the namespace, class or function whose body is being
-parsed). A declaration whose names are parsed before its `DeclId`
+(`Sema::written_holder_ctx`: `Sema::ctx`, unwinding any active
+out-of-line declarator qualifier scope in `Sema::declarator_records` —
+which redirects `Sema::ctx` for name lookup only and never lexically
+encloses the declarator — as well as any `RequiresExprBody`, WP-4880).
+A declaration whose names are parsed before its `DeclId`
 exists claims them: the parser takes `Ast::written_ref_mark()` (entry
 count, decl count) at the declaration's start and calls
 `claim_written_refs(mark, d)` once `d` exists (after the declarator,
 again after the initializer). A claim sets `enclosing = d` on entries
 after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
-keeps its own entries: the innermost claim wins. The declarators of
+keeps its own entries: the innermost claim wins. Under
+`ParseOptions::verify_written_refs` with declaration extents enabled,
+the end-of-unit verifier (`report_declarative_ref_faults`) checks that
+every written-reference entry's `enclosing` declaration lexically
+contains the entry (never an implicit template instantiation without
+source text of its own and never a declaration whose extent excludes
+the entry, WP-4880). The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
 entries. An explicit class instantiation's specialization claims its
 qualifier and name, including later occurrences that reuse the
@@ -9468,9 +9477,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   node by design), `at` its name; `dependent_tag_name` for a dependent
   elaborated-type-specifier, whether it names a class of its kind or
   not (its `PatternNode::Type`; the parser notes the friend form's node,
-  `note_written_type_node`); `note_written_spec_friend` for a
-  dependent friend specialization named by an identifier (an
-  operator-function-id such as `operator+ <>` has no entry to miss), `at`
+  `note_written_type_node`); `note_written_spec_friend` for a dependent
+  friend specialization named by an identifier, operator-function-id, or
+  literal-operator-id (each has an `Elaborated` pattern entry from
+  `parse_specialization_declarator_id` or `parse_operator_spec_args`), `at`
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
@@ -14560,7 +14570,7 @@ kiln token locations (§19.6). An absent part is `Span::INVALID` /
 |---|---|---|
 | `full` | `Span` (8) | the whole declaration, from its first token (§19.3) to its last; shared by every entity one declaration declares |
 | `own` | `Span` (8) | the part that is this entity's alone: a declarator's init-declarator (declarator, initializer, bit-field width, pure-specifier, function body, `= default`/`= delete`); a tag's class-specifier, enum-specifier or elaborated-type-specifier when a decl-specifier-seq declares it; a using-declarator; a friend-type-specifier of a list; a parameter's declarator (empty, at its end, when abstract); `full` for everything else |
-| `name` | `Span` (8) | the unqualified-id of the declarator-id or the declared name: `f`, `operator+`, `operator()`, `operator new[]`, `~T`, `operator int*` (a conversion-function-id with its type), `operator""_x`, `S<int>` (a specialization's template-id with its arguments), a namespace's own identifier; a using-directive's nominated namespace and a using-declaration's member name; invalid for an unnamed declaration |
+| `name` | `Span` (8) | the unqualified-id of the declarator-id or the declared name: `f`, `operator+`, `operator()`, `operator new[]`, `~T`, `operator int*` (a conversion-function-id with its type), `operator""_x`, `S<int>` (a specialization's template-id with its arguments), a namespace's own identifier; a using-directive's nominated namespace and a using-declaration's member name; excludes any leading `template` disambiguator after a nested-name-specifier (`Q::template f<int>`, `[temp.names]/5`, WP-4857) so `name.lo` aligns with the declarative written-reference row at the name while `qualified_name()` still spans `[qual, name.hi)`; invalid for an unnamed declaration |
 | `qual` | `Loc` (4) | the start of the nested-name-specifier before `name` (a leading `::` included; for a nested namespace definition, §19.4); invalid when unqualified |
 | `body` | `Span` (8) | a function body with its ctor-initializer and a function-try-block's handlers; the braces of a class, enumeration, namespace, linkage specification, `export` block or consteval block; `= default`, `= delete` (with its reason) or `= 0` |
 | `specs_end` | `Loc` (4) | the end of the decl-specifier-seq (§19.5); invalid when there is none (a constructor, a namespace) |

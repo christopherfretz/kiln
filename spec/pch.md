@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 288)
+u32 FORMAT_VERSION                      little-endian (now 289)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -351,6 +351,9 @@ Version 284 (WP-4883) adds `DiagId::parse_templated_using_directive_declaration`
 
 Version 285 (WP-4907) adds `DiagId::sema_explicit_inst_storage_class` and
 `DiagId::sema_friend_function_spec_def`.
+
+Version 289 (WP-4859) adds `DiagId::sema_template_in_declaration_name` and
+`DiagId::sema_new_returns_null`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

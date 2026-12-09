@@ -94,8 +94,72 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Single written (non-default) argument of a non-list `CXXConstructExpr`,
+    /// or `None` for any other expression.
+    fn single_written_construct_arg(&self, e: ExprId) -> Option<ExprId> {
+        let ast = &self.sema.ast;
+        let ex = &ast.exprs;
+        if ex.get(e).kind() != ExprKind::CXXConstructExpr || ex.construct_info(e).list {
+            return None;
+        }
+        let mut it = ast
+            .lists
+            .iter::<ExprId>(ex.construct_args(e))
+            .take_while(|&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr);
+        let arg = it.next()?;
+        it.next().is_none().then_some(arg)
+    }
+
+    /// Whether `CXXBindTemporaryExpr` `e` binds a temporary produced by an
+    /// implicit conversion or single-argument implicit construction that
+    /// [`Self::strip_shared_implicit`] is stripping (as opposed to a written
+    /// temporary such as `CXXTemporaryObjectExpr` or a `CallExpr`, which is
+    /// shared as-is and must keep its temporary binding).
+    fn is_shared_implicit_bind(&self, mut e: ExprId) -> bool {
+        let ex = &self.sema.ast.exprs;
+        while ex.get(e).kind() == ExprKind::CXXBindTemporaryExpr {
+            e = ex.operand(e);
+        }
+        matches!(ex.get(e).kind(), ExprKind::ImplicitCastExpr | ExprKind::MaterializeTemporaryExpr)
+            || self.single_written_construct_arg(e).is_some()
+    }
+
+    /// Strips implicit conversion, temporary-materialization, and single-arg
+    /// implicit construction wrappers from a non-dependent pattern expression
+    /// before sharing it, so a rebuilt enclosing action (initialization, call,
+    /// operator, cast, `new`, `return`) re-analyzes the operand as written
+    /// rather than an already-converted value (WP-4864).
+    ///
+    /// Keeps `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
+    /// around written expressions intact, because the shared inner expression
+    /// is not rebuilt to re-attach them.
+    fn strip_shared_implicit(&self, mut e: ExprId) -> ExprId {
+        let ex = &self.sema.ast.exprs;
+        loop {
+            match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr => {
+                    e = self.udc_object(e).unwrap_or_else(|| ex.operand(e));
+                }
+                ExprKind::MaterializeTemporaryExpr => {
+                    e = ex.operand(e);
+                }
+                ExprKind::CXXBindTemporaryExpr if self.is_shared_implicit_bind(e) => {
+                    e = ex.operand(e);
+                }
+                ExprKind::CXXConstructExpr => {
+                    let Some(arg) = self.single_written_construct_arg(e) else {
+                        return e;
+                    };
+                    e = arg;
+                }
+                _ => return e,
+            }
+        }
+    }
+
     /// Substitutes into `e`.
     pub fn expr(&mut self, e: ExprId) -> SubstResult<ExprId> {
+        let e = if self.needs_rebuild(e) { e } else { self.strip_shared_implicit(e) };
         // A non-dependent overloaded member access (`M(1).f` called with
         // dependent arguments) is formed again too: resolving its call
         // consumes the overload set it records, so the pattern's node

@@ -23242,6 +23242,807 @@ int check = PairGate<int, int>::ok;
     }
 }
 
+fn assert_wp4864_deduction_keys(label: &str, src: &str, required: &[&str], forbidden: &[&str]) {
+    use kiln_ast::written_refs::SubstKind;
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for (_, k) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction) {
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(0),
+                    "{label} compat={clang_compat}: Deduction key must be complete\n{dump}"
+                );
+            }
+            let deduce_keys: Vec<&str> = dump
+                .lines()
+                .filter(|l| l.starts_with("keys  key=deduce:") && !l.contains(" fail="))
+                .collect();
+            for req in required {
+                assert!(
+                    deduce_keys.iter().any(|k| k.contains(req)),
+                    "{label} compat={clang_compat}: expected Deduction key containing `{req}`, got {deduce_keys:?}\n{dump}"
+                );
+            }
+            for forb in forbidden {
+                assert!(
+                    !deduce_keys.iter().any(|k| k.contains(forb)),
+                    "{label} compat={clang_compat}: unexpected phantom Deduction key containing `{forb}`, got {deduce_keys:?}\n{dump}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-4864: instantiating a template body or declaration must strip implicit
+/// conversion, temporary-materialization, and single-argument construction
+/// wrappers from non-dependent pattern operands before re-analyzing enclosing
+/// initializers, so no phantom `Deduction` key is recorded for an
+/// already-converted type.
+#[test]
+fn wp4864_non_dependent_init_records_no_phantom_deduction_keys() {
+    // Exact repro: non-dependent direct-init in class template member body.
+    assert_wp4864_deduction_keys(
+        "direct_init_member_body",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+template <class T> struct EI {
+    int f() { M m(4.0); return 0; }
+};
+int b() { EI<int> e; return e.f(); }
+",
+        &["<double>"],
+        &["<int>"],
+    );
+
+    // Function template body, generic lambda, static data member, variable template,
+    // reference-binding constructor (`MaterializeTemporaryExpr`), UDC argument,
+    // and placement-new with dependent placement.
+    assert_wp4864_deduction_keys(
+        "direct_init_all_contexts",
+        "\
+void* operator new(unsigned long, void*);
+struct Udc { operator int() const; };
+extern Udc gu;
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+struct R {
+    R();
+    template <class U, class = typename U::nope> R(U&&);
+    R(const R&);
+    R(const int&);
+};
+template <class T> int fn_body() { M m(4.0); R r(4.0); M u(gu); return 0; }
+template <class T> struct Holder { static M sm; M* mk(T* p) { return new (p) M(4.0); } };
+template <class T> M Holder<T>::sm(4.0);
+template <class T> M vm(4.0);
+int entry(void* p) {
+    auto lam = [](auto x) { M m(4.0); return x; };
+    Holder<void> h;
+    (void)h.mk(p);
+    (void)Holder<int>::sm;
+    (void)vm<int>;
+    return fn_body<int>() + lam(1);
+}
+",
+        &["M::M", "<double>", "R::R", "<Udc &>"],
+        &["<int>", "<const int &>"],
+    );
+
+    // Copy-init, return copy-init, default argument, member initializer, and NSDMI.
+    assert_wp4864_deduction_keys(
+        "copy_init_return_default_meminit",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(int);
+};
+template <class T> struct EI {
+    M m1 = 4.0;
+    M m2;
+    EI() : m2(4.0) {}
+    M f() { M m3 = 4.0; return 4.0; }
+    int h(M m = 4.0) { (void)m; return 0; }
+};
+int b() { EI<int> e; (void)e.f(); return e.h(); }
+",
+        &["<double>"],
+        &["<int>"],
+    );
+}
+
+/// WP-4864: list-initialization, call arguments with a value-dependent
+/// sibling, and dependent positive controls must likewise record only real
+/// `Deduction` keys and never re-resolve on already-converted operands.
+#[test]
+fn wp4864_non_dependent_list_and_call_args_record_no_phantom_deduction_keys() {
+    // List-init: direct-list, copy-list, return-list, NSDMI list, value-dependent list.
+    assert_wp4864_deduction_keys(
+        "list_init_all_forms",
+        "\
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    M(const M&);
+    M(double);
+};
+struct M2 {
+    M2();
+    template <class U, class = typename U::nope> M2(U&&, int);
+    M2(const M2&);
+    M2(double, int);
+};
+template <int N> struct EI {
+    M nsdmi{1.5f};
+    M f() {
+        M a{1.5f};
+        M b = {1.5f};
+        M2 c{1.5f, N};
+        (void)M2{1.5f, N};
+        (void)a;
+        (void)b;
+        (void)c;
+        return {1.5f};
+    }
+};
+M b() { EI<1> e; return e.f(); }
+",
+        &["<float>"],
+        &["<double>"],
+    );
+
+    // Call arguments with a value-dependent sibling: standard conversion,
+    // implicit converting constructor, implicit parameter copy constructor,
+    // and operator() call.
+    assert_wp4864_deduction_keys(
+        "call_arguments_with_value_dep_sibling",
+        "\
+struct M { M(); M(int); };
+struct S { S(); S(const S&); };
+extern S gs;
+struct Callee {
+    template <class U, class = typename U::nope> void g1(U&&, int);
+    void g1(int, long);
+    template <class U, class = typename U::nope> void g2(U&&, int);
+    void g2(M, long);
+    template <class U, class = typename U::nope> void g3(U&&, int);
+    void g3(S, long);
+    template <class U, class = typename U::nope> void operator()(U&&, int);
+    void operator()(int, long);
+};
+template <int N> void run(Callee& c) {
+    c.g1(4.0, N);
+    c.g2(4.0, N);
+    c.g3(gs, N);
+    c(4.0, N);
+}
+void b(Callee& c) { run<1>(c); }
+",
+        &["Callee::g1", "Callee::g2", "Callee::g3", "Callee::operator()", "<double>", "<S &>"],
+        &["<int>", "<M>", "<S>"],
+    );
+
+    // Positive control: a genuinely dependent operand `M m(t)` still records
+    // its real `Deduction` key, and a non-dependent `M m(4.0)` does not trigger
+    // a hard error in a non-SFINAE guard template for `int`.
+    assert_wp4864_deduction_keys(
+        "dependent_positive_control_and_guard",
+        "\
+template <class U> struct Guard { static_assert(!__is_same(U, int)); };
+struct M {
+    M();
+    template <class U, class = typename U::nope> M(U&&);
+    template <class U, class = typename Guard<U>::type> M(U&&, int);
+    M(const M&);
+    M(int);
+    M(int, int);
+};
+template <class T> struct EI {
+    int f(T t) {
+        M m_dep(t);
+        M m_nondep(4.0, 1);
+        (void)m_dep;
+        (void)m_nondep;
+        return 0;
+    }
+};
+int b() { EI<double> e; return e.f(4.0); }
+",
+        &["<double &>", "<double>"],
+        &["<int>"],
+    );
+}
+
+/// WP-4845: dependent friend operator-function-id and literal-operator-id
+/// specializations record declarative `Elaborated` pattern entries with
+/// `args`, per-specialization rows via `note_written_spec_friend`, and zero
+/// `spec_misses`.
+#[test]
+fn wp4845_friend_operator_written_refs() {
+    let src = "\
+template<class T> struct X;
+template<class T> bool operator==(const X<T>&, const X<T>&) { return true; }
+template<class T> struct X { friend bool operator== <>(const X&, const X&); };
+namespace N {
+  template<class T> struct Q;
+  template<class T> bool operator==(const Q<T>&, const Q<T>&) { return true; }
+  template<class T> struct Q { friend bool N::operator== <>(const Q&, const Q&); };
+}
+template<char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+template<char C> struct Y { friend int operator\"\"_x<C>(); };
+X<int> xi;
+bool b1 = xi == xi;
+N::Q<int> qi;
+bool b2 = qi == qi;
+Y<'a'> y;
+";
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("args=")
+                        && l.contains("dep")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing dependent friend operator== pattern row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("-> operator==<int>@")
+                        && l.contains("spec=X<int>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing friend operator== specialization row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator=='")
+                        && l.contains("-> N::operator==<int>@")
+                        && l.contains("spec=N::Q<int>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing qualified friend operator== specialization row\n{dump}"
+                );
+                assert!(
+                    dump.lines().any(|l| l.contains("elaborated  'operator\"\"_x'")
+                        && l.contains("-> operator\"\"_x<'a'>@")
+                        && l.contains("spec=Y<'a'>@")),
+                    "compat={clang_compat} keys={written_ref_keys}: missing friend literal operator specialization row\n{dump}"
+                );
+            });
+        }
+    }
+}
+
+const WP4857_COMMON: &str = "\
+using size_t = decltype(sizeof(0));
+struct Tag {};
+template <class T> struct A {
+    template <class U> int f(U) { return 1; }
+    template <class U, class V> int f(U, V) { return 2; }
+    template <class U> static int v;
+    template <class U> struct Inner {
+        template <class W> int g(W) { return 3; }
+    };
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+    template <class U> int operator<(U) { return 1; }
+    template <class U> bool operator==(U) { return true; }
+    template <class U> static void* operator new(size_t, U) noexcept { return nullptr; }
+    template <class U> operator U() { return U{}; }
+};
+template <class T> template <class U> int A<T>::v = 1;
+namespace N {
+    template <class T> int nf(T) { return 1; }
+    template <class T> int nv = 1;
+    template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+    template <class T> int operator+(Tag, T) { return 1; }
+}
+";
+
+const WP4857_WITH_KW_BODY: &str = "\
+template int A<long>::template f<long>(long);
+template int A<long>::template f<>(int);
+template int A<long>::template f<long, int>(long, int);
+template int A<long>::template v<int>;
+template int A<long>::template Inner<int>::template g<char>(char);
+template int A<long>::template operator()<long>(long);
+template int A<long>::template operator+<int>(int);
+template int A<long>::template operator< <int>(int);
+template bool A<long>::template operator== <>(int);
+template void* A<long>::template operator new<int>(size_t, int) noexcept;
+template int N::template nf<long>(long);
+template int N::template nv<int>;
+template int N::template operator\"\"_x<'a'>();
+template int N::template operator+<int>(Tag, int);
+extern template int A<double>::template f<double>(double);
+extern template int A<double>::template operator()<double>(double);
+extern template int A<double>::template v<double>;
+extern template int N::template operator\"\"_x<'e'>();
+template<> template<> int A<short>::template f<short>(short) { return 2; }
+template<> template<> int A<short>::template f<>(int) { return 3; }
+template<> template<> int A<short>::template v<short> = 2;
+template<> template<> int A<short>::template operator()<short>(short) { return 2; }
+template<> template<> int A<short>::template operator+<int>(int) { return 2; }
+template<> template<> int A<short>::template operator< <int>(int) { return 2; }
+template<> template<> bool A<short>::template operator== <>(int) { return false; }
+template<> template<> void* A<short>::template operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> int N::template nf<short>(short) { return 2; }
+template<> int N::template nv<short> = 2;
+template<> int N::template operator\"\"_x<'b'>() { return 2; }
+template<> int N::template operator+<short>(Tag, short) { return 2; }
+template <class T> int N::template nv<T*> = 3;
+struct Friends {
+    friend int A<long>::template f<long>(long);
+    friend int A<long>::template operator()<long>(long);
+    friend int N::template operator\"\"_x<'a'>();
+};
+";
+
+const WP4857_WITHOUT_KW_BODY: &str = "\
+template int A<long>::f<long>(long);
+template int A<long>::f<>(int);
+template int A<long>::f<long, int>(long, int);
+template int A<long>::v<int>;
+template int A<long>::Inner<int>::g<char>(char);
+template int A<long>::operator()<long>(long);
+template int A<long>::operator+<int>(int);
+template int A<long>::operator< <int>(int);
+template bool A<long>::operator== <>(int);
+template void* A<long>::operator new<int>(size_t, int) noexcept;
+template int N::nf<long>(long);
+template int N::nv<int>;
+template int N::operator\"\"_x<'a'>();
+template int N::operator+<int>(Tag, int);
+extern template int A<double>::f<double>(double);
+extern template int A<double>::operator()<double>(double);
+extern template int A<double>::v<double>;
+extern template int N::operator\"\"_x<'e'>();
+template<> template<> int A<short>::f<short>(short) { return 2; }
+template<> template<> int A<short>::f<>(int) { return 3; }
+template<> template<> int A<short>::v<short> = 2;
+template<> template<> int A<short>::operator()<short>(short) { return 2; }
+template<> template<> int A<short>::operator+<int>(int) { return 2; }
+template<> template<> int A<short>::operator< <int>(int) { return 2; }
+template<> template<> bool A<short>::operator== <>(int) { return false; }
+template<> template<> void* A<short>::operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> int N::nf<short>(short) { return 2; }
+template<> int N::nv<short> = 2;
+template<> int N::operator\"\"_x<'b'>() { return 2; }
+template<> int N::operator+<short>(Tag, short) { return 2; }
+template <class T> int N::nv<T*> = 3;
+struct Friends {
+    friend int A<long>::f<long>(long);
+    friend int A<long>::operator()<long>(long);
+    friend int N::operator\"\"_x<'a'>();
+};
+";
+
+fn wp4857_declarative_sigs(dump: &str) -> Vec<(String, String, String, bool)> {
+    dump.lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let _loc = it.next()?;
+            let role = it.next()?;
+            if role != "spec-target" && role != "elaborated" {
+                return None;
+            }
+            let q1 = line.find('\'')?;
+            let q2 = line[q1 + 1..].find('\'')? + q1 + 1;
+            let spelling = line[q1 + 1..q2].to_owned();
+            let arrow = line[q2 + 1..].find("-> ")? + q2 + 4;
+            let target_end = line[arrow..].find('@').map_or(line.len(), |i| arrow + i);
+            let target = line[arrow..target_end].to_owned();
+            let has_args = line.contains("args=");
+            Some((role.to_owned(), spelling, target, has_args))
+        })
+        .collect()
+}
+
+/// WP-4857 ([temp.names]/5, [temp.explicit], [temp.expl.spec], [over.oper],
+/// [over.literal]): explicit instantiations, explicit specializations, partial
+/// specializations, and friend declarations with `Q::template` before an
+/// identifier, operator-function-id, or literal-operator-id record `DeclExtent::name`
+/// starting at the unqualified-id (excluding `template`) and exactly one
+/// declarative written-reference row at that name, matching the non-`template`
+/// forms cleanly under `verify_written_refs: true`.
+#[test]
+fn wp4857_template_kw_declarator_written_refs() {
+    let with_kw = format!("{WP4857_COMMON}{WP4857_WITH_KW_BODY}");
+    let without_kw = format!("{WP4857_COMMON}{WP4857_WITHOUT_KW_BODY}");
+    let expected = [
+        "spec-target  'f' -> A<long>::f@",
+        "spec-target  'v' -> A<long>::v@",
+        "spec-target  'g' -> A<long>::Inner<int>::g@",
+        "spec-target  'operator()' -> A<long>::operator()@",
+        "spec-target  'operator+' -> A<long>::operator+@",
+        "spec-target  'operator<' -> A<long>::operator<@",
+        "spec-target  'operator==' -> A<long>::operator==@",
+        "spec-target  'operator new' -> A<long>::operator new@",
+        "spec-target  'operator\"\"_x' -> N::operator\"\"_x@",
+        "spec-target  'nf' -> N::nf@",
+        "spec-target  'nv' -> N::nv@",
+        "spec-target  'f' -> A<short>::f@",
+        "spec-target  'operator()' -> A<short>::operator()@",
+    ];
+    let friend_expected = [
+        "elaborated  'f' -> A<long>::f@",
+        "elaborated  'operator()' -> A<long>::operator()@",
+        "elaborated  'operator\"\"_x' -> N::operator\"\"_x@",
+    ];
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            let mut kw_sigs = Vec::new();
+            with_ast_options(&with_kw, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let ext_dump = ast.decl_extents.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    !ext_dump.lines().any(|l| l.contains("'template ")),
+                    "compat={clang_compat} keys={written_ref_keys}: extent name included `template` keyword\n{ext_dump}"
+                );
+                for needle in expected {
+                    assert!(
+                        dump.lines().any(|l| l.contains(needle)),
+                        "compat={clang_compat} keys={written_ref_keys}: missing `{needle}`\n{dump}"
+                    );
+                }
+                for needle in friend_expected {
+                    assert!(
+                        dump.lines().any(|l| l.contains(needle) && l.contains("args=")),
+                        "compat={clang_compat} keys={written_ref_keys}: friend row missing args= for `{needle}`\n{dump}"
+                    );
+                }
+                kw_sigs = wp4857_declarative_sigs(&dump);
+            });
+            with_ast_options(&without_kw, &opts, 0, |ast, sm| {
+                let plain_sigs = wp4857_declarative_sigs(&ast.written_refs.dump(ast, sm, None));
+                assert_eq!(
+                    kw_sigs, plain_sigs,
+                    "compat={clang_compat} keys={written_ref_keys}: Q::template declarative rows diverged from non-template form"
+                );
+            });
+        }
+    }
+}
+
+/// WP-4857 ([temp.names]/1, [temp.names]/5): conversion-function-ids are not
+/// template-ids; clang 19 and 22 reject `Q::template operator int()`, and kiln
+/// must diagnose without failing internal written-reference verification.
+#[test]
+fn wp4857_template_kw_conversion_id_rejected() {
+    let conv_src = "\
+template <class T> struct C {
+    template <class U> operator U() { return U{}; }
+};
+template C<long>::template operator int();
+template<> template<> C<short>::template operator int() { return 1; }
+";
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("conv.cpp", conv_src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let _tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let diags = sink.diagnostics();
+    assert!(engine.error_count() > 0, "expected diagnostics on Q::template conversion-function-id");
+    for d in &diags {
+        assert!(
+            !d.message.contains("kiln internal check failed"),
+            "unexpected verifier fault on invalid Q::template conversion-function-id: {}",
+            d.message
+        );
+    }
+}
+
+const WP4880_FIRST_USE_SRC: &str = "\
+using size_t = decltype(sizeof(0));
+struct Tag {};
+template <class T> struct A {
+    struct Local {};
+    template <class U> int operator[](U) { return 1; }
+    template <class U> int operator()(U) { return 1; }
+    template <class U> int operator+(U) { return 1; }
+    template <class U> int operator<(U) { return 1; }
+    template <class U> static void* operator new(size_t, U) noexcept { return nullptr; }
+    template <class U> static void operator delete(void*, U) noexcept {}
+    template <class U> static void* operator new[](size_t, U) noexcept { return nullptr; }
+    template <class U> static void operator delete[](void*, U) noexcept {}
+    template <class U> auto f(U) -> Tag { return {}; }
+    template <class U> operator U() { return U{}; }
+    operator Local() { return {}; }
+    static int v;
+    template <class U> static int vt;
+};
+template <class T> int A<T>::v = 0;
+template <class T> template <class U> int A<T>::vt = 0;
+namespace M {
+    namespace N {
+        template <char... Cs> int operator\"\"_x() { return static_cast<int>(sizeof...(Cs)); }
+    }
+}
+struct T1 {}; struct T2 {}; struct T3 {}; struct T4 {};
+struct T5 {}; struct T6 {}; struct T7 {}; struct T8 {};
+struct T9 {}; struct T10 {}; struct T11 {}; struct T12 {};
+struct T13 {}; struct T14 {}; struct T15 {}; struct T16 {};
+struct T17 {}; struct T18 {}; struct T19 {}; struct T20 {};
+struct T21 {}; struct T22 {}; struct T23 {}; struct T24 {};
+struct T25 {}; struct T26 {}; struct T27 {}; struct T28 {};
+
+// First-use explicit instantiations (plain and Q::template) at TU scope:
+template int A<T1>::operator[]<Tag>(Tag);
+template int A<T2>::template operator()<int>(int);
+template int A<T3>::operator+<int>(int);
+template int A<T4>::template operator< <int>(int);
+template void* A<T5>::operator new<int>(size_t, int) noexcept;
+template void A<T6>::template operator delete<int>(void*, int) noexcept;
+template void* A<T7>::operator new[]<int>(size_t, int) noexcept;
+template void A<T8>::template operator delete[]<int>(void*, int) noexcept;
+extern template int A<T9>::operator[]<int>(int);
+extern template int A<T10>::template operator()<int>(int);
+template int M::N::operator\"\"_x<'a'>();
+template int M::N::template operator\"\"_x<'b'>();
+extern template int M::N::operator\"\"_x<'c'>();
+template A<T11>::operator Tag();
+template A<T12>::operator Local();
+template auto A<T13>::f<int>(int) -> Tag;
+
+// First-use explicit instantiations inside an enclosing namespace:
+namespace InstNs {
+    template <class T> struct B { template <class U> int operator[](U) { return 1; } };
+    template int B<T14>::operator[]<int>(int);
+}
+namespace M {
+    template int N::operator\"\"_x<'d'>();
+}
+
+// First-use explicit specializations (forward decls and definitions):
+template<> template<> int A<T15>::operator[]<int>(int);
+template<> template<> int A<T16>::operator[]<int>(int) { return 2; }
+template<> template<> int A<T17>::template operator[]<Tag>(Tag) { return 3; }
+template<> template<> int A<T18>::operator()<int>(int) { return 4; }
+template<> template<> int A<T19>::operator+<int>(int) { return 5; }
+template<> template<> int A<T20>::template operator< <int>(int) { return 6; }
+template<> template<> void* A<T21>::operator new<int>(size_t, int) noexcept { return nullptr; }
+template<> template<> void A<T22>::operator delete[]<int>(void*, int) noexcept {}
+template<> int M::N::operator\"\"_x<'e'>();
+template<> int M::N::template operator\"\"_x<'f'>() { return 7; }
+template<> template<> A<T23>::operator Tag() { return {}; }
+template<> A<T24>::operator Local() { return {}; }
+template<> template<> auto A<T25>::f<int>(int) -> Tag { return {}; }
+template<> int A<T26>::v = sizeof(Tag);
+template<> template<> int A<T27>::vt<int> = sizeof(Tag);
+
+// First-use friend operator-function-id / literal-operator-id:
+struct Friends {
+    friend int A<T28>::operator[]<int>(int);
+    friend int A<T28>::template operator()<int>(int);
+    friend int M::N::operator\"\"_x<'a'>();
+    friend int M::N::template operator\"\"_x<'b'>();
+};
+template <class T> struct DepFriends;
+template <class T> bool operator==(const DepFriends<T>&, const DepFriends<T>&) { return true; }
+template <class T> struct DepFriends {
+    friend bool operator== <T>(const DepFriends&, const DepFriends&);
+};
+DepFriends<T1> df;
+";
+
+/// WP-4880 ([temp.explicit], [temp.expl.spec], [over.oper], [over.literal],
+/// [class.conv.fct], `spec/ast.md` §18.3): when an explicit instantiation,
+/// explicit specialization (forward declaration or definition), or friend
+/// declaration is the first use of a class template specialization (or enters
+/// an out-of-line declarator qualifier scope), every written-reference row
+/// parsed inside the declarator scope records the lexical enclosing context
+/// (and is claimed by the declared entity when one is created), never the
+/// qualifier class specialization whose extent does not contain the row.
+#[test]
+fn wp4880_first_use_declarator_scope_enclosing() {
+    let must_contain = [
+        // Explicit instantiations at TU scope:
+        ("spec-target  'operator[]' -> A<T1>::operator[]@", "in=(tu)"),
+        ("spec-target  'operator()' -> A<T2>::operator()@", "in=(tu)"),
+        ("spec-target  'operator+' -> A<T3>::operator+@", "in=(tu)"),
+        ("spec-target  'operator<' -> A<T4>::operator<@", "in=(tu)"),
+        ("spec-target  'operator new' -> A<T5>::operator new@", "in=(tu)"),
+        ("spec-target  'operator delete' -> A<T6>::operator delete@", "in=(tu)"),
+        ("spec-target  'operator new[]' -> A<T7>::operator new[]@", "in=(tu)"),
+        ("spec-target  'operator delete[]' -> A<T8>::operator delete[]@", "in=(tu)"),
+        ("spec-target  'operator[]' -> A<T9>::operator[]@", "in=(tu)"),
+        ("spec-target  'operator()' -> A<T10>::operator()@", "in=(tu)"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=(tu)"),
+        ("spec-target  'operator Tag' -> A<T11>::operator ", "in=(tu)"),
+        ("type  'Local' -> A<T12>::Local@", "in=(tu)"),
+        ("spec-target  'operator Local' -> A<T12>::operator Local@", "in=(tu)"),
+        // Explicit instantiation inside an enclosing namespace:
+        ("spec-target  'operator[]' -> InstNs::B<T14>::operator[]@", "in=InstNs@"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M@"),
+        // Explicit specializations (forward decl and definition):
+        ("spec-target  'operator[]' -> A<T15>::operator[]@", "in=A<T15>::operator[]<int>@"),
+        ("spec-target  'operator[]' -> A<T16>::operator[]@", "in=A<T16>::operator[]<int>@"),
+        ("spec-target  'operator[]' -> A<T17>::operator[]@", "in=A<T17>::operator[]<Tag>@"),
+        ("spec-target  'operator()' -> A<T18>::operator()@", "in=A<T18>::operator()<int>@"),
+        ("spec-target  'operator+' -> A<T19>::operator+@", "in=A<T19>::operator+<int>@"),
+        ("spec-target  'operator<' -> A<T20>::operator<@", "in=A<T20>::operator<<int>@"),
+        ("spec-target  'operator new' -> A<T21>::operator new@", "in=A<T21>::operator new<int>@"),
+        (
+            "spec-target  'operator delete[]' -> A<T22>::operator delete[]@",
+            "in=A<T22>::operator delete[]<int>@",
+        ),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M::N::operator\"\"_x<'e'>@"),
+        ("spec-target  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=M::N::operator\"\"_x<'f'>@"),
+        ("type  'Tag' -> Tag@", "in=A<T23>::operator Tag<Tag>@"),
+        ("type  'Local' -> A<T24>::Local@", "in=A<T24>::operator Local@"),
+        ("type  'Tag' -> Tag@", "in=A<T25>::f<int>@"),
+        ("type  'Tag' -> Tag@", "in=A<T26>::v@"),
+        ("type  'Tag' -> Tag@", "in=A<T27>::vt@"),
+        // Friends:
+        ("elaborated  'operator[]' -> A<T28>::operator[]@", "in=Friends::@"),
+        ("elaborated  'operator()' -> A<T28>::operator()@", "in=Friends::@"),
+        ("elaborated  'operator\"\"_x' -> M::N::operator\"\"_x@", "in=Friends::@"),
+        ("elaborated  'operator==' -> operator==@", "in=DepFriends::@"),
+    ];
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(WP4880_FIRST_USE_SRC, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    refs.spec_misses().is_empty(),
+                    "compat={clang_compat} keys={written_ref_keys}: unexpected spec_misses: {:?}\n{dump}",
+                    refs.spec_misses()
+                );
+                assert!(
+                    !dump.lines().any(|l| l.contains("in=A@3:27")),
+                    "compat={clang_compat} keys={written_ref_keys}: row wrongly enclosed by class template A:\n{dump}"
+                );
+                for (row_needle, enc_needle) in must_contain {
+                    assert!(
+                        dump.lines().any(|l| l.contains(row_needle) && l.contains(enc_needle)),
+                        "compat={clang_compat} keys={written_ref_keys}: missing row matching `{row_needle}` and `{enc_needle}`\n{dump}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// WP-4880 (`spec/ast.md` §18.3): first-use and already-instantiated class
+/// template specializations produce identical `spec-target` enclosing holders
+/// for operator-function-id explicit instantiations and explicit
+/// specializations (both declaration and definition, with and without
+/// `Q::template`).
+#[test]
+fn wp4880_first_use_vs_warm_operator_enclosing_parity() {
+    let parity_first = "\
+template <class T> struct A { template <class U> int operator[](U) { return 1; } };
+template int A<long>::operator[]<int>(int);
+template<> template<> int A<short>::operator[]<int>(int);
+template<> template<> int A<char>::template operator[]<int>(int) { return 2; }
+";
+    let parity_warm = "\
+template <class T> struct A { template <class U> int operator[](U) { return 1; } };
+A<long> a1; A<short> a2; A<char> a3;
+template int A<long>::operator[]<int>(int);
+template<> template<> int A<short>::operator[]<int>(int);
+template<> template<> int A<char>::template operator[]<int>(int) { return 2; }
+";
+    let extract_spec_enclosing = |dump: &str| -> Vec<(String, String)> {
+        dump.lines()
+            .filter_map(|l| {
+                if !l.contains("  spec-target  ") {
+                    return None;
+                }
+                let q1 = l.find('\'')?;
+                let q2 = l[q1 + 1..].find('\'')? + q1 + 1;
+                let spelling = l[q1 + 1..q2].to_owned();
+                let in_pos = l.find("in=")?;
+                let enc = l[in_pos..].split_whitespace().next()?;
+                let enc_head = enc.split('@').next().unwrap_or(enc).to_owned();
+                Some((spelling, enc_head))
+            })
+            .collect()
+    };
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            let mut first_sigs = Vec::new();
+            with_ast_options(parity_first, &opts, 0, |ast, sm| {
+                first_sigs = extract_spec_enclosing(&ast.written_refs.dump(ast, sm, None));
+            });
+            with_ast_options(parity_warm, &opts, 0, |ast, sm| {
+                let warm_sigs = extract_spec_enclosing(&ast.written_refs.dump(ast, sm, None));
+                assert_eq!(
+                    first_sigs, warm_sigs,
+                    "compat={clang_compat} keys={written_ref_keys}: first-use enclosing diverged from already-instantiated"
+                );
+            });
+        }
+    }
+}
+
 /// WP-4812: substitutions that diagnose a hard error with recovery (`DefaultArg`,
 /// `NttpType`, `Alias`, cached `Alias`, and C++17 lambda default arguments) must
 /// not falsely trigger `drv_verify_written_refs` when §18.14.3 withholds their

@@ -198,6 +198,9 @@ pub struct Parser<'a, 'sm> {
     pub(crate) tag_link: RefQualifier,
     /// The written-reference mark taken before that qualifier.
     pub(crate) tag_mark: Option<kiln_ast::written_refs::RefMark>,
+    /// The `template` keyword consumed before a class-template-id tag
+    /// (`struct A<int>::template Inner<int>`).
+    pub(crate) tag_template_kw: Option<Span>,
     /// The template parameter the last template-parameter parsed
     /// declared (spec/ast.md §19).
     pub(crate) ext_tparam: Option<DeclId>,
@@ -581,6 +584,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_tag_qual: Loc::INVALID,
             tag_link: RefQualifier::NONE,
             tag_mark: None,
+            tag_template_kw: None,
             ext_tparam: None,
             cast_paren_list: None,
             paren_callee: None,
@@ -996,6 +1000,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_tag_qual: _,
             tag_link: _,
             tag_mark: _,
+            tag_template_kw: _,
             ext_tparam: _,
             cast_paren_list: _,
             paren_callee: _,
