@@ -28,12 +28,12 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, DeduceMode, DeductionExtra, DeductionStep, DependentLookupKind, FailReason,
-    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
-    RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    AttemptOwner, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep, DependentLookupKind,
+    FailReason, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
+    REF_UNRESOLVED, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss,
+    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -3029,15 +3029,15 @@ impl Sema<'_, '_> {
     /// passing one disagree in either order. `end` is the identity the
     /// attempt itself failed or was rejected at: its own repeat comparison
     /// covers it, so a pass with that identity is not recorded. A pass at
-    /// the `Deduce` step carries `mode`, what the attempt's explicit
-    /// arguments substituted into P: a failure there in another mode
-    /// substituted something else under the same identity. A shadow
-    /// replay or an image build records nothing.
+    /// the `Deduce` step carries `regions`, the parts of the function type
+    /// the attempt's explicit arguments substituted into P: it contradicts
+    /// a failure there only in one of them. A shadow replay or an image
+    /// build records nothing.
     pub(crate) fn note_deduction_passes(
         &mut self,
         template: DeclId,
         explicit_count: usize,
-        mode: DeduceMode,
+        regions: DeduceRegions,
         passes: &[(ArgListId, DeductionStep, usize)],
         end: Option<(ArgListId, DeductionStep, usize)>,
     ) {
@@ -3061,9 +3061,57 @@ impl Sema<'_, '_> {
         for &pass in passes {
             let Some(id) = identity(self, pass) else { continue };
             if Some(id) != end {
-                let mode = if pass.1 == DeductionStep::Deduce { mode } else { DeduceMode::Neutral };
-                self.ast.written_refs.note_deduction_passed(template, id.0, mode.tag(id.1));
+                let set =
+                    if pass.1 == DeductionStep::Deduce { regions } else { DeduceRegions::NONE };
+                self.ast.written_refs.note_deduction_passed(template, id.0, set.tag(id.1));
             }
+        }
+    }
+
+    /// Records the regions `Failed` `Deduce`-step key `key` failed in
+    /// (§18.14.12, WP-5001), from its failing point: `at`, the part of the
+    /// function type the substitution failed in (`Neutral` for the
+    /// associated constraints), and the function-type region span
+    /// (§18.14, WP-4742) holding the key's failing entry, a return type
+    /// leading or trailing as the template declares it. Both are recorded
+    /// when they differ, so a pass that substituted either contradicts the
+    /// key; `Neutral`, which every pass of the step contradicts, when
+    /// neither is known (no known part and no failing entry in a
+    /// function-type span).
+    pub(crate) fn note_deduce_fail_regions(&mut self, key: SubstKeyId, at: Option<DeduceRegion>) {
+        let refs = &self.ast.written_refs;
+        if !refs.subst_keys_on() {
+            return;
+        }
+        let template = refs.subst_key(key).template;
+        let entry = refs.subst_fail(key).and_then(|f| f.entry);
+        let mut regions: Vec<DeduceRegion> = at.into_iter().collect();
+        if let Some(i) = entry.and_then(|e| u32::try_from(e.index()).ok()) {
+            let trailing = || {
+                self.templated_function(template)
+                    .and_then(|f| self.ast.decls.get(f).ty())
+                    .and_then(|t| self.ast.types.proto_of(t.ty()))
+                    .is_some_and(|p| p.info().trailing_return())
+            };
+            for sp in refs.subst_region_spans(template) {
+                let r = match sp.part {
+                    _ if !(sp.lo..sp.hi).contains(&i) => continue,
+                    RegionPart::ParamType => DeduceRegion::Params,
+                    RegionPart::Noexcept => DeduceRegion::ExceptionSpec,
+                    RegionPart::ReturnType if trailing() => DeduceRegion::TrailingReturn,
+                    RegionPart::ReturnType => DeduceRegion::LeadingReturn,
+                    _ => continue,
+                };
+                if !regions.contains(&r) {
+                    regions.push(r);
+                }
+            }
+        }
+        if regions.is_empty() {
+            regions.push(DeduceRegion::Neutral);
+        }
+        for r in regions {
+            self.ast.written_refs.note_deduction_key_region(key, r);
         }
     }
 

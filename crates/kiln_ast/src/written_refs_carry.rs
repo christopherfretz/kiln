@@ -27,7 +27,7 @@
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
-//! | `subst.deduction_failed_modes` (as `subst_deduction_failed_modes`) | state: the modes the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts only a key that failed in its mode |
+//! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
@@ -42,7 +42,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeduceMode, DeductionExtra, DeductionStep,
+    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions, DeductionExtra,
     FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, KnownDivergence, OperSearch,
     OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
     REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
@@ -121,9 +121,9 @@ pub struct WrittenRefsSection {
     /// `Deduction` step identities some attempt substituted without failure,
     /// strictly sorted (§18.14.12, WP-5001).
     subst_deduction_passed: Vec<SubstDelegation>,
-    /// The modes `Deduce`-step `Failed` keys failed in, as tagged
+    /// The regions `Deduce`-step `Failed` keys failed in, as tagged
     /// identities, strictly sorted (§18.14.12, WP-5001).
-    subst_deduction_failed_modes: Vec<SubstDelegation>,
+    subst_deduction_failed_regions: Vec<SubstDelegation>,
     /// After-failure suffix lengths of not-reached runs, sorted by key id.
     subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
@@ -304,7 +304,7 @@ impl WrittenRefs {
                 keys
             },
             subst_deduction_passed: self.deduction_passed_sorted(),
-            subst_deduction_failed_modes: self.deduction_failed_modes_sorted(),
+            subst_deduction_failed_regions: self.deduction_failed_regions_sorted(),
             subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
@@ -602,7 +602,7 @@ impl WrittenRefs {
             key_failures: s.subst_key_failures.drain(..).collect(),
             key_diverged: s.subst_key_diverged.drain(..).collect(),
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
-            deduction_failed_modes: s.subst_deduction_failed_modes.drain(..).collect(),
+            deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
@@ -1425,25 +1425,25 @@ impl Ast {
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
         }
-        // A pass carries a mode exactly on the `Deduce` step; a failed
-        // key's mode is only recorded on that step.
+        // A pass carries a region set exactly on the `Deduce` step; a
+        // failed key's region is only recorded on that step.
         let tagged = |recs: &[SubstDelegation], pass: bool| {
             (s.keys_on || recs.is_empty())
                 && recs.windows(2).all(|w| w[0] < w[1])
                 && recs.iter().all(|d| {
-                    let extra = DeduceMode::tagged_ok(d.extra);
-                    let deduce = extra.is_some_and(|e| e.step == DeductionStep::Deduce);
-                    let neutral = DeduceMode::split(d.extra).1 == DeduceMode::Neutral;
-                    d.kind == SubstKind::Deduction
-                        && self.check_deduction_extra(d.template, extra)
-                        && if pass { deduce != neutral } else { deduce }
+                    let extra = if pass {
+                        DeduceRegions::tagged_ok(d.extra)
+                    } else {
+                        DeduceRegion::tagged_ok(d.extra)
+                    };
+                    d.kind == SubstKind::Deduction && self.check_deduction_extra(d.template, extra)
                 })
         };
         if !tagged(&s.subst_deduction_passed, true) {
             return Err("a passed deduction step out of order or out of range");
         }
-        if !tagged(&s.subst_deduction_failed_modes, false) {
-            return Err("a failed deduction mode out of order or out of range");
+        if !tagged(&s.subst_deduction_failed_regions, false) {
+            return Err("a failed deduction region out of order or out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
             (x.reserved() == 0 || x.tag == RootTag::NotReached)
@@ -1461,7 +1461,7 @@ impl Ast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::written_refs::{RefLookup, RefQualifier, RefRole};
+    use crate::written_refs::{DeductionStep, RefLookup, RefQualifier, RefRole};
     use kiln_source::Span;
 
     fn entry(q: RefQualifier) -> WrittenRef {
@@ -2600,8 +2600,9 @@ mod tests {
         let passed = DeductionExtra::new(DeductionStep::Signature, 1, 0).encode();
         refs.note_deduction_passed(template, args, passed);
         let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
-        refs.note_deduction_passed(template, args, DeduceMode::Params.tag(deduce));
-        refs.note_deduction_failed_mode(template, args, deduce, DeduceMode::Whole);
+        refs.note_deduction_passed(template, args, DeduceRegions::CALL.tag(deduce));
+        let trailing = DeduceRegion::TrailingReturn;
+        refs.note_deduction_failed_region(template, args, deduce, trailing);
 
         let bytes = put(&ast);
         let (mut back, _, _) = with_deduction_template();
@@ -2629,15 +2630,15 @@ mod tests {
         assert!(restored.subst_diverged(rejected));
         assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));
         assert!(restored.deduction_passed(template, args, passed));
-        assert!(restored.deduction_passed(template, args, DeduceMode::Params.tag(deduce)));
+        assert!(restored.deduction_passed(template, args, DeduceRegions::CALL.tag(deduce)));
         assert_eq!(restored.deduction_passed_sorted().len(), 2);
         assert_eq!(
-            restored.deduction_failed_modes_sorted(),
+            restored.deduction_failed_regions_sorted(),
             [SubstDelegation {
                 kind: SubstKind::Deduction,
                 template,
                 args,
-                extra: DeduceMode::Whole.tag(deduce)
+                extra: DeduceRegion::TrailingReturn.tag(deduce)
             }]
         );
         assert_eq!(put(&back), bytes);
@@ -2694,21 +2695,29 @@ mod tests {
                     SubstDelegation { template: DeclId::new(ast_tu_index()), ..p };
             }),
             ("pass with keys off", |s, _| s.keys_on = false),
-            ("mode on a step but Deduce", |s, p| {
+            ("regions on a step but Deduce", |s, p| {
                 s.subst_deduction_passed[0] =
-                    SubstDelegation { extra: DeduceMode::Params.tag(p.extra), ..p };
+                    SubstDelegation { extra: DeduceRegions::CALL.tag(p.extra), ..p };
             }),
-            ("Deduce pass without a mode", |s, _| {
+            ("Deduce pass without regions", |s, _| {
                 let d = &mut s.subst_deduction_passed[1];
-                d.extra = DeduceMode::split(d.extra).0;
+                d.extra = DeduceRegions::split(d.extra).0;
             }),
-            ("repeated failed mode", |s, _| {
-                s.subst_deduction_failed_modes.push(s.subst_deduction_failed_modes[0]);
+            ("Deduce pass with a set no mode substitutes", |s, _| {
+                let d = &mut s.subst_deduction_passed[1];
+                let odd = DeduceRegions::NONE.with(DeduceRegion::TrailingReturn);
+                d.extra = odd.tag(d.extra);
             }),
-            ("failed mode on a step but Deduce", |s, p| {
-                s.subst_deduction_failed_modes[0] = p;
+            ("repeated failed region", |s, _| {
+                s.subst_deduction_failed_regions.push(s.subst_deduction_failed_regions[0]);
             }),
-            ("failed mode with keys off", |s, _| {
+            ("failed region on a step but Deduce", |s, p| {
+                s.subst_deduction_failed_regions[0] = p;
+            }),
+            ("unknown failed region", |s, _| {
+                s.subst_deduction_failed_regions[0].extra |= 0xF << 28;
+            }),
+            ("failed region with keys off", |s, _| {
                 s.subst_deduction_passed.clear();
                 s.keys_on = false;
             }),

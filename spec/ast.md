@@ -13077,52 +13077,75 @@ non-deduced parameter's default template argument and its checks
 (`Default`, index `j`, the arguments before `j` or through `j` as the
 failure would show them), the associated constraints checked before the
 non-deduced conversions (`Deduce`, index 0), the signature substitution
-(`Signature`) and the final checks (`Post`). A pass contradicts a key
-only when both runs substituted the same thing under its identity. At the
-`Deduce` step they need not: the explicit arguments go into the
-parameter types (and a dependent leading return type) for a call or a
-conversion, into the whole function type for a target type or a
-template-id without a call, and into the whole type but its exception
-specification for a declaration ([temp.deduct.call], [temp.deduct.funcaddr],
-[temp.deduct.decl]). So a `Deduce`-step pass carries the attempt's mode
-(`DeduceMode`: `Params`, `Whole` or `WholeNoExc`, in `extra`'s top two
-bits), and a `Failed` key at that step records each mode it failed in
-(`WrittenRefs::note_deduction_failed_mode`), `Neutral` for a failure of
-the associated constraints, which every mode checks the same. A pass
-contradicts such a key only in a mode it failed in, or in any mode when it
-failed `Neutral`: a call that substitutes the parameter types says nothing
-of a whole function type that failed at its trailing return type. Every
-other step substitutes the same in every mode. A committed `Failed` key
-so contradicted, or a `Rejected` key at a `Default` step with a passed
-identity, is marked `diverged`, in either order: a pass after the key
-marks it at once (`WrittenRefs::note_deduction_passed`), and a key
-committed after a pass is marked when it commits or when its mode is
-recorded. Any other `Rejected` key is not contradicted, because a call's
-arity and conversions, or a target type, decide it and the identity names
-neither. A failure in one mode followed by a pass in another is not
-compared, even where one substitution contains the other; nor is a
-`Deduce`-step failure compared with a later run's `Signature` pass, whose
-identity differs. An `Explicit` step is never recorded as
-passed, because the identity does not name the written argument it
-checked. A pass at the identity its own attempt ended at is left to that
-attempt's repeat comparison. With every argument explicit under
-`-fclang-compat` 22 and later, the explicit-argument pass shares its
-identity with the associated constraint check that follows, so only that
-check records it. A resolution trial commits no key but records its
-passes, which are real substitutions. Shadow replays, image builds and
-dependent arguments record no pass. So a failed attempt whose
-cause a later declaration removes (a function made `constexpr`, an `auto`
-function defined, a default argument or an overload that makes a call
-viable) diverges whether the later deduction fails differently or
-succeeds, and so does a successful one followed by a failure (a new
-overload that makes the call ambiguous). Passed identities and failed
-modes are carried in PCH snapshots (`subst_deduction_passed`,
-`subst_deduction_failed_modes`, `FORMAT_VERSION` 294) and native
-declaration images (`key_passes`, `key_fail_modes`, `IMAGE_VERSION`
+(`Signature`) and the final checks (`Post`). At the `Deduce` step two
+runs with one identity need not substitute the same parts of the function
+type: the explicit arguments go into the parameter types and a dependent
+leading return type for a call or a conversion
+([temp.deduct.call]), into the whole function type for a target type or
+a template-id without a call ([temp.deduct.funcaddr]), and into the
+whole type but its exception specification for a declaration
+([temp.deduct.decl]). So the step is compared by region
+(`DeduceRegion`: `Params`, `LeadingReturn`, `TrailingReturn`,
+`ExceptionSpec`, `Neutral`). A `Failed` key at the `Deduce` step records
+the region of its failing point, found from the failure itself and never
+from what the attempt substituted
+(`WrittenRefs::note_deduction_failed_region`,
+`Sema::note_deduce_fail_regions`): the part of the function type the
+substitution failed in (a parameter type and the parameters' checks, the
+return type, leading or trailing as the template declares it, or the
+exception specification), and the function-type region span (§18.14,
+WP-4742: `ParamType`, `ReturnType`, `Noexcept`) holding the key's failing
+entry. When the two differ both are recorded, so a failure with several
+failing points is contradicted by a pass that substituted any of them.
+A failure of the associated constraints, or one whose region neither
+tells (no failing entry in a function-type span and no known part), is
+`Neutral`. A `Deduce`-step pass carries the set of regions its run
+substituted (`DeduceRegions`): a call or a conversion `{Params,
+LeadingReturn}`, plus `TrailingReturn` when the call checks the trailing
+return type (one holding a lambda or a type-only pack expansion), a
+declaration `{Params, LeadingReturn, TrailingReturn}`, a target type or a
+template-id without a call all four. The tags sit in `extra`'s top four
+bits. A pass contradicts a `Failed` key at the `Deduce` step with its
+identity exactly when its set contains a region the key failed in, and a
+`Neutral` failure is contradicted by every pass of the step. So an
+address whose whole type fails at a trailing return type is not
+contradicted by a call that passes (the call never substituted the
+trailing return type), but a failure in a parameter type is contradicted
+by any later pass, and one in the exception specification only by a
+whole-type pass. Every other step substitutes the same in every run, and
+its pass carries no region. A committed `Failed` key so contradicted, or
+a `Rejected` key at a `Default` step with a passed identity, is marked
+`diverged`, in either order: a pass after the key marks it at once
+(`WrittenRefs::note_deduction_passed`), and a key committed after a pass
+is marked when it commits or, at the `Deduce` step, when its region is
+recorded. A `Deduce`-step key with no region recorded is not
+contradicted. Any other `Rejected` key is not contradicted, because a
+call's arity and conversions, or a target type, decide it and the
+identity names neither. A `Deduce`-step failure is not compared with a
+later run's `Signature` pass, whose identity differs. An `Explicit` step
+is never recorded as passed, because the identity does not name the
+written argument it checked. A pass at the identity its own attempt
+ended at is left to that attempt's repeat comparison. With every
+argument explicit under `-fclang-compat` 22 and later, the
+explicit-argument pass shares its identity with the associated
+constraint check that follows, so only that check records it. A
+resolution trial commits no key but records its passes, which are real
+substitutions. Shadow replays, image builds and dependent arguments
+record no pass. So a failed attempt whose cause a later declaration
+removes (a function made `constexpr`, an `auto` function defined, a
+default argument or an overload that makes a call viable) diverges
+whether the later deduction fails differently or succeeds, and so does a
+successful one followed by a failure (a new overload that makes the call
+ambiguous). Passed identities with their region sets and failed regions
+are carried in PCH snapshots (`subst_deduction_passed`,
+`subst_deduction_failed_regions`, `FORMAT_VERSION` 294) and native
+declaration images (`key_passes`, `key_fail_regions`, `IMAGE_VERSION`
 189), so a split at any point marks the same keys as the whole unit. An
 image record the importer cannot build counts as a key left out. Neither
-is ever dumped. Tests: `tests/conformance/written_refs/attempt-pass-*.cpp`;
-`-mode` covers the modes.
+is ever dumped. Tests:
+`tests/conformance/written_refs/attempt-pass-*.cpp`; `-mode` and
+`-region` (with `-region-pch`, `-region-pch-include`,
+`-region-module-image` and `-region-module-replay`) cover the regions.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope

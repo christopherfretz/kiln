@@ -17,14 +17,14 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    AdlSet, AttemptOwner, DeduceMode, DeductionExtra, DeductionStep, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
-    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
-    dump_udir,
+    AdlSet, AttemptOwner, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED,
+    ROUTES_COMPLETE, RefMark, RefRole, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+    SelectionPlace, SmallIds, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstIdentity, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD,
+    TokenLessRole, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names,
+    dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -197,32 +197,36 @@ impl WrittenRefs {
     }
 
     /// Whether a recorded passed step contradicts `Deduction` key `id`
-    /// (§18.14.12, WP-5001): a `Failed` key at the `Deduce` step only by a
-    /// pass in a [`DeduceMode`] it failed in (any mode when it failed
-    /// `Neutral`; none while no mode is recorded), any other `Failed` key,
-    /// and a `Rejected` key at the `Default` step (its parameter was not
-    /// deduced in either run, so only its default decides), by the pass
-    /// with its identity. Any other `Rejected` key depends on the call or
-    /// the target type, which the identity does not name.
+    /// (§18.14.12, WP-5001): a `Failed` key at the `Deduce` step by a pass
+    /// whose [`DeduceRegions`] contain a [`DeduceRegion`] it failed in
+    /// (none while no region is recorded), any other `Failed` key, and a
+    /// `Rejected` key at the `Default` step (its parameter was not deduced
+    /// in either run, so only its default decides), by the pass with its
+    /// identity. Any other `Rejected` key depends on the call or the
+    /// target type, which the identity does not name.
     fn deduction_pass_contradicts(&self, id: SubstKeyId) -> bool {
         let key = &self.subst.keys[id.index()];
         let Some(d) = key.deduction() else { return false };
-        let tagged = |mode: DeduceMode| SubstDelegation {
+        let rec = |extra| SubstDelegation {
             kind: SubstKind::Deduction,
             template: key.template,
             args: key.args,
-            extra: mode.tag(key.extra),
+            extra,
         };
-        let passed = |mode| self.subst.deduction_passed.contains(&tagged(mode));
-        let failed = |mode| self.subst.deduction_failed_modes.contains(&tagged(mode));
+        let passed =
+            |set: DeduceRegions| self.subst.deduction_passed.contains(&rec(set.tag(key.extra)));
         match key.outcome {
             SubstOutcome::Failed if d.step == DeductionStep::Deduce => {
-                let any = failed(DeduceMode::Neutral);
-                DeduceMode::SPECIFIC.into_iter().any(|m| (any || failed(m)) && passed(m))
+                DeduceRegion::ALL.into_iter().any(|r| {
+                    self.subst.deduction_failed_regions.contains(&rec(r.tag(key.extra)))
+                        && DeduceRegions::PASSES
+                            .into_iter()
+                            .any(|set| set.contains(r) && passed(set))
+                })
             }
-            SubstOutcome::Failed => passed(DeduceMode::Neutral),
+            SubstOutcome::Failed => passed(DeduceRegions::NONE),
             SubstOutcome::Rejected => {
-                d.step == DeductionStep::Default && passed(DeduceMode::Neutral)
+                d.step == DeductionStep::Default && passed(DeduceRegions::NONE)
             }
             _ => false,
         }
@@ -231,11 +235,11 @@ impl WrittenRefs {
     /// Records that a function template deduction substituted the step
     /// with this `Deduction` identity (`template`'s first declaration,
     /// canonical `args`, [`DeductionExtra`] `extra` tagged with the
-    /// [`DeduceMode`] it substituted in) without failure, and marks a
+    /// [`DeduceRegions`] it substituted) without failure, and marks a
     /// committed attempt key it contradicts `diverged` (§18.14.12,
     /// WP-5001). A key committed later is marked when it is committed, or
-    /// when its mode is recorded ([`Self::note_deduction_failed_mode`]).
-    /// Nothing when keys are off.
+    /// when its failing region is recorded
+    /// ([`Self::note_deduction_failed_region`]). Nothing when keys are off.
     pub fn note_deduction_passed(&mut self, template: DeclId, args: ArgListId, extra: u32) {
         if !self.subst_keys_on() {
             return;
@@ -244,39 +248,43 @@ impl WrittenRefs {
         if !self.subst.deduction_passed.insert(pass) {
             return;
         }
-        self.mark_if_pass_contradicts(template, args, DeduceMode::split(extra).0);
+        self.mark_if_pass_contradicts(template, args, DeduceRegions::split(extra).0);
     }
 
     /// Records that committed `Deduction` key `template`, `args`, `extra`
-    /// (untagged) failed at the `Deduce` step in `mode` (§18.14.12,
+    /// (untagged) failed at the `Deduce` step in `region` (§18.14.12,
     /// WP-5001), and marks it `diverged` when a recorded pass contradicts
     /// it now. Nothing when keys are off.
-    pub fn note_deduction_failed_mode(
+    pub fn note_deduction_failed_region(
         &mut self,
         template: DeclId,
         args: ArgListId,
         extra: u32,
-        mode: DeduceMode,
+        region: DeduceRegion,
     ) {
         if !self.subst_keys_on() {
             return;
         }
-        let rec =
-            SubstDelegation { kind: SubstKind::Deduction, template, args, extra: mode.tag(extra) };
-        if self.subst.deduction_failed_modes.insert(rec) {
+        let rec = SubstDelegation {
+            kind: SubstKind::Deduction,
+            template,
+            args,
+            extra: region.tag(extra),
+        };
+        if self.subst.deduction_failed_regions.insert(rec) {
             self.mark_if_pass_contradicts(template, args, extra);
         }
     }
 
-    /// [`Self::note_deduction_failed_mode`] for committed key `id`, when it
-    /// is a `Failed` `Deduction` key at the `Deduce` step.
-    pub fn note_deduction_key_mode(&mut self, id: SubstKeyId, mode: DeduceMode) {
+    /// [`Self::note_deduction_failed_region`] for committed key `id`, when
+    /// it is a `Failed` `Deduction` key at the `Deduce` step.
+    pub fn note_deduction_key_region(&mut self, id: SubstKeyId, region: DeduceRegion) {
         let key = &self.subst.keys[id.index()];
         if key.outcome == SubstOutcome::Failed
             && key.deduction().is_some_and(|d| d.step == DeductionStep::Deduce)
         {
             let (template, args, extra) = (key.template, key.args, key.extra);
-            self.note_deduction_failed_mode(template, args, extra, mode);
+            self.note_deduction_failed_region(template, args, extra, region);
         }
     }
 
@@ -289,12 +297,12 @@ impl WrittenRefs {
         }
     }
 
-    /// The modes committed `Deduce`-step keys failed in
-    /// ([`Self::note_deduction_failed_mode`]), as tagged identities, sorted
-    /// (for snapshots and declaration images).
-    pub fn deduction_failed_modes_sorted(&self) -> Vec<SubstDelegation> {
+    /// The regions committed `Deduce`-step keys failed in
+    /// ([`Self::note_deduction_failed_region`]), as tagged identities,
+    /// sorted (for snapshots and declaration images).
+    pub fn deduction_failed_regions_sorted(&self) -> Vec<SubstDelegation> {
         let mut v: Vec<SubstDelegation> =
-            self.subst.deduction_failed_modes.iter().copied().collect();
+            self.subst.deduction_failed_regions.iter().copied().collect();
         v.sort_unstable();
         v
     }
@@ -1458,7 +1466,7 @@ impl WrittenRefs {
         // A passed `Deduction` step of a template the rollback drops goes
         // with it (WP-5001).
         t.deduction_passed.retain(|d| d.template.index() <= m.decls);
-        t.deduction_failed_modes.retain(|d| d.template.index() <= m.decls);
+        t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
@@ -1801,7 +1809,7 @@ impl WrittenRefs {
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
             + t.deduction_passed.len() as u64 * deleg * 2
-            + t.deduction_failed_modes.len() as u64 * deleg * 2
+            + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
@@ -1830,7 +1838,7 @@ impl WrittenRefs {
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
             + t.deduction_passed.capacity() as u64 * deleg * 2
-            + t.deduction_failed_modes.capacity() as u64 * deleg * 2
+            + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
@@ -3373,14 +3381,15 @@ mod tests {
         assert_eq!(diverged(&t, default), (true, Some(1)));
         assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
         assert_eq!(t.deduction_passed_sorted().len(), 8);
-        // A rollback drops the passes and failed modes of templates created
-        // after its mark.
+        // A rollback drops the passes and failed regions of templates
+        // created after its mark.
         let deduce = ex(DeductionStep::Deduce, 0);
-        t.note_deduction_failed_mode(DeclId::new(4), args(1), deduce, DeduceMode::Whole);
-        t.note_deduction_failed_mode(ft, args(1), deduce, DeduceMode::Params);
-        assert_eq!(t.deduction_failed_modes_sorted().len(), 2);
+        let trailing = DeduceRegion::TrailingReturn;
+        t.note_deduction_failed_region(DeclId::new(4), args(1), deduce, trailing);
+        t.note_deduction_failed_region(ft, args(1), deduce, DeduceRegion::Params);
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 2);
         t.truncate(RefMark { entries: 0, decls: 3, token_less: 0 });
-        assert_eq!(t.deduction_failed_modes_sorted().len(), 1);
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 1);
         assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
         assert!(!t.deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1)));
         // Keys off: nothing is recorded.
@@ -3389,12 +3398,12 @@ mod tests {
         assert!(off.deduction_passed_sorted().is_empty());
     }
 
-    /// A `Deduce`-step pass contradicts a `Failed` key there only in a
-    /// mode the key failed in, or in any mode when it failed `Neutral`; a
-    /// key with no recorded mode is never contradicted; in either order
-    /// (§18.14.12, WP-5001).
+    /// A `Deduce`-step pass contradicts a `Failed` key there when the
+    /// regions it substituted contain a region the key failed in (any pass
+    /// for `Neutral`); a key with no recorded region is never contradicted;
+    /// in either order (§18.14.12, WP-5001).
     #[test]
-    fn deduce_step_passes_match_the_failed_mode() {
+    fn deduce_step_passes_contradict_the_failed_region() {
         use crate::written_refs::FailReason;
         let mut t = table(true);
         let ft = DeclId::new(3);
@@ -3419,35 +3428,86 @@ mod tests {
             )
             .unwrap()
         };
-        let pass = |t: &mut WrittenRefs, a, mode: DeduceMode| {
-            t.note_deduction_passed(ft, args(a), mode.tag(deduce));
+        let pass = |t: &mut WrittenRefs, a, set: DeduceRegions| {
+            t.note_deduction_passed(ft, args(a), set.tag(deduce));
         };
-        // Whole-type failure, then a parameter-only pass: not contradicted.
-        let whole = commit(&mut t, 1);
-        pass(&mut t, 1, DeduceMode::Params);
-        assert!(!t.subst_diverged(whole));
-        t.note_deduction_key_mode(whole, DeduceMode::Whole);
-        assert!(!t.subst_diverged(whole));
-        pass(&mut t, 1, DeduceMode::WholeNoExc);
-        assert!(!t.subst_diverged(whole));
-        pass(&mut t, 1, DeduceMode::Whole);
-        assert!(t.subst_diverged(whole));
-        // A pass first, then the failure in its mode: marked on the mode.
-        pass(&mut t, 2, DeduceMode::Params);
-        let late = commit(&mut t, 2);
-        assert!(!t.subst_diverged(late));
-        t.note_deduction_key_mode(late, DeduceMode::Whole);
-        assert!(!t.subst_diverged(late));
-        t.note_deduction_key_mode(late, DeduceMode::Params);
-        assert!(t.subst_diverged(late));
-        // A `Neutral` failure (the constraints) is contradicted in any mode.
-        let neutral = commit(&mut t, 3);
-        t.note_deduction_key_mode(neutral, DeduceMode::Neutral);
+        // A trailing return type failure, then a call's pass: not
+        // contradicted; a declaration's (whole type) pass is.
+        let trailing = commit(&mut t, 1);
+        pass(&mut t, 1, DeduceRegions::CALL);
+        assert!(!t.subst_diverged(trailing));
+        t.note_deduction_key_region(trailing, DeduceRegion::TrailingReturn);
+        assert!(!t.subst_diverged(trailing));
+        pass(&mut t, 1, DeduceRegions::WHOLE_NO_EXC);
+        assert!(t.subst_diverged(trailing));
+        // A parameter type failure, then a call's pass: contradicted.
+        let params = commit(&mut t, 2);
+        t.note_deduction_key_region(params, DeduceRegion::Params);
+        assert!(!t.subst_diverged(params));
+        pass(&mut t, 2, DeduceRegions::CALL);
+        assert!(t.subst_diverged(params));
+        // An address's pass first, then a call failing at a leading return
+        // type: marked when the region is recorded.
+        pass(&mut t, 3, DeduceRegions::WHOLE);
+        let leading = commit(&mut t, 3);
+        assert!(!t.subst_diverged(leading));
+        t.note_deduction_key_region(leading, DeduceRegion::LeadingReturn);
+        assert!(t.subst_diverged(leading));
+        // An exception specification failure: only a whole-type pass.
+        let exc = commit(&mut t, 4);
+        t.note_deduction_key_region(exc, DeduceRegion::ExceptionSpec);
+        pass(&mut t, 4, DeduceRegions::CALL.with(DeduceRegion::TrailingReturn));
+        pass(&mut t, 4, DeduceRegions::WHOLE_NO_EXC);
+        assert!(!t.subst_diverged(exc));
+        pass(&mut t, 4, DeduceRegions::WHOLE);
+        assert!(t.subst_diverged(exc));
+        // A `Neutral` failure (the constraints) is contradicted by any pass
+        // of the step, not by another step's.
+        let neutral = commit(&mut t, 5);
+        t.note_deduction_key_region(neutral, DeduceRegion::Neutral);
+        pass(&mut t, 5, DeduceRegions::NONE);
         assert!(!t.subst_diverged(neutral));
-        pass(&mut t, 3, DeduceMode::WholeNoExc);
+        pass(&mut t, 5, DeduceRegions::CALL);
         assert!(t.subst_diverged(neutral));
         assert_eq!(t.subst_key(neutral).unaccounted(), Some(1));
-        assert_eq!(t.deduction_failed_modes_sorted().len(), 4);
+        // Several failing points: a pass containing any of them.
+        let both = commit(&mut t, 6);
+        t.note_deduction_key_region(both, DeduceRegion::ExceptionSpec);
+        pass(&mut t, 6, DeduceRegions::CALL);
+        assert!(!t.subst_diverged(both));
+        t.note_deduction_key_region(both, DeduceRegion::Params);
+        assert!(t.subst_diverged(both));
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 7);
+    }
+
+    /// The region tags round-trip and validate (§18.14.12, WP-5001).
+    #[test]
+    fn deduce_region_tags() {
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 2, 0);
+        let post = DeductionExtra::new(DeductionStep::Post, 2, 0);
+        for r in DeduceRegion::ALL {
+            assert_eq!(DeduceRegion::split(r.tag(deduce.encode())), (deduce.encode(), Some(r)));
+            assert_eq!(DeduceRegion::tagged_ok(r.tag(deduce.encode())), Some(deduce));
+            assert_eq!(DeduceRegion::tagged_ok(r.tag(post.encode())), None);
+        }
+        assert_eq!(DeduceRegion::split(deduce.encode() | 5 << 28).1, None);
+        for set in DeduceRegions::PASSES {
+            assert_eq!(DeduceRegions::split(set.tag(deduce.encode())), (deduce.encode(), set));
+            assert_eq!(DeduceRegions::tagged_ok(set.tag(deduce.encode())), Some(deduce));
+            assert_eq!(DeduceRegions::tagged_ok(set.tag(post.encode())), None);
+            assert!(set.contains(DeduceRegion::Neutral));
+            assert!(set.contains(DeduceRegion::Params));
+            assert!(set.contains(DeduceRegion::LeadingReturn));
+        }
+        assert_eq!(DeduceRegions::tagged_ok(post.encode()), Some(post));
+        assert_eq!(DeduceRegions::tagged_ok(deduce.encode()), None);
+        let odd = DeduceRegions::NONE.with(DeduceRegion::ExceptionSpec);
+        assert_eq!(DeduceRegions::tagged_ok(odd.tag(deduce.encode())), None);
+        assert!(!DeduceRegions::NONE.contains(DeduceRegion::Neutral));
+        assert!(!DeduceRegions::CALL.contains(DeduceRegion::TrailingReturn));
+        assert!(DeduceRegions::WHOLE_NO_EXC.contains(DeduceRegion::TrailingReturn));
+        assert!(!DeduceRegions::WHOLE_NO_EXC.contains(DeduceRegion::ExceptionSpec));
+        assert!(DeduceRegions::WHOLE.contains(DeduceRegion::ExceptionSpec));
     }
 
     /// PR1 carry-forward: `DeductionExtra::try_new` rejects `index > u16::MAX`

@@ -1887,14 +1887,14 @@ struct SubstTable {
     /// failure (§18.14.12, WP-5001), as delegation records. A committed
     /// attempt key one of them contradicts is `diverged`, whichever ran
     /// first. Carried in snapshots and declaration images; never dumped.
-    /// A `Deduce`-step pass carries the [`DeduceMode`] it substituted in,
-    /// any other step `Neutral`.
+    /// A `Deduce`-step pass carries the [`DeduceRegions`] it substituted,
+    /// any other step [`DeduceRegions::NONE`].
     deduction_passed: FxHashSet<SubstDelegation>,
-    /// The [`DeduceMode`]s a committed `Failed` `Deduction` key at the
+    /// The [`DeduceRegion`]s a committed `Failed` `Deduction` key at the
     /// `Deduce` step failed in, its identity tagged with each (§18.14.12,
-    /// WP-5001): a pass contradicts the key only in a mode it failed in, or
-    /// in any mode when it failed `Neutral`. Carried with the passes.
-    deduction_failed_modes: FxHashSet<SubstDelegation>,
+    /// WP-5001): a pass contradicts the key when its regions contain one
+    /// of them. Carried with the passes.
+    deduction_failed_regions: FxHashSet<SubstDelegation>,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -2724,56 +2724,141 @@ impl DeductionExtra {
     }
 }
 
-/// What a `Deduce`-step substitution of a function template deduction
-/// covered (§18.14.12, WP-5001), tagged onto a passed step or a failed
-/// key's run in `extra`'s top two bits ([`Self::tag`]). The explicit
-/// arguments substituted into P substitute the parameter types (and a
-/// dependent leading return type) for a call or a conversion, the whole
-/// function type for a target type or a template-id without a call, and
-/// the whole type but its exception specification for a declaration: a
-/// step that passes in one mode says nothing of another, though the
-/// identity is the same. `Neutral` is a failure every mode would repeat
-/// (the associated constraints) and every step but `Deduce`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DeduceMode {
-    /// Not mode-specific.
+/// Where a function template deduction's `Deduce`-step substitution of
+/// the explicit arguments into P failed (§18.14.12, WP-5001), found from
+/// the failing point itself (the part of the function type the
+/// substitution was in, and the region span of the failure's entry), not
+/// from what the attempt substituted. Tagged onto a failed key's identity
+/// in `extra`'s top four bits ([`Self::tag`]). A pass contradicts the
+/// failure when its [`DeduceRegions`] contain the region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DeduceRegion {
+    /// Not inside the function type (the associated constraints), or not
+    /// known: every `Deduce`-step pass contradicts it.
     Neutral = 0,
-    /// The parameter types (and a dependent leading return type).
+    /// A parameter type.
     Params = 1,
-    /// The whole function type.
-    Whole = 2,
-    /// The whole function type but its exception specification.
-    WholeNoExc = 3,
+    /// A return type written before the declarator-id.
+    LeadingReturn = 2,
+    /// A trailing return type.
+    TrailingReturn = 3,
+    /// The exception specification.
+    ExceptionSpec = 4,
 }
 
-impl DeduceMode {
-    /// The modes a `Deduce`-step pass carries.
-    pub const SPECIFIC: [Self; 3] = [Self::Params, Self::Whole, Self::WholeNoExc];
-    const SHIFT: u32 = 30;
+/// The `extra` bits a [`DeduceRegion`] or [`DeduceRegions`] tag uses.
+const DEDUCE_TAG_SHIFT: u32 = 28;
 
-    /// `extra` (a [`DeductionExtra`] encoding) tagged with this mode.
+impl DeduceRegion {
+    /// Every region, `Neutral` first.
+    pub const ALL: [Self; 5] = [
+        Self::Neutral,
+        Self::Params,
+        Self::LeadingReturn,
+        Self::TrailingReturn,
+        Self::ExceptionSpec,
+    ];
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this region.
     pub const fn tag(self, extra: u32) -> u32 {
-        extra & !(3 << Self::SHIFT) | (self as u32) << Self::SHIFT
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self as u32) << DEDUCE_TAG_SHIFT
     }
 
     /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
-    /// mode.
-    pub const fn split(extra: u32) -> (u32, Self) {
-        let mode = match extra >> Self::SHIFT {
-            0 => Self::Neutral,
-            1 => Self::Params,
-            2 => Self::Whole,
-            _ => Self::WholeNoExc,
+    /// region (`None` for a tag that names none).
+    pub const fn split(extra: u32) -> (u32, Option<Self>) {
+        let region = match extra >> DEDUCE_TAG_SHIFT {
+            0 => Some(Self::Neutral),
+            1 => Some(Self::Params),
+            2 => Some(Self::LeadingReturn),
+            3 => Some(Self::TrailingReturn),
+            4 => Some(Self::ExceptionSpec),
+            _ => None,
         };
-        (extra & !(3 << Self::SHIFT), mode)
+        (extra & !(0xF << DEDUCE_TAG_SHIFT), region)
     }
 
-    /// Whether a tagged `extra` is a valid [`DeductionExtra`] with a mode
-    /// only on the `Deduce` step.
+    /// The valid [`DeductionExtra`] of a failed key's region record: a
+    /// `Deduce`-step identity tagged with a region.
     pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
-        let (raw, mode) = Self::split(extra);
+        let (raw, region) = Self::split(extra);
         let d = DeductionExtra::decode(raw)?;
-        (mode == Self::Neutral || d.step == DeductionStep::Deduce).then_some(d)
+        (region.is_some() && d.step == DeductionStep::Deduce).then_some(d)
+    }
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Params => 1,
+            Self::LeadingReturn => 2,
+            Self::TrailingReturn => 4,
+            Self::ExceptionSpec => 8,
+        }
+    }
+}
+
+/// The regions of the function type a `Deduce`-step substitution of the
+/// explicit arguments into P covered (§18.14.12, WP-5001), tagged onto a
+/// passed step's identity in `extra`'s top four bits ([`Self::tag`]): a
+/// call or a conversion substitutes the parameter types and a leading
+/// return type ([`Self::CALL`]), and the trailing return type when it
+/// checks it, a declaration the whole type but its exception
+/// specification ([`Self::WHOLE_NO_EXC`]), a target type or a template-id
+/// without a call the whole type ([`Self::WHOLE`]). Every other step's
+/// pass carries [`Self::NONE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeduceRegions(u8);
+
+impl DeduceRegions {
+    /// Not a `Deduce`-step pass.
+    pub const NONE: Self = Self(0);
+    /// The parameter types and a leading return type.
+    pub const CALL: Self = Self(1 | 2);
+    /// The whole function type but its exception specification.
+    pub const WHOLE_NO_EXC: Self = Self(1 | 2 | 4);
+    /// The whole function type.
+    pub const WHOLE: Self = Self(1 | 2 | 4 | 8);
+    /// The sets a `Deduce`-step pass carries.
+    pub const PASSES: [Self; 3] = [Self::CALL, Self::WHOLE_NO_EXC, Self::WHOLE];
+
+    /// This set with `region` added.
+    #[must_use]
+    pub const fn with(self, region: DeduceRegion) -> Self {
+        Self(self.0 | region.bit())
+    }
+
+    /// Whether a pass that substituted these regions contradicts a failure
+    /// in `region`: `Neutral` by any `Deduce`-step pass.
+    pub const fn contains(self, region: DeduceRegion) -> bool {
+        match region {
+            DeduceRegion::Neutral => self.0 != 0,
+            r => self.0 & r.bit() != 0,
+        }
+    }
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this set.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self.0 as u32) << DEDUCE_TAG_SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// set.
+    pub const fn split(extra: u32) -> (u32, Self) {
+        ((extra & !(0xF << DEDUCE_TAG_SHIFT)), Self((extra >> DEDUCE_TAG_SHIFT) as u8))
+    }
+
+    /// The valid [`DeductionExtra`] of a pass record: a `Deduce`-step
+    /// identity tagged with one of [`Self::PASSES`], any other step's
+    /// with [`Self::NONE`].
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, set) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        let ok = if d.step == DeductionStep::Deduce {
+            Self::PASSES.contains(&set)
+        } else {
+            set == Self::NONE
+        };
+        ok.then_some(d)
     }
 }
 
