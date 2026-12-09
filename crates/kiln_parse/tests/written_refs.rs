@@ -2716,6 +2716,10 @@ fn dependent_initializer_misses_are_reachable_from_callers() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies direct trait misses, BaseClause delegation chain, and unkeyable-base control across compat/proof/warm matrix"
+)]
 fn dependent_trait_misses_are_reachable_from_callers() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -2749,7 +2753,7 @@ fn dependent_trait_misses_are_reachable_from_callers() {
                                 assert_eq!(refs.subst_misses(id), 1, "{name:?}");
                                 evaluated += 1;
                             }
-                            "E" | "I" | "F" | "B" => {
+                            "E" | "I" | "F" => {
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("expected one constraint delegation for {name:?}");
                                 };
@@ -2772,6 +2776,75 @@ fn dependent_trait_misses_are_reachable_from_callers() {
                                 assert_eq!(refs.subst_misses(target), 1, "{name:?}");
                                 checked += 1;
                             }
+                            "B" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one constraint delegation for {name:?}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("constraint key");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_key(target).outcome, outcome, "{name:?}");
+                                assert_eq!(
+                                    refs.subst_key(target).unaccounted(),
+                                    Some(0),
+                                    "{name:?}"
+                                );
+                                let bindings = refs
+                                    .subst_rows(target)
+                                    .iter()
+                                    .filter(|row| row.entity.is_some())
+                                    .count();
+                                assert_eq!(bindings, 1, "{name:?}");
+                                assert_eq!(refs.subst_misses(target), 0, "{name:?}");
+                                // WP-4986: sat:b delegates through base-clause:BaseTrait
+                                // to sat:HasBar instead of charging a miss on sat:b.
+                                let [base_edge] = refs.subst_delegations(target) else {
+                                    panic!("expected one BaseClause delegation from sat:b");
+                                };
+                                assert_eq!(base_edge.kind, SubstKind::BaseClause);
+                                assert!(refs.is_delegation_linked(ast, *base_edge));
+                                let base_key =
+                                    refs.subst_delegation_key(*base_edge).expect("BaseClause key");
+                                let base_name = ast
+                                    .decls
+                                    .get(refs.subst_key(base_key).template)
+                                    .name()
+                                    .as_ident()
+                                    .map(|n| ast.symbols().as_str(n));
+                                assert_eq!(base_name, Some("BaseTrait"));
+                                assert_eq!(refs.subst_key(base_key).unaccounted(), Some(0));
+                                assert_eq!(refs.subst_misses(base_key), 0);
+                                let has_bar = refs
+                                    .subst_delegations(base_key)
+                                    .iter()
+                                    .copied()
+                                    .find(|d| {
+                                        d.kind == SubstKind::Satisfaction
+                                            && ast
+                                                .decls
+                                                .get(d.template)
+                                                .name()
+                                                .as_ident()
+                                                .map(|n| ast.symbols().as_str(n))
+                                                == Some("HasBar")
+                                    })
+                                    .expect("base-clause:BaseTrait must delegate to sat:HasBar");
+                                assert!(refs.is_delegation_linked(ast, has_bar));
+                                let has_bar_key =
+                                    refs.subst_delegation_key(has_bar).expect("HasBar key");
+                                assert_eq!(
+                                    refs.subst_key(has_bar_key).outcome,
+                                    outcome,
+                                    "{name:?}"
+                                );
+                                assert_eq!(
+                                    refs.subst_key(has_bar_key).unaccounted(),
+                                    Some(0),
+                                    "{name:?}"
+                                );
+                                checked += 1;
+                            }
                             _ => {}
                         }
                     }
@@ -2779,6 +2852,76 @@ fn dependent_trait_misses_are_reachable_from_callers() {
                     assert_eq!(stable, 2);
                     assert_eq!(evaluated, 2);
                 });
+
+                // Fail-closed control: an unkeyable dependent base-clause on a
+                // local class inside a function template still charges a miss
+                // reachable from the calling concept.
+                let unkeyable_base_src = "\
+namespace N { struct X {}; }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<bool, class Yes, class No> struct Cond { using type = No; };
+template<class Yes, class No> struct Cond<true, Yes, No> { using type = Yes; };
+struct Yes { static constexpr bool value = true; };
+struct No { static constexpr bool value = false; };
+template<class U> requires (U::value) int ub(U);
+template<class U> concept UB = requires(U u) { ub(u); };
+#ifdef PROOF
+namespace N { void bar(X); }
+#endif
+template<class T> void check_unkeyable_base() {
+  struct LocalBase : Cond<HasBar<T>, Yes, No>::type {};
+#ifdef WARM
+  constexpr bool warm_local = LocalBase::value;
+  (void)warm_local;
+#endif
+#ifdef PROOF
+  static_assert(UB<LocalBase>);
+#else
+  static_assert(!UB<LocalBase>);
+#endif
+}
+void run_unkeyable() { check_unkeyable_base<N::X>(); }
+";
+                with_keys_in_compat(
+                    &format!("{proof}{warm}{unkeyable_base_src}"),
+                    compat,
+                    |ast, _| {
+                        let refs = &ast.written_refs;
+                        let mut saw_ub = false;
+                        for (id, key) in refs.subst_keys() {
+                            let name = ast
+                                .decls
+                                .get(key.template)
+                                .name()
+                                .as_ident()
+                                .map(|n| ast.symbols().as_str(n));
+                            assert!(
+                                !(key.kind == SubstKind::BaseClause && name == Some("LocalBase")),
+                                "local class inside function template must not get a BaseClause key"
+                            );
+                            if key.kind == SubstKind::Satisfaction && name == Some("UB") {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one constraint delegation for UB");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("constraint key");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_key(target).outcome, outcome);
+                                assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
+                                let bindings = refs
+                                    .subst_rows(target)
+                                    .iter()
+                                    .filter(|row| row.entity.is_some())
+                                    .count();
+                                assert_eq!(bindings, 1);
+                                assert_eq!(refs.subst_misses(target), 1);
+                                saw_ub = true;
+                            }
+                        }
+                        assert!(saw_ub);
+                    },
+                );
             }
         }
     }
@@ -15542,8 +15685,10 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
         });
 
         // Forward-declared class template defined later with a value-dependent
-        // base-clause (tests `key_region_decl` override) plus a local class
-        // inside a function template (must fail closed with a miss).
+        // base-clause (tests `key_region_decl` override) plus local classes
+        // inside a class-template member function, a function template
+        // specialization, and a generic lambda (all must stay fail-closed with
+        // no `BaseClause` key and `unaccounted=1`).
         let edge_src = "\
 template<bool B> struct BoolB { static constexpr bool value = B; };
 template<class T> struct Fwd;
@@ -15560,6 +15705,27 @@ template<class T> struct CheckLocal {
     }
 };
 void run_local() { CheckLocal<int>::go(); }
+
+template<class T> BoolB<sizeof(T) == 4> pick(T);
+template<class U, bool = U::value> struct FnInner {};
+template<class T> void go_fn() {
+    auto x = pick(T{});
+    struct FnLocal : decltype(x) {};
+    FnInner<FnLocal> i;
+    (void)i;
+}
+void run_fn_local() { go_fn<int>(); }
+
+template<class U, bool = U::value> struct LamInner {};
+void run_lam_local() {
+    auto lam = [](auto v) {
+        auto x = pick(v);
+        struct LamLocal : decltype(x) {};
+        LamInner<LamLocal> i;
+        (void)i;
+    };
+    lam(0);
+}
 ";
         with_keys_in_compat(edge_src, compat, |ast, sm| {
             let refs = &ast.written_refs;
@@ -15568,11 +15734,18 @@ void run_local() { CheckLocal<int>::go(); }
             let mut saw_fwd_base = false;
             let mut saw_hold_fwd = false;
             let mut saw_local_miss = false;
+            let mut saw_fn_local_miss = false;
+            let mut saw_lam_local_miss = false;
             for (id, key) in refs.subst_keys() {
                 match (key.kind, decl_name(key.template)) {
                     (SubstKind::BaseClause, Some("Fwd")) => {
                         assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
                         saw_fwd_base = true;
+                    }
+                    (SubstKind::BaseClause, other) => {
+                        panic!(
+                            "unexpected BaseClause key {other:?} for local class (compat {compat}):\n{dump}"
+                        );
                     }
                     (SubstKind::DefaultArg, Some("HoldFwd")) => {
                         assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
@@ -15595,12 +15768,34 @@ void run_local() { CheckLocal<int>::go(); }
                         assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
                         saw_local_miss = true;
                     }
+                    (SubstKind::DefaultArg, Some("FnInner")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "local class in function template must fail closed (compat {compat}):\n{dump}"
+                        );
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        saw_fn_local_miss = true;
+                    }
+                    (SubstKind::DefaultArg, Some("LamInner")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "local class in generic lambda must fail closed (compat {compat}):\n{dump}"
+                        );
+                        assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
+                        saw_lam_local_miss = true;
+                    }
                     _ => {}
                 }
             }
             assert!(
-                saw_fwd_base && saw_hold_fwd && saw_local_miss,
-                "missing edge-case keys (fwd={saw_fwd_base}, hold={saw_hold_fwd}, local={saw_local_miss}, compat={compat}):\n{dump}"
+                saw_fwd_base
+                    && saw_hold_fwd
+                    && saw_local_miss
+                    && saw_fn_local_miss
+                    && saw_lam_local_miss,
+                "missing edge-case keys (fwd={saw_fwd_base}, hold={saw_hold_fwd}, local={saw_local_miss}, fn_local={saw_fn_local_miss}, lam_local={saw_lam_local_miss}, compat={compat}):\n{dump}"
             );
         });
     }
@@ -15847,6 +16042,10 @@ struct E {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies memoized pure base chains and post-invalidation BaseClause delegation chain"
+)]
 fn pure_dependent_base_chain_memoized_stress() {
     use std::fmt::Write as _;
     use std::time::Instant;
@@ -15895,38 +16094,100 @@ fn pure_dependent_base_chain_memoized_stress() {
     );
 
     let start = Instant::now();
-    with_keys_in_compat(&src, 22, |ast, _| {
+    with_keys_in_compat(&src, 22, |ast, sm| {
         let elapsed = start.elapsed();
         let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
         let mut pure_use = 0;
         let mut late_before = 0;
         let mut late_after = 0;
+        let mut base_clause_keys = 0;
         for (id, key) in refs.subst_keys() {
+            if key.kind == SubstKind::BaseClause {
+                assert_eq!(
+                    decl_name(key.template),
+                    Some("LateChain"),
+                    "only invalidated LateChain<After*> should emit a BaseClause key:\n{dump}"
+                );
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                assert_eq!(refs.subst_misses(id), 0, "{dump}");
+                base_clause_keys += 1;
+                continue;
+            }
             if key.kind != SubstKind::DefaultArg {
                 continue;
             }
-            let name =
-                ast.decls.get(key.template).name().as_ident().map(|n| ast.symbols().as_str(n));
-            match name {
+            match decl_name(key.template) {
                 Some("Use") => {
                     assert_eq!(key.unaccounted(), Some(0));
                     assert_eq!(refs.subst_misses(id), 0);
+                    assert!(
+                        refs.subst_delegations(id).iter().all(|d| d.kind != SubstKind::BaseClause),
+                        "pure Chain should not delegate to BaseClause:\n{dump}"
+                    );
                     pure_use += 1;
                 }
                 Some("UseLate") => {
-                    if refs.subst_misses(id) == 0 {
-                        assert_eq!(key.unaccounted(), Some(0));
-                        late_before += 1;
-                    } else {
-                        assert_eq!(key.unaccounted(), Some(1));
-                        assert_eq!(refs.subst_misses(id), 1);
+                    assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                    assert_eq!(refs.subst_misses(id), 0, "{dump}");
+                    let base_deleg = refs
+                        .subst_delegations(id)
+                        .iter()
+                        .copied()
+                        .find(|d| d.kind == SubstKind::BaseClause);
+                    if let Some(base_edge) = base_deleg {
+                        // After the constrained partial `Late<T*>` invalidates the
+                        // purity cache, `UseLate<After*>` delegates through
+                        // `base-clause:LateChain -> partial:Late -> sat:Late -> sat:HasBar`.
+                        assert!(refs.is_delegation_linked(ast, base_edge), "{dump}");
+                        assert_eq!(decl_name(base_edge.template), Some("LateChain"), "{dump}");
+                        let base_key =
+                            refs.subst_delegation_key(base_edge).expect("BaseClause key");
+                        let partial_edge = refs
+                            .subst_delegations(base_key)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::PartialMatch
+                                    && decl_name(d.template) == Some("Late")
+                            })
+                            .expect("base-clause:LateChain must delegate to partial:Late");
+                        assert!(refs.is_delegation_linked(ast, partial_edge), "{dump}");
+                        let partial_key =
+                            refs.subst_delegation_key(partial_edge).expect("PartialMatch key");
+                        let sat_late_edge = refs
+                            .subst_delegations(partial_key)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::Satisfaction
+                                    && decl_name(d.template) == Some("Late")
+                            })
+                            .expect("partial:Late must delegate to sat:Late");
+                        assert!(refs.is_delegation_linked(ast, sat_late_edge), "{dump}");
+                        let sat_late_key =
+                            refs.subst_delegation_key(sat_late_edge).expect("sat:Late key");
+                        let has_bar_edge = refs
+                            .subst_delegations(sat_late_key)
+                            .iter()
+                            .copied()
+                            .find(|d| {
+                                d.kind == SubstKind::Satisfaction
+                                    && decl_name(d.template) == Some("HasBar")
+                            })
+                            .expect("sat:Late must delegate to sat:HasBar");
+                        assert!(refs.is_delegation_linked(ast, has_bar_edge), "{dump}");
                         late_after += 1;
+                    } else {
+                        late_before += 1;
                     }
                 }
                 _ => {}
             }
         }
         assert_eq!(pure_use, 24);
+        assert_eq!(base_clause_keys, 1);
         assert_eq!(late_before, 1);
         assert_eq!(late_after, 1);
         assert!(
@@ -16290,6 +16551,10 @@ static_assert(UseIncomplete<int*>::v == 1);
 ";
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies taint propagation BaseClause delegation and local-class fail-closed controls for all five limits"
+)]
 fn record_member_type_taint_propagation_fails_closed() {
     use std::fmt::Write as _;
 
@@ -16328,33 +16593,140 @@ fn record_member_type_taint_propagation_fails_closed() {
          static_assert(UseBudget<int>::v == 1);"
     );
 
-    let fail_closed = ["UseCycleFirst", "UseCycleSecond", "UseIncomplete", "UseDepth", "UseBudget"];
+    // Fail-closed controls for every taint source (cycle first, cycle second,
+    // incomplete base, depth limit, step budget) plus pure positive control on
+    // unkeyable local classes inside function templates.
+    let _ = writeln!(
+        src,
+        "template<class U, int = U::value> struct UseLocalUntainted {{ static constexpr int v = 1; }};\n\
+         template<class U, int = U::value> struct UseLocalCycleFirst {{ static constexpr int v = 1; }};\n\
+         template<class U, int = U::value> struct UseLocalCycleSecond {{ static constexpr int v = 1; }};\n\
+         template<class U, int = U::value> struct UseLocalIncomplete {{ static constexpr int v = 1; }};\n\
+         template<class U, int = U::value> struct UseLocalDepth {{ static constexpr int v = 1; }};\n\
+         template<class U, int = U::value> struct UseLocalBudget {{ static constexpr int v = 1; }};\n\
+         template<class T> void check_local_taint() {{\n\
+           struct LocalUntainted : UntaintedMulti<T>::type {{}};\n\
+           static_assert(UseLocalUntainted<LocalUntainted>::v == 1);\n\
+           struct LocalDepth : DepthMulti<T>::type {{}};\n\
+           static_assert(UseLocalDepth<LocalDepth>::v == 1);\n\
+           struct LocalBudget : BudgetMulti<T>::type {{}};\n\
+           static_assert(UseLocalBudget<LocalBudget>::v == 1);\n\
+         }}\n\
+         template<class T> void check_local_taint_ptr() {{\n\
+           struct LocalCycleFirst : CycleFirst<T>::type {{}};\n\
+           static_assert(UseLocalCycleFirst<LocalCycleFirst>::v == 1);\n\
+           struct LocalCycleSecond : CycleSecond<T>::type {{}};\n\
+           static_assert(UseLocalCycleSecond<LocalCycleSecond>::v == 1);\n\
+           struct LocalIncomplete : IncompleteMulti<T>::type {{}};\n\
+           static_assert(UseLocalIncomplete<LocalIncomplete>::v == 1);\n\
+         }}\n\
+         void run_local_taint() {{\n\
+           check_local_taint<int>();\n\
+           check_local_taint_ptr<int*>();\n\
+         }}"
+    );
+
+    let expected_base_clauses = [
+        "DerivedCycleFirst",
+        "DerivedCycleSecond",
+        "DerivedIncomplete",
+        "DerivedDepth",
+        "DerivedBudget",
+    ];
+    let delegated_tainted = [
+        ("UseCycleFirst", "DerivedCycleFirst"),
+        ("UseCycleSecond", "DerivedCycleSecond"),
+        ("UseIncomplete", "DerivedIncomplete"),
+        ("UseDepth", "DerivedDepth"),
+    ];
+    // `UseBudget` still fails closed directly because the delegation walk hits
+    // the shared step budget; the five `UseLocal*` controls verify each taint
+    // source (cycle first/second, incomplete base, depth limit, step budget)
+    // fails closed when no `BaseClause` key can be committed.
+    let fail_closed = [
+        "UseBudget",
+        "UseLocalCycleFirst",
+        "UseLocalCycleSecond",
+        "UseLocalIncomplete",
+        "UseLocalDepth",
+        "UseLocalBudget",
+    ];
     for compat in [19, 22] {
-        with_keys_in_compat(&src, compat, |ast, _| {
+        with_keys_in_compat(&src, compat, |ast, sm| {
             let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
             let mut untainted = 0;
+            let mut local_untainted = 0;
+            let mut delegated_seen = std::collections::HashSet::new();
             let mut closed_seen = std::collections::HashSet::new();
+            let mut base_clause_seen = std::collections::HashSet::new();
             for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                if key.kind == SubstKind::BaseClause {
+                    assert!(
+                        name.is_some_and(|n| expected_base_clauses.contains(&n)),
+                        "unexpected BaseClause key {name:?} compat {compat}:\n{dump}"
+                    );
+                    assert_eq!(key.unaccounted(), Some(0), "{name:?} compat {compat}");
+                    assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}");
+                    base_clause_seen.insert(name.unwrap());
+                    continue;
+                }
                 if key.kind != SubstKind::DefaultArg {
                     continue;
                 }
-                let name =
-                    ast.decls.get(key.template).name().as_ident().map(|n| ast.symbols().as_str(n));
                 match name {
                     Some("UseUntainted") => {
                         assert_eq!(key.unaccounted(), Some(0), "UseUntainted compat {compat}");
                         assert_eq!(refs.subst_misses(id), 0, "UseUntainted compat {compat}");
+                        assert!(
+                            refs.subst_delegations(id)
+                                .iter()
+                                .all(|d| d.kind != SubstKind::BaseClause),
+                            "UseUntainted must stay pure without BaseClause delegation (compat {compat}):\n{dump}"
+                        );
                         untainted += 1;
                     }
+                    Some("UseLocalUntainted") => {
+                        assert_eq!(key.unaccounted(), Some(0), "UseLocalUntainted compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "UseLocalUntainted compat {compat}");
+                        local_untainted += 1;
+                    }
+                    Some(n) if delegated_tainted.iter().any(|(u, _)| *u == n) => {
+                        let target = delegated_tainted.iter().find(|(u, _)| *u == n).unwrap().1;
+                        assert_eq!(key.unaccounted(), Some(0), "{n} compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 0, "{n} compat {compat}:\n{dump}");
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::BaseClause
+                                    && decl_name(d.template) == Some(target)
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "{n} must delegate to linked BaseClause({target}) (compat {compat}):\n{dump}"
+                        );
+                        delegated_seen.insert(n);
+                    }
                     Some(n) if fail_closed.contains(&n) => {
-                        assert_eq!(key.unaccounted(), Some(1), "{n} compat {compat}");
-                        assert_eq!(refs.subst_misses(id), 1, "{n} compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(1), "{n} compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "{n} compat {compat}:\n{dump}");
                         closed_seen.insert(n);
                     }
                     _ => {}
                 }
             }
             assert_eq!(untainted, 1, "compat {compat}");
+            assert_eq!(local_untainted, 1, "compat {compat}");
+            assert_eq!(
+                delegated_seen.len(),
+                delegated_tainted.len(),
+                "compat {compat}: {delegated_seen:?}"
+            );
+            assert_eq!(
+                base_clause_seen.len(),
+                expected_base_clauses.len(),
+                "compat {compat}: {base_clause_seen:?}"
+            );
             assert_eq!(closed_seen.len(), fail_closed.len(), "compat {compat}: {closed_seen:?}");
         });
     }

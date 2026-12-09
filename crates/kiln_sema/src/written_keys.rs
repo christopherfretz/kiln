@@ -4093,6 +4093,9 @@ impl Sema<'_, '_> {
         }
         let pat = ast.instantiated_from(spec).filter(|&p| p != spec)?;
         let parent = ast.decls.get(spec).ctx()?;
+        if self.kind_of(parent) != DeclKind::CXXRecord {
+            return None;
+        }
         let (_, pinfo) = ast.spec_info(parent)?;
         if pinfo.kind == SpecKind::ExplicitSpecialization
             || ast.instantiated_from(pinfo.template).is_some()
