@@ -32977,3 +32977,174 @@ fn wp4843_member_template_default_dependent_nns_siblings() {
         });
     }
 }
+
+/// WP-5008: substitution-key headers print qualified names in dependent
+/// expressions once (never doubling namespace/class qualifiers) and never
+/// prepend a synthetic `(enclosing function)::` or template-owner scope to
+/// template parameters, while preserving header uniqueness across distinct
+/// namespaces, inline namespaces, and template/function-parameter closures.
+#[test]
+fn wp5008_subst_key_headers_no_doubled_qualifiers_or_template_parm_scopes() {
+    let repro = "\
+namespace lib {
+  template <class T> T &&declval();
+  template <class T> struct is_void { static constexpr bool value = false; };
+  template <bool B, class T = void> struct enable_if {};
+  template <class T> struct enable_if<true, T> { using type = T; };
+  template <class C> int f(C &&, typename enable_if<lib::is_void<decltype(declval<C>())>::value>::type * = nullptr) { return 1; }
+  int f(...) { return 2; }
+  int use() { return f(1); }
+}
+";
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(repro, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                dump.contains(
+                    "keys  key=deduce:lib::f(type-parameter-0-0 &&, typename lib::enable_if<(<dependent type>)lib::is_void<decltype(declval<type-parameter-0-0>())>::value, void>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows="
+                ),
+                "compat={compat}:\n{dump}"
+            );
+            assert!(!dump.contains("lib::lib::"), "compat={compat}:\n{dump}");
+            assert!(!dump.contains("(enclosing function)"), "compat={compat}:\n{dump}");
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty(), "compat={compat}");
+        });
+    }
+}
+
+/// WP-5008: nested namespaces, leading `::`, member templates, dependent
+/// member templates, namespace aliases, template-template parameters, and
+/// non-type template parameters print cleanly in substitution-key headers.
+#[test]
+fn wp5008_subst_key_headers_qualified_dependent_matrix() {
+    let matrix = "\
+template <class T> T &&global_dv();
+namespace a {
+  namespace b {
+    template <class T> T &&declval();
+    template <class T> struct is_void { static constexpr bool value = false; };
+    struct O {
+      template <class T> struct In { static constexpr bool value = false; };
+    };
+    template <class T> struct Outer {
+      template <class U> struct In { static constexpr bool value = false; };
+    };
+    template <template <class> class TT, class T> struct Apply { static constexpr bool value = false; };
+    template <int N> struct Val { static constexpr bool value = false; };
+  }
+  namespace alias = b;
+}
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+
+namespace a {
+  template <class C> int f_nested(C &&, typename enable_if<a::b::is_void<decltype(a::b::declval<C>())>::value>::type * = nullptr) { return 1; }
+  int f_nested(...) { return 2; }
+
+  template <class C> int f_root(C &&, typename enable_if<::a::b::is_void<decltype(::global_dv<C>())>::value>::type * = nullptr) { return 1; }
+  int f_root(...) { return 2; }
+
+  template <class C> int f_member(C &&, typename enable_if<b::O::In<C>::value>::type * = nullptr) { return 1; }
+  int f_member(...) { return 2; }
+
+  template <class C> int f_dep_member(C &&, typename enable_if<b::Outer<C>::template In<C>::value>::type * = nullptr) { return 1; }
+  int f_dep_member(...) { return 2; }
+
+  template <class C> int f_alias(C &&, typename enable_if<alias::is_void<C>::value>::type * = nullptr) { return 1; }
+  int f_alias(...) { return 2; }
+
+  template <template <class> class TT, class C> int f_ttp(C &&, typename enable_if<b::Apply<TT, C>::value>::type * = nullptr) { return 1; }
+  template <template <class> class TT> int f_ttp(...) { return 2; }
+
+  template <int N, class C> int f_nttp(C &&, typename enable_if<b::Val<N>::value>::type * = nullptr) { return 1; }
+  template <int N> int f_nttp(...) { return 2; }
+
+  int use() {
+    return f_nested(1) + f_root(1) + f_member(1) + f_dep_member(1)
+         + f_alias(1) + f_ttp<b::is_void>(1) + f_nttp<3>(1);
+  }
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(matrix, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for want in [
+                "a::f_nested(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<decltype(a::b::declval<type-parameter-0-0>())>::value, void>::type *)",
+                "a::f_root(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<decltype(::global_dv<type-parameter-0-0>())>::value, void>::type *)",
+                "a::f_member(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::O::In<type-parameter-0-0>::value, void>::type *)",
+                "a::f_dep_member(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::Outer<type-parameter-0-0>::template In<type-parameter-0-0>::value, void>::type *)",
+                "a::f_alias(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<type-parameter-0-0>::value, void>::type *)",
+                "a::f_ttp(type-parameter-0-1 &&, typename enable_if<(<dependent type>)a::b::Apply<template-parameter-0-0, type-parameter-0-1>::value, void>::type *)",
+                "a::f_nttp(type-parameter-0-1 &&, typename enable_if<(<dependent type>)a::b::Val<(int)value-parameter-0-0>::value, void>::type *)",
+            ] {
+                assert!(dump.contains(want), "compat={compat}: missing `{want}` in:\n{dump}");
+            }
+            for bad in
+                ["a::a::", "b::b::", "a::b::a::", "O::a::", "alias::a::", "(enclosing function)"]
+            {
+                assert!(!dump.contains(bad), "compat={compat}: unexpected `{bad}` in:\n{dump}");
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty(), "compat={compat}");
+        });
+    }
+}
+
+/// WP-5008: unqualified, partially qualified, and inline-namespace traits in
+/// dependent expressions keep their canonical semantic scope so distinct
+/// substitution-key headers never collide.
+#[test]
+fn wp5008_subst_key_headers_preserve_namespace_uniqueness() {
+    let uniqueness = "\
+struct Fixed { using type = int; };
+template <bool B, class F = Fixed, class D = typename F::type> struct Key {};
+namespace n1 {
+  template <class T> struct trait { static constexpr bool value = false; };
+  namespace sub { template <class T> struct inner { static constexpr bool value = false; }; }
+  inline namespace v1 { template <class T> struct ver { static constexpr bool value = false; }; }
+  inline namespace v2 { template <class T> struct ver { static constexpr bool value = false; }; }
+  template <class T> using U1 = Key<trait<T>::value>;
+  template <class T> using U2 = Key<sub::inner<T>::value>;
+  template <class T> using U3 = Key<v1::ver<T>::value>;
+  template <class T> using U4 = Key<v2::ver<T>::value>;
+}
+namespace n2 {
+  template <class T> struct trait { static constexpr bool value = false; };
+  namespace sub { template <class T> struct inner { static constexpr bool value = false; }; }
+  template <class T> struct ver { static constexpr bool value = false; };
+  template <class T> using U1 = Key<trait<T>::value>;
+  template <class T> using U2 = Key<sub::inner<T>::value>;
+  template <class T> using U3 = Key<ver<T>::value>;
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(uniqueness, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for want in [
+                "n1::trait<type-parameter-0-0>::value",
+                "n2::trait<type-parameter-0-0>::value",
+                "n1::sub::inner<type-parameter-0-0>::value",
+                "n2::sub::inner<type-parameter-0-0>::value",
+                "n1::v1::ver<type-parameter-0-0>::value",
+                "n1::v2::ver<type-parameter-0-0>::value",
+                "n2::ver<type-parameter-0-0>::value",
+            ] {
+                assert!(dump.contains(want), "compat={compat}: missing `{want}` in:\n{dump}");
+            }
+            assert!(
+                refs.duplicate_subst_headers(ast, sm, None).is_empty(),
+                "compat={compat}: duplicate headers in:\n{dump}"
+            );
+        });
+    }
+}

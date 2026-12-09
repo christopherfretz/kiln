@@ -213,9 +213,15 @@ impl<'s> DiagNames<'s> {
         crate::dump::AstNames {
             basename_locations: self.basename_locations,
             exact_floats: self.exact_floats,
+            key: self.key_arguments,
             subst_key_args: self.key_arguments,
             subst_names: self.subst_names,
             positional_template_parms: self.positional_arg_profiles,
+            expr_types: if self.key_arguments {
+                crate::types::PrintOptions::CANONICAL
+            } else {
+                names.expr_types
+            },
             ..names
         }
     }
@@ -709,7 +715,10 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
-        if self.key_arguments && self.key_expression_names().write_subst_scoped_decl(decl, out) {
+        if self.key_arguments
+            && scoped
+            && self.key_expression_names().write_subst_scoped_decl(decl, out)
+        {
             return;
         }
         let k = self.ast.decls.get(decl).kind();
@@ -747,6 +756,10 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn key_arguments(&self) -> bool {
+        self.key_arguments
+    }
+
+    fn key_nns(&self) -> bool {
         self.key_arguments
     }
 
