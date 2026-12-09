@@ -1510,4 +1510,250 @@ impl TypeContext {
             _ => None,
         }
     }
+
+    /// Canonicalizes `q` like [`Self::canonical`] — stripping use-site sugar
+    /// (typedefs, alias specializations, parameter decl names) so
+    /// `self.canonical(result) == self.canonical(q)` — while preserving
+    /// non-type template argument expressions (`ArgView::Expr { expr, profile }`)
+    /// instead of collapsing them to bare `ArgView::Profile` (WP-4824).
+    pub fn canonical_keeping_arg_exprs(&mut self, q: QualType) -> QualType {
+        self.canonical_keeping_arg_exprs_in(q, 0)
+    }
+
+    fn canonical_keeping_arg_exprs_in(&mut self, q: QualType, depth: u32) -> QualType {
+        if depth >= 64
+            || !self
+                .qflags(q)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        {
+            return self.canonical(q);
+        }
+        let cv = q.quals();
+        let inner = match self.view(q.ty()) {
+            TypeView::Typedef { underlying: named, .. }
+            | TypeView::Using { underlying: named, .. }
+            | TypeView::Elaborated { named, .. }
+            | TypeView::Paren(named)
+            | TypeView::SubstTemplateTypeParm { replacement: named, .. }
+            | TypeView::InjectedClassName { injected: named, .. }
+            | TypeView::Decayed { adjusted: named, .. }
+            | TypeView::Attributed { equivalent: named, .. }
+            | TypeView::TemplateSpecialization { underlying: Some(named), .. }
+            | TypeView::PackIndexing { selected: Some(named), .. }
+            | TypeView::UnaryTransform { result: Some(named), .. }
+            | TypeView::Auto { deduced: Some(named), .. }
+            | TypeView::DeducedTemplateSpecialization { deduced: Some(named), .. }
+            | TypeView::Splice { designated: Some(named), .. } => {
+                self.canonical_keeping_arg_exprs_in(named, depth + 1)
+            }
+            TypeView::TypeOf { underlying: Some(named), unqual, .. } => {
+                let c = self.canonical_keeping_arg_exprs_in(named, depth + 1);
+                if unqual { self.typeof_unqual_strip(c) } else { c }
+            }
+            TypeView::Decltype { underlying, .. }
+                if !matches!(self.view(self.canonical(q).ty()), TypeView::DependentDecltype(_)) =>
+            {
+                self.canonical_keeping_arg_exprs_in(underlying, depth + 1)
+            }
+            TypeView::QualifiedArray { quals, base } => {
+                let inner = self.canonical_keeping_arg_exprs_in(QualType::unqual(base), depth + 1);
+                return self.qualify(inner, quals | cv);
+            }
+            TypeView::TemplateSpecialization { name, args, underlying: None, .. } => {
+                let cn = self.canonical_template_name_keeping_arg_exprs(name, depth + 1);
+                let ca = self.canonical_args_keeping_exprs(args, depth + 1);
+                self.template_specialization(cn, ca, None, false)
+            }
+            TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
+                let ck = Self::canonical_keyword(keyword);
+                let cn = self.canonical_nns_keeping_arg_exprs(nns, depth + 1);
+                let ca = self.canonical_args_keeping_exprs(args, depth + 1);
+                self.dependent_template_specialization(ck, cn, name, ca)
+            }
+            TypeView::DependentName { keyword, nns, name } => {
+                let ck = Self::canonical_keyword(keyword);
+                let cn = self.canonical_nns_keeping_arg_exprs(nns, depth + 1);
+                self.dependent_name(ck, cn, name)
+            }
+            _ => self.canonical_compound_keeping_arg_exprs(q, depth + 1),
+        };
+        self.qualify(inner, cv)
+    }
+
+    fn canonical_compound_keeping_arg_exprs(&mut self, q: QualType, depth: u32) -> QualType {
+        match self.view(q.ty()) {
+            TypeView::Pointer(t) => {
+                let c = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.pointer_to(c)
+            }
+            TypeView::LValueRef(t) => {
+                let c = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.lvalue_ref_to(c)
+            }
+            TypeView::RValueRef(t) => {
+                let c = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.rvalue_ref_to(c)
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                let cp = self.canonical_keeping_arg_exprs_in(pointee, depth);
+                let cc = self.canonical_keeping_arg_exprs_in(QualType::unqual(class), depth).ty();
+                self.member_pointer(cp, cc)
+            }
+            TypeView::ConstantArray(a) => {
+                let ce = self.canonical_keeping_arg_exprs_in(a.elem, depth);
+                self.constant_array(ce, a.size, None)
+            }
+            TypeView::IncompleteArray(e) => {
+                let ce = self.canonical_keeping_arg_exprs_in(e, depth);
+                self.incomplete_array(ce)
+            }
+            TypeView::VariableArray { elem, size } => {
+                let ce = self.canonical_keeping_arg_exprs_in(elem, depth);
+                self.variable_array(ce, size)
+            }
+            TypeView::DependentSizedArray { elem, size } => {
+                let ce = self.canonical_keeping_arg_exprs_in(elem, depth);
+                Self::uq(self.dsa_rebuild(q.ty(), ce, size))
+            }
+            TypeView::Complex(t) => {
+                let c = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.complex(c)
+            }
+            TypeView::Atomic(t) => {
+                let c = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.atomic(c)
+            }
+            TypeView::PackExpansion { pattern, num_expansions } => {
+                let cp = self.canonical_keeping_arg_exprs_in(pattern, depth);
+                self.pack_expansion(cp, num_expansions)
+            }
+            TypeView::Function(p) => {
+                let cret = self.canonical_keeping_arg_exprs_in(p.ret(), depth);
+                let orig_params = self.params(&p).to_vec();
+                let cparams: Vec<QualType> = orig_params
+                    .into_iter()
+                    .map(|t| self.canonical_keeping_arg_exprs_in(t, depth).without_quals())
+                    .collect();
+                let cinfo = p.info().with_trailing_return(false);
+                let cexc = self.canonical_exc(self.exc_spec(&p));
+                self.function(cret, &cparams, cinfo, cexc)
+            }
+            TypeView::UnaryTransform { kind, base, result: None } => {
+                let cb = self.canonical_keeping_arg_exprs_in(base, depth);
+                self.unary_transform(kind, cb, None)
+            }
+            TypeView::TypeOf { operand: TypeOfOperand::Type(t), underlying: None, unqual } => {
+                let ct = self.canonical_keeping_arg_exprs_in(t, depth);
+                self.typeof_type(ct, unqual)
+            }
+            TypeView::Auto { keyword, deduced: None, concept, args, pack } => {
+                let ca = args.map(|l| self.canonical_args_keeping_exprs(l, depth));
+                self.auto_type(keyword, None, concept, ca, pack)
+            }
+            TypeView::Vector { elem, count, kind, .. } => {
+                let ce = self.canonical_keeping_arg_exprs_in(elem, depth);
+                self.vector(ce, count, kind)
+            }
+            TypeView::ExtQual { base, word } => {
+                let cb = self.canonical_keeping_arg_exprs_in(base, depth);
+                self.ext_qual(cb, word)
+            }
+            _ => self.canonical(q.without_quals()),
+        }
+    }
+
+    fn canonical_nns_keeping_arg_exprs(&mut self, n: NnsId, depth: u32) -> NnsId {
+        use super::nns::Nns;
+        if depth >= 64 {
+            return self.canonical_nns(n);
+        }
+        match self.nns_view(n) {
+            Nns::Type { ty, .. } => {
+                let c = self.canonical_keeping_arg_exprs_in(ty, depth);
+                let rebuilt = match self.view(c.ty()) {
+                    TypeView::DependentName { nns, name, .. } => Nns::Identifier {
+                        prefix: Some(self.canonical_nns_keeping_arg_exprs(nns, depth + 1)),
+                        name,
+                    },
+                    _ => Nns::Type { prefix: None, ty: c, template_kw: false },
+                };
+                self.nns(rebuilt)
+            }
+            Nns::Identifier { prefix, name } => {
+                let prefix = prefix.map(|p| self.canonical_nns_keeping_arg_exprs(p, depth + 1));
+                self.nns(Nns::Identifier { prefix, name })
+            }
+            _ => self.canonical_nns(n),
+        }
+    }
+
+    fn canonical_template_name_keeping_arg_exprs(
+        &mut self,
+        n: TemplateNameId,
+        depth: u32,
+    ) -> TemplateNameId {
+        if depth >= 64 {
+            return self.canonical_template_name(n);
+        }
+        match self.template_name_view(n) {
+            TemplateName::Qualified { underlying, .. }
+            | TemplateName::SubstTemplateTemplateParm { replacement: underlying, .. }
+            | TemplateName::Using { underlying, .. } => {
+                self.canonical_template_name_keeping_arg_exprs(underlying, depth + 1)
+            }
+            TemplateName::DependentIdentifier { nns, name } => {
+                let cn = self.canonical_nns_keeping_arg_exprs(nns, depth + 1);
+                self.template_name(TemplateName::DependentIdentifier { nns: cn, name })
+            }
+            TemplateName::DependentOperator { nns, op } => {
+                let cn = self.canonical_nns_keeping_arg_exprs(nns, depth + 1);
+                self.template_name(TemplateName::DependentOperator { nns: cn, op })
+            }
+            _ => self.canonical_template_name(n),
+        }
+    }
+
+    fn canonical_args_keeping_exprs(&mut self, l: ArgListId, depth: u32) -> ArgListId {
+        let orig = self.args(l).to_vec();
+        let mut out = Vec::with_capacity(orig.len());
+        let mut changed = false;
+        for a in orig {
+            let ca = self.canonical_arg_keeping_exprs(a, depth);
+            changed |= ca != a;
+            out.push(ca);
+        }
+        if changed { self.arg_list(&out) } else { l }
+    }
+
+    fn canonical_arg_keeping_exprs(
+        &mut self,
+        a: super::args::TemplateArg,
+        depth: u32,
+    ) -> super::args::TemplateArg {
+        use super::args::{ArgView, TemplateArg};
+        if depth >= 64 {
+            return self.canonical_arg(a);
+        }
+        match a.view() {
+            ArgView::Type(q) => TemplateArg::ty(self.canonical_keeping_arg_exprs_in(q, depth)),
+            ArgView::Value { ty, value } => {
+                let key = self.reflection_arg_key(value);
+                TemplateArg::value(self.canonical_keeping_arg_exprs_in(ty, depth), key)
+            }
+            ArgView::Template(n) => {
+                TemplateArg::template(self.canonical_template_name_keeping_arg_exprs(n, depth))
+            }
+            ArgView::TemplateExpansion { name, num_expansions } => TemplateArg::template_expansion(
+                self.canonical_template_name_keeping_arg_exprs(name, depth),
+                num_expansions,
+            ),
+            ArgView::Expr { expr, profile } => TemplateArg::expr(expr, profile),
+            ArgView::Profile(p) => match self.profile_expr(p) {
+                Some(expr) => TemplateArg::expr(expr, Some(p)),
+                None => a,
+            },
+            ArgView::Null => a,
+            ArgView::Pack(l) => TemplateArg::pack(self.canonical_args_keeping_exprs(l, depth + 1)),
+        }
+    }
 }

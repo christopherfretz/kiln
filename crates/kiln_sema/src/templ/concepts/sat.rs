@@ -922,7 +922,12 @@ impl Sema<'_, '_> {
             return false;
         }
         let loc = self.begin_loc(e);
-        let r = self.constraint_subst(entity, levels, loc, |sub| sub.expr(e).ok());
+        // Atomic constraints are manifestly constant-evaluated ([expr.const]/22,
+        // [temp.constr.atomic]/3; clang `CheckConstraintSatisfaction`'s
+        // `ConstantEvaluated` context): substitute in constant-evaluated context
+        // so neither shared nor dependent-rebuilt immediate calls in unselected
+        // branches are treated as immediate invocations.
+        let r = self.constraint_subst(entity, levels, loc, |sub| sub.constant_operand(e).ok());
         let Some((r, st)) = r else {
             return false;
         };

@@ -3665,3 +3665,110 @@ fn debug_template_name_bound() {
         assert_eq!(ir.contains("name: \"g\""), over);
     }
 }
+
+/// WP-4864, WP-4887: in libstdc++ `std::_Rb_tree::_M_get_insert_hint_unique_pos`,
+/// non-dependent `_Res(0, _M_rightmost())` / `_Res(0, ...)` direct-inits must
+/// call the non-template `std::pair(const T1&, const T2&)` constructor rather
+/// than re-resolving on the already-converted `_Base_ptr` operand and calling
+/// the constrained forwarding template `pair<const _Base_ptr&, _Base_ptr&>(U1&&, U2&&)`.
+#[test]
+fn libstdcxx_map_insert_hint_pair_ctor_ir() {
+    let d = scratch("wp4887-map-pair-ctor-ir");
+    std::fs::write(
+        d.join("map_hint.cpp"),
+        "#include <map>\n\
+         #include <string>\n\
+         #ifdef __GLIBCXX__\n\
+         void insert_hint(std::map<std::string, int> &m,\n\
+                          const std::pair<const std::string, int> &v,\n\
+                          const std::string &k) {\n\
+           m.insert(m.end(), v);\n\
+           m.emplace_hint(m.end(), k, 42);\n\
+         }\n\
+         #endif\n",
+    )
+    .unwrap();
+
+    let pair_ctor_calls = |ir: &str| -> Vec<String> {
+        let mut in_fn = false;
+        let mut calls = Vec::new();
+        for line in ir.lines() {
+            if line.starts_with("define ") && line.contains("29_M_get_insert_hint_unique_pos") {
+                in_fn = true;
+                continue;
+            }
+            if in_fn {
+                if line.starts_with('}') {
+                    break;
+                }
+                if let Some(pos) = line.find("@_ZNSt4pairIPSt18_Rb_tree_node_baseS1_EC2") {
+                    let sym = &line[pos..];
+                    let end = sym.find(['(', ' ', ',']).unwrap_or(sym.len());
+                    calls.push(sym[..end].to_owned());
+                }
+            }
+        }
+        calls
+    };
+
+    for (compat, oracle) in
+        [("-fclang-compat=19", "clang++-19"), ("-fclang-compat=22", "clang++-22")]
+    {
+        let o = kiln_in(
+            &d,
+            &[
+                "-std=c++20",
+                "-stdlib=libstdc++",
+                compat,
+                "-S",
+                "-emit-llvm",
+                "-O0",
+                "-o",
+                "-",
+                "map_hint.cpp",
+            ],
+        );
+        assert_eq!(o.status.code(), Some(0), "{compat}: {}", text(&o.stderr));
+        let ir = text(&o.stdout);
+        if !ir.contains("29_M_get_insert_hint_unique_pos") {
+            eprintln!("skipping ({compat}): libstdc++ _M_get_insert_hint_unique_pos not present");
+            return;
+        }
+        let got = pair_ctor_calls(&ir);
+        assert!(
+            got.iter().any(|s| s.starts_with("@_ZNSt4pairIPSt18_Rb_tree_node_baseS1_EC2ERKS1_S4_")),
+            "{compat}: expected non-template std::pair(const _Base_ptr&, const _Base_ptr&) call in _M_get_insert_hint_unique_pos, got:\n{got:#?}"
+        );
+        assert!(
+            !got.iter()
+                .any(|s| s.starts_with("@_ZNSt4pairIPSt18_Rb_tree_node_baseS1_EC2IRKS1_RS1_")),
+            "{compat}: unexpected template std::pair<const _Base_ptr&, _Base_ptr&>(U1&&, U2&&) call in _M_get_insert_hint_unique_pos:\n{got:#?}"
+        );
+        assert!(
+            !ir.contains("@_ZNSt4pairIPSt18_Rb_tree_node_baseS1_EC2IRKS1_RS1_"),
+            "{compat}: unexpected definition/reference of template std::pair<const _Base_ptr&, _Base_ptr&> ctor in IR"
+        );
+        if have(oracle) {
+            let co = Command::new(oracle)
+                .args([
+                    "-std=c++20",
+                    "-stdlib=libstdc++",
+                    "-S",
+                    "-emit-llvm",
+                    "-O0",
+                    "-o",
+                    "-",
+                    "map_hint.cpp",
+                ])
+                .current_dir(&d)
+                .output()
+                .unwrap();
+            assert_eq!(co.status.code(), Some(0), "{oracle}: {}", text(&co.stderr));
+            let want = pair_ctor_calls(&text(&co.stdout));
+            assert_eq!(
+                got, want,
+                "{compat}: std::pair ctor calls in _M_get_insert_hint_unique_pos differ from {oracle}"
+            );
+        }
+    }
+}

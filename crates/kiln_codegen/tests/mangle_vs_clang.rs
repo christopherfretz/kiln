@@ -1351,3 +1351,99 @@ fn wp4350_wp4351_match_clang22_on_both_arches() {
         }
     }
 }
+
+/// WP-4861, [expr.prim.lambda.closure], Itanium C++ ABI §5.1.8: closures in a
+/// namespace share one numbering stream keyed by the namespace's primary
+/// (first) declaration, unwrapping transparent `LinkageSpec` and `Export`
+/// blocks, across both compat 19 and compat 22 and both target architectures.
+#[test]
+fn wp4861_namespace_and_reopened_namespace_closures_have_distinct_names() {
+    // 1. Single namespace with `extern "C++"` alias: matches clang 19 and
+    //    avoids clang 22's collision at `_ZNK1NUlvE_clEv`.
+    let single_ns = include_str!(
+        "../../../tests/conformance/expr.prim.lambda/alias-linkage-spec-namespace-collision-run.cpp"
+    );
+    for &(triple, arch) in TRIPLES {
+        let clang19 = clang_names_src("clang++-19", single_ns, triple).map(|r| r.expect("clang19"));
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(single_ns, arch, compat).expect("kiln compile");
+            assert!(
+                symbols.contains("_ZNK1NUlvE_clEv") && symbols.contains("_ZNK1NUlvE0_clEv"),
+                "single-namespace [{triple}] compat {compat}: expected both closure symbols in {symbols:?}"
+            );
+            if compat == 19
+                && let Some(ref c19) = clang19
+            {
+                assert_eq!(
+                    &symbols, c19,
+                    "single-namespace [{triple}] compat 19 should match clang++-19"
+                );
+            }
+        }
+    }
+
+    // 2. Reopened namespace + `extern "C++"` alias (distinct symbols at both
+    //    compat 19 and compat 22).
+    let reopened_alias = r#"
+namespace N { template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } }; }
+namespace N { extern "C++" { template<class T> using LA = decltype([]{ return 2; }); } }
+template<class U> int tf() { return N::LA<U>{}(); }
+int entry() { return N::A<>{}.f() * 10 + tf<int>(); }
+"#;
+    // 3. Reopened namespace without alias (distinct symbols at both compat 19
+    //    and compat 22).
+    let reopened_plain = r"
+namespace N { template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } }; }
+namespace N { template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } }; }
+int entry() { return N::A<>{}.f() * 10 + N::B<>{}.f(); }
+";
+    for (label, src) in [("reopened-alias", reopened_alias), ("reopened-plain", reopened_plain)] {
+        for &(_, arch) in TRIPLES {
+            for compat in [19, 22] {
+                let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+                assert!(
+                    symbols.contains("_ZNK1NUlvE_clEv") && symbols.contains("_ZNK1NUlvE0_clEv"),
+                    "{label} [{arch:?}] compat {compat}: expected both closure symbols in {symbols:?}"
+                );
+            }
+        }
+    }
+
+    // 4. Reopened inline, nested (`A::B`), and anonymous namespaces, plus a
+    //    variable template in a reopened namespace using an `extern "C++"`
+    //    NTTP-lambda alias from an earlier reopening.
+    let extra = r#"
+template<auto F> struct Box { static int get() { return F(); } };
+namespace O { inline namespace I { template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } }; } }
+namespace O { inline namespace I { template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } }; } }
+namespace P { namespace Q { template<class T = decltype([]{ return 1; })> struct A { int f() { return T{}(); } }; } }
+namespace P::Q { template<class T = decltype([]{ return 2; })> struct B { int f() { return T{}(); } }; }
+namespace { template<class T = decltype([]{ return 1; })> struct AnonA { int f() { return T{}(); } }; }
+namespace { template<class T = decltype([]{ return 2; })> struct AnonB { int f() { return T{}(); } }; }
+namespace V { extern "C++" { template<class T> using LB = Box<[]{ return 3; }>; } }
+namespace V { template<class T> inline auto vt = LB<T>{}; }
+int entry() {
+  return O::A<>{}.f() + O::B<>{}.f() + P::Q::A<>{}.f() + P::Q::B<>{}.f()
+       + AnonA<>{}.f() + AnonB<>{}.f() + V::vt<int>.get();
+}
+"#;
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(extra, arch, compat).expect("kiln compile");
+            for expected in [
+                "_ZNK1O1IUlvE_clEv",
+                "_ZNK1O1IUlvE0_clEv",
+                "_ZNK1P1QUlvE_clEv",
+                "_ZNK1P1QUlvE0_clEv",
+                "_ZNK12_GLOBAL__N_1UlvE_clEv",
+                "_ZNK12_GLOBAL__N_1UlvE0_clEv",
+                "_ZNK1V2vtIiEMUlvE_clEv",
+            ] {
+                assert!(
+                    symbols.contains(expected),
+                    "extra [{arch:?}] compat {compat}: missing {expected} in {symbols:?}"
+                );
+            }
+        }
+    }
+}

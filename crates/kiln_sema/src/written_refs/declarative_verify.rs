@@ -111,6 +111,99 @@ impl Sema<'_, '_> {
 
         self.check_instantiation_refs(&by_name);
         self.check_unqualified_redecl_refs(&by_name);
+        self.check_enclosing_extents();
+    }
+
+    /// Checks the `spec/ast.md` §18.3 invariant that every written-reference
+    /// row's `enclosing` declaration lexically contains the row (never an
+    /// unrelated declaration or an implicit template instantiation without
+    /// source text of its own).
+    fn check_enclosing_extents(&self) {
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        let sm = self.diags.sm();
+        for (id, r) in refs.iter() {
+            let Some(enclosing) = r.enclosing else { continue };
+            if enclosing == ast.tu {
+                continue;
+            }
+            let loc = r.range.lo;
+            if !loc.is_valid()
+                || self.unrecorded_declarative_site(loc)
+                || self.carried_declarative_site(loc)
+            {
+                continue;
+            }
+            let mut extents = ast.decl_extents.rows_of(enclosing).peekable();
+            if extents.peek().is_none() {
+                // An implicit template instantiation has no source text of its
+                // own and can never enclose a written reference (§18.3).
+                let is_implicit_inst = ast
+                    .spec_info(enclosing)
+                    .is_some_and(|(_, i)| i.kind == SpecKind::ImplicitInstantiation)
+                    || (ast.instantiated_from(enclosing).is_some_and(|p| p != enclosing)
+                        && !ast.decls.get(enclosing).has(DeclFlags::IMPLICIT));
+                if is_implicit_inst {
+                    let at = sm.spelling_loc(loc);
+                    let msg = format!(
+                        "entry {} ({}) has implicit instantiation {} as enclosing",
+                        id.index(),
+                        r.role.spelling(),
+                        enclosing.index(),
+                    );
+                    self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                }
+                continue;
+            }
+            let mut comparable = false;
+            let mut contained = false;
+            for extent in extents {
+                if !extent.full.lo.is_valid() || !extent.full.hi.is_valid() {
+                    continue;
+                }
+                if self.loc_in_enclosing_extent(loc, extent) {
+                    contained = true;
+                    break;
+                }
+                let exp_lo = sm.expansion_loc(extent.full.lo);
+                let exp_hi = sm.expansion_span(extent.full.hi).hi;
+                if sm.same_entry_distance(exp_lo, exp_hi).is_some() {
+                    comparable = true;
+                }
+            }
+            if comparable && !contained {
+                let at = sm.spelling_loc(loc);
+                let msg = format!(
+                    "entry {} ({}) at {} lies outside enclosing declaration {}",
+                    id.index(),
+                    r.role.spelling(),
+                    loc.to_raw(),
+                    enclosing.index(),
+                );
+                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            }
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: diagnostic verifier checks physical include containment"
+    )]
+    fn loc_in_enclosing_extent(&self, loc: Loc, extent: &DeclExtent) -> bool {
+        if self.in_declarative_extent(loc, extent) {
+            return true;
+        }
+        let sm = self.diags.sm();
+        let mut cur = sm.include_loc(sm.expansion_loc(loc));
+        let mut depth = 0;
+        while cur.is_valid() && depth < 64 {
+            if self.in_declarative_extent(cur, extent) {
+                return true;
+            }
+            cur = sm.include_loc(sm.expansion_loc(cur));
+            depth += 1;
+        }
+        false
     }
 
     fn check_unqualified_redecl_refs(&self, by_name: &FxHashMap<Loc, Vec<WrittenRefId>>) {

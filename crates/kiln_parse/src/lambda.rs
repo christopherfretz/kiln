@@ -72,7 +72,9 @@ impl Parser<'_, '_> {
         // (WP-4097).
         let saved_late = std::mem::take(&mut self.late);
         let saved_late_fn = std::mem::take(&mut self.late_fn);
+        let saved_exc = std::mem::replace(&mut self.in_exception_decl, false);
         let r = self.parse_lambda_expr_inner();
+        self.in_exception_decl = saved_exc;
         self.late_fn = saved_late_fn;
         self.late = saved_late;
         self.template_decl_kind = saved_tmpl_kind;

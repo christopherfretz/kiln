@@ -512,11 +512,13 @@ impl Substituter<'_, '_, '_> {
         // is reported, as expanding reports it. Nor does it record into a
         // substitution key's scope (spec/ast.md §18.14.3): an empty
         // expansion substitutes no name.
+        let saved_uses = self.sema.take_pending_uses();
         let held = self.sema.open_capture(true);
         self.sema.key_scope_suspend_empty_sweep();
         let swept = f(self);
         self.sema.key_scope_resume();
         drop(self.sema.close_capture(held));
+        self.sema.restore_pending_uses_discarding(saved_uses);
         if let Some((n, second, loc)) = self.pack.sweep_mismatch.take() {
             self.pack = PackState { ellipsis, expanding: Some((0, name)), ..PackState::default() };
             let saved_index = self.pack_index.replace(0);
@@ -974,7 +976,7 @@ impl Substituter<'_, '_, '_> {
         let n = *self.sema.ast.exprs.get(e);
         let pattern = ExprId::from_raw(n.a()).ok_or(SubstFail)?;
         let index = ExprId::from_raw(n.b()).ok_or(SubstFail)?;
-        let index = self.expr(index)?;
+        let index = self.constant_operand(index)?;
         if self.sema.expr_is_value_dependent(index) {
             let p = self.kept_pack_pattern(|s| s.expr(pattern))?;
             return Ok(self.sema.act_pack_indexing(p, loc, index, end));
@@ -1017,7 +1019,7 @@ impl Substituter<'_, '_, '_> {
         index: ExprId,
         loc: Loc,
     ) -> SubstResult<QualType> {
-        let index = self.expr(index)?;
+        let index = self.constant_operand(index)?;
         if self.sema.expr_is_value_dependent(index) {
             let p = self.kept_pack_pattern(|s| s.element_ty(pattern, loc))?;
             let at = self.sema.begin_loc(index);

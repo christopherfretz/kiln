@@ -386,7 +386,7 @@ static_assert(alignof(typename [: saved :]) == 16);
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")]
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5"), Some("6")]
             .map(|policy| with_identity_component(&pch, "Itanium closure numbering", policy));
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
@@ -1408,6 +1408,299 @@ void later();
         assert_eq!(order.locus_order(later, plain_udir), Some(Ordering::Greater));
         assert_eq!(order.locus_order(plain_udir, after_pch), Some(Ordering::Less));
         assert_eq!(order.locus_order(after_pch, plain_udir), Some(Ordering::Greater));
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4856 (`[namespace.udecl]/1`, `[temp.variadic]/5`): a pack-expanded
+    /// `using typename Ts::In...;` in a header class template survives a PCH
+    /// snapshot round-trip, instantiating for pack sizes 0, 1, and 2 (same
+    /// alias / diamond base) with identical written-refs and reporting the
+    /// empty-pack diagnostic when a deferred member referencing `In` is
+    /// instantiated in the consumer.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end PCH snapshot round-trip, written-refs, and empty-pack error test"
+    )]
+    fn pack_using_typename_round_trip() {
+        const HDR: &str = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+  };
+};
+struct Shared {
+  static constexpr int k = 42;
+  template <class U> struct Rebind { static constexpr int m = sizeof(U) + k; };
+};
+struct A1 { using In = Shared; int f(int x) { return x + 1; } };
+struct A2 { using In = Shared; int f(double x) { return int(x) + 2; } };
+template <class... Ts> struct Box : Ts... {
+  using typename Ts::In...;
+  static constexpr int w = In::k;
+  In x{};
+  In id(In a) { return a; }
+  using Alias = In;
+  template <class U, int N = In::k> struct M { static constexpr int v = N; };
+  template <class U, int N = In::template Rebind<U>::m> struct M2 {
+    static constexpr int v = N;
+  };
+};
+template <class... Ts> struct EmptyOk : Ts... {
+  using typename Ts::In...;
+  int a = 1;
+  int use_in() { return In::k; }
+};
+template <class... Ts> struct Mixed : Ts... {
+  using typename Ts::In...;
+  using Ts::f...;
+  static constexpr int w = In::k;
+};
+";
+        const MAIN: &str = "\
+static_assert(Box<Base>::w == 7);
+static_assert(Box<Base>::M<int>::v == 7);
+static_assert(Box<Base>::M2<int>::v == 7 + sizeof(int));
+static_assert(Box<A1, A2>::w == 42);
+static_assert(Mixed<A1, A2>::w == 42);
+int use() {
+  Box<Base> b;
+  Base::In y = b.id(b.x);
+  (void)y;
+  EmptyOk<> e;
+  Mixed<A1, A2> m;
+  return e.a + m.f(1) + m.f(1.0);
+}
+";
+        const EMPTY_ERR: &str = "int bad() { EmptyOk<> e; return e.use_in(); }\n";
+
+        let d = scratch("wp4856-pack-using-typename-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+        std::fs::write(d.join("err.cpp"), EMPTY_ERR).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH written-refs differs from direct");
+
+        let err_run = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "err.cpp",
+            ],
+        );
+        assert_eq!(err_run.code, 1, "expected empty-pack error:\n{}", err_run.stderr);
+        assert_eq!(note(&err_run), USED, "{}", err_run.stderr);
+        assert!(
+            err_run
+                .stderr
+                .contains("error: member using declaration 'In' instantiates to an empty pack"),
+            "unexpected error:\n{}",
+            err_run.stderr
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4885 (`[temp.dep.type]/1-2`, `[temp.res.general]`, `[namespace.udecl]/1`,
+    /// `[temp.variadic]/5`): out-of-line member definitions whose return type,
+    /// parameter type, static data member type, or nested qualifier writes
+    /// `typename Box<T>::In` / `typename PBox<Ts...>::In` for an
+    /// `UnresolvedUsingTypename` member survive a PCH snapshot round-trip and
+    /// preserve written-refs equivalence with direct inclusion.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end PCH snapshot round-trip, written-refs equality, and empty-pack error"
+    )]
+    fn out_of_line_using_typename_pch_snapshot() {
+        const HDR: &str = "\
+struct Base {
+  struct In {
+    static constexpr int k = 7;
+    struct Sub { int d = 13; };
+    template <class U> struct Rebind { using type = U; int m = 42; };
+    int v = 7;
+  };
+};
+struct Shared {
+  struct Sub { int d = 13; };
+  int v = 42;
+};
+struct A1 { using In = Shared; };
+struct A2 { using In = Shared; };
+template <class T> struct Box : T {
+  using typename T::In;
+  In g(In);
+  const In& ref(const In&);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+  template <class U> typename In::template Rebind<U> rb(U);
+};
+template <class T> typename Box<T>::In Box<T>::g(typename Box<T>::In a) { return a; }
+template <class T>
+const typename Box<T>::In& Box<T>::ref(const typename Box<T>::In& a) { return a; }
+template <class T> typename Box<T>::In Box<T>::s{};
+template <class T>
+typename Box<T>::In::Sub Box<T>::sub(typename Box<T>::In::Sub a) { return a; }
+template <class T>
+template <class U>
+typename Box<T>::In::template Rebind<U> Box<T>::rb(U) { return {}; }
+template <class... Ts> struct PBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+  static In s;
+  typename In::Sub sub(typename In::Sub);
+};
+template <class... Ts>
+typename PBox<Ts...>::In PBox<Ts...>::g(typename PBox<Ts...>::In a) { return a; }
+template <class... Ts> typename PBox<Ts...>::In PBox<Ts...>::s{};
+template <class... Ts>
+typename PBox<Ts...>::In::Sub PBox<Ts...>::sub(typename PBox<Ts...>::In::Sub a) { return a; }
+template <class... Ts> struct EmptyBox : Ts... {
+  using typename Ts::In...;
+  In g(In);
+};
+template <class... Ts>
+typename EmptyBox<Ts...>::In EmptyBox<Ts...>::g(In a) { return a; }
+";
+        const MAIN: &str = "\
+int use() {
+  Box<Base> b;
+  auto x = b.g(Box<Base>::s);
+  auto& r = b.ref(x);
+  auto sub = b.sub({});
+  auto rb = b.rb(1);
+  PBox<Base> p1;
+  PBox<A1, A2> p2;
+  auto px = p1.g(PBox<Base>::s);
+  auto py = p2.g(PBox<A1, A2>::s);
+  auto psub = p2.sub({});
+  return r.v + sub.d + rb.m + px.v + py.v + psub.d;
+}
+";
+        const EMPTY_ERR: &str = "EmptyBox<> bad;\n";
+
+        let d = scratch("wp4885-out-of-line-using-typename-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+        std::fs::write(d.join("err.cpp"), EMPTY_ERR).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH written-refs differs from direct");
+
+        let err_run = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "err.cpp",
+            ],
+        );
+        assert_eq!(err_run.code, 1, "expected empty-pack error:\n{}", err_run.stderr);
+        assert_eq!(note(&err_run), USED, "{}", err_run.stderr);
+        assert!(
+            err_run
+                .stderr
+                .contains("error: member using declaration 'In' instantiates to an empty pack"),
+            "unexpected error:\n{}",
+            err_run.stderr
+        );
 
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2904,6 +3197,349 @@ int main() { return from_header() + rec<long>(); }
             use_err.contains("': snapshot matches; restoring it"),
             "expected snapshot restore:\n{use_err}"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const WP4832_PCH_H: &str = "\
+consteval int ce(int x) { return x; }
+namespace A {
+  template<class T> constexpr int f(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> int rt_f(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> int g(T x) { return x + 10; }
+  template<class T> constexpr int a(T x) { return ce(x); }
+}
+namespace B {
+  template<class T, class U> constexpr int f(T, U) { return 2; }
+  template<class T, class U> int rt_f(T, U) { return 2; }
+  template<class T, class U> int g(T x, U y) { return x + int(y) + 20; }
+  template<class T, class U> constexpr int a(T, U) { return 2; }
+}
+using namespace A; using namespace B;
+template<class P> constexpr P use_f() { P p = &f<int>; return p; }
+template<class P> P use_rt_f() { P p = &rt_f<int>; return p; }
+template<class P> P use_g() { P p = &g<int>; return p; }
+template<class P> constexpr P use_a() { P p = &a<int>; return p; }
+";
+
+    /// WP-4832: retargeting an early-resolved `&f<int>` restored from a PCH
+    /// snapshot must not instantiate the early specialization's definition
+    /// (constexpr or non-constexpr), while a non-retargeted `&g<int>` is still
+    /// odr-used, instantiated, and linked/run cleanly.
+    #[test]
+    fn pch_snapshot_retargeted_template_id_not_instantiated() {
+        let d = scratch("wp4832-over-over-retarget-pch");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(d.join("h.h"), WP4832_PCH_H).unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "static_assert(use_f<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(use_a<int(*)(int, long)>()(1, 2L) == 2);\n\
+             int main() {\n\
+               if (use_f<int(*)(int, long)>()(1, 2L) != 2) return 1;\n\
+               if (use_rt_f<int(*)(int, long)>()(1, 2L) != 2) return 2;\n\
+               if (use_g<int(*)(int)>()(1) != 11) return 3;\n\
+               if (use_g<int(*)(int, long)>()(1, 2L) != 23) return 4;\n\
+               if (use_a<int(*)(int, long)>()(1, 2L) != 2) return 5;\n\
+               return 0;\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("neg.cpp"), "int main() { return use_f<int(*)(int)>()(1); }\n")
+            .unwrap();
+        std::fs::write(d.join("neg_imm.cpp"), "auto p = &a<int>;\n").unwrap();
+
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let link = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "consumer.cpp",
+                "-o",
+                "prog",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let link_err = String::from_utf8_lossy(&link.stderr);
+        assert!(link.status.success(), "PCH consumer link failed:\n{link_err}");
+        assert!(
+            link_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{link_err}"
+        );
+        let run = Command::new(d.join("prog")).output().unwrap();
+        assert!(run.status.success(), "PCH consumer binary exited with {:?}", run.status);
+
+        // Negative controls: non-retargeted `&f<int>` MUST still instantiate
+        // `A::f<int>`, and non-retargeted `&a<int>` escalates to immediate and
+        // diagnoses taking the address of an immediate function.
+        for (src, needle) in [
+            ("neg.cpp", "static assertion failed"),
+            ("neg_imm.cpp", "cannot take address of immediate function"),
+        ] {
+            let neg = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "-fkiln-pch-snapshot",
+                    "-include-pch",
+                    "h.pch",
+                    "-fsyntax-only",
+                    src,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let neg_err = String::from_utf8_lossy(&neg.stderr);
+            assert!(!neg.status.success(), "expected {src} to fail");
+            assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const WP4841_PCH_H: &str = "\
+consteval int ce_auto(int x) { return x; }
+namespace A {
+  template<class T> constexpr auto h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> auto rt_h(T) { static_assert(sizeof(T) == 0); return 1; }
+  template<class T> constexpr auto ok_h(T) { return 1; }
+  template<class T> constexpr auto esc_h(T x) { return ce_auto(x); }
+}
+namespace B {
+  template<class T, class U> constexpr auto h(T, U) { return 2; }
+  template<class T, class U> auto rt_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto ok_h(T, U) { return 2; }
+  template<class T, class U> constexpr auto esc_h(T, U) { return 2; }
+}
+using namespace A; using namespace B;
+template<class P> constexpr P use_h() { P p = &h<int>; return p; }
+template<class P> P use_rt_h() { P p = &rt_h<int>; return p; }
+template<class P> constexpr P use_ok_h() { P p = &ok_h<int>; return p; }
+template<class P> constexpr P use_esc_h() { P p = &esc_h<int>; return p; }
+";
+
+    /// WP-4841: a deferred function template-id with an undeduced placeholder
+    /// return type restored from a PCH snapshot retargets cleanly without
+    /// instantiating the early candidate's body (both at top level and inside
+    /// a template), while no-target uses still deduce its return type and
+    /// diagnose body failures and immediate-function escalation.
+    #[test]
+    fn pch_snapshot_deduced_return_template_id_retarget() {
+        let d = scratch("wp4841-deduced-return-retarget-pch");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(d.join("h.h"), WP4841_PCH_H).unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "constexpr int (*hp)(int, long) = &h<int>;\n\
+             static_assert(hp(1, 2L) == 2);\n\
+             static_assert(use_h<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(use_esc_h<int(*)(int, long)>()(1, 2L) == 2);\n\
+             static_assert(use_ok_h<int(*)(int)>()(1) == 1);\n\
+             static_assert(use_ok_h<int(*)(int, long)>()(1, 2L) == 2);\n\
+             auto ok_p = &ok_h<int>;\n\
+             int main() {\n\
+               if (hp(1, 2L) != 2) return 1;\n\
+               if (use_rt_h<int(*)(int, long)>()(1, 2L) != 2) return 2;\n\
+               if (ok_p(1) != 1) return 3;\n\
+               if (use_esc_h<int(*)(int, long)>()(1, 2L) != 2) return 4;\n\
+               return 0;\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("neg_auto.cpp"), "auto p = &h<int>;\n").unwrap();
+        std::fs::write(d.join("neg_imm.cpp"), "auto p = &esc_h<int>;\n").unwrap();
+
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let link = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "consumer.cpp",
+                "-o",
+                "prog",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let link_err = String::from_utf8_lossy(&link.stderr);
+        assert!(link.status.success(), "PCH consumer link failed:\n{link_err}");
+        assert!(
+            link_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{link_err}"
+        );
+        let run = Command::new(d.join("prog")).output().unwrap();
+        assert!(run.status.success(), "PCH consumer binary exited with {:?}", run.status);
+
+        for (src, needle) in [
+            ("neg_auto.cpp", "static assertion failed"),
+            ("neg_imm.cpp", "cannot take address of immediate function"),
+        ] {
+            let neg = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "-fkiln-pch-snapshot",
+                    "-include-pch",
+                    "h.pch",
+                    "-fsyntax-only",
+                    src,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let neg_err = String::from_utf8_lossy(&neg.stderr);
+            assert!(!neg.status.success(), "expected {src} to fail");
+            assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4913: dependent constrained placeholder `new`-expressions restored
+    /// from a PCH snapshot preserve `ConceptState::new_auto_locs` so
+    /// type-constraint argument-list errors report at the `auto` keyword while
+    /// satisfaction failures report at the type-constraint.
+    #[test]
+    fn pch_snapshot_preserves_constrained_new_auto_locs() {
+        let d = scratch("wp4913-constrained-new-auto-locs-pch");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        let header = "\
+template <class T, class U> concept Same = __is_same(T, U);\n\
+template <class T> auto make_same(auto x) {\n\
+  return new Same<T> auto(x);\n\
+}\n\
+template <class... Ts> void bad_pack_inst(auto x) {\n\
+  auto p = new Same<Ts...> auto(x);\n\
+  (void)p;\n\
+}\n";
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(
+            d.join("ok.cpp"),
+            "int main() {\n\
+               int *p = make_same<int>(42);\n\
+               int v = *p;\n\
+               delete p;\n\
+               return v == 42 ? 0 : 1;\n\
+             }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("neg_sat.cpp"), "void f() { (void)make_same<int>(1.0); }\n").unwrap();
+        std::fs::write(d.join("neg_arity.cpp"), "void f() { bad_pack_inst<>(1); }\n").unwrap();
+
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fclang-compat=22",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let link = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fclang-compat=22",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "ok.cpp",
+                "-o",
+                "prog",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let link_err = String::from_utf8_lossy(&link.stderr);
+        assert!(link.status.success(), "PCH consumer link failed:\n{link_err}");
+        assert!(
+            link_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{link_err}"
+        );
+        let run = Command::new(d.join("prog")).output().unwrap();
+        assert!(run.status.success(), "PCH consumer binary exited with {:?}", run.status);
+
+        for (src, needle) in [
+            ("neg_sat.cpp", "h.h:3:12: error: deduced type 'double' does not satisfy 'Same<int>'"),
+            ("neg_arity.cpp", "h.h:6:26: error: too few template arguments for concept 'Same'"),
+        ] {
+            let neg = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    "-fclang-compat=22",
+                    "-fkiln-pch-snapshot",
+                    "-v",
+                    "-include-pch",
+                    "h.pch",
+                    "-fsyntax-only",
+                    src,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let neg_err = String::from_utf8_lossy(&neg.stderr);
+            assert!(!neg.status.success(), "expected {src} to fail");
+            assert!(
+                neg_err.contains("': snapshot matches; restoring it"),
+                "expected snapshot restore in {src}:\n{neg_err}"
+            );
+            assert!(neg_err.contains(needle), "expected {needle:?} in {src}:\n{neg_err}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }
