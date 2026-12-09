@@ -157,6 +157,7 @@ constraint-dependent-trait.h:62:15-62:21  concept  'Stable' -> Stable@constraint
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> rows=0 unaccounted=0
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> place=spec-entry:nns@constraint-dependent-trait.h:16:38 in=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> place=spec-entry:nns@constraint-dependent-trait.h:56:43 in=OwnMemberTrait<N::X>@constraint-dependent-trait.h:56:26
+keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> place=unplaced reason=unrecorded-selection
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[0]=true
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[1]=Yes
 keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[2]=No

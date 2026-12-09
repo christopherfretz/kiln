@@ -46,12 +46,14 @@ keys  key=partial:Box@21:26<Empty, void> rows=0 unaccounted=0 failed
 keys  key=partial:Box@21:26<Empty, void> fail=sema_template_constraints_not_satisfied
 keys  key=partial:Box@21:26<Empty, void> delegation=sat:Tagged@14:64<Empty>
 keys  key=partial:Box@21:26<Empty, void> place=written:nns@35:16
+keys  key=partial:Box@21:26<Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Box@21:26<Empty, void> root[0]=Empty
 keys  key=partial:Box@21:26<Empty, void> root[1]=failed
 keys  key=partial:WrapBox@28:26<Empty, void> rows=0 unaccounted=0 failed
 keys  key=partial:WrapBox@28:26<Empty, void> fail=child child=alias:WrapTagged@16:25<Empty>
 keys  key=partial:WrapBox@28:26<Empty, void> delegation=alias:WrapTagged@16:25<Empty>
 keys  key=partial:WrapBox@28:26<Empty, void> place=written:nns@36:16
+keys  key=partial:WrapBox@28:26<Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:WrapBox@28:26<Empty, void> root[0]=Empty
 keys  key=partial:WrapBox@28:26<Empty, void> root[1]=failed
 keys  key=sat:HasTagged@32:27<Empty> rows=0 unaccounted=0 unsatisfied

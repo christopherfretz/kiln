@@ -210,10 +210,12 @@ keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed
 keys  key=partial:ProbePartial@41:8<Bad, void> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=partial:ProbePartial@41:8<Bad, void> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=partial:ProbePartial@41:8<Bad, void> place=written:nns@45:15
+keys  key=partial:ProbePartial@41:8<Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<Bad, void> root[0]=Bad
 keys  key=partial:ProbePartial@41:8<Bad, void> root[1]=failed
 keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0
 keys  key=partial:ProbePartial@41:8<n1::A, void> place=written:nns@44:15
+keys  key=partial:ProbePartial@41:8<n1::A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0

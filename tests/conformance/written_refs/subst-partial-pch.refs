@@ -33,9 +33,11 @@ subst_partial_pch.h:16:42-16:47  expr  'value' -> can_swap<sp::S>::value@subst_p
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> rows=3 unaccounted=0
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> place=written:nns@12:14
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> place=written:nns@subst_partial_pch.h:16:25
+keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> root[0]=sp::S
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::S, void> root[1]=decltype(swap(ref<sp::S>(), ref<sp::S>()))
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> rows=3 unaccounted=0
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> place=written:nns@13:13
+keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> root[0]=sp::V
 keys  key=partial:can_swap@subst_partial_pch.h:13:27<sp::V, void> root[1]=decltype(swap(ref<sp::V>(), ref<sp::V>()))

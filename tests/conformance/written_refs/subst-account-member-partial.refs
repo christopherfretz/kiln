@@ -39,14 +39,17 @@
 keys  key=partial:Outer<S1>::PP@25:29<NoY, void> rows=1 unaccounted=0 failed
 keys  key=partial:Outer<S1>::PP@25:29<NoY, void> fail=sema_typename_nested_not_found at=25:69
 keys  key=partial:Outer<S1>::PP@25:29<NoY, void> place=written:nns@35:26
+keys  key=partial:Outer<S1>::PP@25:29<NoY, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Outer<S1>::PP@25:29<NoY, void> root[0]=NoY
 keys  key=partial:Outer<S1>::PP@25:29<NoY, void> root[1]=failed
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> place=written:nns@33:26
+keys  key=partial:Outer<S1>::PP@25:29<S2, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[0]=S2
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[1]=void_t<typename S1::X, typename S2::Y>
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> place=written:nns@34:26
+keys  key=partial:Outer<S2>::PP@25:29<S1, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[0]=S1
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[1]=void_t<typename S2::X, typename S1::Y>
 keys  key=partial:vt@31:34<NoY, void> rows=1 unaccounted=0 failed
