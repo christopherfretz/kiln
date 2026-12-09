@@ -5,7 +5,7 @@
 //! "reference to overloaded function could not be resolved".
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{ExprKind, UnaryOp};
+use kiln_ast::expr::{DeclRefExtra, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::types::{ExcSpec, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -40,6 +40,14 @@ pub(crate) struct IdNumber {
     before: u32,
     /// The last number the template-id's resolutions gave.
     reached: u32,
+}
+
+/// Snapshot of the enclosing full-expression's pending uses taken around a
+/// speculative trial ([`Sema::take_pending_uses`]).
+pub(crate) struct PendingUsesGuard {
+    deleted: Vec<crate::class::PendingDeleted>,
+    warnings: Vec<(ExprId, DeclId, Vec<Diag>)>,
+    uses: Vec<crate::class::PendingTidUse>,
 }
 
 impl Sema<'_, '_> {
@@ -88,6 +96,15 @@ impl Sema<'_, '_> {
             || (self.ast.exprs.get(m.base).kind() == ExprKind::CXXThisExpr
                 && self.ast.exprs.this_is_implicit(m.base));
         (implicit && m.targs.is_none()).then_some((x, addr))
+    }
+
+    /// The overloaded member access `e` names (through parentheses and one
+    /// `&`), when `e` has `QualType::OVERLOAD`.
+    pub(crate) fn member_overload_operand(&self, e: ExprId) -> Option<ExprId> {
+        if self.ast.exprs.get(e).ty() != QualType::OVERLOAD {
+            return None;
+        }
+        self.member_overload(self.addr_operand(e))
     }
 
     /// The matching static members of the implicit member overload set
@@ -190,6 +207,18 @@ impl Sema<'_, '_> {
             .any(|&d| self.is_static_method(self.templated_or_self(d)))
     }
 
+    /// Whether the member overload set `x` is a template-id with at least
+    /// one static member function template.
+    pub(crate) fn has_static_member_template(&self, x: ExprId) -> bool {
+        self.ovl.members.get(&x).is_some_and(|m| {
+            m.targs.is_some()
+                && m.decls.iter().any(|&d| {
+                    self.kind_of(d) == DeclKind::FunctionTemplate
+                        && self.is_static_method(self.templated_or_self(d))
+                })
+        })
+    }
+
     /// The candidates (function, found declaration) of the overload set
     /// `key`, an `UnresolvedLookupExpr` or an implicit member overload
     /// set, in candidate order, without invalid declarations.
@@ -229,7 +258,7 @@ impl Sema<'_, '_> {
     /// ([over.over]/1: the pointee of a pointer or reference to function
     /// or of a pointer to member function, or a function type), else the
     /// target itself; and whether it is a pointer to member.
-    fn address_target(&self, target: QualType) -> (QualType, bool) {
+    pub(crate) fn address_target(&self, target: QualType) -> (QualType, bool) {
         let t = &self.ast.types;
         let mut c = t.canonical(target);
         if let TypeView::LValueRef(p) | TypeView::RValueRef(p) = t.canonical_view(c) {
@@ -465,7 +494,7 @@ impl Sema<'_, '_> {
             self.discard_explicit_nttp_resolutions(explicit);
             return r;
         }
-        if let Some(x) = self.member_overload(e) {
+        if let Some(x) = self.member_overload_operand(e) {
             let r = match self.member_address_candidates(x, target)[..] {
                 [(d, _)] => Some(d),
                 _ => None,
@@ -474,7 +503,19 @@ impl Sema<'_, '_> {
             self.discard_explicit_nttp_resolutions(explicit);
             return r;
         }
-        let (ule, _) = self.overload_operand(e)?;
+        let (ule, addr) = self.overload_operand(e)?;
+        let (fnty, _) = self.address_target(target);
+        if !self.ast.types.is_function(fnty) && self.ast.templates.expr_targs.get(ule).is_some() {
+            let d = self.single_template_spec(ule).map(|(d, _)| d)?;
+            let loc = self.ast.exprs.get(ule).loc();
+            if self.has_undeduced_return_type(d) && !self.try_deduce_return_type(d, loc) {
+                return None;
+            }
+            if self.is_implicit_object_member(d) && !addr {
+                return None;
+            }
+            return Some(d);
+        }
         let direct = self.address_candidates(ule, target);
         let templates = self.address_template_candidates(ule, target);
         let loc = self.ast.exprs.get(ule).loc();
@@ -563,13 +604,131 @@ impl Sema<'_, '_> {
         Some((found[i].0, found[i].1))
     }
 
-    /// Of `keys`, the numbers a resolution of the template-id `ule` gave,
+    /// Whether the overload set `e` (an `UnresolvedLookupExpr`, an implicit
+    /// member set, or a member overload set) contains any function template
+    /// candidate.
+    pub(crate) fn overload_has_template_candidate(&self, e: ExprId) -> bool {
+        let key = self
+            .overload_operand(e)
+            .or_else(|| self.implicit_member_operand(e))
+            .map(|(x, _)| x)
+            .or_else(|| self.member_overload(e));
+        key.is_some_and(|x| {
+            self.set_candidates(x)
+                .into_iter()
+                .any(|(d, _)| self.kind_of(d) == DeclKind::FunctionTemplate)
+        })
+    }
+
+    /// Whether template argument `arg` directly contains a lambda expression
+    /// or closure type (e.g. `decltype([]{})` or `auto F = []{}`), so that
+    /// substituting it as a default template argument creates a distinct
+    /// closure type per resolution.
+    fn template_arg_has_lambda(&self, arg: kiln_ast::types::TemplateArg, depth: u8) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        match arg.view() {
+            kiln_ast::types::ArgView::Type(q) => self.type_has_lambda(q, depth - 1),
+            kiln_ast::types::ArgView::Expr { expr, .. } => self.expr_has_lambda(expr, depth - 1),
+            kiln_ast::types::ArgView::Pack(list) => self
+                .ast
+                .types
+                .args(list)
+                .iter()
+                .any(|&a| self.template_arg_has_lambda(a, depth - 1)),
+            _ => false,
+        }
+    }
+
+    fn type_has_lambda(&self, q: QualType, depth: u8) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let t = &self.ast.types;
+        match t.view(q.ty()) {
+            TypeView::Record(r) => self.ast.decls.record(r).is_some_and(|rd| rd.lambda.is_some()),
+            TypeView::Decltype { expr, underlying } => {
+                self.expr_has_lambda(expr, depth - 1) || self.type_has_lambda(underlying, depth - 1)
+            }
+            TypeView::Pointer(p)
+            | TypeView::LValueRef(p)
+            | TypeView::RValueRef(p)
+            | TypeView::Paren(p)
+            | TypeView::PackExpansion { pattern: p, .. }
+            | TypeView::Elaborated { named: p, .. } => self.type_has_lambda(p, depth - 1),
+            TypeView::TemplateSpecialization { args, .. } => self
+                .ast
+                .types
+                .args(args)
+                .iter()
+                .any(|&a| self.template_arg_has_lambda(a, depth - 1)),
+            _ => false,
+        }
+    }
+
+    fn expr_has_lambda(&self, e: ExprId, depth: u8) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let n = self.ast.exprs.get(e);
+        match n.kind() {
+            ExprKind::LambdaExpr => true,
+            ExprKind::ParenExpr | ExprKind::UnaryOperator | ExprKind::ImplicitCastExpr => {
+                self.expr_has_lambda(self.ast.exprs.operand(e), depth - 1)
+            }
+            _ => self.type_has_lambda(n.ty(), depth - 1),
+        }
+    }
+
+    /// Whether resolving template-id `ule` from its explicit arguments alone
+    /// may substitute a default template argument containing a lambda.
+    /// Such a template-id produces a distinct closure type on every
+    /// resolution and must stay deferred until its use site (just as clang
+    /// never resolves a template-id early).
+    fn ule_may_use_default_lambda(&self, ule: ExprId) -> bool {
+        let Some(explicit) = self.ast.templates.expr_targs.get(ule).copied() else {
+            return false;
+        };
+        let explicit_len = self.ast.types.args(explicit).len();
+        for (d, _) in self.ule_candidates(ule) {
+            if self.kind_of(d) != DeclKind::FunctionTemplate {
+                continue;
+            }
+            let head = self.head_template(d);
+            let params = self.template_params(head);
+            if params.len() <= explicit_len {
+                continue;
+            }
+            if params[..explicit_len]
+                .iter()
+                .any(|&p| self.ast.template_parm(p).is_some_and(|x| x.pack))
+            {
+                continue;
+            }
+            for &p in &params[explicit_len..] {
+                if let Some(def) = self.template_default(p)
+                    && self.template_arg_has_lambda(def, 8)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Of `entries`, the numbers a resolution of the template-id `ule` gave,
     /// those in the signatures of its templates (numbered in their
-    /// patterns, spec/sema-lambda.md §3.5); not those of other templates
-    /// whose specializations the substitution formed.
-    fn signature_keys(&self, ule: ExprId, keys: Vec<(DeclId, String)>) -> Vec<(DeclId, String)> {
-        if keys.is_empty() {
-            return keys;
+    /// patterns, spec/sema-lambda.md §3.5) or in a default template argument
+    /// (`template_default`); not those of unrelated templates whose
+    /// specializations the substitution formed.
+    fn template_id_probe_keys(
+        &self,
+        ule: ExprId,
+        entries: Vec<crate::lambda::ProbeEntry>,
+    ) -> Vec<(DeclId, String)> {
+        if entries.is_empty() {
+            return Vec::new();
         }
         let patterns: Vec<DeclId> = self
             .ule_candidates(ule)
@@ -577,7 +736,11 @@ impl Sema<'_, '_> {
             .filter(|&(d, _)| self.kind_of(d) == DeclKind::FunctionTemplate)
             .filter_map(|(d, _)| self.templated_function(d))
             .collect();
-        keys.into_iter().filter(|k| patterns.contains(&k.0)).collect()
+        entries
+            .into_iter()
+            .filter(|e| e.template_default || patterns.contains(&e.key.0))
+            .map(|e| e.key)
+            .collect()
     }
 
     /// Records the numbers `keys` (one entry per number) that the early
@@ -683,10 +846,30 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether function `d` has a placeholder return type (`auto`,
+    /// `decltype(auto)`, constrained `C auto`, ...) not yet deduced from
+    /// its definition.
+    pub(crate) fn has_undeduced_return_type(&self, d: DeclId) -> bool {
+        self.ast
+            .decls
+            .get(d)
+            .ty()
+            .and_then(|ty| self.ast.types.proto(ty))
+            .is_some_and(|p| self.contains_undeduced_auto(p.ret()))
+    }
+
     /// `e`, a function template-id not called: the `DeclRefExpr` naming
     /// the one specialization it names ([over.over]/3), else `e`.
     pub fn resolve_single_template_id(&mut self, e: ExprId) -> ExprId {
         if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
+            return e;
+        }
+        // A template-id whose omitted template parameter has a lambda in its
+        // default template argument yields a fresh closure type on every
+        // resolution. Keep it unresolved until its use site so the final
+        // resolution (perform step) selects the specialization matching
+        // clang, without forming a throwaway specialization here.
+        if self.ule_may_use_default_lambda(e) {
             return e;
         }
         // clang resolves the template-id only where it is used: the
@@ -696,8 +879,21 @@ impl Sema<'_, '_> {
         // specialization stand for clang's first resolution at the use.
         let outer = self.lambda_mangle.begin_probe();
         let (found, any) = self.single_template_spec_counted(e);
-        let keys = self.lambda_mangle.end_probe_keys(outer);
-        let keys = self.signature_keys(e, keys);
+        let entries = self.lambda_mangle.end_probe_keys(outer);
+        let has_default_lambda = entries.iter().any(|x| x.template_default);
+        let keys = self.template_id_probe_keys(e, entries);
+        let rollback = |s: &mut Self| {
+            let explicit = s.ast.templates.expr_targs.get(e).copied();
+            s.discard_explicit_nttp_resolutions(explicit);
+            for k in &keys {
+                let n = s.lambda_mangle.number_of(k);
+                s.lambda_mangle.set_number(k, n.saturating_sub(1));
+            }
+        };
+        if has_default_lambda {
+            rollback(self);
+            return e;
+        }
         let Some((d, f)) = found else {
             let explicit = self.ast.templates.expr_targs.get(e).copied();
             self.discard_explicit_nttp_resolutions(explicit);
@@ -709,6 +905,17 @@ impl Sema<'_, '_> {
             }
             return e;
         };
+        // [temp.deduct.funcaddr]/2 (WP-4841): when the sole specialization
+        // named by explicit arguments alone still has an undeduced
+        // placeholder return type, building its reference now would deduce
+        // its return type and instantiate its body before any enclosing
+        // `[over.over]` target can reject its parameters or select another
+        // overload. Keep the `UnresolvedLookupExpr` unresolved until a
+        // target type arrives or a no-target context resolves it late.
+        if self.has_undeduced_return_type(d) {
+            rollback(self);
+            return e;
+        }
         let naming = self.ovl.ule_found.get(&e).and_then(|x| x.naming);
         let nns = self.ast.templates.expr_nns.get(e).copied();
         let loc = self.ast.exprs.get(e).loc();
@@ -720,12 +927,9 @@ impl Sema<'_, '_> {
         } else {
             self.take_suppressed_diags(d, loc)
         };
-        let fresh = !self.inst.queued.contains(&d)
-            && !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::USED);
+        let saved_defer = self.deferring_template_id_use.replace(e);
         let r = self.finish_overload_ref(d, f, naming, loc, nns, e, false);
-        if fresh && self.inst.queued.contains(&d) {
-            let _ = self.ovl.template_id_queued.insert(r, d);
-        }
+        self.deferring_template_id_use = saved_defer;
         if !held.is_empty() {
             if self.is_err_expr(r) {
                 self.emit_held_warnings(held);
@@ -763,19 +967,24 @@ impl Sema<'_, '_> {
     /// each run numbers the lambdas in it (spec/sema-lambda.md §3.5,
     /// WP-1142). A class target is no [over.over] target.
     pub(crate) fn rerun_template_id_resolution(&mut self, e: ExprId, target: QualType) {
-        let Some((r, ule)) = self.template_id_operand(e) else { return };
-        let Some(explicit) = self.ast.templates.expr_targs.get(ule).copied() else { return };
+        let Some((r, ule)) = self.overload_rerun_operand(e) else { return };
+        let explicit = self.ast.templates.expr_targs.get(ule).copied();
         let to = self.non_reference(target);
         if self.ast.types.as_record(to).is_some() || self.is_dependent_type(target) {
             return;
         }
         let (fnty, member) = self.address_target(target);
         if !self.ast.types.is_function(fnty) {
-            self.rerun_numbering(r, |s| {
-                s.holding_pending_uses(|s| {
-                    let _ = s.single_template_spec(ule);
+            if explicit.is_some() {
+                self.rerun_numbering(r, |s| {
+                    s.holding_pending_uses(|s| {
+                        let _ = s.single_template_spec(ule);
+                    });
                 });
-            });
+            }
+            return;
+        }
+        if explicit.is_none() && !self.overload_has_template_candidate(ule) {
             return;
         }
         let loc = self.ast.exprs.get(ule).loc();
@@ -794,9 +1003,9 @@ impl Sema<'_, '_> {
                     {
                         continue;
                     }
-                    let _ = s.deduce_funcaddr(d, Some(explicit), fnty, loc);
+                    let _ = s.deduce_funcaddr(d, explicit, fnty, loc);
                 }
-                s.discard_explicit_nttp_resolutions(Some(explicit));
+                s.discard_explicit_nttp_resolutions(explicit);
             });
         };
         if mismatched {
@@ -804,6 +1013,23 @@ impl Sema<'_, '_> {
         } else {
             self.rerun_numbering(r, run);
         }
+    }
+
+    /// Operand of [`Self::rerun_template_id_resolution`]: a function
+    /// template-id (resolved early or still an `UnresolvedLookupExpr`), or
+    /// any unresolved `UnresolvedLookupExpr` overload set (whose function
+    /// template candidates may substitute default template arguments
+    /// containing lambdas even without explicit template arguments).
+    fn overload_rerun_operand(&self, e: ExprId) -> Option<(ExprId, ExprId)> {
+        if let Some(pair) = self.template_id_operand(e) {
+            return Some(pair);
+        }
+        let x = self.addr_operand(e);
+        let n = self.ast.exprs.get(x);
+        (n.kind() == ExprKind::UnresolvedLookupExpr
+            && n.ty() == QualType::OVERLOAD
+            && !self.ovl.members.contains_key(&x))
+        .then_some((x, x))
     }
 
     /// `e`, an overload set's resolution, possibly parenthesized and
@@ -849,19 +1075,52 @@ impl Sema<'_, '_> {
 
     /// Runs `f`, a re-resolution of a template-id the enclosing
     /// full-expression already holds, with that full-expression's pending
-    /// uses (a deleted specialization, held-back warnings) set aside: an
-    /// explicit non-type argument's conversion completes a constant
-    /// full-expression ([`Sema::act_on_constant_full_expr`]), which would
-    /// otherwise report them inside the deduction's SFINAE trap, losing
-    /// them. They are reported at the enclosing full-expression's end.
+    /// uses (a deleted specialization, held-back warnings, provisional
+    /// template-id uses) set aside: an explicit non-type argument's
+    /// conversion completes a constant full-expression
+    /// ([`Sema::act_on_constant_full_expr`]), which would otherwise report
+    /// them inside the deduction's SFINAE trap, losing them. They are
+    /// reported at the enclosing full-expression's end.
     pub(crate) fn holding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let deleted = std::mem::take(&mut self.special.pending_deleted);
-        let warnings = std::mem::take(&mut self.special.pending_tid_warnings);
+        let saved = self.take_pending_uses();
         let r = f(self);
-        let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
+        let inner = std::mem::replace(&mut self.special.pending_deleted, saved.deleted);
         self.special.pending_deleted.extend(inner);
-        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
+        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, saved.warnings);
         self.special.pending_tid_warnings.extend(inner);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.uses);
+        self.special.pending_tid_uses.extend(inner);
+        r
+    }
+
+    /// Takes the enclosing full-expression's pending uses so a speculative
+    /// trial cannot consume, drop, or leak them. Pair with
+    /// [`Self::restore_pending_uses_discarding`].
+    pub(crate) fn take_pending_uses(&mut self) -> PendingUsesGuard {
+        PendingUsesGuard {
+            deleted: std::mem::take(&mut self.special.pending_deleted),
+            warnings: std::mem::take(&mut self.special.pending_tid_warnings),
+            uses: std::mem::take(&mut self.special.pending_tid_uses),
+        }
+    }
+
+    /// Restores the pending uses saved by [`Self::take_pending_uses`],
+    /// discarding any provisional entries queued during the speculative trial.
+    pub(crate) fn restore_pending_uses_discarding(&mut self, saved: PendingUsesGuard) {
+        self.special.pending_deleted = saved.deleted;
+        self.special.pending_tid_warnings = saved.warnings;
+        self.special.pending_tid_uses = saved.uses;
+    }
+
+    /// Runs a speculative trial `f` whose result is discarded: sets aside the
+    /// enclosing full-expression's pending uses before `f` and restores them
+    /// afterwards (discarding anything `f` queued), so the trial can neither
+    /// consume nor leak provisional template-id uses, warnings, or deleted
+    /// diagnostics.
+    pub(crate) fn discarding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.take_pending_uses();
+        let r = f(self);
+        self.restore_pending_uses_discarding(saved);
         r
     }
 
@@ -928,6 +1187,26 @@ impl Sema<'_, '_> {
         self.resolve_address_of_overloaded_noted(e, target, complain, ctx, at, None)
     }
 
+    /// Resolves a deferred function template-id `e` when `ctx` is a
+    /// conversion to a non-function target (`bool`, `int`, NTTP, ...), as
+    /// clang's `ResolveSingleFunctionTemplateSpecialization` does.
+    fn resolve_non_fn_target_template_id(
+        &mut self,
+        e: ExprId,
+        ule: ExprId,
+        target: QualType,
+        ctx: AddrCtx,
+    ) -> Option<ExprId> {
+        if ctx == AddrCtx::Convert
+            && !self.ast.types.is_function(self.address_target(target).0)
+            && self.ast.templates.expr_targs.get(ule).is_some()
+        {
+            self.resolve_single_template_id_at_use(e)
+        } else {
+            None
+        }
+    }
+
     /// [`Sema::resolve_address_of_overloaded`] with `extra` appended to
     /// the failure's notes (clang's `emitBadConversionNotes`: "passing
     /// argument to parameter 'p' here" for a default argument).
@@ -967,7 +1246,7 @@ impl Sema<'_, '_> {
             (x, matches)
         } else {
             let Some((ule, addr)) = self.overload_operand(e) else {
-                if let Some(x) = self.member_overload(e) {
+                if let Some(x) = self.member_overload_operand(e) {
                     return self.resolve_member_address(e, x, target, complain, ctx, at);
                 }
                 if complain {
@@ -975,6 +1254,9 @@ impl Sema<'_, '_> {
                 }
                 return None;
             };
+            if let Some(r) = self.resolve_non_fn_target_template_id(e, ule, target, ctx) {
+                return Some(r);
+            }
             // [over.over]/3: a function template's specialization deduced
             // from the target ([temp.deduct.funcaddr]); /5: a non-template
             // beats it, and of several the more specialized.
@@ -1142,6 +1424,7 @@ impl Sema<'_, '_> {
             return None;
         }
         self.drop_template_id_warnings(e);
+        self.drop_template_id_use(e);
         let loc = self.begin_loc(ule);
         let name = self.decl_name_str(self.ast.unresolved_name(ule));
         let cands = self.ule_candidates(ule);
@@ -1161,7 +1444,7 @@ impl Sema<'_, '_> {
     /// when the target selects no single function.
     pub(crate) fn retarget_template_id(&mut self, e: ExprId, to: QualType) -> Option<ExprId> {
         let ule = self.overload_set_of(e)?;
-        let (fnty, _) = self.address_target(to);
+        let (fnty, member) = self.address_target(to);
         if !self.ast.types.is_function(fnty)
             || self.ast.templates.expr_targs.get(ule).is_none()
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
@@ -1175,24 +1458,49 @@ impl Sema<'_, '_> {
         // given since (the re-runs', whose closures are discarded) stay
         // given (spec/sema-lambda.md §3.5, WP-1170).
         let early = self.addr_operand(e);
+        let is_member_expr = self.ast.exprs.get(early).kind() == ExprKind::MemberExpr;
+        // `&s.f<args>` through an explicit object can never form a pointer
+        // to non-static member function ([expr.unary.op]/4, WP-4831).
+        if member && is_member_expr {
+            return None;
+        }
         let r = self.taking_over_numbers(early, |s| {
             s.resolve_address_of_overloaded(ule, to, false, AddrCtx::Convert, at)
         })?;
+        // Drop the early specialization's provisional use BEFORE `rebuild_over`
+        // so rebuilding `&` around a retargeted member template-id does not
+        // have its own newly-deferred use wiped out under the same `ule`.
+        self.drop_template_id_use(e);
+        // Keep the member-access base (so `&make_s().sf<int>` evaluates
+        // its object expression) and its qualifier/template-args metadata.
+        let r = if is_member_expr && self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr {
+            let d = self.ast.exprs.decl(r);
+            let ty = self.ast.exprs.get(r).ty();
+            let base = self.ast.exprs.operand(early);
+            let arrow = self.ast.exprs.get(early).has(ExprFlags::ARROW);
+            let loc = self.ast.exprs.get(early).loc();
+            let early_extra = self.ast.exprs.decl_ref_extra(early).copied();
+            let r_extra = self.ast.exprs.decl_ref_extra(r).copied();
+            let qualifier = early_extra.and_then(|x| x.qualifier);
+            let found_decl = r_extra.and_then(|x| x.found_decl);
+            let template_args = early_extra
+                .and_then(|x| x.template_args)
+                .or_else(|| r_extra.and_then(|x| x.template_args));
+            let extra = (qualifier.is_some() || found_decl.is_some() || template_args.is_some())
+                .then_some(DeclRefExtra { qualifier, template_args, found_decl });
+            let mem = self.build_member_expr(base, d, ty, arrow, loc, extra);
+            self.keep_template_id_end(early, mem);
+            let _ = self.ovl.template_id_refs.remove(&r);
+            let _ = self.ovl.template_id_refs.insert(mem, ule);
+            mem
+        } else {
+            r
+        };
         // The operand's parentheses and `&` stay around the new
         // resolution: `&S::m<int>` is a pointer to member
         // ([expr.unary.op]/4), not the member function it names.
         let r = if early == ule || early == e { r } else { self.rebuild_over(e, early, r) };
         self.drop_template_id_warnings(e);
-        // The specialization resolved early is not used: its definition
-        // is not instantiated ([temp.inst]/5), unless something else
-        // queued it (`wrap<&C::f>(void*)` beside `wrap<&C::f, T0>(void*,
-        // T0)`, its body ill-formed for a one-parameter `f`).
-        if let Some(d) = self.ovl.template_id_queued.remove(&self.addr_operand(e))
-            && self.referenced_decl_of_callee(r) != Some(d)
-        {
-            let _ = self.inst.queued.remove(&d);
-            self.inst.pending.retain(|p| p.decl != d);
-        }
         self.repoint_written_name(early, r);
         Some(r)
     }
@@ -1227,6 +1535,7 @@ impl Sema<'_, '_> {
         let target = self.address_target(to);
         if !self.ast.types.is_function(target.0)
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
+            || (target.1 && self.ast.exprs.get(r).kind() == ExprKind::MemberExpr)
         {
             return None;
         }
@@ -1269,8 +1578,9 @@ impl Sema<'_, '_> {
             }
             self.resolve_written_ref(x, d, Some(f), Some(m.naming));
             let r = self.finish_member_winner(&m, d, f, loc);
+            self.retarget_written_ref(x, r);
             self.keep_template_id_end(x, r);
-            return Some(self.rebuild_parens(e, r));
+            return Some(self.rebuild_over(e, x, r));
         }
         let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
         self.discard_explicit_nttp_resolutions(explicit);
@@ -1284,6 +1594,20 @@ impl Sema<'_, '_> {
         if self.member_set_needs_call(x) {
             let at = self.paren_loc_of(e, x);
             self.diagnose_member_set_not_called_at(x, false, at);
+            return None;
+        }
+        // Casting an overloaded member template-id to `void` (e.g.
+        // `(void)&s.mix2<int>` or `(void)&s.nz<int>` where explicit args
+        // alone pick a non-static specialization) resolves that
+        // specialization first as clang's `CheckToVoid` does, then
+        // diagnoses the bound member function without the zero-argument
+        // call hint.
+        if self.ast.types.is_void(target)
+            && let Some((d, _)) = self.single_member_template_spec(x)
+            && !self.is_static_method(d)
+        {
+            let msg = self.diag(DiagId::sema_bound_member_not_called, self.eloc(x)).arg(0u8);
+            self.emit(msg);
             return None;
         }
         let m = self.ovl.members.get(&x)?;
@@ -1373,7 +1697,7 @@ impl Sema<'_, '_> {
 
     /// `e` with its overload set `ule` replaced by `r` (parentheses and
     /// `&` rebuilt around it).
-    fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
+    pub(crate) fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
         if e == ule {
             return r;
         }
@@ -1524,17 +1848,64 @@ impl Sema<'_, '_> {
         .then_some((ule, d, found))
     }
 
-    /// An operand `e` that is an overload set of one non-template
-    /// function ([`Sema::single_overload_candidate`]): the reference to
-    /// that function (clang's `resolveAndFixAddressOfSingleOverloadCandidate`
-    /// in `CheckPlaceholderExpr`), else `e`.
-    pub(crate) fn resolve_single_overload_candidate(&mut self, e: ExprId) -> ExprId {
-        let Some((ule, d, found)) = self.single_overload_candidate(e) else { return e };
+    /// Late resolution of a deferred function template-id `e` (possibly
+    /// parenthesized and under `&`) in a context without a function target
+    /// type ([over.over]/3 via [temp.arg.explicit]/4; clang's
+    /// `ResolveSingleFunctionTemplateSpecialization`): deduces its sole
+    /// specialization from explicit arguments, attempts placeholder return
+    /// type deduction without diagnosing an undefined body, and builds the
+    /// resolved reference with immediate use effects. Returns `None` if `e`
+    /// is not a template-id naming a single specialization with a usable
+    /// return type.
+    pub(crate) fn resolve_single_template_id_at_use(&mut self, e: ExprId) -> Option<ExprId> {
+        let (ule, addr) = self.overload_operand(e)?;
+        let explicit = self.ast.templates.expr_targs.get(ule).copied()?;
+        let Some((d, found)) = self.single_template_spec_counted(ule).0 else {
+            self.discard_explicit_nttp_resolutions(Some(explicit));
+            return None;
+        };
+        let loc = self.ast.exprs.get(ule).loc();
+        if self.has_undeduced_return_type(d) && !self.try_deduce_return_type(d, loc) {
+            self.discard_explicit_nttp_resolutions(Some(explicit));
+            return None;
+        }
         let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
         let nns = self.ast.templates.expr_nns.get(ule).copied();
-        let loc = self.ast.exprs.get(ule).loc();
-        let r = self.finish_overload_ref(d, found, naming, loc, nns, ule, true);
-        self.rebuild_over(e, ule, r)
+        let held = if self.inst.stack.is_sfinae() {
+            Vec::new()
+        } else {
+            self.take_suppressed_diags(d, loc)
+        };
+        let saved = std::mem::replace(&mut self.address_operand, addr);
+        let r = self.finish_overload_ref(d, found, naming, loc, nns, ule, false);
+        self.address_operand = saved;
+        if !held.is_empty() {
+            self.emit_held_warnings(held);
+        }
+        let at = self.begin_loc(e);
+        self.note_function_name_use(d, r, at, nns.is_none());
+        if !self.is_err_expr(r) && self.ast.spec_info(d).is_some() {
+            let _ = self.ovl.template_id_refs.insert(r, ule);
+        }
+        Some(self.rebuild_over(e, ule, r))
+    }
+
+    /// An operand `e` that is an overload set of one non-template
+    /// function ([`Sema::single_overload_candidate`]) or a deferred
+    /// function template-id naming one specialization
+    /// ([`Sema::resolve_single_template_id_at_use`]): the reference to
+    /// that function (clang's `resolveAndFixAddressOfSingleOverloadCandidate`
+    /// and `ResolveSingleFunctionTemplateSpecialization` in
+    /// `CheckPlaceholderExpr`), else `e`.
+    pub(crate) fn resolve_single_overload_candidate(&mut self, e: ExprId) -> ExprId {
+        if let Some((ule, d, found)) = self.single_overload_candidate(e) {
+            let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
+            let nns = self.ast.templates.expr_nns.get(ule).copied();
+            let loc = self.ast.exprs.get(ule).loc();
+            let r = self.finish_overload_ref(d, found, naming, loc, nns, ule, true);
+            return self.rebuild_over(e, ule, r);
+        }
+        self.resolve_single_template_id_at_use(e).unwrap_or(e)
     }
 
     /// An expression of overloaded-function type used without a target
@@ -1547,6 +1918,17 @@ impl Sema<'_, '_> {
         if let Some(x) = member {
             let at = self.paren_loc_of(e, x);
             self.diagnose_member_set_not_called_at(x, false, at);
+            return true;
+        }
+        if let Some(x) = self.member_overload_operand(e) {
+            let loc = self.begin_loc(e);
+            let msg = self.diag(DiagId::sema_ovl_unresolvable, loc).arg(0u8);
+            let notes: Vec<Diag> = self
+                .member_overload_decls(x)
+                .iter()
+                .map(|&d| self.diag(DiagId::note_possible_target, self.ast.decls.get(d).loc()))
+                .collect();
+            self.emit(notes.into_iter().fold(msg, Diag::with_note));
             return true;
         }
         let Some((ule, _)) = self.overload_operand(e) else { return false };
