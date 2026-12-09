@@ -462,6 +462,27 @@ impl Sema<'_, '_> {
         f(stored)
     }
 
+    /// Last recorded occurrence of `key` strictly before `before` in token
+    /// expansion order (`O(log N)` via `written_locs_exp` when macros are
+    /// present, direct binary search on `written_locs` otherwise).
+    pub(crate) fn last_written_before(&self, key: WrittenKey, before: Loc) -> Option<Loc> {
+        if !before.is_valid() {
+            return None;
+        }
+        let v = self.templ.written_locs.get(&key)?;
+        if v.last().is_some_and(|l| l.is_macro()) || before.is_macro() {
+            let bound_key = token_order_key(self.diags.sm(), before);
+            self.with_written_locs_exp(key, v, |entries| {
+                entries
+                    .partition_point(|(k, _)| k < &bound_key)
+                    .checked_sub(1)
+                    .map(|i| entries[i].1)
+            })
+        } else {
+            v.partition_point(|&l| l < before).checked_sub(1).map(|i| v[i])
+        }
+    }
+
     /// First recorded occurrence of `key` in `(from..to)` (with configurable
     /// endpoint inclusivity; `to` invalid = unbounded) in token expansion order.
     /// Plain file intervals with no macro candidates binary-search `written_locs`

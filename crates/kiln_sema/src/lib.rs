@@ -121,6 +121,7 @@ mod oven_bridge;
 pub mod overload;
 mod packed;
 mod param_attrs;
+pub mod performer;
 pub mod pragma_attr;
 mod pragma_names;
 pub mod pragma_pack;
@@ -225,7 +226,7 @@ pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
-pub use written_keys::ShadowFailedRepeat;
+pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
 pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression

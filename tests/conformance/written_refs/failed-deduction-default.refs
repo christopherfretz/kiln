@@ -17,6 +17,8 @@
 23:39-23:47  type  'Complete' -> Complete@10:8 in=static_assert@23:1
 keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 rows=2 unaccounted=0 failed
 keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 fail=sema_typename_nested_not_found at=15:70
+keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 place=written:expr@21:20
+keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 place=written:expr@22:34
 token-less  19:25  builtin-conversion -> (builtin) in=pick@19:6 how=builtin
 token-less  21:36  builtin-conversion -> (builtin) in=use@21:5 how=builtin
 token-less  21:42  builtin-conversion -> (builtin) in=use@21:5 how=builtin

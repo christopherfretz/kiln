@@ -999,6 +999,7 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Option<SpecMatch> {
         let suppress = self.clang_compat >= 22 && !self.inst.suppress_access.replace(true);
+        let collecting = self.push_attempt_collector();
         let mut matches = Vec::new();
         for &ft in templates {
             if let Ok(s) = self.deduce_decl(ft, None, ty, loc) {
@@ -1008,6 +1009,8 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
         }
@@ -1030,7 +1033,11 @@ impl Sema<'_, '_> {
     /// candidate that failed deduction (a conversion function template
     /// that does not deduce is not found by lookup, [temp.mem]/6, so
     /// clang notes none).
-    #[allow(clippy::too_many_arguments, reason = "the matcher's inputs plus the note switch")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the matcher's inputs plus the note switch and attempt collection"
+    )]
     fn match_function_spec_noted(
         &mut self,
         templates: &[DeclId],
@@ -1051,6 +1058,7 @@ impl Sema<'_, '_> {
         // ([temp.explicit]/9; libstdc++'s `extern template bool
         // has_facet<...>(const locale&)` of a `throw()` template).
         let suppress = self.clang_compat >= 22 && !self.inst.suppress_access.replace(true);
+        let collecting = self.push_attempt_collector();
         for &ft in templates {
             // clang notes the template lookup found: its most recent
             // declaration (an out-of-line definition).
@@ -1074,6 +1082,8 @@ impl Sema<'_, '_> {
                 Err(_) => {}
             }
         }
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
         }

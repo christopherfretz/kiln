@@ -441,7 +441,8 @@ impl Sema<'_, '_> {
                     rf = self.ast.types.qualify(rf, Quals::CONST);
                 }
                 if build && !invalid {
-                    invalid = self.check_by_copy_capture(d, cap, loc, init_at);
+                    let cap_idx = self.ast.exprs.lambdas.get(l).captures.len() as u32;
+                    invalid = self.check_by_copy_capture(d, cap, loc, init_at, cap_idx);
                 }
             }
             if invalid && let Some(s) = self.lambda_scope_mut(l) {
@@ -489,7 +490,14 @@ impl Sema<'_, '_> {
     /// abstract; [basic.types.general]/5, [class.abstract]/3), and not a
     /// variable length array, diagnosed at `init_at`. A dependent type is
     /// checked as the lambda is instantiated. True after an error.
-    fn check_by_copy_capture(&mut self, d: DeclId, cap: QualType, loc: Loc, init_at: Loc) -> bool {
+    fn check_by_copy_capture(
+        &mut self,
+        d: DeclId,
+        cap: QualType,
+        loc: Loc,
+        init_at: Loc,
+        cap_idx: u32,
+    ) -> bool {
         // A reference to a function stays a reference member (/10), and a
         // reference type is never incomplete ([basic.types.general]/5).
         if self.ast.types.is_dependent(cap)
@@ -512,7 +520,26 @@ impl Sema<'_, '_> {
         // `RequireCompleteSizedType`: an SVE vector has no size (a closure
         // member of it would be a sizeless field).
         let sizeless = self.ast.types.is_sizeless(cap);
-        if sizeless || !self.require_complete(cap, loc) {
+        let collecting = !self.has_local_attempt_sink() && self.push_attempt_collector();
+        let complete = !sizeless && self.require_complete(cap, loc);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(tl) = self.note_token_less_lambda_capture(
+                    kiln_ast::written_refs::TokenLessCause::None,
+                    init_at,
+                    cap_idx,
+                ) {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::hook(tl, init_at),
+                        attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+        }
+        if !complete {
             let msg = self
                 .diag(DiagId::sema_capture_of_incomplete_or_sizeless_type, loc)
                 .arg(self.decl_arg(d))
@@ -1678,6 +1705,7 @@ impl Sema<'_, '_> {
         } else {
             let direct = style == InitStyle::List;
             self.note_var_placeholder(v, declared);
+            let collecting = !self.has_local_attempt_sink() && self.push_attempt_collector();
             // Deduced as `auto x <init>`, reported in clang's lambda-capture
             // wording (`deduce_var_auto` reads the entity).
             let ty = self
@@ -1699,6 +1727,23 @@ impl Sema<'_, '_> {
                     s.perform_init(ty, init, loc, direct)
                 }),
             };
+            if collecting {
+                let attempts = self.pop_attempt_collector();
+                if !attempts.is_empty() {
+                    if let Some(tl) = self.note_token_less_lambda_capture(
+                        kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(v)),
+                        loc,
+                        index as u32,
+                    ) {
+                        self.attach_selection_attempts(
+                            crate::performer::Performer::hook(tl, loc),
+                            attempts,
+                        );
+                    } else {
+                        self.propagate_selection_attempts(attempts);
+                    }
+                }
+            }
             (ty, conv)
         };
         self.ast.decls.set_ty(v, ty);
@@ -2074,6 +2119,7 @@ impl Sema<'_, '_> {
             let field = self.builder().field(h, ty, None, 0);
             self.ast.exprs.lambdas.get_mut(id).captures[i].field = Some(field);
             let at = if c.implicit { default_loc } else { c.loc };
+            let cap_place = self.retarget_lambda_capture_place(c, field, at, i as u32);
             let init = match c.kind {
                 CaptureKind::This => {
                     if c.implicit && default == CaptureDefault::ByCopy {
@@ -2093,7 +2139,9 @@ impl Sema<'_, '_> {
                         // Initialized when instantiated.
                         Some(obj)
                     } else {
-                        self.init_subobject_from(ty, obj, InitEntity::Field(field), at).ok()
+                        self.init_lambda_capture_field(cap_place, field, at, i as u32, |s| {
+                            s.init_subobject_from(ty, obj, InitEntity::Field(field), at).ok()
+                        })
                     }
                 }
                 // The bound expression itself: codegen copies the value
@@ -2102,12 +2150,89 @@ impl Sema<'_, '_> {
                 _ if c.init => c.var.and_then(|v| self.ast.decls.var(v).and_then(|x| x.init)),
                 _ => c.var.and_then(|v| {
                     let r = self.build_decl_ref_extra(v, at, None);
-                    self.init_subobject_from(ty, r, InitEntity::Field(field), at).ok()
+                    self.init_lambda_capture_field(cap_place, field, at, i as u32, |s| {
+                        s.init_subobject_from(ty, r, InitEntity::Field(field), at).ok()
+                    })
                 }),
             };
             inits.push(init.unwrap_or_else(|| self.act_on_error_expr(&[], at)));
         }
         let list = self.builder().list(&inits);
         self.ast.exprs.lambdas.get_mut(id).inits = Some(list);
+    }
+
+    /// Runs capture-field initialization `f`, attaching any raised attempts to
+    /// `existing` or emitting a `LambdaCapture` row for `(field, at, cap_idx)`
+    /// on demand only when attempts actually occur.
+    fn init_lambda_capture_field<R>(
+        &mut self,
+        existing: Option<crate::performer::Performer>,
+        field: DeclId,
+        at: Loc,
+        cap_idx: u32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if existing.is_some() {
+            return self.with_selection_place(existing, f);
+        }
+        let collecting = !self.has_local_attempt_sink() && self.push_attempt_collector();
+        let res = f(self);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                if let Some(tl) = self.note_token_less_lambda_capture(
+                    kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(field)),
+                    at,
+                    cap_idx,
+                ) {
+                    self.attach_selection_attempts(
+                        crate::performer::Performer::hook(tl, at),
+                        attempts,
+                    );
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+        }
+        res
+    }
+
+    /// Retargets any `LambdaCapture` token-less row already emitted for capture
+    /// `c` (by `add_init_capture` or `check_by_copy_capture`) to `Decl(field)`.
+    fn retarget_lambda_capture_place(
+        &mut self,
+        c: &LambdaCapture,
+        field: DeclId,
+        at: Loc,
+        cap_idx: u32,
+    ) -> Option<crate::performer::Performer> {
+        use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
+        if !self.ast.written_refs.subst_keys_on() || !self.records_written_refs() {
+            return None;
+        }
+        let field_cause = TokenLessCause::Decl(self.ast.first(field));
+        if c.init
+            && let Some(v) = c.var
+        {
+            let var_cause = TokenLessCause::Decl(self.ast.first(v));
+            let existing = self
+                .ast
+                .written_refs
+                .token_less_ids_for_cause(var_cause)
+                .find(|(_, row)| row.role == TokenLessRole::LambdaCapture && row.index == cap_idx)
+                .map(|(id, _)| id);
+            if let Some(tl) = existing {
+                let tl = self.ast.written_refs.replace_token_less_cause_by_id(tl, field_cause);
+                return Some(crate::performer::Performer::hook(tl, at));
+            }
+        }
+        if let Some(tl) =
+            self.existing_token_less_id_indexed(at, TokenLessRole::LambdaCapture, cap_idx)
+            && self.ast.written_refs.token_less(tl).cause == TokenLessCause::None
+        {
+            let tl = self.ast.written_refs.replace_token_less_cause_by_id(tl, field_cause);
+            return Some(crate::performer::Performer::hook(tl, at));
+        }
+        None
     }
 }

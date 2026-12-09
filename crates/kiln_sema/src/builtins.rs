@@ -3515,7 +3515,11 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         let src = self.ety(e);
-        if !self.require_complete(src, loc) {
+        let src_ok = self.with_selection_place(
+            Some(crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead)),
+            |s| s.require_complete(src, loc),
+        );
+        if !src_ok {
             let msg = self.diag(DiagId::sema_incomplete_type_required, loc).arg(self.ty_arg(src));
             self.emit(self.incomplete_note(msg, src));
             return self.recover_err(&[e], loc);

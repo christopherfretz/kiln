@@ -31,9 +31,12 @@ failed-partial-value.cpp:25:73-25:74  nns  'n' -> n@failed-partial-value.cpp:6:1
 failed-partial-value.cpp:25:76-25:77  type  'X' -> n::X@failed-partial-value.cpp:7:8 q=failed-partial-value.cpp:25:73 in=static_assert@failed-partial-value.cpp:25:1 routes=qual(n@failed-partial-value.cpp:6:11->n::X@failed-partial-value.cpp:7:8)
 failed-partial-value.cpp:25:58-25:72  concept  'FromConstraint' -> FromConstraint@failed-partial-value.cpp:23:27 in=static_assert@failed-partial-value.cpp:25:1
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> rows=0 unaccounted=0
+keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> place=subst:sat:FromConstraint@failed-partial-value.cpp:23:27<n::X>
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> root[0]=n::X
 keys  key=partial:C@failed-partial-value.cpp:19:8<n::X, void> root[1]=void
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> rows=1 unaccounted=0
+keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> place=subst:sat:FromValue@failed-partial-value.cpp:21:27<n::X>
+keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> place=subst:sat:FromValueAgain@failed-partial-value.cpp:22:27<n::X>
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[0]=n::X
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[1]=void_t<decltype(pick(n::X{}))>
 keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> rows=1 unaccounted=0

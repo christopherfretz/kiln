@@ -1257,6 +1257,9 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, true);
         }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.link_completion(r, None);
+        }
         self.is_complete(q)
     }
 
@@ -1297,12 +1300,19 @@ impl Sema<'_, '_> {
     /// definition, a construction), so a class found complete is noted
     /// as required ([`Sema::note_complete_required`]).
     pub(crate) fn instantiation_fails(&mut self, q: QualType, loc: Loc) -> bool {
+        let mut failed = false;
         if let Some(r) = self.undefined_spec_at(q, loc)
             && !self.instantiate_class(r, loc, true)
             && self.ast.decls.get(r).has(DeclFlags::INVALID)
             && self.ast.definition(r).is_some()
         {
             self.inst.undefined_diagnosed.set(None);
+            failed = true;
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.link_completion(r, None);
+        }
+        if failed {
             return true;
         }
         self.note_complete_required(q);
@@ -1314,6 +1324,9 @@ impl Sema<'_, '_> {
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.link_completion(r, None);
         }
         self.is_complete(q)
     }
@@ -1342,6 +1355,7 @@ impl Sema<'_, '_> {
         } else if self.eval_replay.is_some() {
             self.sess_reach_class_decl(d, loc);
         }
+        self.link_completion(d, None);
     }
 
     /// The point of instantiation of a class or enumeration completed as
@@ -1367,9 +1381,11 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec(q) {
             let poi = self.nns_poi(loc);
             if self.instantiate_class(r, poi, true) {
+                self.link_completion(r, None);
                 self.note_complete_required(q);
                 return true;
             }
+            self.link_completion(r, None);
             // A declared, never defined explicit specialization
             // ([temp.expl.spec]/1) is reported here as incomplete.
             if self
@@ -1409,6 +1425,9 @@ impl Sema<'_, '_> {
             self.emit(d);
             return false;
         }
+        if let Some(r) = self.ast.types.as_record(q) {
+            self.link_completion(r, None);
+        }
         self.note_complete_required(q);
         true
     }
@@ -1425,10 +1444,11 @@ impl Sema<'_, '_> {
     pub fn require_complete_nns_ctx(&mut self, ctx: DeclId, loc: Loc) -> bool {
         if !self.nns_ctx_incomplete(ctx) {
             self.nns_start = None;
-            if self.kind_of(ctx) == DeclKind::CXXRecord
-                && let Some(q) = self.ast.decls.get(ctx).ty()
-            {
-                self.note_complete_required(q);
+            if self.kind_of(ctx) == DeclKind::CXXRecord {
+                self.link_completion(ctx, None);
+                if let Some(q) = self.ast.decls.get(ctx).ty() {
+                    self.note_complete_required(q);
+                }
             }
             return true;
         }
@@ -1881,6 +1901,7 @@ impl Sema<'_, '_> {
             if self.eval_replay.is_some() {
                 self.sess_reach_class_decl(spec, poi);
             }
+            self.link_completion(spec, None);
             return true;
         }
         if self.defining.contains(&spec) || self.inst.selecting.contains(&spec) || self.inst.fatal {
@@ -1892,8 +1913,10 @@ impl Sema<'_, '_> {
         let Some((tmpl, mut args)) = self.spec_args(spec) else { return false };
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
         let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
+            self.link_completion(spec, None);
             return false;
         };
+        self.link_completion(spec, None);
         let pattern = match matched {
             Some(m) => {
                 args = self.partial_levels(tmpl, m.partial, m.args);
@@ -3324,13 +3347,14 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         spec: DeclId,
         def: DeclId,
-    ) -> (Vec<BaseSpecInfo>, Vec<Vec<AnnId>>, bool) {
+    ) -> (Vec<BaseSpecInfo>, Vec<Vec<AnnId>>, Vec<Option<crate::performer::Performer>>, bool) {
         // Base classes ([temp.inst]/3: the base-clause is instantiated
         // with the class).
         let bases: Vec<kiln_ast::decl::BaseSpec> =
             self.sema.ast.decls.bases(def, &self.sema.ast.lists).copied().collect();
         let mut specs = Vec::with_capacity(bases.len());
         let mut anns: Vec<Vec<AnnId>> = Vec::new();
+        let mut base_places: Vec<Option<crate::performer::Performer>> = Vec::new();
         let mut failed = false;
         let pat_bases = self
             .sema
@@ -3402,6 +3426,7 @@ impl Substituter<'_, '_, '_> {
                     differs = true;
                 }
                 for (k, (ty, es)) in elems.into_iter().enumerate() {
+                    let bplace = self.sema.base_performer(def, b.loc);
                     if let Some(pat) = &pat_bases
                         && let Some(&item) = pat.items.get(bi)
                     {
@@ -3414,7 +3439,9 @@ impl Substituter<'_, '_, '_> {
                         access: b.access,
                         pack_expansion: kept,
                         attrs: Vec::new(),
+                        type_head: None,
                     });
+                    base_places.push(bplace);
                     let copies = if k == 0 { mine.clone() } else { self.sema.copy_annots(&mine) };
                     if es.is_empty() {
                         anns.push(copies);
@@ -3448,6 +3475,7 @@ impl Substituter<'_, '_, '_> {
                 s.with_written_scope(scope, |s| s.ty(b.ty, b.loc))
             });
             if let Ok(ty) = base_res {
+                let bplace = self.sema.base_performer(def, b.loc);
                 if let Some(pat) = &pat_bases
                     && let Some(&item) = pat.items.get(bi)
                 {
@@ -3460,7 +3488,9 @@ impl Substituter<'_, '_, '_> {
                     access: b.access,
                     pack_expansion: false,
                     attrs: Vec::new(),
+                    type_head: None,
                 });
+                base_places.push(bplace);
                 anns.push(mine);
             } else {
                 failed = true;
@@ -3470,7 +3500,7 @@ impl Substituter<'_, '_, '_> {
         if differs && let Some(pat) = pat_bases {
             self.sema.ast.clause_extents.record_bases(spec, pat.colon, expanded_bases);
         }
-        (specs, anns, failed)
+        (specs, anns, base_places, failed)
     }
 
     /// Defines `spec` from pattern definition `def` (bases, members,
@@ -3556,8 +3586,8 @@ impl Substituter<'_, '_, '_> {
         self.class_final_and_attrs(spec, def);
         self.map_contexts(&[(def, spec)]);
         let sub = self;
-        let (specs, anns, mut invalid) = sub.class_bases(spec, def);
-        invalid |= !sub.sema.attach_bases_annotated(spec, &specs, &anns);
+        let (specs, anns, base_places, mut invalid) = sub.class_bases(spec, def);
+        invalid |= !sub.sema.attach_bases_annotated(spec, &specs, &anns, &base_places);
         // clang `CheckBaseSpecifier`: "if the base class is invalid the
         // derived class is as well" (`underlying_type<E>` deriving from an
         // `__underlying_type_impl<E>` whose `type` failed: a later
@@ -3786,6 +3816,10 @@ impl Substituter<'_, '_, '_> {
     /// A class-scope using-declaration of the pattern (`using B<T>::f;`,
     /// `using __base::__base;`), redone in the instantiation with its
     /// qualifier substituted (WP-114).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes class-member using-declarations with written-ref replay"
+    )]
     fn member_using(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let pnns = self.sema.ast.using_qualifier(m).ok_or(SubstFail)?;
         let dn = self.sema.ast.decls.get(m).name();
@@ -3815,7 +3849,9 @@ impl Substituter<'_, '_, '_> {
         // kept, a conversion's target type substituted; a constructor
         // name (or the base's own name) inherits constructors.
         let one = |s: &mut Self| -> Result<(NnsId, DeclName), SubstFail> {
-            let nns = s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
+            let nns = s.with_nns_entry(kiln_ast::written_refs::PatternNode::Decl(m), |s| {
+                s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+            })?;
             let name = match conv {
                 Some(t) => {
                     let t = s.with_written_scope(conv_scope, |s| s.ty(t, loc))?;
@@ -3881,7 +3917,14 @@ impl Substituter<'_, '_, '_> {
                 last = r.or(last);
                 continue;
             }
-            let ctx = self.nns_context(nns, qloc)?;
+            let nns_loc = self.written(written::WrittenKey::Nns(pnns), qloc);
+            let nns_head = self.nns_component_head(pnns, nns_loc);
+            let nns_place = self.sema.pattern_qualifier_performer(
+                kiln_ast::written_refs::PatternNode::Decl(m),
+                nns_head,
+                loc,
+            );
+            let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
             let q = crate::using::Qualifier { ctx, nns, loc: qloc };
             let resolved = self.sema.kind_of(m) == DeclKind::Using;
             // [namespace.udecl]/19: a dependent qualifier's members are
@@ -3918,7 +3961,9 @@ impl Substituter<'_, '_, '_> {
         let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
         let packed = self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK);
         let one = |s: &mut Self| -> Result<NnsId, SubstFail> {
-            s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+            s.with_nns_entry(kiln_ast::written_refs::PatternNode::Decl(m), |s| {
+                s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+            })
         };
         let qualifiers = if packed {
             let pats = [
@@ -3961,7 +4006,14 @@ impl Substituter<'_, '_, '_> {
                 last = Some(r);
                 continue;
             }
-            let ctx = self.nns_context(nns, qloc)?;
+            let nns_loc = self.written(written::WrittenKey::Nns(pnns), qloc);
+            let nns_head = self.nns_component_head(pnns, nns_loc);
+            let nns_place = self.sema.pattern_qualifier_performer(
+                kiln_ast::written_refs::PatternNode::Decl(m),
+                nns_head,
+                loc,
+            );
+            let ctx = self.nns_context_with_place(nns, qloc, nns_place)?;
             let q = crate::using::Qualifier { ctx, nns, loc: qloc };
             self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
             let r = self.sema.act_on_using_typename_declarator(

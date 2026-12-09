@@ -1736,6 +1736,236 @@ fn written_ref_keys_sweep_producer_drift_and_keys_off_bmi_isolation() {
     );
 }
 
+#[cfg(unix)]
+const KEYS_SWEEP_UNIT_FAKE_KILN: &str = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo 'kiln version test'
+    exit 0
+fi
+keys=0
+out=""
+src=""
+inputs=""
+for a in "$@"; do
+    case "$a" in
+        -fkiln-written-ref-keys) keys=1 ;;
+        -fmodule-file=*=*) inputs="$inputs ${a#-fmodule-file=*=}" ;;
+        -fmodule-file=*) inputs="$inputs ${a#-fmodule-file=}" ;;
+        -o) expect_out=1; continue ;;
+        *)
+            if [ "${expect_out:-0}" = 1 ]; then
+                out="$a"
+                expect_out=0
+            else
+                src="$a"
+            fi
+            ;;
+    esac
+done
+printf 'keys=%s verify=%s args=%s\n' "$keys" "${KILN_VERIFY_WRITTEN_REFS:-0}" "$*" >> "__LOG__"
+want=$([ "$keys" = 1 ] && echo "KEYS_ON" || echo "KEYS_OFF")
+for f in $inputs; do
+    if [ ! -f "$f" ]; then
+        echo "kiln++: error: missing artifact $f" >&2
+        exit 1
+    fi
+    tag=$(cat "$f")
+    if [ "$tag" != "$want" ]; then
+        echo "kiln++: error: unit reused wrong-pass BMI $f ($tag vs $want)" >&2
+        exit 1
+    fi
+done
+if [ -n "$out" ]; then
+    printf '%s' "$want" > "$out"
+fi
+case "$src" in
+    *drift_unit.cpp)
+        if [ "$keys" = 1 ]; then
+            echo "$src:1:1: warning: unit keys-on drift [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *verifier_unit.cpp)
+        if [ "${KILN_VERIFY_WRITTEN_REFS:-0}" = 1 ]; then
+            echo "kiln internal check failed: synthetic unit verifier failure" >&2
+            exit 1
+        fi
+        ;;
+    *broken_unit.cpp)
+        echo "$src:1:1: error: broken unit error" >&2
+        exit 1
+        ;;
+    *foreign_unit.cpp)
+        echo "kiln++: error: clang-unit must not be compiled by sweep" >&2
+        exit 1
+        ;;
+esac
+exit 0
+"#;
+
+/// WP-4910: `--written-ref-keys-sweep` compiles each non-foreign `unit:` TU
+/// with `-fsyntax-only` in both keys-on and keys-off passes (preserving
+/// keys-on/keys-off BMI isolation, C language flags, and skipping
+/// `clang-unit:`), and fails on keys-on diagnostic drift or internal verifier
+/// failures in any `unit:` file.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end fixture verifying unit: sweep behavior")]
+fn written_ref_keys_sweep_unit_drift_and_verifier() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-unit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inputs = dir.join("Inputs");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let log_file = dir.join("invocations.log");
+    let kiln = dir.join("kiln++");
+    let script = KEYS_SWEEP_UNIT_FAKE_KILN.replace("__LOG__", &log_file.to_string_lossy());
+    std::fs::write(&kiln, script).unwrap();
+    std::fs::set_permissions(&kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (name, body) in [
+        ("m.cppm", "export module m; export int mv() { return 1; }\n"),
+        ("ok_unit.cpp", "import m; int helper() { return mv(); }\n"),
+        ("ok_c_unit.c", "int c_helper(void) { return 1; }\n"),
+        ("foreign_unit.cpp", "int foreign_helper() { return 1; }\n"),
+        ("drift_unit.cpp", "int drift_helper() { return 1; }\n"),
+        ("verifier_unit.cpp", "int verify_helper() { return 1; }\n"),
+        ("broken_unit.cpp", "int broken_helper() { return 1; }\n"),
+    ] {
+        std::fs::write(inputs.join(name), body).unwrap();
+    }
+
+    let cases = [
+        (
+            "clean_units.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ module: m=Inputs/m.cppm\n\
+             //@ unit: Inputs/ok_unit.cpp\n\
+             //@ unit: Inputs/ok_c_unit.c\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "clang_unit_skipped.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ clang-unit: Inputs/foreign_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_drift.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/drift_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_verifier.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/verifier_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_broken.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/broken_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+    ];
+    let mut paths = Vec::new();
+    for (name, body) in cases {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        paths.push(p);
+    }
+
+    let opts = Options {
+        compiler: Some(kiln),
+        no_gcc: true,
+        written_ref_keys_sweep: true,
+        jobs: Some(1),
+        paths,
+        ..Options::default()
+    };
+    let results = execute(&opts).unwrap();
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let find = |suffix: &str| {
+        results
+            .iter()
+            .find(|r| r.name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing {suffix}"))
+    };
+
+    // Clean test passes: both C++ and C `unit:` files compiled keys-on and
+    // keys-off with isolated module BMIs, and `clang-unit:` was skipped.
+    assert_eq!(find("clean_units.cpp").status, Status::Pass, "{}", report(&results));
+    assert_eq!(find("clang_unit_skipped.cpp").status, Status::Pass, "{}", report(&results));
+    assert!(
+        log.lines().any(|l| l.contains("keys=1 verify=1")
+            && l.contains("ok_unit.cpp")
+            && l.contains("-fsyntax-only")
+            && l.contains("keys-on/m.pcm")
+            && !l.contains("keys-off/")),
+        "keys-on unit compile should use keys-on BMI:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=0 verify=0")
+            && l.contains("ok_unit.cpp")
+            && l.contains("-fsyntax-only")
+            && l.contains("keys-off/m.pcm")
+            && !l.contains("keys-on/")),
+        "keys-off unit compile should use keys-off BMI:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=1 verify=1")
+            && l.contains("ok_c_unit.c")
+            && l.contains("-x c")
+            && l.contains("-std=c17")),
+        "C unit should compile with -x c -std=c17:\n{log}"
+    );
+    assert!(
+        !log.contains("foreign_unit.cpp"),
+        "clang-unit: must be skipped by written-ref-keys sweep:\n{log}"
+    );
+
+    // Diagnostic drift in a `unit:` TU fails and names the unit.
+    let drift_fail = find("unit_drift.cpp");
+    assert_eq!(drift_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        drift_fail.details.contains("diagnostics drifted in unit `Inputs/drift_unit.cpp`")
+            && drift_fail.details.contains("unit keys-on drift"),
+        "{}",
+        drift_fail.details
+    );
+
+    // Internal verifier failure in a `unit:` TU fails and names the unit.
+    let verify_fail = find("unit_verifier.cpp");
+    assert_eq!(verify_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        verify_fail
+            .details
+            .contains("written-reference internal check failed on unit `Inputs/verifier_unit.cpp`"),
+        "{}",
+        verify_fail.details
+    );
+
+    // Matching compile error in both passes on a well-formed test's `unit:` TU
+    // still fails through the well-formed unit exit-status gate.
+    let broken_fail = find("unit_broken.cpp");
+    assert_eq!(broken_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        broken_fail.details.contains(
+            "compiler failed on unit `Inputs/broken_unit.cpp` with -fkiln-written-ref-keys"
+        ) && broken_fail.details.contains("broken unit error"),
+        "{}",
+        broken_fail.details
+    );
+}
+
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary
 /// failure stays a SKIP; an IR test keeps its own arguments minus the
 /// IR-only ones; `-flto` bitcode is recognised.
