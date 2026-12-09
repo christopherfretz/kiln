@@ -264,6 +264,18 @@ impl Sema<'_, '_> {
             });
             self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
         });
+        if self.ast.written_refs.subst_keys_on()
+            && let Some(ak) = key.or_else(|| {
+                self.ast.written_refs.subst_key_of(
+                    kiln_ast::written_refs::SubstKind::PartialMatch,
+                    self.ast.first(partial),
+                    canonical,
+                    0,
+                )
+            })
+        {
+            self.record_spec_partial_attempt(who, ak);
+        }
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);

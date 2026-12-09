@@ -193,9 +193,17 @@ impl Sema<'_, '_> {
     fn overloaded_arrow(&mut self, base: ExprId, loc: Loc) -> Step {
         // The first `operator->` of a chain is the `->` token's lookup
         // (spec/ast.md §18.17.1), marked once it ran.
+        let collecting = self.push_attempt_collector();
         self.lmarks.suspend(true);
         let step = self.overloaded_arrow_set(base, loc);
         self.lmarks.suspend(false);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            match step {
+                Step::Call(e, _) => self.stash_expr_attempts(e, attempts),
+                Step::NotFound | Step::Err => self.stash_expr_attempts(base, attempts),
+            }
+        }
         self.note_lookup_mark_at(loc, false);
         step
     }

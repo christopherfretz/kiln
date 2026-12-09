@@ -1338,7 +1338,14 @@ the first lex in a skipped group and at a split `>>`).
     declaration and is in scope in the rest of the declarator
     (sema.md §4.3); a member's exception specification and trailing
     return type are bracketed by `act_on_start_this_scope` /
-    `act_on_end_this_scope`.
+    `act_on_end_this_scope`. For a lambda closure class,
+    `act_on_start_this_scope` pushes the enclosing class's `this` via
+    `closure_enclosing_this(..., false)` rather than the closure type
+    ([expr.prim.this]/2, [expr.prim.lambda.closure]/12; `Field` NSDMI
+    gets enclosing class `this` with no capture check, a function owner
+    gets `method_this_type`, and a static member function, static data
+    member initializer, default argument, or class-scope `static_assert`
+    pushes none; sema-lambda.md §4.2).
     An unnamed parameter (and an abstract `for`-range or condition
     declarator) is located where its name would be (`set_abstract_loc`,
     clang `ParseDirectDeclarator`): the first array bound, else the token
