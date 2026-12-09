@@ -816,6 +816,78 @@ fn syntax_only() {
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
 }
 
+#[test]
+fn wp4875_ast_dump_dependent_template_qualifier_compat() {
+    let src = "\
+template <class X> struct Outer {
+  template <class Q> struct In { using type = Q; };
+  struct Mid { template <class Q> struct Deep { using type = Q; }; };
+};
+template <class X> struct Top {
+  template <class Y> struct Level {
+    template <class Z> struct Leaf { using type = Z; };
+  };
+};
+template <class T> int f() {
+  typename Outer<T>::template In<int>::type x = 1;
+  typename Outer<T>::Mid::template Deep<int>::type y = 2;
+  typename Top<T>::template Level<short>::template Leaf<int>::type z = 3;
+  return x + y + z;
+}
+int r = f<char>();
+";
+    let o22 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=22",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o22.code, o22.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template Level<short>::template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o22.stdout.contains(expected), "compat=22 missing `{expected}`:\n{}", o22.stdout);
+    }
+    assert!(!o22.stdout.contains("template template"), "compat=22:\n{}", o22.stdout);
+    assert!(
+        !o22.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=22:\n{}",
+        o22.stdout
+    );
+
+    let o19 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=19",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o19.code, o19.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template template Level<short>::template template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o19.stdout.contains(expected), "compat=19 missing `{expected}`:\n{}", o19.stdout);
+    }
+    assert!(
+        !o19.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=19:\n{}",
+        o19.stdout
+    );
+}
+
 /// `-flax-vector-conversions[=none|integer|all]`, `-fno-lax-vector-conversions`
 /// (clang's driver flags; GNU vector extension, spec/sema.md §5.8): which
 /// same-size vector bitcasts are implicit. clang is the oracle.

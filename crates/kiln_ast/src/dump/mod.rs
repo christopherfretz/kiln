@@ -445,7 +445,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 basename_locations: false,
                 pos_observer: None,
                 unnamed_locs: None,
-                dedup_nns_template_kw: false,
+                dedup_nns_template_kw: opts.written_tags,
             },
             opts,
             out,

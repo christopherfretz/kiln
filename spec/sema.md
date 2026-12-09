@@ -5921,13 +5921,19 @@ instantiation unless stated.
     nested-name-specifier (such as `Outer<char>::template In<int>::` or
     `Top<char>::template Level<short>::template Leaf<int>::`),
     `Printer::nns` suppresses that redundant inner `Elaborated`
-    qualifier; at `-fclang-compat=22` (and in written-ref dumps) a
-    single `template ` keyword is printed, while at `-fclang-compat=19`
-    the `QualifiedTemplateName` repeats `template ` (`template template `)
-    to match clang 19, and `write_nns_resolved` preserves `template_kw`
-    on the final resolved type component at `-fclang-compat=19` so
-    `static_assert` requirements print `Outer<char>::template In<int>::v`
-    (`temp.names/dependent-template-qualifier-diag.cpp`,
+    qualifier; at `-fclang-compat=22` (in diagnostics, `-fdump-ast` via
+    `DumpOptions::written_tags`, and written-ref dumps) a single
+    `template ` keyword is printed, while at `-fclang-compat=19` the
+    `QualifiedTemplateName` repeats `template ` (`template template `)
+    to match clang 19. In addition, `write_nns_resolved` preserves
+    `template_kw` on the final resolved type component whenever
+    `!scoped`, covering both `static_assert` requirements at
+    `-fclang-compat=19` (`Outer<char>::template In<int>::v`) and
+    constraint-satisfaction `because '...' evaluated to false` notes
+    (`N::template X<char>::v`, `Outer<char>::template In<char>::v`,
+    `Outer<char>::Mid::template Deep<int>::v`, and
+    `Top<char>::template Level<short>::template Leaf<int>::v`, matching
+    clang 22) (`temp.names/dependent-template-qualifier-diag.cpp`,
     `temp.names/dependent-template-qualifier-diag-19.cpp`, WP-4875).
   - A concept-id prints as clang's `ConceptReference::print`: its
     qualifier as written (kept through instantiation), the concept's
