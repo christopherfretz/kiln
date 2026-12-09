@@ -11,7 +11,7 @@
 //! declaration.
 
 use kiln_ast::decl::{DeclKind, DefinitionBits, InitStyle, VarSpec};
-use kiln_ast::expr::{ConstructionKind, ExprKind, UnaryOp};
+use kiln_ast::expr::{ConstructInfo, ConstructionKind, ExprKind, UnaryOp};
 use kiln_ast::types::Quals;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -378,41 +378,34 @@ impl Sema<'_, '_> {
         let pushed_place = self.push_selection_place(Some(var_place));
         let mut ok = true;
         {
-            let e = if let Selected::Missing =
-                self.select_special(class, SpecialKind::DefaultCtor, Quals::NONE, Quals::NONE)
-            {
+            let collecting = self.push_attempt_collector();
+            let first_sel =
+                self.select_special(class, SpecialKind::DefaultCtor, Quals::NONE, Quals::NONE);
+            let sel = if let Selected::Missing = first_sel {
                 // No usable default constructor: clang's "no matching
                 // constructor for initialization" with the candidates of
                 // [over.match.ctor] for no arguments, kept in `ovl.failed`.
-                let collecting = self.push_attempt_collector();
-                let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-                if !attempts.is_empty() {
-                    self.propagate_selection_attempts(attempts);
-                }
-                let call = CtorCall::new(&[]);
-                let sites = DiagSites { access: loc, deleted: loc, deleted_as: DeletedAs::Call };
-                self.use_ctor(
-                    sel,
-                    ty,
-                    class,
-                    SpecialKind::DefaultCtor,
-                    call,
-                    loc,
-                    InitEntity::Var,
-                    sites,
-                )
+                self.resolve_ctor(class, &[], CtorStyle::Direct)
             } else {
-                self.construct_special(
-                    ty,
-                    class,
-                    SpecialKind::DefaultCtor,
-                    None,
-                    ConstructionKind::Complete,
-                    loc,
-                    InitEntity::Var,
-                )
+                first_sel
             };
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let sites = DiagSites { access: loc, deleted: loc, deleted_as: DeletedAs::Call };
+            let call = CtorCall {
+                info: ConstructInfo { kind: ConstructionKind::Complete, ..ConstructInfo::COMPLETE },
+                ..CtorCall::new(&[])
+            };
+            let e = self.use_ctor(
+                sel,
+                ty,
+                class,
+                SpecialKind::DefaultCtor,
+                call,
+                loc,
+                InitEntity::Var,
+                sites,
+            );
+            self.finish_selected_ctor_attempts(sel, e, attempts);
             if let Some(e) = e {
                 // A full-expression ([intro.execution]/5.4): its
                 // immediate invocations are evaluated (deferred until after

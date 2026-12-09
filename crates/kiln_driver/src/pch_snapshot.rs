@@ -384,7 +384,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord::flags` atomics and shares definitions as `Arc`s.
 /// Version 296 (WP-4986) carries `SubstKind::BaseClause` keys and
 /// `RegionPart::BaseClause` spans for dependent class base-clauses.
-pub(crate) const FORMAT_VERSION: u32 = 296;
+/// Version 297 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) for
+/// selected-constructor rows at direct-init/mem-init/default-init places.
+pub(crate) const FORMAT_VERSION: u32 = 297;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

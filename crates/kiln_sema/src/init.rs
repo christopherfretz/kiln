@@ -814,11 +814,9 @@ impl Sema<'_, '_> {
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
-        if collecting {
-            let attempts = self.pop_attempt_collector();
-            self.propagate_selection_attempts(attempts);
-        }
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
+            self.propagate_selection_attempts(attempts);
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
             // initializer-list constructors without a best one make the
             // initialization ill-formed (clang's `err_ovl_ambiguous_init`
@@ -854,6 +852,7 @@ impl Sema<'_, '_> {
         let arg = self.init_from_list_at(pty, l, Some(l.lbrace));
         self.list_ctor_active.pop();
         if self.is_err_expr(arg) {
+            self.propagate_selection_attempts(attempts);
             return Some(self.recover(ty, &[arg], l.lbrace));
         }
         let call = CtorCall {
@@ -872,6 +871,11 @@ impl Sema<'_, '_> {
         site.sites.access = ctor_at;
         let built =
             self.use_ctor(sel, ty, class, SpecialKind::CopyCtor, call, ctor_at, entity, site.sites);
+        if style == InitStyle::DirectList {
+            self.finish_selected_ctor_attempts(sel, built, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
         Some(built.unwrap_or_else(|| self.recover(ty, &[arg], ctor_at)))
     }
 
