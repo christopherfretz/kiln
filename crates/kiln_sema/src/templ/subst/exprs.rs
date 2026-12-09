@@ -1753,7 +1753,12 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier).is_some();
             let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
             self.note_deferred_this(None, this_at);
-            let dtor_place = self.sema.expr_row_performer(e);
+            // `p->~decltype(e)()` / `x.~typename [: r :]()`: a computed
+            // destroyed type has no member row in the pattern; refused as
+            // the parse refuses it (`rebuild_member_destructor_unswept`).
+            let dtor_place = Some(self.sema.expr_row_performer(e).unwrap_or(
+                crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
+            ));
             return Ok(self.sema.with_selection_place(dtor_place, |s| {
                 s.rebuild_member_destructor(base, ty, qualified, loc, op, arrow)
             }));
@@ -3369,18 +3374,20 @@ impl Substituter<'_, '_, '_> {
         });
         self.dtor_template_name = false;
         let destroyed = destroyed?;
+        let dtor_place = self.sema.expr_row_performer(e);
         if let Some((first, fl)) = first_sub {
             let at = if tid { begin.unwrap_or(loc) } else { loc };
-            return Ok(self.sema.rebuild_pseudo_destructor_first(
-                base,
-                (first, fl),
-                destroyed,
-                at,
-                op,
-                arrow,
-            ));
+            return Ok(self.sema.with_selection_place(dtor_place, |s| {
+                s.rebuild_pseudo_destructor_first(base, (first, fl), destroyed, at, op, arrow)
+            }));
         }
-        let dtor_place = self.sema.expr_row_performer(e);
+        // `p->~decltype(e)()` / `x.~typename [: r :]()`: a computed destroyed
+        // type has no member row in the pattern; refused as the parse refuses
+        // it (`rebuild_member_destructor_unswept`).
+        let dtor_place =
+            Some(dtor_place.unwrap_or(crate::performer::Performer::unswept(
+                crate::performer::SiteKind::TypeHead,
+            )));
         Ok(self.sema.with_selection_place(dtor_place, |s| {
             s.rebuild_member_destructor(base, destroyed, qualified, loc, op, arrow)
         }))
@@ -3450,18 +3457,23 @@ impl Substituter<'_, '_, '_> {
                 }
                 None => None,
             };
-            return Ok(self
-                .sema
-                .act_on_dependent_destructor_name_late(base, qual, first, name, loc, op, arrow));
+            let dtor_place = self.sema.expr_row_performer(e);
+            return Ok(self.sema.with_selection_place(dtor_place, |s| {
+                s.act_on_dependent_destructor_name_late(base, qual, first, name, loc, op, arrow)
+            }));
         }
         // `p->~C<args>()` (WP-1173).
         if let Some(&l) = self.sema.ast.templates.expr_targs.get(e) {
             let l = self.args(l, loc)?;
-            return Ok(self
-                .sema
-                .act_on_member_destructor_template_late(base, name, l, loc, op, arrow));
+            let dtor_place = self.sema.expr_row_performer(e);
+            return Ok(self.sema.with_selection_place(dtor_place, |s| {
+                s.act_on_member_destructor_template_late(base, name, l, loc, op, arrow)
+            }));
         }
-        Ok(self.sema.act_on_member_destructor_late(base, name, loc, op, arrow))
+        let dtor_place = self.sema.expr_row_performer(e);
+        Ok(self.sema.with_selection_place(dtor_place, |s| {
+            s.act_on_member_destructor_late(base, name, loc, op, arrow)
+        }))
     }
 
     /// Resolves the enclosing class `owner` of an unqualified

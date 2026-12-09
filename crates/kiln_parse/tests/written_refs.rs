@@ -29415,3 +29415,289 @@ template void e_early<int>(SP<T36*>*);
         });
     }
 }
+
+/// Instantiated explicit destructor calls whose destructor is chosen at
+/// instantiation: a name looked up late on a dependent object (`p->~SP()`,
+/// `r.~SP()`, `p->T::~SP()`, deduced `T*`, class completed earlier, member of
+/// a class template), a dependent first type-name (`p->T::~SP()` on a class
+/// object, `p->W<SP<T*>>::type::~type()`), a template-id `p->~ZZ<args>()`
+/// whose template is declared after the definition, and `~decltype(...)`, each
+/// implicitly and explicitly instantiated. The class completion repeat links
+/// at the destroyed type's row in the specialization; `~decltype(...)`
+/// refuses with `unswept:type-head`; none is Unplaced, across C++17, C++20,
+/// and C++23.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn selection_place_instantiated_member_destructor_calls() {
+    let src = "\
+template <class T> struct SP { int a; };
+template <class T> struct SP<T*> { int a; int b; };
+template <class X> X make();
+template <class T> struct W { using type = T; };
+struct T1 {}; struct T2 {}; struct T3 {}; struct T4 {}; struct T5 {}; struct T6 {}; struct T7 {};
+struct T8 {}; struct T9 {}; struct T10 {}; struct T11 {}; struct T12 {}; struct T13 {}; struct T14 {};
+struct T15 {}; struct T16 {}; struct T17 {}; struct T18 {}; struct T19 {}; struct T20 {};
+SP<T13*> early_13; SP<T14*> early_14;
+template <class T> void late_ptr(SP<T*>* p) { p->~SP(); }
+template <class T> void late_ref(SP<T*>& r) { r.~SP(); }
+template <class T> void deduced_ptr(T* p) { p->~SP(); }
+template <class T> void deduced_qual(T* p) { p->T::~SP(); }
+template <class T> void late_early(SP<T*>* p) { p->~SP(); }
+template <class T> void first_nd9(SP<T9*>* p) { p->T::~SP(); }
+template <class T> void first_nd10(SP<T10*>* p) { p->T::~SP(); }
+template <class T> void first_dep(SP<T*>* p) { p->W<SP<T*>>::type::~type(); }
+template <class T> struct Mem { void f(SP<T*>* p) { p->~SP(); } };
+template <class T> void dep_dtype(SP<T*>* p) { p->~decltype(make<SP<T*>>())(); }
+template <class U> void nd_dtype19(SP<T19*>* p) { p->~decltype(make<SP<T19*>>())(); }
+template <class U> void nd_dtype20(SP<T20*>* p) { p->~decltype(make<SP<T20*>>())(); }
+void use_1(SP<T1*>* p) { late_ptr<T1>(p); }
+void use_3(SP<T3*>& r) { late_ref<T3>(r); }
+void use_5(SP<T5*>* p) { deduced_ptr(p); }
+void use_7(SP<T7*>* p) { deduced_qual(p); }
+void use_13(SP<T13*>* p) { late_early<T13>(p); }
+void use_9(SP<T9*>* p) { first_nd9<SP<T9*>>(p); }
+void use_11(SP<T11*>* p) { first_dep<T11>(p); }
+void use_15(SP<T15*>* p) { Mem<T15>().f(p); }
+void use_17(SP<T17*>* p) { dep_dtype<T17>(p); }
+void use_19(SP<T19*>* p) { nd_dtype19<int>(p); }
+template void late_ptr<T2>(SP<T2*>*);
+template void late_ref<T4>(SP<T4*>&);
+template void deduced_ptr<SP<T6*>>(SP<T6*>*);
+template void deduced_qual<SP<T8*>>(SP<T8*>*);
+template void late_early<T14>(SP<T14*>*);
+template void first_nd10<SP<T10*>>(SP<T10*>*);
+template void first_dep<T12>(SP<T12*>*);
+template void Mem<T16>::f(SP<T16*>*);
+template void dep_dtype<T18>(SP<T18*>*);
+template void nd_dtype20<int>(SP<T20*>*);
+struct T21 {}; struct T22 {};
+template <class T> void late_tid21(T* p) { p->~ZZ<T21*>(); }
+template <class T> void late_tid22(T* p) { p->~ZZ<T22*>(); }
+template <class T> struct ZZ { int a; };
+template <class T> struct ZZ<T*> { int a; int b; };
+void use_21(ZZ<T21*>* p) { late_tid21(p); }
+template void late_tid22<ZZ<T22*>>(ZZ<T22*>*);
+";
+
+    let col_of = |line: u32, needle: &str| -> u32 {
+        let text = src.lines().nth((line - 1) as usize).expect("source line");
+        let idx = text.find(needle).unwrap_or_else(|| panic!("missing `{needle}` on line {line}"));
+        (idx + 1) as u32
+    };
+    // The destroyed type's row in specialization `spec` (`role` `spec-entry`
+    // or `spec`), at the name after `dtor`'s `~`.
+    let spec_row = |role: &str, line: u32, dtor: &str, spec: &str, name: &str| -> String {
+        format!(
+            "{role}:type@t.cpp:{line}:{} in={spec}@t.cpp:{line}:{}",
+            col_of(line, dtor) + 1,
+            col_of(line, name)
+        )
+    };
+    let call = |line: u32, callee: &str| -> String {
+        format!("written:expr@t.cpp:{line}:{}", col_of(line, callee))
+    };
+    let unrecorded = || "unplaced reason=unrecorded-selection".to_owned();
+    let type_head = || "unplaced reason=unswept:type-head".to_owned();
+
+    for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            std,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                refs.misheaded_attempt_links().is_empty(),
+                "{std:?}: unexpected misheaded links:\n{dump}"
+            );
+            assert!(
+                !dump.lines().any(|l| l.ends_with("place=unplaced")),
+                "{std:?}: no instantiated destructor key may be Unplaced:\n{dump}"
+            );
+            // Every place line of the `tmpl<arg>` completion key, flags included.
+            let places_for = |tmpl: &str, arg: &str| -> Vec<String> {
+                dump.lines()
+                    .filter_map(|l| {
+                        let rest = l.strip_prefix("keys  key=partial:")?.strip_prefix(tmpl)?;
+                        let (k, p) = rest.split_once(" place=")?;
+                        k.ends_with(arg).then(|| p.to_owned())
+                    })
+                    .collect()
+            };
+            let cases = vec![
+                // Line 9: `p->~SP()` on `SP<T*>*`, looked up late.
+                (
+                    "<T1 *>",
+                    vec![
+                        spec_row("spec-entry", 9, "~SP", "late_ptr<T1>", "late_ptr("),
+                        call(21, "late_ptr<"),
+                    ],
+                ),
+                (
+                    "<T2 *>",
+                    vec![
+                        spec_row("spec-entry", 9, "~SP", "late_ptr<T2>", "late_ptr("),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 10: `r.~SP()` on `SP<T*>&`.
+                (
+                    "<T3 *>",
+                    vec![
+                        spec_row("spec-entry", 10, "~SP", "late_ref<T3>", "late_ref("),
+                        call(22, "late_ref<"),
+                    ],
+                ),
+                (
+                    "<T4 *>",
+                    vec![
+                        spec_row("spec-entry", 10, "~SP", "late_ref<T4>", "late_ref("),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 11: `p->~SP()` on a deduced `T*`.
+                (
+                    "<T5 *>",
+                    vec![
+                        spec_row("spec-entry", 11, "~SP", "deduced_ptr<SP<T5 *>>", "deduced_ptr("),
+                        call(23, "deduced_ptr("),
+                    ],
+                ),
+                (
+                    "<T6 *>",
+                    vec![
+                        spec_row("spec-entry", 11, "~SP", "deduced_ptr<SP<T6 *>>", "deduced_ptr("),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 12: `p->T::~SP()` on a deduced `T*`.
+                (
+                    "<T7 *>",
+                    vec![
+                        spec_row(
+                            "spec-entry",
+                            12,
+                            "~SP",
+                            "deduced_qual<SP<T7 *>>",
+                            "deduced_qual(",
+                        ),
+                        call(24, "deduced_qual("),
+                    ],
+                ),
+                (
+                    "<T8 *>",
+                    vec![
+                        spec_row(
+                            "spec-entry",
+                            12,
+                            "~SP",
+                            "deduced_qual<SP<T8 *>>",
+                            "deduced_qual(",
+                        ),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 14/15: `p->T::~SP()` on a class object, `T` checked
+                // as a first type-name at instantiation.
+                (
+                    "<T9 *>",
+                    vec![
+                        spec_row("spec-entry", 14, "~SP", "first_nd9<SP<T9 *>>", "first_nd9("),
+                        format!("written:type@t.cpp:14:{}", col_of(14, "~SP") + 1),
+                        unrecorded(),
+                    ],
+                ),
+                (
+                    "<T10 *>",
+                    vec![
+                        spec_row("spec-entry", 15, "~SP", "first_nd10<SP<T10 *>>", "first_nd10("),
+                        format!("written:type@t.cpp:15:{}", col_of(15, "~SP") + 1),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 16: `p->W<SP<T*>>::type::~type()`.
+                (
+                    "<T11 *>",
+                    vec![
+                        spec_row("spec", 16, "~type", "first_dep<T11>", "first_dep("),
+                        call(27, "first_dep<"),
+                    ],
+                ),
+                (
+                    "<T12 *>",
+                    vec![
+                        spec_row("spec", 16, "~type", "first_dep<T12>", "first_dep("),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 8 + Line 13: class completed earlier.
+                (
+                    "<T13 *>",
+                    vec![
+                        spec_row("spec-entry", 13, "~SP", "late_early<T13>", "late_early("),
+                        format!("written:template@t.cpp:8:{}", col_of(8, "SP<T13")),
+                        unrecorded(),
+                    ],
+                ),
+                (
+                    "<T14 *>",
+                    vec![
+                        spec_row("spec-entry", 13, "~SP", "late_early<T14>", "late_early("),
+                        format!("written:template@t.cpp:8:{}", col_of(8, "SP<T14")),
+                        unrecorded(),
+                    ],
+                ),
+                // Line 17: member of a class template.
+                (
+                    "<T15 *>",
+                    vec![spec_row("spec-entry", 17, "~SP", "Mem<T15>::f", "f(SP"), unrecorded()],
+                ),
+                (
+                    "<T16 *>",
+                    vec![spec_row("spec-entry", 17, "~SP", "Mem<T16>::f", "f(SP"), unrecorded()],
+                ),
+                // Lines 18-20: `~decltype(...)`, dependent and not.
+                ("<T17 *>", vec![call(29, "dep_dtype<"), type_head()]),
+                ("<T18 *>", vec![type_head()]),
+                ("<T19 *>", vec![type_head()]),
+                ("<T20 *>", vec![type_head()]),
+            ];
+            for (arg, want) in cases {
+                let got = places_for("SP@", arg);
+                assert_eq!(
+                    got, want,
+                    "{std:?}: SP{arg} places mismatch: got {got:?}, want {want:?}\n{dump}"
+                );
+            }
+            // Lines 42-47: `p->~ZZ<args>()` with `ZZ` declared only after the
+            // template, looked up late in the object's class.
+            let zz_cases = vec![
+                (
+                    "<T21 *>",
+                    vec![
+                        spec_row("spec-entry", 42, "~ZZ", "late_tid21<ZZ<T21 *>>", "late_tid21("),
+                        call(46, "late_tid21("),
+                    ],
+                ),
+                (
+                    "<T22 *>",
+                    vec![
+                        spec_row("spec-entry", 43, "~ZZ", "late_tid22<ZZ<T22 *>>", "late_tid22("),
+                        unrecorded(),
+                    ],
+                ),
+            ];
+            for (arg, want) in zz_cases {
+                let got = places_for("ZZ@", arg);
+                assert_eq!(
+                    got, want,
+                    "{std:?}: ZZ{arg} places mismatch: got {got:?}, want {want:?}\n{dump}"
+                );
+            }
+        });
+    }
+}

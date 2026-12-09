@@ -11173,3 +11173,197 @@ S make_s() { return S{}; }
         out.stderr
     );
 }
+
+/// Instantiated explicit destructor calls carried through a PCH and a BMI:
+/// the class completion repeat of a destructor chosen at instantiation (a
+/// non-dependent `p->~SP<X>()`, a late `p->~SP()` / `r.~SP()` /
+/// `p->T::~SP()`, a dependent first type-name, a member of a class template,
+/// a late `p->~ZZ<X>()`) links at the destroyed type's row in the
+/// specialization, and `~decltype(...)` refuses with `unswept:type-head`,
+/// identically after textual include, PCH restore and BMI import.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one expected place list per key, three carriers")]
+fn selection_place_member_destructor_pch_and_bmi_carry() {
+    let dir = scratch("wp4790-member-dtor-carry");
+    let run23 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++23", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let decls = "\
+template <class T> struct SP { int a; };
+template <class T> struct SP<T*> { int a; int b; };
+template <class X> X make();
+template <class T> struct W { using type = T; };
+struct T1 {}; struct T2 {}; struct T3 {}; struct T4 {}; struct T5 {}; struct T6 {};
+struct T7 {}; struct T8 {}; struct T9 {}; struct T10 {};
+template <class U> void nd_tid(SP<T1*>* p) { p->~SP<T1*>(); }
+template <class T> void late_ptr(SP<T*>* p) { p->~SP(); }
+template <class T> void late_ref(SP<T*>& r) { r.~SP(); }
+template <class T> void deduced_qual(T* p) { p->T::~SP(); }
+template <class T> void first_nd(SP<T6*>* p) { p->T::~SP(); }
+template <class T> void first_dep(SP<T*>* p) { p->W<SP<T*>>::type::~type(); }
+template <class T> struct Mem { void f(SP<T*>* p) { p->~SP(); } };
+template <class T> void dep_dtype(SP<T*>* p) { p->~decltype(make<SP<T*>>())(); }
+template <class T> void late_tid(T* p) { p->~ZZ<T10*>(); }
+template <class T> struct ZZ { int a; };
+template <class T> struct ZZ<T*> { int a; int b; };
+";
+    let main = "\
+void use_1(SP<T1*>* p) { nd_tid<int>(p); }
+void use_2(SP<T2*>* p) { late_ptr<T2>(p); }
+template void late_ref<T3>(SP<T3*>&);
+void use_4(SP<T4*>* p) { deduced_qual(p); }
+template void first_nd<SP<T6*>>(SP<T6*>*);
+template void first_dep<T5>(SP<T5*>*);
+void use_7(SP<T7*>* p) { Mem<T7>().f(p); }
+template void dep_dtype<T8>(SP<T8*>*);
+void use_10(ZZ<T10*>* p) { late_tid(p); }
+";
+    // `d.h` and `d_mod.cppm` both put `decls` at line 3, the consumers put
+    // `main` at line 2.
+    std::fs::write(dir.join("d.h"), format!("\n\n{decls}")).unwrap();
+    std::fs::write(dir.join("d_mod.cppm"), format!("export module d_mod;\nexport {{\n{decls}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("d_text.cpp"), format!("\n{main}")).unwrap();
+    std::fs::write(dir.join("d_imp.cpp"), format!("import d_mod;\n{main}")).unwrap();
+
+    let text =
+        run23(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "d.h", "d_text.cpp"]);
+    run23(&["-x", "c++-header", "d.h", "-o", "d.pch"]);
+    let pch = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "d.pch",
+        "d_text.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "PCH must match textual include");
+    run23(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "d_mod.cppm",
+        "-o",
+        "d_mod.pcm",
+    ]);
+    let bmi = run23(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=d_mod=d_mod.pcm",
+        "d_imp.cpp",
+    ]);
+
+    // `line:col` in the declaring file of `needle` on `decls` line `line`.
+    let at = |line: u32, needle: &str| -> String {
+        let text = decls.lines().nth((line - 1) as usize).expect("decls line");
+        let idx = text.find(needle).unwrap_or_else(|| panic!("missing `{needle}` on line {line}"));
+        format!("{}:{}", line + 2, idx + 1)
+    };
+    // `line:col` of the name after `~` in `dtor` on `decls` line `line`.
+    let dtor_at = |line: u32, dtor: &str| -> String {
+        let text = decls.lines().nth((line - 1) as usize).expect("decls line");
+        let idx = text.find(dtor).unwrap_or_else(|| panic!("missing `{dtor}` on line {line}"));
+        format!("{}:{}", line + 2, idx + 2)
+    };
+    let call = |line: u32, callee: &str| -> String {
+        let text = main.lines().nth((line - 1) as usize).expect("main line");
+        let idx = text.find(callee).unwrap_or_else(|| panic!("missing `{callee}` on line {line}"));
+        format!("written:expr@{}:{}", line + 1, idx + 1)
+    };
+    let unrecorded = "unplaced reason=unrecorded-selection".to_owned();
+    for (label, out, f) in [
+        ("text", &text.stdout, "d.h"),
+        ("pch", &pch.stdout, "d.h"),
+        ("bmi", &bmi.stdout, "d_mod.cppm"),
+    ] {
+        assert!(
+            !out.lines().any(|l| l.ends_with("place=unplaced")),
+            "{label}: no destructor key may be Unplaced:\n{out}"
+        );
+        let spec = |role: &str, line: u32, dtor: &str, in_spec: &str, name: &str| -> String {
+            format!("{role}@{f}:{} in={in_spec}@{f}:{}", dtor_at(line, dtor), at(line, name))
+        };
+        let places_for = |tmpl: &str, arg: &str| -> Vec<String> {
+            out.lines()
+                .filter_map(|l| {
+                    let rest = l.strip_prefix("keys  key=partial:")?.strip_prefix(tmpl)?;
+                    let (k, p) = rest.split_once(" place=")?;
+                    k.ends_with(arg).then(|| p.to_owned())
+                })
+                .collect()
+        };
+        let cases = vec![
+            (
+                "SP@",
+                "<T1 *>",
+                vec![
+                    spec("spec-entry:member", 7, "~SP", "nd_tid<int>", "nd_tid("),
+                    format!("written:member@{f}:{}", dtor_at(7, "~SP")),
+                ],
+            ),
+            (
+                "SP@",
+                "<T2 *>",
+                vec![
+                    spec("spec-entry:type", 8, "~SP", "late_ptr<T2>", "late_ptr("),
+                    call(2, "late_ptr<"),
+                ],
+            ),
+            (
+                "SP@",
+                "<T3 *>",
+                vec![
+                    spec("spec-entry:type", 9, "~SP", "late_ref<T3>", "late_ref("),
+                    unrecorded.clone(),
+                ],
+            ),
+            (
+                "SP@",
+                "<T4 *>",
+                vec![
+                    spec("spec-entry:type", 10, "~SP", "deduced_qual<SP<T4 *>>", "deduced_qual("),
+                    call(4, "deduced_qual("),
+                ],
+            ),
+            (
+                "SP@",
+                "<T5 *>",
+                vec![
+                    spec("spec:type", 12, "~type", "first_dep<T5>", "first_dep("),
+                    unrecorded.clone(),
+                ],
+            ),
+            (
+                "SP@",
+                "<T6 *>",
+                vec![
+                    spec("spec-entry:type", 11, "~SP", "first_nd<SP<T6 *>>", "first_nd("),
+                    format!("written:type@{f}:{}", dtor_at(11, "~SP")),
+                    unrecorded.clone(),
+                ],
+            ),
+            (
+                "SP@",
+                "<T7 *>",
+                vec![spec("spec-entry:type", 13, "~SP", "Mem<T7>::f", "f(SP"), unrecorded.clone()],
+            ),
+            ("SP@", "<T8 *>", vec!["unplaced reason=unswept:type-head".to_owned()]),
+            (
+                "ZZ@",
+                "<T10 *>",
+                vec![
+                    spec("spec-entry:type", 15, "~ZZ", "late_tid<ZZ<T10 *>>", "late_tid("),
+                    call(9, "late_tid("),
+                ],
+            ),
+        ];
+        for (tmpl, arg, want) in cases {
+            let got = places_for(tmpl, arg);
+            assert_eq!(got, want, "{label}: {tmpl}{arg} places mismatch:\n{out}");
+        }
+    }
+}
