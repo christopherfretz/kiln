@@ -630,8 +630,10 @@ impl Sema<'_, '_> {
                     | kiln_ast::types::TypeView::Typedef { decl: d, .. } => Some(d),
                     _ => None,
                 };
-                if let Some(d) = d {
-                    self.diagnose_type_name_use(d, cc, false);
+                if let Some(d) = d
+                    && let Some((v, owner)) = self.deprecation_of(d)
+                {
+                    self.warn_availability(d, v, owner, None, cc);
                 }
             }
             _ => {}

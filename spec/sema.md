@@ -4919,11 +4919,13 @@ instantiation unless stated.
     Type names warn too (WP-297, WP-4855, WP-4995, `deprecated.rs`): a class,
     enumeration, typedef or alias named as a type (`check_type_name_access`),
     a class, enumeration, typedef, or type alias named as a
-    nested-name-specifier component (`act_on_nns_component_use`, at its `::`,
+    nested-name-specifier component (`act_on_nns_component_use`, availability
+    check only without module exposure or unused tracking, at its `::`,
     both at parse time and when a dependent `Nns::Identifier` component is
     resolved during template instantiation via `nns_lookup_step` / `member_nns`
     using the `::` location stored in `nns_component_locs`, suppressed when
-    found via a `UsingShadowDecl` or as an injected-class-name),
+    found via a `UsingShadowDecl`, as an injected-class-name, or as an
+    unqualified qualifier chain on a dependent member-access object),
     a `using enum` declarator's enumeration or alias (`act_on_using_enum`,
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's

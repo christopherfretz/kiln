@@ -387,7 +387,7 @@ impl Sema<'_, '_> {
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
         }
-        Some((ctx, n, suppress_avail))
+        Some((ctx, n, suppress_avail || in_chain))
     }
 
     /// The identifier a resolved nested-name-specifier component was
