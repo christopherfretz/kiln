@@ -367,8 +367,13 @@ impl Sema<'_, '_> {
         ud_loc: Loc,
         prov: Option<crate::lookup::WalkProvenance>,
     ) -> ExprId {
+        let collecting = self.push_attempt_collector();
         let callee = self.act_on_call_name_dn(DeclName::literal_operator(sfx), ud_loc);
         let call = self.act_on_call(callee, args, loc, loc);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            self.stash_expr_attempts(call, attempts);
+        }
         self.record_udl_prov(call, sfx, forms, prov);
         call
     }

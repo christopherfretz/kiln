@@ -536,22 +536,33 @@ impl Sema<'_, '_> {
         } else if self.ast.types.as_complex(dty).is_some() {
             self.decompose_simple(v, dty, 2, &bindings, true)
         } else {
-            match self.tuple_like(loc, dty) {
-                TupleLike::Error => false,
-                TupleLike::Yes(n, ts_class) => {
-                    self.decompose_tuple(v, vty, dty, n, ts_class, &bindings)
+            let collecting = self.push_attempt_collector();
+            let tl = self.tuple_like(loc, dty);
+            let ts_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            match tl {
+                TupleLike::Error => {
+                    self.propagate_selection_attempts(ts_attempts);
+                    false
                 }
-                TupleLike::No => match self.ast.types.as_record(dty) {
-                    Some(r) if !self.is_union(r) => self.decompose_members(v, dty, r, &bindings),
-                    r => {
-                        let msg = self
-                            .diag(DiagId::sema_decomp_decl_unbindable_type, loc)
-                            .arg(u8::from(r.is_none()))
-                            .arg(self.ty_arg(dty));
-                        self.emit(msg);
-                        false
+                TupleLike::Yes(n, ts_class) => {
+                    self.decompose_tuple(v, vty, dty, (n, ts_class), &bindings, ts_attempts)
+                }
+                TupleLike::No => {
+                    self.propagate_selection_attempts(ts_attempts);
+                    match self.ast.types.as_record(dty) {
+                        Some(r) if !self.is_union(r) => {
+                            self.decompose_members(v, dty, r, &bindings)
+                        }
+                        r => {
+                            let msg = self
+                                .diag(DiagId::sema_decomp_decl_unbindable_type, loc)
+                                .arg(u8::from(r.is_none()))
+                                .arg(self.ty_arg(dty));
+                            self.emit(msg);
+                            false
+                        }
                     }
-                },
+                }
             }
         };
         if !ok {
@@ -891,27 +902,60 @@ impl Sema<'_, '_> {
         v: DeclId,
         vty: QualType,
         dty: QualType,
-        n: u64,
-        ts_class: DeclId,
+        (n, ts_class): (u64, DeclId),
         bindings: &[DeclId],
+        ts_attempts: crate::written_keys::AttemptBuf,
     ) -> bool {
-        let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else { return false };
+        let Some(bindings) = self.expand_binding_pack(v, dty, bindings, n) else {
+            self.propagate_selection_attempts(ts_attempts);
+            return false;
+        };
         if bindings.len() as u64 != n {
+            self.propagate_selection_attempts(ts_attempts);
             self.wrong_number_of_bindings(v, dty, bindings.len(), n);
             return false;
         }
+        let vloc = self.ast.decls.get(v).loc();
+        let mut ts_attempts = ts_attempts;
+        let mut ts_place = None;
         if self.records_written_refs() {
-            self.note_token_less_tuple_size(v, ts_class);
+            let ts_id = self.note_token_less_tuple_size(v, ts_class);
+            ts_place = ts_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                self.existing_token_less_performer(
+                    vloc,
+                    kiln_ast::written_refs::TokenLessRole::TupleSize,
+                )
+            });
+            if !ts_attempts.is_empty() {
+                if let Some(place) = ts_place {
+                    self.attach_selection_attempts(place, ts_attempts);
+                } else {
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleSize,
+                        &mut ts_attempts,
+                    );
+                    if ts_attempts.is_empty() {
+                        self.recycle_attempt_vec(ts_attempts);
+                    } else {
+                        self.propagate_selection_attempts(ts_attempts);
+                    }
+                }
+            }
+            if ts_place.is_some() {
+                self.link_completion(ts_class, ts_place);
+            }
+        } else if !ts_attempts.is_empty() {
+            self.propagate_selection_attempts(ts_attempts);
         }
         if bindings.is_empty() {
             return true;
         }
-        let vloc = self.ast.decls.get(v).loc();
         let get = self.intern("get");
         // The member `get` is used if lookup in E finds a function
         // template whose first template parameter is a non-type one.
         let mut member_get = false;
-        if self.require_complete_silent(dty, vloc)
+        if self.with_selection_place(ts_place, |s| s.require_complete_silent(dty, vloc))
             && let Some(r) = self.ast.types.as_record(dty)
             && let Some(def) = self.ast.definition(r)
         {
@@ -951,6 +995,10 @@ impl Sema<'_, '_> {
     /// initializer. `Some(false)` when only the `get` call failed: clang
     /// recovers it (a `RecoveryExpr`) and goes on to the next binding;
     /// `None` stops the decomposition.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "decomposes one tuple structured binding with attempt linking"
+    )]
     fn decompose_tuple_binding(&mut self, tc: &TupleCtx, i: usize, b: DeclId) -> Option<bool> {
         let TupleCtx { v, dty, lref, member_get, get, ctx, lexical, vspec } = *tc;
         let loc = self.ast.decls.get(b).loc();
@@ -986,7 +1034,13 @@ impl Sema<'_, '_> {
                 return None;
             }
             let m = self.act_on_member_template_args(m, targs);
-            self.act_on_call(m, &[], loc, loc)
+            let collecting = self.push_attempt_collector();
+            let call = self.act_on_call(m, &[], loc, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(call, attempts);
+            }
+            call
         } else {
             let mut found = Vec::new();
             self.adl_lookup_dn(DeclName::ident(get), &[e], loc, &mut found);
@@ -1000,7 +1054,12 @@ impl Sema<'_, '_> {
                 loc,
             );
             let saved = self.ovl.binding_get.replace(ule);
+            let collecting = self.push_attempt_collector();
             let call = self.act_on_call(ule, &[e], loc, loc);
+            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            if !attempts.is_empty() {
+                self.stash_expr_attempts(call, attempts);
+            }
             self.ovl.binding_get = saved;
             // The lookup is argument-dependent only ([dcl.struct.bind]/4),
             // so the function is clang's `IsADLCandidate` (dumped `adl`).
@@ -1014,17 +1073,89 @@ impl Sema<'_, '_> {
             call
         };
         if self.is_err_expr(call) && !recoverable {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
             return None;
         }
-        let (t, te_class) = self.tuple_element_type(loc, i as u64, dty)?;
+        let collecting = self.push_attempt_collector();
+        let te_res = self.tuple_element_type(loc, i as u64, dty);
+        let te_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let Some((t, te_class)) = te_res else {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
+            self.propagate_selection_attempts(te_attempts);
+            return None;
+        };
+        let vloc = self.ast.decls.get(v).loc();
+        let mut te_attempts = te_attempts;
         if self.records_written_refs() {
-            self.note_token_less_tuple_element(v, i as u32, te_class);
+            let te_id = self.note_token_less_tuple_element(v, i as u32, te_class);
+            let te_place =
+                te_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                    self.existing_token_less_performer_indexed(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleElement,
+                        i as u32,
+                    )
+                });
+            if !te_attempts.is_empty() {
+                if let Some(place) = te_place {
+                    self.attach_selection_attempts(place, te_attempts);
+                } else {
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::TupleElement,
+                        &mut te_attempts,
+                    );
+                    if te_attempts.is_empty() {
+                        self.recycle_attempt_vec(te_attempts);
+                    } else {
+                        self.propagate_selection_attempts(te_attempts);
+                    }
+                }
+            }
+            if te_place.is_some() {
+                self.link_completion(te_class, te_place);
+            }
+        } else if !te_attempts.is_empty() {
+            self.propagate_selection_attempts(te_attempts);
         }
         if self.is_err_expr(call) {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
             return Some(false);
         }
         if self.records_written_refs() {
-            self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
+            let get_id =
+                self.note_token_less_struct_bind_get(v, i as u32, call, member_get, e, loc);
+            let mut attempts = self.take_expr_attempts(call);
+            if !attempts.is_empty() {
+                if let Some(place) =
+                    get_id.map(|id| crate::performer::Performer::hook(id, vloc)).or_else(|| {
+                        self.existing_token_less_performer_indexed(
+                            vloc,
+                            kiln_ast::written_refs::TokenLessRole::Get,
+                            i as u32,
+                        )
+                    })
+                {
+                    self.attach_selection_attempts(place, attempts);
+                } else {
+                    self.retain_unlinked_for_enclosing_token_less(
+                        vloc,
+                        kiln_ast::written_refs::TokenLessRole::Get,
+                        &mut attempts,
+                    );
+                    if attempts.is_empty() {
+                        self.recycle_attempt_vec(attempts);
+                    } else {
+                        self.propagate_selection_attempts(attempts);
+                    }
+                }
+            }
+        } else {
+            let call_attempts = self.take_expr_attempts(call);
+            self.propagate_selection_attempts(call_attempts);
         }
         let is_lvalue = self.ast.exprs.get(call).value_category() == ValueCategory::LValue;
         let ref_ty = if is_lvalue {

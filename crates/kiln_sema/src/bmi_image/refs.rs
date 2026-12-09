@@ -35,15 +35,16 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, KnownDivergence,
-    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
-    REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
-    RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag,
-    Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
-    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SpecRef, SpecRefId,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstKind, SubstOutcome, SubstRef,
-    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath,
-    Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
+    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
+    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
+    SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation,
+    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEPENDENT, TokenLessCause,
+    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -259,6 +260,38 @@ pub(super) enum NodeRec {
         expr: u32,
         slot: u8,
     },
+    /// Declarator type entry of a declaration (`PatternNode::DeclType`, WP-4790).
+    DeclType {
+        entry: u32,
+        decl: u32,
+        head: u32,
+    },
+    /// Written type entry of an expression construct (`PatternNode::ExprType`, WP-4790).
+    ExprType {
+        entry: u32,
+        expr: u32,
+        head: u32,
+    },
+    /// Written operand/operator/callee row of an expression (`PatternNode::ExprRow`, WP-4790).
+    ExprRow {
+        entry: u32,
+        expr: u32,
+        head: u32,
+    },
+    /// Base-specifier entry of a class pattern (`PatternNode::Base`, WP-4790).
+    Base {
+        entry: u32,
+        decl: u32,
+        loc: u32,
+        head: u32,
+    },
+    /// Mem-initializer entry of a constructor (`PatternNode::MemInit`, WP-4790).
+    MemInit {
+        entry: u32,
+        decl: u32,
+        loc: u32,
+        head: u32,
+    },
 }
 
 /// A recorded table: argument-dependent sets (namespace and class
@@ -346,6 +379,14 @@ pub(super) struct RefsRec {
     /// Unit-level known deliberate divergences from Clang (`(kind, loc, entity)`,
     /// in recording order; spec/ast.md §18.15.6, WP-3824 / WP-4786).
     known_divergences: Vec<(u8, u32, u32)>,
+    /// Selection-place to `Deduction`/`PartialMatch` key links: `(place_tag,
+    /// place_idx, extra, key_idx)` with `place_tag` in `0=Written, 1=Spec,
+    /// 2=TokenLess, 3=Subst, 4=SpecEntry` (`extra` is `spec` word for tag 4,
+    /// 0 otherwise), strictly sorted (§18.14.12, WP-4790).
+    place_attempts: Vec<(u8, u32, u32, u32)>,
+    /// Carried `PLACE_INCOMPLETE` flags: `(key_idx, reason_u8)`, strictly
+    /// sorted by `key_idx` (§18.14.12, WP-4790 D2–D4).
+    place_incomplete: Vec<(u32, u8)>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -799,8 +840,9 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
             }
         }
-        self.ref_keys(&map, &mut memos, &mut out);
-        self.ref_token_less(&mut memos, &mut out)?;
+        let key_map = self.ref_keys(&map, &mut memos, &mut out);
+        let tl_map = self.ref_token_less(&mut memos, &mut out)?;
+        self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
@@ -944,10 +986,15 @@ impl Writer<'_, '_, '_> {
     /// The token-less selections (spec/ast.md §18.15): entries in the
     /// preamble are skipped (replayed by the importer); a non-inline body's
     /// uncarried cause maps to `cause_kind = 0` (`None`) while keeping `loc`.
-    fn ref_token_less(&self, memos: &mut RefMemos, out: &mut RefsRec) -> W<()> {
+    fn ref_token_less(
+        &self,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> W<FxHashMap<TokenLessId, u32>> {
         const UNCARRIED: &str = "a token-less selection of a declaration the image does not carry";
         let t = &self.s.ast.written_refs;
-        for r in t.token_less_selections() {
+        let mut tl_map = FxHashMap::default();
+        for (tid, r) in t.token_less_entries() {
             if self.ref_in_preamble(r.loc) {
                 continue;
             }
@@ -1008,6 +1055,8 @@ impl Writer<'_, '_, '_> {
             // leaves out) is dropped, as such a cause is (§18.15.5).
             let holder = self.ref_opt(r.holder).unwrap_or(NONE);
             let loc = self.ref_loc(r.loc)?;
+            let idx = out.token_less.len() as u32;
+            tl_map.insert(tid, idx);
             out.token_less.push(TokenLessRec {
                 cause_kind,
                 words: [cause_word, loc, spec, entity, found, udir, adl, r.index, routes, holder],
@@ -1016,7 +1065,63 @@ impl Writer<'_, '_, '_> {
                 flags: r.flags,
             });
         }
-        self.ref_stmt_range_for_and_divergences(memos, out)
+        self.ref_stmt_range_for_and_divergences(memos, out)?;
+        Ok(tl_map)
+    }
+
+    fn ref_place_attempts(
+        &self,
+        map: &[u32],
+        spec_map: &FxHashMap<SpecRefId, u32>,
+        tl_map: &FxHashMap<TokenLessId, u32>,
+        key_map: &FxHashMap<SubstKeyId, u32>,
+        out: &mut RefsRec,
+    ) {
+        if !out.keys_on {
+            return;
+        }
+        let t = &self.s.ast.written_refs;
+        let mut links = Vec::new();
+        for (place, key) in t.sorted_selection_attempt_links() {
+            let Some(&kidx) = key_map.get(&key) else { continue };
+            let mapped = match place {
+                SelectionPlace::Written(id) => {
+                    let e = map.get(id.index()).copied().unwrap_or(NONE);
+                    (e != NONE).then_some((0u8, e, 0u32))
+                }
+                SelectionPlace::Spec(id) => spec_map.get(&id).copied().map(|s| (1u8, s, 0u32)),
+                SelectionPlace::TokenLess(id) => tl_map.get(&id).copied().map(|tl| (2u8, tl, 0u32)),
+                SelectionPlace::Subst(parent) => {
+                    key_map.get(&parent).copied().map(|p| (3u8, p, 0u32))
+                }
+                SelectionPlace::SpecEntry { spec, entry } => {
+                    let e = map.get(entry.index()).copied().unwrap_or(NONE);
+                    if e != NONE
+                        && let Some(sw) = self.ref_word(spec)
+                    {
+                        Some((4u8, e, sw))
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some((tag, pidx, extra)) = mapped
+                && !(tag == 3 && pidx == kidx)
+            {
+                links.push((tag, pidx, extra, kidx));
+            }
+        }
+        links.sort_unstable();
+        links.dedup();
+        out.place_attempts = links;
+        let mut incomplete = Vec::new();
+        for (key, reason) in t.sorted_place_incomplete() {
+            if let Some(&kidx) = key_map.get(&key) {
+                incomplete.push((kidx, reason as u8));
+            }
+        }
+        incomplete.sort_unstable_by_key(|&(k, _)| k);
+        out.place_incomplete = incomplete;
     }
 
     /// Carries dependent range-for ordinary routes/udirs/pattern origins and
@@ -1073,12 +1178,18 @@ impl Writer<'_, '_, '_> {
     /// recorded them without a gap; a key whose template, arguments or
     /// rows the image cannot carry is left out whole and counted.
     #[allow(clippy::too_many_lines, reason = "carries keys, delegations, regions and outer_bounds")]
-    fn ref_keys(&mut self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) {
+    fn ref_keys(
+        &mut self,
+        map: &[u32],
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> FxHashMap<SubstKeyId, u32> {
         let s = self.s;
         let t = &s.ast.written_refs;
+        let mut key_map = FxHashMap::default();
         out.keys_on = t.subst_keys_on() && t.unrecorded().is_empty();
         if !out.keys_on {
-            return;
+            return key_map;
         }
         let has_attempts = t.subst_keys().any(|(_, key)| accounted_attempt(key));
         for (id, k) in t.subst_keys() {
@@ -1217,6 +1328,8 @@ impl Writer<'_, '_, '_> {
                 Some((key, recs))
             })();
             if let Some((key, recs)) = rec {
+                let kidx = out.keys.len() as u32;
+                key_map.insert(id, kidx);
                 out.keys.push(key);
                 out.key_rows.extend(recs);
             } else {
@@ -1292,6 +1405,7 @@ impl Writer<'_, '_, '_> {
                 out.key_outer_bounds.push(OuterBoundRec { decl: dw, entries: out_entries });
             }
         }
+        key_map
     }
 
     /// The record of root slot `x` (spec/ast.md §18.14.10); `None` when
@@ -1479,6 +1593,33 @@ impl Writer<'_, '_, '_> {
                     let loc = self.ref_loc(l)?;
                     NodeRec::Template { entry, ty: self.dep_tname_carrier(nns, name)?, loc }
                 }
+                PatternNode::DeclType(d) => {
+                    let Some(decl) = self.ref_word(d) else { continue };
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::DeclType { entry, decl, head }
+                }
+                PatternNode::ExprType(e) => {
+                    let Ok(expr) = self.expr_word(e) else { continue };
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::ExprType { entry, expr, head }
+                }
+                PatternNode::ExprRow(e) => {
+                    let Ok(expr) = self.expr_word(e) else { continue };
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::ExprRow { entry, expr, head }
+                }
+                PatternNode::Base(d, l) => {
+                    let Some(decl) = self.ref_word(d) else { continue };
+                    let Ok(loc) = self.ref_loc(l) else { continue };
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::Base { entry, decl, loc, head }
+                }
+                PatternNode::MemInit(d, l) => {
+                    let Some(decl) = self.ref_word(d) else { continue };
+                    let Ok(loc) = self.ref_loc(l) else { continue };
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::MemInit { entry, decl, loc, head }
+                }
             });
         }
         let mut udirs: Vec<((WrittenRefId, DeclId), DeclId)> = t.pattern_udirs().collect();
@@ -1541,6 +1682,38 @@ fn encode_node(b: &mut Wr, n: &NodeRec) {
             b.u32(entry);
             b.u32(ty);
             b.u32(loc);
+        }
+        NodeRec::DeclType { entry, decl, head } => {
+            b.u8(5);
+            b.u32(entry);
+            b.u32(decl);
+            b.u32(head);
+        }
+        NodeRec::ExprType { entry, expr, head } => {
+            b.u8(6);
+            b.u32(entry);
+            b.u32(expr);
+            b.u32(head);
+        }
+        NodeRec::Base { entry, decl, loc, head } => {
+            b.u8(7);
+            b.u32(entry);
+            b.u32(decl);
+            b.u32(loc);
+            b.u32(head);
+        }
+        NodeRec::MemInit { entry, decl, loc, head } => {
+            b.u8(8);
+            b.u32(entry);
+            b.u32(decl);
+            b.u32(loc);
+            b.u32(head);
+        }
+        NodeRec::ExprRow { entry, expr, head } => {
+            b.u8(9);
+            b.u32(entry);
+            b.u32(expr);
+            b.u32(head);
         }
     }
 }
@@ -1606,6 +1779,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "encodes all written-reference table sections")]
 pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
     let Refs::Table(t) = s else {
         w.len(0);
@@ -1732,6 +1906,20 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u8(kind);
         b.u32(loc);
         b.u32(entity);
+    }
+    b.len(t.place_attempts.len());
+    for &(tag, place, extra, key) in &t.place_attempts {
+        b.u8(tag);
+        b.u32(place);
+        if tag == 4 {
+            b.u32(extra);
+        }
+        b.u32(key);
+    }
+    b.len(t.place_incomplete.len());
+    for &(key, reason) in &t.place_incomplete {
+        b.u32(key);
+        b.u8(reason);
     }
 }
 
@@ -1986,6 +2174,7 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 
 /// Reads the section; `want`: the importer records (otherwise the
 /// section is skipped undecoded).
+#[allow(clippy::too_many_lines, reason = "decodes all written-ref sub-tables in sequence")]
 pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     let n = r.count(1)?;
     if n == 0 {
@@ -2019,6 +2208,13 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
             3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
             4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
+            5 => NodeRec::DeclType { entry: r.u32()?, decl: r.u32()?, head: r.u32()? },
+            6 => NodeRec::ExprType { entry: r.u32()?, expr: r.u32()?, head: r.u32()? },
+            7 => NodeRec::Base { entry: r.u32()?, decl: r.u32()?, loc: r.u32()?, head: r.u32()? },
+            8 => {
+                NodeRec::MemInit { entry: r.u32()?, decl: r.u32()?, loc: r.u32()?, head: r.u32()? }
+            }
+            9 => NodeRec::ExprRow { entry: r.u32()?, expr: r.u32()?, head: r.u32()? },
             _ => return bad("bad written-reference pattern node"),
         });
     }
@@ -2120,6 +2316,16 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(KNOWN_DIVERGENCE_BYTES)? {
         t.known_divergences.push((r.u8()?, r.u32()?, r.u32()?));
+    }
+    for _ in 0..r.count(9)? {
+        let tag = r.u8()?;
+        let place = r.u32()?;
+        let extra = if tag == 4 { r.u32()? } else { 0 };
+        let key = r.u32()?;
+        t.place_attempts.push((tag, place, extra, key));
+    }
+    for _ in 0..r.count(5)? {
+        t.place_incomplete.push((r.u32()?, r.u8()?));
     }
     Ok(())
 }
@@ -2450,9 +2656,14 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     });
     let nx = img.bodies.exprs.len() as u32;
     let ok_nodes = t.nodes.iter().all(|n| match *n {
-        NodeRec::Expr { entry, expr } => entry < ne && expr < nx,
+        NodeRec::Expr { entry, expr }
+        | NodeRec::ExprType { entry, expr, .. }
+        | NodeRec::ExprRow { entry, expr, .. } => entry < ne && expr < nx,
         NodeRec::Type { entry, ty, .. } => entry < ne && qref_ok(ty),
-        NodeRec::Decl { entry, decl } => entry < ne && word_ok(decl),
+        NodeRec::Decl { entry, decl }
+        | NodeRec::DeclType { entry, decl, .. }
+        | NodeRec::Base { entry, decl, .. }
+        | NodeRec::MemInit { entry, decl, .. } => entry < ne && word_ok(decl),
         NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
         NodeRec::Template { entry, ty, .. } => {
             entry < ne && qref_ok(QRef { ty, quals: 0 }) && super::tttp::dep_tname_ty(img, ty)
@@ -2556,6 +2767,36 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && has_tilde(companion)
                     && has_tilde(primary)
             });
+    let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
+        && t.place_attempts.windows(2).all(|w| w[0] < w[1])
+        && t.place_attempts.iter().all(|&(tag, place, extra, key)| {
+            let Some(k) = t.keys.get(key as usize) else {
+                return false;
+            };
+            let kind_ok = matches!(
+                SubstKind::from_u8(k.kind),
+                Some(SubstKind::Deduction | SubstKind::PartialMatch)
+            );
+            let place_ok = match tag {
+                0 => place < ne && extra == 0,
+                1 => place < ns && extra == 0,
+                2 => (place as usize) < t.token_less.len() && extra == 0,
+                3 => (place as usize) < t.keys.len() && place != key && extra == 0,
+                4 => place < ne && extra != LEX_TU && word_ok(extra),
+                _ => false,
+            };
+            kind_ok && place_ok
+        });
+    let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
+        && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
+        && t.place_incomplete.iter().all(|&(key, _)| {
+            t.keys.get(key as usize).is_some_and(|k| {
+                matches!(
+                    SubstKind::from_u8(k.kind),
+                    Some(SubstKind::Deduction | SubstKind::PartialMatch)
+                )
+            })
+        });
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -2581,6 +2822,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
         && ok_dtor_companions
+        && ok_place_attempts
+        && ok_place_incomplete
         && ok_proto_params
     {
         Ok(())
@@ -2866,7 +3109,10 @@ pub(super) fn refs_offsets(img: &Image, offs: &mut Vec<u32>) {
         offs.extend([e.words[0], e.words[1]].into_iter().filter(|&o| o != NONE));
     }
     for n in &t.nodes {
-        if let NodeRec::Type { loc, .. } | NodeRec::Template { loc, .. } = *n
+        if let NodeRec::Type { loc, .. }
+        | NodeRec::Template { loc, .. }
+        | NodeRec::Base { loc, .. }
+        | NodeRec::MemInit { loc, .. } = *n
             && loc != NONE
         {
             offs.push(loc);
@@ -3031,8 +3277,11 @@ impl Sema<'_, '_> {
         self.image_spec_misses(t, &dec, &loc);
         self.mark_imported_specs(&spec_ids);
         for n in &t.nodes {
-            if let Some((entry, node)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
+            if let Some((entry, node, head)) = self.image_node(img, tys, cx, *n, (&dec, &loc)) {
                 self.ast.written_refs.note_pattern_node(node, pushed[entry as usize]);
+                if let Some(h) = head {
+                    self.ast.written_refs.note_pattern_head(node, h);
+                }
             }
         }
         for &[entry, d, u] in &t.udirs {
@@ -3058,8 +3307,32 @@ impl Sema<'_, '_> {
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
         self.image_groups(t, &dec);
-        self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
-        self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
+        let key_ids = self.image_keys(img, tys, cx, t, &pushed, (&dec, &set, &route_ids));
+        let tl_ids = self.image_token_less(cx, t, &loc, (&dec, &set, &route_ids));
+        for &(tag, place, extra, key) in &t.place_attempts {
+            let Some(kid) = key_ids.get(key as usize).copied().flatten() else {
+                continue;
+            };
+            let mapped = match tag {
+                0 => pushed.get(place as usize).copied().map(SelectionPlace::Written),
+                1 => spec_ids.get(place as usize).copied().flatten().map(SelectionPlace::Spec),
+                2 => tl_ids.get(place as usize).copied().flatten().map(SelectionPlace::TokenLess),
+                3 => key_ids.get(place as usize).copied().flatten().map(SelectionPlace::Subst),
+                4 => pushed.get(place as usize).copied().zip(dec(extra)).map(|(entry, spec)| {
+                    SelectionPlace::SpecEntry { spec: self.ast.first(spec), entry }
+                }),
+                _ => None,
+            };
+            if let Some(p) = mapped {
+                self.ast.written_refs.restore_selection_attempt_link(p, kid);
+            }
+        }
+        for &(key, reason) in &t.place_incomplete {
+            if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
+                let r = PlaceIncomplete::from_u8_fail_closed(reason);
+                self.ast.written_refs.note_place_incomplete(kid, r);
+            }
+        }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
             if let Some(&fd) = cx.ids.get(friend_rec as usize)
                 && let Some(&head) = self.ast.friend_own_heads(fd).get(head_idx as usize)
@@ -3079,19 +3352,35 @@ impl Sema<'_, '_> {
         cx: &RefsCtx<'_>,
         n: NodeRec,
         (dec, loc): NodeMaps<'_>,
-    ) -> Option<(u32, PatternNode)> {
+    ) -> Option<(u32, PatternNode, Option<Loc>)> {
+        let opt_head = |h: u32| (h != NONE).then(|| loc(h));
         Some(match n {
-            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr))),
+            NodeRec::Expr { entry, expr } => (entry, PatternNode::Expr(cx.built.expr(expr)), None),
             NodeRec::Type { entry, ty, loc: l } => {
-                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)))
+                (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)), None)
             }
-            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?)),
+            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?), None),
             NodeRec::Oper { entry, expr, slot } => {
-                (entry, PatternNode::Oper(cx.built.expr(expr), slot))
+                (entry, PatternNode::Oper(cx.built.expr(expr), slot), None)
             }
             NodeRec::Template { entry, ty, loc: l } => {
                 let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
-                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)))
+                (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)), None)
+            }
+            NodeRec::DeclType { entry, decl, head } => {
+                (entry, PatternNode::DeclType(dec(decl)?), opt_head(head))
+            }
+            NodeRec::ExprType { entry, expr, head } => {
+                (entry, PatternNode::ExprType(cx.built.expr(expr)), opt_head(head))
+            }
+            NodeRec::ExprRow { entry, expr, head } => {
+                (entry, PatternNode::ExprRow(cx.built.expr(expr)), opt_head(head))
+            }
+            NodeRec::Base { entry, decl, loc: l, head } => {
+                (entry, PatternNode::Base(dec(decl)?, loc(l)), opt_head(head))
+            }
+            NodeRec::MemInit { entry, decl, loc: l, head } => {
+                (entry, PatternNode::MemInit(dec(decl)?, loc(l)), opt_head(head))
             }
         })
     }
@@ -3236,7 +3525,8 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         loc: &dyn Fn(u32) -> Loc,
         (dec, set, route_ids): RefMaps<'_>,
-    ) {
+    ) -> Vec<Option<TokenLessId>> {
+        let mut ids = Vec::with_capacity(t.token_less.len());
         for r in &t.token_less {
             let [cause_word, l, spec, entity, found, udir, adl, index, routes, holder] = r.words;
             let cause = match r.cause_kind {
@@ -3255,8 +3545,11 @@ impl Sema<'_, '_> {
             } else {
                 route_ids.get(routes as usize).copied().flatten()
             };
-            let Some(role) = TokenLessRole::from_u8(r.role) else { continue };
-            let _ = self.ast.written_refs.push_token_less(TokenLessSelection {
+            let Some(role) = TokenLessRole::from_u8(r.role) else {
+                ids.push(None);
+                continue;
+            };
+            let id = self.ast.written_refs.push_token_less(TokenLessSelection {
                 cause,
                 loc: loc(l),
                 holder: dec(holder),
@@ -3271,6 +3564,7 @@ impl Sema<'_, '_> {
                 how: RefLookup::from_u8(r.how).unwrap_or_default(),
                 flags: r.flags,
             });
+            ids.push(id);
         }
         for &[stmt, cand, rs] in &t.stmt_ord_routes {
             if let (Some(c), Some(Some(rs))) = (dec(cand), route_ids.get(rs as usize).copied()) {
@@ -3300,6 +3594,7 @@ impl Sema<'_, '_> {
                 });
             }
         }
+        ids
     }
 
     /// The section's per-specialization misses (spec/ast.md §18.9.4
@@ -3392,14 +3687,14 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         pushed: &[WrittenRefId],
         (dec, set, route_ids): RefMaps<'_>,
-    ) {
+    ) -> Vec<Option<SubstKeyId>> {
         if !self.ast.written_refs.subst_keys_on() {
-            return;
+            return Vec::new();
         }
         if !t.keys_on {
             let u = Unrecorded::ModuleKeys { module: img.module.clone(), files: cx.files.into() };
             self.ast.written_refs.note_unrecorded_keys(u);
-            return;
+            return Vec::new();
         }
         // Restore regions with contiguity validation (WP-4245 §5.6): if the
         // importer's merge did not preserve a contiguous entry run, drop the
@@ -3464,6 +3759,7 @@ impl Sema<'_, '_> {
         let mut at = 0usize;
         let mut rows = Vec::new();
         let mut attempt_callers = Vec::new();
+        let mut key_ids = Vec::with_capacity(t.keys.len());
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
@@ -3591,9 +3887,14 @@ impl Sema<'_, '_> {
                 {
                     attempt_callers.push((id, &k.delegations));
                 }
-                Some(())
+                let mapped =
+                    id.or_else(|| self.ast.written_refs.subst_key_of(kind, template, args, extra));
+                Some(mapped)
             })();
-            if ok.is_none() {
+            if let Some(mapped) = ok {
+                key_ids.push(mapped);
+            } else {
+                key_ids.push(None);
                 left_keys += 1;
                 left_rows += k.rows;
             }
@@ -3624,6 +3925,7 @@ impl Sema<'_, '_> {
             };
             self.ast.written_refs.note_unrecorded_keys(u);
         }
+        key_ids
     }
 
     /// The canonical argument list of image arguments `recs` (a pack's
@@ -5251,5 +5553,95 @@ mod tests {
             }
         }
         assert_eq!(accepted_mask, SPEC_UNKEYED_MASK);
+    }
+
+    #[test]
+    fn place_attempts_round_trip_and_validation() {
+        let mut img = with_attempt_keys();
+        table(&mut img).token_less.push(TokenLessRec {
+            cause_kind: 0,
+            words: [NONE, 0, NONE, NONE, NONE, NONE, NONE, 0, NONE, LEX_TU],
+            role: TokenLessRole::BuiltinConversion as u8,
+            how: RefLookup::Builtin as u8,
+            flags: 0,
+        });
+        // keys[0] = Alias (non-attempt), keys[1] = DefaultArg (non-attempt),
+        // keys[2] = PartialMatch, keys[3] = Deduction (Failed), keys[4] = Deduction (Rejected).
+        table(&mut img).place_attempts = vec![
+            (0, 0, 0, 2), // Written(0) -> PartialMatch(2)
+            (0, 0, 0, 3), // Written(0) -> Deduction(3)
+            (0, 1, 0, 3), // Written(1) -> Deduction(3) (repeated committed key)
+            (1, 0, 0, 4), // Spec(0) -> Deduction(4)
+            (2, 0, 0, 3), // TokenLess(0) -> Deduction(3)
+            (3, 1, 0, 2), // Subst(1) -> PartialMatch(2)
+            (4, 0, 0, 3), // SpecEntry(spec=0, entry=0) -> Deduction(3)
+        ];
+        table(&mut img).place_incomplete =
+            vec![(2, PlaceIncomplete::DeductionGuide as u8), (3, PlaceIncomplete::ConstEval as u8)];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        let check_bad = |why: &str, bad: Image| {
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok(), "skip must still pass for: {why}");
+        };
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts.swap(0, 1);
+        check_bad("unsorted links", bad);
+
+        let mut bad = img.clone();
+        let dup = table(&mut bad).place_attempts[0];
+        table(&mut bad).place_attempts.insert(0, dup);
+        check_bad("duplicate link", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(5, 0, 0, 2)];
+        check_bad("unknown place kind", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(0, 99, 0, 2)];
+        check_bad("written place out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(4, 99, 0, 2)];
+        check_bad("spec-entry entry out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(4, 0, 9999, 2)];
+        check_bad("spec-entry spec out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(2, 99, 0, 2)];
+        check_bad("token_less place out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(0, 0, 0, 99)];
+        check_bad("key out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(0, 0, 0, 1)];
+        check_bad("non-attempt target key (Alias)", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_attempts = vec![(3, 3, 0, 3)];
+        check_bad("self-link Subst(k) -> k", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_incomplete.swap(0, 1);
+        check_bad("unsorted place_incomplete", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).place_incomplete = vec![(1, PlaceIncomplete::Unplaced as u8)];
+        check_bad("place_incomplete non-attempt key", bad);
+
+        // Unknown reason byte is accepted by decode and fails closed to `Unplaced` at load time.
+        let mut unknown = img.clone();
+        table(&mut unknown).place_incomplete = vec![(2, 250)];
+        let mut decoded = decode(&encode(&unknown)).expect("unknown reason byte must decode");
+        assert_eq!(
+            PlaceIncomplete::from_u8_fail_closed(table(&mut decoded).place_incomplete[0].1),
+            PlaceIncomplete::Unplaced
+        );
     }
 }

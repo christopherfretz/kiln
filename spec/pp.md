@@ -1878,7 +1878,7 @@ each expansion that tested `__VA_OPT__` took it, and each directive's
 `#` and end of line. The rest comes from the tables above and the
 source manager's argument entries, in an index built on the first query
 and rebuilt when the record has grown. Not carried by a PCH snapshot
-(the field is `#[snap(skip)]`, `FORMAT_VERSION` 291 for the schema): a
+(the field is `#[snap(skip)]`, `FORMAT_VERSION` 294 for the schema): a
 prefix restored without a record is `RESTORED`, so every list ends with
 `Unrecorded`; a record carried with the snapshot keeps its tables but
 not the prefix's logs, so a walk through the prefix's delivered tokens,

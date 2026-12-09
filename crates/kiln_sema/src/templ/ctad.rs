@@ -2182,6 +2182,32 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         };
+        let collecting = self.push_attempt_collector();
+        let out = self.deduce_ctad_guides(
+            declared, args, braced, how, init, loc, name_loc, name, tmpl, &guides,
+        );
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        self.propagate_selection_attempts(attempts);
+        out
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "split out from deduce_ctad_from for attempt collection"
+    )]
+    fn deduce_ctad_guides(
+        &mut self,
+        declared: QualType,
+        args: &[ExprId],
+        braced: &[Option<InitList>],
+        how: CtadInit,
+        init: Option<&Initializer>,
+        loc: Loc,
+        _name_loc: Loc,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        guides: &[DeclId],
+    ) -> Option<QualType> {
         // [over.match.list]/1.1 (phase 1) with the guides as constructors:
         // the initializer-list guides with the list as their one argument,
         // except for a single element of a specialization of the template
@@ -2227,7 +2253,7 @@ impl Sema<'_, '_> {
         }
         let mut set = self.begin_set(SetKind::Normal, loc);
         let base = self.push_call_args(&mut set, args, braced);
-        let out = self.ctad_resolve(&mut set, &guides, how, loc);
+        let out = self.ctad_resolve(&mut set, guides, how, loc);
         let result = self.ctad_outcome(&set, out, declared, name, how, loc);
         self.ovl.lists.truncate(base);
         self.end_set(set);
