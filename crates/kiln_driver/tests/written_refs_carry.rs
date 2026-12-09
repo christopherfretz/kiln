@@ -4647,13 +4647,6 @@ Agg post_agg = make_agg<Agg>(2);
     // WP-4979: the failed `PDepAgg<int>` designator commits a failed partial
     // key with an unresolved row instead of a `discarded-no-key` miss.
     assert_complete_partial_accounts(&via_pch.stdout, &[]);
-    assert!(
-        via_pch.stdout.contains(
-            "h.h:30:57-30:58  designator  'a' -> (unresolved) key=partial:PDepAgg@h.h:30:27<int, void> failed"
-        ),
-        "PCH missing the failed PDepAgg<int> designator row in:\n{}",
-        via_pch.stdout
-    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -4664,6 +4657,7 @@ Agg post_agg = make_agg<Agg>(2);
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",
+        "h.h:30:57-30:58  designator  'a' -> (unresolved) key=partial:PDepAgg@h.h:30:27<int, void> failed",
         "spec=make_agg<Agg>@",
     ] {
         assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
@@ -4789,13 +4783,6 @@ fn wp4255_wp4256_round_trip_through_module_image() {
     // WP-4979: the failed `PDepAgg<int>` designator commits a failed partial
     // key with an unresolved row instead of a `discarded-no-key` miss.
     assert_complete_partial_accounts(&via_img.stdout, &[]);
-    assert!(
-        via_img.stdout.contains(
-            "wp4255_m.cppm:32:57-32:58  designator  'a' -> (unresolved) key=partial:PDepAgg@wp4255_m.cppm:32:27<int, void> failed"
-        ),
-        "BMI missing the failed PDepAgg<int> designator row in:\n{}",
-        via_img.stdout
-    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -4804,6 +4791,7 @@ fn wp4255_wp4256_round_trip_through_module_image() {
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",
+        "wp4255_m.cppm:32:57-32:58  designator  'a' -> (unresolved) key=partial:PDepAgg@wp4255_m.cppm:32:27<int, void> failed",
         "spec=make_agg<Agg>@",
         "spec=make_desig<S2>@",
         "spec=make_agg<Agg2>@",

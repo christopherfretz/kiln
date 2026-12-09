@@ -12418,16 +12418,35 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
-    use kiln_ast::written_refs::SubstKind;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
-    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_misses(
+    // WP-4979: `PDepAgg<int>`'s failed designator commits a failed partial
+    // key with an unresolved row, so only keys off keep the miss.
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_distinct_misses(
         "wp4256.cpp",
         WP4256_DESIG_SRC,
         &["spec-miss  18:57 spec=PDepAgg@18:27 frame=discarded-no-key"],
+        &[],
     );
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    // WP-4979: `PDepAgg<int>`, `<NonAgg>` and `<Other>` each commit a failed
+    // partial key whose one row is the unresolved designator.
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 10);
+    let failed: Vec<_> = keys
+        .iter()
+        .filter(|(_, k)| k.kind == SubstKind::PartialMatch && k.outcome == SubstOutcome::Failed)
+        .collect();
+    assert_eq!(failed.len(), 3, "expected 3 failed PDepAgg keys\n{dump_on}");
+    for (kid, _) in &failed {
+        let rows = t.subst_rows(*kid);
+        assert!(
+            rows.len() == 1
+                && rows[0].entity.is_none()
+                && t.get(rows[0].entry).role == RefRole::Designator,
+            "failed key {kid:?} must hold one unresolved designator row\n{dump_on}"
+        );
+    }
     let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
     assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
     assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
