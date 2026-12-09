@@ -63,3 +63,47 @@ template <class T> constexpr int rec_b(T n) { return n > 0 ? rec_a(n - 1) : 0; }
 int use_rec = rec_a(1);
 consteval int use_rec_ce() { return rec_a(1); }
 static_assert(use_rec_ce() == 0);
+
+// 6. Non-constexpr out-of-line defaulted operator== (plain class and class
+//    template, used before or after definition) does not promote to an
+//    immediate function (matches clang 19/22).
+struct MEqOk {
+  int v;
+  consteval bool operator==(const MEqOk &) const { return true; }
+};
+
+struct NonConstexprEqBefore {
+  MEqOk m;
+  bool operator==(const NonConstexprEqBefore &) const;
+};
+bool use_nceq_before(NonConstexprEqBefore a, NonConstexprEqBefore b) { return a == b; }
+bool NonConstexprEqBefore::operator==(const NonConstexprEqBefore &) const = default;
+
+struct NonConstexprEqAfter {
+  MEqOk m;
+  bool operator==(const NonConstexprEqAfter &) const;
+};
+bool NonConstexprEqAfter::operator==(const NonConstexprEqAfter &) const = default;
+bool use_nceq_after(NonConstexprEqAfter a, NonConstexprEqAfter b) { return a == b; }
+
+template <class T>
+struct TemplNonConstexprEqDefFirst {
+  MEqOk m;
+  bool operator==(const TemplNonConstexprEqDefFirst &) const;
+};
+template <class T>
+bool TemplNonConstexprEqDefFirst<T>::operator==(const TemplNonConstexprEqDefFirst &) const = default;
+bool use_tnceq_def_first(TemplNonConstexprEqDefFirst<int> a, TemplNonConstexprEqDefFirst<int> b) {
+  return a == b;
+}
+
+template <class T>
+struct TemplNonConstexprEqUseFirst {
+  MEqOk m;
+  bool operator==(const TemplNonConstexprEqUseFirst &) const;
+};
+bool use_tnceq_use_first(TemplNonConstexprEqUseFirst<int> a, TemplNonConstexprEqUseFirst<int> b) {
+  return a == b;
+}
+template <class T>
+bool TemplNonConstexprEqUseFirst<T>::operator==(const TemplNonConstexprEqUseFirst &) const = default;

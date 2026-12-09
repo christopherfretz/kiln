@@ -950,7 +950,7 @@ impl Sema<'_, '_> {
         match escalating {
             Some(g) => {
                 let why = Escalation {
-                    loc: at,
+                    loc: self.escalation_call_loc(c),
                     callee: f,
                     call: !self.is_operator_call_expr(c),
                     default_init: None,
@@ -1023,7 +1023,7 @@ impl Sema<'_, '_> {
         match escalating {
             Some(g) => {
                 let why = Escalation {
-                    loc: at,
+                    loc: self.escalation_call_loc(call),
                     callee: f,
                     call: !self.is_operator_call_expr(call),
                     default_init: None,
@@ -1161,7 +1161,6 @@ impl Sema<'_, '_> {
         let mut imm_leaf = None;
         for inv in found {
             let c = inv.c;
-            let at = self.begin_loc(c);
             // An early result was recorded (and kept) where it was found.
             let r = if let Some((_, r)) = early.next_if(|&(x, _)| x == c) {
                 r
@@ -1185,7 +1184,11 @@ impl Sema<'_, '_> {
             match escalating {
                 Some(g) => {
                     let why = Escalation {
-                        loc: if ctor { self.ast.decls.get(g).loc() } else { at },
+                        loc: if ctor {
+                            self.ast.decls.get(g).loc()
+                        } else {
+                            self.escalation_call_loc(c)
+                        },
                         callee,
                         call: !self.is_operator_call_expr(c),
                         default_init: ctor.then_some(decl),
@@ -1808,7 +1811,7 @@ impl Sema<'_, '_> {
                         self.mark_immediate_escalating(self.ast.exprs.operand(c));
                         let (loc, field, written) = match member_init {
                             Some((f, w)) => (self.ast.decls.get(g).loc(), Some(f), w),
-                            None => (self.begin_loc(c), None, false),
+                            None => (self.escalation_call_loc(c), None, false),
                         };
                         let why = Escalation {
                             loc,
@@ -2112,7 +2115,50 @@ impl Sema<'_, '_> {
         self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
     }
 
+    /// Location of the escalation reason note for immediate invocation `c`:
+    /// for a `CXXOperatorCallExpr` other than `operator()` / `operator[]`
+    /// (which clang locates at the object expression's begin), clang points
+    /// at the operator token.
+    fn escalation_call_loc(&self, c: ExprId) -> Loc {
+        let inner = match self.ast.exprs.get(c).kind() {
+            ExprKind::ConstantExpr => self.ast.exprs.operand(c),
+            _ => c,
+        };
+        if self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
+            && !matches!(
+                self.ast.exprs.operator_call_op(inner),
+                kiln_ast::names::OverloadedOperator::Call
+                    | kiln_ast::names::OverloadedOperator::Subscript
+            )
+        {
+            return self.ast.exprs.get(inner).loc();
+        }
+        self.begin_loc(c)
+    }
+
+    /// Whether a defaulted function `g` may be promoted to an immediate
+    /// function: clang 19 and 22 escalate defaulted functions declared on
+    /// their first declaration (in-class `= default` or implicit) and
+    /// `constexpr` out-of-line defaulted functions, but do not promote a
+    /// non-`constexpr` out-of-line `= default` definition to `immediate`.
+    fn defaulted_promotes_to_immediate(&self, g: DeclId) -> bool {
+        let Some(x) = self.ast.decls.function(g) else { return true };
+        match x.spec.defaulted() {
+            Defaulted::No | Defaulted::Implicit => true,
+            Defaulted::Explicit => {
+                x.spec.constexpr_kind() == ConstexprKind::Constexpr
+                    || (self.ast.first(g) == g
+                        && self.ast.instantiated_from(g).is_none_or(|p| {
+                            self.fn_spec(self.ast.first(p)).defaulted() != Defaulted::No
+                        }))
+            }
+        }
+    }
+
     fn escalate(&mut self, g: DeclId, why: Escalation) {
+        if !self.defaulted_promotes_to_immediate(g) {
+            return;
+        }
         let first = self.ast.first(g);
         self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
         if first != g {

@@ -2402,6 +2402,10 @@ impl Sema<'_, '_> {
             // `= default` definition (clang `InstantiateFunctionDefinition`
             // relocates it there first).
             self.builder().relocate_to_pattern_definition(f, def);
+            self.ast.decls.mark_function(
+                f,
+                kiln_ast::decl::FnSpec::new().with_defaulted(kiln_ast::decl::Defaulted::Explicit),
+            );
             let at = self.ast.decls.get(def).loc();
             self.define_implicit_special(f, kind, at);
             self.pop_inst_frame();
@@ -2410,6 +2414,10 @@ impl Sema<'_, '_> {
                 return;
             }
             self.builder().relocate_to_pattern_definition(f, def);
+            self.ast.decls.mark_function(
+                f,
+                kiln_ast::decl::FnSpec::new().with_defaulted(kiln_ast::decl::Defaulted::Explicit),
+            );
             let pfirst = self.ast.first(pattern);
             let first = self.ast.first(f);
             let dl = self
