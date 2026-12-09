@@ -11680,4 +11680,74 @@ mod tests {
             assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
         });
     }
+
+    /// WP-4981 (spec/ast.md §18.14.12 "Places of the other key kinds"): a
+    /// site's attempts that are only `Alias`, `DefaultArg` or `Satisfaction`
+    /// keys are shed before the site makes an on-demand token-less row: each
+    /// is marked `unswept:hook`, linked nowhere, and the buffer is emptied so
+    /// no row is made. One `Deduction` key keeps the whole buffer for the row.
+    #[test]
+    fn shed_non_attempt_keys_marks_unswept_hook() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SubstAccountCommit, SubstOutcome,
+        };
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let commit = |s: &mut Sema<'_, '_>, kind: SubstKind, ty: QualType| {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                let extra = if kind == SubstKind::Deduction {
+                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode()
+                } else {
+                    0
+                };
+                s.ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        kind,
+                        SubstOutcome::Substituted,
+                        tu,
+                        args,
+                        extra,
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .unwrap()
+            };
+            let keys = [
+                commit(s, SubstKind::Alias, QualType::INT),
+                commit(s, SubstKind::DefaultArg, QualType::LONG),
+                commit(s, SubstKind::Satisfaction, QualType::FLOAT),
+            ];
+            assert!(s.push_attempt_collector());
+            for &k in &keys {
+                s.note_selection_attempt_key(k);
+            }
+            let mut buf = s.pop_attempt_collector();
+            assert_eq!(buf.len(), keys.len());
+            assert!(s.shed_non_attempt_keys(&mut buf), "only keys of other kinds: shed");
+            assert!(buf.is_empty(), "a shed buffer makes no on-demand row");
+            for k in keys {
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k),
+                    Some(PlaceIncomplete::UnsweptHook)
+                );
+                assert!(s.ast.written_refs.subst_attempt_places(k).is_empty());
+            }
+
+            // A buffer holding an attempt is kept whole for the site's row.
+            let alias = commit(s, SubstKind::Alias, QualType::DOUBLE);
+            let deduce = commit(s, SubstKind::Deduction, QualType::DOUBLE);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(alias);
+            s.note_selection_attempt_key(deduce);
+            let mut mixed = s.pop_attempt_collector();
+            assert!(!s.shed_non_attempt_keys(&mut mixed));
+            assert_eq!(mixed.len(), 2);
+            assert_eq!(s.ast.written_refs.subst_place_incomplete(alias), None);
+        });
+    }
 }

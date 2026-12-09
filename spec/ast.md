@@ -13563,12 +13563,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `fault_no_boundary` test hook); (3) **head agreement**: whenever `sink_attempt`
   links a `Performer` with a concrete place, the linked row's location must
   equal `performer.head`; any mismatch records a `"misheaded link"`, refuses
-  the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification;
+  the link, marks the key `PLACE_INCOMPLETE(Unplaced)`, and fails verification
+  (a key of another kind than `Deduction` or `PartialMatch` is instead
+  refused with the performer's unswept reason in every mode, see "Places of
+  the other key kinds" below);
   (4) zero dangling `expr_attempts` hand-overs at home exit or end-of-TU; and
   (5) completeness (every committed key, of every kind since WP-4981, has
   either at least one linked selection place with no `Unplaced` flag, or an
   accepted non-`Unplaced` reason — `Unswept*`, `UnrecordedSelection`,
-  `ConstEval`, or `DeductionGuide` — when `subst_keys_complete()`). Per-suite
+  `ConstEval`, `DeductionGuide`, or `ClassDefinition` — when
+  `subst_keys_complete()`). Per-suite
   ceilings on `unswept:*` and `unrecorded-selection` keys are tracked in
   `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
   `cargo xtask written-refs census --check` and
@@ -13606,24 +13610,35 @@ special-member, type-trait, and partial-specialization match attempts:
     substitution (an explicit specialization or instantiation head, a
     partial specialization's more-specialized check, a diagnostic's
     constraint check) it is `unswept:hook`, where an attempt would be
-    `Unplaced`.
-  - *Per kind* (the reasons a key of each kind can carry instead of a
-    complete place list):
+    `Unplaced`. In an exempt home it carries the home's reason, as an
+    attempt does: `const-eval` under a constant evaluation outside any
+    instantiation or synthesized-member frame, `deduction-guide` while
+    deduction guides are built (alias-template CTAD).
+  - *Reasons:* a key of these kinds without a complete place list carries
+    one of eight reasons, from these paths only: `class-definition`
+    (the class-definition backstop); `unswept:spec-replay` (the substitution
+    backstop, a refused held conversion row, or a `SpecReplay` performer with
+    no row or a misheaded one); `unswept:hook` (outside a substitution, a
+    shed on-demand site, or a `Hook`, `Conversion` or `ExprRow` performer with
+    no row or a misheaded one); `unswept:ambient` (a collector of another
+    home); `unswept:type-head` (a `TypeHead` performer
+    with no row or a misheaded one); `const-eval` and `deduction-guide` (the
+    exempt homes); and `unplaced`, a defect (below). It never carries
+    `unrecorded-selection`, which only attempts derive.
+  - *Per kind* (where a key of each kind is placed; any kind can carry any of
+    the reasons above instead):
     - `Alias`: placed where the alias template-id is written (`written`,
       `nns`), at the specialization or row whose substitution named it
       (`spec`, `spec-entry`, `tokenless`), or at the enclosing key
-      (`subst:...`), at its first substitution and at every cache hit;
-      otherwise `class-definition`, `unswept:spec-replay`, `unswept:hook`
-      or `unswept:ambient`.
+      (`subst:...`), at its first substitution and at every cache hit.
     - `DefaultArg`: placed at the template-id or row whose omitted argument
       it supplied, or at the enclosing key (a function template's default
-      argument at its deduction key); otherwise the same four reasons.
+      argument at its deduction key).
     - `Satisfaction`: placed at the expression, call or row whose constraint
       check it is, or at the enclosing key (a nested concept or an
-      alias's requirement), at its first check and at every cached result;
-      otherwise the same four reasons.
+      alias's requirement), at its first check and at every cached result.
     - `NttpType`: placed at the template-id whose non-type argument it
-      typed, or at the enclosing key; otherwise the same four reasons.
+      typed, or at the enclosing key.
     A replayed failed memo places the failed key it delegates to, of any of
     these kinds. `Unplaced` on a key of these kinds (a rejected link) is a
     defect: it fails `KILN_VERIFY_WRITTEN_REFS=1` and the keys sweep.
