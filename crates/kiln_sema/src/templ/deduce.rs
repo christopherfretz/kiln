@@ -1491,9 +1491,10 @@ impl Sema<'_, '_> {
         };
         // clang `isSameOrCompatibleFunctionType`: a non-dependent function
         // type matches regardless of `noexcept`; the deduced `A` is checked
-        // afterwards ([temp.deduct.call]/4.2).
+        // afterwards ([temp.deduct.call]/4.2, [temp.deduct.funcaddr]).
         if !same
-            && flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+            && (flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+                || flags.contains(TdfFlags::IGNORE_NONDEDUCED_NOEXCEPT))
             && t.is_function(p)
             && t.is_function(a)
         {
