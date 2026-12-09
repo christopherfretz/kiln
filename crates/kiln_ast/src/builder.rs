@@ -917,6 +917,7 @@ impl<'a> AstBuilder<'a> {
             spec: VarSpec::new(),
             eval: VarEval::default(),
             templ: TemplLink::NONE,
+            local_index: VarData::NO_LOCAL_INDEX,
         });
         self.ast.decls.push(
             NewDecl {
@@ -976,6 +977,7 @@ impl<'a> AstBuilder<'a> {
             spec,
             eval: VarEval::default(),
             templ: TemplLink::NONE,
+            local_index: VarData::NO_LOCAL_INDEX,
         });
         self.add(h, DeclKind::Var, Some(ty), payload, replaces)
     }
@@ -999,6 +1001,7 @@ impl<'a> AstBuilder<'a> {
             spec,
             eval: VarEval::default(),
             templ: TemplLink::NONE,
+            local_index: VarData::NO_LOCAL_INDEX,
         });
         let name = h.name;
         let mut h = h;
@@ -3853,6 +3856,7 @@ impl<'a> AstBuilder<'a> {
             spec: VarSpec::new().with_storage(VarStorage::Static),
             eval: VarEval::default(),
             templ: TemplLink::NONE,
+            local_index: VarData::NO_LOCAL_INDEX,
         });
         let var = self.ast.decls.push(
             NewDecl {

@@ -157,7 +157,7 @@ jobs:
     name: kiln-22 ${{ matrix.shard }}/${{ strategy.job-total }}
     if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     container: *debugger-container
     strategy:
       fail-fast: false

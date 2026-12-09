@@ -185,8 +185,9 @@ impl Sema<'_, '_> {
                     let pt = conv::strip_cv(self, p);
                     let to = if self.ast.types.is_reference(p) { p } else { pt };
                     let tl = self.token_less_rollback_mark();
-                    let (r, diags) =
-                        self.capturing(|s| conv::implicit_convert(s, e, to, ConvCtx::Argument));
+                    let (r, diags) = self.discarding_pending_uses(|s| {
+                        s.capturing(|s| conv::implicit_convert(s, e, to, ConvCtx::Argument))
+                    });
                     self.rollback_token_less(tl);
                     r.ok().filter(|_| !diags.has_error())
                 });

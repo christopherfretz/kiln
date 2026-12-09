@@ -688,7 +688,7 @@ impl Sema<'_, '_> {
         };
         let derived = if same_class(self, or, cls) {
             false
-        } else if complete_class(self, or).is_some() && is_derived_from(self, or, cls) {
+        } else if is_derived_from(self, or, cls) {
             true
         } else {
             return Ics::bad(BadKind::NoConversion, o.ty, param);

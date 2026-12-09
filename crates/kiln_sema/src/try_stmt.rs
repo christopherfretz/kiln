@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
             self.error(DiagId::sema_catch_rvalue_ref, loc);
             invalid = true;
         }
+        let declared_ty = ty;
         // [except.handle]/2: arrays and functions decay.
         if self.ast.types.is_array(ty) {
             let elem = self.ast.types.element(ty).unwrap_or(QualType::ERROR);
@@ -131,8 +132,10 @@ impl Sema<'_, '_> {
         }
         let spec = VarSpec::new().with_exception_var(true);
         let v = self.builder().var(h, ty, spec, None);
+        self.assign_local_index(v, ds);
         self.note_born_invalid(v);
         self.handler_type_locs.insert(v, type_loc);
+        self.note_exception_decl_written_type(v, ds, d, loc, declared_ty, ty);
         let mut attrs = ds.attrs.clone();
         attrs.extend(d.attrs.iter().copied());
         self.add_pragma_attrs(v, &mut attrs);
@@ -150,6 +153,36 @@ impl Sema<'_, '_> {
             self.init_exception_var(v, ty, loc);
         }
         Some(v)
+    }
+
+    /// Preserves undecayed dependent array/function handler types
+    /// (`[except.handle]/2`) and records declaration type extents for
+    /// exception-declaration substitution (spec/ast.md §18.9.1, WP-4805).
+    fn note_exception_decl_written_type(
+        &mut self,
+        v: DeclId,
+        ds: &DeclSpec,
+        d: &Declarator,
+        loc: Loc,
+        declared_ty: QualType,
+        ty: QualType,
+    ) {
+        let span_ty = if declared_ty != ty && self.is_instantiation_dependent_type(declared_ty) {
+            self.builder().set_written_decl_type(v, declared_ty);
+            declared_ty
+        } else {
+            ty
+        };
+        if self.inst.stack.is_empty()
+            && ds.loc.is_valid()
+            && self.is_instantiation_dependent_type(span_ty)
+        {
+            let _ = self.ast.decls.cold.begin_loc.insert(v, ds.loc);
+            let end = if d.after.is_valid() { d.after } else { ds.after };
+            self.note_decl_type_span(v, ds.loc, ds.loc, ds.loc, end);
+            self.note_type_spec_loc(v, ds, loc);
+        }
+        self.note_ref_loc(v, d, span_ty);
     }
 
     /// [except.handle]/15: a handler variable of class type is

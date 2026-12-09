@@ -1,0 +1,1 @@
+namespace A{template<class T>int f(T){static_assert(sizeof(T)==0);return 1;}} namespace B{template<class T,class U>int f(T,U){return 2;}} using namespace A; using namespace B; int (*p)(int,long) = &f<int>;
