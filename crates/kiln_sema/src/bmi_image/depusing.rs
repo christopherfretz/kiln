@@ -19,7 +19,9 @@
 //! the class record's bits): its record's name word is `N_CTOR`, and the
 //! importer names it again from the qualifier it rebuilt.
 //!
-//! Not carried: a pack (`using Ts::f...;`), a conversion function name.
+//! Not carried: a conversion function name. Pack-expanded dependent
+//! using-declarators (`using Ts::f...;`, `using typename Ts::In...;`) are
+//! carried through `steps` preserving `TypeFlags::UNEXPANDED_PACK`.
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};

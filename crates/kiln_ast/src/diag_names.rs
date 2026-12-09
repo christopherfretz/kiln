@@ -800,7 +800,15 @@ impl TypeNames for DiagNames<'_> {
         // The constant printer in template-argument style (clang
         // `TemplateArgument::print` / `printIntegral`): enumerators by
         // qualified name (`S<E::a>`), characters as literals (`C<'x'>`),
-        // class, pointer and floating values (§6.10).
+        // class, pointer and floating values (§6.10). Substitution-key headers
+        // use key-mode declaration and value naming so template-argument
+        // equivalence ([temp.type]/2) is preserved across pointer, reference,
+        // member-pointer, reflection, and class-type NTTP values.
+        if self.key_arguments {
+            crate::dump::AstNames { key: true, ..self.key_expression_names() }
+                .write_value(ty, value, out);
+            return;
+        }
         crate::dump::AstNames {
             exact_floats: self.exact_floats,
             ..crate::dump::AstNames::new(self.ast)
@@ -809,6 +817,11 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_value_typed(&self, ty: QualType, value: ConstValueId, out: &mut String) {
+        if self.key_arguments {
+            crate::dump::AstNames { key: true, ..self.key_expression_names() }
+                .write_value_typed(ty, value, out);
+            return;
+        }
         crate::dump::AstNames {
             exact_floats: self.exact_floats,
             ..crate::dump::AstNames::new(self.ast)

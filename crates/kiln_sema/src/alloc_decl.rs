@@ -18,8 +18,15 @@ impl Sema<'_, '_> {
     /// an allocation or deallocation function is a class member or a global
     /// function; one declared in a namespace other than the global one, or
     /// declared `static` at global scope, is ill-formed. Reported at the
-    /// declaration's name; true when it did.
-    pub(crate) fn check_new_delete_scope(&mut self, f: DeclId, fname: &str) -> bool {
+    /// declaration's name; true when it did. `written_static` is true when
+    /// the declarator wrote `static` even if `f`'s effective storage was
+    /// inherited (as for an explicit specialization).
+    pub(crate) fn check_new_delete_scope(
+        &mut self,
+        f: DeclId,
+        fname: &str,
+        written_static: bool,
+    ) -> bool {
         let n = self.ast.decls.get(f);
         let Some(ctx) = n.ctx() else { return false };
         let loc = n.loc();
@@ -27,7 +34,12 @@ impl Sema<'_, '_> {
         let id = if self.kind_of(rc) == DeclKind::Namespace {
             DiagId::sema_operator_new_delete_in_namespace
         } else if rc == self.ast.tu
-            && self.ast.decls.function(f).is_some_and(|x| x.spec.storage() == FnStorage::Static)
+            && (written_static
+                || self
+                    .ast
+                    .decls
+                    .function(f)
+                    .is_some_and(|x| x.spec.storage() == FnStorage::Static))
         {
             DiagId::sema_operator_new_delete_static
         } else {

@@ -45,7 +45,9 @@ struct SavedState {
     prototype_params: Vec<crate::decl::PrototypeFrame>,
     requires_param_scopes: usize,
     deferring_call_ref: bool,
+    deferring_template_id_use: Option<kiln_ast::ExprId>,
     deferred_call_refs: Vec<(kiln_ast::ExprId, DeclId)>,
+    pending_tid_uses: Vec<crate::class::PendingTidUse>,
     cleanup: crate::class::CleanupState,
     extend_collector: Option<Vec<kiln_ast::ExprId>>,
     /// `nsdmi_this` and `this_watch` ([`Sema::take_this_state`]).
@@ -183,7 +185,9 @@ impl Sema<'_, '_> {
             prototype_params: std::mem::take(&mut self.prototype_params),
             requires_param_scopes: std::mem::take(&mut self.requires_param_scopes),
             deferring_call_ref: std::mem::take(&mut self.deferring_call_ref),
+            deferring_template_id_use: std::mem::take(&mut self.deferring_template_id_use),
             deferred_call_refs: std::mem::take(&mut self.deferred_call_refs),
+            pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             cleanup: std::mem::take(&mut self.cleanup),
             extend_collector: self.extend_collector.take(),
             this_state: self.take_this_state(),
@@ -237,7 +241,10 @@ impl Sema<'_, '_> {
         self.prototype_params = saved.prototype_params;
         self.requires_param_scopes = saved.requires_param_scopes;
         self.deferring_call_ref = saved.deferring_call_ref;
+        self.deferring_template_id_use = saved.deferring_template_id_use;
         self.deferred_call_refs = saved.deferred_call_refs;
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.classes = self.suspended_classes.pop().unwrap_or_default();
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;
@@ -655,6 +662,7 @@ impl Sema<'_, '_> {
         // The alias cache is part of ordinary substitution. Re-running a cached
         // expansion just to try for a missing key can change later deduction
         // and the declarations left by substitution (WP-4658, WP-4698).
+        let shadow_cached_alias = shadow && self.inst.alias_cache.contains_key(&key);
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
@@ -665,7 +673,9 @@ impl Sema<'_, '_> {
             {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if !self.is_errored_written_substitution(deleg) {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
@@ -708,26 +718,18 @@ impl Sema<'_, '_> {
         // outside the class.
         let ctx = self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(ctx);
-        // Access and lambda numbering in a namespace-scope alias use the
-        // current context at the use site, whereas a member alias enters
-        // its class (clang's `CheckTemplateIdType` enters the alias's
-        // context only when that is not a file context; WP-3956).
-        let is_file_ctx = matches!(
-            self.kind_of(ctx),
-            DeclKind::TranslationUnit
-                | DeclKind::Namespace
-                | DeclKind::LinkageSpec
-                | DeclKind::Export
-        );
+        // Deprecation, access, and lambda numbering in a translation-unit or
+        // namespace-scope alias use the current context at the use site,
+        // whereas any other alias (class member, `extern "C++" { ... }`, or
+        // `export` / `export { ... }`) enters its own declaration context
+        // (clang's `CheckTemplateIdType` enters the alias's context whenever
+        // `!Alias->getDeclContext()->isFileContext()`, where `isFileContext()`
+        // is `TranslationUnit | Namespace` only; WP-3956, WP-4861).
+        let is_file_ctx =
+            matches!(self.kind_of(ctx), DeclKind::TranslationUnit | DeclKind::Namespace);
         let subst_ctx = if is_file_ctx { self.ctx } else { ctx };
         let use_ctx = self.access_start();
-        let access_ctx = (!matches!(
-            self.kind_of(ctx),
-            DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization
-        ))
-        .then_some(use_ctx);
+        let access_ctx = is_file_ctx.then_some(use_ctx);
         // clang substitutes the aliased type without its source
         // locations: diagnostics on types point at the alias
         // declaration's `using` (spec/sema-templates.md §4.10).
@@ -751,7 +753,9 @@ impl Sema<'_, '_> {
             found.unwrap_or(loc)
         };
         let checks = self.access_checks;
+        let errors_before = self.diags.error_count();
         let trapped = self.sfinae_errors();
+        let emitted_failures_before = self.emitted_failures.get();
         let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
             self.save_outer_sfinae_first(trapped)
         } else {
@@ -781,10 +785,18 @@ impl Sema<'_, '_> {
                 sub.with_written_scope(scope, |sub| sub.ty(u, at))
             })
         };
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays += 1;
+        }
         let r = substitute(self, &args);
+        if shadow_cached_alias {
+            self.key_scopes.shadow_alias_replays -= 1;
+        }
         let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
             && !sfinae_trapped
+            && self.diags.error_count() == errors_before
+            && self.emitted_failures.get() == emitted_failures_before
             && self.ast.exprs.lambdas.len() == lambdas;
         if let Some(k) = alias_key {
             if self.key_scope_records(k) {
@@ -795,11 +807,14 @@ impl Sema<'_, '_> {
                         // Replaying dependent arguments can substitute the same
                         // requires-expression and change its declarations or
                         // consult a different cache. Use the ordinary run's
-                        // canonical result for definition-time evidence.
+                        // canonical result for definition-time evidence, while
+                        // preserving non-type expression arguments with their
+                        // profiles (WP-4824).
                         // A dependent class-value conversion can carry facts
                         // outside the canonical argument profile. Keep the
                         // bound rows marked when that conversion was needed.
-                        (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
+                        (subst_args == unconverted_args)
+                            .then(|| self.ast.types.canonical_keeping_arg_exprs(u))
                     } else if subst_args == conv.canonical {
                         Some(u)
                     } else {
@@ -875,15 +890,26 @@ impl Sema<'_, '_> {
             return Err(());
         };
         if !sfinae_trapped {
-            self.note_completed_alias_substitution(deleg, dependent_args);
+            if self.diags.error_count() == errors_before {
+                self.note_completed_alias_substitution(deleg, dependent_args);
+            } else {
+                self.note_errored_written_substitution(deleg);
+            }
         }
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
-        // `decltype`) is redone too, so every use fails
-        // ([temp.deduct.general]/8). One that created a lambda produces a
-        // fresh closure type at each use ([expr.prim.lambda.closure]/1).
-        if cacheable && !availability_checked && !self.key_scopes.replaying_alias_root {
+        // `decltype`) or that produced any error or SFINAE-failure-class
+        // diagnostic regardless of mapped severity (such as downgraded or
+        // suppressed `-Wc++11-narrowing`; WP-4828) is redone too, so every use
+        // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
+        // [dcl.init.list]/7). One that created a lambda produces a fresh closure
+        // type at each use ([expr.prim.lambda.closure]/1).
+        if cacheable
+            && !availability_checked
+            && !self.key_scopes.replaying_alias_root
+            && !shadow_cached_alias
+        {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
@@ -892,6 +918,12 @@ impl Sema<'_, '_> {
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
+    }
+
+    /// Number of cached alias-template expansions in `alias_cache` (for tests).
+    #[doc(hidden)]
+    pub fn alias_cache_len(&self) -> usize {
+        self.inst.alias_cache.len()
     }
 
     fn note_completed_alias_substitution(
@@ -910,27 +942,50 @@ impl Sema<'_, '_> {
     /// type-id's own sugar and expression nodes. The ordinary run supplies
     /// the written lookups and cache entries. A root-only closure keeps its
     /// nodes but does not advance numbering for the ordinary run.
+    ///
+    /// Note (WP-4792): every current call site (`templ/class.rs`,
+    /// `templ/args.rs`) is guarded by a recording `KeyScopeId` opened via
+    /// `key_scope_open_with_region`, which requires `written_refs.subst_keys_on()`
+    /// (`written_refs.is_on() && subst.on`), and every `set_on(false)` in
+    /// `kiln_sema` is balanced before returning. Because this function turns
+    /// `written_refs.on` off before invoking `substitute`, nested alias or
+    /// NTTP-type substitutions receive `None` from `key_scope_open_with_region`
+    /// and cannot re-enter this function recursively. Thus `was_on == false`
+    /// and `was_replaying == true` are currently unreachable; the save/restore
+    /// is kept defensively against future callers or re-entrant paths.
     pub(super) fn replay_alias_key_root(
         &mut self,
         substitute: impl FnOnce(&mut Self) -> SubstResult<QualType>,
     ) -> Option<QualType> {
         let capture = self.open_capture(true);
         let failures = self.failures.get();
+        let emitted_failures = self.emitted_failures.get();
         let access_checks = self.access_checks;
+        let delayed_access = self.delayed_access.len();
+        let delayed_deprecations = self.delayed_deprecations.len();
+        let delayed_typos = self.delayed_typos.len();
+        let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
         let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
         let was_on = self.ast.written_refs.is_on();
         self.ast.written_refs.set_on(false);
         let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
-        let result = substitute(self);
+        let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
         self.ast.written_refs.set_on(was_on);
         self.ast.written_refs.set_pattern_nodes(pattern_nodes);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
+        if let (Some(avail), Some(f)) = (availability_checked, self.inst.stack.frames.last_mut()) {
+            f.availability_checked = avail;
+        }
+        self.delayed_typos.truncate(delayed_typos);
+        self.delayed_deprecations.truncate(delayed_deprecations);
+        self.delayed_access.truncate(delayed_access);
         self.access_checks = access_checks;
         self.failures.set(failures);
+        self.emitted_failures.set(emitted_failures);
         let held = self.close_capture(capture);
         self.refile_stash(held.serial, true);
         if held.has_error() { None } else { result.ok() }
@@ -3798,6 +3853,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             vec![one(self)?]
         };
+        let multi = declarators.len() > 1;
         let mut last = None;
         for (nns, name) in declarators {
             // What the declarator names in this specialization (stage 4,
@@ -3816,6 +3872,9 @@ impl Substituter<'_, '_, '_> {
                     decl_begin.unwrap_or(qloc),
                     inheriting,
                 );
+                if multi && let Some(u) = r {
+                    self.sema.ast.templates.set_instantiated_from(u, m);
+                }
                 if let Some(e) = errors {
                     self.sema.note_written_spec_using(m, r, None, e);
                 }
@@ -3834,6 +3893,9 @@ impl Substituter<'_, '_, '_> {
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
             let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
             self.sema.reverse_using_shadows = reverse;
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
+            }
             if let Some(e) = errors {
                 self.sema.note_written_spec_using(m, r, Some((nns, ctx, name)), e);
             }
@@ -3842,48 +3904,83 @@ impl Substituter<'_, '_, '_> {
         Ok(last)
     }
 
-    /// Redoes the dependent `using typename B<T>::name;` that pattern
-    /// alias `m` stands for, with its substituted qualifier (clang's
-    /// `UnresolvedUsingTypenameDecl` instantiation): a using-declaration
-    /// and its shadows, or "'typename' keyword used on a non-type".
+    /// Redoes the dependent `using typename B<T>::name;` (or pack expansion
+    /// `using typename Ts::name...;`, `[namespace.udecl]/1`, `[temp.variadic]/5`)
+    /// that pattern alias `m` stands for, with its substituted qualifier
+    /// (clang's `UnresolvedUsingTypenameDecl` instantiation): a
+    /// using-declaration and its shadows per element, or "'typename' keyword
+    /// used on a non-type".
     fn member_using_typename(&mut self, m: DeclId, loc: Loc) -> Result<Option<DeclId>, SubstFail> {
         let Some(pnns) = self.sema.ast.using_qualifier(m) else { return Ok(None) };
         let Some(name) = self.sema.ast.decls.get(m).name().as_ident() else { return Ok(None) };
         let decl_begin = self.sema.ast.decls.cold.begin_loc.get(m).copied();
         let qloc = self.qualifier_begin_from(pnns, decl_begin, loc);
         let nns_scope = self.qualifier_written_scope(decl_begin, qloc, loc);
-        // What the declarator names in this specialization (stage 4,
-        // spec/ast.md §18.9.4; one branch while nothing is recorded).
-        let errors =
-            self.sema.ast.written_refs.has_pattern_nodes().then(|| self.sema.diags.error_count());
-        let nns = self.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))?;
-        if self.nns_still_dependent(nns) {
-            let r = self.sema.still_dependent_using_typename(
-                nns,
+        let packed = self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK);
+        let one = |s: &mut Self| -> Result<NnsId, SubstFail> {
+            s.with_opt_written_scope(nns_scope, |s| s.nns(pnns, qloc))
+        };
+        let qualifiers = if packed {
+            let pats = [
+                nns_scope.map_or(crate::templ::pack_empty::PackPattern::Nns(pnns, qloc), |scope| {
+                    crate::templ::pack_empty::PackPattern::ScopedNns(pnns, qloc, scope)
+                }),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            match self.expand_patterns(&pats, None, false, one)? {
+                crate::templ::pack::Expansion::Elements(v) => v,
+                crate::templ::pack::Expansion::Unexpanded(x) => vec![x],
+            }
+        } else {
+            vec![one(self)?]
+        };
+        let multi = qualifiers.len() > 1;
+        let mut last = None;
+        for nns in qualifiers {
+            // What the declarator names in this specialization (stage 4,
+            // spec/ast.md §18.9.4; one branch while nothing is recorded).
+            let errors = self
+                .sema
+                .ast
+                .written_refs
+                .has_pattern_nodes()
+                .then(|| self.sema.diags.error_count());
+            if self.nns_still_dependent(nns) {
+                let r = self.sema.still_dependent_using_typename(
+                    nns,
+                    DeclName::ident(name),
+                    loc,
+                    decl_begin.unwrap_or(qloc),
+                );
+                if multi {
+                    self.sema.ast.templates.set_instantiated_from(r, m);
+                }
+                if let Some(e) = errors {
+                    self.sema.note_written_spec_using(m, Some(r), None, e);
+                }
+                last = Some(r);
+                continue;
+            }
+            let ctx = self.nns_context(nns, qloc)?;
+            let q = crate::using::Qualifier { ctx, nns, loc: qloc };
+            self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
+            let r = self.sema.act_on_using_typename_declarator(
+                loc,
+                Some(q),
                 DeclName::ident(name),
                 loc,
-                decl_begin.unwrap_or(qloc),
+                false,
+                None,
             );
-            if let Some(e) = errors {
-                self.sema.note_written_spec_using(m, Some(r), None, e);
+            if multi && let Some(u) = r {
+                self.sema.ast.templates.set_instantiated_from(u, m);
             }
-            return Ok(Some(r));
+            if let Some(e) = errors {
+                self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
+            }
+            last = r.or(last);
         }
-        let ctx = self.nns_context(nns, qloc)?;
-        let q = crate::using::Qualifier { ctx, nns, loc: qloc };
-        self.sema.check_using_declarator_access(Some(q), DeclName::ident(name), loc);
-        let r = self.sema.act_on_using_typename_declarator(
-            loc,
-            Some(q),
-            DeclName::ident(name),
-            loc,
-            false,
-            None,
-        );
-        if let Some(e) = errors {
-            self.sema.note_written_spec_using(m, r, Some((nns, ctx, DeclName::ident(name))), e);
-        }
-        Ok(r)
+        Ok(last)
     }
 
     /// Instantiates pattern member `m` of `spec` with `f`. A member whose

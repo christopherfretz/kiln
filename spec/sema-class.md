@@ -154,6 +154,26 @@ definition redefines the befriended function at its instantiation (an
 extra "redefinition" error clang does not give; the program is already
 ill-formed). Tests: `class.friend/qualified-friend-definition*.cpp`.
 
+A function template specialization cannot be defined in a friend
+declaration ([class.friend]/6, WP-4907): an unqualified friend
+template-id followed by a function body, function-try-block, `= delete`,
+or `= default` (`friend void g<>(B*) {}`, `friend void g<B>(B*) {}`,
+`friend bool operator==<>(C, C) {}`,
+`friend void operator delete<>(void*, Tag*) noexcept {}`,
+`friend void g<>(B*) = delete;`, including inside an uninstantiated class
+template) is diagnosed with clang's `err_friend_function_spec_definition`
+("friend function specialization cannot be defined") at the declarator-id
+once a candidate template matches (or at parse time in a class template
+when dependent). A qualified friend specialization definition
+(`friend void N::g<>(B*) {}`, `friend void ::g<>(B*) {}`,
+`friend void A::f(int) {}`) reports `err_qualified_friend_def` instead,
+matching clang. On `= default`, the follow-on defaulting diagnostic is
+emitted without mutating the matched specialization. An unqualified
+`template<...> friend ... name<>(...)` (with or without a prior template
+in scope, including operators) is diagnosed as a function template partial
+specialization (`sema_function_partial_spec`). Tests:
+`class.friend/friend-function-spec-definition*.cpp`.
+
 A friend constructor, destructor or conversion function of another class
 (`friend A::A(int);`, `friend A::~A();`, `friend A::operator int();`,
 [class.friend]/4; `declare_special_member_friend`, WP-1466) is matched as
@@ -646,17 +666,28 @@ SFINAE contexts: substitution failure (S3T). No result cache in M3 (Q6).
   not a base, the error is clang's "'B::m' is not a member of class
   'D<T>'". `&B::m` is a pointer to member, never an implicit access
   (the `&` operand undoes it).
-- **`&C::m` is not an implicit access** ([expr.unary.op]/4,
-  [expr.prim.lambda.capture]/7). When a qualified id-expression is the
-  whole operand of `&` (the parser's `addr_operand_at`, clang's
-  `isAddressOfOperand`: no `(` around it and no postfix suffix after
-  it), sema names the member through `act_on_id_expression_in`.
-  Inside a lambda the member is then not rebuilt as `this->C::m`, so it
-  captures nothing and the operand forms the pointer to member. The
-  substituted `&C::m` of a template does the same. `&(C::m)`,
-  `&C::a[0]` and a plain `C::m` stay implicit accesses and need `this`
-  (tests `expr.prim.lambda/member-pointer-no-this-capture.cpp`,
-  `member-pointer-this-capture-errors.cpp`).
+- **`&C::m` is not an implicit access** ([expr.unary.op]/3-4,
+  [expr.prim.lambda.capture]/7, [expr.prim.this]/3; WP-4803). When a
+  qualified id-expression is the whole operand of `&` (the parser's
+  `addr_operand_at`, saved and restored across nested unary operators,
+  clang's `isAddressOfOperand`: no `(` around it and no postfix suffix
+  after it), sema names the member through `act_on_id_expression_in` /
+  `act_on_id_expression_dn_in` / `resolve_single_template_id_in`. In
+  every context — inside lambdas, non-static member functions, and static
+  member function declarations — the member is never rebuilt as
+  `this->C::m` and never calls `note_this_use`: it builds
+  `member_ref_without_object` directly (skipping `implicit_member_overload`,
+  `dependent_implicit_member`, and `dependent_implicit_set`), so lambdas
+  capture nothing and static member declarators' `this` watch is not
+  triggered. Template substitution of `&C::m` does the same (clearing
+  `address_operand` while substituting nested qualifiers and template
+  arguments). `&(C::m)`, `&m`, `&C::a[0]`, `&C::mf()`, non-`&` `C::m`,
+  and non-`&` member references nested inside template arguments of
+  `&C::template mt<...>` stay implicit accesses and need `this` (tests
+  `expr.prim.lambda/member-pointer-no-this-capture.cpp`,
+  `member-pointer-this-capture-errors.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer.cpp`,
+  `expr.prim.this/static-member-declarator-member-pointer-errors.cpp`).
 - In a `const` member function, members through `this` are const unless
   `mutable` ([expr.ref]/6): `cannot assign to non-static data member within
   const member function 'f'` + `member function 'K::f' is declared const here`.
@@ -973,11 +1004,28 @@ base is `sema_unsupported("virtual base classes")`.
 `lookup.rs` gains `lookup_in_class(c, name) -> MemberLookup { decls, naming:
 DeclId, paths, ambiguity }`: the declaration set of `c` itself (O(1) table hit)
 or, if empty, the merge of each direct base's result per
-[class.member.lookup]/5–7 (subobject sets; a static member, type or enumerator
-found in several subobjects of the same type is not ambiguous; a virtual base
-contributes one subobject; hiding by dominance). Ambiguity diagnostics: `member
-'x' found in multiple base classes of different types` / `non-static member 'x'
-found in multiple base class subobjects of type 'B'` with clang's notes and
+[class.member.lookup]/5–7 (subobject sets; a static member — including a
+member variable template (`DeclKind::VarTemplate`, `[temp.pre]`, WP-4809;
+`class.member.lookup/static-member-variable-template-diamond.cpp`), a static
+member function template (`DeclKind::FunctionTemplate` whose templated function
+is `static`, WP-4871/WP-4898;
+`class.member.lookup/static-member-function-template-diamond-run.cpp`,
+`class.member.lookup/member-function-template-diamond-ambiguous.cpp`), and
+member class/alias templates (`DeclKind::ClassTemplate`,
+`DeclKind::TypeAliasTemplate`, WP-4901) — type or
+enumerator found in several subobjects of the same type is not ambiguous,
+whereas non-static member function templates (including C++23 explicit-object
+member function templates,
+`class.member.lookup/explicit-object-member-template-diamond-ambiguous.cpp`)
+and mixed static/non-static overload sets remain ambiguous across distinct base
+subobjects; a
+virtual base contributes one subobject; hiding by dominance). Ambiguity
+diagnostics: `member
+'x' found in multiple base classes of different types` (one note per
+distinct base class leaf) / `non-static member 'x'
+found in multiple base-class subobjects of type 'B'` with clang's notes
+(selecting the first non-static member or function template in the
+ambiguous set, matching clang) and
 path lines. Cost: O(classes in the hierarchy) on a miss; hits in `c` are O(1).
 
 ### 3.3 Derived-to-base conversion
@@ -3743,6 +3791,27 @@ access, out-of-line declarator scope.**
   (`X (*C<X>::f())(T)`), the parser enters the declarator scope again for
   the outer suffixes, so `T` there is found in `C<X>` (WP-1152,
   `temp.dep.type/out-of-line-current-instantiation-nested-declarator-run.cpp`).
+  WP-4885 extends `rebuild_ci_type`, `rebuild_ci_nns_ident`, and
+  `rebuild_ci_member_template_id` to dependent `UnresolvedUsingTypename`
+  members (`using typename T::In;` and pack-expanded `using typename
+  Ts::In...;`) of the current instantiation (`[temp.dep.type]/1-2`,
+  `[temp.res.general]`): a leading `typename Box<T>::In` (or implicit
+  `Box<T>::In`) rebuilds to `Elaborated(keyword, nns, UnresolvedUsing(m))`
+  (canonical `UnresolvedUsing(m)`, matching unqualified `In` inside `Box<T>`
+  while keeping its written-ref relinked for instantiation), and a nested
+  qualifier component `Box<T>::In::` (including `Box<T>::In::Sub` and
+  `Box<T>::In::template Rebind<U>`) rebuilds to `Nns::Type` over
+  `UnresolvedUsing(m)` whose canonical qualifier matches `In::` inside
+  `Box<T>`. WP-4915 adds definition-time ambiguity diagnostics in
+  `rebuild_ci_type`, `rebuild_ci_nns_ident`, `rebuild_ci_member_template_id`
+  (propagating `CiNns::Error` / `QualType::ERROR` without spurious out-of-line
+  redefinition errors), base-specifiers, mem-initializers, and
+  current-instantiation member accesses / destructor names when lookup finds
+  ambiguous dependent `using typename` members (`[namespace.udecl]`,
+  `[class.member.lookup]`). Tests:
+  `temp.dep.type/out-of-line-current-instantiation-using-typename-{run,neg}.cpp`,
+  `namespace.udecl/dependent-using-typename-ambiguous-neg.cpp`,
+  `class.member.lookup/dependent-using-typename-unambiguous-run.cpp`.
 - *Diagnostics*: the destructor and pseudo-destructor errors
   (`sema_dtor_type_mismatch`, `note_dtor_type_found`,
   `sema_dtor_name_undeclared`, `sema_pseudo_dtor_*`) and
