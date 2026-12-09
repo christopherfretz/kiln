@@ -8710,6 +8710,12 @@ classification for the supported patterns.
   trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
+  Occurrences carrying an unexpanded pack or lying inside a
+  `PackExpansionExpr` pattern or a `CXXFoldExpr`'s pack-bearing operand are
+  exempt only when an enclosing specialization's active argument list
+  (`from_args` for a partial specialization, else `args`) binds an empty pack
+  (WP-4989); sibling non-pack occurrences and a binary fold's `init` operand
+  remain verified.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last

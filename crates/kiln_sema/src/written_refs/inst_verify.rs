@@ -4,11 +4,11 @@
 //! WP-4755).
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::ExprDeps;
+use kiln_ast::expr::{ExprDeps, ExprKind};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TypeFlags, TypeView};
 use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId};
-use kiln_ast::{DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{ArgListId, DeclId, ExprId, QualType, StmtId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -66,20 +66,39 @@ impl Sema<'_, '_> {
         let mut by_pattern: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
         let mut by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
         let mut seen_entry: FxHashSet<(DeclId, WrittenRefId)> = FxHashSet::default();
+        let (pack_exprs, pack_ranges) = self.collect_pack_expanded_exprs();
+        let sm = self.diags.sm();
 
         for (node, wid) in refs.pattern_nodes() {
+            let r = refs.get(wid);
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let Some(enclosing) = r.enclosing else { continue };
+            let proto_owner = refs.prototype_param_owner(enclosing);
+            let owner = proto_owner.unwrap_or(enclosing);
+            let okind = ast.decls.get(owner).kind();
+            if !Self::is_verified_decl_kind(okind) {
+                continue;
+            }
             let (at, unexpanded_pack, is_expr) = match node {
-                PatternNode::Type(pat_ty, at) => {
-                    (at, ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK), false)
-                }
+                PatternNode::Type(pat_ty, at) => (
+                    at,
+                    ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK)
+                        || Self::loc_in_ranges(sm, &pack_ranges, at),
+                    false,
+                ),
                 PatternNode::Template(tn, at) => (
                     at,
-                    ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK),
+                    ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK)
+                        || Self::loc_in_ranges(sm, &pack_ranges, at),
                     false,
                 ),
                 PatternNode::Expr(e) => {
-                    let at = refs.get(wid).range.lo;
-                    let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK);
+                    let at = r.range.lo;
+                    let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK)
+                        || pack_exprs.contains(&e)
+                        || Self::loc_in_ranges(sm, &pack_ranges, at);
                     (at, pack, true)
                 }
                 // WP-4790's place tags alias an entry already reached through
@@ -92,17 +111,6 @@ impl Sema<'_, '_> {
                 | PatternNode::Base(..)
                 | PatternNode::MemInit(..) => continue,
             };
-            let r = refs.get(wid);
-            if r.flags & REF_DEPENDENT == 0 {
-                continue;
-            }
-            let Some(enclosing) = r.enclosing else { continue };
-            let proto_owner = refs.prototype_param_owner(enclosing);
-            let owner = proto_owner.unwrap_or(enclosing);
-            let okind = ast.decls.get(owner).kind();
-            if !Self::is_verified_decl_kind(okind) {
-                continue;
-            }
             if seen_entry.insert((owner, wid)) {
                 let occ = PatternOcc { wid, at, unexpanded_pack, is_expr };
                 if proto_owner.is_some()
@@ -694,6 +702,8 @@ impl Sema<'_, '_> {
                 | TypeView::RValueRef(p)
                 | TypeView::Paren(p)
                 | TypeView::Atomic(p)
+                | TypeView::Elaborated { named: p, .. }
+                | TypeView::Decayed { original: p, .. }
                 | TypeView::Attributed { equivalent: p, .. } => stack.push(p.ty()),
                 TypeView::MemberPointer { pointee, class } => {
                     stack.push(pointee.ty());
@@ -714,6 +724,7 @@ impl Sema<'_, '_> {
                     for &a in self.ast.types.args(args) {
                         match a.view() {
                             ArgView::Type(q) => stack.push(q.ty()),
+                            ArgView::TemplateExpansion { .. } => return true,
                             ArgView::Pack(p) => {
                                 for &pa in self.ast.types.args(p) {
                                     if let ArgView::Type(q) = pa.view() {
@@ -731,21 +742,118 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Collects all `ExprId`s and merged source ranges `[lo, hi]` lying inside
+    /// a `PackExpansionExpr` pattern or the pack-bearing operand of a
+    /// `CXXFoldExpr`. Those sub-occurrences are not substituted when the
+    /// expanded pack is empty, even if the sub-occurrence itself does not carry
+    /// `UNEXPANDED_PACK` (e.g. `T::helper` in `T::helper(Params)...` or
+    /// `typename T::X` in `static_cast<typename T::X>(Params)...`), while
+    /// keeping sibling non-pack occurrences (including a binary fold's `init`
+    /// operand) strictly verified.
+    fn collect_pack_expanded_exprs(&self) -> (FxHashSet<ExprId>, Vec<(Loc, Loc)>) {
+        let ast = &self.ast;
+        let mut seeds = Vec::new();
+        let count = u32::try_from(ast.exprs.len()).unwrap_or(u32::MAX);
+        for raw in 1..=count {
+            let e = ExprId::new(raw);
+            match ast.exprs.get(e).kind() {
+                ExprKind::PackExpansionExpr => {
+                    if let Some(pat) = ast.exprs.first_child(e, &ast.lists) {
+                        seeds.push(pat);
+                    }
+                }
+                ExprKind::CXXFoldExpr => {
+                    let mut ops = Vec::new();
+                    ast.exprs.children_into(e, &ast.lists, &mut ops);
+                    if ops.len() == 1 {
+                        seeds.push(ops[0]);
+                    } else {
+                        for op in ops {
+                            if ast.exprs.get(op).deps().contains(ExprDeps::UNEXPANDED_PACK) {
+                                seeds.push(op);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if seeds.is_empty() {
+            return (FxHashSet::default(), Vec::new());
+        }
+        let sm = self.diags.sm();
+        let mut ranges = Vec::with_capacity(seeds.len());
+        let mut exprs = FxHashSet::default();
+        let mut work = Vec::new();
+        let mut kids = Vec::new();
+        for root in seeds {
+            let lo = ast.begin_loc(root);
+            let hi = ast.end_loc(root);
+            if lo.is_valid() && hi.is_valid() && !token_cmp(sm, hi, lo).is_lt() {
+                ranges.push((lo, hi));
+            }
+            if exprs.insert(root) {
+                work.push(root);
+            }
+        }
+        while let Some(cur) = work.pop() {
+            kids.clear();
+            ast.exprs.children_into(cur, &ast.lists, &mut kids);
+            for &k in &kids {
+                if exprs.insert(k) {
+                    work.push(k);
+                }
+            }
+        }
+        ranges.sort_by(|a, b| token_cmp(sm, a.0, b.0).then_with(|| token_cmp(sm, a.1, b.1)));
+        let mut merged: Vec<(Loc, Loc)> = Vec::with_capacity(ranges.len());
+        for (lo, hi) in ranges {
+            if let Some(last) = merged.last_mut()
+                && !token_cmp(sm, last.1, lo).is_lt()
+            {
+                if token_cmp(sm, last.1, hi).is_lt() {
+                    last.1 = hi;
+                }
+            } else {
+                merged.push((lo, hi));
+            }
+        }
+        (exprs, merged)
+    }
+
+    fn loc_in_ranges(sm: &kiln_source::SourceManager, ranges: &[(Loc, Loc)], at: Loc) -> bool {
+        if ranges.is_empty() || !at.is_valid() {
+            return false;
+        }
+        let idx = ranges.partition_point(|&(lo, _)| !token_cmp(sm, at, lo).is_lt());
+        idx > 0 && !token_cmp(sm, ranges[idx - 1].1, at).is_lt()
+    }
+
     fn spec_has_empty_pack(&self, spec: DeclId) -> bool {
+        let has_empty = |args: ArgListId| {
+            self.ast.types.args(args).iter().any(|&a| {
+                matches!(
+                    a.view(),
+                    ArgView::Pack(p) if self.ast.types.args(p).is_empty()
+                )
+            })
+        };
         let mut cur = Some(spec);
         for _ in 0..16 {
             let Some(d) = cur else { break };
             if let Some((_, info)) = self.ast.spec_info(d)
-                && self.ast.types.args(info.args).iter().any(|&a| {
-                    matches!(
-                        a.view(),
-                        ArgView::Pack(p) if self.ast.types.args(p).is_empty()
-                    )
-                })
+                && has_empty(info.from_args.unwrap_or(info.args))
             {
                 return true;
             }
-            cur = self.ast.decls.get(d).ctx();
+            cur = self
+                .ast
+                .decls
+                .cold
+                .closure_owner
+                .get(d)
+                .copied()
+                .or_else(|| self.ast.decls.get(d).ctx());
         }
         false
     }
@@ -1650,5 +1758,74 @@ mod tests {
         push_live_spec_ref(&mut s, unnamed.2[1], f_spec2);
         s.report_written_ref_faults();
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn wp4989_spec_has_empty_pack_uses_partial_from_args() {
+        use kiln_ast::decl::{DeclKind, TagKind};
+        use kiln_ast::types::TemplateArg;
+
+        let sm = SourceManager::new();
+        let src = "template<class Fn> class FnRef;";
+        let fid = sm.add_virtual("partial_pack.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let name = interner.intern("FnRef");
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+
+        let tu = s.ast.tu;
+        let empty_params = s.ast.builder().template_param_list(base, base, base, 0, &[], None);
+        let pat = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(name), base),
+            TagKind::Class,
+            None,
+        );
+        let tmpl = s.ast.builder().template_decl(DeclKind::ClassTemplate, pat, empty_params, None);
+
+        let empty_pack = TemplateArg::pack(ArgListId::EMPTY);
+        let non_empty_pack =
+            TemplateArg::pack(s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]));
+
+        let set_from_args = |s: &mut Sema<'_, '_>, spec: DeclId, args: ArgListId| {
+            let (i, _) = s.ast.spec_info(spec).unwrap();
+            s.ast.templates.update_spec(i, |info| info.from_args = Some(args));
+        };
+
+        // 1. Primary `args` has no pack (`[void()]`), partial `from_args` has empty pack (`[void, <>]`):
+        //    must report empty pack.
+        let fn_ty = s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let primary_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(fn_ty)]);
+        let partial_empty_pack =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), empty_pack]);
+        let spec_partial_empty =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from_args(&mut s, spec_partial_empty, partial_empty_pack);
+        assert!(s.spec_has_empty_pack(spec_partial_empty));
+
+        // 2. Partial `from_args` has non-empty pack (`[void, <int>]`): must NOT report empty pack.
+        let partial_non_empty =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), non_empty_pack]);
+        let spec_partial_non_empty =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from_args(&mut s, spec_partial_non_empty, partial_non_empty);
+        assert!(!s.spec_has_empty_pack(spec_partial_non_empty));
+
+        // 3. Primary `args` has empty pack (`[int, <>]`), partial `from_args` has no pack (`[int]`):
+        //    must NOT falsely report empty pack.
+        let primary_empty_pack =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT), empty_pack]);
+        let partial_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+        let spec_primary_only_empty = s.ast.builder().class_spec(
+            tmpl,
+            primary_empty_pack,
+            primary_empty_pack,
+            TagKind::Class,
+        );
+        set_from_args(&mut s, spec_primary_only_empty, partial_no_pack);
+        assert!(!s.spec_has_empty_pack(spec_primary_only_empty));
     }
 }
