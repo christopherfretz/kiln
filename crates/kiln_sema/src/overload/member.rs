@@ -120,6 +120,13 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Whether `e` is the recovery expression of an ambiguous member lookup
+    /// whose candidate set contained a member template (clears the transient
+    /// marker either way).
+    pub fn take_ambiguous_member_template(&mut self, e: ExprId) -> bool {
+        self.ovl.ambiguous_member_template.take() == Some(e)
+    }
+
     /// The one non-template member the member access `e` names (clang's
     /// `MemberExpr`, not an overload set or a dependent access), which a
     /// `<` after may have been meant to follow a template name
@@ -177,7 +184,14 @@ impl Sema<'_, '_> {
     /// The qualified overloaded member name `x` (an implicit `this->C::f`)
     /// as the `UnresolvedLookupExpr` `C::f` it was written as.
     pub(crate) fn member_overload_as_lookup(&mut self, x: ExprId) -> Option<ExprId> {
-        let nns = self.ovl.members.get(&x)?.nns?;
+        let m = self.ovl.members.get(&x)?;
+        let implicit = m.implicit
+            || (self.ast.exprs.get(m.base).kind() == ExprKind::CXXThisExpr
+                && self.ast.exprs.this_is_implicit(m.base));
+        if !implicit {
+            return None;
+        }
+        let nns = m.nns?;
         let m = self.ovl.members.remove(&x)?;
         let loc = self.ast.exprs.get(x).loc();
         let ule = self.build_overload_ref(
@@ -189,6 +203,11 @@ impl Sema<'_, '_> {
             Some(nns),
             loc,
         );
+        if let Some(targs) = m.targs
+            && self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr
+        {
+            let _ = self.ast.templates.expr_targs.insert(ule, targs);
+        }
         // The set keeps its qualifier's begin and its name's end
         // (spec/ast.md §21): `&B::f` begins at `B`.
         if let Some(&b) = self.ast.templates.expr_begin.get(x)
@@ -269,11 +288,14 @@ impl Sema<'_, '_> {
             // non-dependent base to that base at definition time (WP-4802).
             let b = crate::conv::decay_dependent(self, this);
             let e = self.builder().dependent_member(Some(b), true, name, false, nns, targs, loc);
-            if nns.is_none() {
-                let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
-                if let Some(owner) = self.bound_non_dependent_base_owner(class, &via) {
-                    self.ast.note_dependent_using_owner(e, owner);
-                }
+            let via: Vec<DeclId> = cands.iter().map(|&(_, f)| f).collect();
+            if nns.is_none()
+                && let Some(owner) = self.bound_non_dependent_base_owner(class, &via)
+            {
+                self.ast.note_dependent_using_owner(e, owner);
+            }
+            if self.is_being_defined(class) && self.found_all_direct_in(class, &via) {
+                self.ast.note_dependent_member_found(e, &via);
             }
             return Some(e);
         }
@@ -641,7 +663,7 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs_in_list(targs);
             }
         }
-        if m.nns.is_some() && !self.is_err_expr(e) {
+        if m.implicit && m.nns.is_some() && !self.is_static_method(d) && !self.is_err_expr(e) {
             self.member_refs
                 .insert(e, MemberRef { decl: d, error: false, qualified: true, begin: None });
         }

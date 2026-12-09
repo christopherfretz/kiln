@@ -5,7 +5,7 @@
 //! "reference to overloaded function could not be resolved".
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{ExprKind, UnaryOp};
+use kiln_ast::expr::{DeclRefExtra, ExprFlags, ExprKind, UnaryOp};
 use kiln_ast::types::{ExcSpec, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -40,6 +40,14 @@ pub(crate) struct IdNumber {
     before: u32,
     /// The last number the template-id's resolutions gave.
     reached: u32,
+}
+
+/// Snapshot of the enclosing full-expression's pending uses taken around a
+/// speculative trial ([`Sema::take_pending_uses`]).
+pub(crate) struct PendingUsesGuard {
+    deleted: Vec<crate::class::PendingDeleted>,
+    warnings: Vec<(ExprId, DeclId, Vec<Diag>)>,
+    uses: Vec<crate::class::PendingTidUse>,
 }
 
 impl Sema<'_, '_> {
@@ -88,6 +96,15 @@ impl Sema<'_, '_> {
             || (self.ast.exprs.get(m.base).kind() == ExprKind::CXXThisExpr
                 && self.ast.exprs.this_is_implicit(m.base));
         (implicit && m.targs.is_none()).then_some((x, addr))
+    }
+
+    /// The overloaded member access `e` names (through parentheses and one
+    /// `&`), when `e` has `QualType::OVERLOAD`.
+    pub(crate) fn member_overload_operand(&self, e: ExprId) -> Option<ExprId> {
+        if self.ast.exprs.get(e).ty() != QualType::OVERLOAD {
+            return None;
+        }
+        self.member_overload(self.addr_operand(e))
     }
 
     /// The matching static members of the implicit member overload set
@@ -188,6 +205,18 @@ impl Sema<'_, '_> {
         self.member_overload_decls(x)
             .iter()
             .any(|&d| self.is_static_method(self.templated_or_self(d)))
+    }
+
+    /// Whether the member overload set `x` is a template-id with at least
+    /// one static member function template.
+    pub(crate) fn has_static_member_template(&self, x: ExprId) -> bool {
+        self.ovl.members.get(&x).is_some_and(|m| {
+            m.targs.is_some()
+                && m.decls.iter().any(|&d| {
+                    self.kind_of(d) == DeclKind::FunctionTemplate
+                        && self.is_static_method(self.templated_or_self(d))
+                })
+        })
     }
 
     /// The candidates (function, found declaration) of the overload set
@@ -465,7 +494,7 @@ impl Sema<'_, '_> {
             self.discard_explicit_nttp_resolutions(explicit);
             return r;
         }
-        if let Some(x) = self.member_overload(e) {
+        if let Some(x) = self.member_overload_operand(e) {
             let r = match self.member_address_candidates(x, target)[..] {
                 [(d, _)] => Some(d),
                 _ => None,
@@ -1046,22 +1075,52 @@ impl Sema<'_, '_> {
 
     /// Runs `f`, a re-resolution of a template-id the enclosing
     /// full-expression already holds, with that full-expression's pending
-    /// uses (a deleted specialization, held-back warnings) set aside: an
-    /// explicit non-type argument's conversion completes a constant
-    /// full-expression ([`Sema::act_on_constant_full_expr`]), which would
-    /// otherwise report them inside the deduction's SFINAE trap, losing
-    /// them. They are reported at the enclosing full-expression's end.
+    /// uses (a deleted specialization, held-back warnings, provisional
+    /// template-id uses) set aside: an explicit non-type argument's
+    /// conversion completes a constant full-expression
+    /// ([`Sema::act_on_constant_full_expr`]), which would otherwise report
+    /// them inside the deduction's SFINAE trap, losing them. They are
+    /// reported at the enclosing full-expression's end.
     pub(crate) fn holding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let deleted = std::mem::take(&mut self.special.pending_deleted);
-        let warnings = std::mem::take(&mut self.special.pending_tid_warnings);
-        let uses = std::mem::take(&mut self.special.pending_tid_uses);
+        let saved = self.take_pending_uses();
         let r = f(self);
-        let inner = std::mem::replace(&mut self.special.pending_deleted, deleted);
+        let inner = std::mem::replace(&mut self.special.pending_deleted, saved.deleted);
         self.special.pending_deleted.extend(inner);
-        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, warnings);
+        let inner = std::mem::replace(&mut self.special.pending_tid_warnings, saved.warnings);
         self.special.pending_tid_warnings.extend(inner);
-        let inner = std::mem::replace(&mut self.special.pending_tid_uses, uses);
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.uses);
         self.special.pending_tid_uses.extend(inner);
+        r
+    }
+
+    /// Takes the enclosing full-expression's pending uses so a speculative
+    /// trial cannot consume, drop, or leak them. Pair with
+    /// [`Self::restore_pending_uses_discarding`].
+    pub(crate) fn take_pending_uses(&mut self) -> PendingUsesGuard {
+        PendingUsesGuard {
+            deleted: std::mem::take(&mut self.special.pending_deleted),
+            warnings: std::mem::take(&mut self.special.pending_tid_warnings),
+            uses: std::mem::take(&mut self.special.pending_tid_uses),
+        }
+    }
+
+    /// Restores the pending uses saved by [`Self::take_pending_uses`],
+    /// discarding any provisional entries queued during the speculative trial.
+    pub(crate) fn restore_pending_uses_discarding(&mut self, saved: PendingUsesGuard) {
+        self.special.pending_deleted = saved.deleted;
+        self.special.pending_tid_warnings = saved.warnings;
+        self.special.pending_tid_uses = saved.uses;
+    }
+
+    /// Runs a speculative trial `f` whose result is discarded: sets aside the
+    /// enclosing full-expression's pending uses before `f` and restores them
+    /// afterwards (discarding anything `f` queued), so the trial can neither
+    /// consume nor leak provisional template-id uses, warnings, or deleted
+    /// diagnostics.
+    pub(crate) fn discarding_pending_uses<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.take_pending_uses();
+        let r = f(self);
+        self.restore_pending_uses_discarding(saved);
         r
     }
 
@@ -1187,7 +1246,7 @@ impl Sema<'_, '_> {
             (x, matches)
         } else {
             let Some((ule, addr)) = self.overload_operand(e) else {
-                if let Some(x) = self.member_overload(e) {
+                if let Some(x) = self.member_overload_operand(e) {
                     return self.resolve_member_address(e, x, target, complain, ctx, at);
                 }
                 if complain {
@@ -1385,7 +1444,7 @@ impl Sema<'_, '_> {
     /// when the target selects no single function.
     pub(crate) fn retarget_template_id(&mut self, e: ExprId, to: QualType) -> Option<ExprId> {
         let ule = self.overload_set_of(e)?;
-        let (fnty, _) = self.address_target(to);
+        let (fnty, member) = self.address_target(to);
         if !self.ast.types.is_function(fnty)
             || self.ast.templates.expr_targs.get(ule).is_none()
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
@@ -1399,6 +1458,12 @@ impl Sema<'_, '_> {
         // given since (the re-runs', whose closures are discarded) stay
         // given (spec/sema-lambda.md §3.5, WP-1170).
         let early = self.addr_operand(e);
+        let is_member_expr = self.ast.exprs.get(early).kind() == ExprKind::MemberExpr;
+        // `&s.f<args>` through an explicit object can never form a pointer
+        // to non-static member function ([expr.unary.op]/4, WP-4831).
+        if member && is_member_expr {
+            return None;
+        }
         let r = self.taking_over_numbers(early, |s| {
             s.resolve_address_of_overloaded(ule, to, false, AddrCtx::Convert, at)
         })?;
@@ -1406,6 +1471,31 @@ impl Sema<'_, '_> {
         // so rebuilding `&` around a retargeted member template-id does not
         // have its own newly-deferred use wiped out under the same `ule`.
         self.drop_template_id_use(e);
+        // Keep the member-access base (so `&make_s().sf<int>` evaluates
+        // its object expression) and its qualifier/template-args metadata.
+        let r = if is_member_expr && self.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr {
+            let d = self.ast.exprs.decl(r);
+            let ty = self.ast.exprs.get(r).ty();
+            let base = self.ast.exprs.operand(early);
+            let arrow = self.ast.exprs.get(early).has(ExprFlags::ARROW);
+            let loc = self.ast.exprs.get(early).loc();
+            let early_extra = self.ast.exprs.decl_ref_extra(early).copied();
+            let r_extra = self.ast.exprs.decl_ref_extra(r).copied();
+            let qualifier = early_extra.and_then(|x| x.qualifier);
+            let found_decl = r_extra.and_then(|x| x.found_decl);
+            let template_args = early_extra
+                .and_then(|x| x.template_args)
+                .or_else(|| r_extra.and_then(|x| x.template_args));
+            let extra = (qualifier.is_some() || found_decl.is_some() || template_args.is_some())
+                .then_some(DeclRefExtra { qualifier, template_args, found_decl });
+            let mem = self.build_member_expr(base, d, ty, arrow, loc, extra);
+            self.keep_template_id_end(early, mem);
+            let _ = self.ovl.template_id_refs.remove(&r);
+            let _ = self.ovl.template_id_refs.insert(mem, ule);
+            mem
+        } else {
+            r
+        };
         // The operand's parentheses and `&` stay around the new
         // resolution: `&S::m<int>` is a pointer to member
         // ([expr.unary.op]/4), not the member function it names.
@@ -1445,6 +1535,7 @@ impl Sema<'_, '_> {
         let target = self.address_target(to);
         if !self.ast.types.is_function(target.0)
             || self.ast.exprs.get(ule).ty() != QualType::OVERLOAD
+            || (target.1 && self.ast.exprs.get(r).kind() == ExprKind::MemberExpr)
         {
             return None;
         }
@@ -1487,8 +1578,9 @@ impl Sema<'_, '_> {
             }
             self.resolve_written_ref(x, d, Some(f), Some(m.naming));
             let r = self.finish_member_winner(&m, d, f, loc);
+            self.retarget_written_ref(x, r);
             self.keep_template_id_end(x, r);
-            return Some(self.rebuild_parens(e, r));
+            return Some(self.rebuild_over(e, x, r));
         }
         let explicit = self.ovl.members.get(&x).and_then(|m| m.targs);
         self.discard_explicit_nttp_resolutions(explicit);
@@ -1502,6 +1594,20 @@ impl Sema<'_, '_> {
         if self.member_set_needs_call(x) {
             let at = self.paren_loc_of(e, x);
             self.diagnose_member_set_not_called_at(x, false, at);
+            return None;
+        }
+        // Casting an overloaded member template-id to `void` (e.g.
+        // `(void)&s.mix2<int>` or `(void)&s.nz<int>` where explicit args
+        // alone pick a non-static specialization) resolves that
+        // specialization first as clang's `CheckToVoid` does, then
+        // diagnoses the bound member function without the zero-argument
+        // call hint.
+        if self.ast.types.is_void(target)
+            && let Some((d, _)) = self.single_member_template_spec(x)
+            && !self.is_static_method(d)
+        {
+            let msg = self.diag(DiagId::sema_bound_member_not_called, self.eloc(x)).arg(0u8);
+            self.emit(msg);
             return None;
         }
         let m = self.ovl.members.get(&x)?;
@@ -1591,7 +1697,7 @@ impl Sema<'_, '_> {
 
     /// `e` with its overload set `ule` replaced by `r` (parentheses and
     /// `&` rebuilt around it).
-    fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
+    pub(crate) fn rebuild_over(&mut self, e: ExprId, ule: ExprId, r: ExprId) -> ExprId {
         if e == ule {
             return r;
         }
@@ -1812,6 +1918,17 @@ impl Sema<'_, '_> {
         if let Some(x) = member {
             let at = self.paren_loc_of(e, x);
             self.diagnose_member_set_not_called_at(x, false, at);
+            return true;
+        }
+        if let Some(x) = self.member_overload_operand(e) {
+            let loc = self.begin_loc(e);
+            let msg = self.diag(DiagId::sema_ovl_unresolvable, loc).arg(0u8);
+            let notes: Vec<Diag> = self
+                .member_overload_decls(x)
+                .iter()
+                .map(|&d| self.diag(DiagId::note_possible_target, self.ast.decls.get(d).loc()))
+                .collect();
+            self.emit(notes.into_iter().fold(msg, Diag::with_note));
             return true;
         }
         let Some((ule, _)) = self.overload_operand(e) else { return false };

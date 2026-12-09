@@ -786,7 +786,15 @@ impl Sema<'_, '_> {
             f
         };
         let params = self.ast.decls.function(param_fn).map_or(0, |x| self.ast.lists.len(x.params));
-        let this_ty = function_of(self, entity).and_then(|g| self.method_this_type(g));
+        let this_ty = function_of(self, entity).and_then(|g| {
+            if self.is_lambda_call_op(g) {
+                let closure = self.ast.decls.get(g).ctx()?;
+                let id = self.ast.closure_lambda(closure)?;
+                self.closure_enclosing_this(closure, id, false)
+            } else {
+                self.method_this_type(g)
+            }
+        });
         ((params > 0).then_some(param_fn), this_ty)
     }
 
@@ -914,7 +922,12 @@ impl Sema<'_, '_> {
             return false;
         }
         let loc = self.begin_loc(e);
-        let r = self.constraint_subst(entity, levels, loc, |sub| sub.expr(e).ok());
+        // Atomic constraints are manifestly constant-evaluated ([expr.const]/22,
+        // [temp.constr.atomic]/3; clang `CheckConstraintSatisfaction`'s
+        // `ConstantEvaluated` context): substitute in constant-evaluated context
+        // so neither shared nor dependent-rebuilt immediate calls in unselected
+        // branches are treated as immediate invocations.
+        let r = self.constraint_subst(entity, levels, loc, |sub| sub.constant_operand(e).ok());
         let Some((r, st)) = r else {
             return false;
         };

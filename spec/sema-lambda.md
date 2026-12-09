@@ -435,10 +435,40 @@ decltype([]{ return 7; }){};` mangles its closure as `_ZNKUlvE_clEv`
 `ns::ndv<int>` as `_ZNK2nsUlvE_clEv` (`linkonce_odr`), while `sizeof(...)`,
 `typeid(...)`, direct lambdas, function-template signatures and default
 template arguments keep their contexts (`tests/codegen/lambda_decltype_var_init.cpp`,
-`tests/mangle/lambda_decltype_var_init.cpp`). A file-scope or namespace-scope
+`tests/mangle/lambda_decltype_var_init.cpp`). A translation-unit or namespace-scope
 alias template (`ns::A<int>`) and a variable template's declared type
 (`ns::vt<int>`) substitute in the use site's `DeclContext` (matching clang's
-`CheckTemplateIdType` and `BuildVariableInstantiation`), and an alias template
+`CheckTemplateIdType`, where `isFileContext()` is `TranslationUnit | Namespace`
+only, and `BuildVariableInstantiation`), while an alias template directly inside
+`LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+`export { ... }`) enters its own declaration context; for lambda numbering,
+closure linkage, and module-prefix mangling, kiln unwraps transparent
+`LinkageSpec | Export` blocks and keys namespace lambda numbering by the
+namespace's primary (first) declaration (`ast.first(ns)`, partitioned by
+`module_attachment` for non-anonymous namespaces in C++20 modules and seeded
+from imported BMI closures on declaration-image load so BMI image and replay
+agree). This distinct numbering holds within a single translation unit and the
+BMIs it imports: it matches `clang++-19` within a single namespace body and
+deliberately avoids symbol collisions and miscompiles in `clang++-22` (which
+keys the numbering stream by the `LinkageSpec`/`Export` `DeclContext`) and in
+both `clang++-19` and `clang++-22` across reopened namespaces within a TU, PCH,
+or an imported C++20 module BMI (ordinary, inline, nested, unnamed, PCH, and
+module reopenings, where both clangs restart numbering per reopening and collide
+at `_ZNK1NUlvE_clEv` / `_ZNK1NW1mUlvE_clEv`; `docs/status/deviations.md`,
+`tests/conformance/expr.prim.lambda/alias-linkage-spec-namespace-collision-run.cpp`,
+`reopened-namespace-alias-linkage-spec-run.cpp`,
+`reopened-namespace-closure-numbering-run.cpp`,
+`reopened-namespace-export-module-run.cpp`,
+`reopened-namespace-pch-run.cpp`, WP-4861). By contrast, two separately compiled
+partitions or implementation units of the same module that each independently
+reopen namespace `N` and form a namespace-scope closure restart at the same
+number after whatever they import (`_ZNK1NW1mUlvE_clEv` when nothing imported
+adds a closure to `N`, or `_ZNK1NW1mUlvE0_clEv` in implementation units when the
+implicitly imported primary module interface already adds one), so their
+closures still collide with each other (inherent to per-TU Itanium ABI lambda
+numbering); `clang++-19` and `clang++-22` collide across those units too, and
+also collide with the interface whereas kiln avoids the interface collision by
+seeding from the imported BMI (WP-4924). An alias template
 substitution does not count as an active template instantiation for lambda
 numbering and is not cached when it creates a closure, so `ns::A<int>` in a
 non-inline function gets `internal "_ZZ3usevENK3$_0clEv"`, in an inline
@@ -473,6 +503,18 @@ at namespace or class scope is a new type at each use and is numbered
 per <lambda-sig> in that scope, with no context declaration (clang 19
 and 22: `f() + f()` calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062,
 `tests/conformance/temp.param/lambda-default-arg-mangling-two-units-run.cpp`).
+When a consumer unit instantiates an imported C++20 module template's
+default template argument (or any substituted closure in an enclosing
+non-TU declaration context), `Ast::module_attachment` resolves the
+closure's purview module from its enclosing non-TU context rather than the
+instantiating unit's `Owner` (while still checking the closure's lexical
+context chain for `LinkageSpec`), so closures of module-attached templates
+carry that module's prefix (`W<mod>`) and number in its namespace stream
+(matching clang 19 and 22 when no prior closure in that module used the
+slot, and advancing past imported closures when one did) while templates in
+`extern "C++"` or the global module fragment stay attached to the global
+module even when instantiated inside another named module (WP-4925,
+`tests/conformance/module.interface/imported-template-default-lambda-run.cpp`).
 The closure parsed in the default itself gets no number (it takes
 none of the scope's: clang numbers `S::g<>` and `S::h<>`'s closures
 `NS_UlvE_E` and `NS_UlvE0_E`), so the parser sets no
@@ -943,7 +985,26 @@ in each instantiation of a nested generic lambda, kiln reports it once.
 (WP-716) A generic lambda's call operator instantiated later gets the
 enclosing `this` ([expr.prim.this]/2), not the closure's: the enclosing
 member function's, through each enclosing lambda, or an NSDMI's class
-under a capture-default or `this` capture (`instantiated_lambda_this`).
+(`instantiated_lambda_this`; capture is still enforced separately when
+the body odr-uses `this`).
+(WP-4814) A lambda's declarator (trailing return type, *noexcept-specifier*)
+and `requires`-clause likewise resolve `this` to the enclosing class rather
+than the closure type ([expr.prim.this]/2, [expr.prim.lambda.closure]/12):
+`act_on_start_this_scope` and `constraint_function_scope` query
+`closure_enclosing_this(..., body = false)` (omitting `[*this]` `const`
+qualification, which applies only inside the body when `body = true`).
+When the closure's context is an enclosing function or enclosing lambda call
+operator, `closure_enclosing_this` walks out through nested lambdas
+(`instantiated_lambda_this`) or takes the enclosing method's `method_this_type`.
+When the closure's context is a class (`CXXRecord`), `closure_enclosing_this`
+inspects `Ast::closure_owner`: a non-static data member (`DeclKind::Field`,
+NSDMI) provides the enclosing class's `this` (`C*`) with no capture check
+(capture is enforced separately when a body odr-uses `this`, so unevaluated
+uses such as `decltype(...)` or `sizeof(this)` succeed without a capture);
+a function owner uses `method_this_type(owner)` (yielding the non-static
+member function's `this`, or `None` for a `static` member function); and any
+other owner (a `static` data member initializer, default argument, or
+class-scope `static_assert`) yields `None`.
 A dependent call naming class members by an unqualified id (e.g.
 `Get<T>(v)` in a generic lambda) captures `this` when the lambda is
 defined, as clang's `BuildImplicitMemberExpr`: when every candidate is
@@ -951,7 +1012,10 @@ a non-static member function, with the usual diagnostics, and when the
 set mixes static and non-static members only if `this` is capturable
 without error (a potential capture, `this_capturable`;
 `note_implicit_this_of_dependent_call`). Tests:
-`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`.
+`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-neg.cpp`,
+`temp.dep.type/trailing-decltype-overloaded-base-member-run.cpp`.
 
 ### 4.3 The closure's members
 

@@ -142,14 +142,50 @@ impl Sema<'_, '_> {
         loc: Loc,
         check_imm: bool,
     ) {
+        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, false);
+    }
+
+    /// [`Sema::defer_template_id_use`] for a shared pattern node visited by
+    /// [`Sema::mark_shared_expr_referenced`].
+    pub(crate) fn defer_shared_template_id_use(
+        &mut self,
+        ule: ExprId,
+        at: ExprId,
+        decl: DeclId,
+        loc: Loc,
+        check_imm: bool,
+    ) {
+        self.defer_template_id_use_in(ule, at, decl, loc, check_imm, true);
+    }
+
+    fn defer_template_id_use_in(
+        &mut self,
+        ule: ExprId,
+        at: ExprId,
+        decl: DeclId,
+        loc: Loc,
+        check_imm: bool,
+        shared: bool,
+    ) {
         let imm = check_imm.then(|| self.immediate_exempt());
-        self.special.pending_tid_uses.push(super::PendingTidUse { ule, at, decl, loc, imm });
+        self.special.pending_tid_uses.push(super::PendingTidUse {
+            ule,
+            at,
+            decl,
+            loc,
+            imm,
+            shared,
+        });
     }
 
     fn commit_one_tid_use(&mut self, u: super::PendingTidUse) {
         self.mark_function_referenced(u.decl, u.loc);
         if u.imm == Some(false) {
-            self.note_immediate_ref_if_fn(u.at, u.decl);
+            if u.shared {
+                self.note_shared_immediate_ref_if_fn(u.at, u.decl);
+            } else {
+                self.note_immediate_ref_if_fn(u.at, u.decl);
+            }
         }
     }
 
@@ -371,8 +407,9 @@ impl Sema<'_, '_> {
             };
             if let Some(e) = e {
                 // A full-expression ([intro.execution]/5.4): its
-                // immediate invocations are evaluated.
-                self.note_var_init_full_expr(v);
+                // immediate invocations are evaluated (deferred until after
+                // `check_constexpr_init`/`check_constinit` for checked vars).
+                self.note_checked_var_init_full_expr(v);
                 self.finish_immediate_invocations(e);
                 let e = self.finish_cleanups(e);
                 if self.ast.decls.var(v).is_some_and(|x| x.init.is_none()) {
