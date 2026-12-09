@@ -816,6 +816,61 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Takes the selection attempts stashed on the `operator->` calls of the
+    /// chain that forms the object of member access `x` (`overloaded_arrow`
+    /// stashes each link's attempts on its call for the `->` token's row,
+    /// spec/ast.md §18.17.1), outermost link first. Empty when `x` is not a
+    /// member access through such a chain; nothing else is taken.
+    pub(crate) fn take_arrow_chain_attempts(
+        &mut self,
+        x: ExprId,
+    ) -> crate::written_keys::AttemptBuf {
+        let mut out = Vec::new();
+        if self.key_scopes.expr_attempts.is_empty() {
+            return out;
+        }
+        let x = self.written_oper_peel(x);
+        if !matches!(
+            self.ast.exprs.get(x).kind(),
+            ExprKind::MemberExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::CXXPseudoDestructorExpr
+        ) {
+            return out;
+        }
+        let mut kids = Vec::new();
+        self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
+        let Some(&first) = kids.first() else { return out };
+        let mut cur = first;
+        for _ in 0..64 {
+            let mut c = cur;
+            while matches!(
+                self.ast.exprs.get(c).kind(),
+                ExprKind::ImplicitCastExpr
+                    | ExprKind::MaterializeTemporaryExpr
+                    | ExprKind::CXXBindTemporaryExpr
+            ) {
+                c = self.ast.exprs.operand(c);
+            }
+            if self.ast.exprs.get(c).kind() != ExprKind::CXXOperatorCallExpr
+                || self.ast.exprs.operator_call_op(c) != OO::Arrow
+            {
+                break;
+            }
+            for link in [cur, c] {
+                let more = self.take_expr_attempts(link);
+                if !more.is_empty() {
+                    self.merge_attempts(&mut out, more);
+                }
+            }
+            let Some(o) = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next() else {
+                break;
+            };
+            cur = o;
+        }
+        out
+    }
+
     /// The dependent operator entries made from the pattern node `p`
     /// (a binary fold has two).
     fn written_oper_entries(&self, p: ExprId) -> [Option<WrittenRefId>; 2] {
@@ -884,12 +939,23 @@ impl Sema<'_, '_> {
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
             }
         }
-        let attempts = self.take_expr_attempts(rebuilt);
+        let mut attempts = self.take_expr_attempts(rebuilt);
+        if arrow {
+            // The rebuilt `->` chain's `operator->` selections are stashed on
+            // its calls (`overloaded_arrow`), as at the parse.
+            let chain = self.take_arrow_chain_attempts(rebuilt);
+            self.merge_attempts(&mut attempts, chain);
+        }
         let extra = self.written_oper_peel(rebuilt);
+        // A member access's node sits at its member name: the `->` token
+        // is its recorded operator location.
         let head = self
             .ast
             .written_refs
             .pattern_head(PatternNode::Oper(pattern, 0))
+            .or_else(|| {
+                arrow.then(|| self.ast.templates.member_op_loc.get(pattern).copied()).flatten()
+            })
             .unwrap_or_else(|| self.ast.exprs.get(pattern).loc());
         self.finish_spec_oper_attempts(before, head, attempts, extra, Some(w));
         if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }

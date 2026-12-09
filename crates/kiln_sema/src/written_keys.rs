@@ -41,7 +41,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
-use crate::performer::Performer;
+use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
@@ -1642,6 +1642,24 @@ impl Sema<'_, '_> {
         SelectionHome::Unit
     }
 
+    /// Whether the current selection home is inside a template substitution
+    /// (spec/ast.md §18.14.12 backstop): an instantiation or substitution
+    /// frame (`inst.stack`) is open above the innermost synthesized-member
+    /// boundary, and the frame is not a structured-binding initializer
+    /// (`BindingInit`, built outside templates too). A synthesized special
+    /// member defined inside an instantiation is its own home and is not a
+    /// substitution, nor is a current-instantiation rebuild.
+    pub(crate) fn in_template_substitution(&self) -> bool {
+        if self.in_written_current_instantiation_rebuild() {
+            return false;
+        }
+        let frames = &self.inst.stack.frames;
+        let floor = self.synth.last().map_or(0, |s| s.inst_depth);
+        frames
+            .get(floor..)
+            .is_some_and(|open| open.iter().any(|f| f.kind != FrameKind::BindingInit))
+    }
+
     /// Pushes a D3 constant-evaluation boundary stamp when `lend_oven` re-enters
     /// sema from the Oven.
     #[inline]
@@ -1914,6 +1932,16 @@ impl Sema<'_, '_> {
                 }
                 if let Some(performer) = self.current_declared_performer() {
                     self.sink_attempt(performer, a);
+                    return;
+                }
+                // Fail-closed backstop (spec/ast.md §18.14.12): inside a
+                // template substitution, a selection no site wrapped with a
+                // performer is a pattern construct's replay whose head was
+                // not threaded through. It is refused as
+                // `unswept:spec-replay`, never guessed from rows. Outside a
+                // substitution there is no replay to blame: `Unplaced`.
+                if self.in_template_substitution() {
+                    self.sink_attempt(Performer::unswept(SiteKind::SpecReplay), a);
                     return;
                 }
                 self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
@@ -11062,5 +11090,103 @@ mod tests {
             plain, verified,
             "shadow_dependent Failed/unstable close must not bump not_completed or failed_run_no_remark"
         );
+    }
+
+    /// WP-4790 r15 fail-closed backstop (spec/ast.md §18.14.12): an attempt
+    /// noted with no collector and no declared performer is refused as
+    /// `unswept:spec-replay` while a template substitution frame is open
+    /// (a synthetic unwrapped subst path), and stays `Unplaced` — a
+    /// verifier error — outside one (no frame, or only a `BindingInit`
+    /// frame, which is not an instantiation).
+    #[test]
+    fn backstop_unwrapped_subst_attempt_is_unswept_spec_replay() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SubstAccountCommit, SubstKeyId,
+            SubstOutcome,
+        };
+
+        use crate::templ::stack::FrameKind;
+
+        let commit = |s: &mut Sema<'_, '_>, ty: QualType| -> SubstKeyId {
+            let tu = s.ast.tu;
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+            s.ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .expect("commit")
+        };
+
+        // Inside a substitution frame: the backstop's reason, and the
+        // verifier accepts it.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("bs.cpp", "f(x)".to_owned()).unwrap();
+            let lo = s.diags.sm().loc(f, 0);
+            let tu = s.ast.tu;
+            let k = commit(s, QualType::INT);
+            assert!(s.push_inst_frame(FrameKind::FunctionSpec, tu, tu, lo));
+            assert!(s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::UnsweptSpecReplay),
+                "an unwrapped subst-path attempt must be refused as unswept:spec-replay"
+            );
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(diags.is_empty(), "the backstop's refusal must pass the verifier: {diags:?}");
+        });
+
+        // Outside a substitution (no frame at all): still `Unplaced`, and
+        // the verifier fails.
+        with_diagnostics(|s, sink| {
+            let k = commit(s, QualType::LONG);
+            assert!(!s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::Unplaced),
+                "outside a substitution the backstop must not apply"
+            );
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(
+                diags.iter().any(|d| d.message.contains("PLACE_INCOMPLETE")),
+                "an Unplaced key outside a substitution must fail the verifier: {diags:?}"
+            );
+        });
+
+        // A `BindingInit` frame alone is not a substitution: `Unplaced`.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("bi.cpp", "f(x)".to_owned()).unwrap();
+            let lo = s.diags.sm().loc(f, 0);
+            let tu = s.ast.tu;
+            let k = commit(s, QualType::FLOAT);
+            assert!(s.push_inst_frame(FrameKind::BindingInit, tu, tu, lo));
+            assert!(!s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::Unplaced),
+                "a BindingInit frame must not enable the backstop"
+            );
+            s.report_written_ref_faults();
+            assert!(
+                sink.take().iter().any(|d| d.message.contains("PLACE_INCOMPLETE")),
+                "the BindingInit Unplaced key must fail the verifier"
+            );
+        });
     }
 }

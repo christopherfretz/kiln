@@ -484,6 +484,34 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Resolves the qualifier of the pattern member access `e` (`p->C<T>::m`,
+    /// `r.C<T>::f()`, `this->B::m`, `p->C<T>::~D()`) into the current home's
+    /// [`Performer`]: the qualifier entry of the access's own pattern row
+    /// (`PatternNode::Expr` for a dependent access, else
+    /// `PatternNode::ExprRow`) at the AST-derived `nns_head`, through
+    /// [`Self::pattern_qualifier_performer`]. Refuses with
+    /// `unswept(SpecReplay)` when the access has no pattern row; an invalid
+    /// `nns_head` (a non-dependent qualifier records no written occurrence to
+    /// read a head from) refuses the same way.
+    pub(crate) fn member_qualifier_performer(
+        &self,
+        e: ExprId,
+        nns_head: Loc,
+        node_head: Loc,
+    ) -> Option<Performer> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let refs = &self.ast.written_refs;
+        let Some(node) = [PatternNode::Expr(e), PatternNode::ExprRow(e)]
+            .into_iter()
+            .find(|&n| refs.pattern_entry(n).is_some())
+        else {
+            return Some(Performer::unswept(SiteKind::SpecReplay));
+        };
+        self.pattern_qualifier_performer(node, nns_head, node_head)
+    }
+
     /// Resolves a carried `LambdaCapture` or `DeclInit` token-less row caused
     /// by `first_decl` in the current home (or for a closure capture field,
     /// inside its closure's synthesized special member).

@@ -13380,7 +13380,14 @@ special-member, type-trait, and partial-specialization match attempts:
   2. `UnsweptTypeHead` (tag `1`, dump `place=unplaced reason=unswept:type-head`):
      a type-headed construct whose type specifier did not hand over a handle.
   3. `UnsweptSpecReplay` (tag `2`, dump `place=unplaced reason=unswept:spec-replay`):
-     an instantiation replay whose pattern head is not keyed.
+     an instantiation replay whose pattern head is not keyed. It is also the
+     fail-closed backstop (WP-4790): in a `Unit` or `Entity` home, an attempt
+     that reaches the sink (`route_attempt`) with no collector and no declared
+     performer while a template substitution frame is open (an instantiation
+     frame above the innermost synthesized-member boundary, other than
+     `BindingInit`, and not a current-instantiation rebuild) is refused with this
+     reason, since it is a replayed pattern node no site gave a performer; outside
+     a substitution the same attempt is still `Unplaced` and fails verification.
   4. `UnsweptHook` (tag `3`, dump `place=unplaced reason=unswept:hook`):
      a compiler-initiated hook whose row id is not handed over.
   5. `UnsweptAmbient` (tag `4`, dump `place=unplaced reason=unswept:ambient`):

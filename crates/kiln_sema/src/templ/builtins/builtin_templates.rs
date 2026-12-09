@@ -322,12 +322,14 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.enter_unevaluated();
             let c = s.builder().opaque_value_of(QualType::BOOL, ValueCategory::PRValue, loc);
             let x = s.builder().opaque_value_of(q1, vc, loc);
             let y = s.builder().opaque_value_of(q2, vc, loc);
             let e = s.act_on_conditional(c, x, y, loc);
             s.exit_unevaluated();
+            s.drain_and_propagate_expr_attempts_since(expr_mark);
             (!s.is_err_expr(e)).then(|| s.ety(e))
         });
         self.ctx = saved;

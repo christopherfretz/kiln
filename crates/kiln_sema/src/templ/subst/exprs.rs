@@ -12,7 +12,7 @@ use kiln_ast::expr::{
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::reflect::Reflectee;
-use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg};
+use kiln_ast::types::{ArgView, BuiltinType, Nns, TemplateArg, TypeFlags};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::Loc;
 
@@ -209,7 +209,11 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
                 let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
-                let leftover = self.sema.take_expr_attempts(r);
+                let mut leftover = self.sema.take_expr_attempts(r);
+                // A `->` chain re-formed for a non-dependent access (no
+                // operator pattern node took it above).
+                let chain = self.sema.take_arrow_chain_attempts(r);
+                self.sema.merge_attempts(&mut leftover, chain);
                 if !leftover.is_empty() {
                     if self.sema.has_local_attempt_sink() {
                         self.sema.propagate_selection_attempts(leftover);
@@ -1772,7 +1776,7 @@ impl Substituter<'_, '_, '_> {
             .and_then(|x| x.qualifier)
             .or_else(|| self.sema.ovl.members.get(&e).and_then(|m| m.nns));
         let qual = match q {
-            Some(q) => Some(self.member_qualifier(q, base, arrow, loc)?),
+            Some(q) => Some(self.member_qualifier(e, q, base, arrow, loc)?),
             None => None,
         };
         let orig_name = name;
@@ -1924,7 +1928,7 @@ impl Substituter<'_, '_, '_> {
                 };
                 let res = match relooked {
                     Some((ctx, nns)) => Ok(crate::using::Qualifier { ctx, nns, loc: at }),
-                    None => self.member_qualifier(q, base, arrow, at),
+                    None => self.member_qualifier(e, q, base, arrow, at),
                 };
                 match res {
                     Ok(qual) => {
@@ -2736,23 +2740,58 @@ impl Substituter<'_, '_, '_> {
     /// object `base`: a leading dependent `name::` (not found where the
     /// template was defined) is looked up in the object's class now
     /// ([basic.lookup.qual.general]/2, WP-121).
+    ///
+    /// The completion of the qualifier's class (`p->C<T>::m` completes
+    /// `C<A>`) is performed by the pattern access `e`'s qualifier entry
+    /// ([`Sema::member_qualifier_performer`], spec/ast.md §18.14.12).
     fn member_qualifier(
         &mut self,
+        e: ExprId,
         n: NnsId,
         base: ExprId,
         arrow: bool,
         loc: Loc,
     ) -> SubstResult<crate::using::Qualifier> {
-        let (ctx, nns) = self.member_nns(n, base, arrow, loc)?;
+        let place = self.member_qualifier_place(e, n, loc);
+        let (ctx, nns) = self.member_nns(n, base, arrow, loc, place)?;
         Ok(crate::using::Qualifier { ctx, nns, loc })
     }
 
+    /// The performer of the qualifier `n` of pattern member access `e`
+    /// substituted at anchor `loc`: its head is the qualifier's written
+    /// occurrence (peeked, not consumed, so [`Self::nns`] still takes it),
+    /// read from the occurrence table. A non-dependent qualifier records no
+    /// occurrence and is refused (spec/ast.md §18.14.12).
+    fn member_qualifier_place(
+        &self,
+        e: ExprId,
+        n: NnsId,
+        loc: Loc,
+    ) -> Option<crate::performer::Performer> {
+        if !self.sema.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let dependent =
+            self.sema.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        let nns_head = if dependent {
+            let at = self.occurrence(crate::templ::written::WrittenKey::Nns(n), loc, false);
+            self.nns_component_head(n, at)
+        } else {
+            Loc::INVALID
+        };
+        self.sema.member_qualifier_performer(e, nns_head, loc)
+    }
+
+    /// The substituted qualifier `n` of a member access (see
+    /// [`Self::member_qualifier`]); `place` performs the completion of its
+    /// final class component.
     fn member_nns(
         &mut self,
         n: NnsId,
         base: ExprId,
         arrow: bool,
         loc: Loc,
+        place: Option<crate::performer::Performer>,
     ) -> SubstResult<(DeclId, NnsId)> {
         // `u.Base::get()` whose object is still dependent (a generic
         // lambda of the template being instantiated): `Base` is looked
@@ -2788,7 +2827,7 @@ impl Substituter<'_, '_, '_> {
                 Ok((c, n))
             }
             Nns::Identifier { prefix: Some(p), name } if self.rooted_in_member(p) => {
-                let (pc, pn) = self.member_nns(p, base, arrow, loc)?;
+                let (pc, pn) = self.member_nns(p, base, arrow, loc, None)?;
                 let nl = self.written(crate::templ::written::WrittenKey::Nns(n), loc);
                 let pat_nl = if self.written_locs {
                     nl
@@ -2820,7 +2859,11 @@ impl Substituter<'_, '_, '_> {
                 if self.nns_still_dependent(q) {
                     return Ok((self.sema.decltype_scope_marker(), q));
                 }
-                let Ok(c) = self.nns_context(q, loc) else {
+                let ctx = match place {
+                    Some(p) => self.nns_context_with_place(q, loc, Some(p)),
+                    None => self.nns_context(q, loc),
+                };
+                let Ok(c) = ctx else {
                     self.note_failed_nns_terminal(Some(q));
                     return Err(SubstFail);
                 };
@@ -3083,7 +3126,7 @@ impl Substituter<'_, '_, '_> {
                 if dependent {
                     return Ok(q);
                 }
-                let (_, n) = self.member_nns(nns, base, arrow, root_at)?;
+                let (_, n) = self.member_nns(nns, base, arrow, root_at, None)?;
                 let t = self.sema.ast.types.dependent_name(keyword, n, name);
                 self.alias_pattern_type(q, loc, t);
                 self.ty(t, loc)
@@ -3097,7 +3140,7 @@ impl Substituter<'_, '_, '_> {
                     let t = &mut self.sema.ast.types;
                     return Ok(t.dependent_template_specialization(keyword, nns, name, args));
                 }
-                let (_, n) = self.member_nns(nns, base, arrow, root_at)?;
+                let (_, n) = self.member_nns(nns, base, arrow, root_at, None)?;
                 let t =
                     self.sema.ast.types.dependent_template_specialization(keyword, n, name, args);
                 self.alias_pattern_type(q, loc, t);
@@ -3414,7 +3457,7 @@ impl Substituter<'_, '_, '_> {
                 Some(q) => {
                     let at = begin.unwrap_or(loc);
                     let saved_nns = self.take_failed_nns();
-                    match self.member_qualifier(q, base, arrow, at) {
+                    match self.member_qualifier(e, q, base, arrow, at) {
                         Ok(qual) => {
                             self.failed_nns = saved_nns;
                             Some(qual)
@@ -3562,11 +3605,7 @@ impl Substituter<'_, '_, '_> {
                         naming = Some(inst_u_def);
                     }
                     let is_packed = self.sema.ast.using_qualifier(pf).is_some_and(|pnns| {
-                        self.sema
-                            .ast
-                            .types
-                            .nns_flags(pnns)
-                            .contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+                        self.sema.ast.types.nns_flags(pnns).contains(TypeFlags::UNEXPANDED_PACK)
                     }) || matches!(
                         self.sema.ast.names.view(self.sema.ast.decls.get(pf).name()),
                         DeclNameView::Conversion(t) if self.sema.has_unexpanded_pack(t)
@@ -4551,9 +4590,9 @@ impl Substituter<'_, '_, '_> {
                 .iter()
                 .zip(args)
                 .any(|(&p, a)| is_pack(self, p) != matches!(a.view(), ArgView::Pack(_)))
-            || ty.arg_list_flags(canonical).intersects(
-                kiln_ast::types::TypeFlags::DEPENDENT | kiln_ast::types::TypeFlags::UNEXPANDED_PACK,
-            )
+            || ty
+                .arg_list_flags(canonical)
+                .intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK)
         {
             return Ok(None);
         }

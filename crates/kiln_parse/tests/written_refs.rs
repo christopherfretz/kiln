@@ -29701,3 +29701,351 @@ template void late_tid22<ZZ<T22*>>(ZZ<T22*>*);
         });
     }
 }
+
+/// WP-4790 r15 (F37): a member access through a written qualifier
+/// (`p->SP<T*>::b`, `r.SP<T*>::b`, `this->B::b`, `p->SP<T*>::template h<int>()`)
+/// has a performer for the qualifier's selections. A dependent qualifier
+/// links `spec-entry:nns` at its own token in the instantiation (implicit
+/// and explicit); a non-dependent qualifier inside a template (`q5`) has
+/// no recorded occurrence, so its pattern-row head is invalid and the
+/// performer refuses with `unswept:spec-replay`. A `->` through a class
+/// `operator->` links `spec:operator` at the `->` token. Every key is
+/// placed or carries an explicit reason (the explicit-instantiation and
+/// `D<long>* d` declarations' `unrecorded-selection` is the census's
+/// existing gap, not `Unplaced`); C++17, C++20 and C++23.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of q0-q9 member-qualifier cases, implicit and explicit, with exact places"
+)]
+fn selection_place_member_qualifier_performers() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    const PRE: &str = "template <class T> struct SP { int a; }; template <class T> struct SP<T*> { int b; int g() { return b; } template <class U> int h() { return b; } SP* operator->() { return this; } };";
+    let cases: &[(&str, &str, &[&str])] = &[
+        // q0: non-template qualified member access.
+        (
+            "q0",
+            "int f(SP<long*>* p) { return p->SP<long*>::b; }",
+            &["written:member@t.cpp:2:44", "written:nns@t.cpp:2:33"],
+        ),
+        // q1: dependent qualifier, implicit.
+        (
+            "q1",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::b; }\nint g(SP<long*>* p) { return f<long>(p); }",
+            &[
+                "spec-entry:member@t.cpp:2:57 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "written:expr@t.cpp:3:30",
+            ],
+        ),
+        // q1e: dependent qualifier, explicit.
+        (
+            "q1e",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::b; }\ntemplate int f<long>(SP<long*>*);",
+            &[
+                "spec-entry:member@t.cpp:2:57 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q2: this->SP<T*>::b in a member, implicit.
+        (
+            "q2",
+            "template <class T> struct D : SP<T*> { int f() { return this->SP<T*>::b; } };\nint g(D<long>* d) { return d->f(); }",
+            &[
+                "spec-entry:base@t.cpp:2:31 in=D<long>@t.cpp:2:27",
+                "spec-entry:nns@t.cpp:2:63 in=D<long>::f@t.cpp:2:44",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q2e: this->SP<T*>::b in a member, explicit.
+        (
+            "q2e",
+            "template <class T> struct D : SP<T*> { int f() { return this->SP<T*>::b; } };\ntemplate struct D<long>;",
+            &[
+                "spec-entry:base@t.cpp:2:31 in=D<long>@t.cpp:3:17",
+                "spec-entry:nns@t.cpp:2:63 in=D<long>::f@t.cpp:2:44",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q3: qualified member call, implicit.
+        (
+            "q3",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::g(); }\nint g(SP<long*>* p) { return f<long>(p); }",
+            &[
+                "spec-entry:member@t.cpp:2:57 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "written:expr@t.cpp:3:30",
+            ],
+        ),
+        // q3e: qualified member call, explicit.
+        (
+            "q3e",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::g(); }\ntemplate int f<long>(SP<long*>*);",
+            &[
+                "spec-entry:member@t.cpp:2:57 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q4i: `.` qualified access, implicit.
+        (
+            "q4i",
+            "template <class T> int f(SP<T*>& r) { return r.SP<T*>::b; }\nint g(SP<long*>& r) { return f<long>(r); }",
+            &[
+                "spec-entry:member@t.cpp:2:56 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:48 in=f<long>@t.cpp:2:24",
+                "written:expr@t.cpp:3:30",
+            ],
+        ),
+        // q4: `.` qualified access, explicit.
+        (
+            "q4",
+            "template <class T> int f(SP<T*>& r) { return r.SP<T*>::b; }\ntemplate int f<long>(SP<long*>&);",
+            &[
+                "spec-entry:member@t.cpp:2:56 in=f<long>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:48 in=f<long>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q5: non-dependent qualifier in a template, implicit.
+        (
+            "q5",
+            "template <class U> int f(SP<long*>* p) { return p->SP<long*>::b; }\nint g(SP<long*>* p) { return f<int>(p); }",
+            &[
+                "spec-entry:member@t.cpp:2:63 in=f<int>@t.cpp:2:24",
+                "written:member@t.cpp:2:63",
+                "written:nns@t.cpp:2:52",
+                "unplaced reason=unswept:spec-replay",
+            ],
+        ),
+        // q5e: non-dependent qualifier in a template, explicit.
+        (
+            "q5e",
+            "template <class U> int f(SP<long*>* p) { return p->SP<long*>::b; }\ntemplate int f<int>(SP<long*>*);",
+            &[
+                "spec-entry:member@t.cpp:2:63 in=f<int>@t.cpp:2:24",
+                "written:member@t.cpp:2:63",
+                "written:nns@t.cpp:2:52",
+                "unplaced reason=unswept:spec-replay",
+            ],
+        ),
+        // q6: qualifier is the parameter itself, implicit.
+        (
+            "q6",
+            "template <class T> int f(T* p) { return p->T::b; }\nint g(SP<long*>* p) { return f(p); }",
+            &[
+                "spec-entry:member@t.cpp:2:47 in=f<SP<long *>>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:44 in=f<SP<long *>>@t.cpp:2:24",
+                "written:expr@t.cpp:3:30",
+            ],
+        ),
+        // q6e: qualifier is the parameter itself, explicit.
+        (
+            "q6e",
+            "template <class T> int f(T* p) { return p->T::b; }\ntemplate int f(SP<long*>*);",
+            &[
+                "spec-entry:member@t.cpp:2:47 in=f<SP<long *>>@t.cpp:2:24",
+                "spec-entry:nns@t.cpp:2:44 in=f<SP<long *>>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q7: class completed earlier.
+        (
+            "q7",
+            "SP<long*> early;\ntemplate <class T> int f(SP<T*>* p) { return p->SP<T*>::b; }\nint g(SP<long*>* p) { return f<long>(p); }",
+            &[
+                "spec-entry:member@t.cpp:3:57 in=f<long>@t.cpp:3:24",
+                "spec-entry:nns@t.cpp:3:49 in=f<long>@t.cpp:3:24",
+                "written:template@t.cpp:2:1",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q8: qualified `template` member, implicit.
+        (
+            "q8",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::template h<int>(); }\nint g(SP<long*>* p) { return f<long>(p); }",
+            &[
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "spec-entry:template@t.cpp:2:66 in=f<long>@t.cpp:2:24",
+                "written:expr@t.cpp:3:30",
+            ],
+        ),
+        // q8e: qualified `template` member, explicit.
+        (
+            "q8e",
+            "template <class T> int f(SP<T*>* p) { return p->SP<T*>::template h<int>(); }\ntemplate int f<long>(SP<long*>*);",
+            &[
+                "spec-entry:nns@t.cpp:2:49 in=f<long>@t.cpp:2:24",
+                "spec-entry:template@t.cpp:2:66 in=f<long>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q9: qualifier through a member alias, implicit.
+        (
+            "q9",
+            "template <class T> struct D : SP<T*> { using B = SP<T*>; int f() { return this->B::b; } };\nint g(D<long>* d) { return d->f(); }",
+            &[
+                "spec-entry:base@t.cpp:2:31 in=D<long>@t.cpp:2:27",
+                "spec-entry:nns@t.cpp:2:81 in=D<long>::f@t.cpp:2:62",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // q9e: qualifier through a member alias, explicit.
+        (
+            "q9e",
+            "template <class T> struct D : SP<T*> { using B = SP<T*>; int f() { return this->B::b; } };\ntemplate struct D<long>;",
+            &[
+                "spec-entry:base@t.cpp:2:31 in=D<long>@t.cpp:3:17",
+                "spec-entry:nns@t.cpp:2:81 in=D<long>::f@t.cpp:2:62",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+        // x1f: `->` through a class `operator->`, implicit.
+        (
+            "x1f",
+            "template <class T> int f(SP<T*> s) { return s->b; }\nint g(SP<long*> s) { return f<long>(s); }",
+            &[
+                "spec-entry:member@t.cpp:2:48 in=f<long>@t.cpp:2:24",
+                "spec-entry:template@t.cpp:2:26 in=f<long>@t.cpp:2:24",
+                "spec:operator@t.cpp:2:46 in=f<long>@t.cpp:2:24",
+                "written:expr@t.cpp:3:29",
+                "written:template@t.cpp:3:7",
+            ],
+        ),
+        // x1fe: `->` through a class `operator->`, explicit.
+        (
+            "x1fe",
+            "template <class T> int f(SP<T*> s) { return s->b; }\ntemplate int f<long>(SP<long*>);",
+            &[
+                "spec-entry:member@t.cpp:2:48 in=f<long>@t.cpp:2:24",
+                "spec-entry:template@t.cpp:2:26 in=f<long>@t.cpp:2:24",
+                "spec:operator@t.cpp:2:46 in=f<long>@t.cpp:2:24",
+            ],
+        ),
+    ];
+
+    for &(name, body, want) in cases {
+        let src = format!("{PRE}\n{body}\n");
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                std,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    refs.misheaded_attempt_links().is_empty(),
+                    "{name} {std:?}: unexpected misheaded links:\n{dump}"
+                );
+                for (kid, k) in refs.subst_keys() {
+                    if k.kind == SubstKind::PartialMatch {
+                        assert_ne!(
+                            refs.subst_place_incomplete(kid),
+                            Some(PlaceIncomplete::Unplaced),
+                            "{name} {std:?}: key {kid:?} must never be Unplaced:\n{dump}"
+                        );
+                    }
+                }
+                let mut got: Vec<&str> = dump
+                    .lines()
+                    .filter_map(|l| {
+                        let rest = l.strip_prefix("keys  key=partial:SP@")?;
+                        let (k, p) = rest.split_once(" place=")?;
+                        k.ends_with("<long *>").then_some(p)
+                    })
+                    .collect();
+                got.sort_unstable();
+                let mut want = want.to_vec();
+                want.sort_unstable();
+                assert_eq!(got, want, "{name} {std:?}: places of SP<long *>:\n{dump}");
+            });
+        }
+    }
+}
+
+/// WP-4790 r15: `__builtin_invoke(f, args...)` is rewritten to the call it
+/// denotes, whose selections (here the callable's `operator()`) have no
+/// token of their own: they are performed by the `__builtin_invoke` name's
+/// row, at parse time (`written:expr`) and in an instantiation, implicit or
+/// explicit (`spec-entry:expr`). Before, the rewrite's attempts had no
+/// performer (`Unplaced` outside a substitution, the backstop's
+/// `unswept:spec-replay` in one).
+#[test]
+fn selection_place_builtin_invoke_call() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+
+    const PRE: &str = "template <class T> struct P { int a; }; template <class T> struct P<T*> { \
+                       template <class U> int operator()(U) const { return 1; } };";
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "parse",
+            "int g() { return __builtin_invoke(P<long*>(), 1); }",
+            &["written:expr@t.cpp:2:18", "written:template@t.cpp:2:35"],
+        ),
+        (
+            "implicit",
+            "template <class F> int h(F f) { return __builtin_invoke(f, 1); }\n\
+             int g() { return h(P<long*>()); }",
+            &[
+                "spec-entry:expr@t.cpp:2:40 in=h<P<long *>>@t.cpp:2:24",
+                "spec-entry:type@t.cpp:2:26 in=h<P<long *>>@t.cpp:2:24",
+                "written:expr@t.cpp:3:18",
+                "written:template@t.cpp:3:20",
+            ],
+        ),
+        (
+            "explicit",
+            "template <class F> int h(F f) { return __builtin_invoke(f, 1); }\n\
+             template int h(P<long*>);",
+            &[
+                "spec-entry:expr@t.cpp:2:40 in=h<P<long *>>@t.cpp:2:24",
+                "spec-entry:type@t.cpp:2:26 in=h<P<long *>>@t.cpp:2:24",
+                "unplaced reason=unrecorded-selection",
+            ],
+        ),
+    ];
+    for &(name, body, want) in cases {
+        let src = format!("{PRE}\n{body}\n");
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                std,
+                ..ParseOptions::default()
+            };
+            with_ast_options(&src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(refs.misheaded_attempt_links().is_empty(), "{name} {std:?}:\n{dump}");
+                for (kid, k) in refs.subst_keys() {
+                    if k.kind == SubstKind::PartialMatch {
+                        assert_ne!(
+                            refs.subst_place_incomplete(kid),
+                            Some(PlaceIncomplete::Unplaced),
+                            "{name} {std:?}: key {kid:?} must never be Unplaced:\n{dump}"
+                        );
+                    }
+                }
+                let mut got: Vec<&str> = dump
+                    .lines()
+                    .filter_map(|l| {
+                        let rest = l.strip_prefix("keys  key=partial:P@")?;
+                        let (k, p) = rest.split_once(" place=")?;
+                        k.ends_with("<long *>").then_some(p)
+                    })
+                    .collect();
+                got.sort_unstable();
+                let mut want = want.to_vec();
+                want.sort_unstable();
+                assert_eq!(got, want, "{name} {std:?}: places of P<long *>:\n{dump}");
+            });
+        }
+    }
+}
