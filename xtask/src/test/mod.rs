@@ -57,10 +57,13 @@ options:
                       oracles, xfail ignored (spec/harness.md \"Debug-info sweep\")
   --written-ref-keys-sweep
                       written-reference keys sweep (kiln only): compile each
-                      valid conformance test with -fsyntax-only
-                      -fkiln-written-ref-keys and KILN_VERIFY_WRITTEN_REFS=1;
-                      any crash, ICE, or internal verifier failure fails; no
-                      oracles, xfail skipped
+                      non-preprocessor conformance test (and prebuilt header
+                      units, modules, and PCHs) with -fsyntax-only
+                      -fkiln-written-ref-keys -fkiln-decl-extents and
+                      KILN_VERIFY_WRITTEN_REFS=1, and again with keys off in a
+                      separate scratch directory; any crash, ICE, internal
+                      verifier failure, or producer/consumer diagnostic drift
+                      fails; no oracles, xfail skipped
   --pch-diff <how>    PCH differential: kiln compiles each test that opens with
                       #includes without a PCH and with -include-pch of a PCH of
                       them, read by `replay` (-fno-kiln-pch-snapshot) or

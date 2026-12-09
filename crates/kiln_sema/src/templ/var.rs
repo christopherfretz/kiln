@@ -998,7 +998,7 @@ impl Sema<'_, '_> {
         };
         let mut e = self.diag(id, name_loc);
         if id != DiagId::sema_explicit_inst_declaration_after_definition {
-            e = e.arg(self.spec_decl_name(info.template, info.print_args));
+            e = e.arg(self.var_spec_inst_name(info.template, info.print_args));
         }
         self.emit(e.with_note(note));
         false
@@ -1127,6 +1127,16 @@ impl Sema<'_, '_> {
             SpecKind::ExplicitInstantiationDefinition
         };
         if let Some(sid) = &d.spec_id {
+            if let Some(q) = d.qualifier
+                && self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record
+                && let Some((n, _)) = d.name
+            {
+                let dname = kiln_ast::names::DeclName::ident(n);
+                let res = self.lookup_in_class_dn(q, dname, crate::lookup::LookupKind::Ordinary);
+                if self.diagnose_member_ambiguity(&res, dname, name_loc) {
+                    return;
+                }
+            }
             if self.kind_of(sid.template) != DeclKind::VarTemplate {
                 self.discard_resolved_nttp_exprs(&sid.args);
                 let name = self.decl_name_str(self.ast.decls.get(sid.template).name());
@@ -1214,27 +1224,58 @@ impl Sema<'_, '_> {
         }
         // clang does not compare the declared type with the member's
         // (GCC does); kiln follows clang.
-        let found = d.name.and_then(|(n, _)| {
-            let q = d.qualifier;
+        let found = if let Some((n, _)) = d.name {
+            let dname = kiln_ast::names::DeclName::ident(n);
             if d.lit_suffix.is_some() || d.op_name.is_some() {
                 let dname = d.fn_decl_name(n);
-                let cands = match q {
+                let cands = match d.qualifier {
                     None => self.current_scope_with_inline_dn(dname),
-                    Some(_) => self.prev_candidates_dn(dname, q),
+                    Some(_) => self.prev_candidates_dn(dname, d.qualifier),
                 };
-                return cands.into_iter().next();
+                cands.into_iter().next()
+            } else {
+                match d.qualifier {
+                    Some(q)
+                        if self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record =>
+                    {
+                        // [temp.explicit]/3, [temp.explicit]/13, [class.member.lookup]:
+                        // qualified lookup through a derived class searches base
+                        // classes without access checking (using-shadows unwrapped,
+                        // matching clang `LookupResult::getAsSingle<VarDecl>`).
+                        let res =
+                            self.lookup_in_class_dn(q, dname, crate::lookup::LookupKind::Ordinary);
+                        if self.diagnose_member_ambiguity(&res, dname, name_loc) {
+                            return;
+                        }
+                        res.decls
+                            .into_iter()
+                            .filter(|&c| !self.ast.decls.get(c).has(DeclFlags::INVALID))
+                            .find(|&c| self.kind_of(c) == DeclKind::Var)
+                    }
+                    Some(_) => None,
+                    None => self
+                        .prev_candidates_dn(dname, None)
+                        .into_iter()
+                        .find(|&c| self.kind_of(c) == DeclKind::Var),
+                }
             }
-            if q.is_some_and(|q| self.kind_of(q).payload() != kiln_ast::decl::PayloadClass::Record)
+        } else {
+            None
+        };
+        let Some(m) = found
+            .filter(|&c| self.kind_of(c) == DeclKind::Var)
+            .map(|c| self.ast.first(c))
+            .filter(|&c| self.ast.instantiated_from(c).is_some())
+        else {
+            if let Some(c) = found
+                && self.kind_of(c) == DeclKind::Var
+                && d.qualifier.is_some_and(|q| {
+                    self.kind_of(q).payload() == kiln_ast::decl::PayloadClass::Record
+                })
             {
-                return None;
+                self.diag_explicit_inst_not_instantiation(c, true, name_loc);
+                return;
             }
-            self.prev_candidates_dn(kiln_ast::names::DeclName::ident(n), q)
-                .into_iter()
-                .find(|&c| self.kind_of(c) == DeclKind::Var)
-        });
-        let Some(m) = found.filter(|&c| {
-            self.kind_of(c) == DeclKind::Var && self.ast.instantiated_from(c).is_some()
-        }) else {
             let name = d.name.map_or(String::new(), |(n, _)| self.decl_name_str(d.fn_decl_name(n)));
             let mut e = self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(name);
             if let Some(c) = found {
@@ -1260,6 +1301,18 @@ impl Sema<'_, '_> {
         if let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) {
             match info.kind {
                 SpecKind::ExplicitSpecialization => {
+                    if !declaration {
+                        let def = self.latest_non_directive(m);
+                        let note = self.diag(
+                            DiagId::note_previous_template_specialization,
+                            self.ast.decls.get(def).loc(),
+                        );
+                        let e = self
+                            .diag(DiagId::sema_explicit_inst_after_spec_ignored, name_loc)
+                            .arg(self.unqualified_decl_name(m))
+                            .with_note(note);
+                        self.emit(e);
+                    }
                     after_spec = true;
                 }
                 SpecKind::ExplicitInstantiationDefinition => {
@@ -1292,7 +1345,8 @@ impl Sema<'_, '_> {
         // `members(lexical)`) for this static data member explicit instantiation
         // so it owns its enclosing lexical/written opening without setting
         // `VarStorage::Extern` on a definition directive.
-        let base_spec = self.ast.decls.var(m).map(|x| x.spec).unwrap_or_default();
+        let base_spec =
+            self.ast.decls.var(self.latest_non_directive(m)).map(|x| x.spec).unwrap_or_default();
         let vspec = if declaration {
             base_spec.with_storage(kiln_ast::decl::VarStorage::Extern)
         } else {

@@ -2307,8 +2307,10 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(cur).ctx() else { break };
-            cur = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks.
+            let Some(parent) = ast.innermost_namespace(cur) else { break };
+            cur = parent;
         }
         false
     };
@@ -2334,8 +2336,9 @@ fn verify_routes_and_bringers_with(
             if !ns_data.is_inline() {
                 break;
             }
-            let Some(parent) = ast.decls.get(up).ctx() else { break };
-            let p = ast.first(parent);
+            // [namespace.def]/7: the enclosing namespace, past linkage
+            // specifications and export blocks (as `AssocSet` does).
+            let Some(p) = ast.innermost_namespace(up) else { break };
             if !set.contains(&p) {
                 set.push(p);
             }

@@ -213,7 +213,7 @@ pub struct Parser<'a, 'sm> {
     /// its first inner token and of its `)`. A function template-id that
     /// is the whole of it stays an overload set for the call to resolve
     /// ([`Parser::template_id_is_callee`]).
-    pub(crate) paren_callee: Option<(usize, usize)>,
+    pub(crate) paren_callee: Option<(usize, usize, bool)>,
     /// The `(` of a C-style cast's parenthesized operand for the next
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
@@ -270,6 +270,9 @@ pub struct Parser<'a, 'sm> {
     /// a dependent qualified name there has always been a type, so no
     /// pre-C++20 implicit-`typename` warning is given.
     pub(crate) base_type_name: bool,
+    /// Specifically a base-specifier's class-name (not a mem-initializer):
+    /// lookup is type-only ([class.derived.general]/2).
+    pub(crate) base_specifier: bool,
     /// The parameter-declaration whose decl-specifier-seq is being parsed
     /// is the first of a declarator clang disambiguates tentatively
     /// (`Some(true)`) or another one (`Some(false)`); `None` outside one.
@@ -602,6 +605,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: None,
             param_typename: ParamTypename::Implicit,
             base_type_name: false,
+            base_specifier: false,
             param_recovery: None,
             next_tag_site: None,
             parsing_alias_template_rhs: false,
@@ -1018,6 +1022,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: _,
             param_typename: _,
             base_type_name: _,
+            base_specifier: _,
             param_recovery: _,
             next_tag_site: _,
             parsing_alias_template_rhs: _,
@@ -3618,6 +3623,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let prefix_nns = qual.map(|q| q.1);
         Ok(match (class, qual) {
             (NameClass::TypeTemplate(d), _) if !dep_prefix => {
+                let qctx = qual.map(|q| q.0).or_else(|| {
+                    self.s.member_qualifier_class().filter(|&c| {
+                        matches!(self.s.classify_name(name, Some(c)), NameClass::TypeTemplate(_))
+                    })
+                });
+                if self.s.ambiguous_injected_class_in(name, qctx).is_none() {
+                    self.s.diagnose_ambiguous_name(name, qctx, loc);
+                }
                 // [class.access]/4: the template name before `<...>::` is
                 // access-checked like any other nested-name component.
                 self.s.check_type_name_access(name, qual.map(|q| q.0), d, loc);

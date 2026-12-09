@@ -489,10 +489,10 @@ impl Substituter<'_, '_, '_> {
             }
             StmtKind::CaseStmt => {
                 let c = *self.sema.ast.stmts.case_data(s);
-                let v = self.expr(c.lhs)?;
+                let v = self.constant_operand(c.lhs)?;
                 let (v, rhs) = match c.rhs {
                     Some(hi) => {
-                        let hi = self.expr(hi)?;
+                        let hi = self.constant_operand(hi)?;
                         let (v, hi) = self.sema.act_on_case_range(v, hi, loc);
                         (v, Some(hi))
                     }
@@ -684,6 +684,7 @@ impl Substituter<'_, '_, '_> {
         if let Some(v) = v {
             let span_ty = self.sema.ast.decls.written_decl_type(v).unwrap_or(ty);
             self.copy_begin_loc(d, v, span_ty);
+            self.copy_local_index(v, d);
             self.locals.insert(d, super::DeclOrPack::Decl(v));
             self.sema.note_written_tl_pattern(v, d);
             self.sema.note_verified_inst_pattern(v, d);
@@ -914,6 +915,7 @@ impl Substituter<'_, '_, '_> {
                 let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else {
                     return Err(SubstFail);
                 };
+                self.copy_local_index(v, lv);
                 (ds, v)
             };
             self.locals.insert(lv, super::DeclOrPack::Decl(v));
