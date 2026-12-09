@@ -720,7 +720,7 @@ impl Parser<'_, '_> {
         let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
             base_colon = self.loc();
-            self.parse_base_clause(&mut bases, record_clauses.then_some(&mut base_items));
+            self.parse_base_clause(r, &mut bases, record_clauses.then_some(&mut base_items));
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
@@ -1128,6 +1128,7 @@ impl Parser<'_, '_> {
                 if let Some(mut info) = info
                     && ctor
                 {
+                    let mi_place = Some(self.s.performer_from_type_head_or_unswept(info.head));
                     count += 1;
                     let ellipsis = info.pack_expansion.then(|| self.prev_lo());
                     if self.s.check_mem_initializer_packs(f, &mut info, ellipsis) {
@@ -1139,7 +1140,9 @@ impl Parser<'_, '_> {
                             });
                             pushed_item = true;
                         }
-                        self.s.act_on_mem_initializer(f, &info);
+                        self.s.note_mem_init_place(f, info.loc, mi_place);
+                        self.s
+                            .with_selection_place(mi_place, |s| s.act_on_mem_initializer(f, &info));
                     }
                 }
                 if let Some(comma) = self.eat(Punct::Comma) {
@@ -1214,7 +1217,7 @@ impl Parser<'_, '_> {
     fn parse_template_mem_initializer(&mut self) -> (Option<MemInitInfo>, bool) {
         let loc = self.loc();
         let wmark = self.s.written_ref_mark();
-        let ty = self.parse_base_type_name(false);
+        let (ty, head) = self.parse_base_type_name(false);
         // The class name is the mem-initializer-id (spec/ast.md §18.4).
         self.rerole_type_name(wmark, RefRole::MemInit);
         let Some(ty) = ty else {
@@ -1231,6 +1234,7 @@ impl Parser<'_, '_> {
                 end: self.prev_lo(),
                 init,
                 pack_expansion,
+                head,
             }),
             true,
         )
@@ -1256,6 +1260,7 @@ impl Parser<'_, '_> {
                 end: self.prev_lo(),
                 init,
                 pack_expansion,
+                head: None,
             }),
             true,
         )
@@ -1280,6 +1285,7 @@ impl Parser<'_, '_> {
                     end: self.prev_lo(),
                     init,
                     pack_expansion,
+                    head: None,
                 }),
                 true,
             );
@@ -1376,11 +1382,12 @@ impl Parser<'_, '_> {
         if let Some(w) = wid {
             self.s.resolve_written_mem_init(w, &id);
         }
+        let head = wid.map(|w| kiln_sema::performer::TypeHead::written(w, id_span.lo));
         // A qualified base is written from its nested-name-specifier
         // (clang: the `ElaboratedTypeLoc`'s begin, where the initializer
         // and its construction start).
         let loc = if q.is_some() { qloc } else { loc };
-        (Some(MemInitInfo { id, loc, end, init, pack_expansion }), true)
+        (Some(MemInitInfo { id, loc, end, init, pack_expansion, head }), true)
     }
 
     /// The `( expression-list )` or braced-init-list of a mem-initializer.
@@ -1789,12 +1796,13 @@ impl Parser<'_, '_> {
         decl: Option<DeclId>,
         init: bool,
         is_static: bool,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) {
         let is_fn = d.is_function_declarator();
         let var = decl.filter(|&v| self.s.ast.decls.get(v).kind() == DeclKind::Var);
         if !init {
             if is_static && let Some(v) = var {
-                self.s.act_on_uninit(v);
+                self.s.with_selection_place(ds_place, |s| s.act_on_uninit(v));
             }
             return;
         }
@@ -1809,12 +1817,12 @@ impl Parser<'_, '_> {
             Some(i) => {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
-                    self.s.act_on_init(v, i);
+                    self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
                 }
             }
             None => {
                 if let Some(v) = var {
-                    self.s.act_on_uninit(v);
+                    self.s.with_selection_place(ds_place, |s| s.act_on_uninit(v));
                 }
                 self.skip_until(&[Punct::Comma], true, false);
             }
@@ -2071,6 +2079,7 @@ impl Parser<'_, '_> {
         let begin = self.ext_begin();
         let specs_pos = self.pos();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         // C23 6.7.2.1p1: a member takes a specifier-qualifier-list, no
         // storage class (clang `ParseStructDeclaration`).
@@ -2147,6 +2156,7 @@ impl Parser<'_, '_> {
             let base = *base_ty.get_or_insert_with(|| self.member_base_type(&ds, &d));
             self.repeat_member_declspec_errors(&ds, &d, first, &mut restrict_error);
             let is_fn = d.is_function_declarator();
+            let fn_place = ds_place;
             let (has_width, width_failed) =
                 self.parse_member_declarator_tail(&mut d, ds.friend.is_some());
             if !d.has_name() && has_width {
@@ -2175,6 +2185,7 @@ impl Parser<'_, '_> {
                     &d,
                     parts,
                     (begin, specs_end, decl_locus),
+                    fn_place,
                 );
                 return;
             }
@@ -2188,8 +2199,35 @@ impl Parser<'_, '_> {
             let (nsdmi, init) = self.classify_member_init(&mut d, has_width, is_fn, data_member);
             // A pure-specifier `= 0` is the body (spec/ast.md §19.2).
             let pure = d.pure.map(|_| Span::new(eq, self.prev_end()));
-            let (decl, target) =
-                if width_failed { (None, None) } else { self.act_on_member(&ds, base, &d) };
+            let (decl, target) = if width_failed {
+                (None, None)
+            } else {
+                let decl_place = Some(
+                    d.id_ref
+                        .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                        .or(ds_place)
+                        .unwrap_or(kiln_sema::performer::Performer::unswept(
+                            kiln_sema::performer::SiteKind::TypeHead,
+                        )),
+                );
+                let pushed = self.s.push_selection_place(decl_place);
+                let res = self.act_on_member(&ds, base, &d);
+                self.s.pop_selection_place(pushed);
+                res
+            };
+            if let Some(fd) = decl
+                && ds_place.is_some()
+                && matches!(
+                    self.s.ast.decls.get(fd).kind(),
+                    DeclKind::Field
+                        | DeclKind::Function
+                        | DeclKind::CXXMethod
+                        | DeclKind::CXXConversion
+                        | DeclKind::Var
+                )
+            {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
             self.record_declarator_end(target, &d);
             self.check_friend_without_contracts(is_fn, &ds, &parts, target, &d);
             if is_fn && ds.friend.is_some() {
@@ -2201,7 +2239,7 @@ impl Parser<'_, '_> {
             if nsdmi {
                 self.save_member_nsdmi(d.is_array_of_unknown_bound(), decl);
             } else {
-                self.parse_member_init_in_place(&d, decl, init, is_static);
+                self.parse_member_init_in_place(&d, decl, init, is_static, ds_place);
                 self.s.claim_written_refs(self.member_ref_mark, decl);
             }
             if self.ext_on() {
@@ -2300,6 +2338,10 @@ impl Parser<'_, '_> {
     /// A member function definition in a class (clang's
     /// `ParseCXXInlineMethodDef`): declares it, then saves its body for
     /// the replay after the outermost class.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "declarator selection place and declaration locus bookkeeping around one declaration"
+    )]
     fn parse_member_function_definition(
         &mut self,
         ds: &DeclSpec,
@@ -2307,6 +2349,7 @@ impl Parser<'_, '_> {
         d: &Declarator,
         parts: LateFnParts,
         (begin, specs_end, decl_locus): (Loc, Loc, Loc),
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) {
         // A friend definition: sema checks where it may be defined
         // ([class.friend]/6).
@@ -2314,7 +2357,27 @@ impl Parser<'_, '_> {
         if friend {
             self.s.act_function_def_next(true);
         }
+        let decl_place = Some(
+            d.id_ref
+                .map(|id| kiln_sema::performer::Performer::written_type(id, d.id_ref_loc))
+                .or(ds_place)
+                .unwrap_or(kiln_sema::performer::Performer::unswept(
+                    kiln_sema::performer::SiteKind::TypeHead,
+                )),
+        );
+        let pushed = self.s.push_selection_place(decl_place);
         let (decl, target) = self.act_on_member(ds, base, d);
+        self.s.pop_selection_place(pushed);
+        if ds_place.is_some() {
+            if let Some(fd) = target {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
+            if let Some(fd) = decl
+                && decl != target
+            {
+                self.s.note_decl_type_place(fd, ds_place);
+            }
+        }
         self.ext_locus(decl, decl_locus);
         if target != decl {
             self.ext_locus(target, decl_locus);
@@ -2447,7 +2510,20 @@ impl Parser<'_, '_> {
         if let Some(level) = self.member_depr.take() {
             self.s.end_delayed_deprecation_to(level, target.or(decl));
         }
-        self.note_declarator_ref(decl, d);
+        let decl_ref = self.note_declarator_ref(decl, d);
+        if ds.friend.is_some()
+            && let Some(head) = decl_ref
+        {
+            let place = self.s.performer_from_type_head(Some(head));
+            if let Some(fd) = decl {
+                self.s.note_decl_type_place(fd, place);
+            }
+            if let Some(td) = target
+                && target != decl
+            {
+                self.s.note_decl_type_place(td, place);
+            }
+        }
         self.s.claim_written_refs(self.member_ref_mark, decl);
         // Thread-safety attribute arguments saved for this declarator.
         if let Some(c) = self.late.last_mut()
@@ -3095,6 +3171,8 @@ impl Parser<'_, '_> {
                         d.id_link,
                         false,
                     );
+                    // The head is the `operator` token, where the row starts.
+                    d.id_ref_loc = op_span.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, l, r);
@@ -3137,6 +3215,8 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                // The head is the `operator` token, where the row starts.
+                d.id_ref_loc = op_span.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = l;
@@ -3266,6 +3346,8 @@ impl Parser<'_, '_> {
                         d.id_link,
                         false,
                     );
+                    // The head is the `operator` token, where the row starts.
+                    d.id_ref_loc = op_span.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, langle, rangle);
@@ -3315,6 +3397,8 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                // The head is the `operator` token, where the row starts.
+                d.id_ref_loc = op_span.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = langle;
@@ -3507,6 +3591,7 @@ impl Parser<'_, '_> {
     /// base-clause ([class.derived.general]), at `:`.
     fn parse_base_clause(
         &mut self,
+        owner: DeclId,
         bases: &mut Vec<BaseSpecInfo>,
         mut clause_items: Option<&mut Vec<(kiln_ast::clause_extents::BaseItemExtent, u32, u32)>>,
     ) {
@@ -3516,6 +3601,8 @@ impl Parser<'_, '_> {
             let mut pushed = false;
             match self.parse_base_specifier() {
                 Some(mut b) => {
+                    let bplace = self.s.performer_from_type_head(b.type_head);
+                    self.s.note_base_place(owner, b.loc, bplace);
                     let last = self.prev_lo();
                     let amark_end = self.s.ast.clause_extents.attr_mark();
                     // The `...` of a pack expansion is the last token.
@@ -3625,14 +3712,30 @@ impl Parser<'_, '_> {
             }
             let ty = ty?;
             let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-            return Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs });
+            return Some(BaseSpecInfo {
+                ty,
+                loc,
+                is_virtual,
+                access,
+                pack_expansion,
+                attrs,
+                type_head: None,
+            });
         }
         // `[typename] [: r :]` / `[: r :] < args >`, a splice-type-specifier
         // naming the base class ([class.derived.general]/1, P2996); a
         // splice followed by `::` qualifies a class-name (below).
         if let Some(ty) = self.parse_splice_type_spec_here() {
             let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-            return Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs });
+            return Some(BaseSpecInfo {
+                ty,
+                loc,
+                is_virtual,
+                access,
+                pack_expansion,
+                attrs,
+                type_head: None,
+            });
         }
         // A simple-template-id or dependent class-name ([class.derived.general]/1,
         // [temp.res.general]/4: implicitly a type here).
@@ -3640,7 +3743,7 @@ impl Parser<'_, '_> {
             let scanned =
                 self.scan_name_at(self.pos()).and_then(|(end, split, ..)| (!split).then_some(end));
             let wmark = self.s.written_ref_mark();
-            let ty = self.parse_base_type_name(true);
+            let (ty, type_head) = self.parse_base_type_name(true);
             // The class name is the base's (spec/ast.md §18.4).
             self.rerole_type_name(wmark, RefRole::Base);
             let Some(ty) = ty else {
@@ -3660,7 +3763,15 @@ impl Parser<'_, '_> {
                 return None;
             };
             let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-            return Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs });
+            return Some(BaseSpecInfo {
+                ty,
+                loc,
+                is_virtual,
+                access,
+                pack_expansion,
+                attrs,
+                type_head,
+            });
         }
         let Ok(qual) = self.parse_nested_name_nns() else {
             return None;
@@ -3685,7 +3796,9 @@ impl Parser<'_, '_> {
                 )
             {
                 p.last_tname = Some(id);
+                return Some(kiln_sema::performer::TypeHead::written(id, id_span.lo));
             }
+            None
         };
         // The class-name of a base-specifier is a type-only lookup
         // ([class.derived.general]/2): a function of the same scope does
@@ -3693,9 +3806,17 @@ impl Parser<'_, '_> {
         // looks it up as a nested-name-specifier name).
         let class = self.s.classify_base_class_name(name, q);
         if let Some(ty) = self.injected_class_base(class, name, q) {
-            note(self, Some(ty));
+            let type_head = note(self, Some(ty));
             let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-            return Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs });
+            return Some(BaseSpecInfo {
+                ty,
+                loc,
+                is_virtual,
+                access,
+                pack_expansion,
+                attrs,
+                type_head,
+            });
         }
         let NameClass::Type(ty, d) = class else {
             // `N::B` with `N` a member class of the current instantiation
@@ -3706,9 +3827,17 @@ impl Parser<'_, '_> {
             if let Some(ty) = qual.and_then(|qual| {
                 self.s.act_unknown_specialization_type(qual, name, TagKeyword::None, id_loc)
             }) {
-                note(self, Some(ty));
+                let type_head = note(self, Some(ty));
                 let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-                return Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs });
+                return Some(BaseSpecInfo {
+                    ty,
+                    loc,
+                    is_virtual,
+                    access,
+                    pack_expansion,
+                    attrs,
+                    type_head,
+                });
             }
             note(self, None);
             self.s.error(DiagId::parse_expected_class_name, id_loc);
@@ -3729,12 +3858,12 @@ impl Parser<'_, '_> {
                 return None;
             }
         };
-        note(self, Some(ty));
+        let type_head = note(self, Some(ty));
         if self.s.is_error_type(ty) {
             return None;
         }
         let pack_expansion = self.eat(Punct::Ellipsis).is_some();
-        Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs })
+        Some(BaseSpecInfo { ty, loc, is_virtual, access, pack_expansion, attrs, type_head })
     }
 
     // -- after a class or enum definition ---------------------------------------------
