@@ -134,6 +134,33 @@ pub(crate) fn is_decl_specifier_kw(k: Kw) -> bool {
         )
 }
 
+/// Which leading attribute-specifier-seqs before `using` dispatch to
+/// [`Parser::parse_attributed_using`] in a namespace-scope declaration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttrUsingMode {
+    /// Leading GNU and C++11/`alignas` attributes both dispatch to `using`
+    /// (translation-unit scope, braceless linkage-specifications, and
+    /// clang >= 22 braced linkage-specifications).
+    All,
+    /// Only pure C++11/`alignas` attributes dispatch to `using`; any sequence
+    /// containing GNU `__attribute__((...))` is rejected (`namespace { ... }`,
+    /// `export`, and clang < 22 braced linkage-specifications).
+    Cxx11Only,
+    /// Already inside decl-specifiers (after `__extension__`): no leading
+    /// attribute sequence dispatches to `using`.
+    None,
+}
+
+/// Context of a namespace-scope declaration parsed by
+/// [`Parser::parse_external_declaration_at`].
+#[derive(Clone, Copy)]
+struct ExternalDeclCtx {
+    /// Directly at translation-unit scope (accepts `#pragma unused`).
+    top_level: bool,
+    /// Leading attribute-before-`using` dispatch mode.
+    attr_using: AttrUsingMode,
+}
+
 impl Parser<'_, '_> {
     // -- translation unit -----------------------------------------------------------
 
@@ -149,8 +176,9 @@ impl Parser<'_, '_> {
     /// file, without the end-of-TU work ([`Self::end_translation_unit`]):
     /// a precompiled prefix stops here (spec/parse.md "Snapshots").
     pub(crate) fn parse_top_level_declarations(&mut self) {
+        let ctx = ExternalDeclCtx { top_level: true, attr_using: AttrUsingMode::All };
         while !self.at_eof() {
-            self.parse_external_declaration_at(true);
+            self.parse_external_declaration_at(ctx);
             let tu = self.s.ast.tu;
             self.s.ast.decls.end_top_level_decl(tu);
             self.s.end_top_level_closures();
@@ -213,10 +241,13 @@ impl Parser<'_, '_> {
 
     /// A declaration at namespace scope ([dcl.pre] declaration).
     pub fn parse_external_declaration(&mut self) {
-        self.parse_external_declaration_at(false);
+        self.parse_external_declaration_at(ExternalDeclCtx {
+            top_level: false,
+            attr_using: AttrUsingMode::Cxx11Only,
+        });
     }
 
-    fn parse_external_declaration_at(&mut self, top_level: bool) {
+    fn parse_external_declaration_at(&mut self, ctx: ExternalDeclCtx) {
         let ambient_mark = self.ambient_lead_stack.len();
         let read_mark = self.s.decl_read_scope_mark();
         if self.mods.is_some() {
@@ -226,7 +257,7 @@ impl Parser<'_, '_> {
                 return;
             };
             self.ext_lead();
-            self.parse_external_declaration_inner(top_level);
+            self.parse_external_declaration_inner(ctx);
             self.ext_drop_lead();
             self.ambient_lead_stack.truncate(ambient_mark);
             self.s.truncate_decl_read_scopes(read_mark);
@@ -241,7 +272,7 @@ impl Parser<'_, '_> {
         // The declaration's first token (spec/ast.md §19): taken by the
         // construct that declares, dropped if none does.
         self.ext_lead();
-        self.parse_external_declaration_inner(top_level);
+        self.parse_external_declaration_inner(ctx);
         self.ext_drop_lead();
         self.ambient_lead_stack.truncate(ambient_mark);
         self.s.truncate_decl_read_scopes(read_mark);
@@ -281,11 +312,11 @@ impl Parser<'_, '_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "top-level declaration dispatch")]
-    fn parse_external_declaration_inner(&mut self, top_level: bool) {
+    fn parse_external_declaration_inner(&mut self, ctx: ExternalDeclCtx) {
         if !self.stack_ok() {
             return;
         }
-        if top_level {
+        if ctx.top_level {
             self.take_unused_pragmas();
         } else if self.reject_unused_pragmas_unqualified_id() {
             return;
@@ -294,7 +325,10 @@ impl Parser<'_, '_> {
         // `__extension__ template<> struct ...`): the declaration that
         // follows, with extension diagnostics silenced.
         if self.enter_extension() {
-            self.parse_external_declaration_inner(false);
+            self.parse_external_declaration_inner(ExternalDeclCtx {
+                top_level: false,
+                attr_using: AttrUsingMode::None,
+            });
             self.leave_extension(true);
             return;
         }
@@ -394,8 +428,14 @@ impl Parser<'_, '_> {
             }
             (_, Some(Kw::Export)) => self.parse_export_template(DeclaratorContext::File),
             (_, Some(Kw::Asm)) => self.parse_file_scope_asm(),
-            _ if self.at_attributed_using() => {
+            _ if ctx.attr_using == AttrUsingMode::All && self.at_attributed_using_with_gnu() => {
                 self.parse_attributed_using();
+            }
+            _ if ctx.attr_using == AttrUsingMode::Cxx11Only && self.at_attributed_using() => {
+                self.parse_attributed_using();
+            }
+            _ if ctx.attr_using != AttrUsingMode::All && self.at_attributed_using_with_gnu() => {
+                self.parse_rejected_attr_using(ctx.attr_using == AttrUsingMode::None);
             }
             _ => {
                 let _trace = self.trace_decl();
@@ -715,8 +755,16 @@ impl Parser<'_, '_> {
         let ls = lang.and_then(|lang| self.s.act_on_start_linkage_spec(&lang, loc, lang_loc));
         if let Some(open) = self.eat(Punct::LBrace) {
             self.ext_drop_lead();
+            let body_ctx = ExternalDeclCtx {
+                top_level: false,
+                attr_using: if self.s.clang_compat >= 22 {
+                    AttrUsingMode::All
+                } else {
+                    AttrUsingMode::Cxx11Only
+                },
+            };
             while !self.at(Punct::RBrace) && !self.at_eof() {
-                self.parse_external_declaration();
+                self.parse_external_declaration_at(body_ctx);
             }
             self.take_fp_pragmas(FpAt::File);
             self.reject_unused_pragmas_unqualified_id();
@@ -727,11 +775,15 @@ impl Parser<'_, '_> {
                 self.s.act_on_linkage_spec_braceless(ls);
             }
             let outer = std::mem::replace(&mut self.lead_decl_attrs, gnu);
-            self.parse_external_declaration();
+            self.parse_external_declaration_at(ExternalDeclCtx {
+                top_level: false,
+                attr_using: AttrUsingMode::All,
+            });
             // A declaration without decl-specifiers (a namespace, a
             // template) does not take them.
             self.lead_decl_attrs = outer;
         }
+        self.ext_locus(ls, loc);
         self.ext_finish_one(ls, begin);
         if let Some(ls) = ls {
             self.s.act_on_finish_linkage_spec(ls);
@@ -1099,6 +1151,7 @@ impl Parser<'_, '_> {
             if let Some(d) = d {
                 // Each using-declarator's own range (§19.5).
                 self.ext_name_span(d, q_lo, Span::new(nl, n_hi));
+                self.ext_locus(Some(d), self.prev_end());
                 let own = Span::new(dl, self.prev_end());
                 if let Some(e) = self.ext_row(d) {
                     e.own = own;
@@ -1244,11 +1297,12 @@ impl Parser<'_, '_> {
         friend_loc: Option<Loc>,
     ) -> DeclSpec {
         let mut ds = DeclSpec::new(self.name_begin());
+        ds.from_parser = true;
         let ds_amark = self.s.ast.clause_extents.attr_mark();
         ds.tag_site = self.next_tag_site.take().unwrap_or_default();
         ds.friend = friend_loc;
         ds.attrs = std::mem::take(&mut self.lead_decl_attrs);
-        ds.lead_cxx11 = self.stmt_attrs_loc.take().filter(|_| !ds.attrs.is_empty());
+        ds.lead_cxx11 = self.stmt_attrs_loc.take();
         // The spelling of the thread storage class (`_Thread_local`).
         let mut thread_spelling: Option<String> = None;
         // The end of the leading attribute-specifier-seq: attributes there
@@ -3317,8 +3371,14 @@ impl Parser<'_, '_> {
             return;
         }
         // A definition after a failed qualifier is parsed as an unnamed
-        // class, declaring nothing.
-        let name = if qual_failed { None } else { name };
+        // class, declaring nothing (clear `qual` and `ext_qual` too so a
+        // rejected splice-scope-specifier leaves no dangling qualifier on the
+        // unnamed recovery tag).
+        let (name, qual, qualifier, ext_qual) = if qual_failed {
+            (None, None, None, Loc::INVALID)
+        } else {
+            (name, qual, qualifier, ext_qual)
+        };
         // A class inside another declaration (a parameter, a type-id, a
         // condition) takes none of the template heads that declaration
         // will consume, and neither do its members ([temp.pre]/1).
@@ -5198,7 +5258,8 @@ impl Parser<'_, '_> {
         let mut params = Vec::new();
         let mut variadic = false;
         let fn_decl = is_function_declaration_clause(d, site);
-        let record_param_refs = fn_decl && self.s.ast.written_refs.subst_keys_on();
+        let record_param_refs =
+            fn_decl && !self.in_exception_decl && self.s.ast.written_refs.subst_keys_on();
         loop {
             if self.at(Punct::RParen) || self.at_eof() {
                 break;
@@ -5288,7 +5349,14 @@ impl Parser<'_, '_> {
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).
             self.s.act_on_prototype_param(&mut p);
-            if !fn_decl && let Some(decl) = p.decl {
+            self.ext_locus(p.decl, self.prev_end());
+            // An exception-declaration always declares an exception variable
+            // (never a function), so parameters of a function-type catch
+            // handler (`catch (R fn(P))` / `catch (R (P))`) are prototype
+            // parameters owned by the catch handler (`[except.handle]/2`).
+            if (!fn_decl || self.in_exception_decl)
+                && let Some(decl) = p.decl
+            {
                 self.s.note_written_proto_param(decl);
             }
             if let Some(decl) = p.decl
@@ -6090,7 +6158,28 @@ impl Parser<'_, '_> {
             Some(l) => l,
             None => self.s.delayed_access_level(),
         };
-        self.s.begin_delayed_access();
+        let delay_in_fn = matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
+            && match self.kw() {
+                Some(
+                    Kw::Const
+                    | Kw::Volatile
+                    | Kw::Restrict
+                    | Kw::Static
+                    | Kw::Extern
+                    | Kw::ThreadLocal
+                    | Kw::Register
+                    | Kw::Mutable
+                    | Kw::Inline
+                    | Kw::Constexpr
+                    | Kw::Constinit
+                    | Kw::Typedef,
+                ) => true,
+                Some(Kw::Signed | Kw::Unsigned | Kw::Short | Kw::Long) => {
+                    !self.peek_is(1, Punct::LParen)
+                }
+                _ => false,
+            };
+        self.s.begin_delayed_access_with_fn_depr(delay_in_fn);
         let decls = self.parse_simple_declaration_delayed(ctx, allow_fn_def, level);
         self.s.end_delayed_access_to(level, None);
         decls
@@ -6277,6 +6366,7 @@ impl Parser<'_, '_> {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
             self.parse_declarator_in_group(&ds, &mut d);
+            let mut decl_locus = self.prev_end();
             let contracts = self.parse_requires_and_contract_specs(&mut d);
             self.set_declarator_end(&mut d);
             self.diagnose_virt_specifiers_outside_class(&d);
@@ -6300,7 +6390,11 @@ impl Parser<'_, '_> {
             // `isDeclarationAfterDeclarator`, `isStartOfFunctionDefinition`).
             if declarators == 0 && d.is_function_declarator() && d.asm_label.is_none() {
                 if allow_fn_def {
+                    let before_knr = self.pos();
                     self.parse_knr_definition_params(&mut d);
+                    if self.pos() > before_knr {
+                        decl_locus = self.prev_end();
+                    }
                 }
                 if allow_fn_def && self.at_function_definition_start() {
                     self.explicit_inst_with_definition(tmpl_kind, &d, true);
@@ -6311,6 +6405,7 @@ impl Parser<'_, '_> {
                     self.note_declarator_ref(decls.last().copied(), &d);
                     self.s.claim_written_refs(wmark, decls.last().copied());
                     if decls.len() > n {
+                        self.ext_locus(decls.last().copied(), decl_locus);
                         self.ext_declarator(decls.last().copied(), &d, specs_end);
                     }
                     let group = Self::ext_group(&ds, &decls);
@@ -6349,6 +6444,7 @@ impl Parser<'_, '_> {
                 self.explicit_inst_with_definition(tmpl_kind, &d, false);
             }
             let v = self.s.act_on_declarator(&ds, base, &d);
+            self.ext_locus_with_bindings(v, decl_locus);
             self.note_declarator_ref(v, &d);
             self.s.claim_written_refs(wmark, v);
             let inst_named =
@@ -6360,6 +6456,7 @@ impl Parser<'_, '_> {
             if let Some(x) = inst_named {
                 self.s.ast.clause_extents.bind_decl_template_args(x, d.spec_langle);
                 self.ext_redecl(x);
+                self.ext_locus(Some(x), decl_locus);
             }
             if v.is_none()
                 && tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation)
