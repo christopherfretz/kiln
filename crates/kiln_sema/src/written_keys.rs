@@ -5693,7 +5693,7 @@ impl Sema<'_, '_> {
     }
 
     /// Records `event`, just given to caller scope `caller`, on every class,
-    /// variable or function instantiation ([`InstReach::of`]) between that
+    /// variable or function instantiation ([`inst_reach_of`]) between that
     /// scope's frame and the innermost frame, so a later reuse of the
     /// instantiated entity gives its own caller the same event (§18.14.12,
     /// WP-4987). Nested instantiations each keep it: a reuse can reach any of

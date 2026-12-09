@@ -3097,6 +3097,47 @@ mod tests {
         assert!(!t.is_expanded_node(PatternNode::Decl(DeclId::new(2))));
     }
 
+    /// §18.9.3 (WP-4987): a rollback drops the caller events of an
+    /// instantiation declared after the mark, and those of one declared
+    /// before it whose events name a delegation target declared after it;
+    /// an instantiation and targets both before the mark keep theirs, in
+    /// order.
+    #[test]
+    fn truncate_drops_caller_events_past_the_mark() {
+        let mut t = table(true);
+        let _ = dep_entry(&mut t);
+        let mark = t.mark(5);
+        let edge = |template: u32| {
+            CallerEvent::Edge(SubstDelegation {
+                kind: SubstKind::Alias,
+                template: DeclId::new(template),
+                args: args(1),
+                extra: 0,
+            })
+        };
+        let reach = InstReach::Definition;
+        // (a) The instantiation is declared after the mark.
+        t.note_inst_caller_event(DeclId::new(7), reach, CallerEvent::Miss);
+        // (b) Declared before it, delegating to a target declared after it.
+        t.note_inst_caller_event(DeclId::new(3), reach, edge(2));
+        t.note_inst_caller_event(DeclId::new(3), reach, edge(8));
+        // (c) Both before it (the mark's last declaration included).
+        t.note_inst_caller_event(DeclId::new(4), reach, edge(5));
+        t.note_inst_caller_event(DeclId::new(4), reach, CallerEvent::Miss);
+        t.note_inst_caller_event(DeclId::new(5), InstReach::Body, CallerEvent::Miss);
+        assert_eq!(t.sorted_inst_caller_events().len(), 4);
+        t.truncate(mark);
+        assert_eq!(
+            t.sorted_inst_caller_events(),
+            [
+                ((DeclId::new(4), reach), vec![edge(5), CallerEvent::Miss]),
+                ((DeclId::new(5), InstReach::Body), vec![CallerEvent::Miss]),
+            ]
+        );
+        assert!(t.inst_caller_events(DeclId::new(7), reach).is_empty());
+        assert!(t.inst_caller_events(DeclId::new(3), reach).is_empty());
+    }
+
     /// §18.14.7: with the table on and keys off nothing is kept or
     /// allocated, and there is no memory row; keys on, the row is there
     /// with 0 rows until a key with rows commits.
