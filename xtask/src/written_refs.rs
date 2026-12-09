@@ -634,6 +634,48 @@ impl KeysSweepPerTest {
     }
 }
 
+/// What [`record_keys_sweep`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeysSweepRecord {
+    /// The listed tests a full run did not sweep ([`KeysSweepPerTest::not_swept`]
+    /// after the update); empty on a partial run.
+    pub not_swept: Vec<String>,
+    /// Whether `arch`'s suite ceilings were rewritten.
+    pub suite_written: bool,
+}
+
+/// `--update` with the keys sweep (WP-4965): records the swept tests'
+/// counts (`observed`) as `arch`'s per-test ceilings. A full run
+/// (unsharded, unfiltered, whole `tests/conformance`) also drops the lines
+/// of listed tests it did not select (gone); a listed test it selected but
+/// did not sweep keeps its line unchanged. Only a full run without
+/// failures that swept every listed test rewrites `arch`'s suite ceilings
+/// from `rep`: a missed test's counts are absent from `rep`, and recording
+/// that total would lower the ceilings below the suite's real count.
+#[allow(clippy::too_many_arguments, reason = "the run's facts, all needed for the decision")]
+pub(crate) fn record_keys_sweep(
+    per_test: &mut KeysSweepPerTest,
+    suites: &mut UnsweptRatchet,
+    arch: &str,
+    observed: &PerTestCounts,
+    selected: &BTreeMap<String, String>,
+    full: bool,
+    has_failures: bool,
+    rep: &CensusReport,
+) -> KeysSweepRecord {
+    per_test.update(arch, observed, |t| full && !selected.contains_key(t));
+    let mut out = KeysSweepRecord::default();
+    if !full {
+        return out;
+    }
+    out.not_swept = per_test.not_swept(arch, observed, selected);
+    if !has_failures && out.not_swept.is_empty() {
+        suites.update_suite(&keys_sweep_suite(arch), rep);
+        out.suite_written = true;
+    }
+    out
+}
+
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
     /// `-fkiln-dump-written-ref-census` into `self`.
@@ -2951,6 +2993,123 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         assert_eq!(gates.len(), 2, "{gates:?}");
         assert!(gates[0].contains("1 `unplaced` key(s)"));
         assert!(gates[1].contains("unknown unswept reason `unswept:mystery`"));
+    }
+
+    /// WP-4965: `--update` on a full run that missed a listed test keeps
+    /// that test's line as it is, drops only the tests that are gone, and
+    /// leaves the suite ceilings alone (the run's total lacks the missed
+    /// test's counts); a full run that swept every listed test, without
+    /// failures, rewrites only the host's suite section.
+    #[test]
+    fn keys_sweep_update_never_records_a_partial_total() {
+        let per_test = KeysSweepPerTest::parse_text(
+            "[aarch64]\n\
+             tests/conformance/a.cpp unswept:hook=1\n\
+             tests/conformance/b.cpp unswept:spec-replay=2\n\
+             tests/conformance/gone.cpp unrecorded-selection=5\n",
+        )
+        .expect("parse");
+        let suites = UnsweptRatchet::parse_text(
+            "[conformance-keys-sweep aarch64]\n\
+             unswept:spec-replay = 2\n\
+             unswept:hook = 1\n\
+             unrecorded-selection = 5\n\
+             \n\
+             [conformance-keys-sweep x86_64]\n\
+             unrecorded-selection = 9\n",
+        )
+        .expect("parse");
+        let a = "tests/conformance/a.cpp".to_owned();
+        let b = "tests/conformance/b.cpp".to_owned();
+        let selected: BTreeMap<String, String> = [
+            (a.clone(), "PASS".to_owned()),
+            (b.clone(), "SKIP (requires %{gcc_toolchain})".to_owned()),
+        ]
+        .into();
+        // Only a was swept; its unrecorded-selection count is new.
+        let mut observed = PerTestCounts::new();
+        observed.insert(
+            a.clone(),
+            census_of(
+                "census-place-incomplete unswept:hook 1\n\
+                 census-place-incomplete unrecorded-selection 3\n",
+            ),
+        );
+        let total = |counts: &PerTestCounts| {
+            let mut rep = CensusReport::default();
+            for c in counts.values() {
+                for (r, n) in c {
+                    *rep.place_incomplete_by_reason.entry(r.clone()).or_default() += n;
+                }
+            }
+            rep
+        };
+
+        let (mut t, mut s) = (per_test.clone(), suites.clone());
+        let rec = record_keys_sweep(
+            &mut t,
+            &mut s,
+            "aarch64",
+            &observed,
+            &selected,
+            true,
+            false,
+            &total(&observed),
+        );
+        assert!(!rec.suite_written);
+        assert_eq!(rec.not_swept.len(), 1, "{:?}", rec.not_swept);
+        assert!(rec.not_swept[0].starts_with("tests/conformance/b.cpp: listed in"));
+        assert_eq!(s, suites, "suite ceilings untouched");
+        let lines = &t.arches["aarch64"];
+        assert_eq!(lines.keys().collect::<Vec<_>>(), vec![&a, &b], "gone.cpp pruned");
+        assert_eq!(lines[&b], per_test.arches["aarch64"][&b], "b's line kept as it was");
+        assert_eq!(lines[&a]["unrecorded-selection"], 3);
+
+        // With failures and everything swept: still no suite rewrite.
+        let mut all = observed.clone();
+        all.insert(b.clone(), census_of("census-place-incomplete unswept:spec-replay 1\n"));
+        let (mut t, mut s) = (per_test.clone(), suites.clone());
+        let rec =
+            record_keys_sweep(&mut t, &mut s, "aarch64", &all, &selected, true, true, &total(&all));
+        assert!(rec.not_swept.is_empty() && !rec.suite_written);
+        assert_eq!(s, suites);
+
+        // Every listed test swept, no failures: the host's section only.
+        let (mut t, mut s) = (per_test.clone(), suites.clone());
+        let rec = record_keys_sweep(
+            &mut t,
+            &mut s,
+            "aarch64",
+            &all,
+            &selected,
+            true,
+            false,
+            &total(&all),
+        );
+        assert!(rec.not_swept.is_empty() && rec.suite_written);
+        let arm = &s.suites[&keys_sweep_suite("aarch64")];
+        assert_eq!(
+            arm.iter().map(|(r, n)| (r.as_str(), *n)).collect::<Vec<_>>(),
+            vec![("unrecorded-selection", 3), ("unswept:hook", 1), ("unswept:spec-replay", 1)]
+        );
+        let x86 = keys_sweep_suite("x86_64");
+        assert_eq!(s.suites[&x86], suites.suites[&x86]);
+
+        // A partial run prunes nothing and never writes the suite.
+        let (mut t, mut s) = (per_test.clone(), suites.clone());
+        let rec = record_keys_sweep(
+            &mut t,
+            &mut s,
+            "aarch64",
+            &observed,
+            &selected,
+            false,
+            false,
+            &total(&observed),
+        );
+        assert!(rec.not_swept.is_empty() && !rec.suite_written);
+        assert_eq!(s, suites);
+        assert_eq!(t.arches["aarch64"].len(), 3);
     }
 
     /// WP-4965 F2: an unsharded, unfiltered run must sweep every test the

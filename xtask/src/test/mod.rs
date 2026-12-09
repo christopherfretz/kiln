@@ -916,21 +916,37 @@ fn keys_sweep_ratchet(
         .collect();
     let arch = std::env::consts::ARCH;
     let suite = keys_sweep_suite(arch);
+    // Every test the run selected, with its outcome (`SKIP (...)`, `FAIL`).
+    let selected: std::collections::BTreeMap<String, String> = results
+        .iter()
+        .map(|r| {
+            let outcome = match &r.reason {
+                Some(why) => format!("{} ({why})", r.status.label()),
+                None => r.status.label().to_owned(),
+            };
+            (r.name.clone(), outcome)
+        })
+        .collect();
     if opts.update {
-        let mut tests = match KeysSweepPerTest::load(root) {
-            Ok(t) => t,
+        let loaded =
+            KeysSweepPerTest::load(root).and_then(|t| Ok((t, UnsweptRatchet::load(root)?)));
+        let (mut tests, mut ratchet) = match loaded {
+            Ok(both) => both,
             Err(e) => {
                 errs.push(e);
                 return errs;
             }
         };
-        // A full run drops the entries of tests that are gone (deleted or
-        // renamed); a test it selected but did not sweep (failed, now
-        // skipped, or needing a tool this host lacks, such as GCC 16 for
-        // `%{gcc_toolchain}`) keeps its entry.
-        let selected: std::collections::BTreeSet<&str> =
-            results.iter().map(|r| r.name.as_str()).collect();
-        tests.update(arch, &conf_tests, |t| is_full_conf && !selected.contains(t));
+        let rec = crate::written_refs::record_keys_sweep(
+            &mut tests,
+            &mut ratchet,
+            arch,
+            &conf_tests,
+            &selected,
+            is_full_conf,
+            has_failures,
+            rep,
+        );
         let path = KeysSweepPerTest::path(root);
         if let Err(e) = std::fs::write(&path, tests.format_text()) {
             errs.push(format!("cannot write {}: {e}", path.display()));
@@ -941,18 +957,20 @@ fn keys_sweep_ratchet(
             path.display(),
             conf_tests.len()
         );
-        if is_full_conf && !has_failures {
-            let ratchet_path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
-            match UnsweptRatchet::load(root) {
-                Ok(mut ratchet) => {
-                    ratchet.update_suite(&suite, rep);
-                    if let Err(e) = std::fs::write(&ratchet_path, ratchet.format_text()) {
-                        errs.push(format!("cannot write {}: {e}", ratchet_path.display()));
-                    }
-                    let _ = writeln!(text, "updated {} [{suite}]", ratchet_path.display());
-                }
-                Err(e) => errs.push(e),
+        let ratchet_path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
+        if rec.suite_written {
+            if let Err(e) = std::fs::write(&ratchet_path, ratchet.format_text()) {
+                errs.push(format!("cannot write {}: {e}", ratchet_path.display()));
             }
+            let _ = writeln!(text, "updated {} [{suite}]", ratchet_path.display());
+        } else if is_full_conf {
+            let _ = writeln!(
+                text,
+                "not updating {} [{suite}]: the run had failures or did not sweep {} listed \
+                 test(s)",
+                ratchet_path.display(),
+                rec.not_swept.len()
+            );
         }
     }
     match UnsweptRatchet::load(root) {
@@ -981,16 +999,6 @@ fn keys_sweep_ratchet(
         // Every listed test must have been swept: a test skipped for want
         // of a tool (GCC 16 for `%{gcc_toolchain}`), failing, or gone would
         // otherwise drop out of the ratchet silently.
-        let selected: std::collections::BTreeMap<String, String> = results
-            .iter()
-            .map(|r| {
-                let outcome = match &r.reason {
-                    Some(why) => format!("{} ({why})", r.status.label()),
-                    None => r.status.label().to_owned(),
-                };
-                (r.name.clone(), outcome)
-            })
-            .collect();
         let missing = per_test_file.not_swept(arch, &conf_tests, &selected);
         if !missing.is_empty() {
             errs.extend(missing);

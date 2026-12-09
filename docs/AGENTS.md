@@ -109,7 +109,7 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    `tests/written_refs_census/keys-sweep-per-test.txt` in the same PR
    (and the `[conformance-keys-sweep <arch>]` ceilings in
    `unswept-ratchet.txt` if the totals rise). Either paste the lines the
-   failing CI shard prints (one sorted line per test), or run `cargo
+   failing aarch64 CI shard prints (one sorted line per test), or run `cargo
    xtask test --compiler <kiln> --written-ref-keys-sweep --update
    tests/conformance` on CI's toolchain (GCC 16.1 as `KILN_GCC`, libc++
    19 headers). Lowered counts may be re-recorded freely
