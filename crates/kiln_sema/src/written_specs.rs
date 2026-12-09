@@ -2093,13 +2093,18 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
-            // A dependent friend specialization named by an identifier
-            // the parse made no node for (§18.9.4 "Misses"); an
-            // operator-function-id has no entry to miss, and one the
-            // pattern matched (`f<int>(int)`) has its target there.
+            // A dependent friend specialization (identifier,
+            // operator-function-id, or literal-operator-id) the parse
+            // made no node for (§18.9.4 "Misses"); one the pattern
+            // matched (`f<int>(int)`) has its target there.
             if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
                 && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
-                && row.name.as_ident().is_some()
+                && (row.name.as_ident().is_some()
+                    || matches!(
+                        row.name.kind(),
+                        kiln_ast::names::DeclNameKind::Operator
+                            | kiln_ast::names::DeclNameKind::LiteralOperator
+                    ))
                 && !self.inst.stack.is_sfinae()
             {
                 self.note_written_spec_miss(
@@ -2251,7 +2256,7 @@ impl Sema<'_, '_> {
     /// row when the parked outcome carries a key, and records no
     /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
-        let x = self.ignore_parens(callee);
+        let x = self.addr_operand(callee);
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {
@@ -2831,34 +2836,122 @@ impl Sema<'_, '_> {
             let q = *self.ast.written_refs.get(qid);
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                 let bound = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(Some(ns)),
-                    Nns::NamespaceAlias { alias, .. } => Some(Some(alias)),
+                    Nns::Namespace { ns, .. } => Some((Some(ns), None)),
+                    Nns::NamespaceAlias { alias, .. } => Some((Some(alias), None)),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(Some(d)),
+                        Some((d, f)) => {
+                            let f =
+                                f.or_else(|| self.nns_using_shadow_for(&q, d, prefix_cls, None));
+                            Some((Some(d), f))
+                        }
                         None if self.ast.types.is_dependent(ty) => None,
-                        None => Some(None),
+                        None => Some((None, None)),
                     },
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
-                    Nns::Global => Some(None),
+                    Nns::Global => Some((None, None)),
                 };
-                if let Some(entity) = bound
+                if let Some((entity, found)) = bound
                     && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
                 {
                     self.note_attempted_written_lookup(qid);
                     self.note_verifier_carried_bound_qual(qid);
                     if let Some(k) = key {
-                        let prefix_cls =
-                            self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                         let qual_keys =
                             RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                        self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
                     }
                 }
             }
             link = q.qualifier;
             cur = self.ast.types.nns_prefix(c);
         }
+    }
+
+    /// Recovers the `UsingShadow` through which an unqualified dependent
+    /// qualifier component (`using typename T::In;` followed by `In::k`,
+    /// WP-4825, WP-4837) resolved to `entity`.
+    ///
+    /// Walks enclosing class specializations from innermost outward starting
+    /// at `spec` (if present), and—only if no enclosing class on that chain
+    /// declares `entity`'s name locally—falls back through active instantiation
+    /// frames (`inst.stack.frames`, innermost first, checking `f.entity` then
+    /// `f.template`) for callers where `spec` is `None` (such as
+    /// `note_written_spec_still_dependent_nns`).
+    ///
+    /// Lookup is tri-state (`Found` / `BlockedByLocalDecl` / `NotDeclared`):
+    /// encountering any class that declares `entity`'s name locally stops the
+    /// search immediately—returning `Some(shadow)` if a local `UsingShadow`
+    /// targets `entity`, or `None` without continuing to outer instantiation
+    /// frames if the local declaration is a non-shadow or shadows a different
+    /// target (`[basic.lookup.unqual]`, `[namespace.udecl]`). Direct, PCH, and
+    /// BMI replays therefore agree without transient side maps.
+    pub(crate) fn nns_using_shadow_for(
+        &self,
+        q: &kiln_ast::written_refs::WrittenRef,
+        entity: DeclId,
+        prefix_cls: Option<DeclId>,
+        spec: Option<DeclId>,
+    ) -> Option<DeclId> {
+        #[derive(Clone, Copy)]
+        enum ChainLookup {
+            Found(DeclId),
+            BlockedByLocalDecl,
+            NotDeclared,
+        }
+
+        if prefix_cls.is_some()
+            || q.qualifier.link() != QualLink::None
+            || q.flags & REF_MEMBER != 0
+            || q.is_pack_index_qualifier()
+        {
+            return None;
+        }
+        let name = self.ast.decls.get(entity).name();
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let target = self.ast.first(entity);
+        let lookup_chain = |start: DeclId| -> ChainLookup {
+            let mut cur = Some(start);
+            for _ in 0..16 {
+                let Some(d) = cur else { break };
+                if kiln_ast::assoc::is_class_kind(self.kind_of(d)) {
+                    let cls = self.ast.definition(d).unwrap_or(d);
+                    let local = self.ast.lookup_local(cls, name);
+                    if !local.is_empty() {
+                        return match local.iter().find(|&s| {
+                            self.kind_of(s) == DeclKind::UsingShadow
+                                && self.ast.first(self.ast.strip_shadow(s)) == target
+                        }) {
+                            Some(shadow) => ChainLookup::Found(shadow),
+                            None => ChainLookup::BlockedByLocalDecl,
+                        };
+                    }
+                }
+                cur = self.ast.decls.get(d).ctx();
+            }
+            ChainLookup::NotDeclared
+        };
+        if let Some(s) = spec {
+            match lookup_chain(s) {
+                ChainLookup::Found(shadow) => return Some(shadow),
+                ChainLookup::BlockedByLocalDecl => return None,
+                ChainLookup::NotDeclared => {}
+            }
+        }
+        for f in self.inst.stack.frames.iter().rev() {
+            for start in [f.entity, f.template] {
+                match lookup_chain(start) {
+                    ChainLookup::Found(shadow) => return Some(shadow),
+                    ChainLookup::BlockedByLocalDecl => return None,
+                    ChainLookup::NotDeclared => {}
+                }
+            }
+        }
+        None
     }
 
     /// The dependent components of entry `w`'s qualifier, paired from the
@@ -2875,22 +2968,27 @@ impl Sema<'_, '_> {
             // names something else now (§18.9.1).
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
-                let entity = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(ns),
-                    Nns::NamespaceAlias { alias, .. } => Some(alias),
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
+                let (entity, found) = match self.ast.types.nns_view(c) {
+                    Nns::Namespace { ns, .. } => (Some(ns), None),
+                    Nns::NamespaceAlias { alias, .. } => (Some(alias), None),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(d),
+                        Some((d, f)) => {
+                            let f = f.or_else(|| {
+                                self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec)
+                            });
+                            (Some(d), f)
+                        }
                         None if self.ast.types.is_dependent(ty) => return,
-                        None => None,
+                        None => (None, None),
                     },
                     // Still dependent: resolved by a later instantiation.
                     Nns::Identifier { .. } | Nns::Splice(_) => return,
-                    Nns::Global => None,
+                    Nns::Global => (None, None),
                 };
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
-                    let prefix_cls =
-                        self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
-                    self.push_written_spec(qid, keys, entity, None, prefix_cls);
+                    self.push_written_spec(qid, keys, entity, found, prefix_cls);
                 }
             }
             link = q.qualifier;

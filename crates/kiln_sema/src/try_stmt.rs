@@ -132,6 +132,7 @@ impl Sema<'_, '_> {
         }
         let spec = VarSpec::new().with_exception_var(true);
         let v = self.builder().var(h, ty, spec, None);
+        self.assign_local_index(v, ds);
         self.note_born_invalid(v);
         self.handler_type_locs.insert(v, type_loc);
         self.note_exception_decl_written_type(v, ds, d, loc, declared_ty, ty);

@@ -1526,6 +1526,13 @@ impl Sema<'_, '_> {
         }
         stat_step!("defaults");
         // §6.1 step 3: defaults, then completeness.
+        // Clang's `FinishTemplateArgumentDeduction` opens one
+        // `DeducedTemplateArgumentSubstitution` frame before filling defaults,
+        // carrying the pre-default `Deduced` list (with `Null` printed as
+        // `(no value)`), and locates default template argument instantiation at
+        // the function template declaration (`FunctionTemplate->getLocation()`).
+        let deduced_frame_args = self.ast.types.arg_list(&d.args);
+        let ft_loc = self.decl_loc(self.ast.latest(ft));
         let mut defaulted = false;
         for (j, &p) in params.iter().enumerate() {
             // An expanded parameter pack needs one argument per element
@@ -1558,7 +1565,7 @@ impl Sema<'_, '_> {
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
                         ft,
-                        Some(shown),
+                        Some(deduced_frame_args),
                         loc,
                         &mut held,
                         true,
@@ -1616,7 +1623,7 @@ impl Sema<'_, '_> {
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
                         ft,
-                        Some(shown),
+                        Some(deduced_frame_args),
                         loc,
                         &mut held,
                         true,
@@ -1674,7 +1681,7 @@ impl Sema<'_, '_> {
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
                         ft,
-                        Some(shown),
+                        Some(deduced_frame_args),
                         loc,
                         &mut held,
                         true,
@@ -1722,12 +1729,12 @@ impl Sema<'_, '_> {
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::DeducedArgSubstitution,
                 ft,
-                Some(shown),
+                Some(deduced_frame_args),
                 loc,
                 &mut held,
                 true,
                 Some(dscope),
-                |s| s.default_template_arg(ft, depth, p, def, loc, &prior),
+                |s| s.default_template_arg(ft, depth, p, def, ft_loc, &prior),
             );
             match r {
                 None => {

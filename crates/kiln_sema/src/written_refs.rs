@@ -759,34 +759,50 @@ impl Sema<'_, '_> {
         // The definition lookup's kind: the entry's syntax.
         let how = WrittenRef { entity: Some(self.ast.tu), ..r }.default_how();
         let n = *self.ast.exprs.get(x);
-        let (decls, found, naming, mut flags) = match n.kind() {
-            ExprKind::UnresolvedLookupExpr => {
-                let decls = self.ast.unresolved_decls(x);
-                let extra = self.ovl.ule_found.get(&x);
-                let found: Vec<DeclId> = decls
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &d)| {
-                        extra
-                            .and_then(|f| f.found.get(i).copied())
-                            .filter(|&f| f != d)
-                            .or_else(|| self.ast.unresolved_shadow(x, i))
-                            .unwrap_or(d)
-                    })
-                    .collect();
-                let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
-                (decls, found, extra.and_then(|f| f.naming), adl)
-            }
-            ExprKind::MemberExpr => {
-                let Some(m) = self.ovl.members.get(&x) else { return };
-                (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
-            }
-            ExprKind::CXXDependentScopeMemberExpr => {
-                let Some((f, class)) = self.written_member_found(&r, x) else { return };
-                (f.decls, f.found, f.naming.or(Some(class)), 0)
-            }
-            _ => return,
-        };
+        let (decls, found, naming, mut flags) =
+            match n.kind() {
+                ExprKind::UnresolvedLookupExpr => {
+                    let decls = self.ast.unresolved_decls(x);
+                    let extra = self.ovl.ule_found.get(&x);
+                    let found: Vec<DeclId> = decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| {
+                            extra
+                                .and_then(|f| f.found.get(i).copied())
+                                .filter(|&f| f != d)
+                                .or_else(|| self.ast.unresolved_shadow(x, i))
+                                .unwrap_or(d)
+                        })
+                        .collect();
+                    let adl = if n.aux() != 0 { FOUND_ADL } else { 0 };
+                    (decls, found, extra.and_then(|f| f.naming), adl)
+                }
+                ExprKind::MemberExpr => {
+                    let Some(m) = self.ovl.members.get(&x) else { return };
+                    (m.decls.clone(), m.found.clone(), Some(m.naming), 0)
+                }
+                ExprKind::CXXDependentScopeMemberExpr => {
+                    let dep_found = self.ast.dependent_member_found(x);
+                    if dep_found.is_empty() {
+                        let Some((f, class)) = self.written_member_found(&r, x) else { return };
+                        (f.decls, f.found, f.naming.or(Some(class)), 0)
+                    } else {
+                        let decls: Vec<DeclId> =
+                            dep_found.iter().map(|&f| self.ast.strip_shadow(f)).collect();
+                        let owner =
+                            self.ast.templates.dependent_using_owner.get(x).copied().or_else(
+                                || dep_found.first().and_then(|&f| self.decl_class_owner(f)),
+                            );
+                        (decls, dep_found, owner, 0)
+                    }
+                }
+                ExprKind::DependentScopeDeclRefExpr => {
+                    let Some((f, class)) = self.written_scope_ref_found(x) else { return };
+                    (f.decls, f.found, Some(class), FOUND_DEPENDENT_BASE)
+                }
+                _ => return,
+            };
         if naming.is_some_and(|c| !self.member_lookup_final(c, &decls, &found)) {
             flags |= FOUND_DEPENDENT_BASE;
         }
@@ -869,6 +885,38 @@ impl Sema<'_, '_> {
             self.current_member_lookup(bt, arrow, qual, name)?
         };
         if found.decls.is_empty() && self.has_dependent_bases_in(class, 0) {
+            return None;
+        }
+        Some((found, class))
+    }
+
+    /// What the class member lookup at the definition found for a deferred
+    /// qualified inherited-member `DependentScopeDeclRefExpr` `x` (such as
+    /// `Small::arg`, `Small::smf()`, `&Small::field`, `WithBase<T>::template
+    /// f<T>()`, `Small::Sub::sub_arg`, or `Small::operator+`; spec/ast.md
+    /// §18.12, WP-4801). `None` when `x` names a member of an unknown
+    /// specialization (dependent qualifier, unentered dependent member class,
+    /// dependent conversion-function-id, or name not found in non-dependent
+    /// bases).
+    fn written_scope_ref_found(&self, x: ExprId) -> Option<(crate::lookup::Found, DeclId)> {
+        let n = self.ast.exprs.get(x);
+        let nns = NnsId::try_new(n.a())?;
+        let name = self.ast.dependent_scope_ref_name(x);
+        if name == DeclName::EMPTY || self.is_dependent_conversion_name(name) {
+            return None;
+        }
+        if !self.nns_traverses_dependent_base_inherited(nns, name) {
+            return None;
+        }
+        let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return None };
+        let class = self.nns_current_instantiation(ty).or_else(|| self.ast.types.as_record(ty))?;
+        if self.is_unentered_dependent_member_qualifier(class)
+            || self.is_unentered_dependent_enum(class)
+        {
+            return None;
+        }
+        let found = self.lookup_qualified_dn(class, name, crate::lookup::LookupKind::Ordinary);
+        if found.decls.is_empty() || self.finds_member_dependent_using(&found) {
             return None;
         }
         Some((found, class))
@@ -4864,12 +4912,7 @@ impl Sema<'_, '_> {
     /// out-of-line declarator qualifier scope (`S::f`), so the parameter stays
     /// pending until a real declaration claims it (spec/ast.md §18.3.2).
     fn proto_param_initial_owner(&self) -> Option<DeclId> {
-        let mut ctx = self.written_holder_ctx();
-        for dr in self.declarator_records.iter().rev() {
-            if ctx == dr.ctx {
-                ctx = dr.saved_ctx;
-            }
-        }
+        let ctx = self.written_holder_ctx();
         kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(self.kind_of(ctx))
             .then_some(ctx)
     }
@@ -5012,15 +5055,28 @@ impl Sema<'_, '_> {
     }
 
     /// The holder a name recorded now gets before any claim (spec/ast.md
-    /// §18.3): the lexical context, where a requires-expression's parameter
-    /// scope, which is not a declaration a reader names, gives its names to
-    /// the context around it.
+    /// §18.3): the lexical context, unwinding any active out-of-line
+    /// declarator qualifier scope (`S::f`, entered for lookup only and not
+    /// lexically enclosing the declarator) and any requires-expression
+    /// parameter scope (which is not a declaration a reader names).
     pub(crate) fn written_holder_ctx(&self) -> DeclId {
         let mut ctx = self.ctx;
-        while self.kind_of(ctx) == DeclKind::RequiresExprBody
-            && let Some(c) = self.ast.decls.get(ctx).ctx()
-        {
-            ctx = c;
+        let mut dr_len = self.declarator_records.len();
+        loop {
+            if self.kind_of(ctx) == DeclKind::RequiresExprBody
+                && let Some(c) = self.ast.decls.get(ctx).ctx()
+            {
+                ctx = c;
+                continue;
+            }
+            if let Some(pos) =
+                self.declarator_records[..dr_len].iter().rposition(|dr| dr.ctx == ctx)
+            {
+                ctx = self.declarator_records[pos].saved_ctx;
+                dr_len = pos;
+                continue;
+            }
+            break;
         }
         ctx
     }
