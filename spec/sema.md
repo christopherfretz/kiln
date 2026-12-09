@@ -3370,11 +3370,21 @@ instantiation unless stated.
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
   fallbacks. An alias template-id checks the availability of the alias
-  declaration, including cached substitutions and instantiated member
-  aliases (WP-4486). While parsing an alias template's own type-id, uses of
+  declaration—including `[[deprecated]]`, `__attribute__((unavailable))`,
+  and platform `availability`, across cached substitutions, substituted
+  dependent template-ids, and instantiated member aliases (WP-4486,
+  WP-4849). While parsing an alias template's own type-id, uses of
   another alias template are diagnosed when substitution revisits them.
   An alias type-id whose substitution checks availability is substituted
-  again at each use because the use context can suppress the diagnostic.
+  again at each use because the use context can suppress the diagnostic;
+  non-function declaration delay points defer warnings produced outside
+  SFINAE and diagnostic captures when the active stack consists solely of
+  translation-unit or namespace-scope alias-template frames
+  (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang's
+  `DeclContext::isFileContext`), leaving member `using`
+  alias-declarations, member alias templates, and `LinkageSpec`/`Export`
+  alias templates undelayed with their instantiation notes (WP-4835,
+  WP-4849).
   A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
@@ -4832,15 +4842,23 @@ instantiation unless stated.
     `BuildMemberReferenceExpr`, WP-203). Unlike clang, a non-dependent
     use in a template is not diagnosed again at instantiation (nor is
     a non-dependent discarded nodiscard call).
-    Type names warn too (WP-297, `deprecated.rs`): a class, enumeration,
-    typedef or alias named as a type (`check_type_name_access`), an
+    Type names warn too (WP-297, WP-4855, `deprecated.rs`): a class,
+    enumeration, typedef or alias named as a type (`check_type_name_access`),
+    a `using enum` declarator's enumeration or alias (`act_on_using_enum`,
+    `act_on_using_enum_type`, at namespace, class, and block scope, before
+    enum/completeness checks; `class.rs` closes a member declaration's
+    deprecation delay point before `parse_using`), an
     elaborated-type-specifier that refers to a class, a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
     instantiation notes), and at clang compat 22 only a dependent member
     type `typename T::X` substituted to a deprecated or unavailable
     member type (`TypeView::DependentName`, WP-4835; clang 19 does not
-    warn on `typename T::X`). The deprecation is the decl's own attribute
+    warn on `typename T::X`). A non-dependent `typename NNS::id`
+    (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
+    access-checked and diagnoses deprecation/availability only at
+    `-fclang-compat>=22` (matching clang 19 vs clang 22's
+    `CheckTypenameType`). The deprecation is the decl's own attribute
     (on any redeclaration), else an undeclared specialization's
     pattern's (an explicit or partial specialization has its own class-head
     attributes); a typedef/alias looks through to its class or enum and
@@ -4854,30 +4872,65 @@ instantiation unless stated.
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
     deprecated context: the current context or any enclosing semantic
     context is deprecated (clang `ShouldDiagnoseAvailabilityInContext`).
-    Warnings for uses in a declaration's decl-specifiers, declarator and
-    initializer wait for that declaration (clang's delayed
+    Warnings for uses in a declaration's template-head, decl-specifiers,
+    declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
     point, and the parser opens one alone around a member-declaration's
-    decl-specifiers and first declarator (`begin_delayed_deprecation`,
-    after leader forms such as member `using` alias-declarations);
-    they are dropped when the declared entity is deprecated or in a
-    deprecated context, discarded with a dropped access delay point
-    (specialization class-head arguments), and otherwise join the
+    template-head, decl-specifiers and first declarator
+    (`begin_delayed_deprecation`, reused across the templated member
+    declaration so template-head uses are checked against the declared
+    member, and closed before a member `using` declaration), while
+    `enter_member_depr_init` wraps in-place static member
+    initializers without making class members module-exposure owners
+    (WP-4854); they are dropped when the declared entity is deprecated or in a deprecated
+    context, discarded with a dropped access delay point (specialization
+    class-head arguments), or discarded when a template head belongs to
+    an alias template (`drop_delayed_deprecations_to` /
+    `end_delayed_access_drop_deprecation_to`, matching clang's
+    `ParseDeclarationStartingWithTemplate` never completing its
+    `ParsingDeclRAIIObject` for alias templates while still running
+    delayed access checks per `[class.access]/1`, `/4`,
+    `[class.access.general]/4`; dependent deprecated uses in an alias
+    template still diagnose at instantiation), and otherwise join the
     enclosing point. Delay applies outside instantiation and inside pure
-    translation-unit / namespace-scope alias-template frames at a
-    non-function declaration delay point (`DeclKind::TranslationUnit |
-    DeclKind::Namespace`, matching clang `DeclContext::isFileContext`;
-    member `using` alias-declarations, member alias templates, and alias
-    templates directly inside `LinkageSpec` (`extern "C++" { ... }`) or
-    `Export` (`export ...` / `export { ... }`) blocks are not delayed,
-    and the same pure file-scope alias guard gates `depr_init`
-    suppression during variable initializers, matching clang; WP-4835,
-    WP-4861). Warnings emitted inside an
+    translation-unit / namespace-scope alias-template frames
+    (`DeclKind::TranslationUnit | DeclKind::Namespace`, matching clang
+    `DeclContext::isFileContext`; member `using` alias-declarations,
+    member alias templates, and alias templates directly inside
+    `LinkageSpec` (`extern "C++" { ... }`) or `Export` (`export ...` /
+    `export { ... }`) blocks are not delayed, matching clang; WP-4835)
+    and variable-template declaration instantiations
+    (`VarTemplateInstantiation`, matching clang
+    `BuildVariableInstantiation`; WP-4850) at an active declaration delay
+    point: non-function decl-specifiers/declarators, block-scope and
+    `for`-init declarations starting with a cv-qualifier (`const`,
+    `volatile`, `restrict`), storage-class specifier (`static`, `extern`,
+    `thread_local`, `register`, `mutable`), `inline`, `constexpr`,
+    `constinit`, `typedef`, or `signed`/`unsigned`/`short`/`long` when
+    the next token is not `(` (known gap, WP-4903: other leading
+    type-specifier keywords such as `int`, `char`, `bool`, `double`,
+    `void`, or `struct` are not yet delayed at block / `for`-init scope
+    and currently emit an extra alias note that clang omits), and
+    in-place variable / static-member
+    initializers (`begin_delayed_init_deprecation` /
+    `end_delayed_deprecation_to`, including lambda expressions nested
+    within an initializer while resetting across non-lambda local
+    classes; WP-4850); the same frame guard gates both initializer
+    suppressions (`in_depr_init_context`, WP-4861): a namespace-scope
+    variable initializer and an in-class static data member initializer
+    (WP-4854) each suppress a warning only when every active template
+    frame is delayable, so a deprecated use reached through a dependent
+    member, `extern "C++"`, or `export` alias template inside a
+    `[[deprecated]]` static member initializer still warns, as clang 19
+    and 22 do. Warnings emitted inside an
     alias-template frame are marked `allow_duplicate` so repeated uses at
     the alias's `using` location each warn (while `availability_checked`
     keeps the alias uncached), and availability warnings are skipped
     during `-fkiln-written-ref-keys` canonical-root replay
     (`replaying_alias_root`) so keys-on and keys-off diagnostics agree.
+    `warn_alias_template_availability` checks `[[deprecated]]` and
+    `__attribute__((unavailable))` on alias template patterns on all
+    targets (not only targets with an availability platform).
     Namespaces (WP-303, [dcl.attr.deprecated]/4, [namespace.def]/1):
     `act_on_namespace_attrs` attaches a namespace definition's
     attributes (both positions, `namespace [[a]] N [[b]] {`) to that
@@ -5843,7 +5896,12 @@ instantiation unless stated.
     evaluated: a message whose evaluation would throw, read a null
     pointer or call a non-constexpr function is fine, and a consteval
     call in it is not an immediate invocation (the parser builds the
-    message in a constant-evaluated context, `parse_constant_expr`).
+    message in a constant-evaluated context, `parse_constant_expr`,
+    recording pattern calls in `ImmState::pattern_const_eval_calls`,
+    template substitution keeps `sa.message` in `enter_constant_evaluated`
+    in `Substituter::static_assert_decl`, and `static_assert_message_parts`
+    synthesizes `size()`/`data()` probe calls in `enter_constant_evaluated`;
+    WP-4927).
     This follows the standard and GCC 16.1. **Deviation from clang 19
     and 22**, which evaluate such a message and report
     `sema_static_assert_message_not_constant` as an error by default:
@@ -8063,6 +8121,31 @@ under its own name, the same signature, gating and codegen
   arguments), by unary `&`, and by an expression statement (which then
   gets no unused-result warning). The expression recovers as an error
   expression.
+- **Non-addressable `std` builtins** ([namespace.std]/6; WP-4929):
+  the seven single-parameter namespace-scope functions directly in
+  `::std` (through inline namespaces and linkage specifications) that
+  clang recognizes as standard-library builtins (`addressof`,
+  `__addressof`, `as_const`, `forward`, `forward_like`, `move`, and
+  `move_if_noexcept`, unless disabled by `-fno-builtin`,
+  `-ffreestanding`, or `-fno-builtin-std-<name>`) may only be directly
+  called (through parentheses; `act_on_call` decays them directly).
+  The three-argument `<algorithm>` `std::move` and other multi-parameter
+  or variadic declarations are unaffected; for template specializations
+  of `move`, `move_if_noexcept`, and `forward`, a reference return type
+  whose pattern return type is not a top-level placeholder (`auto` /
+  `decltype(auto)`) is required, matching clang. Deleted overloads remain
+  diagnosed as deleted functions. Any
+  other use (`&`, implicit function-to-pointer decay, reference binding,
+  casts, binary/conditional operands, non-type template arguments,
+  discarded expressions, and non-template or parenthesized unevaluated
+  operands) reports `taking address of non-addressable standard library
+  function` (`sema_address_of_non_addressable_std_fn`, hard error and
+  SFINAE failure from C++20) or `taking address of non-addressable
+  standard library function is incompatible with C++20`
+  (`sema_cxx20_compat_address_of_non_addressable_std_fn`,
+  `-Wc++20-compat` warning before C++20, allowing the expression to
+  proceed).
+  Tests: `namespace.std/p6-non-addressable-std-*.cpp`.
 - **Evaluation:** the Oven answers `true` in a manifestly
   constant-evaluated context and `false` otherwise (spec/oven.md);
   codegen emits `i1 false` (spec/codegen.md).
@@ -10140,7 +10223,38 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   flagged `immediate-escalating` (an address taken outside an immediate
   invocation, not an invocation's callee) escalates the instantiation
   too (`recheck_shared_ref`, reason "evaluates the address of"); clang
-  19 neither escalates nor diagnoses it. An error taking the address of
+  19 neither escalates nor diagnoses it. A shared `DeclRefExpr` not
+  flagged in the pattern, not a direct call callee (unwrapping implicit
+  casts, parentheses, and unary `&` via `unwrap_call_callee`, matching
+  `act_on_call` and clang's `Expr::getReferencedDeclOfCallee`), not inside
+  a shared `ConstantExpr`, and not deferred as a retargetable root is
+  checked with `note_shared_immediate_ref` *after* `mark_function_referenced`
+  has instantiated (and potentially escalated) its target (WP-4844), so
+  non-root `&a<int>` / `a<int>` / `&S::m<int>`, deferred `consteval`
+  template-ids, and escalating class-template members are diagnosed or
+  escalate the enclosing immediate-escalating instantiation; shared
+  pattern nodes tracked in `ImmPending::shared_refs` never have
+  `IMMEDIATE_ESCALATING` mutated on them so every specialization of the
+  template escalates. Direct callees are tracked in an `FxHashSet` for
+  O(N) lookup, and any outermost bare shared call whose callee escalated
+  to an immediate function during `mark_function_referenced` is evaluated
+  as an immediate invocation (`recheck_shared_call`) unless the pattern
+  call was already built inside an immediate function context or manifestly
+  constant-evaluated operand (`ImmState::pattern_const_eval_calls`,
+  recorded in `check_immediate_invocation` and persisted in PCH snapshots
+  and BMI images via `COLD_PATTERN_CONST_EVAL`; WP-4927), in which case
+  its subtree is skipped for immediate-invocation and immediate-reference
+  rechecks (the enclosing constant expression evaluates it if and only if
+  that branch is reached). Likewise, a variable
+  whose initializer folds to a non-consteval-only constant initializer
+  (`fold_immediate_init`, covering `constexpr`, static/thread-storage,
+  reference, and `const` non-volatile integral/enum locals) clears
+  pending `bad_refs` as a manifestly constant-evaluated context
+  ([expr.const]/15, /17); `extend_temporaries` runs before
+  `act_on_full_expr_at` in `act_on_init_in` so constant-initialization
+  folding sees each lifetime-extended temporary's storage duration and
+  `LifetimeExtendedTemporary` declaration ([class.temporary]/6,
+  WP-4895). An error taking the address of
   an escalated function (`sema_immediate_address`) carries the reason
   note after `declared here`, as clang's `DiagnoseImmediateEscalatingReason`. A `ConstantExpr` is substituted
   through to its operand and re-wrapped by the rebuilt call. A shared

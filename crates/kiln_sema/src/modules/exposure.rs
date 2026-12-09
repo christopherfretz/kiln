@@ -234,7 +234,7 @@ impl Sema<'_, '_> {
             ctx = p;
         }
         if self.depr_init.is_none()
-            && self.depr_points.last() == Some(&ctx)
+            && self.depr_points.last().map(|&(c, ..)| c) == Some(ctx)
             && !self.kind_of(ctx).is_function()
             && self.module_exposure_purview()
             && self.is_tu_local_entity(d)

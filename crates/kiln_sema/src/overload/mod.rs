@@ -470,11 +470,6 @@ pub(crate) struct OverloadScratch {
     /// keeps such an operand an overload set, which a candidate note
     /// and an assignment's diagnostic name.
     pub template_id_refs: kiln_source::fx::FxHashMap<kiln_ast::ExprId, kiln_ast::ExprId>,
-    /// Of [`Self::template_id_refs`], the ones whose resolution alone
-    /// queued the specialization's definition for instantiation: the
-    /// specialization, withdrawn when the target re-resolves the
-    /// template-id to another ([`Sema::retarget_template_id`]).
-    pub template_id_queued: kiln_source::fx::FxHashMap<kiln_ast::ExprId, DeclId>,
     /// Of [`Self::template_id_refs`], the early resolutions that numbered
     /// lambdas in their templates' signatures: per numbering key, the
     /// last number before the resolution and the one its resolutions
