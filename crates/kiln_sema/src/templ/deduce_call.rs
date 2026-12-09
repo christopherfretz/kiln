@@ -561,13 +561,18 @@ impl Sema<'_, '_> {
         self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
-        let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        let (key, memo_hit, droppable) =
+            self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
         if let Some(k) = key {
             self.note_selection_attempt_key(k);
         }
         if r.is_err() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
+            let dropped = key.is_none() && droppable;
             self.record_discarded_attempt(lookup, key, caller, memo_hit, was_repeat);
+            if dropped {
+                self.note_dropped_attempt(SubstKind::Deduction, ft_first, caller, loc);
+            }
         }
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());
@@ -596,21 +601,32 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Closes the deduction's key scope: the key it committed or matched,
+    /// whether that was a memoised repeat, and whether a failure without a
+    /// key would be a dropped attempt ([`Sema::key_scope_droppable`]).
     fn finish_deduction_scope(
         &mut self,
         dscope: &DeductionScope,
         succeeded: bool,
         lookup: Option<&crate::written_specs::WrittenLookupAttempt>,
-    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool) {
+    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool, bool) {
         let Some(id) = dscope.scope else {
-            return (None, false);
+            return (None, false, false);
         };
         if succeeded {
             let _ = self.close_deduction_key(id, DeductionClose::Succeeded);
-            return (None, false);
+            return (None, false, false);
         }
         let reached = lookup.map_or(&[][..], |a| a.occurrences.as_slice());
         let stable = self.ast.exprs.lambdas.len() == dscope.lambdas;
+        let args = match dscope.outcome {
+            Some(
+                DeductionScopeOutcome::Failed { args, .. }
+                | DeductionScopeOutcome::Rejected { args, .. },
+            ) => Some(args),
+            Some(DeductionScopeOutcome::Aborted) | None => None,
+        };
+        let droppable = args.is_some() && self.key_scope_droppable(id, stable, args);
         match dscope.outcome {
             Some(DeductionScopeOutcome::Failed { args, step, index, reason, memo_spec }) => (
                 self.close_deduction_key(
@@ -627,6 +643,7 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
+                droppable,
             ),
             Some(DeductionScopeOutcome::Rejected { args, step, index, memo_spec }) => (
                 self.close_deduction_key(
@@ -642,10 +659,11 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
+                droppable,
             ),
             Some(DeductionScopeOutcome::Aborted) | None => {
                 let _ = self.close_deduction_key(id, DeductionClose::Aborted);
-                (None, false)
+                (None, false, false)
             }
         }
     }

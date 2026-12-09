@@ -1,0 +1,74 @@
+tok if expect-eq-chain.cpp:926/2:b0
+tok ( expect-eq-chain.cpp:926/2:b1
+tok const expect-eq-chain.cpp:926/2:b2
+tok AssertionResult expect-eq-chain.cpp:926/2:b3
+tok gtest_ar expect-eq-chain.cpp:926/2:b4
+tok = expect-eq-chain.cpp:926/2:b5
+tok ( expect-eq-chain.cpp:926/2:b6
+tok CmpHelperEQ expect-eq-chain.cpp:926/2:a0@b7[0]<expect-eq-chain.cpp:926/1:a0@b2[0]<expect-eq-chain.cpp:926:b2
+tok ( expect-eq-chain.cpp:926/2:a0@b7[1]<expect-eq-chain.cpp:926/1:b3
+tok "v1" expect-eq-chain.cpp:926/2:a0@b7[2]<expect-eq-chain.cpp:926/1:str(b4..b5)
+tok , expect-eq-chain.cpp:926/2:a0@b7[3]<expect-eq-chain.cpp:926/1:b6
+tok "v2" expect-eq-chain.cpp:926/2:a0@b7[4]<expect-eq-chain.cpp:926/1:str(b7..b8)
+tok , expect-eq-chain.cpp:926/2:a0@b7[5]<expect-eq-chain.cpp:926/1:b9
+tok v1 expect-eq-chain.cpp:926/2:a0@b7[6]<expect-eq-chain.cpp:926/1:a1@b10[0]<expect-eq-chain.cpp:926:a0@b4[0]<expect-eq-chain.cpp:936
+tok , expect-eq-chain.cpp:926/2:a0@b7[7]<expect-eq-chain.cpp:926/1:b11
+tok v2 expect-eq-chain.cpp:926/2:a0@b7[8]<expect-eq-chain.cpp:926/1:a2@b12[0]<expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940
+tok ) expect-eq-chain.cpp:926/2:a0@b7[9]<expect-eq-chain.cpp:926/1:b13
+tok ) expect-eq-chain.cpp:926/2:b8
+tok ) expect-eq-chain.cpp:926/2:b9
+tok ; expect-eq-chain.cpp:926/2:b10
+tok else expect-eq-chain.cpp:926/2:b11
+tok fail_here expect-eq-chain.cpp:926/2:a1@b12[0]<expect-eq-chain.cpp:926/1:b15
+tok ( expect-eq-chain.cpp:926/2:a1@b12[1]<expect-eq-chain.cpp:926/1:b16
+tok ) expect-eq-chain.cpp:926/2:a1@b12[2]<expect-eq-chain.cpp:926/1:b17
+def expect-eq-chain.cpp:604 GTEST_ASSERT_(expression, on_failure) file dir expect-eq-chain.cpp:596..expect-eq-chain.cpp:714 = if ( const AssertionResult gtest_ar = ( expression ) ) ; else on_failure
+param expect-eq-chain.cpp:604 0 expression expect-eq-chain.cpp:618 uses b7:plain
+param expect-eq-chain.cpp:604 1 on_failure expect-eq-chain.cpp:630 uses b12:plain
+def expect-eq-chain.cpp:723 EXPECT_PRED_FORMAT2(pred_format, v1, v2) file dir expect-eq-chain.cpp:715..expect-eq-chain.cpp:825 = GTEST_ASSERT_ ( pred_format ( # v1 , # v2 , v1 , v2 ) , fail_here ( ) )
+param expect-eq-chain.cpp:723 0 pred_format expect-eq-chain.cpp:743 uses b2:plain
+param expect-eq-chain.cpp:723 1 v1 expect-eq-chain.cpp:756 uses b5:str b10:plain
+param expect-eq-chain.cpp:723 2 v2 expect-eq-chain.cpp:760 uses b8:str b12:plain
+def expect-eq-chain.cpp:834 EXPECT_EQ(val1, val2) file dir expect-eq-chain.cpp:826..expect-eq-chain.cpp:900 = EXPECT_PRED_FORMAT2 ( CmpHelperEQ , val1 , val2 )
+param expect-eq-chain.cpp:834 0 val1 expect-eq-chain.cpp:844 uses b4:plain
+param expect-eq-chain.cpp:834 1 val2 expect-eq-chain.cpp:850 uses b6:plain
+exp expect-eq-chain.cpp:926 EXPECT_EQ def expect-eq-chain.cpp:834 end expect-eq-chain.cpp:942 args a0=expect-eq-chain.cpp:936..expect-eq-chain.cpp:938/1 a1=expect-eq-chain.cpp:940..expect-eq-chain.cpp:942/1
+exp expect-eq-chain.cpp:926/1 EXPECT_PRED_FORMAT2 def expect-eq-chain.cpp:723 name expect-eq-chain.cpp:926:b0 parent expect-eq-chain.cpp:926 end expect-eq-chain.cpp:926:b7 args a0=expect-eq-chain.cpp:926:b2..expect-eq-chain.cpp:926:b3/1 a1=expect-eq-chain.cpp:926:a0@b4[0]<expect-eq-chain.cpp:936..expect-eq-chain.cpp:926:a0@b4<expect-eq-chain.cpp:938/1 a2=expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940..expect-eq-chain.cpp:926:a1@b6<expect-eq-chain.cpp:942/1
+exp expect-eq-chain.cpp:926/2 GTEST_ASSERT_ def expect-eq-chain.cpp:604 name expect-eq-chain.cpp:926/1:b0 parent expect-eq-chain.cpp:926/1 end expect-eq-chain.cpp:926/1:b18 args a0=expect-eq-chain.cpp:926/1:a0@b2[0]<expect-eq-chain.cpp:926:b2..expect-eq-chain.cpp:926/1:b14/10 a1=expect-eq-chain.cpp:926/1:b15..expect-eq-chain.cpp:926/1:b18/3
+made expect-eq-chain.cpp:926/1:str(b4..b5) "v1" arg 1
+made expect-eq-chain.cpp:926/1:str(b7..b8) "v2" arg 2
+record complete
+fate expect-eq-chain.cpp:646 if exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b0
+fate expect-eq-chain.cpp:649 ( exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b1
+fate expect-eq-chain.cpp:650 const exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b2
+fate expect-eq-chain.cpp:656 AssertionResult exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b3
+fate expect-eq-chain.cpp:672 gtest_ar exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b4
+fate expect-eq-chain.cpp:681 = exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b5
+fate expect-eq-chain.cpp:683 ( exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b6
+fate expect-eq-chain.cpp:694 ) exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b8
+fate expect-eq-chain.cpp:695 ) exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b9
+fate expect-eq-chain.cpp:697 ; exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b10
+fate expect-eq-chain.cpp:699 else exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:b11
+fate expect-eq-chain.cpp:768 GTEST_ASSERT_ exp expect-eq-chain.cpp:926/1 invoked expect-eq-chain.cpp:926/2
+fate expect-eq-chain.cpp:781 ( exp expect-eq-chain.cpp:926/1 invoked expect-eq-chain.cpp:926/2
+fate expect-eq-chain.cpp:793 ( exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a0@b7[1]<expect-eq-chain.cpp:926/1:b3
+fate expect-eq-chain.cpp:797 , exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a0@b7[3]<expect-eq-chain.cpp:926/1:b6
+fate expect-eq-chain.cpp:802 , exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a0@b7[5]<expect-eq-chain.cpp:926/1:b9
+fate expect-eq-chain.cpp:806 , exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a0@b7[7]<expect-eq-chain.cpp:926/1:b11
+fate expect-eq-chain.cpp:810 ) exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a0@b7[9]<expect-eq-chain.cpp:926/1:b13
+fate expect-eq-chain.cpp:811 , exp expect-eq-chain.cpp:926/1 invoked expect-eq-chain.cpp:926/2
+fate expect-eq-chain.cpp:813 fail_here exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a1@b12[0]<expect-eq-chain.cpp:926/1:b15
+fate expect-eq-chain.cpp:822 ( exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a1@b12[1]<expect-eq-chain.cpp:926/1:b16
+fate expect-eq-chain.cpp:823 ) exp expect-eq-chain.cpp:926/1 delivered expect-eq-chain.cpp:926/2:a1@b12[2]<expect-eq-chain.cpp:926/1:b17
+fate expect-eq-chain.cpp:824 ) exp expect-eq-chain.cpp:926/1 invoked expect-eq-chain.cpp:926/2
+fate expect-eq-chain.cpp:856 EXPECT_PRED_FORMAT2 exp expect-eq-chain.cpp:926 invoked expect-eq-chain.cpp:926/1
+fate expect-eq-chain.cpp:875 ( exp expect-eq-chain.cpp:926 invoked expect-eq-chain.cpp:926/1
+fate expect-eq-chain.cpp:876 CmpHelperEQ exp expect-eq-chain.cpp:926 delivered expect-eq-chain.cpp:926/2:a0@b7[0]<expect-eq-chain.cpp:926/1:a0@b2[0]<expect-eq-chain.cpp:926:b2
+fate expect-eq-chain.cpp:887 , exp expect-eq-chain.cpp:926 invoked expect-eq-chain.cpp:926/1
+fate expect-eq-chain.cpp:893 , exp expect-eq-chain.cpp:926 invoked expect-eq-chain.cpp:926/1
+fate expect-eq-chain.cpp:899 ) exp expect-eq-chain.cpp:926 invoked expect-eq-chain.cpp:926/1
+fate expect-eq-chain.cpp:936 v1 stringized expect-eq-chain.cpp:926/1:str(b4..b5)
+fate expect-eq-chain.cpp:936 v1 delivered expect-eq-chain.cpp:926/2:a0@b7[6]<expect-eq-chain.cpp:926/1:a1@b10[0]<expect-eq-chain.cpp:926:a0@b4[0]<expect-eq-chain.cpp:936
+fate expect-eq-chain.cpp:940 v2 stringized expect-eq-chain.cpp:926/1:str(b7..b8)
+fate expect-eq-chain.cpp:940 v2 delivered expect-eq-chain.cpp:926/2:a0@b7[8]<expect-eq-chain.cpp:926/1:a2@b12[0]<expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940
+fates-check received 79 written 88 unrecorded 0 mismatches 0
