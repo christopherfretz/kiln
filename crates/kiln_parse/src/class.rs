@@ -31,6 +31,7 @@ use crate::decl::{is_deduction_guide, is_untyped_special};
 use crate::fp_pragma::FpAt;
 use crate::keywords::Kw;
 use crate::parser::{Parser, quote};
+use crate::templ::TemplateDeclKind;
 
 /// Saved tokens, their deferred preprocessor events (keyed by local token
 /// index in `toks`), and the location of the `Eof` sentinel that ends their
@@ -2076,6 +2077,7 @@ impl Parser<'_, '_> {
         if !self.stack_ok() || self.parse_member_declaration_leader() {
             return;
         }
+        let ds_depr_mark = self.s.delayed_deprecation_mark();
         let begin = self.ext_begin();
         let specs_pos = self.pos();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
@@ -2095,9 +2097,15 @@ impl Parser<'_, '_> {
         }
         let mut tmpl_group = self.template_group(tmpl_kind);
         if self.at(Punct::Semi) {
+            if ds.tag.is_some() && tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                self.s.discard_delayed_deprecations_since(ds_depr_mark);
+            }
             self.prohibit_friend_lead_attrs(&mut ds);
             self.bump();
             let d = self.act_on_member_decl_spec_only(&ds);
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, d);
+            }
             let group = Self::ext_group(&ds, d.as_slice());
             self.ext_finish(&group, begin);
             return;
@@ -2115,6 +2123,10 @@ impl Parser<'_, '_> {
         let mut group = self.s.group_after_specifiers(self.member_ref_mark);
         let mut ext_decls = Vec::new();
         loop {
+            if !first {
+                let level = self.s.begin_delayed_deprecation();
+                self.member_depr = Some(level);
+            }
             let mut d = Declarator::new(DeclaratorContext::Member, self.loc());
             d.friend = ds.friend.is_some();
             d.typedef = is_typedef;
@@ -2149,6 +2161,9 @@ impl Parser<'_, '_> {
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
                 decl_locus = self.prev_end();
+                if tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                    self.s.discard_delayed_deprecations_since(ds_depr_mark);
+                }
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }
@@ -2271,6 +2286,9 @@ impl Parser<'_, '_> {
                 if let Some(f) = target.or(parts.friend_decl) {
                     self.push_late(LateItem::Method { f, parts });
                 }
+            }
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, None);
             }
             if !self.next_declarator(&mut tmpl_group) {
                 break;
@@ -2508,7 +2526,14 @@ impl Parser<'_, '_> {
             }
         });
         if let Some(level) = self.member_depr.take() {
-            self.s.end_delayed_deprecation_to(level, target.or(decl));
+            // An invalid friend keeps its `Friend` node so its delayed
+            // diagnostics are discarded (WP-4848).
+            let owner = if decl.is_some_and(|x| self.s.is_invalid_friend_decl(x)) {
+                decl
+            } else {
+                target.or(decl)
+            };
+            self.s.end_delayed_deprecation_to(level, owner);
         }
         let decl_ref = self.note_declarator_ref(decl, d);
         if ds.friend.is_some()

@@ -6773,18 +6773,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_expanded_node(new);
         }
         if let Some(k) = key {
-            let row = SubstRef {
-                entry: w,
-                entity: None,
-                found: None,
-                adl: None,
-                routes: None,
-                udir: None,
-                naming_class: None,
-                flags: SUBST_DEPENDENT,
-                how: kiln_ast::written_refs::RefLookup::None,
-            };
-            let _ = self.key_scope_push(k, row);
+            self.push_keyed_still_dependent(w, k);
         } else {
             self.key_scope_mark_empty_sweep(w);
         }
@@ -6801,21 +6790,26 @@ impl Sema<'_, '_> {
             return;
         }
         if let Some(k) = key {
-            let row = SubstRef {
-                entry: w,
-                entity: None,
-                found: None,
-                adl: None,
-                routes: None,
-                udir: None,
-                naming_class: None,
-                flags: SUBST_DEPENDENT,
-                how: kiln_ast::written_refs::RefLookup::None,
-            };
-            let _ = self.key_scope_push(k, row);
+            self.push_keyed_still_dependent(w, k);
         } else {
             self.key_scope_mark_empty_sweep(w);
         }
+    }
+
+    /// Pushes a `SUBST_DEPENDENT` keyed row for entry `w` on recording scope `k`.
+    pub(crate) fn push_keyed_still_dependent(&mut self, w: WrittenRefId, k: ScopeRef) {
+        let row = SubstRef {
+            entry: w,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: SUBST_DEPENDENT,
+            how: kiln_ast::written_refs::RefLookup::None,
+        };
+        let _ = self.key_scope_push(k, row);
     }
 }
 

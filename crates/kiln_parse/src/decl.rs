@@ -948,6 +948,14 @@ impl Parser<'_, '_> {
             let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
             let parsed = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias);
             self.parsing_alias_template_rhs = outer;
+            if template {
+                // Clang leaves an alias template's `ParsingDeclRAIIObject`
+                // uncompleted, discarding delayed availability diagnostics
+                // from both its template-head and its type-id. Keep delayed
+                // `[class.access]` checks intact so inaccessible names are
+                // still diagnosed.
+                self.s.discard_top_delayed_deprecations();
+            }
             let Some(parsed) = parsed else {
                 self.skip_to_semi();
                 return Vec::new();
@@ -6405,6 +6413,7 @@ impl Parser<'_, '_> {
         level: usize,
     ) -> Vec<DeclId> {
         let tmpl_kind = self.template_decl_kind.take();
+        let ds_depr_mark = self.s.delayed_deprecation_mark();
         let start = self.pos();
         // The declaration's first token (spec/ast.md §19).
         let begin = self.ext_begin();
@@ -6417,6 +6426,17 @@ impl Parser<'_, '_> {
         let mut tmpl_group = self.template_group(tmpl_kind);
         let mut decls: Vec<DeclId> = ds.tag.filter(|_| ds.tag_declares).into_iter().collect();
         if self.at(Punct::Semi) {
+            if ds.tag.is_some()
+                && matches!(
+                    tmpl_kind,
+                    Some(
+                        TemplateDeclKind::ExplicitSpecialization
+                            | TemplateDeclKind::ExplicitInstantiation
+                    )
+                )
+            {
+                self.s.discard_delayed_deprecations_since(ds_depr_mark);
+            }
             if ctx == DeclaratorContext::File
                 && ds.is_empty()
                 && ds.tag.is_none()
@@ -6470,8 +6490,22 @@ impl Parser<'_, '_> {
             if declarators > 0 {
                 self.parse_declarator_gnu_attr_seq(&mut d);
             }
+            let depr_mark = self.s.delayed_deprecation_mark();
             self.parse_declarator_in_group(&ds, &mut d);
             let mut decl_locus = self.prev_end();
+            if tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                // Clang wraps `ParseDeclarator` of an explicit specialization
+                // in `SuppressAccessChecks`, discarding delayed availability
+                // diagnostics in the declarator (qualifier, template args,
+                // parameters, trailing return type, exception spec, array
+                // bounds) while preserving decl-specifier and body diagnostics.
+                self.s.discard_delayed_deprecations_since(depr_mark);
+            } else if tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation) {
+                // Clang suppresses delayed availability diagnostics across
+                // both decl-specifiers and declarator of an explicit
+                // instantiation.
+                self.s.discard_delayed_deprecations_since(ds_depr_mark);
+            }
             let contracts = self.parse_requires_and_contract_specs(&mut d);
             self.set_declarator_end(&mut d);
             self.diagnose_virt_specifiers_outside_class(&d);
