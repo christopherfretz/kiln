@@ -7708,7 +7708,12 @@ stage 1.
   points as for diagnostics. Its end is the name's spelling end, in the
   inclusion the spelling is in: a header's text is spelled in the range
   its `#include` entered, not the buffer's own range
-  (`header-macro-span.cpp`, WP-3918).
+  (`header-macro-span.cpp`, WP-3918). Qualifier components spelled in a
+  token-pasting or forwarding macro body (`lib::X86::FEATURE_##E`,
+  `case Intrinsic::ID:`, including through `.def`-style includes) keep
+  their macro-body token ranges and link to the pasted scratch-space or
+  argument terminal (`macro-qualifiers.cpp`,
+  `wp5022_qualifiers_in_paste_and_forwarding_macros`, WP-5022).
 - **Templates.** Inside a pattern, a non-dependent name has its entity
   as resolved at definition; a dependent name (`DependentScopeDeclRefExpr`,
   dependent members, a dependent call's callee, a dependent

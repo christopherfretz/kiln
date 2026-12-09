@@ -33901,3 +33901,361 @@ fn wp4843_member_template_default_dependent_nns_siblings() {
         });
     }
 }
+
+const WP5022_DEF_FILE: &str = "\
+#ifndef X86_FEATURE_COMPAT
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+#endif
+X86_FEATURE_COMPAT(AVX),
+X86_FEATURE(SSE),
+#undef X86_FEATURE_COMPAT
+#undef X86_FEATURE
+";
+
+const WP5022_HDR_FILE: &str = "#define F_HDR(E) ::lib::X86::FEATURE_##E\n";
+
+const WP5022_INTR_DEF_FILE: &str = "\
+#ifndef INTRINSIC_COMPAT
+#define INTRINSIC_COMPAT(ID) INTRINSIC(ID)
+#endif
+INTRINSIC_COMPAT(add) return 3;
+INTRINSIC(sub) return 4;
+#undef INTRINSIC_COMPAT
+#undef INTRINSIC
+";
+
+const WP5022_MAIN_SRC: &str = "\
+namespace lib {
+namespace X86 {
+enum Feature {
+  FEATURE_AVX = 1,
+  FEATURE_SSE = 2,
+};
+}
+}
+namespace Intrinsic {
+enum ID {
+  add = 10,
+  sub = 20,
+};
+}
+#include \"defs.h\"
+#define F(E) lib::X86::FEATURE_##E
+#define G(ID) case Intrinsic::ID:
+#define INTRINSIC_CASE(ID) G(ID)
+#define WRAP(X) (X)
+int direct_paste() {
+  int a = F(AVX);
+  int b = WRAP(F(SSE));
+  int c = F_HDR(AVX);
+  return a + b + c;
+}
+int switch_cases(Intrinsic::ID id) {
+  switch (id) {
+    G(add) return 1;
+    INTRINSIC_CASE(sub) return 2;
+  }
+  return 0;
+}
+int switch_via_def(Intrinsic::ID id) {
+  switch (id) {
+#define INTRINSIC(ID) G(ID)
+#include \"intrinsics.def\"
+  }
+  return 0;
+}
+#define X86_FEATURE(E) F(E)
+const int default_forwarded[] = {
+#include \"features.def\"
+};
+#define X86_FEATURE(E) F(E)
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+const int explicit_forwarded[] = {
+#include \"features.def\"
+};
+";
+
+/// WP-5022 (spec/ast.md §18.5, spec/pp.md "Written ranges" / "Fates"):
+/// joins `WrittenRefs` with `PpRecord::written_range` and `PpRecord::fates`
+/// across token-pasting (`lib::X86::FEATURE_##E`), argument-terminated
+/// (`case Intrinsic::ID:`), and forwarding `.def`-include macros
+/// (`X86_FEATURE_COMPAT(E) -> X86_FEATURE(E) -> F(E)`).
+#[test]
+fn wp5022_qualifiers_in_paste_and_forwarding_macros() {
+    for clang_compat in [19, 22] {
+        check_wp5022_compat(clang_compat);
+    }
+}
+
+fn check_wp5022_compat(clang_compat: u32) {
+    use kiln_ast::written_refs::{QualLink, REF_INEXACT, RefQualifier};
+    use kiln_pp::{MemoryResolver, PpOptions, Preprocessor};
+
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", WP5022_MAIN_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx23,
+        clang_compat,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let mut pp_opts = PpOptions::new(opts.std);
+    pp_opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.set_include_resolver(Box::new(
+        MemoryResolver::new()
+            .with_header("defs.h", WP5022_HDR_FILE)
+            .with_header("features.def", WP5022_DEF_FILE)
+            .with_header("intrinsics.def", WP5022_INTR_DEF_FILE),
+    ));
+    pp.enter_main_file(main);
+    let (tu, pp) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let diags = sink.take();
+    assert!(diags.is_empty(), "compat={clang_compat}: {diags:?}");
+    let rec = pp.record().expect("pp_record is on");
+    let refs = &tu.ast.written_refs;
+    let dump = refs.dump(&tu.ast, &sm, Some(main));
+
+    let (mut paste_chains, mut hdr_paste_chains, mut case_chains) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for (id, r) in refs.iter() {
+        assert_eq!(r.flags & REF_INEXACT, 0, "compat={clang_compat}: inexact row {id:?}\n{dump}");
+        if r.role != RefRole::Expr {
+            continue;
+        }
+        let Some(ent) = r.entity else { continue };
+        let ent_name = tu
+            .ast
+            .decls
+            .get(ent)
+            .name()
+            .as_ident()
+            .map(|s| tu.ast.symbols().as_str(s))
+            .unwrap_or_default();
+        match ent_name {
+            "FEATURE_AVX" | "FEATURE_SSE" => {
+                let QualLink::Entry(x86_id) = r.qualifier.link() else {
+                    panic!("compat={clang_compat}: terminal must link to X86\n{dump}");
+                };
+                let QualLink::Entry(lib_id) = refs.get(x86_id).qualifier.link() else {
+                    panic!("compat={clang_compat}: X86 must link to lib\n{dump}");
+                };
+                if refs.get(lib_id).qualifier == RefQualifier::GLOBAL {
+                    hdr_paste_chains.push(*r);
+                } else {
+                    paste_chains.push(*r);
+                }
+            }
+            "add" | "sub" => case_chains.push(*r),
+            _ => {}
+        }
+    }
+    assert_eq!(paste_chains.len(), 6, "compat={clang_compat}\n{dump}");
+    assert_eq!(hdr_paste_chains.len(), 1, "compat={clang_compat}\n{dump}");
+    assert_eq!(case_chains.len(), 4, "compat={clang_compat}\n{dump}");
+
+    check_wp5022_hdr_and_paste_chains(
+        clang_compat,
+        &tu.ast,
+        &sm,
+        main,
+        rec,
+        hdr_paste_chains[0],
+        &paste_chains,
+    );
+    check_wp5022_case_chains(clang_compat, &tu.ast, &sm, main, rec, &case_chains, &dump);
+}
+
+fn wp5022_delivered_locs(
+    clang_compat: u32,
+    rec: &kiln_pp::PpRecord,
+    sm: &SourceManager,
+    loc: kiln_source::Loc,
+    want_n: usize,
+) -> Vec<kiln_source::Loc> {
+    let fs: Vec<_> = rec.fates(sm, loc).collect();
+    assert_eq!(fs.len(), want_n, "compat={clang_compat}: {fs:?}");
+    let mut exps = Vec::new();
+    let mut locs = Vec::new();
+    for (exp, f) in fs {
+        exps.push(exp.expect("body fate has ExpIx"));
+        let kiln_pp::Fate::Delivered { at } = f else { panic!("compat={clang_compat}: {f:?}") };
+        locs.push(at);
+    }
+    exps.sort();
+    exps.dedup();
+    assert_eq!(exps.len(), want_n, "exactly one Delivered per expansion");
+    locs
+}
+
+fn check_wp5022_hdr_and_paste_chains(
+    clang_compat: u32,
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    main: kiln_source::FileId,
+    rec: &kiln_pp::PpRecord,
+    hdr_term: kiln_ast::written_refs::WrittenRef,
+    paste_chains: &[kiln_ast::written_refs::WrittenRef],
+) {
+    use kiln_ast::written_refs::{QualLink, RefQualifier};
+    use kiln_pp::{Fate, MadeKind, NoWritten, Origin, Place, SpelledIn};
+    use kiln_source::Span;
+
+    let refs = &ast.written_refs;
+    let text_of = |w: kiln_pp::Written| &sm.text(w.file)[w.lo as usize..w.hi as usize];
+    let name_of =
+        |d| ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s)).unwrap_or_default();
+
+    // Header-defined `F_HDR(AVX)` with leading `::`: `::lib::X86` is `Body { def, toks: (0, 3) }`.
+    let QualLink::Entry(h_x86_id) = hdr_term.qualifier.link() else { unreachable!() };
+    let h_x86 = *refs.get(h_x86_id);
+    let QualLink::Entry(h_lib_id) = h_x86.qualifier.link() else { unreachable!() };
+    let h_lib = *refs.get(h_lib_id);
+    let colon = refs.global_colon(h_lib_id).expect("global :: lead on F_HDR");
+    let SpelledIn::Body(d_hdr, hdr_lib_loc) = rec.spelled_in(sm, h_lib.range.lo) else {
+        panic!("compat={clang_compat}: F_HDR lib not spelled in Body");
+    };
+    let w_global = rec.written_range(sm, Span::new(colon, h_x86.range.hi)).expect("::lib::X86");
+    assert_eq!(w_global.place, Place::Body { def: d_hdr, toks: (0, 3) });
+    assert_eq!((text_of(w_global), sm.file_name(w_global.file)), ("::lib::X86", "defs.h"));
+    assert_eq!(wp5022_delivered_locs(clang_compat, rec, sm, hdr_lib_loc, 1), [h_lib.range.lo]);
+
+    let at_main = |needle: &str| {
+        let off = WP5022_MAIN_SRC.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        sm.loc(main, u32::try_from(off).unwrap())
+    };
+    let lib_body_loc = at_main("lib::X86::FEATURE_##E");
+    let x86_body_loc = at_main("X86::FEATURE_##E");
+    let feat_body_loc = at_main("FEATURE_##E");
+
+    let (mut f_def, mut lib_locs, mut x86_locs, mut made_locs) =
+        (None, Vec::new(), Vec::new(), Vec::new());
+    for &term in paste_chains {
+        let QualLink::Entry(x86_id) = term.qualifier.link() else { unreachable!() };
+        let x86 = *refs.get(x86_id);
+        let QualLink::Entry(lib_id) = x86.qualifier.link() else { unreachable!() };
+        let lib = *refs.get(lib_id);
+        assert_eq!(
+            (lib.role, x86.role, lib.qualifier),
+            (RefRole::Nns, RefRole::Nns, RefQualifier::NONE)
+        );
+        assert_eq!((name_of(lib.entity.unwrap()), name_of(x86.entity.unwrap())), ("lib", "X86"));
+        let SpelledIn::Body(d_lib, l_lib) = rec.spelled_in(sm, lib.range.lo) else {
+            panic!("lib body");
+        };
+        let SpelledIn::Body(d_x86, l_x86) = rec.spelled_in(sm, x86.range.lo) else {
+            panic!("X86 body");
+        };
+        assert_eq!((d_lib, l_lib, l_x86), (d_x86, lib_body_loc, x86_body_loc));
+        assert_eq!(*f_def.get_or_insert(d_lib), d_lib);
+        assert!(sm.is_written_in_scratch_space(sm.spelling_loc(term.range.lo)));
+        assert_eq!(rec.spelled_in(sm, term.range.lo), SpelledIn::Made(d_lib, MadeKind::Paste));
+        let made_loc = match rec.origin(sm, term.range.lo) {
+            Origin::Arg { from, .. } => from,
+            _ => term.range.lo,
+        };
+        assert_eq!(rec.made(sm, made_loc).expect("made").kind, MadeKind::Paste);
+        assert_eq!(rec.written_range(sm, term.range), Err(NoWritten::Made));
+        assert_eq!(
+            rec.written_range(sm, Span::new(lib.range.lo, term.range.hi)),
+            Err(NoWritten::Made)
+        );
+        let w_lib = rec.written_range(sm, lib.range).expect("lib");
+        assert_eq!(
+            (w_lib.place, text_of(w_lib)),
+            (Place::Body { def: d_lib, toks: (0, 0) }, "lib")
+        );
+        let w_x86 = rec.written_range(sm, x86.range).expect("X86");
+        assert_eq!(
+            (w_x86.place, text_of(w_x86)),
+            (Place::Body { def: d_lib, toks: (2, 2) }, "X86")
+        );
+        let w_qual = rec.written_range(sm, Span::new(lib.range.lo, x86.range.hi)).expect("qual");
+        assert_eq!(
+            (w_qual.place, text_of(w_qual)),
+            (Place::Body { def: d_lib, toks: (0, 2) }, "lib::X86")
+        );
+        lib_locs.push(lib.range.lo);
+        x86_locs.push(x86.range.lo);
+        made_locs.push(term.range.lo);
+    }
+
+    assert_eq!(wp5022_delivered_locs(clang_compat, rec, sm, lib_body_loc, 6), lib_locs);
+    assert_eq!(wp5022_delivered_locs(clang_compat, rec, sm, x86_body_loc, 6), x86_locs);
+    let feat_fates: Vec<_> = rec.fates(sm, feat_body_loc).collect();
+    assert_eq!(feat_fates.len(), 6, "compat={clang_compat}");
+    for (i, &(exp, f)) in feat_fates.iter().enumerate() {
+        assert!(exp.is_some());
+        let Fate::Pasted { made } = f else { panic!("compat={clang_compat}: {f:?}") };
+        let after: Vec<Fate> = rec.fates_of_made(sm, made).collect();
+        assert_eq!(after, [Fate::Delivered { at: made_locs[i] }], "compat={clang_compat}");
+    }
+}
+
+fn check_wp5022_case_chains(
+    clang_compat: u32,
+    ast: &kiln_ast::Ast,
+    sm: &SourceManager,
+    main: kiln_source::FileId,
+    rec: &kiln_pp::PpRecord,
+    case_chains: &[kiln_ast::written_refs::WrittenRef],
+    dump: &str,
+) {
+    use kiln_ast::written_refs::{QualLink, RefQualifier};
+    use kiln_pp::{NoWritten, Place, SpelledIn};
+    use kiln_source::Span;
+
+    let refs = &ast.written_refs;
+    let text_of = |w: kiln_pp::Written| &sm.text(w.file)[w.lo as usize..w.hi as usize];
+    let name_of =
+        |d| ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s)).unwrap_or_default();
+    let intr_body_loc =
+        sm.loc(main, u32::try_from(WP5022_MAIN_SRC.find("Intrinsic::ID:").unwrap()).unwrap());
+
+    let (mut g_def, mut intr_locs) = (None, Vec::new());
+    let expected_args =
+        [("add", "t.cpp"), ("sub", "t.cpp"), ("add", "intrinsics.def"), ("sub", "intrinsics.def")];
+    for (idx, &term) in case_chains.iter().enumerate() {
+        let QualLink::Entry(intr_id) = term.qualifier.link() else {
+            panic!("compat={clang_compat}: case terminal must link to Intrinsic\n{dump}");
+        };
+        let intr = *refs.get(intr_id);
+        assert_eq!(
+            (intr.role, intr.qualifier, name_of(intr.entity.unwrap())),
+            (RefRole::Nns, RefQualifier::NONE, "Intrinsic")
+        );
+        let SpelledIn::Body(d_intr, l_intr) = rec.spelled_in(sm, intr.range.lo) else {
+            panic!("Intrinsic body");
+        };
+        assert_eq!(l_intr, intr_body_loc);
+        assert_eq!(*g_def.get_or_insert(d_intr), d_intr);
+        let w_intr = rec.written_range(sm, intr.range).expect("Intrinsic");
+        assert_eq!(
+            (w_intr.place, text_of(w_intr)),
+            (Place::Body { def: d_intr, toks: (1, 1) }, "Intrinsic")
+        );
+        let w_arg = rec.written_range(sm, term.range).expect("ID arg");
+        assert!(matches!(w_arg.place, Place::Arg { arg: 0, .. }), "{w_arg:?}");
+        assert_eq!((text_of(w_arg), sm.file_name(w_arg.file)), expected_args[idx]);
+        assert_eq!(
+            rec.written_range(sm, Span::new(intr.range.lo, term.range.hi)),
+            Err(NoWritten::Mixed)
+        );
+        intr_locs.push(intr.range.lo);
+    }
+    assert_eq!(wp5022_delivered_locs(clang_compat, rec, sm, intr_body_loc, 4), intr_locs);
+}

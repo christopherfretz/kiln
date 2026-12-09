@@ -2368,8 +2368,9 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.embed/record`; fates (WP-4967): `crates/kiln_pp/tests/pp_record_fates.rs`
 (F1 on a mixed unit, per construct and on `<bits/stdc++.h>`, F2 to F6,
 `Unrecorded` on a regrouped invocation and a restored state, structure
-scope) and the goldens under `tests/conformance/cpp.replace/fates` (one
-per KM-1 case).
+scope, and `qualifiers_in_paste_and_forwarding_macros` for WP-5022) and
+the goldens under `tests/conformance/cpp.replace/fates` (one per KM-1
+case).
 
 #### Written ranges (WP-4966)
 
@@ -2563,7 +2564,8 @@ tokens in whole invocations; every `Ok` is checked against `spelled_in`,
 every answer against the record encoded and decoded, and every span of
 the `_Pragma` and `__COUNTER__` sources too; a prefix with both, restored
 from a snapshot, refusing every span as the compile without it does;
-`take_record`), `crates/kiln_driver/src/pch_snapshot.rs`
+`take_record`; `qualifiers_in_paste_and_forwarding_macros`, WP-5022),
+`crates/kiln_driver/src/pch_snapshot.rs`
 (`written_range_volatile_events_survive_real_pch_restore`: the same
 through a real `.pch` against `-include`) and
 `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).

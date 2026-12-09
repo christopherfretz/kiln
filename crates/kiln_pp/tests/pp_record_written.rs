@@ -961,3 +961,91 @@ fn take_record_gives_the_record() {
     let r = Run { sm: &sm, interner: &interner, rec: &rec, dec: decoded(&rec), toks: &toks };
     assert_eq!(r.written("1", 0, 1), "body 0..0 of ONE `1`");
 }
+
+/// WP-5022 ([cpp.concat], [cpp.subst], [cpp.rescan], spec/pp.md "Written
+/// ranges"): qualifiers in token-pasting (`lib::X86::FEATURE_##E`),
+/// argument-terminated (`case Intrinsic::ID:`), and forwarding/default
+/// `.def`-include macros (`X86_FEATURE_COMPAT(E) -> X86_FEATURE(E) -> F(E)`).
+/// Every qualifier component and the full qualifier span map to
+/// `Place::Body { def, toks }`, never `Mixed` or `Made`, while the pasted
+/// terminal is `Made` and the argument terminal is `Arg`.
+#[test]
+fn qualifiers_in_paste_and_forwarding_macros() {
+    let def_file = "\
+#ifndef X86_FEATURE_COMPAT
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+#endif
+X86_FEATURE_COMPAT(AVX),
+X86_FEATURE(SSE),
+#undef X86_FEATURE_COMPAT
+#undef X86_FEATURE
+";
+    let main_src = "\
+#define F(E) lib::X86::FEATURE_##E
+#define G(ID) case Intrinsic::ID:
+#define INTRINSIC_CASE(ID) G(ID)
+#define WRAP(X) (X)
+int direct = F(AVX);
+int wrapped = WRAP(F(SSE));
+switch (id) {
+  G(add) break;
+  INTRINSIC_CASE(sub) break;
+}
+#define X86_FEATURE(E) F(E)
+const int table1[] = {
+#include \"features.def\"
+};
+#define X86_FEATURE(E) F(E)
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+const int table2[] = {
+#include \"features.def\"
+};
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", main_src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("features.def", def_file)));
+    pp.enter_main_file(main);
+    let toks = tokens(&sm, &mut pp);
+    let rec = pp.record().expect("recording is on");
+    let r = Run { sm: &sm, interner: &interner, rec, dec: decoded(rec), toks: &toks };
+
+    // Six expansions of `F`: direct `F(AVX)`, argument-wrapped `WRAP(F(SSE))`,
+    // and two `.def` inclusions (`X86_FEATURE_COMPAT(AVX)` + `X86_FEATURE(SSE)` each).
+    for n in 0..6 {
+        assert_eq!(r.written("lib", n, 1), "body 0..0 of F `lib`");
+        assert_eq!(r.written("X86", n, 1), "body 2..2 of F `X86`");
+        assert_eq!(r.written("lib", n, 3), "body 0..2 of F `lib::X86`");
+        assert_eq!(r.written("lib", n, 4), "body 0..3 of F `lib::X86::`");
+        // Including the pasted terminal ends in scratch space -> `Made`.
+        assert_eq!(r.written("lib", n, 5), "Made");
+    }
+    for n in 0..3 {
+        assert_eq!(r.written("FEATURE_AVX", n, 1), "Made");
+        assert_eq!(r.written("FEATURE_SSE", n, 1), "Made");
+    }
+
+    // Two expansions of `G`: direct `G(add)` and forwarded `INTRINSIC_CASE(sub)`.
+    for n in 0..2 {
+        assert_eq!(r.written("Intrinsic", n, 1), "body 1..1 of G `Intrinsic`");
+        assert_eq!(r.written("Intrinsic", n, 2), "body 1..2 of G `Intrinsic::`");
+        assert_eq!(r.written("case", n, 3), "body 0..2 of G `case Intrinsic::`");
+        // Qualifier body tokens + argument terminal -> `Mixed`.
+        assert_eq!(r.written("Intrinsic", n, 3), "Mixed");
+    }
+    // Argument terminals resolve to the innermost file-written invocation's arg.
+    let add_w = r.written("add", 0, 1);
+    assert!(add_w.starts_with("arg 0 of G#") && add_w.ends_with(" `add`"), "{add_w}");
+    let sub_w = r.written("sub", 0, 1);
+    assert!(sub_w.starts_with("arg 0 of INTRINSIC_CASE#") && sub_w.ends_with(" `sub`"), "{sub_w}");
+    // Whole expansion of `G(add)` and `INTRINSIC_CASE(sub)` map to their calls.
+    assert_eq!(r.written("case", 0, 5), "file `G(add)`");
+    assert_eq!(r.written("case", 1, 5), "file `INTRINSIC_CASE(sub)`");
+
+    r.every_span_decodes();
+}
