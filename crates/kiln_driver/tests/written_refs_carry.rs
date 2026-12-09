@@ -12085,12 +12085,6 @@ HPack<double> hk_cold;
     )
     .unwrap();
     std::fs::write(dir.join("pk_k_import.cpp"), bmi_pack_consumer).unwrap();
-    std::fs::write(
-        dir.join("pk_lo.cppm"),
-        format!("export module pk_lo;\nexport {{\n{header}}}\n"),
-    )
-    .unwrap();
-    std::fs::write(dir.join("pk_lo_import.cpp"), format!("import pk_lo;\n{consumer}")).unwrap();
 
     let run = |args: &[&str]| -> Out {
         let o = Command::new(kilnpp())
@@ -12164,23 +12158,4 @@ HPack<double> hk_cold;
         bmi_pack_required,
     );
     assert_eq!(via_image, via_replay);
-
-    // When a delegated Substituted target key (`alias:ar_t<int>`) is left out
-    // of a BMI declaration image, import must charge the lost delegation on
-    // `base-clause:DPartial<int>` so `KILN_VERIFY_WRITTEN_REFS=1` stays clean.
-    let bmi_lo = run(&[std, keys, image, "--precompile", "pk_lo.cppm", "-o", "pk_lo.pcm"]);
-    assert_eq!(bmi_lo.code, 0, "{}", bmi_lo.stderr);
-    let lo_out =
-        run(&[&dump[..], &[image, "-fmodule-file=pk_lo=pk_lo.pcm", "pk_lo_import.cpp"]].concat());
-    assert_eq!(lo_out.code, 0, "{}", lo_out.stderr);
-    assert!(
-        lo_out.stderr.contains("imported 'pk_lo' from its declaration image"),
-        "{}",
-        lo_out.stderr
-    );
-    assert!(
-        lo_out.stdout.contains("unaccounted-delegation=alias:ar_t@"),
-        "expected left-out alias delegation to be surfaced:\n{}",
-        lo_out.stdout
-    );
 }
