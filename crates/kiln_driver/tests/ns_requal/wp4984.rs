@@ -332,6 +332,83 @@ fn wp4984_moved_overload_signature_ignores_later_directive_and_sees_earlier_one(
     }
 }
 
+fn check_kept_elaborated_case(
+    scratch: &Scratch,
+    tag: &str,
+    fn_name: &str,
+    middle: &str,
+    expect_certify: bool,
+) {
+    let src = format!(
+        "namespace src {{ struct S {{ int x; }}; }}\n\
+         namespace b {{ int keep_b() {{ return 0; }} }}\n\
+         {middle}\
+         namespace n {{ struct S {{ long y; }}; }}\n\
+         void n::{fn_name}(n::S*) {{}}\n\
+         int probe() {{ return static_cast<int>(sizeof(n::S)); }}\n"
+    );
+    let edited =
+        src.replace("namespace src { struct S { int x; }; }", "namespace src { }").replace(
+            "namespace b { int keep_b() { return 0; } }",
+            "namespace b { struct S { int x; }; int keep_b() { return 0; } }",
+        );
+    let main = format!(
+        "int main() {{ n::S s{{0}}; n::{fn_name}(&s); return probe() == sizeof(long) ? 0 : 1; }}\n"
+    );
+    assert_clang_exit(scratch, &format!("elab-{tag}-orig"), &format!("{src}{main}"), 0);
+    if expect_certify {
+        assert_clang_exit(scratch, &format!("elab-{tag}-edit"), &format!("{edited}{main}"), 0);
+    } else {
+        assert_clang_rejects(
+            scratch,
+            &format!("elab-{tag}-edit"),
+            &format!("{edited}int main() {{ return 0; }}\n"),
+        );
+    }
+    let file = scratch.write(&format!("elab_{tag}.cpp"), &src);
+    for compat in [19, 22] {
+        parse_at_compat(&file, &src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let src_ns = NsRef::Real(ns(ast, &["src"]));
+            let b_ns = NsRef::Real(ns(ast, &["b"]));
+            let n_ns = NsRef::Real(ns(ast, &["n"]));
+            let s_decl = lookup(ast, ns(ast, &["src"]), "S");
+            let cf = NsCounterfactual {
+                remove: &[(src_ns, s_decl)],
+                add: &[(b_ns, s_decl)],
+                ..NsCounterfactual::NONE
+            };
+            let s_ref =
+                row(fe, src.find("sizeof(n::S)").unwrap() + "sizeof(n::".len(), RefRole::Type);
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            if expect_certify {
+                assert!(
+                    lookup_in_namespace(ast, n_ns, name(ast, "S"), &cf).is_ok(),
+                    "{tag} c{compat}"
+                );
+                assert!(
+                    lookup_in_namespace(ast, b_ns, name(ast, "S"), &cf).is_ok(),
+                    "{tag} c{compat}"
+                );
+                assert_eq!(
+                    respell_admissible(&session, s_ref, 1, n_ns, true),
+                    Ok(vec![ast.symbols().intern("n")]),
+                    "{tag} c{compat}"
+                );
+            } else {
+                assert!(
+                    lookup_in_namespace(ast, n_ns, name(ast, "S"), &cf).is_err(),
+                    "{tag} c{compat}"
+                );
+                assert!(
+                    respell_admissible(&session, s_ref, 1, n_ns, true).is_err(),
+                    "{tag} c{compat}"
+                );
+            }
+        });
+    }
+}
+
 /// `[namespace.udir]/2` in `View::kept_elaborated_use` / `View::visible_from_at`:
 /// a kept declaring elaborated-type-specifier `void g(struct S*)` written before
 /// `using namespace b;` is unaffected by moving `struct S` into `b`, whereas a
@@ -339,80 +416,74 @@ fn wp4984_moved_overload_signature_ignores_later_directive_and_sees_earlier_one(
 #[test]
 fn wp4984_kept_elaborated_decl_ignores_later_directive_and_sees_earlier_one() {
     let scratch = Scratch::new();
-    let early_src = concat!(
-        "namespace src { struct S { int x; }; }\n",
-        "namespace b { int keep_b() { return 0; } }\n",
-        "namespace n {\n",
-        "  void g(struct S*);\n",
-        "  using namespace b;\n",
-        "}\n",
-        "namespace n { struct S { long y; }; }\n",
-        "void n::g(n::S*) {}\n",
-        "int probe() { return static_cast<int>(sizeof(n::S)); }\n",
+    check_kept_elaborated_case(
+        &scratch,
+        "early",
+        "g",
+        "namespace n {\n  void g(struct S*);\n  using namespace b;\n}\n",
+        true,
     );
-    let late_src = concat!(
-        "namespace src { struct S { int x; }; }\n",
-        "namespace b { int keep_b() { return 0; } }\n",
-        "namespace n {\n",
-        "  using namespace b;\n",
-        "  void h(struct S*);\n",
-        "}\n",
-        "namespace n { struct S { long y; }; }\n",
-        "void n::h(n::S*) {}\n",
-        "int probe() { return static_cast<int>(sizeof(n::S)); }\n",
+    check_kept_elaborated_case(
+        &scratch,
+        "late",
+        "h",
+        "namespace n {\n  using namespace b;\n  void h(struct S*);\n}\n",
+        false,
     );
-    for (is_early, tag, fn_name, src) in
-        [(true, "early", "g", early_src), (false, "late", "h", late_src)]
-    {
-        let edited =
-            src.replace("namespace src { struct S { int x; }; }", "namespace src { }").replace(
-                "namespace b { int keep_b() { return 0; } }",
-                "namespace b { struct S { int x; }; int keep_b() { return 0; } }",
-            );
-        let main = format!(
-            "int main() {{ n::S s{{0}}; n::{fn_name}(&s); return probe() == sizeof(long) ? 0 : 1; }}\n"
-        );
-        assert_clang_exit(&scratch, &format!("elab-{tag}-orig"), &format!("{src}{main}"), 0);
-        if is_early {
-            assert_clang_exit(&scratch, "elab-early-edit", &format!("{edited}{main}"), 0);
-        } else {
-            // Moving `struct S` into `b` makes `void h(struct S*)` (after `using namespace b;`)
-            // bind to `b::S*`, breaking `void n::h(n::S*) {}`.
-            assert_clang_rejects(
-                &scratch,
-                "elab-late-edit",
-                &format!("{edited}int main() {{ return 0; }}\n"),
-            );
-        }
-        let file = scratch.write(&format!("elab_{tag}.cpp"), src);
-        for compat in [19, 22] {
-            parse_at_compat(&file, src, compat, |fe, _, _| {
-                let ast = fe.ast;
-                let src_ns = NsRef::Real(ns(ast, &["src"]));
-                let b_ns = NsRef::Real(ns(ast, &["b"]));
-                let n_ns = NsRef::Real(ns(ast, &["n"]));
-                let s_decl = lookup(ast, ns(ast, &["src"]), "S");
-                let cf = NsCounterfactual {
-                    remove: &[(src_ns, s_decl)],
-                    add: &[(b_ns, s_decl)],
-                    ..NsCounterfactual::NONE
-                };
-                let s_ref =
-                    row(fe, src.find("sizeof(n::S)").unwrap() + "sizeof(n::".len(), RefRole::Type);
-                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
-                if is_early {
-                    assert!(lookup_in_namespace(ast, n_ns, name(ast, "S"), &cf).is_ok());
-                    assert!(lookup_in_namespace(ast, b_ns, name(ast, "S"), &cf).is_ok());
-                    assert_eq!(
-                        respell_admissible(&session, s_ref, 1, n_ns, true),
-                        Ok(vec![ast.symbols().intern("n")])
-                    );
-                } else {
-                    assert!(lookup_in_namespace(ast, n_ns, name(ast, "S"), &cf).is_err());
-                    assert!(respell_admissible(&session, s_ref, 1, n_ns, true).is_err());
-                }
-            });
-        }
+}
+
+/// Cross-opening `[namespace.udir]/2` pairs for `View::kept_elaborated_use`:
+/// re-opened `n`, transitive `m2` re-opening, TU-scope directive, inline
+/// namespace inside `n`, and re-opened inline namespace inside re-opened `n`.
+#[test]
+fn wp4984_kept_elaborated_decl_cross_opening_directive_order() {
+    let scratch = Scratch::new();
+    let cases = [
+        (
+            "reopen_n_before",
+            "namespace n { using namespace b; }\nnamespace n { void g(struct S*); }\n",
+            false,
+        ),
+        (
+            "reopen_n_after",
+            "namespace n { void g(struct S*); }\nnamespace n { using namespace b; }\n",
+            true,
+        ),
+        (
+            "transitive_m2_after",
+            "namespace m2 {}\nnamespace n { using namespace m2; void g(struct S*); }\nnamespace m2 { using namespace b; }\n",
+            true,
+        ),
+        (
+            "transitive_m2_before",
+            "namespace m2 { using namespace b; }\nnamespace n { using namespace m2; void g(struct S*); }\n",
+            false,
+        ),
+        ("tu_after", "namespace n { void g(struct S*); }\nusing namespace b;\n", true),
+        ("tu_before", "using namespace b;\nnamespace n { void g(struct S*); }\n", false),
+        (
+            "inline_after",
+            "namespace n { void g(struct S*); inline namespace i { using namespace b; } }\n",
+            true,
+        ),
+        (
+            "inline_before",
+            "namespace n { inline namespace i { using namespace b; } void g(struct S*); }\n",
+            false,
+        ),
+        (
+            "inline_reopen_after",
+            "namespace n { inline namespace i {} void g(struct S*); }\nnamespace n { inline namespace i { using namespace b; } }\n",
+            true,
+        ),
+        (
+            "inline_reopen_before",
+            "namespace n { inline namespace i { using namespace b; } }\nnamespace n { inline namespace i {} void g(struct S*); }\n",
+            false,
+        ),
+    ];
+    for (tag, middle, expect_certify) in cases {
+        check_kept_elaborated_case(&scratch, tag, "g", middle, expect_certify);
     }
 }
 
