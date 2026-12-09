@@ -32110,6 +32110,61 @@ fn selection_place_conditional_arm_converting_ctor_unkeyed_home() {
     }
 }
 
+/// WP-4790 r19: an operator-function-id or literal-operator-id template-id
+/// declarator-id (`template S<char> operator+<char>(...)`, libc++'s
+/// `extern template string operator+<char, ...>(char const*, string const&)`)
+/// records its `SpecTarget` row at the `operator` token. Its deduction
+/// attempts against every `operator+` candidate (a rejected one whose
+/// parameter names an alias template) link at that row, headed by the
+/// `operator` token read from the token stream; before the fix the
+/// performer carried the row with an invalid head (a misheaded link under
+/// the verifier).
+#[test]
+fn selection_place_operator_template_id_declarator_head() {
+    const PRE: &str = "template <class T> struct TI { using type = T; };\n\
+                       template <class T> using TI_t = typename TI<T>::type;\n\
+                       template <class C> struct SV {};\n\
+                       template <class C> struct S {};\n\
+                       template <class C> S<C> operator+(const C*, const S<C>&) { return {}; }\n\
+                       template <class C> S<C> operator+(TI_t<SV<C>>, const S<C>&) { return {}; }\n";
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "inst",
+            "template S<char> operator+<char>(const char*, const S<char>&);",
+            "deduce:operator+",
+            "written:spec-target@t.cpp:7:18",
+        ),
+        (
+            "extern-inst",
+            "extern template S<char> operator+<char>(const char*, const S<char>&);",
+            "deduce:operator+",
+            "written:spec-target@t.cpp:7:25",
+        ),
+        (
+            "spec",
+            "template <> S<char> operator+<char>(const char*, const S<char>&) { return {}; }",
+            "deduce:operator+",
+            "written:spec-target@t.cpp:7:21",
+        ),
+        (
+            "literal",
+            "template <char... Cs> TI_t<SV<decltype(sizeof...(Cs))>> operator\"\"_x();\n\
+             template <char... Cs> int operator\"\"_x() { return 0; }\n\
+             template int operator\"\"_x<'1'>();",
+            "deduce:operator\"\"_x",
+            "written:spec-target@t.cpp:9:14",
+        ),
+    ];
+    for &(name, body, prefix, place) in cases {
+        let src = format!("{PRE}{body}\n");
+        for std in [kiln_lex::Std::Cxx17, kiln_lex::Std::Cxx20, kiln_lex::Std::Cxx23] {
+            let mut got = selection_key_places(name, &src, std, prefix);
+            got.dedup();
+            assert_eq!(got, ["unplaced reason=unrecorded-selection", place], "{name} {std:?}");
+        }
+    }
+}
+
 /// WP-4828 (`[temp.alias]/2`, `[temp.arg.nontype]/2`): an alias-template
 /// substitution that diagnoses a hard error with recovery (such as a narrowing
 /// NTTP conversion) must not be cached in `alias_cache`, so every ill-formed

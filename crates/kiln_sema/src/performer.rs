@@ -117,6 +117,16 @@ impl Performer {
         Self { place: None, head: Loc::INVALID, kind }
     }
 
+    /// The one place-carrying constructor ("head or refuse", spec/ast.md
+    /// §18.14.12): a performer whose AST/token `head` is invalid has nothing
+    /// to tie its row to, so it refuses as [`Self::unswept`] with `kind`'s
+    /// reason instead of carrying `place` (it never links).
+    #[inline]
+    #[must_use]
+    const fn placed(place: SelectionPlace, head: Loc, kind: SiteKind) -> Self {
+        if head.is_valid() { Self { place: Some(place), head, kind } } else { Self::unswept(kind) }
+    }
+
     /// Builds a performer from a parser-captured [`TypeHead`].
     #[inline]
     #[must_use]
@@ -125,7 +135,7 @@ impl Performer {
             TypeHeadRow::Written(id) => SelectionPlace::Written(id),
             TypeHeadRow::Spec(id) => SelectionPlace::Spec(id),
         };
-        Self { place: Some(place), head: th.name_loc, kind: SiteKind::TypeHead }
+        Self::placed(place, th.name_loc, SiteKind::TypeHead)
     }
 
     /// Builds a performer for an expression's own written row at AST/token
@@ -133,7 +143,7 @@ impl Performer {
     #[inline]
     #[must_use]
     pub const fn written_expr(id: WrittenRefId, head: Loc) -> Self {
-        Self { place: Some(SelectionPlace::Written(id)), head, kind: SiteKind::ExprRow }
+        Self::placed(SelectionPlace::Written(id), head, SiteKind::ExprRow)
     }
 
     /// Builds a performer for a written type/declarator/base/mem-init row at
@@ -141,7 +151,7 @@ impl Performer {
     #[inline]
     #[must_use]
     pub const fn written_type(id: WrittenRefId, head: Loc) -> Self {
-        Self { place: Some(SelectionPlace::Written(id)), head, kind: SiteKind::TypeHead }
+        Self::placed(SelectionPlace::Written(id), head, SiteKind::TypeHead)
     }
 
     /// Builds a performer for an expression's own per-specialization row at
@@ -149,14 +159,14 @@ impl Performer {
     #[inline]
     #[must_use]
     pub const fn spec_expr(id: SpecRefId, head: Loc) -> Self {
-        Self { place: Some(SelectionPlace::Spec(id)), head, kind: SiteKind::ExprRow }
+        Self::placed(SelectionPlace::Spec(id), head, SiteKind::ExprRow)
     }
 
     /// Builds a performer for a per-specialization type row at location `head`.
     #[inline]
     #[must_use]
     pub const fn spec_type(id: SpecRefId, head: Loc) -> Self {
-        Self { place: Some(SelectionPlace::Spec(id)), head, kind: SiteKind::TypeHead }
+        Self::placed(SelectionPlace::Spec(id), head, SiteKind::TypeHead)
     }
 
     /// Builds a performer from the [`TokenLessId`] returned by the call that
@@ -164,7 +174,7 @@ impl Performer {
     #[inline]
     #[must_use]
     pub const fn token_less(id: TokenLessId, head: Loc, kind: SiteKind) -> Self {
-        Self { place: Some(SelectionPlace::TokenLess(id)), head, kind }
+        Self::placed(SelectionPlace::TokenLess(id), head, kind)
     }
 
     /// Builds a performer for an implicit converting constructor or conversion
@@ -373,7 +383,7 @@ impl Sema<'_, '_> {
         }
         match self.selection_home() {
             SelectionHome::Unit => {
-                Some(Performer { place: Some(SelectionPlace::Written(entry)), head, kind })
+                Some(Performer::placed(SelectionPlace::Written(entry), head, kind))
             }
             SelectionHome::Entity { entity, synth_class } => {
                 if let Some(cls) = synth_class {
@@ -382,11 +392,11 @@ impl Sema<'_, '_> {
                     for _ in 0..32 {
                         let Some(d) = cur else { break };
                         if self.ast.first(d) == target {
-                            return Some(Performer {
-                                place: Some(SelectionPlace::Written(entry)),
+                            return Some(Performer::placed(
+                                SelectionPlace::Written(entry),
                                 head,
                                 kind,
-                            });
+                            ));
                         }
                         cur = self.ast.decls.get(d).ctx();
                     }
@@ -394,13 +404,13 @@ impl Sema<'_, '_> {
                 if let Some(&sid) = self.key_scopes.spec_row_by_entry.get(&(entity, entry))
                     && self.ast.written_refs.is_selection_place_live(SelectionPlace::Spec(sid))
                 {
-                    return Some(Performer { place: Some(SelectionPlace::Spec(sid)), head, kind });
+                    return Some(Performer::placed(SelectionPlace::Spec(sid), head, kind));
                 }
-                Some(Performer {
-                    place: Some(SelectionPlace::SpecEntry { spec: entity, entry }),
+                Some(Performer::placed(
+                    SelectionPlace::SpecEntry { spec: entity, entry },
                     head,
                     kind,
-                })
+                ))
             }
             SelectionHome::Key(_) | SelectionHome::Exempt(_) => None,
         }

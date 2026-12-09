@@ -3171,6 +3171,8 @@ impl Parser<'_, '_> {
                         d.id_link,
                         false,
                     );
+                    // The head is the `operator` token, where the row starts.
+                    d.id_ref_loc = op_span.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, l, r);
@@ -3213,6 +3215,8 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                // The head is the `operator` token, where the row starts.
+                d.id_ref_loc = op_span.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = l;
@@ -3342,6 +3346,8 @@ impl Parser<'_, '_> {
                         d.id_link,
                         false,
                     );
+                    // The head is the `operator` token, where the row starts.
+                    d.id_ref_loc = op_span.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, langle, rangle);
@@ -3391,6 +3397,8 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                // The head is the `operator` token, where the row starts.
+                d.id_ref_loc = op_span.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = langle;

@@ -11262,4 +11262,94 @@ mod tests {
             );
         });
     }
+
+    /// WP-4790 r19 ("head or refuse", spec/ast.md §18.14.12): a performer
+    /// built with an invalid head refuses as unswept by its kind and never
+    /// links, even though it was handed a live row; the same row with a
+    /// valid head links.
+    #[test]
+    fn performer_with_invalid_head_refuses_unswept() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SelectionPlace, SubstAccountCommit,
+            SubstOutcome,
+        };
+
+        use crate::performer::{Performer, SiteKind, TypeHead};
+
+        with_sema(|s| {
+            let f = s.diags.sm().add_virtual("r19.cpp", "operator+<char>".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let w0 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(9)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::SpecTarget,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            let cases = [
+                (Performer::written_type(w0, Loc::INVALID), PlaceIncomplete::UnsweptTypeHead),
+                (
+                    Performer::from_type_head(TypeHead::written(w0, Loc::INVALID)),
+                    PlaceIncomplete::UnsweptTypeHead,
+                ),
+                (Performer::written_expr(w0, Loc::INVALID), PlaceIncomplete::UnsweptHook),
+                (Performer::written_type(w0, lo(0)), PlaceIncomplete::Unplaced),
+            ];
+            for (i, (perf, want)) in cases.into_iter().enumerate() {
+                let ty = [QualType::INT, QualType::LONG, QualType::FLOAT, QualType::DOUBLE][i];
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                let k = s
+                    .ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Deduction,
+                        SubstOutcome::Rejected,
+                        tu,
+                        args,
+                        DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .unwrap();
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(perf, buf);
+                if want == PlaceIncomplete::Unplaced {
+                    assert!(perf.is_placed() && perf.kind() == SiteKind::TypeHead);
+                    assert_ne!(
+                        s.ast.written_refs.subst_place_incomplete(k),
+                        Some(PlaceIncomplete::UnsweptTypeHead),
+                        "case {i}"
+                    );
+                    assert_eq!(
+                        s.ast.written_refs.subst_attempt_places(k),
+                        &[SelectionPlace::Written(w0)],
+                        "case {i}"
+                    );
+                } else {
+                    assert!(!perf.is_placed(), "case {i}: an invalid head must not carry a place");
+                    assert_eq!(
+                        s.ast.written_refs.subst_place_incomplete(k),
+                        Some(want),
+                        "case {i}"
+                    );
+                    assert!(s.ast.written_refs.subst_attempt_places(k).is_empty(), "case {i}");
+                }
+            }
+            assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+        });
+    }
 }

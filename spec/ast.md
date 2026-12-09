@@ -13182,7 +13182,14 @@ special-member, type-trait, and partial-specialization match attempts:
     `SiteKind`. `decl_type_performer` returns `Performer` (never `None`):
     declarations without a written type row (such as `decltype(...)` type
     specifiers) refuse with `Performer::unswept(SiteKind::TypeHead)` rather
-    than guessing a parameter row or falling through to `Unplaced`.
+    than guessing a parameter row or falling through to `Unplaced`. Every
+    place-carrying constructor goes through one private `Performer::placed`:
+    a performer whose `head` is invalid has no head to tie its row to and
+    refuses as `Performer::unswept(kind)` (never links), so a site that
+    forgets to read its head cannot produce a misheaded link (WP-4790 r19:
+    an operator-function-id or literal-operator-id template-id declarator-id
+    such as `template string operator+<char, ...>(...)` reads its head from
+    the `operator` token).
   - A `TypeHead { row, name_loc }` is populated by the type-specifier parser
     when it records that specifier's row and carried as a field on `DeclSpec`,
     `ParsedTypeId`, `BaseSpecInfo`, and `MemInitInfo` (never ambient parser or
