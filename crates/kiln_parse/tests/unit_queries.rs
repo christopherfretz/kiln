@@ -5,11 +5,12 @@
 //! parses a TU, drops sema, and asks the `Ast` alone. The sources are
 //! taken from the corpus tests of each rule (named per test).
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_ast::assoc::{
-    AssocSet, add_type_associated, add_type_associated_concrete, associated_entities,
-    associated_entities_with_bringers, std_meta,
+    AssocIncompleteReason, AssocIncompleteReasons, AssocSet, add_type_associated,
+    add_type_associated_concrete, associated_entities, associated_entities_with_bringers, std_meta,
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::ArgView;
@@ -448,9 +449,16 @@ fn associated_entities_uninstantiated_specialization() {
          d::D<int> *p;\n\
          d::D<long> q;\n",
     );
-    assert_eq!(u.assoc_of("p").1, strs(&["D"]));
-    assert_eq!(u.assoc_of("q").1, strs(&["Base", "D"]));
-    assert_eq!(u.assoc_of("q").0, strs(&["b", "d"]));
+    let sp = associated_entities_with_bringers(&u.ast, u.var_type("p"));
+    assert_eq!(u.format_assoc(&sp).1, strs(&["D"]));
+    assert!(sp.is_incomplete());
+    assert_eq!(sp.incomplete_reasons(), AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION);
+
+    let sq = associated_entities_with_bringers(&u.ast, u.var_type("q"));
+    assert_eq!(u.format_assoc(&sq).1, strs(&["Base", "D"]));
+    assert_eq!(u.format_assoc(&sq).0, strs(&["b", "d"]));
+    assert!(sq.is_complete());
+    assert_eq!(sq.incomplete_reasons(), AssocIncompleteReasons::NONE);
 }
 
 /// [basic.lookup.argdep]/3.1 (P2996R13; tests/conformance/
@@ -467,10 +475,12 @@ fn associated_entities_meta_info() {
         &opts,
     );
     for v in ["r", "pr"] {
-        let (ns, cls, en) = u.assoc_of(v);
+        let s = associated_entities_with_bringers(&u.ast, u.var_type(v));
+        let (ns, cls, en) = u.format_assoc(&s);
         assert_eq!(ns, strs(&["meta"]), "{v}");
         assert!(cls.is_empty());
         assert_eq!(en, strs(&["operators"]), "{v}");
+        assert!(s.is_complete(), "{v}");
     }
 }
 
@@ -2860,6 +2870,378 @@ fn associated_entities_pack_expansion_bmi_roundtrip() {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): recursion exceeding `MAX_ASSOC_DEPTH` marks
+/// `AssocIncompleteReason::DepthLimit` in both dependent and concrete modes
+/// (nested template arguments and deep dependent member-class qualifiers),
+/// while shallow equivalents remain complete.
+#[test]
+fn associated_entities_incomplete_depth_truncation() {
+    let mut deep_dep_ty = String::from("deep::Leaf<T>");
+    let mut deep_conc_ty = String::from("deep::Leaf<int>");
+    for _ in 0..40 {
+        deep_dep_ty = format!("box::Box<{deep_dep_ty}>");
+        deep_conc_ty = format!("box::Box<{deep_conc_ty}>");
+    }
+
+    // Deep dependent member-class qualifier chain (`M0<T>::M1::...::M66::Leaf`).
+    let mut nested_defs = String::from("template<class T> struct M0 {\n");
+    for i in 1..=66 {
+        let _ = writeln!(nested_defs, "struct M{i} {{");
+    }
+    nested_defs.push_str("struct Leaf {};\n");
+    for _ in 0..=66 {
+        nested_defs.push_str("};\n");
+    }
+    let mut deep_nns = String::from("typename chain_ns::M0<T>");
+    for i in 1..=66 {
+        let _ = write!(deep_nns, "::M{i}");
+    }
+    deep_nns.push_str("::Leaf");
+
+    let src = format!(
+        "namespace box {{ template<class T> struct Box {{ T v; }}; }}\n\
+         namespace deep {{ template<class T> struct Leaf {{}}; }}\n\
+         namespace chain_ns {{\n\
+         {nested_defs}\n\
+         }}\n\
+         template<class T> int deep_hook({deep_dep_ty});\n\
+         template<class T> int shallow_hook(box::Box<deep::Leaf<T>>);\n\
+         template<class T> int deep_nns_hook({deep_nns});\n\
+         template<class T> int shallow_nns_hook(typename chain_ns::M0<T>::M1::M2);\n\
+         {deep_conc_ty} deep_concrete;\n\
+         box::Box<deep::Leaf<int>> shallow_concrete;\n"
+    );
+    let u = parse(&src);
+
+    // Dependent 40-deep nesting exceeds `MAX_ASSOC_DEPTH`: drops `deep` and marks `DepthLimit`.
+    let s_deep_dep = associated_entities_with_bringers(&u.ast, u.fn_param_type("deep_hook", 0));
+    assert_eq!(u.format_assoc(&s_deep_dep), (strs(&["box"]), vec![], vec![]));
+    assert!(s_deep_dep.is_incomplete());
+    assert!(!s_deep_dep.is_complete());
+    assert_eq!(s_deep_dep.incomplete_reasons(), AssocIncompleteReasons::DEPTH_LIMIT);
+
+    // Shallow dependent positive control has NO incomplete mark.
+    let s_shallow_dep =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("shallow_hook", 0));
+    assert_eq!(u.format_assoc(&s_shallow_dep), (strs(&["box", "deep"]), vec![], vec![]));
+    assert!(s_shallow_dep.is_complete());
+    assert_eq!(s_shallow_dep.incomplete_reasons(), AssocIncompleteReasons::NONE);
+
+    // Concrete 40-deep nesting marks `DepthLimit` in both dependent and concrete-only entry points.
+    let deep_conc_qt = u.var_type("deep_concrete");
+    let s_deep_conc = associated_entities_with_bringers(&u.ast, deep_conc_qt);
+    assert_eq!(u.format_assoc(&s_deep_conc).0, strs(&["box"]));
+    assert!(s_deep_conc.is_incomplete());
+    assert_eq!(s_deep_conc.incomplete_reasons(), AssocIncompleteReasons::DEPTH_LIMIT);
+
+    let mut s_deep_conc_only = AssocSet::with_bringers();
+    add_type_associated_concrete(&u.ast, deep_conc_qt, &mut s_deep_conc_only, 0, &|| {
+        std_meta(&u.ast)
+    });
+    assert_eq!(u.format_assoc(&s_deep_conc_only).0, strs(&["box"]));
+    assert!(s_deep_conc_only.is_incomplete());
+    assert_eq!(s_deep_conc_only.incomplete_reasons(), AssocIncompleteReasons::DEPTH_LIMIT);
+
+    // Shallow concrete positive control has NO incomplete mark.
+    let s_shallow_conc = associated_entities_with_bringers(&u.ast, u.var_type("shallow_concrete"));
+    assert_eq!(u.format_assoc(&s_shallow_conc).0, strs(&["box", "deep"]));
+    assert!(s_shallow_conc.is_complete());
+    assert_eq!(s_shallow_conc.incomplete_reasons(), AssocIncompleteReasons::NONE);
+
+    // Deep dependent NNS chain hits `MAX_ASSOC_DEPTH` and marks `DepthLimit`.
+    let s_deep_nns = associated_entities_with_bringers(&u.ast, u.fn_param_type("deep_nns_hook", 0));
+    assert_eq!(u.format_assoc(&s_deep_nns), (vec![], vec![], vec![]));
+    assert!(s_deep_nns.is_incomplete());
+    assert_eq!(s_deep_nns.incomplete_reasons(), AssocIncompleteReasons::DEPTH_LIMIT);
+
+    // Shallow dependent NNS positive control has NO incomplete mark.
+    let s_shallow_nns =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("shallow_nns_hook", 0));
+    assert_eq!(u.format_assoc(&s_shallow_nns), (strs(&["chain_ns"]), vec![], vec![]));
+    assert!(s_shallow_nns.is_complete());
+    assert_eq!(s_shallow_nns.incomplete_reasons(), AssocIncompleteReasons::NONE);
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): encountering `std::meta::info` (`^^int` /
+/// `decltype(^^int)`) when `std::meta` is absent marks
+/// `AssocIncompleteReason::MissingStdMeta` in both dependent and concrete
+/// modes; declaring `namespace std { namespace meta {} }` (with or without
+/// `operators`) clears it.
+#[test]
+fn associated_entities_incomplete_missing_std_meta() {
+    let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+
+    // Absent `std::meta`: concrete and dependent uses mark `MissingStdMeta`.
+    let u_absent = parse_with(
+        "namespace box { template<class T> struct Box {}; }\n\
+         constexpr auto r = ^^int;\n\
+         const decltype(^^int) *pr = nullptr;\n\
+         template<class T> void dep_meta(void (*)(box::Box<T>, decltype(^^int)));\n",
+        "t_absent.cpp",
+        &opts,
+    );
+    for v in ["r", "pr"] {
+        let s = associated_entities_with_bringers(&u_absent.ast, u_absent.var_type(v));
+        assert_eq!(u_absent.format_assoc(&s), (vec![], vec![], vec![]), "{v}");
+        assert!(s.is_incomplete(), "{v}");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::MISSING_STD_META, "{v}");
+    }
+    let mut s_conc = AssocSet::with_bringers();
+    add_type_associated_concrete(&u_absent.ast, u_absent.var_type("r"), &mut s_conc, 0, &|| {
+        std_meta(&u_absent.ast)
+    });
+    assert!(s_conc.is_incomplete());
+    assert_eq!(s_conc.incomplete_reasons(), AssocIncompleteReasons::MISSING_STD_META);
+
+    let s_dep =
+        associated_entities_with_bringers(&u_absent.ast, u_absent.fn_param_type("dep_meta", 0));
+    assert_eq!(u_absent.format_assoc(&s_dep), (strs(&["box"]), vec![], vec![]));
+    assert!(s_dep.is_incomplete());
+    assert_eq!(s_dep.incomplete_reasons(), AssocIncompleteReasons::MISSING_STD_META);
+
+    // Present `namespace std { namespace meta {} }` (even without `operators`): complete.
+    let u_present = parse_with(
+        "namespace std { namespace meta {} }\n\
+         namespace box { template<class T> struct Box {}; }\n\
+         constexpr auto r = ^^int;\n\
+         const decltype(^^int) *pr = nullptr;\n\
+         template<class T> void dep_meta(void (*)(box::Box<T>, decltype(^^int)));\n",
+        "t_present.cpp",
+        &opts,
+    );
+    for v in ["r", "pr"] {
+        let s = associated_entities_with_bringers(&u_present.ast, u_present.var_type(v));
+        assert_eq!(u_present.format_assoc(&s), (strs(&["meta"]), vec![], vec![]), "{v}");
+        assert!(s.is_complete(), "{v}");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "{v}");
+    }
+    let s_dep_ok =
+        associated_entities_with_bringers(&u_present.ast, u_present.fn_param_type("dep_meta", 0));
+    assert_eq!(u_present.format_assoc(&s_dep_ok), (strs(&["box", "meta"]), vec![], vec![]));
+    assert!(s_dep_ok.is_complete());
+    assert_eq!(s_dep_ok.incomplete_reasons(), AssocIncompleteReasons::NONE);
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): uninstantiated class template specializations
+/// and uninstantiated member classes of instantiated specializations mark
+/// `UninstantiatedSpecialization`, while their instantiated counterparts remain
+/// complete.
+#[test]
+fn associated_entities_incomplete_uninstantiated_specializations() {
+    let u = parse(
+        "namespace b { template<class T> struct Base {}; }\n\
+         namespace d {\n\
+           template<class T> struct D : b::Base<T> {};\n\
+           template<class T> struct Outer {\n\
+             struct Inner : b::Base<T> {};\n\
+           };\n\
+         }\n\
+         d::D<int> *uninst_spec;\n\
+         d::D<long> inst_spec;\n\
+         d::Outer<int> inst_outer;\n\
+         d::Outer<int>::Inner *uninst_member_cls;\n\
+         d::Outer<long>::Inner inst_member_cls;\n",
+    );
+
+    // Uninstantiated class template specialization (`d::D<int>*`): concrete + dependent modes.
+    let s_uninst = associated_entities_with_bringers(&u.ast, u.var_type("uninst_spec"));
+    assert_eq!(u.format_assoc(&s_uninst), (strs(&["d"]), strs(&["D"]), vec![]));
+    assert!(s_uninst.is_incomplete());
+    assert_eq!(
+        s_uninst.incomplete_reasons(),
+        AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+    );
+
+    let mut s_uninst_conc = AssocSet::default();
+    add_type_associated_concrete(&u.ast, u.var_type("uninst_spec"), &mut s_uninst_conc, 0, &|| {
+        std_meta(&u.ast)
+    });
+    assert!(s_uninst_conc.is_incomplete());
+    assert_eq!(
+        s_uninst_conc.incomplete_reasons(),
+        AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+    );
+
+    // Instantiated specialization positive control: complete.
+    let s_inst = associated_entities_with_bringers(&u.ast, u.var_type("inst_spec"));
+    assert_eq!(u.format_assoc(&s_inst), (strs(&["b", "d"]), strs(&["Base", "D"]), vec![]));
+    assert!(s_inst.is_complete());
+
+    // Uninstantiated member class of instantiated specialization (`Outer<int>::Inner*`).
+    let s_uninst_mem = associated_entities_with_bringers(&u.ast, u.var_type("uninst_member_cls"));
+    assert_eq!(u.format_assoc(&s_uninst_mem), (strs(&["d"]), strs(&["Inner", "Outer"]), vec![]));
+    assert!(s_uninst_mem.is_incomplete());
+    assert_eq!(
+        s_uninst_mem.incomplete_reasons(),
+        AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+    );
+
+    // Instantiated member class positive control: complete.
+    let s_inst_mem = associated_entities_with_bringers(&u.ast, u.var_type("inst_member_cls"));
+    assert_eq!(
+        u.format_assoc(&s_inst_mem),
+        (strs(&["b", "d"]), strs(&["Base", "Inner", "Outer"]), vec![])
+    );
+    assert!(s_inst_mem.is_complete());
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): forward-declared non-template classes,
+/// forward-declared explicit specializations, and undefined template patterns /
+/// specializations reached during dependent-member lookup mark
+/// `IncompleteClass`, while opaque enums and proven-conflicting defined
+/// specializations remain complete.
+#[test]
+fn associated_entities_incomplete_classes_and_dependent_members() {
+    let u = parse(
+        "namespace d {\n\
+           template<class T> struct D {};\n\
+           template<> struct D<double>;\n\
+         }\n\
+         namespace fwd_ns {\n\
+           struct Fwd;\n\
+           enum class OpaqueE : int;\n\
+           template<class T> struct FwdTmpl;\n\
+         }\n\
+         namespace dep_mem {\n\
+           template<class T> struct OuterFwd {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct OuterFwd<int>::Mid;\n\
+           template<class T> struct OuterRedef {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+           template<> struct OuterRedef<int>::Mid { using Deep = int; };\n\
+           template<class T> struct OuterOk {\n\
+             struct Mid { struct Deep {}; };\n\
+           };\n\
+         }\n\
+         d::D<double> *fwd_expl_spec;\n\
+         fwd_ns::Fwd *fwd_cls;\n\
+         fwd_ns::OpaqueE opaque_enum;\n\
+         template<class T> void f_dep_checks(\n\
+           typename fwd_ns::FwdTmpl<T>::Inner,\n\
+           typename dep_mem::OuterFwd<T>::Mid::Deep,\n\
+           typename dep_mem::OuterRedef<T>::Mid::Deep,\n\
+           typename dep_mem::OuterOk<T>::Mid::Deep\n\
+         );\n",
+    );
+
+    // Forward-declared explicit specialization and non-template class: `IncompleteClass`.
+    for v in ["fwd_expl_spec", "fwd_cls"] {
+        let s = associated_entities_with_bringers(&u.ast, u.var_type(v));
+        assert!(s.is_incomplete(), "{v}");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS, "{v}");
+    }
+
+    // Opaque forward-declared enum has no bases: complete.
+    let s_enum = associated_entities_with_bringers(&u.ast, u.var_type("opaque_enum"));
+    assert_eq!(u.format_assoc(&s_enum), (strs(&["fwd_ns"]), vec![], strs(&["OpaqueE"])));
+    assert!(s_enum.is_complete());
+
+    // Dependent member on forward-declared template (`FwdTmpl<T>::Inner`): `IncompleteClass`.
+    let s_fwd_tmpl = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 0));
+    assert_eq!(u.format_assoc(&s_fwd_tmpl), (vec![], vec![], vec![]));
+    assert!(s_fwd_tmpl.is_incomplete());
+    assert_eq!(s_fwd_tmpl.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
+
+    // Dependent member suppressed by forward-declared explicit member spec: `IncompleteClass`.
+    let s_outer_fwd = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 1));
+    assert_eq!(u.format_assoc(&s_outer_fwd), (vec![], vec![], vec![]));
+    assert!(s_outer_fwd.is_incomplete());
+    assert_eq!(s_outer_fwd.incomplete_reasons(), AssocIncompleteReasons::INCOMPLETE_CLASS);
+
+    // Dependent member suppressed by *defined* conflicting member spec: proven not guaranteed, complete.
+    let s_outer_redef =
+        associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 2));
+    assert_eq!(u.format_assoc(&s_outer_redef), (vec![], vec![], vec![]));
+    assert!(s_outer_redef.is_complete());
+
+    // Dependent member with no conflicts: guaranteed `{dep_mem}`, complete.
+    let s_outer_ok = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_dep_checks", 3));
+    assert_eq!(u.format_assoc(&s_outer_ok), (strs(&["dep_mem"]), vec![], vec![]));
+    assert!(s_outer_ok.is_complete());
+}
+
+/// WP-5009 (`spec/ast.md` §29.2): multiple incomplete reasons triggered within
+/// one walk are all preserved on `AssocSet::incomplete_reasons()`, and both
+/// concrete and dependent complete-set positive controls carry no mark.
+#[test]
+fn associated_entities_incomplete_combined_reasons_and_complete_controls() {
+    let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+    let mut deep_dep_ty = String::from("deep::Leaf<T>");
+    for _ in 0..40 {
+        deep_dep_ty = format!("box::Box<{deep_dep_ty}>");
+    }
+    let src = format!(
+        "namespace box {{ template<class T> struct Box {{}}; }}\n\
+         namespace deep {{ template<class T> struct Leaf {{}}; }}\n\
+         namespace b {{ template<class T> struct Base {{}}; }}\n\
+         namespace d {{ template<class T> struct D : b::Base<T> {{}}; }}\n\
+         namespace fwd_ns {{ struct Fwd; }}\n\
+         namespace ok_ns {{\n\
+           struct Tag {{}};\n\
+           template<class T> struct Outer {{ struct Inner {{}}; }};\n\
+         }}\n\
+         d::D<long> ok_inst;\n\
+         template<class T> void all_reasons(\n\
+           void (*)({deep_dep_ty}, decltype(^^int), d::D<int>*, fwd_ns::Fwd*)\n\
+         );\n\
+         template<class T> void dep_positive(\n\
+           const box::Box<deep::Leaf<T>>&,\n\
+           T,\n\
+           typename ok_ns::Outer<T>::Inner\n\
+         );\n\
+         template<class... Ts> void dep_pack_positive(const box::Box<Ts>&...);\n\
+         void concrete_positive(const d::D<long>&, int, void (*)(ok_ns::Tag));\n"
+    );
+    let u = parse_with(&src, "combined.cpp", &opts);
+
+    let s_all = associated_entities_with_bringers(&u.ast, u.fn_param_type("all_reasons", 0));
+    assert!(s_all.is_incomplete());
+    let expected = AssocIncompleteReasons::DEPTH_LIMIT
+        | AssocIncompleteReasons::MISSING_STD_META
+        | AssocIncompleteReasons::UNINSTANTIATED_SPECIALIZATION
+        | AssocIncompleteReasons::INCOMPLETE_CLASS;
+    assert_eq!(s_all.incomplete_reasons(), expected);
+    assert_eq!(
+        s_all.incomplete_reasons().iter().collect::<Vec<_>>(),
+        vec![
+            AssocIncompleteReason::DepthLimit,
+            AssocIncompleteReason::MissingStdMeta,
+            AssocIncompleteReason::UninstantiatedSpecialization,
+            AssocIncompleteReason::IncompleteClass,
+        ]
+    );
+    // Partial results before each limit are still present.
+    assert_eq!(u.format_assoc(&s_all).0, strs(&["box", "d", "fwd_ns"]));
+
+    // Dependent complete-set positive controls have NO incomplete mark.
+    for (fn_name, idx, expected_ns) in [
+        ("dep_positive", 0, &["box", "deep"][..]),
+        ("dep_positive", 1, &[][..]),
+        ("dep_positive", 2, &["ok_ns"][..]),
+        ("dep_pack_positive", 0, &["box"][..]),
+    ] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type(fn_name, idx));
+        assert_eq!(u.format_assoc(&s).0, strs(expected_ns), "{fn_name}[{idx}]");
+        assert!(s.is_complete(), "{fn_name}[{idx}]");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "{fn_name}[{idx}]");
+    }
+
+    // Concrete complete-set positive controls have NO incomplete mark.
+    for (idx, expected_ns) in [(0, &["b", "d"][..]), (1, &[][..]), (2, &["ok_ns"][..])] {
+        let s =
+            associated_entities_with_bringers(&u.ast, u.fn_param_type("concrete_positive", idx));
+        assert_eq!(u.format_assoc(&s).0, strs(expected_ns), "concrete_positive[{idx}]");
+        assert!(s.is_complete(), "concrete_positive[{idx}]");
+        assert_eq!(
+            s.incomplete_reasons(),
+            AssocIncompleteReasons::NONE,
+            "concrete_positive[{idx}]"
+        );
+    }
 }
 
 fn opts(value: Visibility, inlines_hidden: bool) -> VisibilityOptions {

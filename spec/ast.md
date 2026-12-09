@@ -17591,7 +17591,8 @@ Three rules that used to be reachable only through a live `Sema` or the
 code generator are answered on the finished `Ast`. Each is the one
 implementation: sema, the constant evaluator and code generation call it,
 so a tooling client gets the compiler's own answer. Re-exported from
-`kiln_parse` (`associated_entities`, `AssocSet`, `visibility`,
+`kiln_parse` (`associated_entities`, `associated_entities_with_bringers`,
+`AssocSet`, `AssocIncompleteReason`, `AssocIncompleteReasons`, `visibility`,
 `Visibility`, `VisibilityOptions`).
 
 ### 29.1 Is a variable declaration a definition ([basic.def]/2)
@@ -17737,19 +17738,58 @@ The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
 `add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
 a caller-supplied `std::meta` resolver.
 
+**Incomplete / truncated set reporting (WP-5009).** Whenever the walker stops
+early or lacks a definition or lookup needed to compute the complete set (in
+either concrete or dependent mode), `AssocSet` records every triggered
+`AssocIncompleteReason` in a bitset (`AssocIncompleteReasons`), queried via
+`AssocSet::is_incomplete()`, `AssocSet::is_complete()`, and
+`AssocSet::incomplete_reasons()` (`AssocIncompleteReasons::NONE` when complete;
+multiple reasons in one walk are all preserved):
+
+- `AssocIncompleteReason::DepthLimit`: type, template-argument, pack,
+  nested-name-specifier, dependent-member conflict-check, or enclosing-context
+  recursion exceeded `MAX_ASSOC_DEPTH` (64). For C++26 pack indexing
+  (`Ts...[I]`), an element's incomplete reasons propagate into the result unless
+  another element's complete associated set is empty (making the intersection
+  exact and empty).
+- `AssocIncompleteReason::MissingStdMeta`: `std::meta::info` was reached
+  (`[basic.lookup.argdep]/3.1`), but `std::meta` was not found by the resolver
+  (not declared in the unit, or only reachable via a using-directive not
+  followed by `std_meta`). When `std::meta` is found (with or without
+  `std::meta::operators`), the walk is complete.
+- `AssocIncompleteReason::UninstantiatedSpecialization`: an associated concrete
+  class template specialization (or member class of a specialization) had no
+  definition in the AST because it was never instantiated, so its base classes
+  and what they associate are missing.
+- `AssocIncompleteReason::IncompleteClass`: an associated concrete non-template
+  class, a forward-declared explicit specialization, or a dependent-qualifier
+  class/template pattern (or visible specialization checked for dependent-member
+  conflicts when the primary pattern declares a matching class/enum/template
+  and no defined specialization proves a conflict) had no definition in the
+  unit, so its base classes or members could not be inspected.
+- `AssocIncompleteReason::InvalidType`: an invalid or error-recovery type
+  (`TypeView::Invalid` or `BuiltinType::Error`) was reached while walking the
+  type, its dependent qualifiers, or its concrete base specifiers.
+
+Bare template parameters, non-type/variable/concept template arguments, nested
+unexpanded pack expansions, dependent `decltype`/`typeof(expr)`, and dependent
+names proven non-guaranteed by a defined primary or specialization legitimately
+contribute nothing to the guaranteed set and do not mark the set incomplete.
+
 Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls
 `add_type_associated_concrete` (the concrete-type subset, matching clang's
 `[basic.lookup.argdep]/3.8` treatment of function templates in overload-set
 arguments) after instantiating each associated class template
 specialization that has no definition, then recomputes. What the
-finished unit cannot answer:
+finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
 
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
-  definition, so its bases, and what they associate, are missing.
+  definition, so its bases, and what they associate, are missing
+  (`AssocIncompleteReason::UninstantiatedSpecialization`).
 - `std::meta` is found through the unit's lookup tables (which include
   inline namespaces' members) but not through using-directives, which
-  sema's qualified lookup follows.
+  sema's qualified lookup follows (`AssocIncompleteReason::MissingStdMeta`).
 
 ### 29.3 Symbol visibility of a declaration
 
@@ -17844,6 +17884,11 @@ results.
 `associated_entities_pack_indexing_and_partial_subst_packs`,
 `associated_entities_pack_expansion_concrete_mode_and_pch_roundtrip`,
 `associated_entities_pack_expansion_bmi_roundtrip`,
+`associated_entities_incomplete_depth_truncation`,
+`associated_entities_incomplete_missing_std_meta`,
+`associated_entities_incomplete_uninstantiated_specializations`,
+`associated_entities_incomplete_classes_and_dependent_members`,
+`associated_entities_incomplete_combined_reasons_and_complete_controls`,
 `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
