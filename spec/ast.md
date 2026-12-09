@@ -13581,21 +13581,44 @@ special-member, type-trait, and partial-specialization match attempts:
     its **operator place** (`new` keyword's `Written`/`Spec` operator row —
     allocation/deallocation lookup and placement argument conversions) from its
     **type place** (`PatternNode::ExprType` / `Written` / `SpecEntry` of the
-    allocated type — constructor selection and placeholder CTAD), in every
+    allocated type, upgraded to an on-demand `TokenLessRole::SelectedCtor` row
+    recording the selected constructor when `-fkiln-written-ref-keys` is enabled
+    and an attempt occurs at a valid constructor selection; WP-5013), in every
     syntactic position (including `return new T(x);` in a template). `delete`
     has only its operator place.
   - *Other compiler-initiated selections* (range-for hooks, structured-binding
     hooks, and coroutine hooks): `TokenLess(TokenLessId)` of that hook's row
     (§18.15).
   - *Direct-initialization, direct-list-initialization, default/value
-    initialization, explicit/functional casts, `sizeof(T)`, mem-initializers,
-    and implicit special-member subobject operations:* the exact
-    `Written(WrittenRefId)` in non-template code (or inside a non-template
-    class's synthesized special member) of the constructed type specifier, cast
-    target type, `sizeof` operand type, mem-initializer target, field type, or
-    base specifier at that site. Inside template instantiations, these
-    constructs link to `SpecEntry { spec, entry }` (or `Spec(SpecRefId)` when a
-    per-specialization row exists).
+    initialization, explicit/functional casts, same-class variable
+    copy-initialization, `catch (T e)`, and mem-initializers (WP-5013):* when
+    `-fkiln-written-ref-keys` is enabled, an attempt occurs during constructor
+    selection in a `Unit` or `Entity` home (with no outer local attempt sink
+    such as a `KeyScope`, `ConvertingCtor`, `ConditionalArm`, or on-demand site
+    collector), a valid `CXXConstructor` is selected (`Selected::Found` building
+    a non-error `CXXConstructExpr` / `CXXTemporaryObjectExpr`), and a
+    `SiteKind::TypeHead` declared performer is open whose place does not already
+    record a selection, an on-demand `TokenLessRole::SelectedCtor`
+    (`selected-ctor`) row is recorded at that performer's head location (`loc =
+    head`, `cause = Expr(ctor_expr)`, `entity = Some(ctor)`, `found` =
+    constructor template when specialized, `how = Member`, `spec` = current
+    specialization) and the constructor-selection attempts link to that
+    `TokenLess` place. Because `entity` is `Some(ctor)`,
+    `place_records_selection` returns `true` and the linked attempt keys are
+    proving. Sites that share one `head` location for distinct constructors
+    (such as a pack-expanded base initializer `Base<Ts>(args)...`) keep distinct
+    `SelectedCtor` rows keyed by `(spec, loc, role, entity)`. Whenever no valid
+    constructor is selected (`Missing` — including C++20 P0960 parenthesized
+    aggregate fallback — `Ambiguous`, `Deleted`, error expression, or a
+    `__is_constructible` trait probe), or no placed `TypeHead` performer is
+    open, or token-less recording is suppressed (inside synthesized implicit
+    special members), no `SelectedCtor` row is emitted and attempts fail closed
+    to the enclosing `Written(WrittenRefId)`, `SpecEntry { spec, entry }`, or
+    `Unswept*` performer (deriving `UnrecordedSelection` when no proving place
+    is linked). Non-constructor `sizeof(T)`, `TypeHead` completions, and
+    implicit special-member subobject operations continue to link to
+    `Written(WrittenRefId)` or `SpecEntry { spec, entry }` (or `Spec(SpecRefId)`
+    when a per-specialization row exists).
   - *Class and variable template partial-specialization selection
     (`PartialMatch`):* the exact completing or selecting site where partial
     specialization matching or cached reuse of the completed specialization
@@ -13634,7 +13657,7 @@ special-member, type-trait, and partial-specialization match attempts:
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
      A token-less conversion row (`converting-ctor`, `conversion-function`,
-     `builtin-conversion` or `conditional-arm`) built while substituting an
+     `builtin-conversion`, `conditional-arm`, or `selected-ctor`) built while substituting an
      alias template, a default template argument or a constraint whose
      delegation opened no key scope (such as a `?:` arm or condition, a
      constructor argument, an explicit cast, the built-in `?:` candidates of
@@ -13746,11 +13769,13 @@ special-member, type-trait, and partial-specialization match attempts:
   "Keys-sweep ratchet").
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
-  `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
+  `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`; `FORMAT_VERSION =
+  297` since WP-5013 adding `TokenLessRole::SelectedCtor`) and native
   module declaration images (`IMAGE_VERSION = 188`, `place_attempts`,
   `place_incomplete` with tags `0`–`7` failing closed on unknown bytes,
-  `pattern_heads`, `Key::NnsHead` tag `4`, and `nodes` tags `5`–`9`) carry,
-  remap, and validate all live links and incomplete flags.
+  `pattern_heads`, `Key::NnsHead` tag `4`, and `nodes` tags `5`–`9`;
+  `IMAGE_VERSION = 190` since WP-5013 adding `TokenLessRole::SelectedCtor` tag
+  `36`) carry, remap, and validate all live links and incomplete flags.
 
 ### 18.15 Token-less selections (WP-3706)
 
@@ -13910,6 +13935,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
 
 No other implicit call has a row: a copy or move constructor that
 initializes an object from one of its own class (or a derived one; a

@@ -560,6 +560,7 @@ fn without_key_lines(dump: &str) -> String {
                 "type-query ",
                 "throw-init ",
                 "new-init ",
+                "selected-ctor ",
             ]
             .iter()
             .any(|role| r.starts_with(role))
@@ -10205,9 +10206,11 @@ void consumer(const Agg& a) {
             "Case 8: main-file entry leaked as selection place for prefix body attempt:\n{line}"
         );
     }
-    // Must use distinct SpecEntry places for Box<M> vs Box<N> and mk<M> vs mk<N>,
-    // and written:type of Agg::m for Agg copy.
-    assert!(pch.stdout.contains("place=spec-entry:mem-init@h.h:"), "{}", pch.stdout);
+    // Must use distinct SelectedCtor places for Box<M> vs Box<N> and mk<M> vs mk<N>,
+    // and written:type of Agg::m for Agg copy (synthesized special member).
+    assert!(pch.stdout.contains("place=tokenless:selected-ctor@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("selected-ctor -> M::M@h.h:"), "{}", pch.stdout);
+    assert!(pch.stdout.contains("selected-ctor -> N::N@h.h:"), "{}", pch.stdout);
     assert!(pch.stdout.contains("in=Box<M>::Box@h.h:"), "{}", pch.stdout);
     assert!(pch.stdout.contains("in=Box<N>::Box@h.h:"), "{}", pch.stdout);
     assert!(pch.stdout.contains("in=mk<M>@h.h:"), "{}", pch.stdout);
@@ -10814,8 +10817,8 @@ template <class T> R2 mk3(int x) { return new (Tag{}) T(x); }
         d9_bmi.stdout, d9_replay.stdout
     );
     assert!(
-        d9_bmi.stdout.contains("place=spec-entry:type@d9_mod.cppm:8:47 in=mk1<M>")
-            && d9_bmi.stdout.contains("place=spec-entry:type@d9_mod.cppm:9:55 in=mk3<M>")
+        d9_bmi.stdout.contains("place=tokenless:selected-ctor@d9_mod.cppm:8:47 in=mk1<M>")
+            && d9_bmi.stdout.contains("place=tokenless:selected-ctor@d9_mod.cppm:9:55 in=mk3<M>")
             && d9_bmi.stdout.contains("place=spec:operator@d9_mod.cppm:9:43 in=mk3<M>")
             && d9_bmi.stdout.contains("place=tokenless:converting-ctor@d9_mod.cppm:9:43 in=mk3<M>"),
         "D9 BMI missing expected new-expression places:\n{}",
@@ -11529,15 +11532,18 @@ struct UnsweptSite {
     );
 
     // 3. `UnrecordedSelection` carriage across PCH & BMI:
-    //    `M x(a);` carries `reason=unrecorded-selection`, while `function_ref`
-    //    call + conversion stays unflagged.
+    //    `__is_constructible(M, A&)` carries `reason=unrecorded-selection`, while
+    //    `M x(b);` (`SelectedCtor`) and `function_ref` call + conversion stay unflagged.
     let ur_decls = "\
 struct A {};
+struct B {};
 struct M {
   template <class T, class = typename T::nope> M(T&&);
   M(A);
+  M(B);
 };
-inline void make_m(A a) { M x(a); (void)x; }
+static_assert(__is_constructible(M, A&));
+inline void make_m(B b) { M x(b); (void)x; }
 template <class T> struct FFail {};
 struct FRef {
   template <class F, class = typename FFail<F>::type> FRef(F&&);
@@ -11595,9 +11601,18 @@ inline void call_fref(Fn f) { take_fref(f); }
         assert!(
             out.lines().any(|l| {
                 l.contains("key=deduce:M::M(")
+                    && l.contains("<A &>")
                     && l.contains("place=unplaced reason=unrecorded-selection")
             }),
-            "UnrecordedSelection {label}: M x(a) must carry reason=unrecorded-selection:\n{out}"
+            "UnrecordedSelection {label}: __is_constructible(M, A&) must carry reason=unrecorded-selection:\n{out}"
+        );
+        assert!(
+            !out.lines().any(|l| {
+                l.contains("key=deduce:M::M(")
+                    && l.contains("<B &>")
+                    && l.contains("place=unplaced")
+            }) && out.lines().any(|l| l.contains("selected-ctor -> M::M@")),
+            "SelectedCtor {label}: M x(b) must record selected-ctor and stay unflagged:\n{out}"
         );
         assert!(
             !out.lines()
@@ -12256,4 +12271,279 @@ HPack<double> hk_cold;
         bmi_pack_required,
     );
     assert_eq!(via_image, via_replay);
+}
+
+/// WP-5013 (`spec/ast.md` §18.14.12, §18.15.2): `TokenLessRole::SelectedCtor`
+/// rows and their attempt links (mem-init, pack-expanded base mem-init,
+/// direct-init, direct-list-init, functional cast, `new T(x)`, default-init,
+/// value-init, and fail-closed `__is_constructible`) round-trip identically
+/// through both PCH snapshots and BMI declaration images under
+/// `KILN_VERIFY_WRITTEN_REFS=1`, at both compat 19 and compat 22, and emit
+/// zero `selected-ctor` rows when `-fkiln-written-ref-keys` is off.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round-trips at compat 19 and 22")]
+fn wp5013_selected_ctor_pch_and_bmi_carry() {
+    let dir = scratch("wp5013-selected-ctor-carry");
+    let header_body = "\
+struct Tag {};
+struct NoMatch {};
+
+struct M {
+  M() = default;
+  M(int);
+  M(const M&);
+  M(M&&);
+  template <class T, class = typename T::nope> M(T&&);
+};
+
+struct N {
+  N() = default;
+  N(int);
+  N(const N&);
+  N(N&&);
+  template <class T, class = typename T::nope> N(T&&);
+};
+
+struct Def {
+  template <class T = int, class = typename T::nope> Def();
+  template <class T = int> Def(int = 0);
+};
+
+struct TmplCtor {
+  TmplCtor(const TmplCtor&);
+  TmplCtor(TmplCtor&&);
+  template <class T, class = typename T::nope> TmplCtor(T&&);
+  template <class T> TmplCtor(const T&);
+};
+
+struct Plain {
+  Plain(int);
+};
+
+template <class T> struct Box {
+  T v;
+  Box() : v(7) {}
+};
+
+template <class T> struct Holder {
+  T v;
+  template <class U> explicit Holder(U&& u) : v(static_cast<U&&>(u)) {}
+};
+
+template <class... Bs> struct Multi : Bs... {
+  Multi() : Bs(1)... {}
+};
+
+template <class T> void mk() {
+  T a(42);
+  T b{43};
+  (void)T(44);
+  delete new T(45);
+  (void)a;
+  (void)b;
+}
+
+template <class T> void mk_default() {
+  T d;
+  (void)T();
+  delete new T;
+  (void)d;
+}
+
+struct DirectMem {
+  TmplCtor tc;
+  DirectMem(Tag t) : tc(t) {}
+};
+
+inline M g_m;
+inline Tag g_t;
+inline Box<M> g_bm;
+inline Holder<M> g_hm(g_m);
+inline Multi<M, N> g_multi;
+inline TmplCtor g_tc(g_t);
+inline DirectMem g_dm(g_t);
+inline Def g_def;
+inline Plain g_plain(1);
+inline constexpr bool no_match_ok = !__is_constructible(M, NoMatch);
+";
+    let consumer = "\
+void use_after(Tag t, M& m_ref) {
+  Box<N> bn;
+  mk<M>();
+  mk<N>();
+  mk_default<Def>();
+  TmplCtor tc2(t);
+  (void)m_ref;
+  (void)bn;
+  (void)tc2;
+  (void)no_match_ok;
+}
+";
+    std::fs::write(dir.join("sc.h"), header_body).unwrap();
+    std::fs::write(dir.join("sc_use.cpp"), consumer).unwrap();
+    std::fs::write(
+        dir.join("sc_mod.cppm"),
+        format!("export module sc_mod;\nexport {{\n{header_body}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("sc_import.cpp"), format!("import sc_mod;\n{consumer}")).unwrap();
+
+    let run_verified = |args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let pch_file = if compat.ends_with("19") { "sc19.pch" } else { "sc22.pch" };
+        let built = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "sc.h",
+            "-o",
+            pch_file,
+        ]);
+        assert_eq!(built.code, 0, "PCH build ({compat}):\n{}", built.stderr);
+
+        let via_pch = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-v",
+            "-include-pch",
+            pch_file,
+            "sc_use.cpp",
+        ]);
+        assert_eq!(via_pch.code, 0, "PCH consume ({compat}):\n{}", via_pch.stderr);
+        assert!(
+            via_pch.stderr.contains("snapshot matches; restoring it"),
+            "PCH did not restore ({compat}):\n{}",
+            via_pch.stderr
+        );
+
+        let via_text = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "sc.h",
+            "sc_use.cpp",
+        ]);
+        assert_eq!(via_text.code, 0, "textual include ({compat}):\n{}", via_text.stderr);
+        assert_eq!(via_pch.stdout, via_text.stdout, "PCH vs textual dump mismatch ({compat})");
+        assert!(
+            via_pch.stdout.contains("place=tokenless:selected-ctor@")
+                && via_pch.stdout.contains("selected-ctor -> M::M@")
+                && via_pch.stdout.contains("selected-ctor -> N::N@")
+                && via_pch.stdout.contains("selected-ctor -> Def::Def<int>@")
+                && via_pch.stdout.contains("selected-ctor -> TmplCtor::TmplCtor<Tag>@")
+                && via_pch.stdout.contains("place=unplaced reason=unrecorded-selection"),
+            "missing expected selected-ctor / fail-closed lines ({compat}):\n{}",
+            via_pch.stdout
+        );
+        assert!(
+            !via_pch.stdout.contains("selected-ctor -> Plain::"),
+            "attempt-free Plain emitted selected-ctor ({compat}):\n{}",
+            via_pch.stdout
+        );
+
+        // Keys-off parity: zero selected-ctor rows, and stripping keys/selected-ctor
+        // from keys-on dump matches keys-off dump.
+        let keys_off = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "sc.h",
+            "sc_use.cpp",
+        ]);
+        assert_eq!(keys_off.code, 0, "keys-off ({compat}):\n{}", keys_off.stderr);
+        assert!(
+            !keys_off.stdout.contains("selected-ctor "),
+            "keys-off must emit 0 selected-ctor rows ({compat}):\n{}",
+            keys_off.stdout
+        );
+        compare_keys_dump(&keys_off.stdout, &via_text.stdout)
+            .unwrap_or_else(|e| panic!("compare_keys_dump failed ({compat}): {e}"));
+    }
+
+    // BMI declaration-image vs textual module replay parity (both compat 19 & 22).
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let pcm_file = if compat.ends_with("19") { "sc_mod19.pcm" } else { "sc_mod22.pcm" };
+        let built = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "sc_mod.cppm",
+            "-o",
+            pcm_file,
+        ]);
+        assert_eq!(built.code, 0, "BMI build ({compat}):\n{}", built.stderr);
+
+        let via_image = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-v",
+            &format!("-fmodule-file=sc_mod={pcm_file}"),
+            "sc_import.cpp",
+        ]);
+        assert_eq!(via_image.code, 0, "BMI image consume ({compat}):\n{}", via_image.stderr);
+        assert!(
+            via_image.stderr.contains("imported 'sc_mod' from its declaration image"),
+            "BMI did not load image ({compat}):\n{}",
+            via_image.stderr
+        );
+
+        let via_replay = run_verified(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            &format!("-fmodule-file=sc_mod={pcm_file}"),
+            "sc_import.cpp",
+        ]);
+        assert_eq!(via_replay.code, 0, "BMI replay ({compat}):\n{}", via_replay.stderr);
+        assert_eq!(
+            via_image.stdout, via_replay.stdout,
+            "BMI image vs module replay dump mismatch ({compat})"
+        );
+        assert!(
+            via_image.stdout.contains("place=tokenless:selected-ctor@")
+                && via_image.stdout.contains("selected-ctor -> M::M@")
+                && via_image.stdout.contains("selected-ctor -> N::N@")
+                && via_image.stdout.contains("selected-ctor -> Def::Def<int>@")
+                && via_image.stdout.contains("selected-ctor -> TmplCtor::TmplCtor<Tag>@")
+                && via_image.stdout.contains("place=unplaced reason=unrecorded-selection"),
+            "missing expected selected-ctor / fail-closed lines in BMI ({compat}):\n{}",
+            via_image.stdout
+        );
+    }
 }

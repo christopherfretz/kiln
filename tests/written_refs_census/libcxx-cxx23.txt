@@ -5,7 +5,7 @@ withheld-run=5384
 inert-key-commits=76
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unrecorded-selection 151  unswept:spec-replay 5
+place-incomplete:  unrecorded-selection 143  unswept:spec-replay 5
 written-rows-under-declared-performer=3
 kind=alias keys=543 complete=542 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0
   unaccounted by role:   operator 1

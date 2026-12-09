@@ -21377,24 +21377,29 @@ void exercise(const user::Item &it) {
                     panic!("missing TokenLess(ConvertingCtor) at {target:?}:\n{dump}")
                 })
         };
-        let written_type_at = |target: (u32, u32)| -> SelectionPlace {
-            SelectionPlace::Written(entry_at(refs, sm, target))
+        let tl_selected_ctor_at = |target: (u32, u32)| -> SelectionPlace {
+            ast.token_less_entries()
+                .find_map(|(id, r)| {
+                    (r.role == TokenLessRole::SelectedCtor && line_col(sm, r.loc) == target)
+                        .then_some(SelectionPlace::TokenLess(id))
+                })
+                .unwrap_or_else(|| panic!("missing TokenLess(SelectedCtor) at {target:?}:\n{dump}"))
         };
 
         // Exact selection places in `json_src`:
-        // line 32: `Value toJson(const Item &x) { return Value(x.k); }` -> functional cast at 32:38
+        // line 32: `Value toJson(const Item &x) { return Value(x.k); }` -> SelectedCtor at 32:38
         // line 37: `    Value copy_i = 42;`       -> TokenLess(ConvertingCtor) at 37:20
         // line 38: `    Value copy_item = it;`    -> TokenLess(ConvertingCtor) at 38:23
-        // line 39: `    Value direct_d(3.5);`     -> Written(Type) `Value` at 39:5
-        // line 40: `    Value list_b{true};`      -> Written(Type) `Value` at 40:5
+        // line 39: `    Value direct_d(3.5);`     -> TokenLess(SelectedCtor) `Value` at 39:5
+        // line 40: `    Value list_b{true};`      -> TokenLess(SelectedCtor) `Value` at 40:5
         // line 41: `    Value copy_list = {it};`  -> TokenLess(ConvertingCtor) at 41:23
         // line 42: `    take(42);`                -> TokenLess(ConvertingCtor) at 42:10
         // line 43: `    take(it);`                -> TokenLess(ConvertingCtor) at 43:10
-        let p_tojson_cast = written_type_at((32, 38));
+        let p_tojson_cast = tl_selected_ctor_at((32, 38));
         let p_copy_i = tl_ctor_at((37, 20));
         let p_copy_item = tl_ctor_at((38, 23));
-        let p_direct_d = written_type_at((39, 5));
-        let p_list_b = written_type_at((40, 5));
+        let p_direct_d = tl_selected_ctor_at((39, 5));
+        let p_list_b = tl_selected_ctor_at((40, 5));
         let p_copy_list = tl_ctor_at((41, 23));
         let p_take_42 = tl_ctor_at((42, 10));
         let p_take_it = tl_ctor_at((43, 10));
@@ -21515,10 +21520,26 @@ void use_ranges(Vec &v, int *p, int *q, const NotARange &nr, const BoxArg<int> &
         // line 39: `    constexpr unsigned sz1 = sizeof(RangeIter<const int>);`
         // line 40: `    constexpr unsigned sz2 = sizeof(RangeIter<const int>);`
         // line 41: `    constexpr unsigned sz3 = sizeof(RangeIterAlias<const double>);`
-        let p_r1 = SelectionPlace::Written(entry_at(refs, sm, (34, 5)));
+        let tokenless_at = |target: (u32, u32)| -> SelectionPlace {
+            let mut hits = ast
+                .token_less_entries()
+                .filter(|&(_, r)| {
+                    r.role == TokenLessRole::SelectedCtor && line_col(sm, r.loc) == target
+                })
+                .map(|(id, _)| SelectionPlace::TokenLess(id));
+            let first = hits.next().unwrap_or_else(|| {
+                panic!("missing SelectedCtor token-less row at {target:?}:\n{dump}")
+            });
+            assert!(
+                hits.next().is_none(),
+                "multiple SelectedCtor token-less rows at {target:?}:\n{dump}"
+            );
+            first
+        };
+        let p_r1 = tokenless_at((34, 5));
         let p_r2 = SelectionPlace::Written(entry_at(refs, sm, (35, 5)));
-        let p_r3 = SelectionPlace::Written(entry_at(refs, sm, (36, 5)));
-        let p_r4 = SelectionPlace::Written(entry_at(refs, sm, (37, 5)));
+        let p_r3 = tokenless_at((36, 5));
+        let p_r4 = tokenless_at((37, 5));
         let p_sz1 = SelectionPlace::Written(entry_at(refs, sm, (39, 37)));
         let p_sz2 = SelectionPlace::Written(entry_at(refs, sm, (40, 37)));
         let p_sz3 = SelectionPlace::Written(entry_at(refs, sm, (41, 37)));
@@ -21934,6 +21955,19 @@ void callers(M& r, bool cond) {
                 });
             SelectionPlace::TokenLess(id)
         };
+        let ctor_tl = |coord: (u32, u32)| -> SelectionPlace {
+            let id = ast
+                .token_less_entries()
+                .find_map(|(id, row)| {
+                    let lc = sm.line_col(row.loc)?;
+                    (row.role == kiln_ast::written_refs::TokenLessRole::SelectedCtor
+                        && (lc.line, lc.col) == coord
+                        && row.spec.is_none())
+                    .then_some(id)
+                })
+                .unwrap_or_else(|| panic!("missing SelectedCtor at {coord:?}:\n{dump}"));
+            SelectionPlace::TokenLess(id)
+        };
         let mut expected = vec![
             ret_tl((9, 15), None),                                // return a
             ret_tl((10, 5), None),                                // return b
@@ -21941,7 +21975,7 @@ void callers(M& r, bool cond) {
             ret_tl((15, 5), None),                                // return m (2nd)
             ret_tl((20, 15), Some(templ_spec)),                   // return x (template)
             ret_tl((21, 5), Some(templ_spec)),                    // return y (template)
-            SelectionPlace::Written(entry_at(refs, sm, (26, 5))), // M c = r
+            ctor_tl((26, 5)),                                     // M c = r (SelectedCtor)
             SelectionPlace::Written(entry_at(refs, sm, (27, 5))), // take(r)
         ];
         expected.sort_unstable();
@@ -28697,30 +28731,38 @@ void caller() { mk<M>(); mk<N>(); }
             })
             .map(|l| l.split_once(" place=").unwrap().1.to_owned())
             .collect();
-        assert_eq!(m_places.len(), 2, "case 18 M expected 2 SpecEntry places:\n{dump}");
-        assert_eq!(n_places.len(), 2, "case 18 N expected 2 SpecEntry places:\n{dump}");
+        assert_eq!(m_places.len(), 2, "case 18 M expected 2 SelectedCtor places:\n{dump}");
+        assert_eq!(n_places.len(), 2, "case 18 N expected 2 SelectedCtor places:\n{dump}");
         for p in &m_places {
             assert!(
-                p.starts_with("spec-entry:") && p.contains("in=mk<M>@t.cpp:3:25"),
-                "case 18 M place must be SpecEntry in mk<M>, got {p}:\n{dump}"
+                p.starts_with("tokenless:selected-ctor@") && p.contains("in=mk<M>@t.cpp:3:25"),
+                "case 18 M place must be SelectedCtor in mk<M>, got {p}:\n{dump}"
             );
         }
         for p in &n_places {
             assert!(
-                p.starts_with("spec-entry:") && p.contains("in=mk<N>@t.cpp:3:25"),
-                "case 18 N place must be SpecEntry in mk<N>, got {p}:\n{dump}"
+                p.starts_with("tokenless:selected-ctor@") && p.contains("in=mk<N>@t.cpp:3:25"),
+                "case 18 N place must be SelectedCtor in mk<N>, got {p}:\n{dump}"
             );
         }
         // Verify disjoint place sets (no shared place between mk<M> and mk<N>).
         for mp in &m_places {
             assert!(!n_places.contains(mp), "case 18 places must not be shared:\n{dump}");
         }
-        // Also check SelectionPlace::SpecEntry variant directly via AST API.
+        // Also check SelectionPlace::TokenLess(SelectedCtor) with recorded ctor entity via AST API.
         for (place, _) in ast.selection_attempt_links() {
-            assert!(
-                matches!(place, SelectionPlace::SpecEntry { .. }),
-                "case 18 links must be SpecEntry, got {place:?}:\n{dump}"
-            );
+            match place {
+                SelectionPlace::TokenLess(id) => {
+                    let row = ast.token_less(id);
+                    assert_eq!(
+                        row.role,
+                        kiln_ast::written_refs::TokenLessRole::SelectedCtor,
+                        "case 18 links must be SelectedCtor, got {row:?}:\n{dump}"
+                    );
+                    assert!(row.entity.is_some(), "case 18 SelectedCtor must record ctor:\n{dump}");
+                }
+                other => panic!("case 18 links must be SelectedCtor, got {other:?}:\n{dump}"),
+            }
         }
     });
 }
@@ -29026,28 +29068,28 @@ M* a = mk1<M>(1); M* b = mk2<M>(2); M* c = new M(3);
 M* d = Holder<M>{}.f(4);
 ";
     let (d29, g29) = check_places(t29, &["deduce:M::M("]);
-    assert_eq!(g29[0].len(), 4, "test 29 expected 4 type places, got {:?}:\n{d29}", g29[0]);
+    assert_eq!(g29[0].len(), 4, "test 29 expected 4 SelectedCtor places, got {:?}:\n{d29}", g29[0]);
     assert!(
         g29[0]
             .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:2:47") && p.contains("in=mk1<M>")),
-        "test 29 missing mk1<M> type place:\n{d29}"
+            .any(|p| p.starts_with("tokenless:selected-ctor@t.cpp:2:47") && p.contains("in=mk1<M>")),
+        "test 29 missing mk1<M> SelectedCtor place:\n{d29}"
     );
     assert!(
         g29[0]
             .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:3:47") && p.contains("in=mk2<M>")),
-        "test 29 missing mk2<M> type place:\n{d29}"
+            .any(|p| p.starts_with("tokenless:selected-ctor@t.cpp:3:47") && p.contains("in=mk2<M>")),
+        "test 29 missing mk2<M> SelectedCtor place:\n{d29}"
     );
     assert!(
-        g29[0]
-            .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:4:61") && p.contains("in=Holder<M>::f")),
-        "test 29 missing Holder<M>::f type place:\n{d29}"
+        g29[0].iter().any(|p| {
+            p.starts_with("tokenless:selected-ctor@t.cpp:4:61") && p.contains("in=Holder<M>::f")
+        }),
+        "test 29 missing Holder<M>::f SelectedCtor place:\n{d29}"
     );
     assert!(
-        g29[0].iter().any(|p| p == "written:type@t.cpp:5:48"),
-        "test 29 missing written:type at new M(3):\n{d29}"
+        g29[0].iter().any(|p| p == "tokenless:selected-ctor@t.cpp:5:48"),
+        "test 29 missing tokenless:selected-ctor at new M(3):\n{d29}"
     );
     for p in &g29[0] {
         assert!(!p.contains("operator"), "test 29 must never link operator row: {p}\n{d29}");
@@ -29073,8 +29115,9 @@ R2 d = mk3<M>(4);
     );
     assert_eq!(g30[1].len(), 1, "test 30 M::M<int>:\n{d30}");
     assert!(
-        g30[1][0].starts_with("spec-entry:type@t.cpp:6:55") && g30[1][0].contains("in=mk3<M>"),
-        "test 30 M::M<int> must link only to type place in mk3<M>, got {:?}:\n{d30}",
+        g30[1][0].starts_with("tokenless:selected-ctor@t.cpp:6:55")
+            && g30[1][0].contains("in=mk3<M>"),
+        "test 30 M::M<int> must link only to SelectedCtor place in mk3<M>, got {:?}:\n{d30}",
         g30[1]
     );
     assert_eq!(g30[2].len(), 1, "test 30 R2::R2<M*>:\n{d30}");
@@ -30787,13 +30830,19 @@ void f(M& r) { auto [p, q] = pick(r, other); }
         &[(5, 51), (5, 43), (5, 48)],
     );
 
-    // 11. Control: explicitly typed `M c = pick(r, other);` links to `written:type` at `M` (5:16),
+    // 11. Control: explicitly typed `M c = pick(r, other);` links to `SelectedCtor` at `M` (5:16),
     //     NOT `DeclInit` and NOT `other` (5:30).
     check_case(
         "explicit_type_control.cpp",
         &format!("{prefix}void f(M& r) {{ M c = pick(r, other); }}\n"),
         kiln_lex::Std::Cxx20,
-        &[ExpectedPlace::Written("type", 5, 16)],
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::SelectedCtor,
+            index: 0,
+            line: 5,
+            col: 16,
+            in_spec: false,
+        }],
         &[(5, 18), (5, 30)],
     );
 
@@ -30805,8 +30854,20 @@ void f(M& r) { auto [p, q] = pick(r, other); }
         ),
         kiln_lex::Std::Cxx20,
         &[
-            ExpectedPlace::Written("type", 5, 24),
-            ExpectedPlace::Written("type", 5, 34),
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                index: 0,
+                line: 5,
+                col: 24,
+                in_spec: false,
+            },
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                index: 0,
+                line: 5,
+                col: 34,
+                in_spec: false,
+            },
             ExpectedPlace::TokenLess {
                 role: TokenLessRole::LambdaCapture,
                 index: 0,
@@ -31030,7 +31091,12 @@ void use(M& r) {{ (void)ret_t(r); }}
                 col: 27,
                 in_spec: false,
             },
-            Expected::Written { line: 10, col: 31 }, // new M(...) preserves D9!
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 10,
+                col: 31,
+                in_spec: false,
+            }, // new M(...) preserves D9 and records selected ctor!
             Expected::TokenLess { role: TokenLessRole::NewInit, line: 11, col: 36, in_spec: false },
         ],
         &[(5, 31), (6, 43), (7, 33), (8, 51), (9, 36), (10, 42), (11, 50)],
@@ -31228,8 +31294,18 @@ void use(M& r) {{
         kiln_lex::Std::Cxx23,
         SubstKind::Deduction,
         &[
-            Expected::Written { line: 5, col: 32 },
-            Expected::SpecEntry { line: 6, col: 53 },
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 5,
+                col: 32,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 6,
+                col: 53,
+                in_spec: true,
+            },
             Expected::TokenLess {
                 role: TokenLessRole::ReturnInit,
                 line: 7,
@@ -31355,11 +31431,11 @@ void call_tmpl(A a) { tmpl<unsigned char>(a); }
             "key=partial:SP@t.cpp:9:27<char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<char>",
             "key=partial:SP@t.cpp:9:27<unsigned char *> place=spec-entry:template@t.cpp:25:16 in=tmpl<unsigned char>",
             "key=partial:SP@t.cpp:9:27<unsigned char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<unsigned char>",
-            "place=written:type@t.cpp:13:3",
+            "place=tokenless:selected-ctor@t.cpp:13:3",
             "place=tokenless:converting-ctor@t.cpp:12:45",
             "place=tokenless:converting-ctor@t.cpp:17:31",
             "place=spec-entry:type@t.cpp:23:3 in=tmpl<char>",
-            "place=spec-entry:type@t.cpp:24:3 in=tmpl<char>",
+            "place=tokenless:selected-ctor@t.cpp:24:3",
             "place=spec-entry:type@t.cpp:28:18 in=tmpl<char>",
         ] {
             assert!(dump.contains(expected), "missing expected head link `{expected}`:\n{dump}");
@@ -31488,8 +31564,8 @@ void agg_use(Fn1 f1) { Agg a{f1}; (void)a; }
                 "tokenless:converting-ctor@t.cpp:24:11",
                 "tokenless:converting-ctor@t.cpp:26:23",
                 "tokenless:converting-ctor@t.cpp:36:30",
+                "tokenless:selected-ctor@t.cpp:33:23",
                 "written:expr@t.cpp:24:3",
-                "written:mem-init@t.cpp:33:23",
             ],
             "exact place set for FuncRef(F&&)<Fn1&>:\n{dump}"
         );
@@ -31531,8 +31607,8 @@ void agg_use(Fn1 f1) { Agg a{f1}; (void)a; }
                 "tokenless:converting-ctor@t.cpp:29:33",
                 "tokenless:converting-ctor@t.cpp:30:26",
                 "tokenless:converting-ctor@t.cpp:36:30",
+                "tokenless:selected-ctor@t.cpp:33:23",
                 "written:expr@t.cpp:24:3",
-                "written:mem-init@t.cpp:33:23",
             ],
             "exact place set for partial:Check<Fn1*>:\n{dump}"
         );
@@ -31680,13 +31756,14 @@ struct UnsweptSite {
 }
 
 /// Non-proving vs proving key classification (`PlaceIncomplete::UnrecordedSelection`):
-/// `M x(a);` with only a type-row link is flagged `UnrecordedSelection`
-/// (`place=unplaced reason=unrecorded-selection`), whereas adding a proving
-/// link (such as a converting-ctor row or `function_ref` call + conversion)
-/// leaves the key unflagged (`None`).
+/// `__is_constructible(M, A&)` (which selects no constructor row and links only
+/// to `written:type`) is flagged `UnrecordedSelection`
+/// (`place=unplaced reason=unrecorded-selection`), whereas a proving link
+/// (direct-initialization `M x(a);` recording `SelectedCtor`, or `void g(M); g(a);`
+/// recording `ConvertingCtor`) leaves the key unflagged (`None`).
 #[test]
 fn selection_place_unrecorded_selection_non_proving_vs_proving() {
-    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind, TokenLessRole};
 
     let opts = ParseOptions {
         written_refs: true,
@@ -31696,14 +31773,14 @@ fn selection_place_unrecorded_selection_non_proving_vs_proving() {
         ..ParseOptions::default()
     };
 
-    // 1. `M x(a);` links ONLY to a type row (`written:type`) -> `UnrecordedSelection`.
+    // 1. `__is_constructible(M, A&)` links ONLY to a type row (`written:type`) -> `UnrecordedSelection`.
     let only_type_row = "\
 struct A {};
 struct M {
   template <class T, class = typename T::nope> M(T&&);
   M(A);
 };
-void f(A a) { M x(a); (void)x; }
+static_assert(__is_constructible(M, A&));
 ";
     with_ast_options(only_type_row, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -31713,7 +31790,10 @@ void f(A a) { M x(a); (void)x; }
             .find(|&(_, k)| k.kind == SubstKind::Deduction)
             .map(|(id, _)| id)
             .expect("expected M::M<A&> Deduction key");
-        assert!(!ast.subst_attempt_places(ded).is_empty(), "M x(a) must link to type row:\n{dump}");
+        assert!(
+            !ast.subst_attempt_places(ded).is_empty(),
+            "__is_constructible must link to type row:\n{dump}"
+        );
         assert_eq!(
             refs.subst_place_incomplete(ded),
             Some(PlaceIncomplete::UnrecordedSelection),
@@ -31725,7 +31805,40 @@ void f(A a) { M x(a); (void)x; }
         );
     });
 
-    // 2. Adding a proving converting-ctor row (`void g(M); g(a);`) keeps the key unflagged.
+    // 2. Direct-initialization `M x(a);` records `SelectedCtor` (`M::M(A)`) -> proving (`None`).
+    let direct_init_proving = "\
+struct A {};
+struct M {
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+void f(A a) { M x(a); (void)x; }
+";
+    with_ast_options(direct_init_proving, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::Deduction)
+            .map(|(id, _)| id)
+            .expect("expected M::M<A&> Deduction key");
+        assert_eq!(
+            refs.subst_place_incomplete(ded),
+            None,
+            "direct-init recording SelectedCtor must stay unflagged:\n{dump}"
+        );
+        assert!(
+            ast.token_less_selections()
+                .any(|r| r.role == TokenLessRole::SelectedCtor && r.entity.is_some()),
+            "expected SelectedCtor row for M x(a):\n{dump}"
+        );
+        assert!(
+            !dump.contains("reason=unrecorded-selection"),
+            "proving key must not dump reason=unrecorded-selection:\n{dump}"
+        );
+    });
+
+    // 3. Adding a proving converting-ctor row (`void g(M); g(a);`) keeps the key unflagged.
     let type_plus_proving = "\
 struct A {};
 struct M {
@@ -31733,7 +31846,8 @@ struct M {
   M(A);
 };
 void g(M);
-void f(A a) { M x(a); g(a); (void)x; }
+static_assert(__is_constructible(M, A&));
+void f(A a) { g(a); }
 ";
     with_ast_options(type_plus_proving, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -33899,5 +34013,358 @@ fn wp4843_member_template_default_dependent_nns_siblings() {
             }
             assert!(!dump.contains("unaccounted-silent="), "compat={clang_compat}\n{dump}");
         });
+    }
+}
+
+/// WP-5013 (`spec/ast.md` §18.14.12, §18.15.2): selected-constructor token-less
+/// rows (`TokenLessRole::SelectedCtor`) record the chosen constructor on demand
+/// in keys mode across mem-initializers (including pack-expanded bases sharing
+/// one source location), direct-init, direct-list-init (including
+/// `std::initializer_list`), functional casts, `new T(...)` / `new T`,
+/// default-init, value-init, and non-template sites — while failing closed with
+/// zero `SelectedCtor` rows wherever no constructor is selected, no placed
+/// `SiteKind::TypeHead` performer is open, synthesis runs inside a special
+/// member, or an enclosing key home owns the attempts.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all SelectedCtor forms, keys-off, and fail-closed cases at compat 19 and 22"
+)]
+fn wp5013_selected_ctor_rows_and_fail_closed() {
+    use kiln_ast::written_refs::{
+        PlaceIncomplete, RefLookup, SelectionPlace, SubstKind, TokenLessRole,
+    };
+
+    const OK_SRC: &str = "\
+namespace std {
+template <class T> class initializer_list {
+  const T* p_;
+  decltype(sizeof(0)) n_;
+public:
+  constexpr initializer_list() noexcept : p_(nullptr), n_(0) {}
+};
+}
+struct Tag {};
+struct NoMatch {};
+
+struct M {
+  M() = default;
+  M(int);
+  M(const M&);
+  M(M&&);
+  template <class T, class = typename T::nope> M(T&&);
+};
+
+struct N {
+  N() = default;
+  N(int);
+  N(const N&);
+  N(N&&);
+  template <class T, class = typename T::nope> N(T&&);
+};
+
+struct Def {
+  template <class T = int, class = typename T::nope> Def();
+  template <class T = int> Def(int = 0);
+};
+
+struct Il {
+  Il(std::initializer_list<int>);
+  template <class T, class = typename T::nope> Il(std::initializer_list<T>);
+};
+
+struct TmplCtor {
+  TmplCtor(const TmplCtor&);
+  TmplCtor(TmplCtor&&);
+  template <class T, class = typename T::nope> TmplCtor(T&&);
+  template <class T> TmplCtor(const T&);
+};
+
+struct Plain {
+  Plain(int);
+};
+
+template <class T> struct Box {
+  T v;
+  Box() : v(7) {}
+};
+
+template <class T> struct Holder {
+  T v;
+  template <class U> explicit Holder(U&& u) : v(static_cast<U&&>(u)) {}
+};
+
+template <class... Bs> struct Multi : Bs... {
+  Multi() : Bs(1)... {}
+};
+
+template <class T> void mk() {
+  T a(42);
+  T b{43};
+  (void)T(44);
+  delete new T(45);
+  (void)a;
+  (void)b;
+}
+
+template <class T> void mk_default() {
+  T d;
+  (void)T();
+  delete new T;
+  (void)d;
+}
+
+struct DirectMem {
+  TmplCtor tc;
+  DirectMem(Tag t) : tc(t) {}
+};
+
+void use(Tag t, M& m_ref) {
+  Box<M> bm;
+  Box<N> bn;
+  Holder<M> hm(m_ref);
+  Multi<M, N> multi;
+  mk<M>();
+  mk<N>();
+  mk_default<Def>();
+  Il il{1, 2};
+  TmplCtor direct_tc(t);
+  DirectMem dm(t);
+  Plain p(1);
+  (void)bm;
+  (void)bn;
+  (void)hm;
+  (void)multi;
+  (void)il;
+  (void)direct_tc;
+  (void)dm;
+  (void)p;
+}
+";
+
+    for clang_compat in [19, 22] {
+        // Keys-on: verify every constructor selection site gets its exact
+        // `TokenLessRole::SelectedCtor` row and links its deduction attempts.
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(OK_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let sc_rows: Vec<_> = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .collect();
+            // Expected SelectedCtor rows:
+            // - Box<M>, Box<N> mem-init (2)
+            // - Holder<M> mem-init (1)
+            // - Multi<M, N> pack-expanded base mem-init sharing 1 loc (2)
+            // - mk<M>, mk<N>: a(42), b{43}, T(44), new T(45) (8)
+            // - mk_default<Def>: d, T(), new T (3)
+            // - Il il{1, 2} initializer_list direct-list-init (1)
+            // - DirectMem(t) mem-init (1) + TmplCtor direct_tc(t) (1)
+            // Total = 19; Plain p(1) emits 0 rows (attempt-free).
+            assert_eq!(
+                sc_rows.len(),
+                19,
+                "compat={clang_compat}: expected 19 SelectedCtor rows:\n{dump}"
+            );
+            for &(tl_id, row) in &sc_rows {
+                assert!(
+                    row.entity.is_some(),
+                    "compat={clang_compat}: SelectedCtor must name selected ctor:\n{dump}"
+                );
+                assert_eq!(
+                    row.how,
+                    RefLookup::Member,
+                    "compat={clang_compat}: SelectedCtor must carry how=member:\n{dump}"
+                );
+                assert!(
+                    ast.written_refs.place_records_selection(SelectionPlace::TokenLess(tl_id)),
+                    "compat={clang_compat}: SelectedCtor must be a proving place:\n{dump}"
+                );
+                assert!(
+                    !ast.subst_attempts_at(SelectionPlace::TokenLess(tl_id)).is_empty(),
+                    "compat={clang_compat}: SelectedCtor emitted on demand must link attempts:\n{dump}"
+                );
+            }
+            // Pack-expanded base mem-init `Bs(1)...`: two rows at the same `loc`
+            // with distinct selected constructors (`M::M(int)` vs `N::N(int)`).
+            let mut by_loc: std::collections::BTreeMap<(u32, u32), Vec<_>> =
+                std::collections::BTreeMap::new();
+            for &(_, row) in &sc_rows {
+                by_loc.entry(line_col(sm, row.loc)).or_default().push(row);
+            }
+            let multi_pack_rows = by_loc
+                .values()
+                .find(|rows| rows.len() == 2 && rows[0].spec == rows[1].spec)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "compat={clang_compat}: expected pack-expanded base mem-init with 2 SelectedCtor rows sharing loc and spec:\n{dump}"
+                    )
+                });
+            assert_ne!(
+                multi_pack_rows[0].entity, multi_pack_rows[1].entity,
+                "compat={clang_compat}: pack-expanded SelectedCtor rows must carry distinct ctor entities:\n{dump}"
+            );
+            // Constructor template specializations (`Def::Def<int>`, `TmplCtor::TmplCtor<Tag>`)
+            // carry `found = Some(template_decl)` distinct from `entity`.
+            let found_count =
+                sc_rows.iter().filter(|&&(_, r)| r.found.is_some() && r.found != r.entity).count();
+            assert_eq!(
+                found_count, 5,
+                "compat={clang_compat}: expected 5 template-ctor SelectedCtor rows (3 Def + 2 TmplCtor) with found!=entity:\n{dump}"
+            );
+            // Attempt-free `Plain` must never appear in any SelectedCtor row.
+            assert!(
+                !dump.contains("selected-ctor -> Plain::"),
+                "compat={clang_compat}: attempt-free Plain must not emit SelectedCtor:\n{dump}"
+            );
+        });
+
+        // Keys-off: zero SelectedCtor rows emitted.
+        let opts_off = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: false,
+            decl_extents: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(OK_SRC, &opts_off, 0, |ast, sm| {
+            let sc_count = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .count();
+            assert_eq!(
+                sc_count,
+                0,
+                "compat={clang_compat}: keys-off must emit 0 SelectedCtor rows:\n{}",
+                ast.written_refs.dump(ast, sm, None)
+            );
+        });
+
+        // Fail-closed cases: no SelectedCtor row emitted, exact fail-closed place/reason.
+        let fail_closed_cases: &[(&str, &str, u32, Option<PlaceIncomplete>, bool)] = &[
+            // 1. Type trait probe with no matching constructor -> UnrecordedSelection.
+            (
+                "trait_no_ctor",
+                "struct NoMatch {};\n\
+                 struct M { M(); template <class T, class = typename T::nope> M(T&&); };\n\
+                 static_assert(!__is_constructible(M, NoMatch));\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 2. Deleted constructor selected -> error, no SelectedCtor, UnrecordedSelection.
+            (
+                "deleted_ctor",
+                "struct Del {\n\
+                   Del(int) = delete;\n\
+                   template <class T, class = typename T::nope> Del(T&&);\n\
+                 };\n\
+                 void f() { Del x(1); }\n",
+                1,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 3. Ambiguous constructor selection -> error, no SelectedCtor, UnrecordedSelection.
+            (
+                "ambiguous_ctor",
+                "struct Amb {\n\
+                   Amb(long);\n\
+                   Amb(double);\n\
+                   template <class T, class = typename T::nope> Amb(T&&);\n\
+                 };\n\
+                 void f() { Amb x(1); }\n",
+                1,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 4. `decltype(m) n = m;` (value type `M`) -> uses `DeclInit` (not `TypeHead`) -> 0 SelectedCtor, UnrecordedSelection.
+            (
+                "decltype_head",
+                "struct M { M(); M(const M&); template <class T, class = typename T::nope> M(T&&); };\n\
+                 void f(M m) { decltype(m) n = m; (void)n; }\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 5. Implicitly synthesized special member copy ctor -> SynthKind::Special -> UnrecordedSelection.
+            (
+                "implicit_special",
+                "struct M { M(); M(const M&); template <class T, class = typename T::nope> M(T&&); };\n\
+                 struct Wrap { M m; };\n\
+                 void f(Wrap& w1) { Wrap w2(w1); (void)w2; }\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 6. Inside an enclosing KeyScope (`requires { typename T::tag; T(1); }`) -> Subst(sat_key), 0 SelectedCtor.
+            (
+                "inside_key_scope",
+                "struct M { using tag = int; M(); M(int); template <class T, class = typename T::nope> M(T&&); };\n\
+                 template <class T> concept CanMake = requires { typename T::tag; T(1); };\n\
+                 static_assert(CanMake<M>);\n",
+                0,
+                None,
+                true,
+            ),
+        ];
+
+        for &(label, src, expect_errors, want_incomplete, expect_subst_place) in fail_closed_cases {
+            let fc_opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: expect_errors == 0,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &fc_opts, expect_errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let sc_count = ast
+                    .token_less_entries()
+                    .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                    .count();
+                assert_eq!(
+                    sc_count, 0,
+                    "compat={clang_compat} case={label}: fail-closed case must emit 0 SelectedCtor rows:\n{dump}"
+                );
+                let ded_keys: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|&(_, k)| k.kind == SubstKind::Deduction)
+                    .map(|(id, _)| id)
+                    .collect();
+                assert!(
+                    !ded_keys.is_empty(),
+                    "compat={clang_compat} case={label}: expected at least one Deduction key:\n{dump}"
+                );
+                if let Some(inc) = want_incomplete {
+                    assert!(
+                        ded_keys.iter().any(|&kid| refs.subst_place_incomplete(kid) == Some(inc)),
+                        "compat={clang_compat} case={label}: expected incomplete reason {inc:?}:\n{dump}"
+                    );
+                }
+                if expect_subst_place {
+                    assert!(
+                        ded_keys.iter().any(|&kid| {
+                            ast.subst_attempt_places(kid)
+                                .iter()
+                                .any(|p| matches!(p, SelectionPlace::Subst(_)))
+                        }),
+                        "compat={clang_compat} case={label}: expected Subst place under KeyScope:\n{dump}"
+                    );
+                }
+            });
+        }
     }
 }

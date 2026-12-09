@@ -87,9 +87,9 @@ keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=0
 keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
 keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0
 keys  key=partial:EnableIf@14:8<true, bool> place=subst:nttp-type:PairGate@46:8<int, int>#2
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@67:11
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@68:11
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@69:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@67:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@68:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@69:11
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@71:34
 keys  key=partial:EnableIf@14:8<true, bool> root[0]=true
 keys  key=partial:EnableIf@14:8<true, bool> root[1]=bool
@@ -107,3 +107,6 @@ keys  key=partial:HasPairGate@58:8<int, int, void> place=unplaced reason=unrecor
 keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
+token-less  67:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@32:15 found=PairLike<int, int>::PairLike@32:15 in=p0@67:30 how=member
+token-less  68:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@39:15 found=PairLike<int, int>::PairLike@39:15 in=p1@68:30 how=member
+token-less  69:11  selected-ctor -> PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15 found=PairLike<int, NoDef>::PairLike@39:15 in=p2@69:32 how=member
