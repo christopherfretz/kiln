@@ -253,20 +253,22 @@ impl Sema<'_, '_> {
     /// Substitution of the rebuilt dependent type must use the same token
     /// as the written type, even if another declaration used the rebuilt
     /// type before this out-of-line definition.
-    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) {
+    pub(crate) fn relink_ci_type(&mut self, original: QualType, rebuilt: QualType) -> bool {
         use std::collections::hash_map::Entry;
 
         let rebuilt = rebuilt.without_quals();
         if rebuilt == original.without_quals() {
-            return;
+            return false;
         }
-        let Some((at, id)) = self.ci_type_occurrence(original) else { return };
+        let Some((at, id)) = self.ci_type_occurrence(original) else { return false };
         self.note_written_loc(WrittenKey::Type(rebuilt), at);
-        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else { return };
+        let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut() else {
+            return true;
+        };
         let refs = &mut self.ast.written_refs;
         if scope.leading_return {
             refs.note_pattern_node(PatternNode::Type(rebuilt, at), id);
-            return;
+            return true;
         }
         match scope.relinked_types.entry(rebuilt) {
             Entry::Vacant(link) => {
@@ -283,6 +285,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
+        true
     }
 
     /// A dependent qualifier has a written location but no type pattern
@@ -2093,13 +2096,18 @@ impl Sema<'_, '_> {
         errors: u32,
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Decl(pattern)) else {
-            // A dependent friend specialization named by an identifier
-            // the parse made no node for (§18.9.4 "Misses"); an
-            // operator-function-id has no entry to miss, and one the
-            // pattern matched (`f<int>(int)`) has its target there.
+            // A dependent friend specialization (identifier,
+            // operator-function-id, or literal-operator-id) the parse
+            // made no node for (§18.9.4 "Misses"); one the pattern
+            // matched (`f<int>(int)`) has its target there.
             if let Some(row) = self.ast.decls.friend_form_row(pattern).copied()
                 && row.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
-                && row.name.as_ident().is_some()
+                && (row.name.as_ident().is_some()
+                    || matches!(
+                        row.name.kind(),
+                        kiln_ast::names::DeclNameKind::Operator
+                            | kiln_ast::names::DeclNameKind::LiteralOperator
+                    ))
                 && !self.inst.stack.is_sfinae()
             {
                 self.note_written_spec_miss(
@@ -2251,7 +2259,7 @@ impl Sema<'_, '_> {
     /// row when the parked outcome carries a key, and records no
     /// specialization row here (§18.9.4, §18.14.2).
     pub(crate) fn written_spec_call_dependent(&mut self, callee: ExprId) {
-        let x = self.ignore_parens(callee);
+        let x = self.addr_operand(callee);
         let spec = self.ast.written_refs.take_spec_outcome(x);
         let key = self.ast.written_refs.take_subst_pending(x);
         let Some(w) = spec.map(|p| p.0).or(key.map(|p| p.0)) else {
@@ -2277,11 +2285,17 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        let head = self.ast.exprs.get(x).loc();
+        let attempts = self.take_expr_attempts(x);
         if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
             && let Some(w) = scope.calls.remove(&x)
         {
             self.note_written_call_lookup(w, x, name, facts);
+            self.attach_selection_attempts(
+                crate::performer::Performer::written_expr(w, head),
+                attempts,
+            );
             return;
         }
         let mut p = WrittenPush {
@@ -2293,12 +2307,24 @@ impl Sema<'_, '_> {
             // a substitution failure records nothing (§18.9.3).
             if self.inst.stack.is_sfinae() {
                 self.drop_written_spec_pending(x, name, facts);
+                self.propagate_selection_attempts(attempts);
                 return;
             }
-            let Some(q) = self.resolve_written_spec(x, None, None, None) else { return };
+            let Some(q) = self.resolve_written_spec(x, None, None, None) else {
+                self.propagate_selection_attempts(attempts);
+                return;
+            };
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
             p = q;
+        }
+        if let Some(id) = p.spec {
+            self.attach_selection_attempts(
+                crate::performer::Performer::spec_expr(id, head),
+                attempts,
+            );
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         let (entry, entity, found, cur_how) = match (p.spec, p.key) {
             (Some(id), _) => {
@@ -2326,7 +2352,6 @@ impl Sema<'_, '_> {
                     if self.ast.decls.builtin_id(e).is_some() {
                         Some(self.intern_empty_complete_routes(&[name]))
                     } else {
-                        self.ast.written_refs.note_unqual_member_call(entry);
                         Some(self.implicit_member_pattern_routes(entry, name))
                     }
                 } else if self.kind_of(e).is_function() {
@@ -2454,28 +2479,28 @@ impl Sema<'_, '_> {
         naming: DeclId,
         name: DeclName,
         unqual_implicit: bool,
-    ) {
+    ) -> Option<crate::performer::Performer> {
+        let head = self.ast.exprs.get(x).loc();
         let pending_entry = self.pending_written_ref(x);
         self.resolve_written_ref(x, d, Some(f), Some(naming));
-        if !unqual_implicit || name == DeclName::EMPTY {
-            return;
-        }
         if let Some(w) = pending_entry {
-            let r = *self.ast.written_refs.get(w);
-            if r.role == RefRole::Expr
-                && r.qualifier.link() == QualLink::None
-                && r.flags & REF_MEMBER == 0
-                && r.entity.is_some()
-            {
-                self.ast.written_refs.note_unqual_member_call(w);
-                if self.ast.written_refs.route_set_id(w).is_none() {
+            if unqual_implicit && name != DeclName::EMPTY {
+                let r = *self.ast.written_refs.get(w);
+                if r.role == RefRole::Expr
+                    && r.qualifier.link() == QualLink::None
+                    && r.flags & REF_MEMBER == 0
+                    && r.entity.is_some()
+                    && self.ast.written_refs.route_set_id(w).is_none()
+                {
                     let rs = self.implicit_member_entry_routes(d, Some(f), name);
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
-            return;
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
-        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+        if unqual_implicit
+            && name != DeclName::EMPTY
+            && let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
             && let Some(w) = scope.calls.remove(&x)
         {
@@ -2484,18 +2509,21 @@ impl Sema<'_, '_> {
                 && r.qualifier.link() == QualLink::None
                 && r.flags & REF_MEMBER == 0
                 && r.entity.is_some()
+                && self.ast.written_refs.route_set_id(w).is_none()
             {
-                self.ast.written_refs.note_unqual_member_call(w);
-                if self.ast.written_refs.route_set_id(w).is_none() {
-                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
-                    self.ast.written_refs.set_routes(w, rs);
-                }
+                let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                self.ast.written_refs.set_routes(w, rs);
             }
-            return;
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
         let spec = self.ast.written_refs.take_spec_last(x);
         let key = self.ast.written_refs.take_subst_last(x);
-        self.attach_implicit_member_spec_routes(spec, key, name);
+        let spec = if unqual_implicit && name != DeclName::EMPTY {
+            self.attach_implicit_member_spec_routes(spec, key, name)
+        } else {
+            spec
+        };
+        spec.map(|id| crate::performer::Performer::spec_expr(id, head))
     }
 
     /// Attaches the implicit-`this` member-call route set to a resolved
@@ -2506,30 +2534,33 @@ impl Sema<'_, '_> {
         spec: Option<SpecRefId>,
         key: Option<(ScopeRef, u32)>,
         name: DeclName,
-    ) {
+    ) -> Option<SpecRefId> {
         let entry = match (spec, key) {
             (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
             (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
             (None, None) => None,
         };
-        let Some(entry) = entry else { return };
+        let Some(entry) = entry else { return spec };
         let pat = *self.ast.written_refs.get(entry);
         if pat.role != RefRole::Expr
             || pat.qualifier.link() != QualLink::None
             || pat.flags & REF_MEMBER != 0
         {
-            return;
+            return spec;
         }
-        self.ast.written_refs.note_unqual_member_call(entry);
         let rs = self.implicit_member_pattern_routes(entry, name);
+        let mut out_spec = spec;
         if let Some(old) = spec
             && self.ast.written_refs.spec(old).routes.is_none()
         {
             let id = self.ast.written_refs.update_spec(old, |r| {
                 r.routes = Some(rs);
             });
+            let updated = *self.ast.written_refs.spec(id);
+            self.note_spec_row_for_entry(updated.spec, updated.entry, id);
             self.rekey_scope_twin(old, id);
             self.capture_written_memo_row(id);
+            out_spec = Some(id);
         }
         if let Some((k, i)) = key
             && self.key_scopes.row(k, i).is_some_and(|r| r.routes.is_none())
@@ -2538,6 +2569,7 @@ impl Sema<'_, '_> {
                 r.routes = Some(rs);
             });
         }
+        out_spec
     }
 
     /// The member call of the overloaded member access `x` (named `name`)
@@ -2550,6 +2582,8 @@ impl Sema<'_, '_> {
         name: DeclName,
         unqual_implicit: bool,
     ) {
+        let head = self.ast.exprs.get(x).loc();
+        let attempts = self.take_expr_attempts(x);
         if let Some(w) = self.pending_written_ref(x) {
             self.written_call_failed(w);
             if unqual_implicit && name != DeclName::EMPTY {
@@ -2564,18 +2598,32 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
+            self.attach_selection_attempts(
+                crate::performer::Performer::written_expr(w, head),
+                attempts,
+            );
             return;
         }
         if !self.ast.written_refs.has_spec_pending() {
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if self.inst.stack.is_sfinae() {
             self.drop_written_spec_pending_with(x, name, None, unqual_implicit);
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if let Some(p) = self.resolve_written_spec(x, None, None, None) {
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
+            if let Some(id) = p.spec {
+                self.attach_selection_attempts(
+                    crate::performer::Performer::spec_expr(id, head),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
             if unqual_implicit && name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
@@ -2602,6 +2650,8 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
     }
 
@@ -2624,9 +2674,22 @@ impl Sema<'_, '_> {
         };
         let routes = routes.or_else(|| {
             entity.and_then(|d| {
-                self.unqualified_function_name(&r, d).map(|name| {
-                    self.pattern_function_name_routes(w, self.winner_lookup_key(d), name)
-                })
+                if let Some(name) = self.unqualified_function_name(&r, d) {
+                    Some(self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
+                } else if r.role == RefRole::Expr
+                    && r.qualifier.link() == QualLink::None
+                    && r.flags & REF_MEMBER == 0
+                    && self.is_class_member_fn(d)
+                {
+                    let name = self.ast.decls.get(self.winner_lookup_key(d)).name();
+                    if name == DeclName::EMPTY {
+                        None
+                    } else {
+                        Some(self.implicit_member_pattern_routes(w, name))
+                    }
+                } else {
+                    None
+                }
             })
         });
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
@@ -2669,7 +2732,11 @@ impl Sema<'_, '_> {
         )
     }
 
-    #[allow(clippy::too_many_arguments, reason = "row fields")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "row fields plus provenance, routes, and attempt links"
+    )]
     pub(crate) fn push_written_spec_with_credit(
         &mut self,
         w: WrittenRefId,
@@ -2774,6 +2841,7 @@ impl Sema<'_, '_> {
                 row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
+            self.note_spec_row_for_entry(row.spec, row.entry, id);
             if let Some(kind) = keys.template_kind
                 && row.unkeyed == 0
                 && (entity.is_some() || builtin)
@@ -2824,34 +2892,122 @@ impl Sema<'_, '_> {
             let q = *self.ast.written_refs.get(qid);
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                 let bound = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(Some(ns)),
-                    Nns::NamespaceAlias { alias, .. } => Some(Some(alias)),
+                    Nns::Namespace { ns, .. } => Some((Some(ns), None)),
+                    Nns::NamespaceAlias { alias, .. } => Some((Some(alias), None)),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(Some(d)),
+                        Some((d, f)) => {
+                            let f =
+                                f.or_else(|| self.nns_using_shadow_for(&q, d, prefix_cls, None));
+                            Some((Some(d), f))
+                        }
                         None if self.ast.types.is_dependent(ty) => None,
-                        None => Some(None),
+                        None => Some((None, None)),
                     },
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
-                    Nns::Global => Some(None),
+                    Nns::Global => Some((None, None)),
                 };
-                if let Some(entity) = bound
+                if let Some((entity, found)) = bound
                     && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
                 {
                     self.note_attempted_written_lookup(qid);
                     self.note_verifier_carried_bound_qual(qid);
                     if let Some(k) = key {
-                        let prefix_cls =
-                            self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
                         let qual_keys =
                             RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, None, prefix_cls);
+                        self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
                     }
                 }
             }
             link = q.qualifier;
             cur = self.ast.types.nns_prefix(c);
         }
+    }
+
+    /// Recovers the `UsingShadow` through which an unqualified dependent
+    /// qualifier component (`using typename T::In;` followed by `In::k`,
+    /// WP-4825, WP-4837) resolved to `entity`.
+    ///
+    /// Walks enclosing class specializations from innermost outward starting
+    /// at `spec` (if present), and—only if no enclosing class on that chain
+    /// declares `entity`'s name locally—falls back through active instantiation
+    /// frames (`inst.stack.frames`, innermost first, checking `f.entity` then
+    /// `f.template`) for callers where `spec` is `None` (such as
+    /// `note_written_spec_still_dependent_nns`).
+    ///
+    /// Lookup is tri-state (`Found` / `BlockedByLocalDecl` / `NotDeclared`):
+    /// encountering any class that declares `entity`'s name locally stops the
+    /// search immediately—returning `Some(shadow)` if a local `UsingShadow`
+    /// targets `entity`, or `None` without continuing to outer instantiation
+    /// frames if the local declaration is a non-shadow or shadows a different
+    /// target (`[basic.lookup.unqual]`, `[namespace.udecl]`). Direct, PCH, and
+    /// BMI replays therefore agree without transient side maps.
+    pub(crate) fn nns_using_shadow_for(
+        &self,
+        q: &kiln_ast::written_refs::WrittenRef,
+        entity: DeclId,
+        prefix_cls: Option<DeclId>,
+        spec: Option<DeclId>,
+    ) -> Option<DeclId> {
+        #[derive(Clone, Copy)]
+        enum ChainLookup {
+            Found(DeclId),
+            BlockedByLocalDecl,
+            NotDeclared,
+        }
+
+        if prefix_cls.is_some()
+            || q.qualifier.link() != QualLink::None
+            || q.flags & REF_MEMBER != 0
+            || q.is_pack_index_qualifier()
+        {
+            return None;
+        }
+        let name = self.ast.decls.get(entity).name();
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let target = self.ast.first(entity);
+        let lookup_chain = |start: DeclId| -> ChainLookup {
+            let mut cur = Some(start);
+            for _ in 0..16 {
+                let Some(d) = cur else { break };
+                if kiln_ast::assoc::is_class_kind(self.kind_of(d)) {
+                    let cls = self.ast.definition(d).unwrap_or(d);
+                    let local = self.ast.lookup_local(cls, name);
+                    if !local.is_empty() {
+                        return match local.iter().find(|&s| {
+                            self.kind_of(s) == DeclKind::UsingShadow
+                                && self.ast.first(self.ast.strip_shadow(s)) == target
+                        }) {
+                            Some(shadow) => ChainLookup::Found(shadow),
+                            None => ChainLookup::BlockedByLocalDecl,
+                        };
+                    }
+                }
+                cur = self.ast.decls.get(d).ctx();
+            }
+            ChainLookup::NotDeclared
+        };
+        if let Some(s) = spec {
+            match lookup_chain(s) {
+                ChainLookup::Found(shadow) => return Some(shadow),
+                ChainLookup::BlockedByLocalDecl => return None,
+                ChainLookup::NotDeclared => {}
+            }
+        }
+        for f in self.inst.stack.frames.iter().rev() {
+            for start in [f.entity, f.template] {
+                match lookup_chain(start) {
+                    ChainLookup::Found(shadow) => return Some(shadow),
+                    ChainLookup::BlockedByLocalDecl => return None,
+                    ChainLookup::NotDeclared => {}
+                }
+            }
+        }
+        None
     }
 
     /// The dependent components of entry `w`'s qualifier, paired from the
@@ -2868,22 +3024,27 @@ impl Sema<'_, '_> {
             // names something else now (§18.9.1).
             let relooked = self.templ.relooked_nns.contains(&c);
             if (q.entity.is_none() && q.flags & REF_DEPENDENT != 0) || relooked {
-                let entity = match self.ast.types.nns_view(c) {
-                    Nns::Namespace { ns, .. } => Some(ns),
-                    Nns::NamespaceAlias { alias, .. } => Some(alias),
+                let prefix_cls =
+                    self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
+                let (entity, found) = match self.ast.types.nns_view(c) {
+                    Nns::Namespace { ns, .. } => (Some(ns), None),
+                    Nns::NamespaceAlias { alias, .. } => (Some(alias), None),
                     Nns::Type { ty, .. } => match self.written_type_entity(ty, 0) {
-                        Some((d, _)) => Some(d),
+                        Some((d, f)) => {
+                            let f = f.or_else(|| {
+                                self.nns_using_shadow_for(&q, d, prefix_cls, keys.spec)
+                            });
+                            (Some(d), f)
+                        }
                         None if self.ast.types.is_dependent(ty) => return,
-                        None => None,
+                        None => (None, None),
                     },
                     // Still dependent: resolved by a later instantiation.
                     Nns::Identifier { .. } | Nns::Splice(_) => return,
-                    Nns::Global => None,
+                    Nns::Global => (None, None),
                 };
                 if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
-                    let prefix_cls =
-                        self.ast.types.nns_prefix(c).and_then(|p| self.written_nns_class(p));
-                    self.push_written_spec(qid, keys, entity, None, prefix_cls);
+                    self.push_written_spec(qid, keys, entity, found, prefix_cls);
                 }
             }
             link = q.qualifier;

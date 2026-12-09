@@ -94,8 +94,8 @@ fn binop(p: Punct) -> Option<(u8, Option<BinaryOp>)> {
 
 /// The operand of `sizeof`/`alignof`/`typeof` ([`Parser::parse_trait_operand`]).
 pub(crate) enum TraitOperand {
-    /// `( type-id )`, with the `)`.
-    Type(QualType, Loc),
+    /// `( type-id )`, with the `)` and optional type-head handle.
+    Type(QualType, Loc, Option<kiln_sema::performer::TypeHead>),
     /// A unary-expression; `None` when it failed to parse (an `alignof`
     /// still warns, as clang).
     Expr(Option<ExprId>),
@@ -722,10 +722,13 @@ impl Parser<'_, '_> {
                 // clang `IsAfterAmp`: `*` directly after a unary `&`.
                 let after_amp = op == UnaryOp::Deref && self.addr_operand_at == Some(self.pos());
                 let tok = self.bump().span;
+                let saved_addr = self.addr_operand_at;
                 if op == UnaryOp::AddrOf {
                     self.addr_operand_at = Some(self.pos());
                 }
-                let e = self.parse_cast_expr()?;
+                let e = self.parse_cast_expr();
+                self.addr_operand_at = saved_addr;
+                let e = e?;
                 let r = if after_amp {
                     self.s.act_on_deref_after_amp(e, loc)
                 } else {
@@ -994,24 +997,29 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_c_style_cast`] after the `(` at `open`.
     fn parse_c_style_cast_rest(&mut self, open: Loc) -> PExpr {
-        let ty = self.parse_type_id_checked();
-        let Some(ty) = ty else {
+        let Some((ty, head)) = self.parse_type_id_checked_headed() else {
             self.skip_until(&[Punct::RParen], false, true);
             return None;
         };
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
         if self.at(Punct::LBrace) {
             // GNU/C99 compound literal `( type-id ) braced-init-list`, a
             // postfix-expression (clang's `ParseCompoundLiteralExpression`).
             let l = self.parse_init_list().ok()?;
-            let e = self.s.act_on_compound_literal(ty, &l, open);
+            let e =
+                self.s.with_selection_place(ty_place, |s| s.act_on_compound_literal(ty, &l, open));
             return self.parse_postfix_suffix(e);
         }
         if self.at(Punct::LParen) {
             self.cast_paren_list = Some(self.loc());
         }
         let e = self.parse_cast_expr()?;
-        Some(self.s.act_on_cast(CastStyle::CStyle, ty, e, open, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| {
+            s.act_on_cast(CastStyle::CStyle, ty, e, open, rparen)
+        });
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `sizeof...(name)` ([expr.sizeof]/5): Sema looks the pack up. The
@@ -1062,7 +1070,12 @@ impl Parser<'_, '_> {
             return self.parse_sizeof_pack(loc);
         }
         match self.parse_trait_operand(true)? {
-            TraitOperand::Type(ty, rparen) => Some(self.s.act_on_trait_type(kind, ty, loc, rparen)),
+            TraitOperand::Type(ty, rparen, head) => {
+                let place = self.s.performer_from_type_head(head);
+                let r = self.s.act_on_trait_type_with_place(kind, ty, loc, rparen, place);
+                self.s.note_expr_type_place(r, place);
+                Some(r)
+            }
             TraitOperand::Expr(e) => {
                 // [expr.alignof]/1 takes a type-id; `alignof e` is a GNU
                 // extension (clang `ext_alignof_expr`, at the keyword,
@@ -1073,7 +1086,8 @@ impl Parser<'_, '_> {
                         self.s.diag(DiagId::sema_alignof_expression, loc).arg(format!("'{sp}'"));
                     self.emit(d);
                 }
-                Some(self.s.act_on_trait_expr(kind, e?, loc))
+                let e = e?;
+                Some(self.s.act_on_trait_expr(kind, e, loc))
             }
         }
     }
@@ -1089,12 +1103,12 @@ impl Parser<'_, '_> {
         self.s.exit_unevaluated();
         if let Some((open, is_type, _)) = scoped {
             if is_type {
-                let Some(ty) = self.parse_type_id_checked() else {
+                let Some((ty, head)) = self.parse_type_id_checked_headed() else {
                     self.skip_until(&[Punct::RParen], false, true);
                     return None;
                 };
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                return Some(self.trait_type_or_literal(ty, open, rparen, literal));
+                return Some(self.trait_type_or_literal(ty, head, open, rparen, literal));
             }
             self.s.enter_unevaluated();
             let e = self
@@ -1107,12 +1121,12 @@ impl Parser<'_, '_> {
             && self.is_cxx_type_id_at(self.pos() + 1, TypeIdContext::InParens).0
         {
             let open = self.bump().span.lo;
-            let Some(ty) = self.parse_type_id_checked() else {
+            let Some((ty, head)) = self.parse_type_id_checked_headed() else {
                 self.skip_until(&[Punct::RParen], false, true);
                 return None;
             };
             let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-            return Some(self.trait_type_or_literal(ty, open, rparen, literal));
+            return Some(self.trait_type_or_literal(ty, head, open, rparen, literal));
         }
         self.s.enter_unevaluated();
         let e = self.parse_cast_expr();
@@ -1127,16 +1141,18 @@ impl Parser<'_, '_> {
     fn trait_type_or_literal(
         &mut self,
         ty: QualType,
+        head: Option<kiln_sema::performer::TypeHead>,
         open: Loc,
         rparen: Loc,
         literal: bool,
     ) -> TraitOperand {
         if !literal || !self.at(Punct::LBrace) {
-            return TraitOperand::Type(ty, rparen);
+            return TraitOperand::Type(ty, rparen, head);
         }
+        let place = Some(self.s.performer_from_type_head_or_unswept(head));
         self.s.enter_unevaluated();
         let e = self.parse_init_list().ok().and_then(|l| {
-            let e = self.s.act_on_compound_literal(ty, &l, open);
+            let e = self.s.with_selection_place(place, |s| s.act_on_compound_literal(ty, &l, open));
             self.parse_postfix_suffix(e)
         });
         self.s.exit_unevaluated();
@@ -1190,12 +1206,18 @@ impl Parser<'_, '_> {
             }
             _ => {
                 let mut args = Vec::new();
+                let mut first_head = None;
                 loop {
                     let at = self.loc();
-                    let Some(mut ty) = self.parse_type_id_into(None, DeclSite::TemplateArg) else {
+                    let Some((mut ty, head)) =
+                        self.parse_type_id_into_headed(None, DeclSite::TemplateArg)
+                    else {
                         self.skip_until(&[Punct::RParen], true, true);
                         return self.s.act_on_error_expr(&[], loc);
                     };
+                    if first_head.is_none() {
+                        first_head = head;
+                    }
                     if let Some(l) = self.eat(Punct::Ellipsis) {
                         ty = self.s.act_pack_expansion_type(ty, l);
                     }
@@ -1204,8 +1226,11 @@ impl Parser<'_, '_> {
                         break;
                     }
                 }
+                let place = self.s.performer_from_type_head(first_head);
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-                self.s.act_type_trait(t, &args, loc, rparen)
+                let r = self.s.act_type_trait_with_place(t, &args, loc, rparen, place);
+                self.s.note_expr_type_place(r, place);
+                r
             }
         }
     }
@@ -1244,12 +1269,15 @@ impl Parser<'_, '_> {
         };
         if self.is_cxx_type_id(TypeIdContext::InParens).0 {
             // clang matches the `)` before looking at the type.
-            let ty = self.parse_type_id();
+            let ty_head = self.parse_type_id_headed();
             let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
             // An invalid type-id (`typeid(auto)`) ends it (clang
             // `ParseCXXTypeid`), before the `<typeinfo>` check.
-            let ty = ty.filter(|&t| !self.s.is_error_type(t))?;
-            return Some(self.s.act_on_typeid(Err(ty), loc, rparen));
+            let (ty, head) = ty_head.filter(|&(t, _)| !self.s.is_error_type(t))?;
+            let place = self.s.performer_from_type_head(head);
+            let r = self.s.act_on_typeid_with_place(Err(ty), loc, rparen, place);
+            self.s.note_expr_type_place(r, place);
+            return Some(r);
         }
         self.s.enter_typeid_operand();
         let e = self.parse_expression();
@@ -1275,7 +1303,7 @@ impl Parser<'_, '_> {
             self.emit(d);
             return None;
         };
-        let ty = self.parse_type_id();
+        let ty_head = self.parse_type_id_headed();
         if self.eat(Punct::Comma).is_none() {
             // clang reports the missing `,` twice (`ExpectAndConsume`,
             // then its own `err_expected`).
@@ -1289,8 +1317,16 @@ impl Parser<'_, '_> {
         let e = self.parse_expression();
         let ok = self.at(Punct::RParen);
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        let (ty, e) = (ty?, e?);
-        ok.then(|| self.s.act_on_builtin_bit_cast(ty, e, loc, rparen))
+        let ((ty, head), e) = (ty_head?, e?);
+        if !ok {
+            return None;
+        }
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
+        let r = self
+            .s
+            .with_selection_place(ty_place, |s| s.act_on_builtin_bit_cast(ty, e, loc, rparen));
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `__builtin_va_arg ( assignment-expression , type-id )` ([cstdarg.syn],
@@ -1844,6 +1880,36 @@ impl Parser<'_, '_> {
         r
     }
 
+    /// Runs [`kiln_sema::Sema::rebuild_member_destructor`] for a computed
+    /// destructor name (`~decltype(...)`, `~typename [: r :]`) that has no
+    /// written member row, refusing any selection attempts it raises with
+    /// `Performer::unswept(SiteKind::TypeHead)` rather than letting them
+    /// escape unplaced or attach to an outer collector.
+    fn rebuild_member_destructor_unswept(
+        &mut self,
+        base: ExprId,
+        destroyed: QualType,
+        qualified: bool,
+        loc: Loc,
+        op_loc: Loc,
+        arrow: bool,
+    ) -> ExprId {
+        let collecting = self.s.push_attempt_collector();
+        let r = self.s.rebuild_member_destructor(base, destroyed, qualified, loc, op_loc, arrow);
+        if collecting {
+            let attempts = self.s.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.s.attach_selection_attempts(
+                    kiln_sema::performer::Performer::unswept(
+                        kiln_sema::performer::SiteKind::TypeHead,
+                    ),
+                    attempts,
+                );
+            }
+        }
+        r
+    }
+
     /// `p->~T()` / `x.~T()` / `p->~X<T>()` after `.`/`->`, at the `~`
     /// ([expr.prim.id.dtor]).
     fn parse_member_destructor_name(&mut self, e: ExprId, loc: Loc, arrow: bool) -> PExpr {
@@ -1858,7 +1924,7 @@ impl Parser<'_, '_> {
                 return None;
             }
             let ty = ty?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         if self.at_kw(Kw::Typename) && self.splice_end(self.pos() + 1).is_some() {
             // `x.~typename [: r :]()`: a splice-type-specifier is a
@@ -1869,7 +1935,7 @@ impl Parser<'_, '_> {
             self.bump();
             let dl = self.loc();
             let ty = self.parse_splice_type()?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_destructor_tilde_identifier);
@@ -1880,7 +1946,9 @@ impl Parser<'_, '_> {
         if self.at(Punct::Less) {
             // `p->~X<T>()`: the simple-template-id names the destroyed
             // class type.
-            let class = self.s.classify_member_destructor_template(e, arrow, None, name, nl);
+            let class = self.collect_wname_attempts(|p| {
+                p.s.classify_member_destructor_template(e, arrow, None, name, nl)
+            });
             if matches!(
                 class,
                 NameClass::Type(..)
@@ -1890,22 +1958,29 @@ impl Parser<'_, '_> {
             ) {
                 let args = self.parse_template_arg_list();
                 if let (NameClass::Undeclared, Some((args, ..))) = (class, &args)
-                    && let Some(r) =
-                        self.s.act_on_dependent_destructor_template(e, arrow, name, args, nl, loc)
+                    && let Some(r) = self.collect_wname_attempts(|p| {
+                        p.s.act_on_dependent_destructor_template(e, arrow, name, args, nl, loc)
+                    })
                 {
                     return Some(r);
                 }
                 self.s.diagnose_destructor_non_template(e, arrow, false, class, name, nl);
                 return None;
             }
-            return match self.parse_template_id_rest(class, name, nl) {
-                Ok(TemplateIdRef::Type(t)) => {
-                    Some(self.s.act_on_member_destructor_type_q(e, None, t, tl, nl, loc, arrow))
-                }
+            let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+            self.push_wname_attempts(attempts);
+            return match res {
+                Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
+                    p.s.act_on_member_destructor_type_q(e, None, t, tl, nl, loc, arrow)
+                })),
                 _ => None,
             };
         }
-        Some(self.s.act_on_member_destructor(e, name, tl, nl, loc, arrow))
+        Some(
+            self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor(e, name, tl, nl, loc, arrow)
+            }),
+        )
     }
 
     /// The member designator after `.`/`->` (the operator token at `loc`
@@ -1932,7 +2007,9 @@ impl Parser<'_, '_> {
         if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
             let open = self.loc();
             let (r, close) = self.parse_splice_specifier()?;
-            return Some(self.s.act_on_member_splice(e, r, open, close, loc, arrow));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_splice(e, r, open, close, loc, arrow)
+            }));
         }
         // `e.template [: r :]`, `e.template [: r :] < args >`: a member
         // template named by a splice ([expr.ref]/1, [expr.prim.splice]/3).
@@ -1943,7 +2020,9 @@ impl Parser<'_, '_> {
             let args =
                 if self.at(Punct::Less) { Some(self.parse_template_arg_list()?.0) } else { None };
             let args = args.as_deref();
-            return Some(self.s.act_on_member_template_splice(e, r, args, open, close, loc, arrow));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_template_splice(e, r, args, open, close, loc, arrow)
+            }));
         }
         let mut template_kw = self.eat_kw(Kw::Template).is_some();
         // `p->T::~T()`, `p->N::T::~T()` on a scalar or dependent object: a
@@ -2001,14 +2080,18 @@ impl Parser<'_, '_> {
                 // object: `TI` is looked up in the dependent prefix
                 // `Self` at instantiation (WP-1192).
                 let (args, ..) = self.parse_template_arg_list()?;
-                return Some(self.s.act_on_dependent_qualified_destructor_template(
-                    e, arrow, q, sf, name, &args, nl, loc,
-                ));
+                return Some(self.collect_wname_attempts(|p| {
+                    p.s.act_on_dependent_qualified_destructor_template(
+                        e, arrow, q, sf, name, &args, nl, loc,
+                    )
+                }));
             }
             if self.at(Punct::Less) {
                 // `p->N::C<int>::~C<int>()`: the simple-template-id names
                 // the destroyed class type.
-                let class = self.s.classify_member_destructor_template(e, arrow, Some(q), name, nl);
+                let class = self.collect_wname_attempts(|p| {
+                    p.s.classify_member_destructor_template(e, arrow, Some(q), name, nl)
+                });
                 if matches!(
                     class,
                     NameClass::Type(..)
@@ -2020,29 +2103,18 @@ impl Parser<'_, '_> {
                     self.s.diagnose_destructor_non_template(e, arrow, true, class, name, nl);
                     return None;
                 }
-                return match self.parse_template_id_rest(class, name, nl) {
-                    Ok(TemplateIdRef::Type(t)) => Some(self.s.act_on_member_destructor_type_q(
-                        e,
-                        Some(q),
-                        t,
-                        tl,
-                        nl,
-                        loc,
-                        arrow,
-                    )),
+                let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+                self.push_wname_attempts(attempts);
+                return match res {
+                    Ok(TemplateIdRef::Type(t)) => Some(self.collect_wname_attempts(|p| {
+                        p.s.act_on_member_destructor_type_q(e, Some(q), t, tl, nl, loc, arrow)
+                    })),
                     _ => None,
                 };
             }
-            return Some(self.s.act_on_member_destructor_q(
-                e,
-                Some(q),
-                None,
-                name,
-                tl,
-                nl,
-                loc,
-                arrow,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor_q(e, Some(q), None, name, tl, nl, loc, arrow)
+            }));
         }
         if self.at(Punct::Tilde) {
             return self.parse_member_destructor_name(e, loc, arrow);
@@ -2076,14 +2148,18 @@ impl Parser<'_, '_> {
             // The name is looked up once its arguments are parsed: its
             // lookup notes under the name (spec/ast.md §18.17.1).
             self.s.set_lookahead_key(name_end);
-            let r = self.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow);
+            let r = self.collect_wname_attempts(|p| {
+                p.s.act_on_template_kw_member_q(e, qual, name, targs, nl, loc, arrow)
+            });
             self.s.set_lookahead_key(Loc::INVALID);
             if let Some(ty) = conv_written {
                 self.s.note_conv_written_type(r, ty);
             }
             return Some(r);
         }
-        let mut e = self.s.act_on_member_q(e, qual, name, nl, loc, arrow);
+        let mut e =
+            self.collect_wname_attempts(|p| p.s.act_on_member_q(e, qual, name, nl, loc, arrow));
+        let ambig_tmpl = self.s.take_ambiguous_member_template(e);
         if let Some(ty) = conv_written {
             self.s.note_conv_written_type(e, ty);
         }
@@ -2092,11 +2168,14 @@ impl Parser<'_, '_> {
             let (args, _, _) = self.parse_template_arg_list()?;
             let r_angle = self.prev_lo();
             let l = self.s.ast.types.arg_list(&args);
-            e = self.s.act_on_member_template_args(e, l);
+            e = self.collect_wname_attempts(|p| p.s.act_on_member_template_args(e, l));
             // The member access ends at the `>`.
             if self.s.ast.exprs.get(e).kind() == ExprKind::MemberExpr {
                 self.s.set_template_id_end(e, r_angle);
             }
+        } else if self.at(Punct::Less) && ambig_tmpl {
+            let _ = self.parse_template_arg_list();
+            return Some(e);
         } else if self.at(Punct::Less)
             && self.s.dependent_member_names_template(e, qual.map(|q| q.ctx))
         {
@@ -2105,7 +2184,7 @@ impl Parser<'_, '_> {
             // ([temp.names]/3.2).
             let (args, _, _) = self.parse_template_arg_list()?;
             let l = self.s.ast.types.arg_list(&args);
-            e = self.s.act_on_dependent_member_template_args(e, l);
+            e = self.collect_wname_attempts(|p| p.s.act_on_dependent_member_template_args(e, l));
         } else if self.at(Punct::Less)
             && let Some(found) = self.s.member_named_non_template(e)
             && let Some(close) = self.potential_angle_close()
@@ -2120,7 +2199,7 @@ impl Parser<'_, '_> {
             return Some(self.s.act_on_error_expr(&[e], nl));
         } else if !self.at(Punct::Less) {
             // `x.v` naming a member variable template needs its arguments.
-            e = self.s.act_on_member_without_template_args(e);
+            e = self.collect_wname_attempts(|p| p.s.act_on_member_without_template_args(e));
         }
         Some(e)
     }
@@ -2202,30 +2281,7 @@ impl Parser<'_, '_> {
         } else {
             None
         };
-        let first = self.ident()?;
-        let fl = self.bump().span.lo;
-        let first_ty = if self.pos() < cc {
-            // `p->A<int>::~A<int>()`.
-            let t = self.parse_pseudo_dtor_template_id(qual, first, fl);
-            if t.is_none() {
-                // Diagnosed: recover past `:: ~ Q [<args>]`.
-                self.bump();
-                self.bump();
-                if self.ident().is_some() {
-                    self.bump();
-                    if self.at(Punct::Less) {
-                        let _ = self.parse_template_arg_list();
-                    }
-                }
-                return None;
-            }
-            t
-        } else {
-            None
-        };
-        if self.s.records_written_refs() {
-            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link);
-        }
+        let (first, fl, first_ty) = self.parse_pseudo_dtor_first(qual, cc, link)?;
         self.bump();
         let tl = self.bump().span.lo;
         if self.at_kw(Kw::Decltype) {
@@ -2238,7 +2294,7 @@ impl Parser<'_, '_> {
                 return None;
             }
             let ty = ty?;
-            return Some(self.s.rebuild_member_destructor(e, ty, false, dl, loc, arrow));
+            return Some(self.rebuild_member_destructor_unswept(e, ty, false, dl, loc, arrow));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_destructor_tilde_identifier);
@@ -2248,34 +2304,87 @@ impl Parser<'_, '_> {
         // `Q`, recorded with the expression: the destroyed type.
         self.note_wname_dtor(tl, nl, link);
         let destroyed = if self.at(Punct::Less) {
-            Some(self.parse_pseudo_dtor_template_id(qual, name, nl)?)
+            let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, name, nl);
+            self.push_wname_attempts(attempts);
+            Some(t?)
         } else {
             None
         };
         if first_ty.is_some() || destroyed.is_some() {
-            return Some(self.s.act_on_pseudo_destructor_type_q(
-                e,
-                qual,
-                (first, fl),
-                first_ty,
-                name,
-                destroyed,
-                tl,
-                nl,
-                loc,
-                arrow,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_pseudo_destructor_type_q(
+                    e,
+                    qual,
+                    (first, fl),
+                    first_ty,
+                    name,
+                    destroyed,
+                    tl,
+                    nl,
+                    loc,
+                    arrow,
+                )
+            }));
         }
-        Some(self.s.act_on_member_destructor_q(
-            e,
-            qual,
-            Some((first, fl)),
-            name,
-            tl,
-            nl,
-            loc,
-            arrow,
-        ))
+        Some(self.collect_wname_attempts(|p| {
+            p.s.act_on_member_destructor_q(e, qual, Some((first, fl)), name, tl, nl, loc, arrow)
+        }))
+    }
+
+    /// Parses and records the first type-name `F` (possibly a
+    /// simple-template-id) of a pseudo-destructor-name `p->[S::]F::~Q`,
+    /// attaching any selection attempts raised by `F<args>` to `F`'s written
+    /// type row.
+    fn parse_pseudo_dtor_first(
+        &mut self,
+        qual: Option<kiln_sema::using::Qualifier>,
+        cc: usize,
+        link: RefQualifier,
+    ) -> Option<(kiln_source::symbol::Symbol, Loc, Option<QualType>)> {
+        let first = self.ident()?;
+        let fl = self.bump().span.lo;
+        let mut first_attempts = Vec::new();
+        let first_ty = if self.pos() < cc {
+            // `p->A<int>::~A<int>()`.
+            let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, first, fl);
+            if t.is_none() {
+                if !attempts.is_empty() {
+                    self.s.attach_selection_attempts(
+                        kiln_sema::performer::Performer::unswept(
+                            kiln_sema::performer::SiteKind::TypeHead,
+                        ),
+                        attempts,
+                    );
+                }
+                // Diagnosed: recover past `:: ~ Q [<args>]`.
+                self.bump();
+                self.bump();
+                if self.ident().is_some() {
+                    self.bump();
+                    if self.at(Punct::Less) {
+                        let _ = self.parse_template_arg_list();
+                    }
+                }
+                return None;
+            }
+            first_attempts = attempts;
+            t
+        } else {
+            None
+        };
+        let first_id = if self.s.records_written_refs() {
+            self.note_pseudo_dtor_first_type(qual, first, fl, first_ty, link)
+        } else {
+            None
+        };
+        if !first_attempts.is_empty() {
+            let performer = first_id.map_or(
+                kiln_sema::performer::Performer::unswept(kiln_sema::performer::SiteKind::TypeHead),
+                |id| kiln_sema::performer::Performer::written_type(id, fl),
+            );
+            self.s.attach_selection_attempts(performer, first_attempts);
+        }
+        Some((first, fl, first_ty))
     }
 
     /// Records the first type-name `F` of a pseudo-destructor-name
@@ -2287,7 +2396,7 @@ impl Parser<'_, '_> {
         fl: Loc,
         first_ty: Option<QualType>,
         link: RefQualifier,
-    ) {
+    ) -> Option<kiln_ast::written_refs::WrittenRefId> {
         let ty = first_ty.or_else(|| self.s.pseudo_destructor_first_type(qual, first));
         let span = self.token_span_at(fl);
         let lookup = qual
@@ -2297,7 +2406,9 @@ impl Parser<'_, '_> {
             self.s.note_written_type_found(span, ty, None, RefRole::Type, link, lookup)
         {
             self.last_tname = Some(id);
+            return Some(id);
         }
+        None
     }
 
     /// The simple-template-id `name<args>` of a pseudo-destructor-name
@@ -2306,35 +2417,44 @@ impl Parser<'_, '_> {
     /// the template is looked up in `S` (4.2), or where the expression is
     /// when there is no `S` (4.3); with a dependent `S` the type is
     /// `S::template name<args>`, resolved at instantiation (WP-1155).
-    /// `None` after a diagnostic.
+    /// Returns `(None, attempts)` after a diagnostic, carrying only the
+    /// template-id's own selection attempts (never attempts from its template
+    /// argument list).
     fn parse_pseudo_dtor_template_id(
         &mut self,
         qual: Option<kiln_sema::using::Qualifier>,
         name: kiln_source::symbol::Symbol,
         nl: Loc,
-    ) -> Option<QualType> {
+    ) -> (Option<QualType>, kiln_sema::AttemptBuf) {
         if let Some(q) = qual
             && self.s.is_dependent_ctx(q.ctx)
         {
-            let (args, _, _) = self.parse_template_arg_list()?;
+            let Some((args, _, _)) = self.parse_template_arg_list() else {
+                return (None, Vec::new());
+            };
             let l = self.s.ast.types.arg_list(&args);
-            return Some(self.s.act_dependent_name(
-                q.nns,
-                name,
-                Some(l),
-                kiln_ast::types::TagKeyword::None,
-            ));
+            return (
+                Some(self.s.act_dependent_name(
+                    q.nns,
+                    name,
+                    Some(l),
+                    kiln_ast::types::TagKeyword::None,
+                )),
+                Vec::new(),
+            );
         }
         let class = self.s.classify_pseudo_destructor_template(qual, name);
         if !matches!(class, NameClass::TypeTemplate(_)) {
             let _ = self.parse_template_arg_list();
             self.s.diagnose_pseudo_destructor_non_template(class, name, nl);
-            return None;
+            return (None, Vec::new());
         }
-        match self.parse_template_id_rest(class, name, nl) {
+        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
+        let ty = match res {
             Ok(TemplateIdRef::Type(t)) => Some(t),
             _ => None,
-        }
+        };
+        (ty, attempts)
     }
 
     /// True at a nested-name-specifier after `.`/`->`: `::`, `N::`,
@@ -2645,9 +2765,11 @@ impl Parser<'_, '_> {
                         Some(Punct::LParen | Punct::LBrace)
                     ))
             {
-                let text = self.s.ast.symbols().as_str(name).to_owned();
-                let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, loc).arg(text);
-                self.emit(d);
+                if !self.s.diagnose_ambiguous_name(name, None, loc) {
+                    let text = self.s.ast.symbols().as_str(name).to_owned();
+                    let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, loc).arg(text);
+                    self.emit(d);
+                }
                 self.bump();
                 return Some(self.s.act_on_error_expr(&[], loc));
             }
@@ -2678,13 +2800,24 @@ impl Parser<'_, '_> {
         (begin, start): (Loc, usize),
         template_loc: Option<Loc>,
     ) -> ExprId {
+        if matches!(
+            class,
+            NameClass::VarTemplate(_) | NameClass::FunctionTemplate(_) | NameClass::Concept(_)
+        ) && self.s.diagnose_ambiguous_name(name, qual.map(|q| q.ctx), nl)
+        {
+            let _ = self.parse_template_arg_list();
+            return self.s.act_on_error_expr(&[], nl);
+        }
         if let (NameClass::VarTemplate(d), Some(q)) = (class, qual) {
             self.s.check_var_template_name_access(name, q.ctx, d, nl);
         }
-        let res = self.parse_template_id_rest(class, name, nl);
+        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
         let r_angle = self.prev_lo();
         match res {
             Ok(TemplateIdRef::Overload(e)) => {
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(e, attempts);
+                }
                 let e = self.s.widen_function_template_id(e, name, qual.map(|q| q.ctx));
                 self.s.set_template_id_end(e, r_angle);
                 if let Some(q) = qual {
@@ -2694,7 +2827,13 @@ impl Parser<'_, '_> {
                 }
                 if !self.template_id_is_callee(begin) {
                     let addr = qual.is_some() && self.whole_addr_operand(start);
+                    let res_collecting = self.s.push_attempt_collector();
                     let r = self.s.resolve_single_template_id_in(e, addr);
+                    let res_attempts =
+                        if res_collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                    if !res_attempts.is_empty() {
+                        self.s.stash_expr_attempts(r, res_attempts);
+                    }
                     self.s.set_template_id_end(r, r_angle);
                     return r;
                 }
@@ -2704,6 +2843,9 @@ impl Parser<'_, '_> {
                 e
             }
             Ok(TemplateIdRef::Value(e)) => {
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(e, attempts);
+                }
                 if let NameClass::VarTemplate(d) = class {
                     self.s.note_var_template_id_shadow(e, name, qual.map(|q| q.ctx), d);
                 }
@@ -2719,9 +2861,19 @@ impl Parser<'_, '_> {
                 let t = self.s.ast.symbols().as_str(name).to_owned();
                 let d = self.s.diag(DiagId::sema_unexpected_typedef_ident, nl).arg(t);
                 self.emit(d);
-                self.s.act_on_error_expr(&[], nl)
+                let err = self.s.act_on_error_expr(&[], nl);
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(err, attempts);
+                }
+                err
             }
-            Err(()) => self.s.act_on_error_expr(&[], nl),
+            Err(()) => {
+                let err = self.s.act_on_error_expr(&[], nl);
+                if !attempts.is_empty() {
+                    self.s.stash_expr_attempts(err, attempts);
+                }
+                err
+            }
         }
     }
 
@@ -2869,7 +3021,7 @@ impl Parser<'_, '_> {
         if let Some(q) = qual
             && self.at_kw(Kw::Operator)
         {
-            return self.parse_qualified_operator_id(q, begin, template_loc);
+            return self.parse_qualified_operator_id(q, begin, start, template_loc);
         }
         // `X::~X()` in a non-static member function: the destructor of the
         // implicit object, `(*this).X::~X()` ([expr.prim.id.general]/2,
@@ -2885,16 +3037,9 @@ impl Parser<'_, '_> {
             let nl = self.bump().span.lo;
             self.note_wname_dtor(tl, nl, link);
             let this = self.s.act_on_implicit_this(begin);
-            return Some(self.s.act_on_member_destructor_q(
-                this,
-                Some(q),
-                None,
-                name,
-                tl,
-                nl,
-                begin,
-                true,
-            ));
+            return Some(self.collect_wname_attempts(|p| {
+                p.s.act_on_member_destructor_q(this, Some(q), None, name, tl, nl, begin, true)
+            }));
         }
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_expected_unqualified_id);
@@ -2903,16 +3048,22 @@ impl Parser<'_, '_> {
         let nl = self.bump().span.lo;
         self.note_wname(nl, link);
         // `D::f<int>` where `D`'s `f` is a member template beside a
-        // dependent using-declarator (`using T::f;`): a member of an
-        // unknown specialization as with `D::template f<int>` (WP-3846).
+        // dependent using-declarator (`using T::f;`, WP-3846) or inherited
+        // through a class with a dependent base (`Small::vt<int>`, WP-4801):
+        // parse the template-argument-list and defer lookup to instantiation.
         let template_id = self.at(Punct::Less)
             && (template_kw
                 || qual.is_some_and(|q| {
-                    self.s.names_dependent_using(q.ctx, name)
-                        && matches!(
-                            self.s.classify_name(name, Some(q.ctx)),
-                            NameClass::FunctionTemplate(..)
-                        )
+                    let class = self.s.classify_name(name, Some(q.ctx));
+                    (self.s.names_dependent_using(q.ctx, name)
+                        && matches!(class, NameClass::FunctionTemplate(..)))
+                        || (self
+                            .s
+                            .nns_traverses_dependent_base_inherited(q.nns, DeclName::ident(name))
+                            && matches!(
+                                class,
+                                NameClass::FunctionTemplate(..) | NameClass::VarTemplate(..)
+                            ))
                 }));
         if let Some(q) = qual
             && let Some(nns) = self.s.dep_member_nns(q, name, template_id)
@@ -3103,6 +3254,7 @@ impl Parser<'_, '_> {
         &mut self,
         q: kiln_sema::using::Qualifier,
         begin: Loc,
+        start: usize,
         template_kw: Option<Loc>,
     ) -> PExpr {
         let link = self.nns_link;
@@ -3110,7 +3262,8 @@ impl Parser<'_, '_> {
         let (name, conv_written) = self.parse_operator_function_name_written()?;
         self.note_wname(nl, link);
         if self.at_operator_template_args(name, Some(q), template_kw) {
-            let e = self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw)?;
+            let e =
+                self.parse_operator_template_id(name, nl, Some((q, begin, start)), template_kw)?;
             if let Some(ty) = conv_written {
                 self.s.note_conv_written_type(e, ty);
             }
@@ -3119,6 +3272,8 @@ impl Parser<'_, '_> {
         if self.s.is_dependent_ctx(q.ctx)
             || self.s.is_unentered_dependent_member_qualifier(q.ctx)
             || self.s.is_dependent_conversion_name(name)
+            || (!self.s.names_dependent_using_dn(q.ctx, name)
+                && self.s.nns_traverses_dependent_base_inherited(q.nns, name))
         {
             let e = self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl);
             if let Some(ty) = conv_written {
@@ -3138,7 +3293,8 @@ impl Parser<'_, '_> {
             self.expr_invalid = true;
             return Some(self.s.act_on_error_expr(&[], nl));
         }
-        let e = self.s.act_on_id_expression_dn(name, nl, Some(q));
+        let e =
+            self.s.act_on_id_expression_dn_in(name, nl, Some(q), self.whole_addr_operand(start));
         if let Some(ty) = conv_written {
             self.s.note_conv_written_type(e, ty);
         }
@@ -3178,13 +3334,14 @@ impl Parser<'_, '_> {
         &mut self,
         name: DeclName,
         nl: Loc,
-        q: Option<(kiln_sema::using::Qualifier, Loc)>,
+        q: Option<(kiln_sema::using::Qualifier, Loc, usize)>,
         template_kw: Option<Loc>,
     ) -> PExpr {
         let (args, _, _) = self.parse_template_arg_list()?;
-        if let Some((q, begin)) = q
+        if let Some((q, begin, _)) = q
             && (self.s.is_dependent_ctx(q.ctx)
-                || self.s.is_unentered_dependent_member_qualifier(q.ctx))
+                || self.s.is_unentered_dependent_member_qualifier(q.ctx)
+                || self.s.nns_traverses_dependent_base_inherited(q.nns, name))
         {
             let targs = self.s.ast.types.arg_list(&args);
             let e = self.s.act_dependent_scope_ref(q.nns, name, Some(targs), begin, nl);
@@ -3192,16 +3349,17 @@ impl Parser<'_, '_> {
             return Some(e);
         }
         let call = self.at(Punct::LParen);
-        let e = self.s.act_on_operator_template_id(name, &args, nl, q.map(|(q, _)| q.ctx), call);
-        if let Some((q, begin)) = q {
+        let e = self.s.act_on_operator_template_id(name, &args, nl, q.map(|(q, _, _)| q.ctx), call);
+        if let Some((q, begin, _)) = q {
             self.s.set_template_id_begin(e, begin, nl);
             self.s.set_template_id_qualifier(e, q.nns);
             self.s.set_template_kw(e, template_kw);
         }
         // `(operator()<A>)(x)` is called as `operator()<A>(x)` is
         // ([`Parser::template_id_is_callee`]).
-        if !self.template_id_is_callee(q.map_or(nl, |(_, begin)| begin)) {
-            return Some(self.s.resolve_single_template_id(e));
+        if !self.template_id_is_callee(q.map_or(nl, |(_, begin, _)| begin)) {
+            let addr = q.is_some_and(|(_, _, start)| self.whole_addr_operand(start));
+            return Some(self.s.resolve_single_template_id_in(e, addr));
         }
         Some(e)
     }
@@ -3241,14 +3399,30 @@ impl Parser<'_, '_> {
     /// The rest of a parenthesized expression or fold-expression after
     /// `(` at `lparen` ([expr.prim.paren], [expr.prim.fold]).
     fn parse_paren_rest(&mut self, lparen: Loc) -> PExpr {
-        // `(e)(args)`, `((e))(args)`: the parenthesized expression is a
+        // `(e)(args)`, `((e))(args)`, `(&e)(args)`, `(&(e))(args)`: the
+        // parenthesized expression (possibly under one unary `&`) is a
         // callee ([`Parser::template_id_is_callee`]).
         let start = self.pos();
         let callee = start.checked_sub(1).and_then(|open| {
             let after = self.skip_balanced(open)?;
-            let called = self.tok_at(after).kind == TokKind::Punct(Punct::LParen)
-                || self.paren_callee == Some((open, after));
-            called.then_some((start, after - 1))
+            let inherited = self
+                .paren_callee
+                .filter(|&(first, close, _)| first == open && close == after)
+                .map(|(_, _, addr)| addr);
+            let addr_seen = if let Some(addr) = inherited {
+                addr
+            } else if self.tok_at(after).kind == TokKind::Punct(Punct::LParen) {
+                false
+            } else {
+                return None;
+            };
+            let (first, addr) =
+                if !addr_seen && self.tok_at(start).kind == TokKind::Punct(Punct::Amp) {
+                    (start + 1, true)
+                } else {
+                    (start, addr_seen)
+                };
+            Some((first, after - 1, addr))
         });
         let outer = std::mem::replace(&mut self.paren_callee, callee);
         let r = self.parse_paren_rest_inner(lparen);
@@ -3258,14 +3432,14 @@ impl Parser<'_, '_> {
 
     /// True when the function template-id beginning at `begin`, whose
     /// template argument list has just been parsed, is called: followed
-    /// by `(`, or the whole of a parenthesized callee, `(f<A>)(x)`. A
-    /// called template-id stays an overload set: the call deduces the
-    /// remaining template arguments ([temp.arg.explicit]/4,
-    /// [over.call.func]); one not called names its single
-    /// specialization ([over.over]/3).
+    /// by `(`, or the whole of a parenthesized callee, `(f<A>)(x)` or
+    /// `(&f<A>)(x)`. A called template-id stays an overload set: the call
+    /// deduces the remaining template arguments ([temp.arg.explicit]/4,
+    /// [over.call.func]); one not called names its single specialization
+    /// ([over.over]/3).
     pub(crate) fn template_id_is_callee(&self, begin: Loc) -> bool {
         self.at(Punct::LParen)
-            || self.paren_callee.is_some_and(|(first, close)| {
+            || self.paren_callee.is_some_and(|(first, close, _)| {
                 close == self.pos() && self.tok_at(first).span.lo == begin
             })
     }
@@ -3388,7 +3562,8 @@ impl Parser<'_, '_> {
         let loc = self.bump().span.lo;
         self.expect(Punct::Less)?;
         self.named_cast_type_id = true;
-        let ty = self.parse_type_id()?;
+        let (ty, head) = self.parse_type_id_headed()?;
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(head));
         self.expect(Punct::Greater)?;
         let open = self.expect(Punct::LParen)?;
         let Some(e) = self.parse_expression() else {
@@ -3396,17 +3571,22 @@ impl Parser<'_, '_> {
             return None;
         };
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        Some(self.s.act_on_cast(style, ty, e, loc, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| s.act_on_cast(style, ty, e, loc, rparen));
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     /// `T(e)` ([expr.type.conv]) with one operand.
     fn parse_functional_cast(&mut self) -> PExpr {
         let loc = self.name_begin();
         let ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
+        let ty_place = Some(self.s.performer_from_type_head_or_unswept(ds.type_head));
         let ty: QualType = self.s.type_from_declspec(&ds);
         if self.at(Punct::LBrace) {
             let l = self.parse_init_list().ok()?;
-            return Some(self.s.act_on_list_cast(ty, &l, loc));
+            let r = self.s.with_selection_place(ty_place, |s| s.act_on_list_cast(ty, &l, loc));
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
         let Some(open) = self.eat(Punct::LParen) else {
             let d = self.s.diag(DiagId::parse_expected_lparen_after_type, self.loc());
@@ -3415,7 +3595,11 @@ impl Parser<'_, '_> {
         };
         if self.at(Punct::RParen) {
             let rparen = self.bump().span.lo;
-            return Some(self.s.act_on_value_init_cast(ty, loc, open, rparen));
+            let r = self.s.with_selection_place(ty_place, |s| {
+                s.act_on_value_init_cast(ty, loc, open, rparen)
+            });
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
         // An expression-list of initializer-clauses ([expr.type.conv]/1):
         // a braced-init-list is a placeholder argument that the
@@ -3426,10 +3610,18 @@ impl Parser<'_, '_> {
             && self.s.ast.exprs.get(e).kind() != ExprKind::PackExpansionExpr
             && !self.s.is_braced_arg(e)
         {
-            let r = self.s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen);
-            return Some(self.s.keep_unresolved_construct_open(r, open));
+            let r = self.s.with_selection_place(ty_place, |s| {
+                s.act_on_cast(CastStyle::Functional, ty, e, loc, rparen)
+            });
+            let r = self.s.keep_unresolved_construct_open(r, open);
+            self.s.note_expr_type_place(r, ty_place);
+            return Some(r);
         }
-        Some(self.s.act_on_paren_list_cast(ty, &args, loc, open, rparen))
+        let r = self.s.with_selection_place(ty_place, |s| {
+            s.act_on_paren_list_cast(ty, &args, loc, open, rparen)
+        });
+        self.s.note_expr_type_place(r, ty_place);
+        Some(r)
     }
 
     // -- literals ------------------------------------------------------------------------------

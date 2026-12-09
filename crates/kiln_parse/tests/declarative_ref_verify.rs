@@ -117,3 +117,89 @@ WithFriend<FriendCandidate> with_friend;
     assert!(faults.iter().any(|(l, m)| *l == 16 && m.contains("wrong written declaration")));
     assert!(faults.iter().any(|(l, m)| *l == 16 && m.contains("wrong last nested-name-specifier")));
 }
+
+#[test]
+fn verifies_enclosing_extent_contains_written_ref() {
+    let source = "\
+template <class T> struct A { template <class U> int operator[](U) { return 1; } };
+template int A<long>::operator[]<int>(int);
+template int A<short>::operator[]<int>(int);
+struct Other { int x; };
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("enclosing.cpp", source.to_owned()).unwrap();
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default());
+    assert_eq!(engine.error_count(), 0, "{:#?}", sink.diagnostics());
+
+    let mut sema = Sema::new(tu.ast, &engine, target.types);
+    let implicit_spec = sema
+        .ast
+        .decls
+        .ids()
+        .find(|&d| {
+            sema.ast.spec_info(d).is_some_and(|(_, i)| {
+                i.kind == kiln_ast::templates::SpecKind::ImplicitInstantiation
+            }) && sema.ast.decl_extents.rows_of(d).next().is_none()
+        })
+        .expect("implicit class template instantiation A<long>");
+    let other_struct = sema
+        .ast
+        .decls
+        .ids()
+        .find(|&d| {
+            sema.ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::CXXRecord
+                && sema.ast.decl_extents.rows_of(d).next().is_some()
+                && sm.line_col(sema.ast.decls.get(d).loc()).unwrap().line == 4
+        })
+        .expect("struct Other on line 4");
+
+    let nns_line2 = sema
+        .ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| sm.line_col(r.range.lo).unwrap().line == 2 && !r.role.supports_declared())
+        .map(|(_, r)| *r)
+        .expect("nns row on line 2");
+    let nns_line3 = sema
+        .ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| sm.line_col(r.range.lo).unwrap().line == 3 && !r.role.supports_declared())
+        .map(|(_, r)| *r)
+        .expect("nns row on line 3");
+
+    // 1. Row enclosed by an implicit instantiation (no own extent).
+    let mut bad_implicit = nns_line2;
+    bad_implicit.enclosing = Some(implicit_spec);
+    sema.ast.written_refs.push(bad_implicit).unwrap();
+
+    // 2. Row enclosed by an unrelated declaration whose extent does not contain it.
+    let mut bad_outside = nns_line3;
+    bad_outside.enclosing = Some(other_struct);
+    sema.ast.written_refs.push(bad_outside).unwrap();
+
+    sema.report_written_ref_faults();
+    let faults: Vec<_> = sink
+        .take()
+        .into_iter()
+        .filter(|d| d.id == Some(DiagId::drv_verify_written_refs))
+        .map(|d| (sm.line_col(d.span.lo).unwrap().line, d.message))
+        .collect();
+    assert_eq!(faults.len(), 2, "{faults:?}");
+    assert!(faults.iter().any(|(l, m)| *l == 2 && m.contains("implicit instantiation")));
+    assert!(
+        faults.iter().any(|(l, m)| *l == 3 && m.contains("lies outside enclosing declaration"))
+    );
+}

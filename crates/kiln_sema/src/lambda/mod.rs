@@ -94,6 +94,15 @@ pub struct LambdaSpecifiers {
     pub attrs: Vec<AttrId>,
 }
 
+/// One entry recorded by [`ManglingState::begin_probe`]: the numbering key
+/// `(context, <lambda-sig>)` and whether the closure was created while
+/// substituting a default template argument ([`ManglingState::template_default`]).
+#[derive(Debug, Clone)]
+pub(crate) struct ProbeEntry {
+    pub(crate) key: (DeclId, String),
+    pub(crate) template_default: bool,
+}
+
 /// What decides a closure type's mangling number (clang
 /// `getCurrentMangleNumberContext`, `ItaniumNumberingContext`).
 #[derive(Debug, Default, kiln_snap::Snap)]
@@ -134,27 +143,35 @@ pub(crate) struct ManglingState {
     /// template-head's requires-clause and the parameter types).
     numbers: kiln_source::fx::FxHashMap<(DeclId, String), u32>,
     /// The numbers given while a pack expansion's pattern is probed for
-    /// its packs (`templ::pack`): the probe's lambdas are discarded when
-    /// it found a pack, and their numbers with them, as clang never
-    /// creates them.
-    journal: Option<Vec<(DeclId, String)>>,
+    /// its packs (`templ::pack`) or a template-id is probed in
+    /// `resolve_single_template_id`: the probe's lambdas are discarded when
+    /// it found a pack or deferred, and their numbers with them, as clang
+    /// never creates them. Transient: always `None` at snapshot boundaries.
+    #[snap(skip)]
+    journal: Option<Vec<ProbeEntry>>,
 }
 
 impl ManglingState {
+    /// Whether a probe journal is currently open (always `false` at
+    /// snapshot boundaries).
+    pub(crate) fn has_open_probe(&self) -> bool {
+        self.journal.is_some()
+    }
+
     /// Starts journaling the numbers given; returns the enclosing
     /// journal for [`Self::end_probe`].
-    pub(crate) fn begin_probe(&mut self) -> Option<Vec<(DeclId, String)>> {
+    pub(crate) fn begin_probe(&mut self) -> Option<Vec<ProbeEntry>> {
         self.journal.replace(Vec::new())
     }
 
     /// Ends a probe begun by [`Self::begin_probe`]: with `discard`, the
     /// numbers it gave are taken back; otherwise they stay and join the
     /// enclosing journal.
-    pub(crate) fn end_probe(&mut self, outer: Option<Vec<(DeclId, String)>>, discard: bool) {
+    pub(crate) fn end_probe(&mut self, outer: Option<Vec<ProbeEntry>>, discard: bool) {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         if discard {
-            for k in mine {
-                if let Some(n) = self.numbers.get_mut(&k) {
+            for e in mine {
+                if let Some(n) = self.numbers.get_mut(&e.key) {
                     *n = n.saturating_sub(1);
                 }
             }
@@ -164,14 +181,11 @@ impl ManglingState {
     }
 
     /// Ends a probe begun by [`Self::begin_probe`], keeping its numbers:
-    /// returns the keys it numbered (one entry per number given). Only
+    /// returns the entries it numbered (one entry per number given). Only
     /// an outermost probe returns them; inside another probe they join
     /// that one's journal and nothing is returned, so a caller never
     /// takes back numbers an enclosing probe may discard too.
-    pub(crate) fn end_probe_keys(
-        &mut self,
-        outer: Option<Vec<(DeclId, String)>>,
-    ) -> Vec<(DeclId, String)> {
+    pub(crate) fn end_probe_keys(&mut self, outer: Option<Vec<ProbeEntry>>) -> Vec<ProbeEntry> {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         if let Some(j) = self.journal.as_mut() {
             j.extend(mine);
@@ -222,6 +236,7 @@ pub(crate) struct LambdaScope {
     /// lambda can be reached through its written owner.
     declarator_lexical_ctx: Option<DeclId>,
     saved_pending_odr: Vec<ExprId>,
+    saved_pending_tid_uses: Vec<crate::class::PendingTidUse>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
     saved_unevaluated: u32,
@@ -482,6 +497,7 @@ impl Sema<'_, '_> {
             saved_ctx: self.ctx,
             declarator_lexical_ctx: None,
             saved_pending_odr: Vec::new(),
+            saved_pending_tid_uses: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),
             saved_unevaluated: 0,
@@ -1054,7 +1070,7 @@ impl Sema<'_, '_> {
             {
                 let ctx = outer.closure;
                 outer.exception_lambdas.push(id);
-                self.record_lambda_number(id, f, ctx, None);
+                self.record_lambda_number(id, closure, f, ctx, None);
                 return;
             }
         }
@@ -1065,22 +1081,29 @@ impl Sema<'_, '_> {
             self.lambda_numbering_context(ctx)
         };
         if let Some((key, context)) = numbering {
-            self.record_lambda_number(id, f, key, context);
+            self.record_lambda_number(id, closure, f, key, context);
         }
     }
 
     fn record_lambda_number(
         &mut self,
         id: LambdaId,
+        closure: DeclId,
         f: DeclId,
         key: DeclId,
         context: Option<DeclId>,
     ) {
         // clang `ItaniumNumberingContext::getManglingNumber` keys on the
-        // mangled <lambda-sig>.
-        let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
+        // mangled <lambda-sig>. For non-anonymous namespace-scope closures in
+        // C++20 modules, separate streams by module attachment so closures
+        // with distinct module prefixes (`W<mod>` vs global module) do not
+        // shift one another's numbers across reopened namespaces.
+        let sig = self.lambda_mangle_sig(closure, f, key, context);
         if let Some(j) = self.lambda_mangle.journal.as_mut() {
-            j.push((key, sig.clone()));
+            j.push(ProbeEntry {
+                key: (key, sig.clone()),
+                template_default: self.lambda_mangle.template_default,
+            });
         }
         let n = self.lambda_mangle.numbers.entry((key, sig)).or_insert(0);
         *n += 1;
@@ -1088,6 +1111,56 @@ impl Sema<'_, '_> {
         let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
         m.number = number;
         m.context = context;
+    }
+
+    fn lambda_mangle_sig(
+        &self,
+        closure: DeclId,
+        f: DeclId,
+        key: DeclId,
+        context: Option<DeclId>,
+    ) -> String {
+        let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
+        if context.is_none()
+            && self.ast.modules.active
+            && self.kind_of(key) == DeclKind::Namespace
+            && !self.in_anon_namespace(key)
+            && let Some(m) = self.ast.module_attachment(closure)
+        {
+            format!("W{m}\0{sig}")
+        } else {
+            sig
+        }
+    }
+
+    fn in_anon_namespace(&self, mut ctx: DeclId) -> bool {
+        loop {
+            let n = self.ast.decls.get(ctx);
+            if n.kind() == DeclKind::Namespace && n.name() == DeclName::EMPTY {
+                return true;
+            }
+            let Some(p) = n.ctx() else { return false };
+            ctx = p;
+        }
+    }
+
+    /// Seeds `lambda_mangle.numbers` from an imported BMI closure so later
+    /// closures numbered in the same namespace (or translation unit) and
+    /// module attachment advance past already-imported mangling numbers.
+    pub(crate) fn seed_imported_lambda_number(&mut self, closure: DeclId, op: DeclId) {
+        let Some(l) = self.ast.decls.record(closure).and_then(|r| r.lambda) else { return };
+        let m = self.ast.exprs.lambdas.get(l).mangling;
+        if m.number == 0 || m.context.is_some() {
+            return;
+        }
+        let Some(parent) = self.ast.decls.get(closure).ctx() else { return };
+        let key = self.unwrap_transparent_ctx(parent);
+        if !matches!(self.kind_of(key), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return;
+        }
+        let sig = self.lambda_mangle_sig(closure, op, key, None);
+        let n = self.lambda_mangle.numbers.entry((key, sig)).or_insert(0);
+        *n = (*n).max(m.number);
     }
 
     /// The call operator's declarator and body share a numbering stream.
@@ -1111,9 +1184,9 @@ impl Sema<'_, '_> {
             }
         }
         if let Some(journal) = &mut m.journal {
-            for (ctx, _) in journal {
-                if *ctx == closure {
-                    *ctx = f;
+            for entry in journal {
+                if entry.key.0 == closure {
+                    entry.key.0 = f;
                 }
             }
         }
@@ -1206,13 +1279,18 @@ impl Sema<'_, '_> {
                 return Some((field, Some(field)));
             }
         }
+        let sem_ctx = self.unwrap_transparent_ctx(ctx);
+        let sem_kind = self.kind_of(sem_ctx);
         // A default template argument at namespace or class scope
         // (clang numbers it in the template's context; the closure's
         // linkage is its namespace's or class's, none at file scope).
         if self.lambda_mangle.template_default
-            && matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
+            && matches!(
+                sem_kind,
+                DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
+            )
         {
-            return Some((ctx, None));
+            return Some((sem_ctx, None));
         }
         // A function template specialization's signature: numbered in
         // the template's pattern, its context declaration.
@@ -1228,11 +1306,11 @@ impl Sema<'_, '_> {
         // is numbered only in a template instantiation or dependent context.
         if no_context_decl {
             return (matches!(
-                kind,
+                sem_kind,
                 DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord
             ) && (self.inst.stack.in_non_alias_instantiation()
-                || self.is_dependent_decl_context(ctx)))
-            .then_some((ctx, None));
+                || self.is_dependent_decl_context(sem_ctx)))
+            .then_some((sem_ctx, None));
         }
         // A member's signature, requires-clause, static_assert or
         // variable-template declared type in a dependent context or while a
@@ -1243,12 +1321,30 @@ impl Sema<'_, '_> {
         // WP-3956, WP-4350, WP-4383). A variable whose initializer triggered
         // the instantiation is not the closure's context
         // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
-        if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
-            && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && (self.inst.stack.in_non_alias_instantiation() || self.is_dependent_decl_context(ctx))
+        if matches!(sem_kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
+            && self.lambda_mangle.var.is_none_or(|v| {
+                self.ast.decls.get(v).ctx().map(|c| self.unwrap_transparent_ctx(c)) != Some(sem_ctx)
+            })
+            && (self.inst.stack.in_non_alias_instantiation()
+                || self.is_dependent_decl_context(sem_ctx))
         {
-            return Some((ctx, None));
+            return Some((sem_ctx, None));
         }
+        self.lambda_var_numbering_context()
+    }
+
+    fn unwrap_transparent_ctx(&self, mut ctx: DeclId) -> DeclId {
+        while matches!(self.kind_of(ctx), DeclKind::LinkageSpec | DeclKind::Export) {
+            let Some(p) = self.ast.decls.get(ctx).ctx() else { break };
+            ctx = p;
+        }
+        if self.kind_of(ctx) == DeclKind::Namespace {
+            ctx = self.ast.first(ctx);
+        }
+        ctx
+    }
+
+    fn lambda_var_numbering_context(&self) -> Option<(DeclId, Option<DeclId>)> {
         let v = self.lambda_mangle.var?;
         let inline = self
             .ast
@@ -1387,6 +1483,7 @@ impl Sema<'_, '_> {
         let depth = self.scopes.len();
         let saved_ctx = self.ctx;
         let pending = std::mem::take(&mut self.pending_odr);
+        let pending_tid_uses = std::mem::take(&mut self.special.pending_tid_uses);
         let potential = std::mem::take(&mut self.potential_caps);
         let cleanup = std::mem::take(&mut self.cleanup);
         let unevaluated = std::mem::take(&mut self.unevaluated);
@@ -1404,6 +1501,7 @@ impl Sema<'_, '_> {
             top.depth = depth;
             top.saved_ctx = saved_ctx;
             top.saved_pending_odr = pending;
+            top.saved_pending_tid_uses = pending_tid_uses;
             top.saved_potential_caps = potential;
             top.saved_cleanup = cleanup;
             top.saved_unevaluated = unevaluated;
@@ -1542,6 +1640,11 @@ impl Sema<'_, '_> {
         };
         debug_assert_eq!(top.id, id);
         self.pending_odr = std::mem::take(&mut top.saved_pending_odr);
+        let inner = std::mem::replace(
+            &mut self.special.pending_tid_uses,
+            std::mem::take(&mut top.saved_pending_tid_uses),
+        );
+        self.special.pending_tid_uses.extend(inner);
         self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
         self.cleanup = top.saved_cleanup;
         self.unevaluated = top.saved_unevaluated;
@@ -1696,6 +1799,11 @@ impl Sema<'_, '_> {
         debug_assert_eq!(top.id, id);
         if top.body_open {
             self.pending_odr = std::mem::take(&mut top.saved_pending_odr);
+            let inner = std::mem::replace(
+                &mut self.special.pending_tid_uses,
+                std::mem::take(&mut top.saved_pending_tid_uses),
+            );
+            self.special.pending_tid_uses.extend(inner);
             self.potential_caps = std::mem::take(&mut top.saved_potential_caps);
             self.cleanup = top.saved_cleanup;
             self.unevaluated = top.saved_unevaluated;

@@ -58,3 +58,4 @@ crates/kiln_sema/src/overload/diag.rs	position: diagnostic note candidate orderi
 crates/kiln_sema/src/templ/report.rs	position: diagnostic text
 crates/kiln_sema/src/templ/stack.rs	position: time-trace metadata
 crates/kiln_sema/src/unused_file_scope.rs	position: diagnostic text
+crates/kiln_sema/src/written_refs/declarative_verify.rs	position: diagnostic verifier checks physical include containment

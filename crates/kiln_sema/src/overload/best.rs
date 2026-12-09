@@ -41,7 +41,8 @@ impl Sema<'_, '_> {
         if let Some(x) = reused {
             return x;
         }
-        if let Some(e) = a.expr
+        if a.ty != QualType::OVERLOAD
+            && let Some(e) = a.expr
             && self.mismatched_template_id(e, p).is_none()
         {
             self.rerun_template_id_resolution(e, p);

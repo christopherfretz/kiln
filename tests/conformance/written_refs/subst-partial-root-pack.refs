@@ -12,12 +12,18 @@
 20:15-20:16  nns  'R' -> R@12:40 in=static_assert@20:1
 20:23-20:24  expr  'v' -> R<int>::v@16:20 q=20:15 in=static_assert@20:1
 keys  key=partial:R@15:31<int, pack<>...> rows=0 unaccounted=0
+keys  key=partial:R@15:31<int, pack<>...> place=written:nns@20:15
+keys  key=partial:R@15:31<int, pack<>...> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@15:31<int, pack<>...> root[0]=int
 keys  key=partial:R@15:31<int, pack<>...> root[1]=<empty>
 keys  key=partial:R@15:31<int, pack<A, B>...> rows=0 unaccounted=0
+keys  key=partial:R@15:31<int, pack<A, B>...> place=written:nns@18:15
+keys  key=partial:R@15:31<int, pack<A, B>...> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@15:31<int, pack<A, B>...> root[0]=int
 keys  key=partial:R@15:31<int, pack<A, B>...> root[1]=A, B
 keys  key=partial:R@15:31<int, pack<B, A>...> rows=0 unaccounted=0
+keys  key=partial:R@15:31<int, pack<B, A>...> place=written:nns@19:15
+keys  key=partial:R@15:31<int, pack<B, A>...> place=unplaced reason=unrecorded-selection
 keys  key=partial:R@15:31<int, pack<B, A>...> root[0]=int
 keys  key=partial:R@15:31<int, pack<B, A>...> root[1]=B, A
 token-less  16:24  builtin-conversion -> (builtin) in=R::v@16:20 how=builtin

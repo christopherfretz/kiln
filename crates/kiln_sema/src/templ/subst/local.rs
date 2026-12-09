@@ -184,9 +184,12 @@ impl Substituter<'_, '_, '_> {
                 // pushed function scope and evaluation context).
                 let odr = std::mem::take(&mut self.sema.pending_odr);
                 let caps = std::mem::take(&mut self.sema.potential_caps);
+                let tid = std::mem::take(&mut self.sema.special.pending_tid_uses);
                 self.function_def(m.f, m.pdef, m.body);
                 self.sema.pending_odr = odr;
                 self.sema.potential_caps = caps;
+                let inner = std::mem::replace(&mut self.sema.special.pending_tid_uses, tid);
+                self.sema.special.pending_tid_uses.extend(inner);
                 self.sema.pop_inst_frame();
             }
             self.leave_delayed_chain(&chain);
@@ -328,7 +331,7 @@ impl Substituter<'_, '_, '_> {
             self.map_params(&ps, &fs);
             let method = self.sema.is_implicit_object_member(f);
             let this = self.sema.act_on_start_this_scope(method, pp.info().this_quals());
-            if let Ok(e) = self.expr(expr) {
+            if let Ok(e) = self.constant_operand(expr) {
                 spec = self.sema.act_on_noexcept_spec(e, at, start);
                 failed = false;
             }

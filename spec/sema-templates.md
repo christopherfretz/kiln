@@ -881,15 +881,16 @@ as an ambiguity with a member of the dependent base, is an error there
 `temp.dep.type/member-template-also-in-dependent-base.cpp`,
 `temp.names/p7-type-only-context-terminal-name-template-run.cpp`.
 
-#### Inherited members through a class with a dependent base (WP-4785)
+#### Inherited members through a class with a dependent base (WP-4785, WP-4801)
 
 When a class template (or partial specialization, or nested class of one) has
 a dependent base (directly or transitively), standard lookup per
-`[temp.dep.type]/5.4` still finds members declared in its non-dependent bases
-(WP-4384). In both Clang 19 and Clang 22, however, referencing such an
-inherited member through a qualified name traversing the class with the
-dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`, `Small::ov(1)`,
-`Small::template vt<int>`, `Small::Sub::sub_arg`, `Small::field`), forming a
+`[temp.dep.type]/5.4` still finds type names declared in its non-dependent bases
+(WP-4384). In both Clang 19 and Clang 22, however, referencing an
+inherited member in an expression through a qualified name traversing the class
+with the dependent base (`Small::arg`, `Small<T>::arg`, `Small::smf()`,
+`Small::ov(1)`, `Small::template vt<int>`, `Small::template ft<int>()`,
+`Small::Sub::sub_arg`, `Small::field`, `Small::mf()`, `Small::ev`), forming a
 qualified pointer-to-member to an inherited member through that class
 (`&Small::field`, `&Small<T>::field`, `&Small::mf`, `&Small<T>::mf`), or
 accessing an inherited non-static data member through `this`, implicit `this`,
@@ -898,16 +899,90 @@ produces a type-dependent expression (`ExprDeps::TYPE_VALUE_INST`). Enclosing
 unqualified calls and unary/binary/conditional operators therefore defer
 overload resolution and ADL to instantiation (and
 `Ast::call_lookup_deferred_to_instantiation` returns `true` for those calls).
-References to direct members of the class itself, direct non-dependent
-`using`-declarations, unqualified static/type lookups (`arg`, `smf()`),
-qualifiers naming only the non-dependent base (`Base::arg`, `&Base::field`,
-`&Base::mf`), and classes with no dependent base are not marked
-type-dependent by this rule and remain bound at definition time.
+Furthermore, qualified expression references traversing a class with a
+dependent base into an inherited member (`Sema::dep_member_nns`,
+`parse_qualified_operator_id`, and `parse_operator_template_id`) are deferred
+as `DependentScopeDeclRefExpr` while preserving their definition-time `def=`
+found set with `FOUND_DEPENDENT_BASE` (`+base`) in `written_refs`
+(`written_scope_ref_found`), and inherited non-template nested type steps such
+as `Small::Sub::` / `Small<T>::Sub::` are re-looked up during `Subst::nns`, so
+that instantiation re-runs member lookup in the complete instantiated class
+(WP-4801):
+- **Non-virtual base conflicts** (`struct Small : Base, T` where `T` declares
+  the same member name) are diagnosed as ambiguous (`member '<name>' found in
+  multiple base classes of different types`), including for member templates
+  (`member_template_named_dn_found` checks `diagnose_member_ambiguity`),
+  matching Clang 19 and Clang 22 (GCC 16 binds `Base`'s member at definition
+  time for `Small::arg`, `Small::smf()`, `&Small::field`, `&Small::mf`, etc.).
+- **Virtual-base dominance (`[temp.dep.type]/6`)**: when `Small : virtual Base,
+  T` is instantiated with `T = Dom : virtual Base` declaring a dominating
+  member, instantiation-time lookup in `Small<Dom>` yields a different
+  declaration set from definition-time lookup in `Small` (`Dom`'s member vs
+  `Base`'s member). Clang 19/22 select `Dom`'s member while GCC 16 keeps
+  `Base`'s member for `Small::...` and `this->mf()`. Following the standard
+  (`[temp.dep.type]/6`), kiln diagnoses the lookup-set change as ambiguous
+  (`Substituter::diagnose_dep_base_lookup_changed`) for both qualified-ids
+  (`Small::...`, `Small<T>::...`, `Small::Sub::...`) and explicit class member
+  accesses (`this->...`, `this->Small::...`) when the class is the current
+  instantiation or an enclosing current instantiation (`[temp.dep.type]/1`).
+  Local classes of function templates and nested classes named from an
+  enclosing class outside their own definition are not current instantiations
+  and select the dominating member as usual. A virtual diamond without hiding
+  (`VPass : virtual Base`) finds the same declaration set and succeeds.
+- **Static member templates across multiple base subobjects**
+  (`[class.member.lookup]/6`): `Sema::is_static_member_kind` looks through
+  `VarTemplate`, `ClassTemplate`, `TypeAliasTemplate`, and static
+  `FunctionTemplate` patterns, so inheriting the same static member template
+  through two base subobjects of the same type (`L, R : Base` or `Mid : Base`
+  with dependent `D : Base`) is unambiguous, matching Clang 19 and Clang 22.
+- **Controls not deferred**: direct members of the class itself, direct
+  non-dependent `using`-declarations (which hide base members), dependent
+  `using`-declarations (`using Base<T>::m;`, which keep their
+  `UnresolvedUsingValue` path and written-ref `def=1+base+using` provenance),
+  unqualified static/type lookups (`arg`, `smf()`), qualifiers naming only the
+  non-dependent base (`Base::arg`, `&Base::field`, `&Base::mf`, `Base::smf()`),
+  and classes with no dependent base remain bound at definition time.
 `Sema::nns_traverses_dependent_base_inherited` (`templ/actions.rs`) checks
 qualified names, and `Sema::member_of_object` (`class/member_expr.rs`) preserves
 type-dependence across derived-to-base adjustment for inherited fields when
-the object's class has dependent bases. Test:
-`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`.
+the object's class has dependent bases. Tests:
+`temp.dep.expr/dependent-base-member-type-dependent-run.cpp`,
+`temp.dep.type/dependent-base-qualified-member-ambig.cpp`,
+`temp.dep.type/dependent-base-qualified-member-dominance.cpp`,
+`temp.dep.type/dependent-base-qualified-member-controls-run.cpp`.
+
+Although an unqualified inherited non-static member (`field`, `f()`, `ov(1)`,
+`tmpl(x)`, `tmpl<int>(x)`) in a class template with a dependent base is
+type-dependent per WP-4785, ordinary lookup still binds it to the
+non-dependent base class at template definition time (`[temp.dep.type]`,
+`[temp.res.general]`, `[class.member.lookup]`; WP-4802). At instantiation,
+substitution does not re-look up the name across the newly-concrete dependent
+bases (which would otherwise spuriously report ambiguity when `T` also declares
+the name or let `T` dominate a virtual base):
+- Single unqualified inherited `MemberExpr`s (`field`, single non-static
+  member functions) are rebuilt directly against `find_instantiated_decl(m)`
+  on the substituted implicit `this` (`Subst::rebuild_implicit_bound_member`
+  in `templ/subst/exprs.rs`), keeping `nns = None` so virtual dispatch still
+  calls any final overrider in `T` while derived-to-base conversion still
+  diagnoses non-virtual diamond ambiguity.
+- Unqualified overloaded member functions and member function templates found
+  in a non-dependent base record that base class in
+  `TemplateTables::dependent_using_owner` (`COLD_USING_OWNER`, spec/ast.md
+  §8.9) on the `CXXDependentScopeMemberExpr` built by
+  `Sema::implicit_member_overload` / `Sema::implicit_member_template_id`; at
+  instantiation, `Sema::act_on_template_member_bound` / `Sema::member_access_in`
+  looks the name up in that bound base while keeping `nns = None` and
+  `naming = def`. Across multi-level substitutions (e.g., generic lambdas or
+  nested generic lambdas inside a class template or member function template),
+  subsequent substitutions recover the same bound base class from the implicit
+  `OvlMember` (`ovl.found`) or `MemberExpr` (`Sema::single_inherited_base_owner`)
+  so the definition-time binding is preserved at every nesting depth.
+- Explicit `this->field`, `(*this).field`, `x.field`, and `Small::field`
+  remain dependent member lookups across the instantiated class (and continue
+  to diagnose ambiguity or apply virtual-base dominance from `T`).
+Tests: `temp.dep.type/unqualified-nondependent-base-member-run.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-neg.cpp`,
+`temp.dep.type/unqualified-nondependent-base-member-module-image-run.cpp`.
 
 #### Calls through `this` of the current instantiation
 
@@ -1392,7 +1467,7 @@ type parameter named `auto:N`, as in clang's dump.
 | base-specifier-list | `struct D : B<T>... {}` | base clause (WP-065); `Sema::check_base_specifier_packs` at parse; a pack of an enclosing level kept by `class_bases` (a local class of a generic lambda, WP-1733) | yes |
 | mem-initializer-list | `D() : B<T>(0)... {}` | ctor-initializer (WP-065); `Sema::check_mem_initializer_packs` at parse; a pack of a level not substituted yet (a constructor of a member class template) keeps the expansion (`Substituter::mem_initializer`, WP-1733) | yes |
 | template-argument-list | `X<T...>` | §2.2 | yes |
-| using-declarator-list | `using B<T>::f...;` | using-decl (WP-062); a conversion-function name `using Ts::operator typename Ts::type...;`, and at block scope (`local_using_decl`: at most one element, else "using declaration pack expansion at block scope produces multiple values"; none declares nothing; WP-1733) | yes |
+| using-declarator-list | `using B<T>::f...;`, `using typename Ts::In...;` | using-decl (WP-062); a conversion-function name `using Ts::operator typename Ts::type...;`, a dependent `typename` pack `using typename Ts::In...;` (`UnresolvedUsingTypename` expanded by `member_using_typename`, diagnosing empty-pack references with `sema_using_decl_empty_pack`; WP-4856), and at block scope (`local_using_decl`: at most one element, else "using declaration pack expansion at block scope produces multiple values"; none declares nothing; WP-1733) | yes |
 | alignment-specifier | `alignas(T...)`, `alignas(N...)` | `parse_alignas`; one `ALIGNED` per element at instantiation (spec/sema.md §4.5, WP-302) | yes |
 | lambda capture | `[t...]`, `[...x = t]` | WP-075 | yes |
 | `sizeof...` | `sizeof...(T)` | primary expression; `sizeof... T` is "missing parentheses around the size of parameter pack 'T'" with fix-its, recovered as `sizeof...(T)` (WP-1733) | yes |
@@ -1848,6 +1923,16 @@ Diagnosed at definition, as clang does:
   (`TemplateTables::dependent_using_owner`, spec/ast.md §8.9, WP-4773) so
   instantiation looks the name up in the enclosing class's specialization
   instead of re-searching the nested class's newly-concrete base.
+  Furthermore, the expression records the exact definition-time found set
+  (`TemplateTables::dependent_member_found`, spec/ast.md §8.10, WP-4869) so
+  non-complete-class contexts (`[basic.scope.class]/2`, `[class.mem.general]/7`)
+  instantiate only from the `UnresolvedUsingValue` declarations and class
+  members visible at definition time rather than re-looking up in the complete
+  specialization, while complete-class contexts (replayed after `}`) see all
+  class members; if every recorded entry (or a block-scope dependent
+  using-declaration) is a pack expansion that instantiates to an empty pack,
+  instantiation reports `sema_using_decl_empty_pack` (`[namespace.udecl]`,
+  `[temp.variadic]`, WP-4920).
 - A non-dependent expression that is ill-formed (`int x = "a";`), or a
   non-dependent call with no viable candidate.
 - A member of the current instantiation that is not found when the class
@@ -2033,13 +2118,25 @@ object type 'A::template X<int>' is not a function or function pointer"
 
 A member access the pattern resolved into the current instantiation
 (`l.base()` with `l` a `const C&`, in a friend's trailing `decltype`
-inside `C`'s definition) is rebuilt at instantiation without a
-completeness check while that specialization is being defined (clang
+inside `C`'s definition, or a `CXXDependentScopeMemberExpr` carrying its
+definition-time found set in `TemplateTables::dependent_member_found`
+such as `decltype(((X*)nullptr)->fn(1))` / `decltype((*(X*)nullptr).fn(1))`
+naming dependent using-declarations, own members, or non-dependent base
+members) is rebuilt at instantiation without a completeness check while
+that specialization is being defined (clang
 `TreeTransform::RebuildMemberExpr` does not call `RequireCompleteType`;
 `Sema::pattern_member_access`, set by `subst/exprs.rs` for the rebuild
 and read once by `member_object`): libstdc++ 16 `__normal_iterator`'s
 `friend auto operator-(...) -> decltype(l.base() - r.base())` (WP-525,
-`temp.inst/friend-trailing-decltype-current-instantiation.cpp`).
+`temp.inst/friend-trailing-decltype-current-instantiation.cpp`) and
+member declarations naming dependent-using or overloaded current-instantiation
+members (WP-4921,
+`temp.dep.expr/current-instantiation-member-access-in-class-def.cpp`,
+`expr.ref/member-access-incomplete-dependent-reject.cpp`). Member accesses
+without a definition-time found set (forward-declared incomplete classes,
+dependent-base members without a preceding `using`, `using`-declarations
+appearing after the access, or non-current instantiations) continue to
+require a complete object type per `[expr.ref]/4`.
 
 The unnamed object of an anonymous struct or union in a member access
 the pattern resolved (`ct->a` is `ct->(anonymous union).a`, the first
@@ -2987,11 +3084,65 @@ synthesizes out-of-line defaulted comparisons (`weak_odr`), and
 specifications with `check_inst_exc_spec` (allowing omitted `noexcept` per
 `[except.spec]/4`; WP-3972, tests
 `temp.explicit/defaulted-special-member-{ok,errors}.cpp`,
-`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). An
-explicit instantiation may not be `inline` ("explicit instantiation cannot
-be 'inline'"), nor `constexpr`/`consteval` when it names a function
-("explicit instantiation cannot be 'constexpr'"); both are diagnosed and
-the instantiation proceeds (clang `ActOnExplicitInstantiation`).
+`tests/codegen/explicit_inst_defaulted_special_{x86_64,aarch64}.cpp`). Under
+`[temp.explicit]/4`, an explicit instantiation of a member function without an
+explicit template-argument-list matches a non-template direct member of the
+nominated class before considering member function templates (skipping
+class-scope explicit specializations of member templates); when the matched
+member function (or static data member) is not an instantiation of a member of
+a class template—a member of a non-template class, an explicit class template
+specialization, or an implicitly declared special member—sema validates any
+written exception specification first and otherwise rejects it with
+`sema_explicit_inst_not_instantiation` ("explicit instantiation refers to
+{member function|static data member} '...' that is not an instantiation",
+noting the latest declaration), while an explicit template-argument-list
+(including `<>`) on `operator=` skips non-template matching and instantiates
+the member function template specialization with the written arguments
+(WP-4858, tests `temp.explicit/member-not-an-instantiation.cpp`,
+`temp.explicit/member-explicit-args-instantiates-template.cpp`,
+`temp.explicit/member-template-vs-nontemplate-run.cpp`). Qualified member lookup
+for an explicit instantiation naming a class member—static data member, ordinary
+or static member function, overloaded operator, conversion function, or member
+function template—searches the nominated class and its base classes per
+`[class.member.lookup]` without access checking (`[temp.explicit]/13`),
+diagnosing base-class ambiguities (`diagnose_member_ambiguity`), unwrapping
+`using`-declarations only for static data members (matching clang), and
+resolving instantiated base class-template members to the base specialization's
+symbol while diagnosing non-template base members with
+`sema_explicit_inst_not_instantiation` (WP-4871, tests
+`temp.explicit/derived-base-member-{ir,run,errors}.cpp`). Explicit
+specializations (`template<>`) continue to search only direct members of the
+nominated class. Under
+`[temp.explicit]/12`, an explicit instantiation that follows an explicit
+specialization of the same static data member, special member function
+(constructor, destructor, conversion function, `operator=`), ordinary member
+function, function template specialization, or variable template specialization
+has no effect: sema inspects the member's first declaration for
+`instantiated_from`/`member_spec_info` (so out-of-line explicit specializations
+still resolve to the instantiated member), warns on explicit instantiation
+definitions with `sema_explicit_inst_after_spec_ignored`
+(`-Winstantiation-after-specialization`, using the unqualified specialization
+name and noting the previous explicit specialization), silently ignores
+`extern template` declarations after checking any written exception
+specification, and codegen skips directive-only variable redeclarations
+(`expl_inst_directive`) so the explicit specialization's single definition (or
+declaration-only status) is preserved unchanged (WP-4870, tests
+`temp.explicit/instantiation-after-specialization{,-errors,-run,-ir}.cpp`). An
+explicit instantiation may not specify a storage class ([dcl.stc]/1,
+[temp.explicit], WP-4907; "explicit instantiation cannot have a storage
+class" at the declarator name with the storage-class keyword's range, for
+`static`, `extern`, `register`, `mutable`, or C++98 `auto`, covering
+function templates, allocation/deallocation operator templates, member
+functions, special members, variable templates, and static data members;
+`extern template ...` puts `extern` before `template` and carries no
+storage class on its `DeclSpec`, and `thread_local` is not a storage
+class here, matching clang), may not be `inline` ("explicit instantiation
+cannot be 'inline'"), nor `constexpr`/`consteval` when it names a function
+("explicit instantiation cannot be 'constexpr'"); each is diagnosed and
+the instantiation proceeds with any rejected storage class cleared
+(clang `ActOnExplicitInstantiation`). Tests:
+`temp.explicit/storage-class-specifiers*.cpp`,
+`temp.explicit/inline-constexpr-specifiers.cpp`.
 
 **An explicit instantiation definition of a function or static data
 member whose template is not yet defined** (clang
@@ -3235,11 +3386,13 @@ errors.
      specialization also takes the `nodiscard`/`pure`/`const` of the
      template's other declarations (`function_spec_attrs`;
      spec/landed/sema/WP-491.md).
-   - A member typedef or alias-declaration gets the pattern's `aligned`
-     attributes, a dependent operand substituted (`var_align_attrs` in
-     `typedef_decl_in`; clang `InstantiateAttrs`; WP-335): libc++'s
-     `atomic_ref` names its object through `typedef _Tp _Aligned_Tp
-     __attribute__((aligned(required_alignment)))`.
+   - A member typedef or alias-declaration gets the pattern's attributes
+     (`class_attrs` in `typedef_decl_in`; clang
+     `TemplateDeclInstantiator::VisitTypedefNameDecl` → `InstantiateAttrs`;
+     WP-335, WP-4835): `aligned` (with a dependent operand substituted, as in
+     libc++'s `atomic_ref` `typedef _Tp _Aligned_Tp
+     __attribute__((aligned(required_alignment)))`), `[[deprecated]]`,
+     `availability`, `warn_unused_result`, etc.
    - **member declarations**. [temp.inst]/3 decides what happens to each
      kind of member:
 
@@ -4295,8 +4448,16 @@ and the §6.2 tests.
   one at 19. An alias specialization is therefore substituted once per
   such list, and the written-reference rows of the names in its aliased
   type are recorded at that first substitution (spec/ast.md §18.9.3); a
-  later use reuses both. A result whose substitution checked access or
-  had an error trapped by a SFINAE context is not cached (below).
+  later use reuses both. A result whose substitution checked access,
+  checked availability/deprecation (`availability_checked`, including
+  clang 22 `typename T::X` deprecation diagnostics on member typedefs,
+  WP-4835), created a lambda, had an error trapped by a SFINAE context,
+  or produced any error or SFINAE-failure-class diagnostic regardless of
+  mapped severity (such as downgraded or suppressed `-Wc++11-narrowing`;
+  WP-4828, `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  substituted again at each use (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a
@@ -4331,11 +4492,15 @@ and the §6.2 tests.
   at the names as written (§5.8 is off: `Substituter::written_locs =
   false`). The "in instantiation of template type alias 'X' requested
   here" frame is still pushed at the use. Access checks
-  ([class.access]/4) use clang's context: the use site for an alias at
-  namespace scope, the alias's class for a member alias (clang's
-  `CheckTemplateIdType` enters the alias's context only when it is not a
-  file context). The override is `Sema::access_ctx`, read by
-  `access_start` and cleared by `in_inst_context`.
+  ([class.access]/4), deprecation context, and lambda numbering use
+  clang's context: the use site only for an alias directly in
+  `TranslationUnit | Namespace`, and the alias's own declaration context
+  otherwise (class member, `LinkageSpec` `extern "C++" { ... }`, or
+  `Export` `export ...` / `export { ... }`, matching clang's
+  `CheckTemplateIdType` entering the alias's context whenever
+  `!Alias->getDeclContext()->isFileContext()`; WP-3956, WP-4861). The
+  override is `Sema::access_ctx`, read by `access_start` and cleared by
+  `in_inst_context`.
 - clang re-substitutes the alias at every use, so an access error repeats
   per use. kiln does not cache a result whose substitution ran an access
   check (`Sema::access_checks` changed), and a check made directly in an
@@ -4866,12 +5031,31 @@ in `cast_written` and read back by `Exprs::unresolved_construct_type`
 `.../functional-cast-reference-type-lvalue.cpp`.
 
 A template argument and any other constant expression
-([expr.const]/2) are potentially evaluated even inside an unevaluated
-operand (`sizeof(A<f()>)`, `decltype(B<N + g()>{})`): the parser's
-`parse_constant_expr` (`enter_constant_expression`) and the template-argument
-substitution both clear the unevaluated depth for the operand, so
-odr-uses and constexpr calls in it are evaluated
-(`expr.context/template-argument-in-unevaluated-operand.cpp`).
+([expr.const]/2, [expr.const]/22) are manifestly constant-evaluated and
+potentially evaluated even inside an unevaluated operand (`sizeof(A<f()>)`,
+`decltype(B<N + g()>{})`): the parser's `parse_constant_expr`
+(`enter_constant_expression`), `parse_requires_clause` / nested requirements
+(`enter_constant_evaluated`), and template substitution
+(`Substituter::constant_operand` / `constant_expand_exprs`, plus
+`enter_constant_evaluated` for `static_assert` messages) all run inside a
+constant-evaluated context so neither shared nor dependent-rebuilt `consteval`
+or escalated immediate calls in unselected branches are evaluated as standalone
+immediate invocations. This covers template arguments, atomic constraints
+(`sat_atom_uncached`), `static_assert` conditions and messages, `case` labels,
+bit-field widths, `noexcept(expr)` and `explicit(expr)` specifiers, `alignas` /
+priority / `align_value` attributes, pack-indexing indices, `_BitInt` widths
+(in both `ci_expr_operand_ty` and `ty_node`), dependent array / vector /
+address-space bounds, array designators, enum initializers, and reflection
+splices (WP-4927;
+`expr.context/template-argument-in-unevaluated-operand.cpp`,
+`expr.const.imm/constant-evaluated-subst*.cpp`). In addition,
+`Sema::check_immediate_invocation` records every pattern call built inside an
+immediate function context or manifestly constant-evaluated operand in
+`ImmState::pattern_const_eval_calls` (carried across PCH snapshots and BMI
+declaration images via `COLD_PATTERN_CONST_EVAL`), and
+`Sema::mark_shared_expr_referenced` consults that set so shared pattern calls
+from those contexts are never rechecked as immediate invocations during
+substitution.
 
 Related non-template rules fixed with the same work (WP-1506), noted
 here because the GCC cases reaching them are template tests:
@@ -4912,7 +5096,28 @@ here because the GCC cases reaching them are template tests:
   inside `bind<E>`; WP-563, [temp.deduct.conv]/1,
   tests/conformance/temp.deduct.conv/conversion-template-in-enclosing-template-*.cpp).
 - **Sharing.** A non-dependent subtree is always shared (§3.3; there is
-  no switch). The checks clang would redo by rebuilding it are replayed
+  no switch). Before sharing, `Substituter::strip_shared_implicit` strips
+  outer implicit conversion (`ImplicitCastExpr`, using `udc_object` for
+  conversion-function calls), temporary-materialization
+  (`MaterializeTemporaryExpr`), and single-argument non-list construction
+  (`CXXConstructExpr`) wrappers—along with any `CXXBindTemporaryExpr`
+  wrapping only those implicit nodes—so a rebuilt enclosing action
+  (direct/copy/list initialization, call, operator, `new`, `return`)
+  re-analyzes the operand as written instead of re-resolving on an
+  already-converted value. Without stripping, re-resolution can pick the
+  wrong overload and emit wrong code (for example, calling a constrained
+  forwarding constructor template `P<const N*&, N*&>(U1&&, U2&&)` on the
+  already-converted pointer instead of the non-template
+  `P(const T1&, const T2&)` for `Res(0, rm())`, as in libstdc++
+  `_Rb_tree::_M_get_insert_hint_unique_pos`) in addition to recording phantom
+  `Deduction` attempts (WP-4864, WP-4887;
+  `tests/conformance/temp.res/nondependent-init-overload-bound-at-definition-run.cpp`,
+  `tests/conformance/temp.res/nondependent-init-overload-ir.cpp`,
+  `crates/kiln_driver/tests/codegen.rs` `libstdcxx_map_insert_hint_pair_ctor_ir`).
+  `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
+  around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
+  stay intact because the shared inner expression is not rebuilt. The
+  checks clang would redo by rebuilding it are replayed
   from what the definition recorded: designator warnings of a list
   (WP-196) and `-Wnull-dereference` (spec/sema.md §5.15, WP-235).
   A shared operand can sit inside a full-expression that is rebuilt
@@ -11991,16 +12196,22 @@ declarator scopes.**
 - *`&L::m` in a local class of a template*: an implicit member reference
   written `L::m` keeps its qualifier (`DeclRefExtra::qualifier`), and a
   dependent `&L::m` drops its pending `member_refs` entry, so that
-  instantiation rebuilds a pointer to member, not `&this->m`. Where
-  `this` may be used and `C` is the current instantiation, `C::m` of a
-  dependent type is first built as `this->C::m`; its `&` operand is
-  rebuilt as the qualified `DeclRefExpr` (`undo_dependent_implicit_member`,
-  WP-669; `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
-  The same holds where `N::m` names one member of a class `N` that
-  `*this` may derive from only through a dependent base: the
-  `this->N::m` built for it records the member
-  (`note_qualified_dependent_member`), so `&N::m` is a pointer to member
-  even when `N` is unrelated at instantiation (WP-686;
+  instantiation rebuilds a pointer to member, not `&this->m`.
+  Since WP-4803 (`spec/sema-class.md` §2.5), an unparenthesized qualified
+  `&C::m` or `&N::m` (`Sema::address_operand`) never builds `this->C::m`
+  or `this->N::m`: `implicit_member_ref` returns
+  `member_ref_without_object_targs` (the qualified `DeclRefExpr`) directly
+  when `address_operand && qualified`, and `act_on_id_expression_dn_impl`
+  skips `dependent_implicit_member` and `dependent_implicit_set` when
+  `address_operand && nns.is_some()` (`undo_dependent_implicit_member`
+  remains only as a fallback). Thus, where `this` may be used and `C` is
+  the current instantiation, `&C::m` of a dependent type directly forms
+  the qualified `DeclRefExpr` pointer to member (WP-669;
+  `expr.unary.op/p3-qualified-member-pointer-dependent-type.cpp`).
+  The same holds where `&N::m` names one member of a class `N` that
+  `*this` may derive from only through a dependent base: `&N::m` directly
+  forms the qualified `DeclRefExpr` pointer to member even when `N` is
+  unrelated at instantiation (WP-686;
   `expr.unary.op/p3-qualified-member-unrelated-class-dependent-base-run.cpp`).
   An overload set `&N::f` there (`Sema::address_operand`) stays the
   qualified set, resolved at instantiation against the target type

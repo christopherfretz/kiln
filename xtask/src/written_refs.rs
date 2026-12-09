@@ -2,30 +2,48 @@
 //! accounts across conformance tests, libstdc++ (`<bits/stdc++.h>`), and libc++
 //! umbrella headers (spec/ast.md §18.14, WP-4245 §7.2).
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::util::process;
 use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
 
 const USAGE: &str = "\
-usage: cargo xtask written-refs census [options] [<input>...]
+usage: cargo xtask written-refs <census|llvm-support-cost> [options] [<input>...]
 
-Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
-and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
+Subcommand `census`:
+  Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
+  and aggregates per-key completeness accounts by kind, role, and reason (WP-4245 §7.2).
 
   --std <c++20|c++23>    C++ standard (default: c++20 for explicit inputs; both
-                         c++20 and c++23 for libstdcxx/libcxx baselines)
-  --suite <name>         conformance | libstdcxx | libcxx | all (default: all when
-                         no explicit <input> is passed)
+                         c++20 and c++23 for libstdcxx/libcxx; c++17 for llvm-support)
+  --suite <name>         conformance | libstdcxx | libcxx | all | llvm-support
+                         (default: all when no explicit <input> is passed;
+                         llvm-support is opt-in, requires KILN_LLVM19_SRC and
+                         KILN_LLVM19_BUILD, skips unless KILN_REQUIRE_LLVM19_TREE=1)
   --compiler <path>      kiln++ binary (default: builds kiln_driver)
   --profile <p>          debug (default), harness or release
   --verify               enable KILN_VERIFY_WRITTEN_REFS=1 during census runs
   --update               write tracked baselines under tests/written_refs_census/
-  --check                fail if any unaccounted cell rises above tests/written_refs_census/
+  --check                fail if any unaccounted cell or spec-misses rise above
+                         tests/written_refs_census/
+  --timeout <secs>       per-compile timeout in seconds (default: 180)
+
+Subcommand `llvm-support-cost`:
+  Measures wall time, user CPU, and peak RSS across the 151 LLVM lib/Support TUs
+  in four modes (plain, keys, keys+census, keys+dump) at `-fclang-compat=19`.
+  Requires KILN_LLVM19_SRC and KILN_LLVM19_BUILD (and GNU `/usr/bin/time`).
+
+  --compiler <path>      kiln++ binary (default: builds kiln_driver in --profile)
+  --profile <p>          release (default), harness or debug
+  --trials <n>           interleaved trials per TU (default: 3)
   --timeout <secs>       per-compile timeout in seconds (default: 180)
 ";
 
@@ -79,22 +97,234 @@ pub(crate) struct KindStats {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpecMissGroup {
+    pub misses: u64,
+    pub tus: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeafStats {
+    pub unaccounted: u64,
+    pub no_account: u64,
+    pub tus: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DivergedStats {
+    pub keys: u64,
+    pub tus: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CensusReport {
     pub files: u64,
     pub spec_misses: u64,
     pub spec_misses_by_frame: BTreeMap<String, u64>,
     pub shadow_repeat_mismatches: u64,
+    pub withheld_runs: u64,
+    pub inert_key_commits: u64,
+    pub dependent_no_account_commits: u64,
+    pub failed_run_no_remark: u64,
+    /// Counts of `PLACE_INCOMPLETE` keys grouped by reason label
+    /// (`unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
+    pub place_incomplete_by_reason: BTreeMap<String, u64>,
+    /// Number of written rows pushed while a declared performer was open in the same home.
+    pub written_rows_under_declared_performer: u64,
     pub kinds: BTreeMap<String, KindStats>,
+    /// Grouped by `(template, frame)`.
+    pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
+    /// Unaccounted / no-account leaves grouped by `(kind, template family)`.
+    pub unaccounted_leaves: BTreeMap<(String, String), LeafStats>,
+    /// Diverged keys grouped by `(kind, template family)`.
+    pub diverged_keys: BTreeMap<(String, String), DivergedStats>,
 }
 
 const SPEC_MISS_FRAMES: [&str; 5] =
     ["instantiation", "unknown", "keyless-frame", "committed-repeat", "discarded-no-key"];
+
+/// File name of the per-suite upper-bound ratchet under `tests/written_refs_census/`.
+pub(crate) const UNSWEPT_RATCHET_FILE: &str = "unswept-ratchet.txt";
+
+/// Suite name for the full conformance `--written-ref-keys-sweep` in
+/// [`UNSWEPT_RATCHET_FILE`].
+pub(crate) const CONFORMANCE_KEYS_SWEEP_SUITE: &str = "conformance-keys-sweep";
+
+/// `PLACE_INCOMPLETE` reason labels tracked by the ratchet (non-proving
+/// `unswept:*` site kinds plus `unrecorded-selection`).
+const RATCHETED_PLACE_INCOMPLETE_REASONS: [&str; 5] = [
+    "unswept:type-head",
+    "unswept:spec-replay",
+    "unswept:hook",
+    "unswept:ambient",
+    "unrecorded-selection",
+];
+
+/// Committed per-suite ceilings for `unswept:*` and `unrecorded-selection`
+/// place-incomplete keys.
+///
+/// Format:
+/// ```text
+/// [suite-name]
+/// unswept:spec-replay = 17
+/// unrecorded-selection = 729
+/// ```
+/// Rules:
+/// - A count may only stay equal or fall; rising above the ceiling fails.
+/// - An unlisted reason with observed count > 0 fails (implicit ceiling 0).
+/// - A listed reason with ceiling 0 fails (a kind that reaches zero must be removed).
+/// - Any observed `unplaced` key (> 0) always fails.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnsweptRatchet {
+    pub suites: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+impl UnsweptRatchet {
+    pub(crate) fn parse_text(text: &str) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut cur_suite: Option<String> = None;
+        for (idx, raw) in text.lines().enumerate() {
+            let lineno = idx + 1;
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                let name = rest.trim();
+                if name.is_empty() {
+                    return Err(format!("unswept ratchet line {lineno}: empty suite header"));
+                }
+                cur_suite = Some(name.to_owned());
+                out.suites.entry(name.to_owned()).or_default();
+                continue;
+            }
+            let Some(suite) = &cur_suite else {
+                return Err(format!("unswept ratchet line {lineno}: entry outside [suite] header"));
+            };
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(format!("unswept ratchet line {lineno}: expected `reason = count`"));
+            };
+            let reason = k.trim();
+            if !RATCHETED_PLACE_INCOMPLETE_REASONS.contains(&reason) {
+                return Err(format!(
+                    "unswept ratchet line {lineno}: unknown ratcheted reason `{reason}`"
+                ));
+            }
+            let count: u64 = v.trim().parse().map_err(|e| {
+                format!("unswept ratchet line {lineno}: bad count `{}`: {e}", v.trim())
+            })?;
+            if count == 0 {
+                return Err(format!(
+                    "unswept ratchet line {lineno}: `{suite}` lists `{reason} = 0`; remove kinds that have reached zero"
+                ));
+            }
+            out.suites.entry(suite.clone()).or_default().insert(reason.to_owned(), count);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn format_text(&self) -> String {
+        let mut out = String::from(
+            "# Per-suite upper bounds on non-proving place-incomplete keys\n\
+             # (`unswept:*` and `unrecorded-selection`).\n\
+             # A count may only fall; an unlisted reason with count > 0 fails;\n\
+             # a reason that reaches zero must be removed.\n",
+        );
+        for (suite, reasons) in &self.suites {
+            let _ = writeln!(out, "\n[{suite}]");
+            for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+                if let Some(&n) = reasons.get(reason)
+                    && n != 0
+                {
+                    let _ = writeln!(out, "{reason} = {n}");
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn update_suite(&mut self, suite: &str, rep: &CensusReport) {
+        let mut entry = BTreeMap::new();
+        for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+            let n = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            if n != 0 {
+                entry.insert(reason.to_owned(), n);
+            }
+        }
+        self.suites.insert(suite.to_owned(), entry);
+    }
+
+    pub(crate) fn load(root: &Path) -> Result<Self, String> {
+        let path = root.join("tests/written_refs_census").join(UNSWEPT_RATCHET_FILE);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read ratchet {}: {e}", path.display()))?;
+        Self::parse_text(&text)
+    }
+
+    pub(crate) fn check_suite(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
+        self.check_suite_mode(suite, rep, true)
+    }
+
+    /// Partial-run check (for sharded or filtered sweeps): enforces `unplaced == 0`,
+    /// unlisted reason `== 0`, and observed counts `<= ceiling`, without failing
+    /// when a listed reason has count 0 in a subset of tests.
+    pub(crate) fn check_suite_partial(&self, suite: &str, rep: &CensusReport) -> Vec<String> {
+        self.check_suite_mode(suite, rep, false)
+    }
+
+    fn check_suite_mode(
+        &self,
+        suite: &str,
+        rep: &CensusReport,
+        require_nonzero_listed: bool,
+    ) -> Vec<String> {
+        let mut errs = Vec::new();
+        let unplaced = rep.place_incomplete_by_reason.get("unplaced").copied().unwrap_or(0);
+        if unplaced != 0 {
+            errs.push(format!("{suite}: observed {unplaced} `unplaced` key(s) (must be 0)"));
+        }
+        let Some(ceilings) = self.suites.get(suite) else {
+            errs.push(format!("{suite}: missing suite entry in {UNSWEPT_RATCHET_FILE}"));
+            return errs;
+        };
+        for &reason in &RATCHETED_PLACE_INCOMPLETE_REASONS {
+            let got = rep.place_incomplete_by_reason.get(reason).copied().unwrap_or(0);
+            let ceiling = ceilings.get(reason).copied().unwrap_or(0);
+            if got > ceiling {
+                if ceiling == 0 {
+                    errs.push(format!(
+                        "{suite}: unlisted place-incomplete reason `{reason}` has count {got} (ratchet ceiling is 0)"
+                    ));
+                } else {
+                    errs.push(format!(
+                        "{suite}: place-incomplete reason `{reason}` rose from {ceiling} to {got}"
+                    ));
+                }
+            } else if require_nonzero_listed && ceiling != 0 && got == 0 {
+                errs.push(format!(
+                    "{suite}: listed place-incomplete reason `{reason}` reached 0 (ceiling was {ceiling}); remove it from {UNSWEPT_RATCHET_FILE}"
+                ));
+            }
+        }
+        for (reason, &got) in &rep.place_incomplete_by_reason {
+            if got != 0
+                && reason.starts_with("unswept:")
+                && !RATCHETED_PLACE_INCOMPLETE_REASONS.contains(&reason.as_str())
+            {
+                errs.push(format!("{suite}: unknown unswept reason `{reason}` has count {got}"));
+            }
+        }
+        errs
+    }
+}
 
 impl CensusReport {
     /// Parses machine-readable `census ...` lines emitted by
     /// `-fkiln-dump-written-ref-census` into `self`.
     #[allow(clippy::too_many_lines, reason = "parses all machine-readable census fields")]
     pub(crate) fn ingest(&mut self, output: &str) {
+        let mut seen_miss_groups: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut seen_leaf_groups: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut seen_div_groups: BTreeSet<(String, String)> = BTreeSet::new();
         for line in output.lines() {
             if let Some(count) = line.strip_prefix("census-spec-misses ") {
                 self.spec_misses += count.parse::<u64>().unwrap_or(0);
@@ -108,8 +338,112 @@ impl CensusReport {
                 *self.spec_misses_by_frame.entry(frame.to_owned()).or_default() += n;
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-spec-miss ") {
+                if let Some((head, template)) = rest.split_once(" template=") {
+                    let mut count = 0u64;
+                    let mut frame = String::from("unknown");
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "count" => count = v.parse().unwrap_or(0),
+                                "frame" => v.clone_into(&mut frame),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if count != 0 {
+                        let key = (template.to_owned(), frame);
+                        let entry = self.spec_misses_by_template.entry(key.clone()).or_default();
+                        entry.misses += count;
+                        if seen_miss_groups.insert(key) {
+                            entry.tus += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-leaf ") {
+                if let Some((head, template)) = rest.split_once(" template=") {
+                    let mut kind = String::new();
+                    let mut unaccounted = 0u64;
+                    let mut no_account = 0u64;
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "kind" => v.clone_into(&mut kind),
+                                "unaccounted" => unaccounted = v.parse().unwrap_or(0),
+                                "no_account" => no_account = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !kind.is_empty() && (unaccounted != 0 || no_account != 0) {
+                        let key = (kind, template.to_owned());
+                        let entry = self.unaccounted_leaves.entry(key.clone()).or_default();
+                        entry.unaccounted += unaccounted;
+                        entry.no_account += no_account;
+                        if seen_leaf_groups.insert(key) {
+                            entry.tus += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-diverged ") {
+                if let Some((head, template)) = rest.split_once(" template=") {
+                    let mut kind = String::new();
+                    let mut count = 0u64;
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "kind" => v.clone_into(&mut kind),
+                                "count" => count = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !kind.is_empty() && count != 0 {
+                        let key = (kind, template.to_owned());
+                        let entry = self.diverged_keys.entry(key.clone()).or_default();
+                        entry.keys += count;
+                        if seen_div_groups.insert(key) {
+                            entry.tus += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-withheld-run ") {
+                self.withheld_runs += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-inert-key-commits ") {
+                self.inert_key_commits += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-dependent-no-account-commits ") {
+                self.dependent_no_account_commits += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-failed-run-no-remark ") {
+                self.failed_run_no_remark += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(count) = line.strip_prefix("census-shadow-repeat-mismatches ") {
                 self.shadow_repeat_mismatches += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-place-incomplete ")
+                && let Some((reason, count)) = rest.split_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.place_incomplete_by_reason.entry(reason.to_owned()).or_default() += n;
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-written-rows-under-declared-performer ")
+            {
+                self.written_rows_under_declared_performer += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
@@ -210,6 +544,7 @@ impl CensusReport {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "formats all census sections")]
     pub(crate) fn format_text(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
@@ -235,6 +570,28 @@ impl CensusReport {
         let _ = writeln!(out, "spec-misses by frame:  {frames}");
         if self.shadow_repeat_mismatches != 0 {
             let _ = writeln!(out, "shadow-repeat-mismatches={}", self.shadow_repeat_mismatches);
+        }
+        let _ = writeln!(out, "withheld-run={}", self.withheld_runs);
+        let _ = writeln!(out, "inert-key-commits={}", self.inert_key_commits);
+        let _ = writeln!(out, "dependent-no-account-commits={}", self.dependent_no_account_commits);
+        let _ = writeln!(out, "failed-run-no-remark={}", self.failed_run_no_remark);
+        if !self.place_incomplete_by_reason.is_empty() {
+            let parts: Vec<String> = self
+                .place_incomplete_by_reason
+                .iter()
+                .filter(|(_, n)| **n != 0)
+                .map(|(r, n)| format!("{r} {n}"))
+                .collect();
+            if !parts.is_empty() {
+                let _ = writeln!(out, "place-incomplete:  {}", parts.join("  "));
+            }
+        }
+        if self.written_rows_under_declared_performer != 0 {
+            let _ = writeln!(
+                out,
+                "written-rows-under-declared-performer={}",
+                self.written_rows_under_declared_performer
+            );
         }
         for (kind, st) in &self.kinds {
             let _ = write!(
@@ -290,6 +647,43 @@ impl CensusReport {
             out.push('\n');
             let _ = writeln!(out, "  foreign: {}  expanded: {}", st.foreign, st.expanded);
         }
+        if !self.spec_misses_by_template.is_empty() {
+            out.push_str("spec-misses by template:\n");
+            let mut rows: Vec<_> = self.spec_misses_by_template.iter().collect();
+            rows.sort_by_key(|((tmpl, frame), g)| {
+                (Reverse(g.misses), tmpl.as_str(), frame.as_str())
+            });
+            for ((tmpl, frame), g) in rows {
+                let _ = writeln!(
+                    out,
+                    "  misses={} tus={} frame={frame} template={tmpl}",
+                    g.misses, g.tus
+                );
+            }
+        }
+        if !self.unaccounted_leaves.is_empty() {
+            out.push_str("unaccounted leaves by template family:\n");
+            let mut rows: Vec<_> = self.unaccounted_leaves.iter().collect();
+            rows.sort_by_key(|((kind, tmpl), s)| {
+                (Reverse(s.unaccounted + s.no_account), kind.as_str(), tmpl.as_str())
+            });
+            for ((kind, tmpl), s) in rows {
+                let _ = writeln!(
+                    out,
+                    "  kind={kind} unaccounted={} no-account={} tus={} template={tmpl}",
+                    s.unaccounted, s.no_account, s.tus
+                );
+            }
+        }
+        if !self.diverged_keys.is_empty() {
+            out.push_str("diverged keys by template:\n");
+            let mut rows: Vec<_> = self.diverged_keys.iter().collect();
+            rows.sort_by_key(|((kind, tmpl), s)| (Reverse(s.keys), kind.as_str(), tmpl.as_str()));
+            for ((kind, tmpl), s) in rows {
+                let _ =
+                    writeln!(out, "  kind={kind} keys={} tus={} template={tmpl}", s.keys, s.tus);
+            }
+        }
         out
     }
 
@@ -309,13 +703,107 @@ impl CensusReport {
     }
 
     /// Parses a baseline written by [`Self::format_text`].
+    #[allow(clippy::too_many_lines, reason = "parses all baseline sections")]
     pub(crate) fn parse_text(text: &str) -> Result<Self, String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Section {
+            Top,
+            Kind,
+            SpecMisses,
+            UnaccountedLeaves,
+            DivergedKeys,
+        }
         let mut rep = CensusReport::default();
+        let mut section = Section::Top;
         let mut cur_kind: Option<String> = None;
         for raw in text.lines() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
+            }
+            if line == "spec-misses by template:" {
+                section = Section::SpecMisses;
+                cur_kind = None;
+                continue;
+            }
+            if line == "unaccounted leaves by template family:" {
+                section = Section::UnaccountedLeaves;
+                cur_kind = None;
+                continue;
+            }
+            if line == "diverged keys by template:" {
+                section = Section::DivergedKeys;
+                cur_kind = None;
+                continue;
+            }
+            if section == Section::SpecMisses {
+                if let Some((head, tmpl)) = line.split_once(" template=") {
+                    let mut misses = 0u64;
+                    let mut tus = 0u64;
+                    let mut frame = String::from("unknown");
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "misses" => misses = v.parse().unwrap_or(0),
+                                "tus" => tus = v.parse().unwrap_or(0),
+                                "frame" => v.clone_into(&mut frame),
+                                _ => {}
+                            }
+                        }
+                    }
+                    rep.spec_misses_by_template
+                        .insert((tmpl.to_owned(), frame), SpecMissGroup { misses, tus });
+                    continue;
+                }
+                section = Section::Top;
+            } else if section == Section::UnaccountedLeaves {
+                if let Some((head, tmpl)) = line.split_once(" template=") {
+                    let mut kind = String::new();
+                    let mut unaccounted = 0u64;
+                    let mut no_account = 0u64;
+                    let mut tus = 0u64;
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "kind" => v.clone_into(&mut kind),
+                                "unaccounted" => unaccounted = v.parse().unwrap_or(0),
+                                "no-account" => no_account = v.parse().unwrap_or(0),
+                                "tus" => tus = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !kind.is_empty() {
+                        rep.unaccounted_leaves.insert(
+                            (kind, tmpl.to_owned()),
+                            LeafStats { unaccounted, no_account, tus },
+                        );
+                    }
+                    continue;
+                }
+                section = Section::Top;
+            } else if section == Section::DivergedKeys {
+                if let Some((head, tmpl)) = line.split_once(" template=") {
+                    let mut kind = String::new();
+                    let mut keys = 0u64;
+                    let mut tus = 0u64;
+                    for tok in head.split_whitespace() {
+                        if let Some((k, v)) = tok.split_once('=') {
+                            match k {
+                                "kind" => v.clone_into(&mut kind),
+                                "keys" => keys = v.parse().unwrap_or(0),
+                                "tus" => tus = v.parse().unwrap_or(0),
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !kind.is_empty() {
+                        rep.diverged_keys
+                            .insert((kind, tmpl.to_owned()), DivergedStats { keys, tus });
+                    }
+                    continue;
+                }
+                section = Section::Top;
             }
             if let Some(v) = line.strip_prefix("files=") {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
@@ -327,6 +815,25 @@ impl CensusReport {
                 rep.shadow_repeat_mismatches = v
                     .parse()
                     .map_err(|e| format!("bad shadow repeat mismatch count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("withheld-run=") {
+                rep.withheld_runs =
+                    v.parse().map_err(|e| format!("bad withheld-run count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("inert-key-commits=") {
+                rep.inert_key_commits =
+                    v.parse().map_err(|e| format!("bad inert-key-commits count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("dependent-no-account-commits=") {
+                rep.dependent_no_account_commits = v
+                    .parse()
+                    .map_err(|e| format!("bad dependent-no-account-commits count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("failed-run-no-remark=") {
+                rep.failed_run_no_remark =
+                    v.parse().map_err(|e| format!("bad failed-run-no-remark count `{v}`: {e}"))?;
+            } else if let Some(rest) = line.strip_prefix("place-incomplete:") {
+                Self::parse_miss_frames(rest, &mut rep.place_incomplete_by_reason)?;
+            } else if let Some(v) = line.strip_prefix("written-rows-under-declared-performer=") {
+                rep.written_rows_under_declared_performer = v.parse().map_err(|e| {
+                    format!("bad written-rows-under-declared-performer count `{v}`: {e}")
+                })?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -347,7 +854,10 @@ impl CensusReport {
                 }
                 rep.kinds.insert(kind.clone(), st);
                 cur_kind = Some(kind);
-            } else if let Some(rest) = line.strip_prefix("unaccounted by role:") {
+                section = Section::Kind;
+            } else if section == Section::Kind
+                && let Some(rest) = line.strip_prefix("unaccounted by role:")
+            {
                 let Some(k) = &cur_kind else { continue };
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let rest = rest.trim();
@@ -357,7 +867,9 @@ impl CensusReport {
                         st.unacc_by_role.insert(r.to_owned(), n.parse().unwrap_or(0));
                     }
                 }
-            } else if let Some(rest) = line.strip_prefix("unaccounted by reason:") {
+            } else if section == Section::Kind
+                && let Some(rest) = line.strip_prefix("unaccounted by reason:")
+            {
                 let Some(k) = &cur_kind else { continue };
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let mut it = rest.split_whitespace();
@@ -377,7 +889,9 @@ impl CensusReport {
                         _ => {}
                     }
                 }
-            } else if let Some(rest) = line.strip_prefix("not-reached by reason:") {
+            } else if section == Section::Kind
+                && let Some(rest) = line.strip_prefix("not-reached by reason:")
+            {
                 let Some(k) = &cur_kind else { continue };
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let mut it = rest.split_whitespace();
@@ -389,7 +903,9 @@ impl CensusReport {
                         _ => {}
                     }
                 }
-            } else if let Some(rest) = line.strip_prefix("foreign:") {
+            } else if section == Section::Kind
+                && let Some(rest) = line.strip_prefix("foreign:")
+            {
                 let Some(k) = &cur_kind else { continue };
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let toks: Vec<&str> = rest.split_whitespace().collect();
@@ -406,10 +922,36 @@ impl CensusReport {
         Ok(rep)
     }
 
-    /// Checks that no unaccounted count or shadow-repeat mismatch count rose
-    /// relative to `baseline`.
+    /// Checks that no unaccounted count, spec-miss count (WP-4630), or
+    /// shadow-repeat mismatch count rose relative to `baseline`.
     pub(crate) fn check_regressions(&self, baseline: &Self, name: &str) -> Vec<String> {
         let mut errs = Vec::new();
+        let mut reported_template_miss = false;
+        if !baseline.spec_misses_by_template.is_empty() || baseline.spec_misses == 0 {
+            let mut got_by_tmpl: BTreeMap<&str, u64> = BTreeMap::new();
+            for ((tmpl, _), g) in &self.spec_misses_by_template {
+                *got_by_tmpl.entry(tmpl.as_str()).or_default() += g.misses;
+            }
+            let mut base_by_tmpl: BTreeMap<&str, u64> = BTreeMap::new();
+            for ((tmpl, _), b) in &baseline.spec_misses_by_template {
+                *base_by_tmpl.entry(tmpl.as_str()).or_default() += b.misses;
+            }
+            for (tmpl, g) in got_by_tmpl {
+                let b = base_by_tmpl.get(tmpl).copied().unwrap_or(0);
+                if g > b {
+                    errs.push(format!(
+                        "{name}: spec-misses for template `{tmpl}` rose from {b} to {g}"
+                    ));
+                    reported_template_miss = true;
+                }
+            }
+        }
+        if self.spec_misses > baseline.spec_misses && !reported_template_miss {
+            errs.push(format!(
+                "{name}: spec-misses rose from {} to {}",
+                baseline.spec_misses, self.spec_misses
+            ));
+        }
         if self.shadow_repeat_mismatches > baseline.shadow_repeat_mismatches {
             errs.push(format!(
                 "{name}: shadow-repeat-mismatches rose from {} to {}",
@@ -471,6 +1013,7 @@ fn parse_role_counts(spec: &str, out: &mut Vec<(String, u64)>) {
 pub fn main(mut args: impl Iterator<Item = String>) -> ExitCode {
     match args.next().as_deref() {
         Some("census") => census_main(args),
+        Some("llvm-support-cost") => llvm_support_cost_main(args),
         Some("-h" | "--help") | None => {
             eprint!("{USAGE}");
             ExitCode::SUCCESS
@@ -553,6 +1096,27 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
         }
     };
     let root = repo_root();
+    let baseline_dir = root.join("tests/written_refs_census");
+
+    let mut llvm_paths: Option<(PathBuf, PathBuf)> = None;
+    if opts.inputs.is_empty() {
+        let suite = opts.suite.as_deref().unwrap_or("all");
+        if !matches!(suite, "all" | "conformance" | "libstdcxx" | "libcxx" | "llvm-support") {
+            eprintln!("error: unknown --suite `{suite}`\n{USAGE}");
+            return ExitCode::FAILURE;
+        }
+        if suite == "llvm-support" {
+            match resolve_llvm_support_paths_from_env() {
+                Ok(Some(paths)) => llvm_paths = Some(paths),
+                Ok(None) => return ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    }
+
     let compiler = if let Some(p) = &opts.compiler {
         p.clone()
     } else {
@@ -571,7 +1135,6 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     };
-    let baseline_dir = root.join("tests/written_refs_census");
 
     if !opts.inputs.is_empty() {
         let std = opts.stds.first().map_or("c++20", String::as_str);
@@ -646,8 +1209,60 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
             }
         }
     }
+    if suite == "llvm-support" {
+        let (llvm_src, llvm_bld) =
+            llvm_paths.expect("llvm-support paths resolved before compiler build");
+        let std = opts.stds.first().map_or("c++17", String::as_str);
+        let tag = std.replace("++", "xx");
+        match run_llvm_support(
+            &compiler,
+            &root,
+            &llvm_src,
+            &llvm_bld,
+            std,
+            opts.verify,
+            opts.timeout,
+        ) {
+            Ok(rep) => named_reports.push((format!("llvm-support-{tag}"), rep)),
+            Err(e) => {
+                eprintln!("error: llvm-support ({std}) census failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 
     let mut regressions = Vec::new();
+    let ratchet_path = baseline_dir.join(UNSWEPT_RATCHET_FILE);
+    let mut ratchet = if opts.update {
+        match std::fs::read_to_string(&ratchet_path) {
+            Ok(s) => match UnsweptRatchet::parse_text(&s) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => UnsweptRatchet::default(),
+            Err(e) => {
+                eprintln!("error: cannot read {}: {e}", ratchet_path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    } else if opts.check {
+        match std::fs::read_to_string(&ratchet_path)
+            .map_err(|e| format!("cannot read ratchet {}: {e}", ratchet_path.display()))
+            .and_then(|s| UnsweptRatchet::parse_text(&s))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        UnsweptRatchet::default()
+    };
+
     for (name, rep) in &named_reports {
         let text = rep.format_text();
         println!("=== {name} ===\n{text}");
@@ -659,6 +1274,7 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
                 eprintln!("error: failed to write {}: {e}", path.display());
                 return ExitCode::FAILURE;
             }
+            ratchet.update_suite(name, rep);
         } else if opts.check {
             match std::fs::read_to_string(&path)
                 .map_err(|e| format!("cannot read baseline {}: {e}", path.display()))
@@ -670,7 +1286,16 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
+            regressions.extend(ratchet.check_suite(name, rep));
         }
+    }
+    if opts.update
+        && !named_reports.is_empty()
+        && let Err(e) = std::fs::create_dir_all(&baseline_dir)
+            .and_then(|()| std::fs::write(&ratchet_path, ratchet.format_text()))
+    {
+        eprintln!("error: failed to write {}: {e}", ratchet_path.display());
+        return ExitCode::FAILURE;
     }
     if !regressions.is_empty() {
         eprintln!("written-refs census regression(s):");
@@ -858,6 +1483,524 @@ fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+fn require_llvm19_tree() -> bool {
+    std::env::var("KILN_REQUIRE_LLVM19_TREE")
+        .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+fn resolve_llvm_support_paths(
+    src_env: Option<&OsStr>,
+    bld_env: Option<&OsStr>,
+    require: bool,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let src = src_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let bld = bld_env.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let (Some(llvm_src), Some(llvm_bld)) = (src, bld) else {
+        let msg = "LLVM-19 tree not configured (set KILN_LLVM19_SRC and KILN_LLVM19_BUILD)";
+        if require {
+            return Err(format!("{msg} (KILN_REQUIRE_LLVM19_TREE is set)"));
+        }
+        eprintln!("skipping llvm-support: {msg}");
+        return Ok(None);
+    };
+    if !llvm_support_available(&llvm_src, &llvm_bld) {
+        let msg = format!(
+            "LLVM-19 source ({}) or build ({}) tree not present \
+             (set KILN_LLVM19_SRC and KILN_LLVM19_BUILD)",
+            llvm_src.display(),
+            llvm_bld.display()
+        );
+        if require {
+            return Err(format!("{msg} (KILN_REQUIRE_LLVM19_TREE is set)"));
+        }
+        eprintln!("skipping llvm-support: {msg}");
+        return Ok(None);
+    }
+    Ok(Some((llvm_src, llvm_bld)))
+}
+
+fn resolve_llvm_support_paths_from_env() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let src = std::env::var_os("KILN_LLVM19_SRC");
+    let bld = std::env::var_os("KILN_LLVM19_BUILD");
+    resolve_llvm_support_paths(src.as_deref(), bld.as_deref(), require_llvm19_tree())
+}
+
+fn llvm_support_available(llvm_src: &Path, llvm_bld: &Path) -> bool {
+    llvm_src.join("lib/Support").is_dir()
+        && llvm_bld.join("include/llvm/Config/llvm-config.h").is_file()
+}
+
+fn llvm_support_tu_path(llvm_src: &Path, rel: &str) -> PathBuf {
+    let stripped = rel.strip_prefix("llvm/").unwrap_or(rel);
+    let under_src = llvm_src.join(stripped);
+    if under_src.is_file() { under_src } else { llvm_src.join(rel) }
+}
+
+fn llvm_support_flags(llvm_src: &Path, llvm_bld: &Path, rel: &str, std: &str) -> Vec<String> {
+    let is_c = Path::new(rel).extension().is_some_and(|e| e == "c");
+    let is_blake3 = rel.contains("/BLAKE3/");
+    let mut flags = Vec::with_capacity(24);
+    flags.push("-fclang-compat=19".to_owned());
+    if is_c {
+        flags.push("-x".to_owned());
+        flags.push("c".to_owned());
+    }
+    if is_blake3 {
+        flags.extend([
+            "-DBLAKE3_NO_AVX2".to_owned(),
+            "-DBLAKE3_NO_AVX512".to_owned(),
+            "-DBLAKE3_NO_SSE2".to_owned(),
+            "-DBLAKE3_NO_SSE41".to_owned(),
+        ]);
+    }
+    flags.extend([
+        "-DGTEST_HAS_RTTI=0".to_owned(),
+        "-D_GNU_SOURCE".to_owned(),
+        "-D__STDC_CONSTANT_MACROS".to_owned(),
+        "-D__STDC_FORMAT_MACROS".to_owned(),
+        "-D__STDC_LIMIT_MACROS".to_owned(),
+    ]);
+    if is_blake3 {
+        flags.push(format!("-I{}", llvm_bld.join("lib/Support/BLAKE3").display()));
+        flags.push(format!("-I{}", llvm_src.join("lib/Support/BLAKE3").display()));
+    } else {
+        flags.push(format!("-I{}", llvm_bld.join("lib/Support").display()));
+        flags.push(format!("-I{}", llvm_src.join("lib/Support").display()));
+    }
+    flags.extend([
+        format!("-I{}", llvm_bld.join("include").display()),
+        format!("-I{}", llvm_src.join("include").display()),
+        "-fPIC".to_owned(),
+        "-fno-semantic-interposition".to_owned(),
+        "-O3".to_owned(),
+        "-DNDEBUG".to_owned(),
+    ]);
+    if !is_c {
+        flags.extend([
+            "-fvisibility-inlines-hidden".to_owned(),
+            format!("-std={std}"),
+            "-fno-exceptions".to_owned(),
+            "-fno-rtti".to_owned(),
+        ]);
+    }
+    flags
+}
+
+fn run_llvm_support(
+    compiler: &Path,
+    root: &Path,
+    llvm_src: &Path,
+    llvm_bld: &Path,
+    std: &str,
+    verify: bool,
+    timeout: Duration,
+) -> Result<CensusReport, String> {
+    let list_path = root.join("tests/written_refs_census/llvm-support/tus.txt");
+    let raw = std::fs::read_to_string(&list_path)
+        .map_err(|e| format!("cannot read {}: {e}", list_path.display()))?;
+    let rels: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    if rels.is_empty() {
+        return Err(format!("{} lists no translation units", list_path.display()));
+    }
+    let jobs: Vec<(String, PathBuf, Vec<String>)> = rels
+        .into_iter()
+        .map(|rel| {
+            let path = llvm_support_tu_path(llvm_src, &rel);
+            let flags = llvm_support_flags(llvm_src, llvm_bld, &rel, std);
+            (rel, path, flags)
+        })
+        .collect();
+
+    // Bound parallel `kiln++` children conservatively while still honoring the
+    // shared jobserver inside `process::run`.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 4)
+        .min(jobs.len());
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<Result<String, String>>>> =
+        (0..jobs.len()).map(|_| Mutex::new(None)).collect();
+
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= jobs.len() {
+                        break;
+                    }
+                    let (rel, path, flags) = &jobs[idx];
+                    let outcome = match run_one(compiler, path, flags, verify, timeout) {
+                        Ok((ok, stdout, stderr)) => {
+                            if verify
+                                && stderr.contains(
+                                    "kiln internal check failed (written-reference ranges)",
+                                )
+                            {
+                                Err(format!("verifier failed on {rel}:\n{stderr}"))
+                            } else if !ok {
+                                Err(format!("failed to compile {rel}:\n{stderr}"))
+                            } else {
+                                Ok(stdout)
+                            }
+                        }
+                        Err(e) => Err(format!("{rel}: {e}")),
+                    };
+                    *results[idx].lock().unwrap() = Some(outcome);
+                }
+            });
+        }
+    });
+
+    let mut rep = CensusReport::default();
+    for slot in results {
+        let stdout = slot.into_inner().unwrap().ok_or("missing llvm-support worker result")??;
+        rep.files += 1;
+        rep.ingest(&stdout);
+    }
+    Ok(rep)
+}
+
+const COST_MODES: &[(&str, &[&str])] = &[
+    ("(i) plain `-fsyntax-only`", &[]),
+    ("(ii) `+ -fkiln-written-ref-keys`", &["-fkiln-written-ref-keys"]),
+    (
+        "(iii) `+ -fkiln-written-ref-keys -fkiln-dump-written-ref-census`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-census"],
+    ),
+    (
+        "(extra) `+ -fkiln-written-ref-keys -fkiln-dump-written-refs`",
+        &["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"],
+    ),
+];
+
+struct CostSample {
+    wall_secs: f64,
+    user_secs: f64,
+    max_rss_kb: u64,
+}
+
+fn parse_time_output(raw: &str) -> Option<(f64, u64)> {
+    let line = raw.lines().rev().find(|l| !l.trim().is_empty())?;
+    let mut parts = line.split_whitespace();
+    let user: f64 = parts.next()?.parse().ok()?;
+    let rss_kb: u64 = parts.next()?.parse().ok()?;
+    Some((user, rss_kb))
+}
+
+fn run_cost_once(
+    compiler: &Path,
+    tu: &Path,
+    flags: &[String],
+    mode_flags: &[&str],
+    time_file: &Path,
+    timeout: Duration,
+) -> Result<CostSample, String> {
+    let _ = std::fs::remove_file(time_file);
+    let mut cmd = Command::new(process::RssProbe::GNU_TIME);
+    cmd.args(["-f", "%U %M", "-o"])
+        .arg(time_file)
+        .arg("--")
+        .arg(compiler)
+        .arg("-fsyntax-only")
+        .args(mode_flags)
+        .args(flags)
+        .arg(tu);
+    isolate_caches(&mut cmd);
+
+    let unused_rss = time_file.with_extension("rss-unused");
+    let measured = process::run_measured(
+        &cmd,
+        &process::RssProbe::Unavailable,
+        &unused_rss,
+        timeout,
+        None,
+        crate::util::CompilerKind::Kiln,
+    )
+    .map_err(|e| format!("spawn {}: {e}", compiler.display()))?;
+    let Some(status) = measured.status else {
+        return Err(format!("timed out after {}s", timeout.as_secs()));
+    };
+    if !status.success() {
+        return Err(format!(
+            "compile failed ({status}):\n{}",
+            String::from_utf8_lossy(&measured.stderr)
+        ));
+    }
+    let raw = std::fs::read_to_string(time_file)
+        .map_err(|e| format!("read {}: {e}", time_file.display()))?;
+    let (user_secs, max_rss_kb) =
+        parse_time_output(&raw).ok_or_else(|| format!("malformed time output: {raw:?}"))?;
+    Ok(CostSample { wall_secs: measured.wall.as_secs_f64(), user_secs, max_rss_kb })
+}
+
+fn kb_to_mib(rss_kb: u64) -> f64 {
+    f64::from(u32::try_from(rss_kb).unwrap_or(u32::MAX)) / 1024.0
+}
+
+fn pct_overhead(val: f64, base: f64) -> String {
+    if base <= 0.0 { "—".to_owned() } else { format!("{:+.2}%", (val - base) / base * 100.0) }
+}
+
+#[allow(clippy::too_many_lines, reason = "CLI driver and markdown table formatter")]
+fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let mut compiler: Option<PathBuf> = None;
+    let mut profile = Profile::Release;
+    let mut trials: usize = 3;
+    let mut timeout = Duration::from_secs(180);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "-h" | "--help" => {
+                eprint!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--compiler" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --compiler requires a path");
+                    return ExitCode::FAILURE;
+                };
+                compiler = Some(PathBuf::from(v));
+            }
+            "--profile" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --profile requires a value");
+                    return ExitCode::FAILURE;
+                };
+                match Profile::parse(&v) {
+                    Ok(p) => profile = p,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--trials" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --trials requires a positive integer");
+                    return ExitCode::FAILURE;
+                };
+                match v.parse::<usize>() {
+                    Ok(n) if n > 0 => trials = n,
+                    _ => {
+                        eprintln!("error: bad --trials `{v}`");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--timeout" => {
+                let Some(v) = args.next() else {
+                    eprintln!("error: --timeout requires seconds");
+                    return ExitCode::FAILURE;
+                };
+                match v.parse::<u64>() {
+                    Ok(secs) if secs > 0 => timeout = Duration::from_secs(secs),
+                    _ => {
+                        eprintln!("error: bad --timeout `{v}`");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            other => {
+                eprintln!("error: unknown option `{other}`\n{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let (llvm_src, llvm_bld) = match resolve_llvm_support_paths_from_env() {
+        Ok(Some(paths)) => paths,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let root = repo_root();
+    let compiler = if let Some(p) = compiler {
+        p
+    } else {
+        let target = match target_dir(&root) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match build_kiln_with(&root, &target, "written-refs llvm-support-cost", profile) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+
+    let list_path = root.join("tests/written_refs_census/llvm-support/tus.txt");
+    let raw = match std::fs::read_to_string(&list_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: cannot read {}: {e}", list_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let rels: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+
+    let time_file =
+        std::env::temp_dir().join(format!("kiln-llvm-support-cost-{}.txt", std::process::id()));
+    let probe_ok = Command::new(process::RssProbe::GNU_TIME)
+        .args(["-f", "%U %M", "-o"])
+        .arg(&time_file)
+        .args(["--", "true"])
+        .status()
+        .is_ok_and(|s| s.success())
+        && std::fs::read_to_string(&time_file).ok().and_then(|s| parse_time_output(&s)).is_some();
+    if !probe_ok {
+        eprintln!(
+            "error: GNU time ({}) with `-f \"%U %M\"` is required for llvm-support-cost",
+            process::RssProbe::GNU_TIME
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let n_modes = COST_MODES.len();
+    // Per-(TU, mode): (min_wall_secs, min_user_secs, max_rss_kb).
+    let mut best: Vec<Vec<(f64, f64, u64)>> =
+        vec![vec![(f64::INFINITY, f64::INFINITY, 0); n_modes]; rels.len()];
+
+    for (idx, rel) in rels.iter().enumerate() {
+        let tu = llvm_support_tu_path(&llvm_src, rel);
+        let flags = llvm_support_flags(&llvm_src, &llvm_bld, rel, "c++17");
+        for _ in 0..trials {
+            for (m, &(_, mode_flags)) in COST_MODES.iter().enumerate() {
+                match run_cost_once(&compiler, &tu, &flags, mode_flags, &time_file, timeout) {
+                    Ok(sample) => {
+                        let slot = &mut best[idx][m];
+                        slot.0 = slot.0.min(sample.wall_secs);
+                        slot.1 = slot.1.min(sample.user_secs);
+                        slot.2 = slot.2.max(sample.max_rss_kb);
+                    }
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&time_file);
+                        eprintln!("error on {rel} mode {m}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&time_file);
+
+    let mut mode_wall = vec![0.0_f64; n_modes];
+    let mut mode_user = vec![0.0_f64; n_modes];
+    let mut mode_rss_sum_mib = vec![0.0_f64; n_modes];
+    let mut mode_rss_max: Vec<(f64, String)> = vec![(0.0, String::new()); n_modes];
+    for (idx, rel) in rels.iter().enumerate() {
+        let short = Path::new(rel).file_name().and_then(OsStr::to_str).unwrap_or(rel).to_owned();
+        for m in 0..n_modes {
+            let (w, u, rss_kb) = best[idx][m];
+            let rss_mib = kb_to_mib(rss_kb);
+            mode_wall[m] += w;
+            mode_user[m] += u;
+            mode_rss_sum_mib[m] += rss_mib;
+            if rss_mib > mode_rss_max[m].0 {
+                mode_rss_max[m] = (rss_mib, short.clone());
+            }
+        }
+    }
+
+    println!(
+        "| mode | total wall (s) | wall overhead | total user CPU (s) | user CPU overhead | sum of per-TU peak RSS (MiB) | RSS sum overhead | max per-TU peak RSS (MiB) | RSS max overhead |"
+    );
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (m, &(label, _)) in COST_MODES.iter().enumerate() {
+        let wall_ov =
+            if m == 0 { "—".to_owned() } else { pct_overhead(mode_wall[m], mode_wall[0]) };
+        let user_ov =
+            if m == 0 { "—".to_owned() } else { pct_overhead(mode_user[m], mode_user[0]) };
+        let sum_rss_ov = if m == 0 {
+            "—".to_owned()
+        } else {
+            pct_overhead(mode_rss_sum_mib[m], mode_rss_sum_mib[0])
+        };
+        let max_rss_ov = if m == 0 {
+            "—".to_owned()
+        } else {
+            pct_overhead(mode_rss_max[m].0, mode_rss_max[0].0)
+        };
+        println!(
+            "| {label} | {:.2} | {wall_ov} | {:.2} | {user_ov} | {:.1} | {sum_rss_ov} | {:.1} (`{}`) | {max_rss_ov} |",
+            mode_wall[m], mode_user[m], mode_rss_sum_mib[m], mode_rss_max[m].0, mode_rss_max[m].1,
+        );
+    }
+
+    for (mode_idx, title, col_name) in [
+        (
+            1usize,
+            "Five TUs with the largest wall-time overhead for (ii) `-fkiln-written-ref-keys` vs (i) plain:",
+            "keys",
+        ),
+        (
+            2usize,
+            "Five TUs with the largest wall-time overhead for (iii) `-fkiln-written-ref-keys -fkiln-dump-written-ref-census` vs (i) plain:",
+            "keys+census",
+        ),
+        (
+            3usize,
+            "Five TUs with the largest wall-time overhead for (extra) `-fkiln-written-ref-keys -fkiln-dump-written-refs` vs (i) plain:",
+            "keys+dump",
+        ),
+    ] {
+        println!("\n{title}\n");
+        println!(
+            "| TU | plain wall (ms) | {col_name} wall (ms) | wall delta | plain peak RSS (MiB) | {col_name} peak RSS (MiB) | RSS delta |"
+        );
+        println!("|---|---:|---:|---:|---:|---:|---:|");
+        let mut order: Vec<usize> = (0..rels.len()).collect();
+        order.sort_by(|&a, &b| {
+            let da = best[a][mode_idx].0 - best[a][0].0;
+            let db = best[b][mode_idx].0 - best[b][0].0;
+            db.total_cmp(&da)
+        });
+        for idx in order.into_iter().take(5) {
+            let plain_wall_ms = best[idx][0].0 * 1000.0;
+            let mode_wall_ms = best[idx][mode_idx].0 * 1000.0;
+            let wall_delta_ms = mode_wall_ms - plain_wall_ms;
+            let wall_delta_pct =
+                if plain_wall_ms > 0.0 { wall_delta_ms / plain_wall_ms * 100.0 } else { 0.0 };
+            let plain_rss_mib = kb_to_mib(best[idx][0].2);
+            let mode_rss_mib = kb_to_mib(best[idx][mode_idx].2);
+            let rss_delta_mib = mode_rss_mib - plain_rss_mib;
+            let rss_delta_pct =
+                if plain_rss_mib > 0.0 { rss_delta_mib / plain_rss_mib * 100.0 } else { 0.0 };
+            println!(
+                "| `{}` | {:.1} | {:.1} | {:+.1} ms ({:+.1}%) | {:.1} | {:.1} | {:+.1} MiB ({:+.1}%) |",
+                rels[idx],
+                plain_wall_ms,
+                mode_wall_ms,
+                wall_delta_ms,
+                wall_delta_pct,
+                plain_rss_mib,
+                mode_rss_mib,
+                rss_delta_mib,
+                rss_delta_pct
+            );
+        }
+    }
+
+    ExitCode::SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,9 +2015,19 @@ census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinke
 census-spec-misses 3
 census-spec-miss-frame instantiation 1
 census-spec-miss-frame discarded-no-key 2
+census-spec-miss count=1 frame=instantiation template=ns::Foo
+census-spec-miss count=2 frame=discarded-no-key template=ns::Foo
 census-spec-misses 2
 census-spec-miss-frame committed-repeat 1
 census-spec-miss-frame discarded-no-key 1
+census-spec-miss count=1 frame=committed-repeat template=ns::operator<<
+census-spec-miss count=1 frame=discarded-no-key template=ns::operator<<
+census-leaf kind=partial unaccounted=2 no_account=1 template=ns::Bar
+census-diverged kind=deduce count=1 template=ns::Baz
+census-withheld-run 4
+census-inert-key-commits 2
+census-dependent-no-account-commits 1
+census-failed-run-no-remark 3
 census-shadow-repeat-mismatches 1
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
@@ -884,6 +2037,36 @@ census-shadow-repeat-mismatches 1
         assert_eq!(rep.spec_misses_by_frame.get("committed-repeat").copied(), Some(1));
         assert_eq!(rep.spec_misses_by_frame.get("discarded-no-key").copied(), Some(3));
         assert_eq!(rep.shadow_repeat_mismatches, 1);
+        assert_eq!(rep.withheld_runs, 4);
+        assert_eq!(rep.inert_key_commits, 2);
+        assert_eq!(rep.dependent_no_account_commits, 1);
+        assert_eq!(rep.failed_run_no_remark, 3);
+        assert_eq!(
+            rep.spec_misses_by_template[&("ns::Foo".to_owned(), "instantiation".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
+        );
+        assert_eq!(
+            rep.spec_misses_by_template[&("ns::Foo".to_owned(), "discarded-no-key".to_owned())],
+            SpecMissGroup { misses: 2, tus: 1 }
+        );
+        assert_eq!(
+            rep.spec_misses_by_template
+                [&("ns::operator<<".to_owned(), "committed-repeat".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
+        );
+        assert_eq!(
+            rep.spec_misses_by_template
+                [&("ns::operator<<".to_owned(), "discarded-no-key".to_owned())],
+            SpecMissGroup { misses: 1, tus: 1 }
+        );
+        assert_eq!(
+            rep.unaccounted_leaves[&("partial".to_owned(), "ns::Bar".to_owned())],
+            LeafStats { unaccounted: 2, no_account: 1, tus: 1 }
+        );
+        assert_eq!(
+            rep.diverged_keys[&("deduce".to_owned(), "ns::Baz".to_owned())],
+            DivergedStats { keys: 1, tus: 1 }
+        );
         assert_eq!(rep.kinds["alias"].failed, 1);
         assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);
@@ -905,5 +2088,280 @@ census-shadow-repeat-mismatches 1
         let sregs = worse_shadow.check_regressions(&rep, "test");
         assert_eq!(sregs.len(), 1);
         assert!(sregs[0].contains("shadow-repeat-mismatches rose from 1 to 2"));
+
+        // Report-only WP-4666 / leaf / per-template diverged fields do not gate.
+        let mut report_only = rep.clone();
+        report_only.withheld_runs += 5;
+        report_only.inert_key_commits += 5;
+        report_only.dependent_no_account_commits += 5;
+        report_only.failed_run_no_remark += 5;
+        report_only
+            .unaccounted_leaves
+            .get_mut(&("partial".to_owned(), "ns::Bar".to_owned()))
+            .unwrap()
+            .unaccounted += 5;
+        report_only
+            .diverged_keys
+            .get_mut(&("deduce".to_owned(), "ns::Baz".to_owned()))
+            .unwrap()
+            .keys += 5;
+        assert!(report_only.check_regressions(&rep, "test").is_empty());
+    }
+
+    #[test]
+    fn spec_miss_rise_gate_checks_both_template_and_frame_and_allows_decrease() {
+        let tu1 = "\
+census-spec-misses 2
+census-spec-miss-frame discarded-no-key 2
+census-spec-miss count=2 frame=discarded-no-key template=llvm::Foo
+";
+        let tu2 = "\
+census-spec-misses 3
+census-spec-miss-frame discarded-no-key 1
+census-spec-miss-frame keyless-frame 2
+census-spec-miss count=1 frame=discarded-no-key template=llvm::Foo
+census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
+";
+        let mut base = CensusReport { files: 2, ..Default::default() };
+        base.ingest(tu1);
+        base.ingest(tu2);
+        assert_eq!(base.spec_misses, 5);
+        assert_eq!(base.spec_misses_by_frame.get("discarded-no-key").copied(), Some(3));
+        assert_eq!(base.spec_misses_by_frame.get("keyless-frame").copied(), Some(2));
+        assert_eq!(
+            base.spec_misses_by_template[&("llvm::Foo".to_owned(), "discarded-no-key".to_owned())],
+            SpecMissGroup { misses: 3, tus: 2 }
+        );
+        let parsed = CensusReport::parse_text(&base.format_text()).expect("parse");
+        assert_eq!(parsed, base);
+
+        // Unchanged passes.
+        assert!(base.check_regressions(&base, "llvm-support-cxx17").is_empty());
+
+        // Decreased passes.
+        let mut better = base.clone();
+        better.spec_misses = 3;
+        *better.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() = 1;
+        better
+            .spec_misses_by_template
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap()
+            .misses = 1;
+        assert!(better.check_regressions(&base, "llvm-support-cxx17").is_empty());
+
+        // Refining a non-gated frame to another non-gated frame without raising
+        // template counts passes.
+        let mut refined = base.clone();
+        let foo = refined
+            .spec_misses_by_template
+            .remove(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap();
+        refined
+            .spec_misses_by_template
+            .insert(("llvm::Foo".to_owned(), "committed-repeat".to_owned()), foo);
+        refined.spec_misses_by_frame.remove("discarded-no-key");
+        refined.spec_misses_by_frame.insert("committed-repeat".to_owned(), 3);
+        assert!(refined.check_regressions(&base, "llvm-support-cxx17").is_empty());
+
+        // Per-frame gate catches a rise in `instantiation` even when per-template
+        // totals stay flat.
+        let mut rose_frame = base.clone();
+        *rose_frame.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() -= 1;
+        rose_frame.spec_misses_by_frame.insert("instantiation".to_owned(), 1);
+        rose_frame
+            .spec_misses_by_template
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap()
+            .misses -= 1;
+        rose_frame.spec_misses_by_template.insert(
+            ("llvm::Foo".to_owned(), "instantiation".to_owned()),
+            SpecMissGroup { misses: 1, tus: 1 },
+        );
+        let fregs = rose_frame.check_regressions(&base, "llvm-support-cxx17");
+        assert_eq!(fregs.len(), 1);
+        assert!(
+            fregs[0].contains("spec-miss frame `instantiation` rose from 0 to 1"),
+            "unexpected error: {fregs:?}"
+        );
+
+        // Existing template rising fails and names the template.
+        let mut rose_existing = base.clone();
+        rose_existing.spec_misses += 1;
+        *rose_existing.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() += 1;
+        rose_existing
+            .spec_misses_by_template
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap()
+            .misses += 1;
+        let regs = rose_existing.check_regressions(&base, "llvm-support-cxx17");
+        assert_eq!(regs.len(), 1);
+        assert!(
+            regs[0].contains("llvm::Foo") && regs[0].contains("rose from 3 to 4"),
+            "unexpected error: {regs:?}"
+        );
+
+        // New template rising from 0 fails and names it even if total did not rise,
+        // and also reports a gated frame rise (`unknown`) when both occur.
+        let mut rose_new = base.clone();
+        *rose_new.spec_misses_by_frame.get_mut("discarded-no-key").unwrap() -= 1;
+        rose_new.spec_misses_by_frame.insert("unknown".to_owned(), 1);
+        rose_new
+            .spec_misses_by_template
+            .get_mut(&("llvm::Foo".to_owned(), "discarded-no-key".to_owned()))
+            .unwrap()
+            .misses -= 1;
+        rose_new.spec_misses_by_template.insert(
+            ("llvm::NewMiss".to_owned(), "unknown".to_owned()),
+            SpecMissGroup { misses: 1, tus: 1 },
+        );
+        let nregs = rose_new.check_regressions(&base, "conformance-written-refs");
+        assert_eq!(nregs.len(), 2);
+        assert!(
+            nregs.iter().any(|e| e.contains("llvm::NewMiss") && e.contains("rose from 0 to 1")),
+            "missing template regression: {nregs:?}"
+        );
+        assert!(
+            nregs.iter().any(|e| e.contains("spec-miss frame `unknown` rose from 0 to 1")),
+            "missing frame regression: {nregs:?}"
+        );
+    }
+
+    #[test]
+    fn llvm_support_path_resolution_compat_flag_and_time_parser() {
+        // Unset env vars: skips cleanly when not required, fails when required.
+        assert_eq!(resolve_llvm_support_paths(None, None, false).unwrap(), None);
+        let err = resolve_llvm_support_paths(None, None, true).unwrap_err();
+        assert!(err.contains("KILN_LLVM19_SRC") && err.contains("KILN_REQUIRE_LLVM19_TREE"));
+        assert!(!err.contains("llvm-19"), "unexpected default path in error: {err}");
+
+        // Nonexistent paths: skips cleanly when not required, fails when required.
+        let missing = OsStr::new("/nonexistent/llvm-19");
+        assert_eq!(resolve_llvm_support_paths(Some(missing), Some(missing), false).unwrap(), None);
+        assert!(resolve_llvm_support_paths(Some(missing), Some(missing), true).is_err());
+
+        // Corpus flags must always pin `-fclang-compat=19` for both C++ and C TUs.
+        let cpp_flags = llvm_support_flags(
+            Path::new("src"),
+            Path::new("bld"),
+            "llvm/lib/Support/APInt.cpp",
+            "c++17",
+        );
+        assert!(cpp_flags.iter().any(|f| f == "-fclang-compat=19"), "{cpp_flags:?}");
+        assert!(cpp_flags.iter().any(|f| f == "-std=c++17"), "{cpp_flags:?}");
+        let c_flags = llvm_support_flags(
+            Path::new("src"),
+            Path::new("bld"),
+            "llvm/lib/Support/BLAKE3/blake3.c",
+            "c++17",
+        );
+        assert!(c_flags.iter().any(|f| f == "-fclang-compat=19"), "{c_flags:?}");
+        assert!(c_flags.iter().any(|f| f == "-DBLAKE3_NO_AVX2"), "{c_flags:?}");
+
+        assert_eq!(parse_time_output("0.42 65536\n"), Some((0.42, 65536)));
+        assert_eq!(parse_time_output("malformed"), None);
+
+        // Mode (iii) matches the census-dump measurement; full text dump is extra.
+        assert!(COST_MODES[2].0.contains("(iii)") && COST_MODES[2].0.contains("census"));
+        assert!(COST_MODES[3].0.contains("(extra)") && COST_MODES[3].0.contains("written-refs"));
+
+        // `run_cost_once` enforces `--timeout` on a hung child process.
+        #[cfg(unix)]
+        if Path::new(process::RssProbe::GNU_TIME).is_file() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir =
+                std::env::temp_dir().join(format!("kiln-cost-timeout-test-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let fake = dir.join("hang.sh");
+            std::fs::write(&fake, "#!/bin/sh\nsleep 10\n").unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tf = dir.join("time.txt");
+            let err = run_cost_once(
+                &fake,
+                Path::new("dummy.cpp"),
+                &[],
+                &[],
+                &tf,
+                Duration::from_millis(100),
+            )
+            .err()
+            .expect("expected timeout error");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(err.contains("timed out"), "unexpected error: {err}");
+        }
+    }
+
+    #[test]
+    fn unswept_ratchet_enforces_ceilings_unlisted_and_zero_removal() {
+        let mut rep = CensusReport::default();
+        rep.ingest(
+            "census-place-incomplete unswept:spec-replay 17\n\
+             census-place-incomplete unswept:hook 2\n\
+             census-place-incomplete unrecorded-selection 729\n\
+             census-written-rows-under-declared-performer 58\n",
+        );
+        assert_eq!(rep.place_incomplete_by_reason.get("unswept:spec-replay"), Some(&17));
+        assert_eq!(rep.place_incomplete_by_reason.get("unswept:hook"), Some(&2));
+        assert_eq!(rep.place_incomplete_by_reason.get("unrecorded-selection"), Some(&729));
+        assert_eq!(rep.written_rows_under_declared_performer, 58);
+
+        // format_text / parse_text round-trip preserves place-incomplete and declared-performer count.
+        let parsed_rep = CensusReport::parse_text(&rep.format_text()).expect("round-trip");
+        assert_eq!(parsed_rep.place_incomplete_by_reason, rep.place_incomplete_by_reason);
+        assert_eq!(parsed_rep.written_rows_under_declared_performer, 58);
+
+        let mut ratchet = UnsweptRatchet::default();
+        ratchet.update_suite("libstdcxx-cxx23", &rep);
+        let serialized = ratchet.format_text();
+        assert!(
+            !serialized.contains("unswept:type-head"),
+            "zero kinds must be omitted:\n{serialized}"
+        );
+        assert!(
+            !serialized.contains("unswept:ambient"),
+            "zero kinds must be omitted:\n{serialized}"
+        );
+        let parsed = UnsweptRatchet::parse_text(&serialized).expect("parse ratchet");
+        assert_eq!(parsed, ratchet);
+        assert!(parsed.check_suite("libstdcxx-cxx23", &rep).is_empty());
+
+        // Count falling is allowed.
+        let mut lower = rep.clone();
+        lower.place_incomplete_by_reason.insert("unswept:spec-replay".to_owned(), 10);
+        assert!(parsed.check_suite("libstdcxx-cxx23", &lower).is_empty());
+
+        // Listed count rising fails.
+        let mut rose = rep.clone();
+        rose.place_incomplete_by_reason.insert("unswept:spec-replay".to_owned(), 18);
+        let errs = parsed.check_suite("libstdcxx-cxx23", &rose);
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("unswept:spec-replay") && errs[0].contains("rose from 17 to 18"));
+
+        // Unlisted kind appearing (> 0) fails.
+        let mut unlisted = rep.clone();
+        unlisted.place_incomplete_by_reason.insert("unswept:type-head".to_owned(), 1);
+        let uerrs = parsed.check_suite("libstdcxx-cxx23", &unlisted);
+        assert_eq!(uerrs.len(), 1);
+        assert!(uerrs[0].contains("unlisted") && uerrs[0].contains("unswept:type-head"));
+
+        // Any `unplaced` count > 0 fails.
+        let mut unplaced = rep.clone();
+        unplaced.place_incomplete_by_reason.insert("unplaced".to_owned(), 1);
+        let perrs = parsed.check_suite("libstdcxx-cxx23", &unplaced);
+        assert_eq!(perrs.len(), 1);
+        assert!(perrs[0].contains("unplaced"));
+
+        // Listed kind reaching 0 fails full check (must be removed from ratchet)
+        // while partial (sharded/filtered) check allows 0.
+        let mut reached_zero = rep.clone();
+        reached_zero.place_incomplete_by_reason.remove("unswept:hook");
+        let zerrs = parsed.check_suite("libstdcxx-cxx23", &reached_zero);
+        assert_eq!(zerrs.len(), 1);
+        assert!(zerrs[0].contains("unswept:hook") && zerrs[0].contains("reached 0"));
+        assert!(parsed.check_suite_partial("libstdcxx-cxx23", &reached_zero).is_empty());
+
+        // Zero entry in ratchet file is rejected on parse.
+        let zero_err = UnsweptRatchet::parse_text("[libstdcxx-cxx23]\nunswept:hook = 0\n")
+            .expect_err("zero entry must fail");
+        assert!(zero_err.contains("remove kinds that have reached zero"));
     }
 }
