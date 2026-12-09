@@ -2216,7 +2216,7 @@ impl Sema<'_, '_> {
             }
             // Already instantiated: reached again (§18.14.12, WP-4987).
             if self.ast.definition(f).is_some() {
-                self.replay_inst_caller_events(f, crate::written_keys::InstReach::Body);
+                self.replay_inst_caller_events(f, kiln_ast::written_refs::InstReach::Body);
             }
             return;
         }
@@ -2515,10 +2515,10 @@ impl Sema<'_, '_> {
             // A reference that would instantiate the initializer reuses it
             // (§18.14.12, WP-4987).
             if !decl_only
-                && !self.key_scopes.inst_caller_events.is_empty()
+                && self.ast.written_refs.has_inst_caller_events()
                 && self.might_be_constant_var(v)
             {
-                self.replay_inst_caller_events(v, crate::written_keys::InstReach::Initializer);
+                self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
             }
             if self.is_var_spec(v) && self.var_pattern_def(v).is_none() {
                 let used = odr;
@@ -3111,7 +3111,7 @@ impl Sema<'_, '_> {
         if self.inst.member_defs.contains(&v) {
             return false;
         }
-        self.replay_inst_caller_events(v, crate::written_keys::InstReach::Initializer);
+        self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
         true
     }
 
@@ -3163,7 +3163,7 @@ impl Sema<'_, '_> {
             }
             // A use that would instantiate the definition now reuses it
             // (§18.14.12, WP-4987).
-            if !self.key_scopes.inst_caller_events.is_empty()
+            if self.ast.written_refs.has_inst_caller_events()
                 && self.ast.definition(f).is_some()
                 && self.ast.instantiated_from(f).is_some_and(|p| {
                     // A deduced return type is deduced by now: the
@@ -3171,7 +3171,7 @@ impl Sema<'_, '_> {
                     self.instantiated_at_use(f) || self.instantiated_at_use(p)
                 })
             {
-                self.replay_inst_caller_events(f, crate::written_keys::InstReach::Body);
+                self.replay_inst_caller_events(f, kiln_ast::written_refs::InstReach::Body);
             }
             return;
         }

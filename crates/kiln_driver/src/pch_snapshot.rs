@@ -375,7 +375,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and `pattern_heads`, `Templates::nns_component_locs`, and
 /// `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit,
 /// TypeQuery, ThrowInit, NewInit}` in written references.
-pub(crate) const FORMAT_VERSION: u32 = 293;
+/// Version 294 (WP-4987) carries `subst_inst_caller_events` (the attempt
+/// events each instantiation gave its caller, by entity and reach) in
+/// written references.
+pub(crate) const FORMAT_VERSION: u32 = 294;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

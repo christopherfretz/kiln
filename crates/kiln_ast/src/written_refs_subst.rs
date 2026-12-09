@@ -17,13 +17,14 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    AdlSet, AttemptOwner, DeductionExtra, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    AdlSet, AttemptOwner, CallerEvent, DeductionExtra, InstReach, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
+    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
+    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
+    dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -1076,6 +1077,41 @@ impl WrittenRefs {
         out
     }
 
+    /// Whether any instantiation has caller events (§18.9.3, WP-4987).
+    #[inline]
+    pub fn has_inst_caller_events(&self) -> bool {
+        !self.subst.inst_caller_events.is_empty()
+    }
+
+    /// The caller events the instantiation of `entity` (a first
+    /// declaration) gave at `reach`, in the order given (§18.9.3, WP-4987).
+    #[inline]
+    pub fn inst_caller_events(&self, entity: DeclId, reach: InstReach) -> &[CallerEvent] {
+        self.subst.inst_caller_events.get(&(entity, reach)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Notes that the instantiation of `entity` (a first declaration) gave
+    /// its caller `event`, reached again at `reach` (§18.9.3, WP-4987). An
+    /// edge is kept once; each miss counts. Nothing while keys are off.
+    pub fn note_inst_caller_event(&mut self, entity: DeclId, reach: InstReach, event: CallerEvent) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let events = self.subst.inst_caller_events.entry((entity, reach)).or_default();
+        if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
+            events.push(event);
+        }
+    }
+
+    /// Every instantiation's caller events, sorted by `(entity, reach)`,
+    /// for carriage (§18.10.1, WP-4987).
+    pub fn sorted_inst_caller_events(&self) -> Vec<((DeclId, InstReach), Vec<CallerEvent>)> {
+        let mut out: Vec<_> =
+            self.subst.inst_caller_events.iter().map(|(&k, v)| (k, v.clone())).collect();
+        out.sort_unstable_by_key(|&(k, _)| k);
+        out
+    }
+
     /// Increments the measurement counter of written rows created while a
     /// declared performer was open in the same home.
     #[inline]
@@ -1327,6 +1363,18 @@ impl WrittenRefs {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
         let t = &mut self.subst;
+        if !t.inst_caller_events.is_empty() {
+            // An instantiation, or an attempt it delegated to, made after the
+            // mark is gone: its declaration ids are reused (WP-4987).
+            let live = |d: DeclId| d.index() <= m.decls;
+            t.inst_caller_events.retain(|&(entity, _), events| {
+                live(entity)
+                    && events.iter().all(|e| match e {
+                        CallerEvent::Edge(d) => live(d.template) && d.parameter().is_none_or(live),
+                        CallerEvent::Miss => true,
+                    })
+            });
+        }
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
@@ -1649,6 +1697,12 @@ impl WrittenRefs {
                 ),
             });
         let (rlive, rres) = self.regions_mem();
+        let caller_slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
+        let caller_event = size_of::<CallerEvent>() as u64;
+        let (caller_live, caller_res) =
+            t.inst_caller_events.values().fold((0u64, 0u64), |(l, r), v| {
+                (l + v.len() as u64 * caller_event, r + v.capacity() as u64 * caller_event)
+            });
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
             + t.index.len() as u64 * slot
@@ -1675,6 +1729,8 @@ impl WrittenRefs {
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
             + place_many_live
             + attempt_many_live
+            + t.inst_caller_events.len() as u64 * caller_slot
+            + caller_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -1702,6 +1758,8 @@ impl WrittenRefs {
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
             + place_many_res
             + attempt_many_res
+            + t.inst_caller_events.capacity() as u64 * caller_slot
+            + caller_res
             + rres;
         (live, reserved)
     }

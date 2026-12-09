@@ -9094,9 +9094,18 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   definition; for a function's definition, a repeated request for it or an
   odr-use that would instantiate it at the use: constexpr, or a deduced
   return type).
-  These caller events are kept per entity for the translation unit, not
-  carried: an entity restored from a PCH snapshot or a module image gives
-  none.
+  These caller events are kept per entity (its first declaration) and
+  reach for the translation unit, in the order given (an edge once, each
+  miss counted), only while keys are recorded, and are carried
+  (WP-4987): a PCH snapshot writes them all with the substitution keys
+  (`subst_inst_caller_events`, §18.10.1, `FORMAT_VERSION` 294), so an
+  entity the prefix instantiated gives its reuse after the restore what
+  it gives with the prefix as `-include`; a module image writes those of
+  the instantiations it carries as records (`inst_caller_events` in
+  `refs`, §18.10.2, `IMAGE_VERSION` 189; one with an event the image or
+  the importer cannot map is left out whole, and its reuse gives none). A
+  rollback drops the events of an entity, or naming a delegation target,
+  declared after its mark.
   A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
@@ -9791,7 +9800,9 @@ names to be carried.
   the shared entries (`groups`, `group_decls`, §18.3.1, WP-3144); the
   substitution keys, their rows and their roots (one span per key and
   the slots) and the expanded nodes (§18.14.5, WP-3540, WP-3541): a key
-  is carried with its rows and its root, or not at all; the token-less
+  is carried with its rows and its root, or not at all; with keys on, the
+  caller events of each instantiation (`subst_inst_caller_events`,
+  §18.9.3, WP-4987, PCH `FORMAT_VERSION` 294); the token-less
   selections (§18.15, WP-3706); and the friend template-head written-ref
   ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
   §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
@@ -9849,7 +9860,9 @@ names to be carried.
   pattern nodes of its dependent entries and their found sets
   (§18.12.6), and, with keys on, the substitution keys with their rows
   and roots (§18.14.5): a key is carried with its rows and its root, or
-  not at all (left out and counted), the token-less selections (§18.15),
+  not at all (left out and counted), the caller events of the
+  instantiations it carries as records (`inst_caller_events`, §18.9.3,
+  WP-4987, `IMAGE_VERSION` 189), the token-less selections (§18.15),
   and the friend template-head written-ref ranges (`friend_head_refs`:
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI

@@ -28,12 +28,12 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
-    SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    AttemptOwner, CallerEvent, DeductionExtra, DeductionStep, DependentLookupKind, FailReason,
+    InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
+    REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -275,44 +275,18 @@ pub(crate) struct KeyScopeMark {
     given_len: usize,
 }
 
-/// Where a reuse of an instantiated entity reaches the caller events of its
-/// instantiation (§18.14.12, WP-4987).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum InstReach {
-    /// A class (or member class) or variable template specialization's
-    /// definition or declaration: reached by completion linking
-    /// ([`Sema::link_completion`]).
-    Definition,
-    /// A variable template specialization's or static data member's
-    /// initializer: reached when its definition is required again.
-    Initializer,
-    /// A function template specialization's or member function's
-    /// definition: reached when it is required again (a constexpr call).
-    Body,
-}
-
-impl InstReach {
-    /// The reach of an instantiation frame whose events a reuse replays.
-    fn of(kind: FrameKind) -> Option<Self> {
-        match kind {
-            FrameKind::ClassInstantiation
-            | FrameKind::MemberClass
-            | FrameKind::VarTemplateInstantiation => Some(Self::Definition),
-            FrameKind::VarTemplateInit | FrameKind::StaticDataMember => Some(Self::Initializer),
-            FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(Self::Body),
-            _ => None,
-        }
+/// The reach of an instantiation frame whose caller events a reuse replays
+/// (§18.9.3, WP-4987): a class (or member class) or variable template
+/// specialization's definition, an initializer, or a function definition.
+fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
+    match kind {
+        FrameKind::ClassInstantiation
+        | FrameKind::MemberClass
+        | FrameKind::VarTemplateInstantiation => Some(InstReach::Definition),
+        FrameKind::VarTemplateInit | FrameKind::StaticDataMember => Some(InstReach::Initializer),
+        FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(InstReach::Body),
+        _ => None,
     }
-}
-
-/// An attempt event a caller key received from a nested instantiation
-/// (§18.14.12, WP-4987).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CallerEvent {
-    /// A delegation to a committed attempt key.
-    Edge(SubstDelegation),
-    /// One miss for an attempt that reached a lookup without committing.
-    Miss,
 }
 
 /// Evidence from an omitted function-template default that has no key of
@@ -470,7 +444,7 @@ pub(crate) struct KeyScope {
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
     /// The instantiated entities whose caller events
-    /// ([`KeyScopes::inst_caller_events`]) this scope already received, live
+    /// ([`WrittenRefs::inst_caller_events`]) this scope already received, live
     /// or replayed (WP-4987).
     inst_given: Vec<(DeclId, InstReach)>,
 }
@@ -665,12 +639,6 @@ pub(crate) struct KeyScopes {
     /// Committed/reused `PartialMatch` keys tried for a class or variable
     /// template specialization, for R3 completion linking (WP-4790).
     pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
-    /// The attempt events a class or variable instantiation gave the key of
-    /// the substitution that required it, by instantiated entity and the
-    /// point a reuse reaches them (§18.14.12, WP-4987): a reuse gives its own
-    /// caller the same events, so a repeated attempt that finds the entity
-    /// already instantiated records what its first run recorded.
-    pub(crate) inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
     /// Node-keyed map from a conversion expression (`ConstructorConversion`,
     /// `CXXConstructExpr`, `UserDefinedConversion`, or `BuiltinConversion`) to
     /// the `(TokenLessId, is_udc)` handle returned when that row was created.
@@ -5736,13 +5704,10 @@ impl Sema<'_, '_> {
         let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
         let crossed: Vec<(DeclId, InstReach)> = frames
             .iter()
-            .filter_map(|f| InstReach::of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .filter_map(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
             .collect();
         for key in crossed {
-            let events = self.key_scopes.inst_caller_events.entry(key).or_default();
-            if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
-                events.push(event);
-            }
+            self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
             let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
             if !given.contains(&key) {
                 given.push(key);
@@ -5756,17 +5721,17 @@ impl Sema<'_, '_> {
     /// caller received them live; a repeated attempt that reuses the entity
     /// thus records the same delegations, in the same place, and misses.
     pub(crate) fn replay_inst_caller_events(&mut self, entity: DeclId, reach: InstReach) {
-        if self.key_scopes.inst_caller_events.is_empty() || self.key_scopes.scopes.is_empty() {
+        if !self.ast.written_refs.has_inst_caller_events() || self.key_scopes.scopes.is_empty() {
             return;
         }
         let key = (self.ast.first(entity), reach);
-        if !self.key_scopes.inst_caller_events.contains_key(&key)
+        if self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty()
             || self
                 .inst
                 .stack
                 .frames
                 .iter()
-                .any(|f| InstReach::of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
+                .any(|f| inst_reach_of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
         {
             return;
         }
@@ -5775,7 +5740,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
             return;
         }
-        let events = self.key_scopes.inst_caller_events.get(&key).cloned().unwrap_or_default();
+        let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
         for event in events {
             match event {
                 CallerEvent::Edge(d) => {
