@@ -1312,9 +1312,11 @@ impl Preprocessor<'_, '_> {
 /// The uses of the parameters in `def`'s replacement list, as
 /// `(parameter, use)` in body order (spec/pp.md "Preprocessing record").
 /// The rules are [`Preprocessor::expand_args`]'s: an operand of `#` is
-/// stringized, and so is everything inside `#__VA_OPT__( )`; a parameter
-/// next to a `##` paste operator is substituted unexpanded; any other is
-/// substituted pre-expanded, inside `__VA_OPT__( )` too.
+/// stringized (even if also adjacent to `##`), a parameter next to a `##`
+/// paste operator is substituted unexpanded (including inside
+/// `#__VA_OPT__( )`), any other parameter inside `#__VA_OPT__( )` is
+/// classified as stringized (substituted pre-expanded before stringizing),
+/// and every other parameter is substituted pre-expanded.
 pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::record::Use)> {
     use crate::record::{ParamUse, Use};
     let body = &def.body;
@@ -1370,10 +1372,10 @@ pub(crate) fn param_uses(def: &MacroDef, va_opt: Symbol) -> Vec<(u32, crate::rec
         if let Some(p) = cur.ident().and_then(|s| def.param_index(s)) {
             let paste = (i != 0 && body[i - 1].is_paste_op())
                 || body.get(i + 1).is_some_and(PpTok::is_paste_op);
-            let kind = if va_str {
-                ParamUse::Stringized
-            } else if paste {
+            let kind = if paste {
                 ParamUse::PasteOperand
+            } else if va_str {
+                ParamUse::Stringized
             } else {
                 ParamUse::Plain
             };
