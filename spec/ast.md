@@ -12936,12 +12936,17 @@ replay failure on a semantically completed alias, dependent arguments, a
 per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 `1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
 prevent committing an attempt key. A failed nested-name-specifier component
-whose qualifier chain was fully bound at the definition (every component
-recorded with its entity and none dependent, such as `::lib::id<...>` or
-`lib::O::In<...>` wrapping a failed `typename C::iterator`) is not an
-unsupported lookup: the failure was recorded at the inner entry, so the
-attempt keeps its scope and commits the same key as the unqualified
-spelling (WP-4979). A dependent field designator that fails in SFINAE
+whose qualifier chain up to and including the failing template-id was fully
+bound at the definition (every component recorded with its entity and none
+dependent, including a non-dependent `decltype(e)::` or splice head resolved to
+a concrete class, enumeration, or namespace, such as `::lib::id<...>`,
+`lib::O::In<...>`, `decltype(mk())::template In<...>`, or
+`decltype(mk())::Nested::template In<...>` wrapping a failed
+`typename C::iterator`, as well as an unreached trailing dependent component
+after a bound outer template-id such as `O::template Mid<...>::Deep::type`) is
+not an unsupported lookup: the failure was recorded at the inner entry, so the
+attempt keeps its scope and commits the same key as the unqualified spelling
+(WP-4979, WP-5007). A dependent field designator that fails in SFINAE
 (a non-aggregate, or no such field) records an unresolved designator row in
 the attempt's key rather than poisoning it. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or

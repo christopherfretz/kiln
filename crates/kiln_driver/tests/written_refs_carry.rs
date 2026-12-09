@@ -11838,3 +11838,94 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
         }
     }
 }
+
+/// WP-5007: failed SFINAE attempts under a non-dependent `decltype(e)::`
+/// qualifier head (direct deduction, chained `Nested::`, partial specialization
+/// match, alias template, and class template default argument) commit the same
+/// failed keys, rows, delegations, and selection places after PCH restore and
+/// BMI import as after textual include, with zero `spec-miss` or unaccounted
+/// entries under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn non_dependent_decltype_qualifier_failed_attempts_pch_and_bmi_carry() {
+    let dir = scratch("wp5007-non-dep-decltype-carry");
+    let run20 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let decls = "\
+namespace lib {
+struct O {
+  struct Nested { template <class T> struct In { using type = T; }; };
+  template <class T> struct In { using type = T; };
+};
+O mk();
+template <class C> int d(C &&, typename decltype(mk())::template In<typename C::iterator>::type * = nullptr) { return 1; }
+int d(...) { return 2; }
+template <class C> int ch(C &&, typename decltype(mk())::Nested::template In<typename C::iterator>::type * = nullptr) { return 1; }
+int ch(...) { return 2; }
+template <class T, class = void> struct SD { static constexpr int value = 0; };
+template <class T> struct SD<T, typename decltype(mk())::template In<typename T::iterator>::type *> { static constexpr int value = 1; };
+template <class C> using iter_d = typename decltype(mk())::template In<typename C::iterator>::type;
+template <class C> int ad(C &&, iter_d<C> * = nullptr) { return 1; }
+int ad(...) { return 2; }
+template <class C, class = typename decltype(mk())::template In<typename C::iterator>::type> struct WD {};
+template <class C> int wd(C &&, WD<C> * = nullptr) { return 1; }
+int wd(...) { return 2; }
+}
+";
+    let main = "\
+int use_d() { return lib::d(1); }
+int use_ch() { return lib::ch(1); }
+static_assert(lib::SD<int, void *>::value == 0);
+int use_ad() { return lib::ad(1); }
+int use_wd() { return lib::wd(1); }
+";
+    std::fs::write(dir.join("q.h"), format!("\n\n{decls}")).unwrap();
+    std::fs::write(dir.join("q_mod.cppm"), format!("export module q_mod;\nexport {{\n{decls}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("q_text.cpp"), format!("\n{main}")).unwrap();
+    std::fs::write(dir.join("q_imp.cpp"), format!("import q_mod;\n{main}")).unwrap();
+
+    let text =
+        run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "q.h", "q_text.cpp"]);
+    run20(&["-x", "c++-header", "q.h", "-o", "q.pch"]);
+    let pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "q.pch",
+        "q_text.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "PCH must match textual include");
+
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "q_mod.cppm",
+        "-o",
+        "q_mod.pcm",
+    ]);
+    let bmi = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=q_mod=q_mod.pcm",
+        "q_imp.cpp",
+    ]);
+
+    let key_lines = |out: &str, file: &str| -> Vec<String> {
+        out.lines().filter(|l| l.starts_with("keys  ")).map(|l| l.replace(file, "<decl>")).collect()
+    };
+    for (label, out) in [("text", &text.stdout), ("pch", &pch.stdout), ("bmi", &bmi.stdout)] {
+        assert!(!out.contains("spec-miss "), "{label}: unexpected spec-miss\n{out}");
+        assert!(!out.contains("unaccounted-"), "{label}: unexpected unaccounted note\n{out}");
+    }
+    let text_keys = key_lines(&text.stdout, "q.h");
+    let bmi_keys = key_lines(&bmi.stdout, "q_mod.cppm");
+    assert!(!text_keys.is_empty(), "expected committed failed keys\n{}", text.stdout);
+    assert_eq!(bmi_keys, text_keys, "BMI keys must match textual include");
+}

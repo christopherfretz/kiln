@@ -9,7 +9,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::DeclName;
-use kiln_ast::types::Nns;
+use kiln_ast::types::{Nns, TypeFlags};
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecMissFrame, SpecRef,
@@ -985,10 +985,11 @@ impl Sema<'_, '_> {
         let Some(qid) = target else {
             // The template arguments of a component the definition already
             // bound failed (`::lib::id<typename C::iterator>::type`,
-            // `O::In<...>::type`): that component and every one to its left
-            // name what they named at the definition, so the attempt owes no
-            // prefix row, and the failure is the argument's own lookup row.
-            // Poisoning here dropped the attempt's key (WP-4979).
+            // `O::In<...>::type`, `decltype(mk())::template In<...>::type`):
+            // that component and every one to its left name what they named
+            // at the definition, so the attempt owes no prefix row, and the
+            // failure is the argument's own lookup row. Poisoning here dropped
+            // the attempt's key (WP-4979, WP-5007).
             if stop_loc.is_some() && !mark_unresolved && self.qualifier_chain_bound(w, prefix) {
                 return;
             }
@@ -1021,36 +1022,94 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// True when no qualifier entry of `w` can take a row from a failed
-    /// substitution of its prefix `prefix`
-    /// ([`Self::note_written_spec_qualifiers`] rows only dependent entries
-    /// and components formed again from an object's class): every written
-    /// qualifier was bound at the definition (fail-closed on a
-    /// `decltype(...)::` or splice head).
+    /// True when the failing qualifier component (immediately after `prefix`)
+    /// and every component to its left in `w`'s qualifier chain were bound at
+    /// the definition and none of `prefix` was relooked, so
+    /// [`Self::note_written_spec_qualifiers`] owes no row for the failed
+    /// component or its prefix (WP-4979, WP-5007). A `decltype(...)::` or
+    /// splice head is accepted only when the leftmost component of `prefix` is
+    /// a non-dependent, resolved scope specifier.
     fn qualifier_chain_bound(&self, w: WrittenRefId, prefix: Option<NnsId>) -> bool {
         let refs = &self.ast.written_refs;
+        let mut entries = [None; 64];
+        let mut n_entries = 0usize;
         let mut link = refs.get(w).qualifier;
-        for _ in 0..64 {
-            let QualLink::Entry(qid) = link.link() else { break };
-            let q = refs.get(qid);
-            if q.entity.is_none() || q.flags & REF_DEPENDENT != 0 {
+        while let QualLink::Entry(qid) = link.link() {
+            if n_entries == entries.len() {
                 return false;
             }
-            link = q.qualifier;
-        }
-        // A `decltype(...)::` or splice head's operand is not walked here.
-        if matches!(link.link(), QualLink::Entry(_) | QualLink::Specifier) {
-            return false;
+            entries[n_entries] = Some(qid);
+            n_entries += 1;
+            link = refs.get(qid).qualifier;
         }
         let mut cur = prefix;
-        for _ in 0..64 {
-            let Some(c) = cur else { return true };
-            if self.templ.relooked_nns.contains(&c) {
+        let mut n_prefix = 0usize;
+        let mut prefix_head = None;
+        while let Some(c) = cur {
+            if n_prefix == 64 || self.templ.relooked_nns.contains(&c) {
                 return false;
             }
+            prefix_head = Some(c);
+            n_prefix += 1;
             cur = self.ast.types.nns_prefix(c);
         }
-        false
+        let prefix_entries = match link.link() {
+            QualLink::None => {
+                if prefix_head.is_some_and(|h| matches!(self.ast.types.nns_view(h), Nns::Global)) {
+                    return false;
+                }
+                n_prefix
+            }
+            QualLink::Global => {
+                let Some(h) = prefix_head else { return false };
+                if !matches!(self.ast.types.nns_view(h), Nns::Global) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Specifier => {
+                let Some(h) = prefix_head else { return false };
+                if !self.specifier_nns_head_bound(h) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Entry(_) => return false,
+        };
+        let bound_needed = prefix_entries + 1;
+        if bound_needed > n_entries {
+            return false;
+        }
+        // `entries` is ordered right-to-left, so the leftmost `bound_needed`
+        // entries are the `prefix_entries` components to the left of the
+        // failing template-id plus that failing template-id itself.
+        entries[n_entries - bound_needed..n_entries].iter().all(|slot| {
+            let q = refs.get(slot.expect("populated entry"));
+            q.entity.is_some() && q.flags & REF_DEPENDENT == 0
+        })
+    }
+
+    /// True when `nns` is the leftmost component of a nested-name-specifier
+    /// whose head is a `QualLink::Specifier` (`decltype(...)::` or splice)
+    /// that already resolved to a non-dependent scope at definition time
+    /// (WP-5007).
+    fn specifier_nns_head_bound(&self, nns: NnsId) -> bool {
+        let types = &self.ast.types;
+        let unresolvable = TypeFlags::DEPENDENT_INSTANTIATION
+            | TypeFlags::UNEXPANDED_PACK
+            | TypeFlags::CONTAINS_ERROR
+            | TypeFlags::UNDEDUCED;
+        if types.nns_flags(nns).intersects(unresolvable) {
+            return false;
+        }
+        match types.nns_view(nns) {
+            Nns::Type { prefix: None, ty, .. } => {
+                !types.flags(ty.ty()).intersects(unresolvable)
+                    && (types.as_record(ty).is_some() || types.as_enum(ty).is_some())
+            }
+            Nns::Namespace { prefix: None, .. } | Nns::NamespaceAlias { prefix: None, .. } => true,
+            _ => false,
+        }
     }
 
     /// True when `nns` contains any still-dependent or unsubstituted
