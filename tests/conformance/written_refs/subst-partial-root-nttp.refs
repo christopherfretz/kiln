@@ -44,27 +44,32 @@
 26:30-26:34  expr  'size' -> Pack<Types<>>::size@24:57 q=26:15 in=static_assert@26:1
 keys  key=partial:PP@11:44<A *, 1> rows=1 unaccounted=0
 keys  key=partial:PP@11:44<A *, 1> place=written:nns@12:15
+keys  key=partial:PP@11:44<A *, 1> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@11:44<A *, 1> root[0]=A *
 keys  key=partial:PP@11:44<A *, 1> root[1]=1
 keys  key=partial:PP@11:44<A *, 1> root[2]=decltype(A::k)
 keys  key=partial:PP@11:44<B *, (short)2> rows=1 unaccounted=0
 keys  key=partial:PP@11:44<B *, (short)2> place=written:nns@13:15
+keys  key=partial:PP@11:44<B *, (short)2> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@11:44<B *, (short)2> root[0]=B *
 keys  key=partial:PP@11:44<B *, (short)2> root[1]=2
 keys  key=partial:PP@11:44<B *, (short)2> root[2]=decltype(B::k)
 keys  key=partial:PP@11:44<NoK *, 1> rows=1 unaccounted=0 failed
 keys  key=partial:PP@11:44<NoK *, 1> fail=sema_no_member at=11:31
 keys  key=partial:PP@11:44<NoK *, 1> place=written:nns@14:16
+keys  key=partial:PP@11:44<NoK *, 1> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@11:44<NoK *, 1> root[0]=-
 keys  key=partial:PP@11:44<NoK *, 1> root[1]=-
 keys  key=partial:PP@11:44<NoK *, 1> root[2]=failed
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> rows=0 unaccounted=0
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> place=written:nns@26:15
+keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> place=unplaced reason=unrecorded-selection
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[0]=Types<>
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[1]=<empty>
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[2]=-
 keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> rows=2 unaccounted=0
 keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> place=written:nns@25:15
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> place=unplaced reason=unrecorded-selection
 keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[0]=Types<A, B>
 keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[1]=1, 2
 keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[2]=decltype(A::k)

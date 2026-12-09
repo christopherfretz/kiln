@@ -134,7 +134,6 @@ impl Sema<'_, '_> {
             viable.push((found, m));
         }
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let mut out = None;
         if let Some(t) = target {
             if !unique {
@@ -162,9 +161,9 @@ impl Sema<'_, '_> {
         }
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
-                self.attach_selection_attempts(place, attempts);
-            } else if let Some(place) = self.expr_row_place(cond) {
+            if let Some(place) = out.and_then(|res| self.udc_performer_of_expr(res, cond)) {
+                self.attach_selection_attempts_held(place, attempts);
+            } else if let Some(place) = self.expr_row_performer(cond) {
                 self.attach_selection_attempts(place, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);
@@ -361,7 +360,6 @@ impl Sema<'_, '_> {
         let at = self.begin_loc(e);
         let pty = conv::strip_cv(self, to);
         let collecting = self.push_attempt_collector();
-        let tl_mark = self.written_token_less_len();
         let info = self.arg_info(e);
         let out = match self.try_implicit_conversion(&info, pty, IcsOptions::NONE) {
             Ics::Ambiguous { .. } => {
@@ -400,9 +398,12 @@ impl Sema<'_, '_> {
         };
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
-            if let Some(place) = self.written_udc_token_less_place_since(tl_mark) {
-                self.attach_selection_attempts(place, attempts);
-            } else if let Some(place) = self.expr_row_place(e) {
+            let udc = out.and_then(|(c, pre)| {
+                self.udc_performer_of_expr(pre, e).or_else(|| self.udc_performer_of_expr(c, e))
+            });
+            if let Some(place) = udc {
+                self.attach_selection_attempts_held(place, attempts);
+            } else if let Some(place) = self.expr_row_performer(e) {
                 self.attach_selection_attempts(place, attempts);
             } else {
                 self.propagate_selection_attempts(attempts);

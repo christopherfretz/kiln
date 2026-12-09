@@ -548,12 +548,13 @@ impl Sema<'_, '_> {
         &mut self,
         f: DeclId,
         index: u32,
-    ) -> Vec<kiln_ast::written_refs::SelectionPlace> {
-        use kiln_ast::written_refs::{SelectionPlace, TokenLessCause, TokenLessRole};
+    ) -> Vec<crate::performer::Performer> {
+        use kiln_ast::written_refs::{TokenLessCause, TokenLessRole};
         if !self.ast.written_refs.subst_keys_on() {
             return Vec::new();
         }
         let first = self.ast.first(f);
+        let head = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
         if !self.special.cmp.member_rows.contains_key(&first) {
             let len = self.ast.written_refs.token_less_len_raw();
             for i in 0..len {
@@ -577,17 +578,17 @@ impl Sema<'_, '_> {
             if row_idx != index {
                 continue;
             }
-            let place = SelectionPlace::TokenLess(tl_id);
-            if !self.ast.written_refs.is_selection_place_live(place) {
+            let perf = crate::performer::Performer::hook(tl_id, head);
+            if !perf.place().is_some_and(|p| self.ast.written_refs.is_selection_place_live(p)) {
                 continue;
             }
             let row = self.ast.written_refs.token_less(tl_id);
             if row.role == TokenLessRole::DefaultedCmpMember
                 && row.index == index
                 && matches!(row.cause, TokenLessCause::Decl(d) if self.ast.first(d) == first)
-                && !places.contains(&place)
+                && !places.contains(&perf)
             {
-                places.push(place);
+                places.push(perf);
             }
         }
         places
@@ -612,10 +613,12 @@ impl Sema<'_, '_> {
                 return;
             }
         }
-        if let Some(place) = self.decl_type_place(f) {
+        let place = self.decl_type_performer(f);
+        if place.is_placed() {
             self.attach_selection_attempts(place, attempts);
         } else {
-            self.propagate_selection_attempts(attempts);
+            let head = self.ast.decls.get(self.ast.definition(f).unwrap_or(f)).loc();
+            self.finish_decl_init_attempts(Some(f), head, attempts);
         }
     }
 }

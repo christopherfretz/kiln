@@ -695,7 +695,8 @@ impl Sema<'_, '_> {
     /// candidate, or no viable candidate).
     #[allow(
         clippy::too_many_arguments,
-        reason = "range-for op shape, operands, def-context set, and Kiln winner"
+        clippy::too_many_lines,
+        reason = "range-for op shape, operands, def-context set, and Kiln winner; one probe save/restore sequence"
     )]
     fn check_range_for_clang_divergence(
         &mut self,
@@ -751,9 +752,15 @@ impl Sema<'_, '_> {
             false
         } else {
             let prev_override = self.oper_override.take();
+            let saved_uses = self.take_pending_uses();
             let capture = self.open_capture(true);
             let failures = self.failures.get();
+            let emitted_failures = self.emitted_failures.get();
             let access_checks = self.access_checks;
+            // Defensive: unreachable today under access.rs's delay condition inside function-body instantiations.
+            let delayed_access = self.delayed_access.len();
+            let delayed_deprecations = self.delayed_deprecations.len();
+            let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
             let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
@@ -788,10 +795,15 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_pattern_nodes(pattern_nodes);
             self.key_scope_resume();
             self.lambda_mangle.end_probe(numbering, true);
+            self.delayed_typos.truncate(delayed_typos);
+            self.delayed_deprecations.truncate(delayed_deprecations);
+            self.delayed_access.truncate(delayed_access);
             self.access_checks = access_checks;
             self.failures.set(failures);
+            self.emitted_failures.set(emitted_failures);
             let held = self.close_capture(capture);
             self.refile_stash(held.serial, true);
+            self.restore_pending_uses_discarding(saved_uses);
             self.oper_override = prev_override;
             diff
         };
@@ -824,21 +836,22 @@ impl Sema<'_, '_> {
         pattern_stmt: Option<StmtId>,
         written_op: Option<OO>,
         check_clang_div: bool,
-    ) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let n = *self.ast.exprs.get(call);
         if n.is_type_dependent() {
-            return;
+            return None;
         }
         let Some((d, found)) = self.written_callee(self.ast.exprs.callee(call)) else {
-            if pattern_stmt.is_some() {
-                self.push_token_less_incomplete_oper(cause, loc, role);
-            }
-            return;
+            return if pattern_stmt.is_some() {
+                self.push_token_less_incomplete_oper(cause, loc, role)
+            } else {
+                None
+            };
         };
         let entity = Some(self.ast.first(d));
         let decision = self.resolve_token_less_spec(loc, role, index, entity, None, false);
         if decision == TokenLessSpec::Skip {
-            return;
+            return None;
         }
         let spec = decision.key();
         let op = self.ast.exprs.operator_call_op(call);
@@ -867,7 +880,7 @@ impl Sema<'_, '_> {
             let adl = (!self.is_c() && crate::overload::oper::has_nonmember_candidates(op))
                 .then(|| self.token_less_adl_set(args, n.loc()));
             let routes = Some(self.intern_empty_complete_routes(&names));
-            self.push_token_less_resolved(
+            return self.push_token_less_resolved(
                 cause,
                 loc,
                 spec,
@@ -881,7 +894,6 @@ impl Sema<'_, '_> {
                 routes,
                 flags,
             );
-            return;
         }
         let dn = DeclName::operator(op);
         let ord: Option<Vec<(DeclId, DeclId)>> = ord_set.map(|id| {
@@ -910,7 +922,7 @@ impl Sema<'_, '_> {
         );
         self.push_token_less_resolved(
             cause, loc, spec, role, index, entity, found, how, udir, adl, routes, flags,
-        );
+        )
     }
 
     /// Looks up stored definition-context ordinary lookup routes for `winner_key`
@@ -943,10 +955,10 @@ impl Sema<'_, '_> {
         cause: TokenLessCause,
         loc: Loc,
         role: TokenLessRole,
-    ) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
         if decision == TokenLessSpec::Skip {
-            return;
+            return None;
         }
         let names = match role {
             TokenLessRole::RangeNe => self.oper_lookup_names(OO::ExclaimEqual, true),
@@ -968,7 +980,7 @@ impl Sema<'_, '_> {
             None,
             routes,
             0,
-        );
+        )
     }
 
     /// Records an operator expression `e` (overloaded call, rewritten
@@ -984,7 +996,6 @@ impl Sema<'_, '_> {
         ord_set: Option<OperSetId>,
         pattern_stmt: Option<StmtId>,
     ) {
-        let tl_mark = self.written_token_less_len();
         let mut attempts = self.take_expr_attempts(e);
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
@@ -996,22 +1007,20 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
             return;
         }
-        match n.kind() {
-            ExprKind::CXXOperatorCallExpr => {
-                self.record_token_less_oper_call(
-                    cause,
-                    loc,
-                    role,
-                    0,
-                    x,
-                    0,
-                    None,
-                    ord_set,
-                    pattern_stmt,
-                    None,
-                    true,
-                );
-            }
+        let pushed_id = match n.kind() {
+            ExprKind::CXXOperatorCallExpr => self.record_token_less_oper_call(
+                cause,
+                loc,
+                role,
+                0,
+                x,
+                0,
+                None,
+                ord_set,
+                pattern_stmt,
+                None,
+                true,
+            ),
             ExprKind::CXXRewrittenBinaryOperator => {
                 let written_op =
                     crate::overload::oper::binary_oper(self.ast.exprs.rewritten_written(x).0);
@@ -1019,7 +1028,7 @@ impl Sema<'_, '_> {
                     self.written_rewritten_calls(x, n.loc())
                 {
                     let flags = REF_REWRITTEN | if reversed { REF_REVERSED } else { 0 };
-                    self.record_token_less_oper_call(
+                    let id1 = self.record_token_less_oper_call(
                         cause,
                         loc,
                         role,
@@ -1032,7 +1041,7 @@ impl Sema<'_, '_> {
                         written_op,
                         true,
                     );
-                    if let Some(c) = second {
+                    let id2 = second.and_then(|c| {
                         self.record_token_less_oper_call(
                             cause,
                             loc,
@@ -1045,10 +1054,13 @@ impl Sema<'_, '_> {
                             pattern_stmt,
                             None,
                             false,
-                        );
-                    }
+                        )
+                    });
+                    id2.or(id1)
                 } else if pattern_stmt.is_some() {
-                    self.push_token_less_incomplete_oper(cause, loc, role);
+                    self.push_token_less_incomplete_oper(cause, loc, role)
+                } else {
+                    None
                 }
             }
             ExprKind::BinaryOperator => {
@@ -1062,7 +1074,9 @@ impl Sema<'_, '_> {
                 let overloadable = self.overloadable_operand(l) || self.overloadable_operand(r);
                 if overloadable || pattern_stmt.is_some() {
                     let decision = self.resolve_token_less_spec(loc, role, 0, None, None, false);
-                    if decision != TokenLessSpec::Skip {
+                    if decision == TokenLessSpec::Skip {
+                        None
+                    } else {
                         let spec = decision.key();
                         if pattern_stmt.is_some() && overloadable {
                             self.check_range_for_clang_divergence(
@@ -1094,8 +1108,10 @@ impl Sema<'_, '_> {
                             adl,
                             routes,
                             0,
-                        );
+                        )
                     }
+                } else {
+                    None
                 }
             }
             ExprKind::UnaryOperator => {
@@ -1106,7 +1122,9 @@ impl Sema<'_, '_> {
                     if overloadable || pattern_stmt.is_some() {
                         let decision =
                             self.resolve_token_less_spec(loc, role, 0, None, None, false);
-                        if decision != TokenLessSpec::Skip {
+                        if decision == TokenLessSpec::Skip {
+                            None
+                        } else {
                             let spec = decision.key();
                             if pattern_stmt.is_some() && overloadable {
                                 self.check_range_for_clang_divergence(
@@ -1136,25 +1154,31 @@ impl Sema<'_, '_> {
                                 adl,
                                 routes,
                                 0,
-                            );
+                            )
                         }
+                    } else {
+                        None
                     }
                 } else if pattern_stmt.is_some() {
-                    self.push_token_less_incomplete_oper(cause, loc, role);
+                    self.push_token_less_incomplete_oper(cause, loc, role)
+                } else {
+                    None
                 }
             }
             _ => {
                 if pattern_stmt.is_some() {
-                    self.push_token_less_incomplete_oper(cause, loc, role);
+                    self.push_token_less_incomplete_oper(cause, loc, role)
+                } else {
+                    None
                 }
             }
-        }
+        };
         if !attempts.is_empty() {
-            if let Some(place) = self
-                .written_token_less_place_since(tl_mark, |r| r == role)
-                .or_else(|| self.existing_token_less_place(loc, role))
+            if let Some(perf) = pushed_id
+                .map(|id| crate::performer::Performer::hook(id, loc))
+                .or_else(|| self.existing_token_less_performer(loc, role))
             {
-                self.attach_selection_attempts(place, attempts);
+                self.attach_selection_attempts(perf, attempts);
             } else {
                 self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
                 if attempts.is_empty() {
@@ -1242,8 +1266,8 @@ impl Sema<'_, '_> {
             }
             let is_enclosing = tl.spec.is_none()
                 || self.is_enclosing_token_less_spec(spec, self.ast.first(tl.spec.unwrap()));
-            if is_enclosing {
-                enclosing_places.push(kiln_ast::written_refs::SelectionPlace::TokenLess(id));
+            if is_enclosing && let Some(p) = crate::performer::Performer::hook(id, loc).place() {
+                enclosing_places.push(p);
             }
         }
         if enclosing_places.is_empty() {
@@ -1253,59 +1277,6 @@ impl Sema<'_, '_> {
             let places = self.ast.written_refs.subst_attempt_places(a.key());
             !enclosing_places.iter().any(|p| places.contains(p))
         });
-    }
-
-    /// Finds an existing live `TokenLess` row at `(loc, role)` belonging to the
-    /// current home (used when `resolve_token_less_spec` skipped a duplicate row).
-    pub(crate) fn existing_token_less_place(
-        &self,
-        loc: Loc,
-        role: TokenLessRole,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        self.existing_token_less_place_matching(loc, role, None)
-    }
-
-    /// Indexed twin of [`Self::existing_token_less_place`] for roles carrying a
-    /// 0-based ordinal (`index`).
-    pub(crate) fn existing_token_less_place_indexed(
-        &self,
-        loc: Loc,
-        role: TokenLessRole,
-        index: u32,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        self.existing_token_less_place_matching(loc, role, Some(index))
-    }
-
-    fn existing_token_less_place_matching(
-        &self,
-        loc: Loc,
-        role: TokenLessRole,
-        index: Option<u32>,
-    ) -> Option<kiln_ast::written_refs::SelectionPlace> {
-        if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let home = self.selection_home();
-        let len = self.ast.written_refs.token_less_len_raw();
-        for i in (0..len).rev() {
-            let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if tl.loc != loc || tl.role != role || index.is_some_and(|idx| tl.index != idx) {
-                continue;
-            }
-            let home_ok = match home {
-                crate::written_keys::SelectionHome::Unit => tl.spec.is_none(),
-                crate::written_keys::SelectionHome::Entity { entity, synth_class } => {
-                    tl.spec.is_some_and(|s| self.ast.first(s) == entity)
-                        || (synth_class.is_some() && tl.spec.is_none())
-                }
-                crate::written_keys::SelectionHome::Key(_) => true,
-                crate::written_keys::SelectionHome::Exempt(_) => false,
-            };
-            if home_ok {
-                return Some(kiln_ast::written_refs::SelectionPlace::TokenLess(id));
-            }
-        }
-        None
     }
 
     // -- 1. Range-for (§18.15.2) ---------------------------------------------
@@ -1335,8 +1306,9 @@ impl Sema<'_, '_> {
         inc: Option<ExprId>,
         deref: Option<ExprId>,
         ord_set: Option<OperSetId>,
-    ) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let cause = TokenLessCause::Stmt(pattern_stmt.unwrap_or(stmt));
+        let mut begin_id = None;
         if is_array {
             for (role, label) in
                 [(TokenLessRole::RangeBegin, "begin"), (TokenLessRole::RangeEnd, "end")]
@@ -1347,7 +1319,7 @@ impl Sema<'_, '_> {
                 }
                 let dn = DeclName::ident(self.intern(label));
                 let routes = Some(self.intern_empty_complete_routes(&[dn]));
-                self.push_token_less_resolved(
+                let id = self.push_token_less_resolved(
                     cause,
                     loc,
                     decision.key(),
@@ -1361,6 +1333,9 @@ impl Sema<'_, '_> {
                     routes,
                     0,
                 );
+                if role == TokenLessRole::RangeBegin {
+                    begin_id = id;
+                }
             }
         } else {
             for (role, label, call) in [
@@ -1524,10 +1499,13 @@ impl Sema<'_, '_> {
                         0,
                     )
                 };
+                if role == TokenLessRole::RangeBegin {
+                    begin_id = tl_id;
+                }
                 if !attempts.is_empty() {
                     if let Some(id) = tl_id {
                         self.attach_selection_attempts(
-                            kiln_ast::written_refs::SelectionPlace::TokenLess(id),
+                            crate::performer::Performer::hook(id, loc),
                             attempts,
                         );
                     } else {
@@ -1566,12 +1544,17 @@ impl Sema<'_, '_> {
                 pattern_stmt,
             );
         }
+        begin_id
     }
 
     // -- 2. Structured bindings (§18.15.2) -----------------------------------
 
     /// Records `std::tuple_size<E>` for structured binding `v`.
-    pub(crate) fn note_token_less_tuple_size(&mut self, v: DeclId, spec_class: DeclId) {
+    pub(crate) fn note_token_less_tuple_size(
+        &mut self,
+        v: DeclId,
+        spec_class: DeclId,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let loc = self.ast.decls.get(v).loc();
         let entity = self.ast.first(spec_class);
         let found = self
@@ -1591,11 +1574,16 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        );
+        )
     }
 
     /// Records `std::tuple_element<I, E>` for structured binding `v` at index `i`.
-    pub(crate) fn note_token_less_tuple_element(&mut self, v: DeclId, i: u32, spec_class: DeclId) {
+    pub(crate) fn note_token_less_tuple_element(
+        &mut self,
+        v: DeclId,
+        i: u32,
+        spec_class: DeclId,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let loc = self.ast.decls.get(v).loc();
         let entity = self.ast.first(spec_class);
         let found = self
@@ -1615,7 +1603,7 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        );
+        )
     }
 
     /// Records `get<I>` (member or ADL) for structured binding `v` at index `i`.
@@ -1627,21 +1615,19 @@ impl Sema<'_, '_> {
         member_get: bool,
         arg: ExprId,
         arg_loc: Loc,
-    ) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let loc = self.ast.decls.get(v).loc();
         let c = self.written_oper_peel(call);
         if !matches!(self.ast.exprs.get(c).kind(), ExprKind::CallExpr | ExprKind::CXXMemberCallExpr)
         {
-            return;
+            return None;
         }
-        let Some((d, found)) = self.written_callee(self.ast.exprs.callee(c)) else {
-            return;
-        };
+        let (d, found) = self.written_callee(self.ast.exprs.callee(c))?;
         let entity = Some(self.ast.first(d));
         let decision =
             self.resolve_token_less_spec(loc, TokenLessRole::Get, i, entity, None, false);
         if decision == TokenLessSpec::Skip {
-            return;
+            return None;
         }
         let spec = decision.key();
         let dn = DeclName::ident(self.intern("get"));
@@ -1671,7 +1657,7 @@ impl Sema<'_, '_> {
             adl,
             routes,
             0,
-        );
+        )
     }
 
     /// Records built-in structured binding (array, vector, complex, aggregate)
@@ -1720,7 +1706,7 @@ impl Sema<'_, '_> {
         } else {
             self.ast.spec_info(f).map(|(_, i)| self.ast.first(i.template)).filter(|&t| t != entity)
         };
-        self.push_token_less_row(
+        let id = self.push_token_less_row(
             TokenLessCause::Expr(cast),
             loc,
             TokenLessRole::ConversionFunction,
@@ -1732,7 +1718,11 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        )
+        );
+        if let Some(tl) = id {
+            self.note_expr_token_less(cast, tl, true);
+        }
+        id
     }
 
     /// Records an implicit converting constructor call (`cause` is either the
@@ -1749,7 +1739,7 @@ impl Sema<'_, '_> {
         let ctor = self.ast.exprs.constructor(ctor_expr);
         let loc = self.ast.exprs.get(cause_expr).loc();
         let (entity, found) = self.written_fn_found(ctor);
-        self.push_token_less_row(
+        let id = self.push_token_less_row(
             TokenLessCause::Expr(cause_expr),
             loc,
             TokenLessRole::ConvertingCtor,
@@ -1761,12 +1751,20 @@ impl Sema<'_, '_> {
             None,
             0,
             None,
-        )
+        );
+        if let Some(tl) = id {
+            self.note_expr_token_less(cause_expr, tl, true);
+        }
+        id
     }
 
     /// Records a built-in implicit standard conversion `cast` at `loc`.
-    pub(crate) fn note_token_less_builtin_conv(&mut self, cast: ExprId, loc: Loc) {
-        self.push_token_less_row(
+    pub(crate) fn note_token_less_builtin_conv(
+        &mut self,
+        cast: ExprId,
+        loc: Loc,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        let id = self.push_token_less_row(
             TokenLessCause::Expr(cast),
             loc,
             TokenLessRole::BuiltinConversion,
@@ -1779,6 +1777,10 @@ impl Sema<'_, '_> {
             0,
             None,
         );
+        if let Some(tl) = id {
+            self.note_expr_token_less(cast, tl, false);
+        }
+        id
     }
 
     /// Records a conditional-operator arm copy/unification conversion
@@ -1820,6 +1822,216 @@ impl Sema<'_, '_> {
             0,
             None,
         )
+    }
+
+    /// Records a `DeclInit` token-less row at `loc` (declarator-id, `[` of a
+    /// structured binding, or `:` of a range-for/expansion head) when
+    /// `-fkiln-written-ref-keys` is enabled.
+    pub(crate) fn note_token_less_decl_init_in(
+        &mut self,
+        decl: Option<DeclId>,
+        loc: Loc,
+        override_spec: Option<DeclId>,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() || !loc.is_valid()
+        {
+            return None;
+        }
+        let cause = match decl {
+            Some(d) => TokenLessCause::Decl(self.ast.first(d)),
+            None => TokenLessCause::None,
+        };
+        self.push_token_less_row(
+            cause,
+            loc,
+            TokenLessRole::DeclInit,
+            0,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            0,
+            override_spec,
+        )
+    }
+
+    /// Attaches `attempts` raised during initialization, deduction, or
+    /// completion of a declaration without a written type specifier to its
+    /// `DeclInit` token-less row at `loc` (creating the row on demand when
+    /// `-fkiln-written-ref-keys` is enabled).
+    pub fn finish_decl_init_attempts(
+        &mut self,
+        decl: Option<DeclId>,
+        loc: Loc,
+        mut attempts: crate::written_keys::AttemptBuf,
+    ) {
+        use crate::performer::Performer;
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_perf = self
+            .note_token_less_decl_init_in(decl, loc, None)
+            .map(|id| Performer::hook(id, loc))
+            .or_else(|| self.existing_token_less_performer(loc, TokenLessRole::DeclInit));
+        if tl_perf.is_none() {
+            self.retain_unlinked_for_enclosing_token_less(
+                loc,
+                TokenLessRole::DeclInit,
+                &mut attempts,
+            );
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_perf = tl_perf.or_else(|| {
+            let spec = self.written_spec_key()?;
+            self.note_token_less_decl_init_in(decl, loc, Some(spec))
+                .map(|id| Performer::hook(id, loc))
+        });
+        if let Some(perf) = tl_perf {
+            self.attach_selection_attempts(perf, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
+    /// Records a `LambdaCapture` token-less row for capture `index` at `loc`
+    /// (the capture name for explicit captures, or the capture-default for
+    /// implicit captures) when `-fkiln-written-ref-keys` is enabled.
+    pub(crate) fn note_token_less_lambda_capture(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        self.note_token_less_lambda_capture_with_spec(cause, loc, index, None, false)
+    }
+
+    /// Like [`Self::note_token_less_lambda_capture`], used lazily when a
+    /// closure's implicit special member raises an attempt on a capture field
+    /// that had no attempts during capture initialization.
+    pub(crate) fn note_token_less_lambda_capture_in_special(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+        enclosing_spec: Option<DeclId>,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        self.note_token_less_lambda_capture_with_spec(cause, loc, index, enclosing_spec, true)
+    }
+
+    fn note_token_less_lambda_capture_with_spec(
+        &mut self,
+        cause: TokenLessCause,
+        loc: Loc,
+        index: u32,
+        enclosing_spec: Option<DeclId>,
+        in_special: bool,
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || !loc.is_valid()
+            || (!in_special && self.in_implicit_special_def())
+        {
+            return None;
+        }
+        let spec = if in_special {
+            enclosing_spec
+        } else {
+            let non_transparent = self.inst.stack.frames.iter().any(|f| {
+                !matches!(
+                    f.kind,
+                    crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::LambdaSubstitution
+                )
+            });
+            if !non_transparent && self.ast.written_refs.spec_key().is_none() {
+                None
+            } else {
+                Some(self.written_spec_key()?)
+            }
+        };
+        self.push_token_less_resolved(
+            cause,
+            loc,
+            spec,
+            TokenLessRole::LambdaCapture,
+            index,
+            None,
+            None,
+            RefLookup::None,
+            None,
+            None,
+            None,
+            0,
+        )
+    }
+
+    /// Attaches `attempts` to an on-demand `role` token-less row at `loc`
+    /// (creating the row only when `-fkiln-written-ref-keys` is enabled and
+    /// `attempts` is non-empty). Used for `DecltypeScope`, `ReturnInit`,
+    /// `TypeQuery`, `ThrowInit`, and `NewInit` (spec/ast.md §18.14.12, §18.15.2).
+    pub fn finish_token_less_site_attempts(
+        &mut self,
+        loc: Loc,
+        role: TokenLessRole,
+        mut attempts: crate::written_keys::AttemptBuf,
+    ) {
+        use crate::performer::Performer;
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let emit = |s: &mut Self, override_spec: Option<DeclId>| {
+            if !s.records_written_refs() || !s.ast.written_refs.subst_keys_on() || !loc.is_valid() {
+                return None;
+            }
+            s.push_token_less_row(
+                TokenLessCause::None,
+                loc,
+                role,
+                0,
+                None,
+                None,
+                RefLookup::None,
+                None,
+                None,
+                0,
+                override_spec,
+            )
+            .map(|id| Performer::hook(id, loc))
+        };
+        let tl_perf = emit(self, None).or_else(|| self.existing_token_less_performer(loc, role));
+        if tl_perf.is_none() {
+            self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
+        }
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        let tl_perf = tl_perf.or_else(|| {
+            let spec = self.written_spec_key()?;
+            emit(self, Some(spec))
+        });
+        if let Some(perf) = tl_perf {
+            self.attach_selection_attempts(perf, attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
+    /// Attaches `attempts` raised while completing a `decltype(e)::` or
+    /// `template [: r :]<args>::` nested-name-specifier to a `DecltypeScope`
+    /// token-less row at `loc` (the `decltype` or `template` keyword).
+    pub fn finish_decltype_scope_attempts(
+        &mut self,
+        loc: Loc,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        self.finish_token_less_site_attempts(loc, TokenLessRole::DecltypeScope, attempts);
     }
 
     // -- 4. new / delete (§18.15.2) ------------------------------------------
@@ -1964,15 +2176,24 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// Records a promise/awaiter member call for `cause`/`role`.
+    /// Records a promise/awaiter member call for `cause`/`role`, attaching any
+    /// stashed selection attempts from `call` to the recorded row.
     pub(crate) fn note_token_less_coro_member(
         &mut self,
         cause: TokenLessCause,
         loc: Loc,
         role: TokenLessRole,
         call: ExprId,
-    ) {
-        if let Some((d, found)) = self.coro_call_target(call) {
+    ) -> Option<kiln_ast::written_refs::TokenLessId> {
+        let mut attempts = self.take_expr_attempts(call);
+        let peeled = self.written_oper_peel(call);
+        if peeled != call {
+            let more = self.take_expr_attempts(peeled);
+            if !more.is_empty() {
+                self.merge_attempts(&mut attempts, more);
+            }
+        }
+        let id = if let Some((d, found)) = self.coro_call_target(call) {
             self.push_token_less_row(
                 cause,
                 loc,
@@ -1985,8 +2206,21 @@ impl Sema<'_, '_> {
                 None,
                 0,
                 None,
-            );
+            )
+        } else {
+            None
+        };
+        if !attempts.is_empty() {
+            let perf = id
+                .map(|tl| crate::performer::Performer::hook(tl, loc))
+                .or_else(|| self.existing_token_less_performer(loc, role));
+            if let Some(perf) = perf {
+                self.attach_selection_attempts(perf, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
+        id
     }
 
     /// Records `OperatorCoAwait` (or built-in when none applies) plus

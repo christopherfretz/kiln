@@ -377,7 +377,7 @@ impl Parser<'_, '_> {
     /// an error (the `:]` is consumed when present).
     pub(crate) fn parse_splice_specifier(&mut self) -> Option<(ExprId, Loc)> {
         let open = self.bump().span.lo;
-        let e = self.with_greater_op(true, Self::parse_constant_expr);
+        let e = self.without_base_type_name(|p| p.with_greater_op(true, Self::parse_constant_expr));
         let close = self.expect_closing(Punct::SpliceClose, Punct::SpliceOpen, open);
         Some((e?, close))
     }

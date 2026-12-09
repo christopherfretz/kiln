@@ -187,7 +187,7 @@ impl Sema<'_, '_> {
                 return None;
             }
         };
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_const(c, EvalContext::converted(at)) {
             Ok(v) => {
                 let rej = self.last_eval_rejected();
@@ -299,6 +299,12 @@ impl Sema<'_, '_> {
         t: QualType,
         at: Loc,
     ) -> Option<QualType> {
+        let place = (!self.has_open_declared_performer())
+            .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead));
+        self.with_selection_place(place, |s| s.check_specified_exception_type_inner(t, at))
+    }
+
+    fn check_specified_exception_type_inner(&mut self, t: QualType, at: Loc) -> Option<QualType> {
         let t = if self.ast.types.is_array(t) {
             conv::array_decayed(self, t)
         } else if self.ast.types.is_function(t) {
@@ -349,9 +355,19 @@ impl Sema<'_, '_> {
     /// unless the unevaluated operand `e` is potentially-throwing
     /// ([except.spec]/6; see [`Sema::can_throw`]). `rparen` is the `)`.
     pub fn act_on_noexcept_expr(&mut self, e: ExprId, loc: Loc, rparen: Loc) -> ExprId {
+        let e = self.resolve_single_overload_candidate(e);
         // [expr.ref]/7.3.2: a bound member function (or builtin function)
         // operand can only be called (clang's `CheckPlaceholderExpr`).
-        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_builtin_fn_use(e) {
+        // A function template-id naming a non-addressable `std` builtin is
+        // accepted in `noexcept(...)` (clang does not re-run placeholder
+        // checking after resolving the single template specialization).
+        let skip_std_tid = self.ovl.template_id_refs.contains_key(&self.ignore_parens(e))
+            && self.is_non_addressable_std_fn_ref(e);
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || (!skip_std_tid && self.check_builtin_fn_use(e))
+            || self.check_overload_use(e)
+        {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);
@@ -1126,7 +1142,7 @@ impl Sema<'_, '_> {
                     // Substitution keeps each requirement's lexical body
                     // for closures formed while checking it.
                     let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
-                    let e = sub.expr(expr);
+                    let e = sub.constant_operand(expr);
                     sub.sema.ctx = saved_ctx;
                     let at = sub.sema.ast.exprs.get(expr).loc();
                     let start = sub.sema.begin_loc(expr);
@@ -1232,6 +1248,32 @@ impl Sema<'_, '_> {
     }
 
     fn build_throw(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| s.build_throw_inner(operand, loc));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                let udc = operand.and_then(|orig| {
+                    (self.ast.exprs.get(res).kind() == ExprKind::CXXThrowExpr).then(|| {
+                        let thrown = self.ast.exprs.throw_operand(res)?;
+                        self.udc_performer_of_expr(thrown, orig)
+                    })?
+                });
+                if let Some(udc) = udc {
+                    self.attach_selection_attempts_held(udc, attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        loc,
+                        kiln_ast::written_refs::TokenLessRole::ThrowInit,
+                        attempts,
+                    );
+                }
+            }
+        }
+        res
+    }
+
+    fn build_throw_inner(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
         let Some(e) = operand else {
             return self.builder().throw_expr(None, QualType::VOID, loc);
         };

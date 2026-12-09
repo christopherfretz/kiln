@@ -401,6 +401,9 @@ impl Sema<'_, '_> {
         {
             return Ok(PatternMemInitId::Member(m));
         }
+        if self.diagnose_ambiguous_name(name, None, info.loc) {
+            return Err(PatternMemInitId::Ident(name));
+        }
         let ty = match self.mem_init_class_member_type(def, name) {
             Some(ty) => Some(ty),
             None => match self.classify_name(name, None) {
@@ -672,11 +675,7 @@ impl Sema<'_, '_> {
             m
         };
         let fty = self.ast.decls.get(field).ty().unwrap_or(QualType::ERROR);
-        let field_place = if self.current_selection_place().is_none() {
-            self.decl_type_place(field)
-        } else {
-            None
-        };
+        let field_place = self.performer_from_type_head(info.head);
         self.ctor_entity = Some((InitEntity::Field(field), ConstructionKind::Complete));
         let e = self.with_selection_place(field_place, |s| {
             s.with_init_entity(crate::init::entity::MEMBER, |s| s.mem_init_value(fty, info))

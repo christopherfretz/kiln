@@ -682,7 +682,8 @@ impl Sema<'_, '_> {
         if let Some(&l) = self.constexpr_begin_locs.get(&s) {
             let _ = self.constexpr_begin_locs.insert(f, l);
         }
-        if let Some(place) = self.decl_type_place(s) {
+        let place = self.decl_type_performer(s);
+        if place.is_placed() {
             self.note_decl_type_place(f, Some(place));
         }
         let sfirst = self.ast.first(s);

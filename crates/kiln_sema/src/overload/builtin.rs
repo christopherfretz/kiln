@@ -887,7 +887,7 @@ impl Sema<'_, '_> {
         b: u32,
         ops: [ExprId; 2],
         arm_attempts: &mut [crate::written_keys::AttemptBuf; 2],
-    ) -> (Option<[ExprId; 2]>, [Option<kiln_ast::written_refs::SelectionPlace>; 2]) {
+    ) -> (Option<[ExprId; 2]>, [Option<crate::performer::Performer>; 2]) {
         let cand = set.cand(b);
         let mut out = ops;
         let mut places = [None, None];
@@ -907,9 +907,7 @@ impl Sema<'_, '_> {
                             if collecting { self.pop_attempt_collector() } else { Vec::new() };
                         self.merge_attempts(&mut arm_attempts[i], got);
                         if keys_on && self.ast.written_refs.token_less_len_raw() > tl_mark {
-                            places[i] = self
-                                .written_udc_token_less_place_since(tl_mark)
-                                .or_else(|| self.written_any_token_less_place_since(tl_mark));
+                            places[i] = self.token_less_performer_of_expr(out[i], Some(e));
                         }
                     }
                 }

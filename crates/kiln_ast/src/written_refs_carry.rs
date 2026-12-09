@@ -128,8 +128,13 @@ pub struct WrittenRefsSection {
     /// by `(place, key)` (§18.14.12, WP-4790).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
     /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key,
-    /// strictly sorted by `SubstKeyId` (§18.14.12, WP-4790 D2–D4).
-    subst_place_incomplete: Vec<(SubstKeyId, PlaceIncomplete)>,
+    /// strictly sorted by `SubstKeyId`, stored as raw wire bytes so unknown
+    /// reason tags fail closed to [`PlaceIncomplete::Unplaced`] (§18.14.12,
+    /// WP-4790).
+    subst_place_incomplete: Vec<(SubstKeyId, u8)>,
+    /// Carried AST/token head locations for pattern-place nodes, strictly
+    /// sorted by `PatternNode` (§18.14.12, WP-4790).
+    subst_pattern_heads: Vec<(PatternNode, Loc)>,
     /// Sorted.
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
@@ -296,7 +301,12 @@ impl WrittenRefs {
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_place_attempts,
-            subst_place_incomplete: self.sorted_place_incomplete(),
+            subst_place_incomplete: self
+                .sorted_place_incomplete()
+                .into_iter()
+                .map(|(k, r)| (k, r as u8))
+                .collect(),
+            subst_pattern_heads: self.sorted_pattern_heads(),
             expanded_nodes: {
                 let mut v: Vec<PatternNode> = self.subst.expanded_nodes.iter().copied().collect();
                 v.sort_unstable();
@@ -541,8 +551,18 @@ impl WrittenRefs {
                 return Err("a place-incomplete flag names a non-attempt key kind");
             }
         }
-        let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> =
-            s.subst_place_incomplete.drain(..).collect();
+        let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> = s
+            .subst_place_incomplete
+            .drain(..)
+            .map(|(k, b)| (k, PlaceIncomplete::from_u8_fail_closed(b)))
+            .collect();
+        if !s.keys_on && !s.subst_pattern_heads.is_empty() {
+            return Err("pattern head locations present while substitution keys are off");
+        }
+        if !s.subst_pattern_heads.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("pattern head locations out of order or duplicate");
+        }
+        let pattern_heads: FxHashMap<PatternNode, Loc> = s.subst_pattern_heads.drain(..).collect();
         let attempt_keys = u32::try_from(
             s.subst_keys
                 .iter()
@@ -591,8 +611,11 @@ impl WrittenRefs {
             attempts_by_place,
             places_by_attempt,
             key_place_incomplete,
+            pattern_heads,
             rejected_attempt_links: Vec::new(),
+            misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),
+            written_rows_under_declared_performer: 0,
         })
     }
 
@@ -3505,12 +3528,17 @@ mod tests {
         });
         check_bad("place-incomplete out of order", &|s| s.subst_place_incomplete.swap(0, 1));
         check_bad("place-incomplete non-attempt key", &|s| {
-            s.subst_place_incomplete = vec![(alias_key, PlaceIncomplete::Unplaced)];
+            s.subst_place_incomplete = vec![(alias_key, PlaceIncomplete::Unplaced as u8)];
         });
         check_bad("place-incomplete out-of-range key", &|s| {
             s.subst_place_incomplete =
-                vec![(SubstKeyId::from_index(99), PlaceIncomplete::Unplaced)];
+                vec![(SubstKeyId::from_index(99), PlaceIncomplete::Unplaced as u8)];
         });
+        // Unknown reason byte in a PCH snapshot fails closed to `Unplaced`.
+        let mut unknown_reason = section.clone();
+        unknown_reason.subst_place_incomplete = vec![(ded_key, 250)];
+        let decoded = WrittenRefs::from_section(unknown_reason, true).unwrap();
+        assert_eq!(decoded.subst_place_incomplete(ded_key), Some(PlaceIncomplete::Unplaced));
     }
 
     #[test]

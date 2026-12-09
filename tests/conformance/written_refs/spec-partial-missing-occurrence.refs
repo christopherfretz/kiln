@@ -25,9 +25,11 @@
 keys  key=partial:F@15:26<A, void> rows=2 unaccounted=0 failed
 keys  key=partial:F@15:26<A, void> fail=sema_typename_nested_not_found at=15:66
 keys  key=partial:F@15:26<A, void> place=written:template@18:1
+keys  key=partial:F@15:26<A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:F@15:26<A, void> root[0]=A
 keys  key=partial:F@15:26<A, void> root[1]=failed
 keys  key=partial:P@8:26<A, void> rows=1 unaccounted=0
 keys  key=partial:P@8:26<A, void> place=written:template@12:1
+keys  key=partial:P@8:26<A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@8:26<A, void> root[0]=A
 keys  key=partial:P@8:26<A, void> root[1]=Void<typename A::type>

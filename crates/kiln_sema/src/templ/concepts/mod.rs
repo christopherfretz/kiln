@@ -143,6 +143,12 @@ pub struct ConceptState {
     /// type-constraint, where a list error found when a non-dependent
     /// initializer is deduced in a template points (WP-1629).
     pub(crate) placeholder_arg_locs: FxHashMap<DeclId, Vec<Loc>>,
+    /// The `auto` / `decltype(auto)` location of a dependent `CXXNewExpr`
+    /// with a constrained placeholder (`new C<T> auto(...)`), so template
+    /// instantiation reports type-constraint argument-list errors at the
+    /// placeholder keyword while satisfaction errors point at the
+    /// type-constraint (`NewExtra::type_loc`).
+    pub(crate) new_auto_locs: FxHashMap<ExprId, Loc>,
     /// The requires-expressions a partial substitution left as their
     /// pattern ([`DeferredRequires`]), by the copy it returned.
     pub(crate) deferred_requires: FxHashMap<ExprId, DeferredRequires>,

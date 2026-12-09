@@ -168,6 +168,10 @@ pub struct Parser<'a, 'sm> {
     /// The role of [`Parser::wname`] when it is not the site's own: a
     /// member named after `.template` is a template name (§18.4).
     pub(crate) wname_role: Option<kiln_ast::written_refs::RefRole>,
+    /// Selection attempts raised by the current member-access sema call
+    /// (never by parsing qualifiers or template arguments), attached to the
+    /// member's recorded `WrittenRef` in `with_written_name`.
+    pub(crate) wname_attempts: kiln_sema::AttemptBuf,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -198,6 +202,9 @@ pub struct Parser<'a, 'sm> {
     pub(crate) tag_link: RefQualifier,
     /// The written-reference mark taken before that qualifier.
     pub(crate) tag_mark: Option<kiln_ast::written_refs::RefMark>,
+    /// The `template` keyword consumed before a class-template-id tag
+    /// (`struct A<int>::template Inner<int>`).
+    pub(crate) tag_template_kw: Option<Span>,
     /// The template parameter the last template-parameter parsed
     /// declared (spec/ast.md §19).
     pub(crate) ext_tparam: Option<DeclId>,
@@ -210,7 +217,7 @@ pub struct Parser<'a, 'sm> {
     /// its first inner token and of its `)`. A function template-id that
     /// is the whole of it stays an overload set for the call to resolve
     /// ([`Parser::template_id_is_callee`]).
-    pub(crate) paren_callee: Option<(usize, usize)>,
+    pub(crate) paren_callee: Option<(usize, usize, bool)>,
     /// The `(` of a C-style cast's parenthesized operand for the next
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
@@ -267,6 +274,9 @@ pub struct Parser<'a, 'sm> {
     /// a dependent qualified name there has always been a type, so no
     /// pre-C++20 implicit-`typename` warning is given.
     pub(crate) base_type_name: bool,
+    /// Specifically a base-specifier's class-name (not a mem-initializer):
+    /// lookup is type-only ([class.derived.general]/2).
+    pub(crate) base_specifier: bool,
     /// The parameter-declaration whose decl-specifier-seq is being parsed
     /// is the first of a declarator clang disambiguates tentatively
     /// (`Some(true)`) or another one (`Some(false)`); `None` outside one.
@@ -572,6 +582,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             expr_invalid: false,
             wname: None,
             wname_role: None,
+            wname_attempts: Vec::new(),
             nns_link: RefQualifier::NONE,
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
@@ -581,6 +592,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_tag_qual: Loc::INVALID,
             tag_link: RefQualifier::NONE,
             tag_mark: None,
+            tag_template_kw: None,
             ext_tparam: None,
             cast_paren_list: None,
             paren_callee: None,
@@ -598,6 +610,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: None,
             param_typename: ParamTypename::Implicit,
             base_type_name: false,
+            base_specifier: false,
             param_recovery: None,
             next_tag_site: None,
             parsing_alias_template_rhs: false,
@@ -987,6 +1000,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             expr_invalid: _,
             wname: _,
             wname_role: _,
+            wname_attempts: _,
             nns_link: _,
             nns_last_loc: _,
             member_ref_mark: _,
@@ -996,6 +1010,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_tag_qual: _,
             tag_link: _,
             tag_mark: _,
+            tag_template_kw: _,
             ext_tparam: _,
             cast_paren_list: _,
             paren_callee: _,
@@ -1013,6 +1028,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             type_id_attrs: _,
             param_typename: _,
             base_type_name: _,
+            base_specifier: _,
             param_recovery: _,
             next_tag_site: _,
             parsing_alias_template_rhs: _,
@@ -2738,8 +2754,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return false;
             }
             let require_complete = !self.peek_is(1, Punct::Star);
+            let collecting = self.s.push_attempt_collector();
             let qual =
                 ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
+            if collecting {
+                let attempts = self.s.pop_attempt_collector();
+                self.s.finish_decltype_scope_attempts(loc, attempts);
+            }
             let link = self.s.ast.written_refs.specifier_link(loc);
             self.set_decltype_scope_link(qual, loc, link);
             return true;
@@ -2763,7 +2784,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.set_decltype_scope_link(qual, loc, link);
             return true;
         }
-        let (ty, link) = if self.ident().is_some() {
+        let is_pack_index = self.ident().is_some();
+        let (ty, link) = if is_pack_index {
             self.parse_pack_index_scope(loc)
         } else {
             let ty = self.parse_decltype_specifier().1;
@@ -2773,7 +2795,28 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             return false;
         }
         let require_complete = !self.peek_is(1, Punct::Star);
-        let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
+        let qual = if is_pack_index {
+            let qual_place = match link.link() {
+                kiln_ast::written_refs::QualLink::Entry(id) => {
+                    Some(kiln_sema::performer::Performer::written_type(id, loc))
+                }
+                _ => None,
+            };
+            ty.and_then(|t| {
+                self.s.with_selection_place(qual_place, |s| {
+                    s.act_on_nested_name_decltype(t, loc, require_complete)
+                })
+            })
+        } else {
+            let collecting = self.s.push_attempt_collector();
+            let qual =
+                ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
+            if collecting {
+                let attempts = self.s.pop_attempt_collector();
+                self.s.finish_decltype_scope_attempts(loc, attempts);
+            }
+            qual
+        };
         self.set_decltype_scope_link(qual, loc, link);
         true
     }
@@ -3447,11 +3490,18 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     self.s.propagate_selection_attempts(attempts);
                     return Err(());
                 };
-                let nns_mark = self.s.written_place_mark();
+                let prev_link = link;
                 if self.s.records_written_refs() {
                     link = self.s.note_written_nns(name_span, q.1, None, link);
                 }
-                let nns_place = self.s.written_operand_place_since(nns_mark);
+                let nns_place = (link != prev_link)
+                    .then(|| match link.link() {
+                        kiln_ast::written_refs::QualLink::Entry(id) => {
+                            Some(kiln_sema::performer::Performer::written_type(id, name_span.lo))
+                        }
+                        _ => None,
+                    })
+                    .flatten();
                 if !attempts.is_empty() {
                     if let Some(p) = nns_place {
                         self.s.attach_selection_attempts(p, attempts);
@@ -3563,10 +3613,32 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.s.nns_start = None;
             let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
             let Ok(q) = q else {
-                self.s.propagate_selection_attempts(attempts);
+                if !attempts.is_empty() {
+                    let prev_link = link;
+                    let err_link = if self.s.records_written_refs()
+                        && let NameClass::TypeTemplate(d) = class
+                    {
+                        self.s.note_written_nns_decl(name_span, Some(d), link)
+                    } else {
+                        link
+                    };
+                    let nns_place = (err_link != prev_link)
+                        .then(|| match err_link.link() {
+                            kiln_ast::written_refs::QualLink::Entry(id) => Some(
+                                kiln_sema::performer::Performer::written_type(id, name_span.lo),
+                            ),
+                            _ => None,
+                        })
+                        .flatten();
+                    if let Some(p) = nns_place {
+                        self.s.attach_selection_attempts(p, attempts);
+                    } else {
+                        self.s.propagate_selection_attempts(attempts);
+                    }
+                }
                 return Err(());
             };
-            let nns_mark = self.s.written_place_mark();
+            let prev_link = link;
             if self.s.records_written_refs() {
                 let tmpl = match class {
                     NameClass::TypeTemplate(d) => Some(d),
@@ -3575,7 +3647,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
             }
             if !attempts.is_empty() {
-                if let Some(p) = self.s.written_operand_place_since(nns_mark) {
+                let nns_place = (link != prev_link)
+                    .then(|| match link.link() {
+                        kiln_ast::written_refs::QualLink::Entry(id) => {
+                            Some(kiln_sema::performer::Performer::written_type(id, name_span.lo))
+                        }
+                        _ => None,
+                    })
+                    .flatten();
+                if let Some(p) = nns_place {
                     self.s.attach_selection_attempts(p, attempts);
                 } else {
                     self.s.propagate_selection_attempts(attempts);
@@ -3643,6 +3723,14 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let prefix_nns = qual.map(|q| q.1);
         Ok(match (class, qual) {
             (NameClass::TypeTemplate(d), _) if !dep_prefix => {
+                let qctx = qual.map(|q| q.0).or_else(|| {
+                    self.s.member_qualifier_class().filter(|&c| {
+                        matches!(self.s.classify_name(name, Some(c)), NameClass::TypeTemplate(_))
+                    })
+                });
+                if self.s.ambiguous_injected_class_in(name, qctx).is_none() {
+                    self.s.diagnose_ambiguous_name(name, qctx, loc);
+                }
                 // [class.access]/4: the template name before `<...>::` is
                 // access-checked like any other nested-name component.
                 self.s.check_type_name_access(name, qual.map(|q| q.0), d, loc);

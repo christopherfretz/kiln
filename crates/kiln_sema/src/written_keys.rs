@@ -41,6 +41,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
+use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
@@ -372,6 +373,10 @@ pub(crate) struct KeyScope {
     pub(crate) mode: KeyMode,
     /// A definition-time default substitution with dependent prior arguments.
     dependent_args: bool,
+    /// Verifier-only shadow recording of a `Skip` repeat of a committed
+    /// dependent-argument identity (WP-4815): checks repeated rows/root
+    /// without bumping parse-local census counters.
+    shadow_dependent: bool,
     /// Verifier-only shadow recording of a `Skip` repeat of a committed failed
     /// identity (WP-4670 PR 5): buffers rows/delegations to compare against the
     /// committed key at close without altering production `WrittenRefs` state.
@@ -489,12 +494,12 @@ pub(crate) struct AttemptCollector {
     buf: AttemptBuf,
 }
 
-/// One active declared selection place pushed by `with_selection_place`
+/// One active declared selection performer pushed by `with_selection_place`
 /// (WP-4790 §2.2 R3, R5), stamped so it never leaks across a home boundary.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DeclaredPlace {
     stamp: HomeStamp,
-    place: SelectionPlace,
+    performer: Performer,
 }
 
 impl KeyScope {
@@ -544,9 +549,18 @@ pub(crate) struct KeyScopes {
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,
+    /// Active verifier-only shadow re-substitutions of cached dependent alias
+    /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
+    /// verification must not commit new keys or bump parse-local census
+    /// counters.
+    pub(crate) shadow_alias_replays: u32,
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_substitutions: Option<FxHashSet<SubstDelegation>>,
+    /// Verifier-only set of substitution identities whose run diagnosed a hard
+    /// error with recovery (so `finish_recorded_key` withheld the key per
+    /// §18.14.3, even if a later alias cache hit replays the recovered type).
+    pub(crate) errored_substitutions: Option<FxHashSet<SubstDelegation>>,
     /// Verifier-only ledger of discarded attempts (WP-4670 PR 5).
     pub(crate) failed_attempts: Option<Vec<FailedAttemptCheck>>,
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
@@ -555,6 +569,13 @@ pub(crate) struct KeyScopes {
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
+    /// Verifier-only map from an instantiated declaration without an AST
+    /// `instantiated_from` link (e.g. local `Var`, `static` local, `for`-init,
+    /// range-`for` loop variable, `catch` handler, local `Typedef`/`TypeAlias`,
+    /// local `extern` `Function`, or `ParmVar`) to `(pattern_decl, spec_owner)`
+    /// observed at instantiation time (WP-4755, WP-4805). Absent unless
+    /// `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    pub(crate) verified_inst_patterns: Option<FxHashMap<DeclId, (DeclId, Option<DeclId>)>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
@@ -584,10 +605,10 @@ pub(crate) struct KeyScopes {
     /// Transient non-template expression-row places (`!self.in_template()`),
     /// cleared once the enclosing non-template function or instantiation finishes
     /// so concrete expressions never bloat carried `WrittenRefs::spec_nodes`.
-    local_expr_rows: FxHashMap<ExprId, WrittenRefId>,
+    pub(crate) local_expr_rows: FxHashMap<ExprId, (WrittenRefId, Loc)>,
     /// Transient non-template expression-type places (`!self.in_template()`),
     /// cleared once the enclosing non-template function or instantiation finishes.
-    local_expr_types: FxHashMap<ExprId, WrittenRefId>,
+    pub(crate) local_expr_types: FxHashMap<ExprId, (WrittenRefId, Loc)>,
     /// Attempt keys collected while building an expression before its caller
     /// attaches them inside the same full-expression (hand-over only, verified
     /// empty when its home ends; WP-4790 R4, §2.3 check 4).
@@ -599,6 +620,13 @@ pub(crate) struct KeyScopes {
     /// Committed/reused `PartialMatch` keys tried for a class or variable
     /// template specialization, for R3 completion linking (WP-4790).
     pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
+    /// Node-keyed map from a conversion expression (`ConstructorConversion`,
+    /// `CXXConstructExpr`, `UserDefinedConversion`, or `BuiltinConversion`) to
+    /// the `(TokenLessId, is_udc)` handle returned when that row was created.
+    pub(crate) expr_token_less: FxHashMap<ExprId, (kiln_ast::written_refs::TokenLessId, bool)>,
+    /// Keyed map from `(canonical_spec, pattern_entry)` to the live `SpecRefId`
+    /// returned when that per-specialization row was created.
+    pub(crate) spec_row_by_entry: FxHashMap<(DeclId, WrittenRefId), SpecRefId>,
     /// Lazily memoized sorted dependent region entries per `(written_decl, kind)`.
     region_cache: FxHashMap<(DeclId, SubstKind), Vec<WrittenRefId>>,
     /// Number of `WrittenRefs` entries already indexed into `dep_entry_by_loc`.
@@ -861,6 +889,7 @@ impl Sema<'_, '_> {
     /// Collect the semantic outcomes for the independent key verifier.
     pub fn set_verify_written_substitutions(&mut self, verify: bool) {
         self.key_scopes.completed_substitutions = verify.then(Default::default);
+        self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
         if !verify {
@@ -873,6 +902,32 @@ impl Sema<'_, '_> {
     #[doc(hidden)]
     pub fn set_fault_no_boundary(&mut self, on: bool) {
         self.key_scopes.fault_no_boundary = on;
+    }
+
+    /// Enables verifier-only tracking of instantiated declarations whose
+    /// pattern link is not stored in `Ast::instantiated_from`
+    /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
+    pub fn set_verify_written_refs(&mut self, verify: bool) {
+        self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+    }
+
+    /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
+    /// instantiation verifier when `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    pub(crate) fn note_verified_inst_pattern(&mut self, inst: DeclId, pattern: DeclId) {
+        if inst == pattern || self.key_scopes.verified_inst_patterns.is_none() {
+            return;
+        }
+        let spec = self.written_spec_key().map(|s| self.ast.first(s));
+        if let Some(map) = &mut self.key_scopes.verified_inst_patterns {
+            map.insert(inst, (pattern, spec));
+        }
+    }
+
+    /// Completed substitution identities recorded for the independent key
+    /// verifier (`None` when verification is off; for integration tests).
+    #[doc(hidden)]
+    pub fn completed_written_substitutions(&self) -> Option<&FxHashSet<SubstDelegation>> {
+        self.key_scopes.completed_substitutions.as_ref()
     }
 
     /// Shadow-comparison mismatches observed on `Skip` repeats of committed failed
@@ -901,6 +956,24 @@ impl Sema<'_, '_> {
         {
             completed.insert(d);
         }
+    }
+
+    /// Record a substitution identity whose run diagnosed a hard error with
+    /// recovery so no key was committed (§18.14.3).
+    pub(crate) fn note_errored_written_substitution(&mut self, d: Option<SubstDelegation>) {
+        if self.key_scopes.image_builds == 0
+            && let (Some(errored), Some(d)) = (&mut self.key_scopes.errored_substitutions, d)
+        {
+            errored.insert(d);
+        }
+    }
+
+    /// True if `d` previously diagnosed a hard error with recovery in this TU.
+    pub(crate) fn is_errored_written_substitution(&self, d: Option<SubstDelegation>) -> bool {
+        let (Some(errored), Some(d)) = (&self.key_scopes.errored_substitutions, d) else {
+            return false;
+        };
+        errored.contains(&d)
     }
 
     /// Opens a key scope for the substitution of `template`'s pattern with
@@ -954,11 +1027,11 @@ impl Sema<'_, '_> {
         let existing_key = self.ast.written_refs.subst_key_of(kind, template, args, extra);
         let committed = existing_key.is_some();
         let verifier_on = self.key_scopes.completed_substitutions.is_some();
-        let shadow_dependent = dependent_args && verifier_on;
         let open = self.key_scopes.scopes.iter().any(|s| {
             s.kind == kind && s.template == template && s.args == args && s.extra == extra
         });
         let image = self.key_scopes.image_builds != 0;
+        let shadow_dependent = committed && dependent_args && verifier_on && !open && !image;
         let shadow_failed = !shadow_dependent
             && verifier_on
             && !open
@@ -1013,6 +1086,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode,
             dependent_args,
+            shadow_dependent,
             shadow_failed,
             deferred_parent: None,
             poisoned: false,
@@ -1085,6 +1159,7 @@ impl Sema<'_, '_> {
             home_ctx: self.ctx,
             mode: KeyMode::Record,
             dependent_args: false,
+            shadow_dependent: false,
             shadow_failed: false,
             deferred_parent: None,
             poisoned: false,
@@ -1275,13 +1350,18 @@ impl Sema<'_, '_> {
         } else {
             match (s.mode, close) {
                 (KeyMode::Record, CloseKind::Failed { reason, reached, stable }) => {
+                    let shadow_replay =
+                        self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent;
                     let committed = if stable {
                         self.finish_failed_key(&mut s, reason, reached, pending_left)
                     } else {
-                        self.ast.written_refs.note_subst_not_completed(s.kind);
+                        if !shadow_replay {
+                            self.ast.written_refs.note_subst_not_completed(s.kind);
+                        }
                         None
                     };
-                    if committed.is_none()
+                    if !shadow_replay
+                        && committed.is_none()
                         && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..)))
                     {
                         self.ast.written_refs.note_subst_failed_run_no_remark();
@@ -1569,6 +1649,24 @@ impl Sema<'_, '_> {
         SelectionHome::Unit
     }
 
+    /// Whether the current selection home is inside a template substitution
+    /// (spec/ast.md §18.14.12 backstop): an instantiation or substitution
+    /// frame (`inst.stack`) is open above the innermost synthesized-member
+    /// boundary, and the frame is not a structured-binding initializer
+    /// (`BindingInit`, built outside templates too). A synthesized special
+    /// member defined inside an instantiation is its own home and is not a
+    /// substitution, nor is a current-instantiation rebuild.
+    pub(crate) fn in_template_substitution(&self) -> bool {
+        if self.in_written_current_instantiation_rebuild() {
+            return false;
+        }
+        let frames = &self.inst.stack.frames;
+        let floor = self.synth.last().map_or(0, |s| s.inst_depth);
+        frames
+            .get(floor..)
+            .is_some_and(|open| open.iter().any(|f| f.kind != FrameKind::BindingInit))
+    }
+
     /// Pushes a D3 constant-evaluation boundary stamp when `lend_oven` re-enters
     /// sema from the Oven.
     #[inline]
@@ -1667,9 +1765,12 @@ impl Sema<'_, '_> {
         let _ = self.ast.link_attempt(place, key, owner);
     }
 
-    /// The checked sink in `kiln_sema` (WP-4790 D6): routes solely by `a.home`
-    /// and never reads `selection_home()`.
-    fn sink_attempt(&mut self, place: SelectionPlace, a: NotedAttempt) {
+    /// The checked sink in `kiln_sema` (WP-4790): routes solely by `a.home`,
+    /// never reads `selection_home()`, checks the performer's head location
+    /// against the linked row under `KILN_VERIFY_WRITTEN_REFS=1`, and flags
+    /// keys with `performer.unswept_reason()` when `performer` carries no row.
+    fn sink_attempt(&mut self, performer: Performer, a: NotedAttempt) {
+        let place = performer.place();
         let owner = match a.home {
             NotedHome::Unit => AttemptOwner::Unit,
             NotedHome::Entity { entity, synth_class } => {
@@ -1678,7 +1779,7 @@ impl Sema<'_, '_> {
             NotedHome::Key { scope, serial } => {
                 let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else {
                     self.ast.written_refs.note_rejected_attempt(
-                        Some(place),
+                        place,
                         a.key,
                         AttemptOwner::Key { key: None, spec_mark: 0, tl_mark: 0 },
                     );
@@ -1686,7 +1787,7 @@ impl Sema<'_, '_> {
                 };
                 if s.serial != serial {
                     self.ast.written_refs.note_rejected_attempt(
-                        Some(place),
+                        place,
                         a.key,
                         AttemptOwner::Key { key: None, spec_mark: 0, tl_mark: 0 },
                     );
@@ -1694,13 +1795,11 @@ impl Sema<'_, '_> {
                 }
                 let (spec_mark, tl_mark) = (s.spec_mark, s.tl_mark);
                 let is_fresh_row = match place {
-                    SelectionPlace::Spec(sid) => {
-                        sid.index() >= spec_mark
-                            && self.ast.written_refs.is_selection_place_live(place)
+                    Some(p @ SelectionPlace::Spec(sid)) => {
+                        sid.index() >= spec_mark && self.ast.written_refs.is_selection_place_live(p)
                     }
-                    SelectionPlace::TokenLess(tl) => {
-                        tl.index() >= tl_mark
-                            && self.ast.written_refs.is_selection_place_live(place)
+                    Some(p @ SelectionPlace::TokenLess(tl)) => {
+                        tl.index() >= tl_mark && self.ast.written_refs.is_selection_place_live(p)
                     }
                     _ => false,
                 };
@@ -1716,6 +1815,17 @@ impl Sema<'_, '_> {
                 }
             }
         };
+        let Some(place) = place else {
+            self.ast.written_refs.note_place_incomplete(a.key, performer.unswept_reason());
+            return;
+        };
+        if self.key_scopes.verified_inst_patterns.is_some()
+            && let Some(row_loc) =
+                self.ast.written_refs.selection_place_head_mismatch(place, performer.head())
+        {
+            self.ast.written_refs.note_misheaded_attempt(place, a.key, performer.head(), row_loc);
+            return;
+        }
         self.sink_link(place, a.key, owner);
     }
 
@@ -1828,8 +1938,27 @@ impl Sema<'_, '_> {
                     );
                     return;
                 }
-                if let Some(place) = self.current_selection_place() {
-                    self.sink_attempt(place, a);
+                if let Some(performer) = self.current_declared_performer() {
+                    // A token-less conversion row declared with
+                    // `with_selection_place` is held like one attached
+                    // after the fact (`attach_selection_attempts_held`).
+                    let held = self.held_conversion_place(performer);
+                    let to = if self.refuses_held(held, a) {
+                        Performer::unswept(SiteKind::SpecReplay)
+                    } else {
+                        performer
+                    };
+                    self.sink_attempt(to, a);
+                    return;
+                }
+                // Fail-closed backstop (spec/ast.md §18.14.12): inside a
+                // template substitution, a selection no site wrapped with a
+                // performer is a pattern construct's replay whose head was
+                // not threaded through. It is refused as
+                // `unswept:spec-replay`, never guessed from rows. Outside a
+                // substitution there is no replay to blame: `Unplaced`.
+                if self.in_template_substitution() {
+                    self.sink_attempt(Performer::unswept(SiteKind::SpecReplay), a);
                     return;
                 }
                 self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
@@ -1844,9 +1973,9 @@ impl Sema<'_, '_> {
     ///    else to `s.attempt_keys`.
     /// 3. In `Unit`/`Entity`, appends to the innermost collector with no
     ///    boundary since open, else sends to `sink_attempt` with the innermost
-    ///    declared place (`with_selection_place`) with no boundary since open,
-    ///    else marks `PLACE_INCOMPLETE(Unplaced)`. Never falls through to an
-    ///    outer home.
+    ///    declared performer (`with_selection_place`) with no boundary since
+    ///    open, else marks `PLACE_INCOMPLETE(Unplaced)`. Never falls through to
+    ///    an outer home.
     pub(crate) fn note_selection_attempt_key(&mut self, key: SubstKeyId) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -1857,102 +1986,133 @@ impl Sema<'_, '_> {
         self.route_attempt(a);
     }
 
-    /// Links collected stamped attempts to `place` through [`Self::sink_attempt`]
-    /// and recycles the buffer (R2, D6).
-    pub fn attach_selection_attempts(&mut self, place: SelectionPlace, attempts: AttemptBuf) {
+    /// Test hook: stamps `key` in the current home and sends it directly to
+    /// [`Self::sink_attempt`] with `performer` (used by verifier negative tests
+    /// to assert `"misheaded link"` detection).
+    #[doc(hidden)]
+    pub fn test_sink_attempt_key(&mut self, performer: Performer, key: SubstKeyId) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        if let Some(a) = self.stamp_attempt(key) {
+            self.sink_attempt(performer, a);
+        }
+    }
+
+    /// Links collected stamped attempts to `performer` through
+    /// [`Self::sink_attempt`] and recycles the buffer (R2, D6).
+    pub fn attach_selection_attempts(&mut self, performer: Performer, attempts: AttemptBuf) {
         for &a in &attempts {
-            self.sink_attempt(place, a);
+            self.sink_attempt(performer, a);
         }
         self.recycle_attempt_vec(attempts);
     }
 
-    /// Links collected stamped attempts to every place in `places` through
-    /// [`Self::sink_attempt`], or propagates if `places` is empty.
+    /// [`Self::attach_selection_attempts`] for a `performer` that may be a
+    /// token-less conversion row (`ConvertingCtor`, `ConversionFunction`,
+    /// `BuiltinConversion` or `ConditionalArm`) held apart from the
+    /// attempts' home (spec/ast.md §18.14.12): such a row built while
+    /// substituting an alias template, a default template argument or a
+    /// constraint whose delegation opened no key scope is held by that
+    /// template (`spec`), while the attempts are stamped with the enclosing
+    /// `Unit` or `Entity` home, which cannot own it. Each such attempt is
+    /// refused as `unswept:spec-replay` (the replay is not keyed) instead of
+    /// being rejected by the sink and left `Unplaced`; every other attempt is
+    /// linked at `performer` exactly as by `attach_selection_attempts`.
+    pub(crate) fn attach_selection_attempts_held(
+        &mut self,
+        performer: Performer,
+        attempts: AttemptBuf,
+    ) {
+        let held = self.held_conversion_place(performer);
+        for &a in &attempts {
+            let to = if self.refuses_held(held, a) {
+                Performer::unswept(SiteKind::SpecReplay)
+            } else {
+                performer
+            };
+            self.sink_attempt(to, a);
+        }
+        self.recycle_attempt_vec(attempts);
+    }
+
+    /// The place of `performer` when it is a live token-less conversion row
+    /// held by a specialization (`spec`) and a substitution is open: the
+    /// only rows [`Self::refuses_held`] refuses attempts at.
+    fn held_conversion_place(&self, performer: Performer) -> Option<SelectionPlace> {
+        use kiln_ast::written_refs::TokenLessRole as R;
+        let p @ SelectionPlace::TokenLess(tl) = performer.place()? else {
+            return None;
+        };
+        if !self.ast.written_refs.is_selection_place_live(p) {
+            return None;
+        }
+        let row = self.ast.written_refs.token_less(tl);
+        let conversion = matches!(
+            row.role,
+            R::ConvertingCtor | R::ConversionFunction | R::BuiltinConversion | R::ConditionalArm
+        );
+        (conversion && row.spec.is_some() && self.in_template_substitution()).then_some(p)
+    }
+
+    /// True when the sink would reject `a` at the `held` conversion row
+    /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
+    /// check). Key-homed attempts are never refused here.
+    fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {
+        let Some(p) = held else {
+            return false;
+        };
+        let owner = match a.home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { .. } => return false,
+        };
+        !self.ast.attempt_place_matches_owner(p, owner)
+    }
+
+    /// Runs `f` inside an attempt collector when `performer` is `Some`,
+    /// attaching collected attempts directly to `performer` so a nested
+    /// selection claims its own place even inside an enclosing construct's
+    /// collector (R2).
+    pub(crate) fn with_collected_selection_place<R>(
+        &mut self,
+        performer: Option<Performer>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let collecting = performer.is_some() && self.push_attempt_collector();
+        let r = f(self);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.attach_selection_attempts(performer.unwrap(), attempts);
+            }
+        }
+        r
+    }
+
+    /// Links collected stamped attempts to every performer in `performers`
+    /// through [`Self::sink_attempt`], or propagates if `performers` is empty.
     pub(crate) fn attach_selection_attempts_to_places(
         &mut self,
-        places: &[SelectionPlace],
+        performers: &[Performer],
         attempts: AttemptBuf,
     ) {
         if attempts.is_empty() {
             self.recycle_attempt_vec(attempts);
             return;
         }
-        if places.is_empty() {
+        if performers.is_empty() {
             self.propagate_selection_attempts(attempts);
             return;
         }
-        for &place in places {
+        for &performer in performers {
             for &a in &attempts {
-                self.sink_attempt(place, a);
+                self.sink_attempt(performer, a);
             }
         }
         self.recycle_attempt_vec(attempts);
-    }
-
-    /// Current raw length of `ast.written_refs.token_less` (0 when keys are off).
-    #[inline]
-    pub(crate) fn written_token_less_len(&self) -> usize {
-        if self.ast.written_refs.subst_keys_on() {
-            self.ast.written_refs.token_less_len_raw()
-        } else {
-            0
-        }
-    }
-
-    /// Returns the last live `TokenLessId` pushed at or after `mark` belonging
-    /// to the current home whose role satisfies `pred` (R4 bounded mark helper).
-    pub(crate) fn written_token_less_place_since(
-        &self,
-        mark: usize,
-        pred: impl Fn(kiln_ast::written_refs::TokenLessRole) -> bool,
-    ) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.token_less_len_raw();
-        if mark >= len {
-            return None;
-        }
-        let home = self.selection_home();
-        for i in (mark..len).rev() {
-            let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if !pred(tl.role) {
-                continue;
-            }
-            let home_ok = match home {
-                SelectionHome::Unit => tl.spec.is_none(),
-                SelectionHome::Entity { entity, synth_class } => {
-                    tl.spec.is_some_and(|s| self.ast.first(s) == entity)
-                        || (synth_class.is_some() && tl.spec.is_none())
-                }
-                SelectionHome::Key(_) => true,
-                SelectionHome::Exempt(_) => false,
-            };
-            if home_ok {
-                return Some(SelectionPlace::TokenLess(id));
-            }
-        }
-        None
-    }
-
-    /// Returns the last live UDC (`ConvertingCtor` or `ConversionFunction`)
-    /// `TokenLess` place pushed at or after `mark` in the current home.
-    #[inline]
-    pub(crate) fn written_udc_token_less_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        self.written_token_less_place_since(mark, |r| {
-            matches!(
-                r,
-                kiln_ast::written_refs::TokenLessRole::ConvertingCtor
-                    | kiln_ast::written_refs::TokenLessRole::ConversionFunction
-            )
-        })
-    }
-
-    /// Returns the last live `TokenLess` place of any role pushed at or after
-    /// `mark` in the current home.
-    #[inline]
-    pub(crate) fn written_any_token_less_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        self.written_token_less_place_since(mark, |_| true)
     }
 
     /// Propagates unclaimed stamped attempts within the current home (R1, D6)
@@ -2211,155 +2371,24 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Current number of recorded `WrittenRef` entries (0 when keys are off).
-    #[inline]
-    pub fn written_place_mark(&self) -> usize {
-        if self.ast.written_refs.subst_keys_on() { self.ast.written_refs.len() } else { 0 }
-    }
-
-    /// Current number of recorded `SpecRef` entries (0 when keys are off).
-    #[inline]
-    pub(crate) fn written_spec_len(&self) -> usize {
-        if self.ast.written_refs.subst_keys_on() { self.ast.written_refs.spec_len_raw() } else { 0 }
-    }
-
-    /// Returns the outermost type/template/base/mem-init `WrittenRef` recorded
-    /// since `mark` (bounded by the construct just parsed; R4).
-    pub fn written_type_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        use kiln_ast::written_refs::RefRole;
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.len();
-        if mark >= len {
-            return None;
-        }
-        for i in (mark..len).rev() {
-            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
-            if matches!(
-                r.role,
-                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
-            ) {
-                return Some(SelectionPlace::Written(id));
-            }
-        }
-        None
-    }
-
-    /// Returns the last `WrittenRef` recorded since `mark` (bounded by the
-    /// construct just parsed; R4).
-    pub fn written_operand_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.len();
-        if mark >= len {
-            return None;
-        }
-        for i in (mark..len).rev() {
-            if let Some((id, _)) = self.ast.written_refs.entry_id_at(i) {
-                return Some(SelectionPlace::Written(id));
-            }
-        }
-        None
-    }
-
-    /// Returns the outermost type/template/base/mem-init `SpecRef` recorded
-    /// since `mark` in the current entity home (R4).
-    pub(crate) fn written_spec_type_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        use kiln_ast::written_refs::RefRole;
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.spec_len_raw();
-        if mark >= len {
-            return None;
-        }
-        let entity_filter = match self.selection_home() {
-            SelectionHome::Entity { entity, .. } => Some(entity),
-            _ => None,
-        };
-        for i in (mark..len).rev() {
-            let Some((sid, sr)) = self.ast.written_refs.spec_id_at(i) else { continue };
-            if let Some(ent) = entity_filter
-                && self.ast.first(sr.spec) != ent
-            {
-                continue;
-            }
-            let r = self.ast.written_refs.get(sr.entry);
-            if matches!(
-                r.role,
-                RefRole::Type | RefRole::Template | RefRole::Base | RefRole::MemInit
-            ) {
-                return Some(SelectionPlace::Spec(sid));
-            }
-        }
-        None
-    }
-
-    /// Returns the last `SpecRef` recorded since `mark` in the current home
-    /// (for example the operand row of a dependent expression just substituted).
-    pub(crate) fn written_spec_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.spec_len_raw();
-        if mark >= len {
-            return None;
-        }
-        let entity_filter = match self.selection_home() {
-            SelectionHome::Entity { entity, .. } => Some(entity),
-            _ => None,
-        };
-        for i in (mark..len).rev() {
-            let Some((sid, sr)) = self.ast.written_refs.spec_id_at(i) else { continue };
-            if let Some(ent) = entity_filter
-                && self.ast.first(sr.spec) != ent
-            {
-                continue;
-            }
-            return Some(SelectionPlace::Spec(sid));
-        }
-        None
-    }
-
-    /// Returns the first `MemInit` (or outermost type/template/base)
-    /// `WrittenRef` recorded since `mark` for a constructor mem-initializer (R4).
-    pub fn written_mem_init_place_since(&self, mark: usize) -> Option<SelectionPlace> {
-        use kiln_ast::written_refs::RefRole;
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let len = self.ast.written_refs.len();
-        if mark >= len {
-            return None;
-        }
-        for i in mark..len {
-            let Some((id, r)) = self.ast.written_refs.entry_id_at(i) else { continue };
-            if r.role == RefRole::MemInit {
-                return Some(SelectionPlace::Written(id));
-            }
-        }
-        self.written_type_place_since(mark)
-    }
-
-    /// Pushes `place` as a boundary-stamped declared selection place (R3, R5).
-    /// Returns `true` if pushed so the caller pairs with
+    /// Pushes `performer` as a boundary-stamped declared selection performer
+    /// (R3, R5). Returns `true` if pushed so the caller pairs with
     /// [`Self::pop_selection_place`].
     #[inline]
-    pub fn push_selection_place(&mut self, place: Option<SelectionPlace>) -> bool {
-        if let Some(p) = place
+    pub fn push_selection_place(&mut self, performer: Option<Performer>) -> bool {
+        if let Some(p) = performer
             && self.ast.written_refs.subst_keys_on()
         {
             let stamp = self.home_stamp();
-            self.key_scopes.declared_places.push(DeclaredPlace { stamp, place: p });
+            self.key_scopes.declared_places.push(DeclaredPlace { stamp, performer: p });
             true
         } else {
             false
         }
     }
 
-    /// Pops the declared selection place pushed by [`Self::push_selection_place`].
+    /// Pops the declared selection performer pushed by
+    /// [`Self::push_selection_place`].
     #[inline]
     pub fn pop_selection_place(&mut self, pushed: bool) {
         if pushed {
@@ -2367,141 +2396,114 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Runs `f` with `place` pushed as a boundary-stamped declared selection
-    /// place (R3, R5: wraps semantic actions only, never operand substitution).
+    /// Runs `f` with `performer` pushed as a boundary-stamped declared
+    /// selection performer (R3, R5: wraps semantic actions only, never operand
+    /// substitution).
     #[inline]
     pub fn with_selection_place<R>(
         &mut self,
-        place: Option<SelectionPlace>,
+        performer: Option<Performer>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let pushed = self.push_selection_place(place);
+        let pushed = self.push_selection_place(performer);
         let out = f(self);
         self.pop_selection_place(pushed);
         out
     }
 
-    /// Returns the innermost live declared selection place in the current home
-    /// — never crossing a home boundary (R3).
+    /// Returns the innermost live declared selection performer in the current
+    /// home — private to the routing module, never crossing a home boundary.
     #[inline]
-    pub(crate) fn current_selection_place(&self) -> Option<SelectionPlace> {
+    fn current_declared_performer(&self) -> Option<Performer> {
         let p = self.key_scopes.declared_places.last()?;
-        if self.has_boundary_since(p.stamp)
-            || !self.ast.written_refs.is_selection_place_live(p.place)
+        if self.has_boundary_since(p.stamp) {
+            return None;
+        }
+        if let Some(place) = p.performer.place()
+            && !self.ast.written_refs.is_selection_place_live(place)
         {
             return None;
         }
-        Some(p.place)
+        Some(p.performer)
     }
 
-    /// Converts a carried pattern `WrittenRefId` into the appropriate
-    /// `SelectionPlace` for the current home (D1):
-    /// - `Unit`: `Written(entry)`
-    /// - `Entity { synth_class: Some(cls), .. }`: `Written(entry)` if `entry`'s
-    ///   `enclosing` chain reaches `cls`, else `SpecEntry { spec: entity, entry }`
-    /// - `Entity { entity, synth_class: None }`: `SpecEntry { spec: entity, entry }`
-    /// - `Key(_)` / `Exempt(_)`: `None`
-    pub(crate) fn place_for_pattern_entry(&self, entry: WrittenRefId) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.is_selection_place_live(SelectionPlace::Written(entry)) {
-            return None;
-        }
-        match self.selection_home() {
-            SelectionHome::Unit => Some(SelectionPlace::Written(entry)),
-            SelectionHome::Entity { entity, synth_class } => {
-                if let Some(cls) = synth_class {
-                    let target = self.ast.first(cls);
-                    let mut cur = self.ast.written_refs.get(entry).enclosing;
-                    for _ in 0..32 {
-                        let Some(d) = cur else { break };
-                        if self.ast.first(d) == target {
-                            return Some(SelectionPlace::Written(entry));
-                        }
-                        cur = self.ast.decls.get(d).ctx();
-                    }
-                }
-                Some(SelectionPlace::SpecEntry { spec: entity, entry })
-            }
-            SelectionHome::Key(_) | SelectionHome::Exempt(_) => None,
-        }
-    }
-
-    /// Resolves a recorded `PatternNode` directly into the current home's place.
-    pub(crate) fn pattern_node_place(&self, node: PatternNode) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        self.ast.written_refs.pattern_entry(node).and_then(|e| self.place_for_pattern_entry(e))
-    }
-
-    /// Records the carried `PatternNode::DeclType` entry for declaration `decl`
-    /// (R4, I4: carried in PCH snapshots and BMI images).
+    /// True when a live declared selection performer is open in the current
+    /// home (used only by the written-row measurement counter).
     #[inline]
-    pub fn note_decl_type_place(&mut self, decl: DeclId, place: Option<SelectionPlace>) {
+    pub(crate) fn has_open_declared_performer(&self) -> bool {
+        self.current_declared_performer().is_some()
+    }
+
+    /// Records the carried `PatternNode::DeclType` entry and head location for
+    /// declaration `decl` (carried in PCH snapshots and BMI images).
+    #[inline]
+    pub fn note_decl_type_place(&mut self, decl: DeclId, performer: Option<Performer>) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let entry = match place {
-            Some(SelectionPlace::Written(e) | SelectionPlace::SpecEntry { entry: e, .. }) => {
-                Some(e)
-            }
-            Some(SelectionPlace::Spec(sid)) => Some(self.ast.written_refs.spec(sid).entry),
-            _ => None,
-        };
-        if let Some(entry) = entry {
+        let Some(p) = performer else { return };
+        if let Some(entry) = p.written_pattern_entry(&self.ast.written_refs) {
             let decl = self.ast.first(decl);
-            self.ast.written_refs.note_pattern_node(PatternNode::DeclType(decl), entry);
+            let node = PatternNode::DeclType(decl);
+            self.ast.written_refs.note_pattern_node(node, entry);
+            self.ast.written_refs.note_pattern_head(node, p.head());
         }
     }
 
-    /// Records the carried `PatternNode::Base` entry for `(owner, loc)` (R4, I4).
+    /// Records the carried `PatternNode::Base` entry and head location for
+    /// `(owner, loc)`.
     #[inline]
-    pub fn note_base_place(&mut self, owner: DeclId, loc: Loc, place: Option<SelectionPlace>) {
-        if let Some(SelectionPlace::Written(entry)) = place
+    pub fn note_base_place(&mut self, owner: DeclId, loc: Loc, performer: Option<Performer>) {
+        if let Some(p) = performer
+            && let Some(entry) = p.direct_written_entry()
             && loc.is_valid()
             && self.ast.written_refs.subst_keys_on()
         {
             let owner = self.ast.first(owner);
-            self.ast.written_refs.note_pattern_node(PatternNode::Base(owner, loc), entry);
+            let node = PatternNode::Base(owner, loc);
+            self.ast.written_refs.note_pattern_node(node, entry);
+            self.ast.written_refs.note_pattern_head(node, p.head());
         }
     }
 
-    /// Records the carried `PatternNode::MemInit` entry for `(ctor, loc)` (R4, I4).
+    /// Records the carried `PatternNode::MemInit` entry and head location for
+    /// `(ctor, loc)`.
     #[inline]
-    pub fn note_mem_init_place(&mut self, ctor: DeclId, loc: Loc, place: Option<SelectionPlace>) {
-        if let Some(SelectionPlace::Written(entry)) = place
+    pub fn note_mem_init_place(&mut self, ctor: DeclId, loc: Loc, performer: Option<Performer>) {
+        if let Some(p) = performer
+            && let Some(entry) = p.direct_written_entry()
             && loc.is_valid()
             && self.ast.written_refs.subst_keys_on()
         {
             let ctor = self.ast.first(ctor);
-            self.ast.written_refs.note_pattern_node(PatternNode::MemInit(ctor, loc), entry);
+            let node = PatternNode::MemInit(ctor, loc);
+            self.ast.written_refs.note_pattern_node(node, entry);
+            self.ast.written_refs.note_pattern_head(node, p.head());
         }
     }
 
-    /// Records the `ExprType` entry for expression `expr` (type-naming
-    /// constructs only: casts, `new`, `sizeof`/`alignof`, `typeid`;
-    /// WP-4790 D9, I4). Carried in `WrittenRefs::spec_nodes` inside template
+    /// Records the `ExprType` entry and head location for type-naming
+    /// expression `expr` (casts, `new`, `sizeof`/`alignof`, `typeid`;
+    /// WP-4790 D9, I4). Carried in `WrittenRefs::subst` inside template
     /// patterns (`self.in_template()`); kept in transient `local_expr_types`
     /// for non-template / already-instantiated expressions.
     #[inline]
-    pub fn note_expr_type_place(&mut self, expr: ExprId, place: Option<SelectionPlace>) {
+    pub fn note_expr_type_place(&mut self, expr: ExprId, performer: Option<Performer>) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let entry = match place {
-            Some(SelectionPlace::Written(e) | SelectionPlace::SpecEntry { entry: e, .. }) => {
-                Some(e)
-            }
-            Some(SelectionPlace::Spec(sid)) => Some(self.ast.written_refs.spec(sid).entry),
-            _ => None,
-        };
-        if let Some(entry) = entry {
+        let Some(p) = performer else { return };
+        if let Some(entry) = p.written_pattern_entry(&self.ast.written_refs) {
+            let head = p.head();
             let in_template = self.in_template();
             let mut cur = expr;
             loop {
                 if in_template {
-                    self.ast.written_refs.note_pattern_node(PatternNode::ExprType(cur), entry);
+                    let cnode = PatternNode::ExprType(cur);
+                    self.ast.written_refs.note_pattern_node(cnode, entry);
+                    self.ast.written_refs.note_pattern_head(cnode, head);
                 } else {
-                    self.key_scopes.local_expr_types.insert(cur, entry);
+                    self.key_scopes.local_expr_types.insert(cur, (entry, head));
                 }
                 if self.ast.exprs.get(cur).kind() != ExprKind::CXXBindTemporaryExpr {
                     break;
@@ -2511,37 +2513,49 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the operand/operator/callee `ExprRow` entry for expression
-    /// `expr` (WP-4790 D9, I4). Carried in `WrittenRefs::spec_nodes` inside
-    /// template patterns (`self.in_template()`, omitting redundant entries
-    /// already present under `PatternNode::Expr` or `PatternNode::Oper`); kept
-    /// in transient `local_expr_rows` for non-template / already-instantiated
-    /// expressions.
+    /// Records the operand/operator/callee `ExprRow` entry and head location
+    /// for expression `expr` (WP-4790 D9, I4). Carried in `WrittenRefs::subst`
+    /// inside template patterns (`self.in_template()`, omitting redundant
+    /// entries already present under `PatternNode::Expr` or `PatternNode::Oper`
+    /// with the same head); kept in transient `local_expr_rows` for
+    /// non-template / already-instantiated expressions.
     #[inline]
-    pub fn note_expr_row_place(&mut self, expr: ExprId, place: Option<SelectionPlace>) {
+    pub fn note_expr_row_place(&mut self, expr: ExprId, performer: Option<Performer>) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let entry = match place {
-            Some(SelectionPlace::Written(e) | SelectionPlace::SpecEntry { entry: e, .. }) => {
-                Some(e)
-            }
-            Some(SelectionPlace::Spec(sid)) => Some(self.ast.written_refs.spec(sid).entry),
-            _ => None,
-        };
-        if let Some(entry) = entry {
+        let Some(p) = performer else { return };
+        if let Some(entry) = p.written_pattern_entry(&self.ast.written_refs) {
+            let head = p.head();
             let in_template = self.in_template();
             let mut cur = expr;
             loop {
                 if in_template {
-                    if self.ast.written_refs.pattern_entry(PatternNode::Expr(cur)) != Some(entry)
-                        && self.ast.written_refs.pattern_entry(PatternNode::Oper(cur, 0))
-                            != Some(entry)
-                    {
-                        self.ast.written_refs.note_pattern_node(PatternNode::ExprRow(cur), entry);
+                    let expr_loc = self.ast.exprs.get(cur).loc();
+                    let covered_by_expr =
+                        self.ast.written_refs.pattern_entry(PatternNode::Expr(cur)) == Some(entry)
+                            && self
+                                .ast
+                                .written_refs
+                                .pattern_head(PatternNode::Expr(cur))
+                                .unwrap_or(expr_loc)
+                                == head;
+                    let covered_by_oper =
+                        self.ast.written_refs.pattern_entry(PatternNode::Oper(cur, 0))
+                            == Some(entry)
+                            && self
+                                .ast
+                                .written_refs
+                                .pattern_head(PatternNode::Oper(cur, 0))
+                                .unwrap_or(expr_loc)
+                                == head;
+                    if !covered_by_expr && !covered_by_oper {
+                        let cnode = PatternNode::ExprRow(cur);
+                        self.ast.written_refs.note_pattern_node(cnode, entry);
+                        self.ast.written_refs.note_pattern_head(cnode, head);
                     }
                 } else {
-                    self.key_scopes.local_expr_rows.insert(cur, entry);
+                    self.key_scopes.local_expr_rows.insert(cur, (entry, head));
                 }
                 if self.ast.exprs.get(cur).kind() != ExprKind::CXXBindTemporaryExpr {
                     break;
@@ -2551,207 +2565,92 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Resolves the carried `PatternNode::DeclType` entry for `decl` (walking
-    /// `instantiated_from` / pattern template) into the current home's place (R4, D1).
-    pub(crate) fn decl_type_place(&self, decl: DeclId) -> Option<SelectionPlace> {
+    /// Runs `f` with the selection performer of field `field`: its carried
+    /// `DeclType` / `LambdaCapture` performer if one exists, or—for a lambda
+    /// capture field with no row yet—a collector that emits
+    /// `TokenLessRole::LambdaCapture` on demand only when attempts occur.
+    pub(crate) fn with_field_selection_place<R>(
+        &mut self,
+        field: DeclId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         if !self.ast.written_refs.subst_keys_on() {
-            return None;
+            return f(self);
         }
-        let mut cur = Some(decl);
-        for _ in 0..8 {
-            let Some(d) = cur else { break };
-            let first = self.ast.first(d);
-            if let Some(entry) = self
-                .ast
-                .written_refs
-                .pattern_entry(PatternNode::DeclType(first))
-                .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::DeclType(d)))
-            {
-                return self.place_for_pattern_entry(entry);
-            }
-            if self.kind_of(d) == DeclKind::ParmVar
-                && let Some(fn_decl) = self.ast.decls.get(d).ctx()
-                && let Some(fn_data) = self.ast.decls.function(fn_decl)
-                && let Some(idx) = self
-                    .ast
-                    .lists
-                    .iter::<DeclId>(fn_data.params)
-                    .position(|p| p == d || self.ast.first(p) == first)
-            {
-                let pat_fn = self
-                    .ast
-                    .instantiated_from(fn_decl)
-                    .or_else(|| self.ast.instantiated_from(self.ast.first(fn_decl)))
-                    .or_else(|| {
-                        self.ast.spec_info(fn_decl).and_then(|(_, s)| {
-                            self.ast.template_info(s.from).and_then(|t| t.pattern).or(Some(s.from))
-                        })
-                    });
-                if let Some(pf) = pat_fn
-                    && let Some(pf_data) = self.ast.decls.function(pf)
-                {
-                    let pat_params: Vec<DeclId> =
-                        self.ast.lists.iter::<DeclId>(pf_data.params).collect();
-                    if let Some(&pat_p) = pat_params.get(idx).or_else(|| pat_params.last())
-                        && pat_p != d
-                        && self.ast.first(pat_p) != first
-                    {
-                        cur = Some(pat_p);
-                        continue;
-                    }
+        let performer = self.decl_type_performer(field);
+        if performer.is_placed() {
+            return self.with_selection_place(Some(performer), f);
+        }
+        if let Some((closure, at, cap_idx)) = self.lambda_capture_field_loc_index(field)
+            && !self.has_local_attempt_sink()
+            && self.push_attempt_collector()
+        {
+            let r = f(self);
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                let enclosing_spec = self.lambda_enclosing_spec(closure);
+                if let Some(tl) = self.note_token_less_lambda_capture_in_special(
+                    kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(field)),
+                    at,
+                    cap_idx,
+                    enclosing_spec,
+                ) {
+                    self.attach_selection_attempts(Performer::hook(tl, at), attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
                 }
             }
-            cur = self
-                .ast
-                .instantiated_from(d)
-                .or_else(|| self.ast.instantiated_from(first))
-                .or_else(|| {
-                    self.ast.spec_info(d).and_then(|(_, s)| {
-                        self.ast.template_info(s.from).and_then(|t| t.pattern).or(Some(s.from))
-                    })
-                })
-                .filter(|&src| src != d && src != first);
+            return r;
         }
-        // For functions with builtin/`auto` return types (e.g. `bool operator==(const Y&) const = default;`),
-        // fall back to the first parameter declaration carrying a written type entry.
-        if let Some(fn_data) = self.ast.decls.function(decl) {
-            for p in self.ast.lists.iter::<DeclId>(fn_data.params) {
-                if let Some(place) = self.decl_type_place(p) {
-                    return Some(place);
-                }
-            }
-        }
-        None
+        self.with_selection_place(Some(performer), f)
     }
 
-    /// Resolves the carried `PatternNode::Base` entry for class `owner` at
-    /// `loc` (walking `instantiated_from` / pattern) into the current home's
-    /// place (R4, D1).
-    pub(crate) fn base_place(&self, owner: DeclId, loc: Loc) -> Option<SelectionPlace> {
-        if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let mut cur = Some(owner);
-        for _ in 0..8 {
-            let Some(d) = cur else { break };
-            let first = self.ast.first(d);
-            if let Some(entry) = self.ast.written_refs.pattern_entry(PatternNode::Base(first, loc))
-            {
-                return self.place_for_pattern_entry(entry);
-            }
-            cur = self
-                .ast
-                .instantiated_from(d)
-                .or_else(|| self.ast.instantiated_from(first))
-                .or_else(|| {
-                    self.ast.spec_info(d).and_then(|(_, s)| {
-                        self.ast.template_info(s.from).and_then(|t| t.pattern).or(Some(s.from))
-                    })
-                })
-                .filter(|&src| src != d && src != first);
-        }
-        None
-    }
-
-    /// Resolves the carried `PatternNode::Base` entry matching base class
-    /// `base_rec` of class `owner` (used by implicit special members).
-    pub(crate) fn base_type_place(
+    /// If `field` is an implicit capture field of a lambda closure class,
+    /// returns `(closure, capture_loc, capture_index)` from the carried
+    /// `LambdaData`.
+    pub(crate) fn lambda_capture_field_loc_index(
         &self,
-        owner: DeclId,
-        base_rec: DeclId,
-    ) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let base_first = self.ast.first(base_rec);
-        let def = self.ast.definition(owner).unwrap_or(owner);
-        for b in self.ast.decls.bases(def, &self.ast.lists) {
-            if let Some(bt) = self.ast.types.as_record(b.ty)
-                && self.ast.first(bt) == base_first
-                && let Some(place) = self.base_place(owner, b.loc)
-            {
-                return Some(place);
+        field: DeclId,
+    ) -> Option<(DeclId, Loc, u32)> {
+        let first_field = self.ast.first(field);
+        let closure = self.ast.decls.get(first_field).ctx()?;
+        let lam_id = self.ast.closure_lambda(closure)?;
+        let data = self.ast.exprs.lambdas.get(lam_id);
+        for (i, c) in data.captures.iter().enumerate() {
+            if c.field.is_some_and(|f| self.ast.first(f) == first_field) {
+                let at = if c.implicit { data.default_loc } else { c.loc };
+                return at.is_valid().then_some((closure, at, i as u32));
             }
         }
         None
     }
 
-    /// Resolves the carried `PatternNode::MemInit` entry for constructor `ctor`
-    /// at `loc` (walking `instantiated_from` / pattern) into the current home's
-    /// place (R4, D1).
-    pub(crate) fn mem_init_place(&self, ctor: DeclId, loc: Loc) -> Option<SelectionPlace> {
-        if !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let mut cur = Some(ctor);
-        for _ in 0..8 {
-            let Some(d) = cur else { break };
+    /// Enclosing template specialization owning `closure`, if any.
+    fn lambda_enclosing_spec(&self, closure: DeclId) -> Option<DeclId> {
+        let mut cur = self
+            .ast
+            .decls
+            .cold
+            .closure_owner
+            .get(closure)
+            .copied()
+            .or_else(|| self.ast.decls.get(closure).ctx());
+        for _ in 0..32 {
+            let d = cur?;
             let first = self.ast.first(d);
-            if let Some(entry) =
-                self.ast.written_refs.pattern_entry(PatternNode::MemInit(first, loc))
-            {
-                return self.place_for_pattern_entry(entry);
+            if self.ast.spec_info(first).is_some() || self.ast.instantiated_from(first).is_some() {
+                return Some(first);
             }
             cur = self
                 .ast
-                .instantiated_from(d)
-                .or_else(|| self.ast.instantiated_from(first))
-                .filter(|&src| src != d && src != first);
+                .decls
+                .cold
+                .closure_owner
+                .get(d)
+                .copied()
+                .or_else(|| self.ast.decls.get(d).ctx());
         }
         None
-    }
-
-    /// Returns the `SelectionPlace` for the qualifier component (`QualLink::Entry`)
-    /// of a pattern node `node` (for example `InnerTrait<T>::v` -> `SpecEntry` on
-    /// `InnerTrait`), falling back to the node's own entry (for `decltype(x)::v`).
-    pub(crate) fn pattern_qualifier_place(&self, node: PatternNode) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let w = self.ast.written_refs.pattern_entry(node)?;
-        let entry = match self.ast.written_refs.get(w).qualifier.link() {
-            QualLink::Entry(q) => q,
-            _ => w,
-        };
-        self.place_for_pattern_entry(entry)
-    }
-
-    /// Resolves the `ExprType` entry for a type-naming expression `expr` into
-    /// the current home's place (WP-4790 D9).
-    #[inline]
-    pub(crate) fn expr_type_place(&self, expr: ExprId) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let entry = self
-            .key_scopes
-            .local_expr_types
-            .get(&expr)
-            .copied()
-            .filter(|e| e.index() < self.ast.written_refs.len())
-            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::ExprType(expr)))?;
-        self.place_for_pattern_entry(entry)
-    }
-
-    /// Resolves the operand/operator/callee row for expression `expr`
-    /// (transient `local_expr_rows`, else `PatternNode::ExprRow`, else
-    /// `PatternNode::Expr`, else `PatternNode::Oper(expr, 0)`) into the
-    /// current home's place (WP-4790 D9).
-    #[inline]
-    pub(crate) fn expr_row_place(&self, expr: ExprId) -> Option<SelectionPlace> {
-        if !self.ast.written_refs.subst_keys_on() {
-            return None;
-        }
-        let entry = self
-            .key_scopes
-            .local_expr_rows
-            .get(&expr)
-            .copied()
-            .filter(|e| e.index() < self.ast.written_refs.len())
-            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::ExprRow(expr)))
-            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Expr(expr)))
-            .or_else(|| self.ast.written_refs.pattern_entry(PatternNode::Oper(expr, 0)))?;
-        self.place_for_pattern_entry(entry)
     }
 
     /// Records that `PartialMatch` key `key` was tried/reused while selecting
@@ -2774,9 +2673,9 @@ impl Sema<'_, '_> {
 
     /// R3 completion linker: links `PartialMatch` keys of specialization `spec`
     /// into the requester's current home at explicit `site`, else via R1
-    /// (innermost collector / key scope / boundary-stamped declared place /
+    /// (innermost collector / key scope / boundary-stamped declared performer /
     /// unplaced). First completion and cached reuse take one identical path.
-    pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<SelectionPlace>) {
+    pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<Performer>) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -2853,7 +2752,9 @@ impl Sema<'_, '_> {
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
-                if !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0 {
+                if self.key_scopes.shadow_alias_replays == 0
+                    && (!s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+                {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
                 None
@@ -3006,10 +2907,11 @@ impl Sema<'_, '_> {
             Lookup(WrittenRefId),
             Child(u32),
         }
+        let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
         let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let canonical = self.ast.types.canonical_args(args);
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
-            if has_evidence {
+            if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
             }
             return None;
@@ -3020,14 +2922,14 @@ impl Sema<'_, '_> {
                 .template_info(s.template)
                 .map_or(0, |t| self.ast.lists.len(self.ast.templates.param_list(t.params).params));
             if usize::from(extra.index) >= param_count {
-                if has_evidence {
+                if !shadow_replay && has_evidence {
                     self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
                 }
                 return None;
             }
         }
         if self.kind_of(s.template) != DeclKind::FunctionTemplate {
-            if has_evidence {
+            if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
             }
             return None;
@@ -3108,7 +3010,9 @@ impl Sema<'_, '_> {
                 Some(FirstFailure::Child(i)) => {
                     let Some(child) = u16::try_from(i).ok().filter(|&c| c != SubstFail::NO_CHILD)
                     else {
-                        self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                        if !shadow_replay {
+                            self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                        }
                         return None;
                     };
                     (None, child, FailReason::CHILD)
@@ -3164,7 +3068,7 @@ impl Sema<'_, '_> {
             return Some(existing);
         }
 
-        if !has_evidence {
+        if !has_evidence || shadow_replay {
             return None;
         }
         if s.poisoned
@@ -4824,6 +4728,9 @@ impl Sema<'_, '_> {
             }
             return (previous.outcome == SubstOutcome::Failed).then_some(existing);
         }
+        if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
+            return None;
+        }
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -4952,6 +4859,7 @@ impl Sema<'_, '_> {
             }
             return (None, false);
         }
+        let shadow_replay = self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent;
         let mut withheld = false;
         let mut omit_parent_edge = false;
         let mut key = None;
@@ -4992,7 +4900,7 @@ impl Sema<'_, '_> {
                 });
                 omit_parent_edge = withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
             }
-            if !withheld {
+            if !withheld && !shadow_replay {
                 key = self.commit_recorded_key(s, outcome, &account, None);
                 if s.dependent_args && key.is_some() {
                     if account.unaccounted == SUBST_NO_ACCOUNT {
@@ -5009,13 +4917,15 @@ impl Sema<'_, '_> {
         }
         if key.is_none() {
             let refs = &mut self.ast.written_refs;
-            if withheld {
-                refs.note_subst_withheld_run();
-                if s.kind == SubstKind::DefaultArg {
-                    refs.note_subst_withheld_default();
+            if !shadow_replay {
+                if withheld {
+                    refs.note_subst_withheld_run();
+                    if s.kind == SubstKind::DefaultArg {
+                        refs.note_subst_withheld_default();
+                    }
+                } else {
+                    refs.note_subst_not_completed(s.kind);
                 }
-            } else {
-                refs.note_subst_not_completed(s.kind);
             }
             if ok {
                 for &event in &s.events {
@@ -5023,7 +4933,7 @@ impl Sema<'_, '_> {
                         refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                     }
                 }
-            } else if s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..))) {
+            } else if !shadow_replay && s.events.iter().any(|e| matches!(e, ScopeEvent::Twin(..))) {
                 refs.note_subst_failed_run_no_remark();
             }
         }
@@ -6975,6 +6885,65 @@ mod tests {
             assert_eq!(diagnostics.len(), 1);
             assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
             assert!(diagnostics[0].message.contains("lacks atomic constraint roots"));
+        });
+    }
+
+    /// WP-4812: error-recovered substitutions do not register missing keys,
+    /// while clean `DefaultArg`, `NttpType`, and `Alias` completions still
+    /// trigger `drv_verify_written_refs` when their key is absent (even when
+    /// an unrelated diagnostic error was emitted earlier in the TU).
+    #[test]
+    fn verifies_missing_default_arg_nttp_and_alias_keys_on_clean_completions() {
+        use kiln_ast::written_refs::SubstDelegation;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let unit = s.ast.tu;
+            let args = ArgListId::EMPTY;
+            s.set_verify_written_substitutions(true);
+
+            // Emit an unrelated error first: clean completions must still be checked.
+            s.diag(DiagId::sema_undeclared_use, Loc::INVALID).arg("x").emit(s.diags);
+            let _ = sink.take();
+            assert_eq!(s.diags.error_count(), 1);
+
+            for (kind, extra, expected_msg) in [
+                (SubstKind::DefaultArg, unit.raw(), "has no DefaultArg key"),
+                (SubstKind::NttpType, unit.raw(), "has no NttpType key"),
+                (SubstKind::Alias, 0, "has no Alias key"),
+            ] {
+                let d = SubstDelegation { kind, template: unit, args, extra };
+                s.note_completed_written_substitution(Some(d));
+                s.report_written_ref_faults();
+                let diagnostics = sink.take();
+                assert_eq!(
+                    diagnostics.len(),
+                    1,
+                    "expected missing-key fault for {kind:?}, got {diagnostics:?}"
+                );
+                assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
+                assert!(
+                    diagnostics[0].message.contains(expected_msg),
+                    "unexpected message for {kind:?}: {}",
+                    diagnostics[0].message
+                );
+                // Clear between iterations so each kind is checked independently.
+                s.key_scopes.completed_substitutions.as_mut().unwrap().clear();
+            }
+
+            // `errored_substitutions` tracks only the errored identity.
+            let errored =
+                SubstDelegation { kind: SubstKind::Alias, template: unit, args, extra: 0 };
+            assert!(!s.is_errored_written_substitution(Some(errored)));
+            s.note_errored_written_substitution(Some(errored));
+            assert!(s.is_errored_written_substitution(Some(errored)));
+            let other = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: unit,
+                args,
+                extra: unit.raw(),
+            };
+            assert!(!s.is_errored_written_substitution(Some(other)));
         });
     }
 
@@ -10234,8 +10203,8 @@ mod tests {
         use kiln_ast::QualType;
         use kiln_ast::types::TemplateArg;
         use kiln_ast::written_refs::{
-            DeductionExtra, DeductionStep, REF_DEPENDENT, RefLookup, RefQualifier, RefRole,
-            SelectionPlace, SubstAccountCommit, SubstOutcome, WrittenRef,
+            DeductionExtra, DeductionStep, RefLookup, RefQualifier, RefRole, SelectionPlace,
+            SubstAccountCommit, SubstOutcome, WrittenRef,
         };
         use kiln_source::Span;
 
@@ -10248,12 +10217,12 @@ mod tests {
                 .written_refs
                 .push(WrittenRef {
                     range: Span::new(lo(0), lo(1)),
-                    entity: None,
+                    entity: Some(tu),
                     found: None,
                     enclosing: None,
                     qualifier: RefQualifier::NONE,
                     role: RefRole::Expr,
-                    flags: REF_DEPENDENT,
+                    flags: 0,
                     extra_flags: 0,
                     how: RefLookup::None,
                 })
@@ -10359,8 +10328,8 @@ mod tests {
         use kiln_ast::QualType;
         use kiln_ast::types::TemplateArg;
         use kiln_ast::written_refs::{
-            DeductionExtra, DeductionStep, PlaceIncomplete, REF_DEPENDENT, RefLookup, RefQualifier,
-            RefRole, SelectionPlace, SubstAccountCommit, SubstKeyId, SubstOutcome, WrittenRef,
+            DeductionExtra, DeductionStep, PlaceIncomplete, RefLookup, RefQualifier, RefRole,
+            SelectionPlace, SubstAccountCommit, SubstKeyId, SubstOutcome, WrittenRef,
         };
         use kiln_source::Span;
 
@@ -10375,17 +10344,18 @@ mod tests {
                 .written_refs
                 .push(WrittenRef {
                     range: Span::new(lo(0), lo(1)),
-                    entity: None,
+                    entity: Some(tu),
                     found: None,
                     enclosing: None,
                     qualifier: RefQualifier::NONE,
                     role: RefRole::Expr,
-                    flags: REF_DEPENDENT,
+                    flags: 0,
                     extra_flags: 0,
                     how: RefLookup::None,
                 })
                 .expect("on");
             let unit_place = SelectionPlace::Written(w0);
+            let unit_perf = crate::performer::Performer::written_expr(w0, lo(0));
             let commit_ded = |s: &mut Sema<'_, '_>, ty: QualType| {
                 let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
                 s.ast
@@ -10418,7 +10388,7 @@ mod tests {
 
             // (a) Stamp under an entity frame, pop frame, attach to Unit Written place -> rejected.
             let buf_a = stamp_in_entity(s, k_attach);
-            s.attach_selection_attempts(unit_place, buf_a);
+            s.attach_selection_attempts(unit_perf, buf_a);
             assert_eq!(s.ast.written_refs.rejected_attempt_links().len(), 1);
             assert_eq!(
                 s.ast.written_refs.subst_place_incomplete(k_attach),
@@ -10431,7 +10401,7 @@ mod tests {
             assert!(s.push_attempt_collector());
             s.propagate_selection_attempts(buf_b);
             let unit_buf_b = s.pop_attempt_collector();
-            s.attach_selection_attempts(unit_place, unit_buf_b);
+            s.attach_selection_attempts(unit_perf, unit_buf_b);
             assert_eq!(s.ast.written_refs.rejected_attempt_links().len(), 2);
             assert_eq!(
                 s.ast.written_refs.subst_place_incomplete(k_prop),
@@ -10444,7 +10414,7 @@ mod tests {
             let dummy_expr = s.builder().bool_literal(QualType::BOOL, true, lo(0));
             s.stash_expr_attempts(dummy_expr, buf_c);
             let taken = s.take_expr_attempts(dummy_expr);
-            s.attach_selection_attempts(unit_place, taken);
+            s.attach_selection_attempts(unit_perf, taken);
             assert_eq!(s.ast.written_refs.rejected_attempt_links().len(), 3);
             assert_eq!(
                 s.ast.written_refs.subst_place_incomplete(k_stash),
@@ -10461,7 +10431,7 @@ mod tests {
             assert!(closed.is_none(), "aborted deduction closes without a key");
             s.pop_inst_frame();
             let unit_buf_d = s.pop_attempt_collector();
-            s.attach_selection_attempts(unit_place, unit_buf_d);
+            s.attach_selection_attempts(unit_perf, unit_buf_d);
             assert_eq!(s.ast.written_refs.rejected_attempt_links().len(), 3);
             assert_eq!(s.ast.written_refs.subst_place_incomplete(k_rehome), None);
             assert_eq!(s.ast.written_refs.subst_attempt_places(k_rehome), &[unit_place]);
@@ -10473,6 +10443,205 @@ mod tests {
             let rejected_count =
                 diags.iter().filter(|d| d.message.contains("rejected by sink")).count();
             assert_eq!(rejected_count, 3, "expected 3 sink rejections: {diags:?}");
+        });
+    }
+
+    /// Negative test: sinking an attempt through a `Performer` whose row
+    /// location disagrees with `performer.head` records a misheaded link,
+    /// fails closed to `PlaceIncomplete::Unplaced`, and fails
+    /// `KILN_VERIFY_WRITTEN_REFS=1` with `"misheaded link"`.
+    #[test]
+    fn misheaded_link_fails_closed_and_fails_verifier() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, RefLookup, RefQualifier, RefRole,
+            SubstAccountCommit, SubstOutcome, WrittenRef,
+        };
+        use kiln_source::Span;
+
+        with_diagnostics(|s, sink| {
+            s.set_verify_written_refs(true);
+            let f = s.diags.sm().add_virtual("mishead.cpp", "a b c".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+
+            let row_loc = lo(0);
+            let wrong_head = lo(2);
+            let w0 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(1)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("written_refs on");
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let k_mis = s
+                .ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .expect("commit");
+
+            // Link `w0` (at offset 0) with a performer whose head is offset 2.
+            let misheaded = crate::performer::Performer::written_expr(w0, wrong_head);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(k_mis);
+            let buf = s.pop_attempt_collector();
+            s.attach_selection_attempts(misheaded, buf);
+
+            assert_eq!(
+                s.ast.written_refs.misheaded_attempt_links().len(),
+                1,
+                "expected 1 misheaded link recorded"
+            );
+            assert!(
+                s.ast.written_refs.subst_attempt_places(k_mis).is_empty(),
+                "misheaded link must not be attached"
+            );
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k_mis),
+                Some(PlaceIncomplete::Unplaced),
+                "misheaded link must fail closed to Unplaced"
+            );
+
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(
+                diags.iter().any(|d| d.message.contains("misheaded link")),
+                "verifier must report 'misheaded link', got: {diags:?}"
+            );
+            assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].2, wrong_head);
+            assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].3, row_loc);
+        });
+    }
+
+    /// Mutation test for the head-sourcing invariant: sourcing `Performer.head`
+    /// from the construct token catches linking a wrong (decoy) row with
+    /// `"misheaded link"`, whereas mutating `Performer.head` to copy from the
+    /// wrong row's own `.range.lo` would defeat the check — proving why
+    /// `performer.rs` must never derive `head` from a row.
+    #[test]
+    fn misheaded_link_head_from_construct_token_vs_row_mutation() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, RefLookup, RefQualifier, RefRole,
+            SelectionPlace, SubstAccountCommit, SubstOutcome, WrittenRef,
+        };
+        use kiln_source::Span;
+
+        with_diagnostics(|s, sink| {
+            s.set_verify_written_refs(true);
+            let f = s.diags.sm().add_virtual("head_inv.cpp", "T decoy".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+
+            let construct_token_loc = lo(0);
+            let _w_head = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(1)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("written_refs on");
+            let w_decoy = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(2), lo(7)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Type,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("written_refs on");
+
+            let commit = |s: &mut Sema<'_, '_>, ty: QualType| {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                s.ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Deduction,
+                        SubstOutcome::Rejected,
+                        tu,
+                        args,
+                        DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("commit")
+            };
+            let k_token = commit(s, QualType::INT);
+            let k_mutated = commit(s, QualType::LONG);
+
+            // 1. Proper head from construct token catches linking the decoy row.
+            let proper_head =
+                crate::performer::Performer::written_type(w_decoy, construct_token_loc);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(k_token);
+            let buf_token = s.pop_attempt_collector();
+            s.attach_selection_attempts(proper_head, buf_token);
+            assert_eq!(s.ast.written_refs.misheaded_attempt_links().len(), 1);
+            assert!(s.ast.written_refs.subst_attempt_places(k_token).is_empty());
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k_token),
+                Some(PlaceIncomplete::Unplaced)
+            );
+
+            // 2. Mutated performer copying `head` from the wrong row bypasses
+            //    the head comparison (demonstrating why `performer.rs` is
+            //    audited to forbid row-derived heads).
+            let row_derived_head = s.ast.written_refs.get(w_decoy).range.lo;
+            let mutated = crate::performer::Performer::written_type(w_decoy, row_derived_head);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(k_mutated);
+            let buf_mut = s.pop_attempt_collector();
+            s.attach_selection_attempts(mutated, buf_mut);
+            assert_eq!(
+                s.ast.written_refs.misheaded_attempt_links().len(),
+                1,
+                "row-derived head hides the wrong-row link from the head check"
+            );
+            assert_eq!(
+                s.ast.written_refs.subst_attempt_places(k_mutated),
+                &[SelectionPlace::Written(w_decoy)]
+            );
+
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            let misheaded_diags =
+                diags.iter().filter(|d| d.message.contains("misheaded link")).count();
+            assert_eq!(misheaded_diags, 1, "construct-token head must fail verifier: {diags:?}");
         });
     }
 
@@ -10853,6 +11022,408 @@ mod tests {
             let key = s.key_scope_close(scope, true).expect("alias key commits");
             assert_eq!(s.ast.written_refs.subst_misses(key), 1);
             assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(1));
+        });
+    }
+
+    /// WP-4837 (`[basic.lookup.unqual]`, `[namespace.udecl]`, `spec/ast.md` §18.9.4):
+    /// `Sema::nns_using_shadow_for` must be tri-state (`Found` / `BlockedByLocalDecl` /
+    /// `NotDeclared`) so encountering a class that locally declares the name as a
+    /// non-shadow (or as a shadow targeting a different entity) stops immediately
+    /// instead of falling through to outer instantiation frames.
+    ///
+    /// No valid C++ source reaches the `BlockedByLocalDecl` outer-frame fallthrough
+    /// today because an unqualified `REF_DEPENDENT`, non-member `RefRole::Nns` entry
+    /// is only produced from `TypeView::UnresolvedUsing` when the innermost declaring
+    /// class itself declares a dependent `using typename`; this unit test pins all
+    /// three outcomes directly on `Sema`.
+    #[test]
+    fn wp4837_nns_using_shadow_for_stops_at_local_non_shadow_decl() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::names::DeclName;
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let in_name = DeclName::ident(s.ast.symbols().intern("In"));
+            let base_name = DeclName::ident(s.ast.symbols().intern("Base"));
+            let other_name = DeclName::ident(s.ast.symbols().intern("Other"));
+            let outer_name = DeclName::ident(s.ast.symbols().intern("Outer"));
+            let inner_name = DeclName::ident(s.ast.symbols().intern("Inner"));
+            let shadow_other_name = DeclName::ident(s.ast.symbols().intern("ShadowOther"));
+            let empty_name = DeclName::ident(s.ast.symbols().intern("Empty"));
+
+            let base = s.builder().record(
+                DeclHead::new(tu, base_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let base_in = s.builder().record(
+                DeclHead::new(base, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other = s.builder().record(
+                DeclHead::new(tu, other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let other_in = s.builder().record(
+                DeclHead::new(other, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Outer class specialization holding `UsingShadow Outer::In -> Base::In`.
+            let outer = s.builder().record(
+                DeclHead::new(tu, outer_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let outer_shadow = s.builder().using_shadow(
+                DeclHead::new(outer, in_name, Loc::INVALID),
+                base_in,
+                None,
+            );
+
+            // Inner class declaring its own local non-shadow `struct In {};`.
+            let inner = s.builder().record(
+                DeclHead::new(tu, inner_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _inner_in = s.builder().record(
+                DeclHead::new(inner, in_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            // Class declaring a local `UsingShadow` targeting a *different* `Other::In`.
+            let shadow_other = s.builder().record(
+                DeclHead::new(tu, shadow_other_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let _wrong_shadow = s.builder().using_shadow(
+                DeclHead::new(shadow_other, in_name, Loc::INVALID),
+                other_in,
+                None,
+            );
+
+            // Class with no local `In` declaration at all (`NotDeclared`).
+            let empty = s.builder().record(
+                DeclHead::new(tu, empty_name, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+
+            let q = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                qualifier: RefQualifier::NONE,
+                enclosing: None,
+                role: RefRole::Nns,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            };
+
+            // Push `Outer` as an active outer instantiation frame.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, outer, outer, Loc::INVALID));
+
+            // 1. Direct match on `spec = Some(outer)` -> `Found(outer_shadow)`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(outer)), Some(outer_shadow));
+
+            // 2. `spec = Some(inner)` hits local non-shadow `Inner::In` -> `BlockedByLocalDecl`,
+            //    must stop immediately and NOT fall through to outer `Outer` frame.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(inner)), None);
+
+            // 3. `spec = Some(shadow_other)` hits local shadow targeting `Other::In` ->
+            //    `BlockedByLocalDecl`, must stop immediately and NOT fall through to `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(shadow_other)), None);
+
+            // 4. `spec = Some(empty)` finds `NotDeclared`, so fallback reaches outer `Outer`.
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, Some(empty)), Some(outer_shadow));
+
+            // 5. `spec = None` fallback with `inner` pushed on top of `outer` -> inner frame
+            //    hits `BlockedByLocalDecl` and stops before reaching `outer`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, inner, inner, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), None);
+            s.pop_inst_frame();
+
+            // 6. `spec = None` fallback with `empty` pushed on top of `outer` -> `NotDeclared`
+            //    on `empty` continues to outer `outer` frame and returns `Some(outer_shadow)`.
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, empty, empty, Loc::INVALID));
+            assert_eq!(s.nns_using_shadow_for(&q, base_in, None, None), Some(outer_shadow));
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+        });
+    }
+
+    /// WP-4829 (`[temp.alias]`, `spec/ast.md` §18.14.11): verifier-only
+    /// `shadow_dependent` replays closing via `CloseKind::Failed` (both unstable
+    /// `stable: false` and stable non-committing `stable: true` with a recorded
+    /// `Twin` event) must leave `subst_not_completed` and
+    /// `subst_failed_run_no_remark` equal to plain mode (`verify = false`).
+    #[test]
+    fn shadow_dependent_failed_and_unstable_close_skip_counters() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            FailReason, RegionPart, RegionSpan, SpecRef, SpecUnkeyedKind,
+        };
+
+        let run = |verify: bool| -> (u32, u32) {
+            let mut out = (0, 0);
+            with_sema(|s| {
+                s.set_verify_written_substitutions(verify);
+                let t = s.ast.tu;
+                let w = entry(s);
+                let lo = w.index() as u32;
+                s.ast.written_refs.set_subst_region(
+                    t,
+                    &[RegionSpan { lo, hi: lo + 1, part: RegionPart::AliasType, index: 0 }],
+                );
+                let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+                let args =
+                    s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+                let first = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                s.key_scope_push(sref(s, first.0), row(w, t)).unwrap();
+                let key = s.key_scope_close(first, true).expect("first substitution commits");
+                assert_eq!(s.ast.written_refs.subst_key(key).unaccounted(), Some(0));
+
+                let twin_spec = s.ast.written_refs.push_spec(SpecRef {
+                    entry: w,
+                    spec: t,
+                    entity: Some(t),
+                    found: Some(t),
+                    adl: None,
+                    routes: None,
+                    udir: None,
+                    naming_class: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                    unkeyed: 0,
+                });
+
+                for stable in [false, true] {
+                    let repeat = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+                    assert_eq!(s.key_scope_records(repeat), verify);
+                    s.key_scopes.scopes[repeat.0 as usize]
+                        .events
+                        .push(super::ScopeEvent::Twin(twin_spec, SpecUnkeyedKind::Alias));
+                    let closed = s.close_attempt_key(
+                        repeat,
+                        super::CloseKind::Failed {
+                            reason: FailReason::MISMATCH,
+                            reached: &[],
+                            stable,
+                        },
+                    );
+                    assert_eq!(closed, None);
+                }
+
+                out = (
+                    s.ast.written_refs.subst_not_completed(SubstKind::Alias),
+                    s.ast.written_refs.subst_failed_run_no_remark(),
+                );
+            });
+            out
+        };
+
+        let plain = run(false);
+        let verified = run(true);
+        assert_eq!(plain, (0, 0));
+        assert_eq!(
+            plain, verified,
+            "shadow_dependent Failed/unstable close must not bump not_completed or failed_run_no_remark"
+        );
+    }
+
+    /// WP-4790 r15 fail-closed backstop (spec/ast.md §18.14.12): an attempt
+    /// noted with no collector and no declared performer is refused as
+    /// `unswept:spec-replay` while a template substitution frame is open
+    /// (a synthetic unwrapped subst path), and stays `Unplaced` — a
+    /// verifier error — outside one (no frame, or only a `BindingInit`
+    /// frame, which is not an instantiation).
+    #[test]
+    fn backstop_unwrapped_subst_attempt_is_unswept_spec_replay() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SubstAccountCommit, SubstKeyId,
+            SubstOutcome,
+        };
+
+        use crate::templ::stack::FrameKind;
+
+        let commit = |s: &mut Sema<'_, '_>, ty: QualType| -> SubstKeyId {
+            let tu = s.ast.tu;
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+            s.ast
+                .written_refs
+                .commit_subst_with_account(
+                    SubstKind::Deduction,
+                    SubstOutcome::Rejected,
+                    tu,
+                    args,
+                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                    &[],
+                    &[],
+                    SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                )
+                .expect("commit")
+        };
+
+        // Inside a substitution frame: the backstop's reason, and the
+        // verifier accepts it.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("bs.cpp", "f(x)".to_owned()).unwrap();
+            let lo = s.diags.sm().loc(f, 0);
+            let tu = s.ast.tu;
+            let k = commit(s, QualType::INT);
+            assert!(s.push_inst_frame(FrameKind::FunctionSpec, tu, tu, lo));
+            assert!(s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::UnsweptSpecReplay),
+                "an unwrapped subst-path attempt must be refused as unswept:spec-replay"
+            );
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(diags.is_empty(), "the backstop's refusal must pass the verifier: {diags:?}");
+        });
+
+        // Outside a substitution (no frame at all): still `Unplaced`, and
+        // the verifier fails.
+        with_diagnostics(|s, sink| {
+            let k = commit(s, QualType::LONG);
+            assert!(!s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::Unplaced),
+                "outside a substitution the backstop must not apply"
+            );
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert!(
+                diags.iter().any(|d| d.message.contains("PLACE_INCOMPLETE")),
+                "an Unplaced key outside a substitution must fail the verifier: {diags:?}"
+            );
+        });
+
+        // A `BindingInit` frame alone is not a substitution: `Unplaced`.
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("bi.cpp", "f(x)".to_owned()).unwrap();
+            let lo = s.diags.sm().loc(f, 0);
+            let tu = s.ast.tu;
+            let k = commit(s, QualType::FLOAT);
+            assert!(s.push_inst_frame(FrameKind::BindingInit, tu, tu, lo));
+            assert!(!s.in_template_substitution());
+            s.note_selection_attempt_key(k);
+            s.pop_inst_frame();
+            assert_eq!(
+                s.ast.written_refs.subst_place_incomplete(k),
+                Some(PlaceIncomplete::Unplaced),
+                "a BindingInit frame must not enable the backstop"
+            );
+            s.report_written_ref_faults();
+            assert!(
+                sink.take().iter().any(|d| d.message.contains("PLACE_INCOMPLETE")),
+                "the BindingInit Unplaced key must fail the verifier"
+            );
+        });
+    }
+
+    /// WP-4790 r19 ("head or refuse", spec/ast.md §18.14.12): a performer
+    /// built with an invalid head refuses as unswept by its kind and never
+    /// links, even though it was handed a live row; the same row with a
+    /// valid head links.
+    #[test]
+    fn performer_with_invalid_head_refuses_unswept() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SelectionPlace, SubstAccountCommit,
+            SubstOutcome,
+        };
+
+        use crate::performer::{Performer, SiteKind, TypeHead};
+
+        with_sema(|s| {
+            let f = s.diags.sm().add_virtual("r19.cpp", "operator+<char>".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let tu = s.ast.tu;
+            let w0 = s
+                .ast
+                .written_refs
+                .push(WrittenRef {
+                    range: Span::new(lo(0), lo(9)),
+                    entity: Some(tu),
+                    found: None,
+                    enclosing: None,
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::SpecTarget,
+                    flags: 0,
+                    extra_flags: 0,
+                    how: RefLookup::None,
+                })
+                .expect("on");
+            let cases = [
+                (Performer::written_type(w0, Loc::INVALID), PlaceIncomplete::UnsweptTypeHead),
+                (
+                    Performer::from_type_head(TypeHead::written(w0, Loc::INVALID)),
+                    PlaceIncomplete::UnsweptTypeHead,
+                ),
+                (Performer::written_expr(w0, Loc::INVALID), PlaceIncomplete::UnsweptHook),
+                (Performer::written_type(w0, lo(0)), PlaceIncomplete::Unplaced),
+            ];
+            for (i, (perf, want)) in cases.into_iter().enumerate() {
+                let ty = [QualType::INT, QualType::LONG, QualType::FLOAT, QualType::DOUBLE][i];
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                let k = s
+                    .ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Deduction,
+                        SubstOutcome::Rejected,
+                        tu,
+                        args,
+                        DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode(),
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .unwrap();
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(perf, buf);
+                if want == PlaceIncomplete::Unplaced {
+                    assert!(perf.is_placed() && perf.kind() == SiteKind::TypeHead);
+                    assert_ne!(
+                        s.ast.written_refs.subst_place_incomplete(k),
+                        Some(PlaceIncomplete::UnsweptTypeHead),
+                        "case {i}"
+                    );
+                    assert_eq!(
+                        s.ast.written_refs.subst_attempt_places(k),
+                        &[SelectionPlace::Written(w0)],
+                        "case {i}"
+                    );
+                } else {
+                    assert!(!perf.is_placed(), "case {i}: an invalid head must not carry a place");
+                    assert_eq!(
+                        s.ast.written_refs.subst_place_incomplete(k),
+                        Some(want),
+                        "case {i}"
+                    );
+                    assert!(s.ast.written_refs.subst_attempt_places(k).is_empty(), "case {i}");
+                }
+            }
+            assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
         });
     }
 }

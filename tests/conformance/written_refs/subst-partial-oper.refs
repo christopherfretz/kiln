@@ -25,5 +25,6 @@
 keys  key=partial:shl@22:27<a::X, void> rows=3 unaccounted=0
 keys  key=partial:shl@22:27<a::X, void> place=written:nns@25:9
 keys  key=partial:shl@22:27<a::X, void> place=written:nns@26:15
+keys  key=partial:shl@22:27<a::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:shl@22:27<a::X, void> root[0]=a::X
 keys  key=partial:shl@22:27<a::X, void> root[1]=void_t<decltype(val<a::X>() << val<a::X>())>

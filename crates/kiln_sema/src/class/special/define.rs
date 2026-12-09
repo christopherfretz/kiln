@@ -243,6 +243,8 @@ pub(crate) struct Saved {
     nsdmi_this: Vec<(DeclId, QualType)>,
     contract_ctx: Vec<crate::contracts::ContractCtx>,
     deferring: bool,
+    deferring_tid_use: Option<ExprId>,
+    pending_tid_uses: Vec<super::PendingTidUse>,
     /// An alias template's use context does not reach into the member
     /// being defined: its own subobject accesses are checked from it.
     access_ctx: Option<DeclId>,
@@ -337,6 +339,8 @@ impl Sema<'_, '_> {
             nsdmi_this: std::mem::take(&mut self.nsdmi_this),
             contract_ctx: std::mem::take(&mut self.contract_ctx),
             deferring: std::mem::take(&mut self.deferring_call_ref),
+            deferring_tid_use: std::mem::take(&mut self.deferring_template_id_use),
+            pending_tid_uses: std::mem::take(&mut self.special.pending_tid_uses),
             access_ctx: self.access_ctx.take(),
             dependent_depth: std::mem::take(&mut self.ast.templates.dependent_depth),
         };
@@ -366,6 +370,9 @@ impl Sema<'_, '_> {
         self.nsdmi_this = saved.nsdmi_this;
         self.contract_ctx = saved.contract_ctx;
         self.deferring_call_ref = saved.deferring;
+        self.deferring_template_id_use = saved.deferring_tid_use;
+        let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
+        self.special.pending_tid_uses.extend(inner);
         self.access_ctx = saved.access_ctx;
         self.ast.templates.dependent_depth = saved.dependent_depth;
     }
@@ -1161,22 +1168,28 @@ impl Sema<'_, '_> {
         sites: DiagSites,
     ) -> Option<ExprId> {
         let rq = arg.map_or(Quals::NONE, |a| self.ast.types.effective_quals(self.ety(a)));
-        let field_place = if self.current_selection_place().is_none() {
-            match entity {
-                InitEntity::Field(f) => self.decl_type_place(f),
-                InitEntity::Base { .. } => self
-                    .synth
-                    .last()
-                    .and_then(|s| self.ast.decls.get(s.member).ctx())
-                    .or_else(|| self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx()))
-                    .and_then(|owner| self.base_type_place(owner, class)),
-                InitEntity::Var => None,
-            }
+        let sel = if !self.has_open_declared_performer()
+            && let InitEntity::Field(f) = entity
+        {
+            self.with_field_selection_place(f, |s| s.select_special(class, k, rq, Quals::NONE))
         } else {
-            None
+            let field_place = if self.has_open_declared_performer() {
+                None
+            } else {
+                match entity {
+                    InitEntity::Base { .. } => self
+                        .synth
+                        .last()
+                        .and_then(|s| self.ast.decls.get(s.member).ctx())
+                        .or_else(|| {
+                            self.func.as_ref().and_then(|f| self.ast.decls.get(f.decl).ctx())
+                        })
+                        .and_then(|owner| self.base_type_performer(owner, class)),
+                    InitEntity::Field(_) | InitEntity::Var => None,
+                }
+            };
+            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE))
         };
-        let sel =
-            self.with_selection_place(field_place, |s| s.select_special(class, k, rq, Quals::NONE));
         let args: &[ExprId] = match &arg {
             Some(a) => std::slice::from_ref(a),
             None => &[],
@@ -1658,7 +1671,7 @@ impl Sema<'_, '_> {
                 ValueCategory::LValue,
                 Some(path),
             );
-            let base_place = self.base_type_place(class, base_rec);
+            let base_place = self.base_type_performer(class, base_rec);
             match self
                 .with_selection_place(base_place, |s| s.assign_subobject(spec.ty, to, from, loc))
             {
@@ -1700,9 +1713,7 @@ impl Sema<'_, '_> {
                 let this = self.builder().this_expr(this_ty, false, loc);
                 self.field_access(this, m, obj_q, true, loc)
             };
-            let field_place = self.decl_type_place(m);
-            match self.with_selection_place(field_place, |s| s.assign_subobject(fty, to, from, loc))
-            {
+            match self.with_field_selection_place(m, |s| s.assign_subobject(fty, to, from, loc)) {
                 Some(s) => stmts.push(s),
                 None => invalid = true,
             }
