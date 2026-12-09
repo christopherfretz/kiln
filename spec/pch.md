@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 293)
+u32 FORMAT_VERSION                      little-endian (now 295)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -369,6 +369,21 @@ substitution (never written to the snapshot).
 
 Version 292 (WP-4899) marks the transient `ManglingState::journal` as
 `#[snap(skip)]`; it is empty at every snapshot boundary.
+
+Version 294 (WP-4967) adds `PpRecord::fates`, the preprocessing record's
+fate logs; the field is `#[snap(skip)]` (not carried) and is named by the
+schema.
+
+Version 295 (WP-4966) adds to `PpRecord`, for `PpRecord::written_range`
+(spec/pp.md "Written ranges"), written: `dir_bytes`, the bytes of every
+directive read, of every skipped group and of where each `_Pragma` that
+ran is written or taken in (one `(Loc, Loc)` row each, so a span in a
+restored prefix that meets one is `Directive`); and `counter_at`, where
+each `__COUNTER__` expanded is written or taken in (sorted file
+locations, so a span in a restored prefix taking one in is `Made`). The
+query tables (`written`) are not written (`#[snap(skip)]`). WP-4975 makes
+`MacroDef`'s flags and `PpRecord::flags` atomics and shares definitions
+as `Arc`s.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
