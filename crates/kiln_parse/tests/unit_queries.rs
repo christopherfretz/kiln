@@ -3437,6 +3437,76 @@ fn associated_entities_dependent_allowlist_member_specializations() {
     }
 }
 
+/// WP-5009 (`spec/ast.md` §29.2): condition (d) of the dependent-class
+/// allow-list marks dependent member template-ids (at the leaf or an
+/// intermediate NNS step) whenever written arguments omit default template
+/// arguments or involve parameter packs / pack expansions, while keeping
+/// fully-supplied pack-free member template-ids and top-level class templates
+/// with materialized canonical defaults unmarked.
+#[test]
+fn associated_entities_dependent_allowlist_member_template_defaults_and_packs() {
+    let u = parse(
+        "namespace n9 {\n\
+           struct X {};\n\
+           template<class T> struct W {};\n\
+           template<class T> struct Z {};\n\
+         }\n\
+         namespace o {\n\
+           template<class T> struct DM {\n\
+             template<class U, class V = n9::X> struct M {};\n\
+           };\n\
+           template<class T> struct DMT {\n\
+             template<class U, class V = n9::W<T>> struct M {};\n\
+           };\n\
+           template<class T> struct DTT {\n\
+             template<class U, template<class> class TT = n9::Z> struct M {};\n\
+           };\n\
+           template<class T> struct DMP {\n\
+             template<class U, class... Rest> struct MP {};\n\
+           };\n\
+           template<class T> struct DMid {\n\
+             template<class U, class V = n9::X> struct Mid { struct Inner {}; };\n\
+           };\n\
+           template<class T, template<class> class TT = n9::Z> struct DT {};\n\
+           template<class T, class V = n9::X> struct DTVal {};\n\
+         }\n\
+         template<class T, class... Ts> void f_def(\n\
+           typename o::DM<T>::template M<long>,\n\
+           typename o::DMT<T>::template M<long>,\n\
+           typename o::DTT<T>::template M<long>,\n\
+           typename o::DMP<T>::template MP<long>,\n\
+           typename o::DMP<T>::template MP<Ts...>,\n\
+           typename o::DMid<T>::template Mid<long>::Inner,\n\
+           const o::DTVal<Ts...>&,\n\
+           typename o::DM<T>::template M<long, int>,\n\
+           typename o::DMid<T>::template Mid<long, int>::Inner,\n\
+           const o::DT<T>&\n\
+         );\n",
+    );
+
+    // Defaulted / variadic dependent member template-ids (leaf & intermediate)
+    // and pack-blocked top-level default template-id -> `UnresolvedDependentMember`.
+    for idx in 0..=6 {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_def", idx));
+        assert_eq!(u.format_assoc(&s), (strs(&["o"]), vec![], vec![]), "f_def[{idx}]");
+        assert!(s.is_incomplete(), "f_def[{idx}] must be incomplete");
+        assert_eq!(
+            s.incomplete_reasons(),
+            AssocIncompleteReasons::UNRESOLVED_DEPENDENT_MEMBER,
+            "f_def[{idx}]"
+        );
+    }
+
+    // Positive controls: all parameters explicitly supplied (leaf & intermediate)
+    // and top-level `DT<T>` with materialized canonical default `TT = n9::Z`.
+    for (idx, exp_ns) in [(7, &["o"][..]), (8, &["o"][..]), (9, &["n9", "o"][..])] {
+        let s = associated_entities_with_bringers(&u.ast, u.fn_param_type("f_def", idx));
+        assert_eq!(u.format_assoc(&s), (strs(exp_ns), vec![], vec![]), "ctrl[{idx}]");
+        assert!(s.is_complete(), "ctrl[{idx}] must be complete");
+        assert_eq!(s.incomplete_reasons(), AssocIncompleteReasons::NONE, "ctrl[{idx}]");
+    }
+}
+
 /// WP-5009 (`spec/ast.md` §29.2): direct nested classes, enums, and member
 /// templates on known class templates (with no specialization redeclaring the
 /// member, even when ordinary implicit instantiations exist) remain exact and

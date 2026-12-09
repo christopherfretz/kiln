@@ -6,10 +6,13 @@
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind};
+use crate::expr::ExprKind;
 use crate::ids::{ArgListId, DeclId, NnsId, QualType, TemplateNameId};
 use crate::names::DeclName;
 use crate::templates::SpecKind;
-use crate::types::{ArgView, BuiltinType, Nns, TemplateName, TypeOfOperand, TypeView};
+use crate::types::{
+    ArgView, BuiltinType, Nns, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
+};
 use kiln_source::symbol::Symbol;
 
 /// Why an [`AssocSet`] is incomplete (spec/ast.md §29.2; WP-5009): the walker
@@ -48,8 +51,10 @@ pub enum AssocIncompleteReason {
     /// class template could not be proven directly from the primary pattern
     /// alone (not declared directly on the pattern as a nested class/enum or
     /// member template — e.g., inherited from a base, an injected-class-name,
-    /// an alias/typedef/using-declaration, or absent — or redeclared by a
-    /// visible partial or explicit specialization).
+    /// an alias/typedef/using-declaration, or absent — redeclared by a visible
+    /// partial or explicit specialization, or using a dependent member
+    /// template-id / dependent template-id whose written arguments omit
+    /// default template arguments or involve packs).
     UnresolvedDependentMember = 1 << 5,
     /// A class template pattern, member class pattern, or enclosing class
     /// template pattern reached through a dependent type has one or more base
@@ -1051,7 +1056,7 @@ impl Assoc<'_> {
                 self.resolve_dependent_member_class(inner_nns, inner_name, out, depth + 1)
             }
             Nns::Type { ty, .. } => match ast.types.canonical_view(ty) {
-                TypeView::TemplateSpecialization { name, alias: false, .. } => {
+                TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
                     let cn = ast.types.canonical_template_name(name);
                     if matches!(
                         ast.types.template_name_view(cn),
@@ -1064,6 +1069,7 @@ impl Assoc<'_> {
                     if self.kind_of(ct) != DeclKind::ClassTemplate {
                         return None;
                     }
+                    self.check_class_template_args_allowlist(ct, args, out);
                     let Some(pat_def) = ast
                         .template_info(ct)
                         .and_then(|i| i.pattern)
@@ -1089,6 +1095,7 @@ impl Assoc<'_> {
                 TypeView::DependentTemplateSpecialization {
                     nns: inner_nns,
                     name: inner_name,
+                    args: inner_args,
                     ..
                 } => {
                     let mut parent = self.resolve_dependent_nns_class(inner_nns, out, depth + 1)?;
@@ -1103,6 +1110,7 @@ impl Assoc<'_> {
                         out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
                         return None;
                     };
+                    self.check_dep_member_template_args_allowlist(inner_ct, inner_args, out);
                     let Some(pat_def) = ast
                         .template_info(inner_ct)
                         .and_then(|i| i.pattern)
@@ -1354,6 +1362,87 @@ impl Assoc<'_> {
         }
     }
 
+    /// True when template argument `a` is a pack expansion, an argument pack,
+    /// or a null argument.
+    fn is_pack_or_null_template_arg(&self, a: TemplateArg) -> bool {
+        match a.view() {
+            ArgView::Null | ArgView::Pack(_) | ArgView::TemplateExpansion { .. } => true,
+            ArgView::Type(q) => {
+                matches!(self.ast.types.canonical_view(q), TypeView::PackExpansion { .. })
+            }
+            ArgView::Expr { expr, .. } => {
+                self.ast.exprs.get(expr).kind() == ExprKind::PackExpansionExpr
+            }
+            ArgView::Profile(p) => {
+                if let Some(expr) = self.ast.types.profile_expr(p) {
+                    self.ast.exprs.get(expr).kind() == ExprKind::PackExpansionExpr
+                } else {
+                    self.ast.types.profile_flags(p).contains(TypeFlags::UNEXPANDED_PACK)
+                }
+            }
+            ArgView::Value { .. } | ArgView::Template(_) => false,
+        }
+    }
+
+    /// Condition (d) of the dependent-class allow-list (spec/ast.md §29.2):
+    /// a dependent member template-id (`typename O<T>::template M<...>`, at
+    /// the leaf or an intermediate NNS step) stays unmarked only when `ct`'s
+    /// parameter list has no parameter pack, `args` has no pack expansion /
+    /// pack / null argument, and `args` supplies every parameter of `ct` so no
+    /// default template argument is omitted.
+    fn check_dep_member_template_args_allowlist(
+        &self,
+        ct: DeclId,
+        args: ArgListId,
+        out: &mut AssocSet,
+    ) {
+        let ast = self.ast;
+        let Some(info) = ast.template_info(ast.first(ct)) else {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+            return;
+        };
+        let params = ast.templates.param_list(info.params).params;
+        let mut param_count = 0usize;
+        for p in ast.lists.iter::<DeclId>(params) {
+            if ast.template_parm(p).is_some_and(|i| i.pack) {
+                out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+                return;
+            }
+            param_count += 1;
+        }
+        let written = ast.types.args(args);
+        if written.len() != param_count
+            || written.iter().any(|&a| self.is_pack_or_null_template_arg(a))
+        {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        }
+    }
+
+    /// Checks whether a top-level dependent class template specialization
+    /// (`TypeView::TemplateSpecialization`) has every non-pack parameter
+    /// supplied in its canonical `args` (if a pack expansion or an
+    /// unsubstitutable default prevented default materialization, marks
+    /// `UnresolvedDependentMember`).
+    fn check_class_template_args_allowlist(&self, ct: DeclId, args: ArgListId, out: &mut AssocSet) {
+        let ast = self.ast;
+        let Some(info) = ast.template_info(ast.first(ct)) else {
+            out.mark_incomplete(AssocIncompleteReason::IncompleteClass);
+            return;
+        };
+        let params = ast.templates.param_list(info.params).params;
+        let non_pack_params = ast
+            .lists
+            .iter::<DeclId>(params)
+            .filter(|&p| !ast.template_parm(p).is_some_and(|i| i.pack))
+            .count();
+        let written = ast.types.args(args);
+        let leading_non_pack =
+            written.iter().take_while(|&&a| !self.is_pack_or_null_template_arg(a)).count();
+        if leading_non_pack < non_pack_params {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        }
+    }
+
     /// [basic.lookup.argdep]/3.2 for a dependent specialization of class
     /// template `ct`: every specialization shares `ct`'s innermost enclosing
     /// namespace (with `ct` as bringer) and, if `ct` is a member of a concrete
@@ -1361,6 +1450,7 @@ impl Assoc<'_> {
     fn add_class_template(&self, ct: DeclId, args: ArgListId, out: &mut AssocSet, depth: u32) {
         let ast = self.ast;
         self.check_dependent_template_allowlist(ct, out);
+        self.check_class_template_args_allowlist(ct, args, out);
         if let Some(p) = ast.decls.get(ct).ctx()
             && is_class_kind(self.kind_of(p))
             && !self.is_templated_entity(p, out)
@@ -1597,6 +1687,7 @@ impl Assoc<'_> {
         ) {
             return;
         }
+        self.check_dep_member_template_args_allowlist(member_ct, args, out);
         self.add_entity_ns(member_ct, ast.first(member_ct), out);
         self.add_args(args, out, depth + 1);
     }

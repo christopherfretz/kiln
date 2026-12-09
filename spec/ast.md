@@ -17784,10 +17784,14 @@ multiple reasons in one walk are all preserved):
   from the primary pattern alone — including members not declared directly via
   `lookup_local` (inherited members, injected-class-names such as
   `typename O<T>::Base` or `typename O<T>::O`, aliases/`typedef`s/`using`-
-  declarations, alias templates, or absent names) and any visible partial or
+  declarations, alias templates, or absent names), any visible partial or
   explicit specialization that redeclares the member (whether conflicting or
   matching kind, or inheriting from a base without declaring the member
-  locally).
+  locally), any dependent member template-id (leaf or intermediate) whose
+  written arguments omit default template arguments or involve parameter packs
+  or pack expansions, and any dependent class template-id whose canonical
+  arguments omit a non-pack parameter (for example because a pack expansion or
+  unsubstitutable default prevented default materialization).
 - `AssocIncompleteReason::DependentBases`: a class template pattern, member
   class pattern, member class template pattern, or enclosing class template
   pattern reached through a dependent type has one or more base specifiers
@@ -17805,14 +17809,19 @@ multiple reasons in one walk are all preserved):
 class reached through a dependent type (`const O<T>&`, `typename D<T>::I`,
 `typename D<T>::template M<U>`, a templated pattern/member record inside a
 class template, or anything nested in one) is left unmarked **ONLY** when ALL
-THREE hold for that class's pattern AND every enclosing class template / member
+FOUR hold for that class's pattern AND every enclosing class template / member
 class along its path: (a) every pattern is defined and has zero base specifiers
 (dependent or non-dependent); (b) the unit contains no partial specialization,
 explicit specialization, or explicit member / member-template specialization of
 that template, member, or any enclosing template along the path (ordinary
-implicit instantiations are permitted); and (c) every dependent member name is
+implicit instantiations are permitted); (c) every dependent member name is
 resolved via direct `lookup_local` on the pattern (direct nested class/enum,
-excluding injected-class-names, or direct member class template). Outside
+excluding injected-class-names, or direct member class template); and (d) every
+dependent member template-id (at the leaf or an intermediate qualifier step)
+explicitly supplies every parameter of the resolved member template with no
+parameter packs and no pack-expansion arguments (so no default template
+argument is omitted), and every top-level dependent class template-id has every
+non-pack parameter materialized in its canonical arguments. Outside
 dependent classes, a walk is unmarked for concrete walks whose associated
 non-explicit specializations are defined (including plain never-defined
 non-template classes, forward-declared explicit specializations, and opaque
@@ -17937,6 +17946,7 @@ results.
 `associated_entities_dependent_member_fail_closed_repros`,
 `associated_entities_dependent_allowlist_bases_and_specializations`,
 `associated_entities_dependent_allowlist_member_specializations`,
+`associated_entities_dependent_allowlist_member_template_defaults_and_packs`,
 `associated_entities_dependent_member_direct_positive_controls`,
 `associated_entities_incomplete_combined_reasons_and_complete_controls`,
 `visibility_default_hidden_class_member`
