@@ -1849,8 +1849,14 @@ Where the code differs from (or details) the design above:
     `resolve_single_template_id` leaves a type-dependent
     `UnresolvedLookupExpr` (`QualType::DEPENDENT`, e.g. `m<int>` or
     `&D::m<int>` naming member function templates of a class template
-    pattern) unresolved until instantiation — and `Substituter::qualified_callee`
-    preserves `overload_set_is_dependent` across partial substitution — so
+    pattern) unresolved until instantiation whenever instantiation or target
+    deduction can still select a different overload (multiple candidates, a
+    static member template, or the operand of unary `&`), while still
+    resolving a sole non-static member template-id not under `&` at
+    definition time so invalid uncalled or no-object uses diagnose there
+    (`dcl.spec.auto/member-template-id-in-template-body.cpp`);
+    `Substituter::qualified_callee`
+    preserves `overload_set_is_dependent` across partial substitution so
     all member template overloads remain available for target deduction and
     `[over.over]` retargeting at instantiation. Likewise, in both class
     templates (after instantiation) and non-template classes, a non-`&`

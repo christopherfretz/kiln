@@ -6928,7 +6928,32 @@ all of these hold, and inexact otherwise (it fails closed):
 - **All its tokens are kept.** A name of more than one token that is
   no longer all in the window (longer than 32 tokens, `operator
   decltype(1+1+...)`, or recorded after 32 more were consumed) is
-  inexact whatever its text; one token is exact.
+  inexact whatever its text; one token is exact. A declarator-id's
+  entry is made only with its declaration, after the parameters,
+  attributes, exception specification, trailing return type,
+  requires-clause and body, so the parser measures an
+  operator-function-id, literal-operator-id or conversion-function-id
+  declarator-id when it finishes the name (`Declarator::id_written`,
+  `Sema::measure_written_name`, WP-4973), and an operator or literal
+  operator template-id's name before its template arguments: what
+  follows the name never makes its entry inexact (`Big
+  detail::operator+(const Big &a, long b) { ... }` with any body
+  covers `operator+`, `written_refs/declarator-id-long-tail.cpp`).
+  Every other declarator-id entry is one token. The same holds for
+  every other name recorded after the parser reads past it: an
+  expression or member name is measured when the parser notes it
+  (`Parser::note_wname`), before an operator or literal-operator
+  template-id's template arguments (`d::operator^<T>(a, b)`,
+  `s.operator()<T>(x)`, `p->template operator()<T>()`,
+  `&d::operator^<T>`, `d::operator""_t<'1'>()`); a using-declarator
+  before the attributes after it (`using d::B::operator/
+  __attribute__((...))`); `delete[]` before its operand
+  (`written_refs/expression-name-long-tail.cpp`). An operator recorded
+  after its right operand or its arguments is one token, measured by
+  `Sema::token_end` (`.*` and the digraphs `<:`, `:>`, `<%`, `%>`, `%:`,
+  `%:%:` are one token each, [lex.digraph]). A GNU attribute after a
+  conversion-type-id belongs to its type-specifier-seq, so it is part
+  of the name (`using B::operator int __attribute__((unused))`).
 - **Each gap is blank.** Between two neighbouring tokens,
   `SourceManager::gap_range` (spec/source.md "Ranges in one location
   space") must find one space holding both, in order, and the text

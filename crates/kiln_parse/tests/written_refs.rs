@@ -14,6 +14,10 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "written_refs/declarator_ids.rs"]
+mod declarator_ids;
+#[path = "written_refs/expr_ids.rs"]
+mod expr_ids;
 #[path = "written_refs/namespace_routes.rs"]
 mod namespace_routes;
 #[path = "written_refs/udir_paths.rs"]
