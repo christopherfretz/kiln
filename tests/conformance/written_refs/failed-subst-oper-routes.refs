@@ -58,15 +58,21 @@ keys  key=alias:Neg@18:25<ops::Tag> fail=sema_invalid_unary_operand at=18:40
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> fail=child child=alias:Add@17:25<empty_ns::Empty>
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> delegation=alias:Add@17:25<empty_ns::Empty>
+keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> place=written:nns@24:16
+keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> root[0]=empty_ns::Empty
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> root[1]=failed
 keys  key=partial:HasAdd@21:26<ops::Tag, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasAdd@21:26<ops::Tag, void> fail=child child=alias:Add@17:25<ops::Tag>
 keys  key=partial:HasAdd@21:26<ops::Tag, void> delegation=alias:Add@17:25<ops::Tag>
+keys  key=partial:HasAdd@21:26<ops::Tag, void> place=written:nns@25:16
+keys  key=partial:HasAdd@21:26<ops::Tag, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasAdd@21:26<ops::Tag, void> root[0]=ops::Tag
 keys  key=partial:HasAdd@21:26<ops::Tag, void> root[1]=failed
 keys  key=partial:HasNeg@23:26<ops::Tag, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasNeg@23:26<ops::Tag, void> fail=child child=alias:Neg@18:25<ops::Tag>
 keys  key=partial:HasNeg@23:26<ops::Tag, void> delegation=alias:Neg@18:25<ops::Tag>
+keys  key=partial:HasNeg@23:26<ops::Tag, void> place=written:nns@26:16
+keys  key=partial:HasNeg@23:26<ops::Tag, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasNeg@23:26<ops::Tag, void> root[0]=ops::Tag
 keys  key=partial:HasNeg@23:26<ops::Tag, void> root[1]=failed

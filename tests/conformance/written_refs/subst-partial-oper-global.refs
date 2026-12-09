@@ -26,5 +26,8 @@
 23:15-23:18  nns  'shl' -> shl@16:41 in=static_assert@23:1
 23:26-23:27  expr  'v' -> shl<a::X>::v@20:20 q=23:15 in=static_assert@23:1
 keys  key=partial:shl@19:27<a::X, void> rows=3 unaccounted=0
+keys  key=partial:shl@19:27<a::X, void> place=written:nns@22:9
+keys  key=partial:shl@19:27<a::X, void> place=written:nns@23:15
+keys  key=partial:shl@19:27<a::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:shl@19:27<a::X, void> root[0]=a::X
 keys  key=partial:shl@19:27<a::X, void> root[1]=void_t<decltype(val<a::X>() << val<a::X>())>

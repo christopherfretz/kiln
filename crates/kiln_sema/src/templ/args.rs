@@ -1872,8 +1872,12 @@ impl Sema<'_, '_> {
         ) {
             // `template<auto V>` ([temp.arg.nontype]/1): the type is
             // deduced from the argument (decayed, unqualified); clang's
-            // `DeduceAutoType` resolves a function template-id again.
-            self.rerun_template_id_single(e);
+            // `DeduceAutoType` resolves a function template-id again (when
+            // `ety == QualType::OVERLOAD`, `conv::decay` performs that
+            // single resolution directly).
+            if ety != QualType::OVERLOAD {
+                self.rerun_template_id_single(e);
+            }
             let d = conv::decay(self, e);
             if self.is_err_expr(d) {
                 return Err(());
@@ -1963,6 +1967,7 @@ impl Sema<'_, '_> {
             if self.is_err_expr(r) {
                 return Err(());
             }
+            self.forget_template_id(r);
             resolved_written = Some(r);
             (r, self.ast.exprs.get(r).ty())
         } else {

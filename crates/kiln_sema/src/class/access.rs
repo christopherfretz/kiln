@@ -769,7 +769,8 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
-        self.diagnose_type_name_use(d, loc);
+        let injected = self.is_injected_class_name_use_as(name, qualifier, d, LookupKind::Ordinary);
+        self.diagnose_type_name_use(d, loc, injected);
         self.note_pack_using_type_loc(d, loc);
     }
 
@@ -802,9 +803,66 @@ impl Sema<'_, '_> {
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
         if self.clang_compat >= 22 {
-            self.diagnose_type_name_use(d, loc);
+            let injected =
+                self.is_injected_class_name_use_as(name, qualifier, d, LookupKind::Ordinary);
+            self.diagnose_type_name_use(d, loc, injected);
         }
         self.note_pack_using_type_loc(d, loc);
+    }
+
+    /// Whether the lookup of `name` with `kind` (qualified by `qualifier`,
+    /// if any) found `d` via its injected-class-name ([class.pre]/2).
+    pub(crate) fn is_injected_class_name_use_as(
+        &self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        d: DeclId,
+        kind: LookupKind,
+    ) -> bool {
+        if self.is_c()
+            || !matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+        {
+            return false;
+        }
+        if let Some(q) = qualifier {
+            let q = self.type_name_qualifier(q);
+            return matches!(
+                self.kind_of(q),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            ) && self.injected_class(d, q).is_some();
+        }
+        if self
+            .declarator_records
+            .iter()
+            .any(|r| r.friend && self.ast.decls.record(r.ctx).is_some())
+        {
+            let mut cur = Some(self.ctx);
+            for _ in 0..256 {
+                let Some(c) = cur else { return false };
+                if matches!(
+                    self.kind_of(c),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                ) && self.injected_class(d, c).is_some()
+                {
+                    return true;
+                }
+                cur = self.ast.decls.get(c).ctx();
+            }
+            return false;
+        }
+        let in_injected_scope = self.scopes.walk().any(|(_, s)| {
+            s.kind == crate::scope::ScopeKind::Record
+                && s.entity.is_some_and(|c| self.injected_class(d, c).is_some())
+        });
+        if !in_injected_scope {
+            return false;
+        }
+        let found = self.lookup_name_unrecorded(name, kind);
+        found.decls.last().is_some_and(|&x| self.ast.first(x) == self.ast.first(d))
+            && found.naming.is_some_and(|naming| self.injected_class(d, naming).is_some())
     }
 
     /// The access check of a qualified variable template name `C::v`
@@ -876,7 +934,10 @@ impl Sema<'_, '_> {
     /// by a lookup in (a class derived from) `naming`: a public member of
     /// that class ([class.pre]/2), not of the class enclosing it.
     fn injected_class(&self, found: DeclId, naming: DeclId) -> Option<DeclId> {
-        if self.kind_of(found) != DeclKind::CXXRecord {
+        if !matches!(
+            self.kind_of(found),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
             return None;
         }
         let def = self.ast.definition(found)?;

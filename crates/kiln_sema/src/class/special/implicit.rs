@@ -500,7 +500,10 @@ impl Sema<'_, '_> {
             .collect();
         let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
         for b in bases {
-            if !self.special_member_is_constexpr(b, k, rhs, Quals::NONE) {
+            let bplace = self.base_type_performer(c, b);
+            if !self.with_selection_place(bplace, |s| {
+                s.special_member_is_constexpr(b, k, rhs, Quals::NONE)
+            }) {
                 return false;
             }
         }
@@ -520,7 +523,8 @@ impl Sema<'_, '_> {
                 rq |= Quals::CONST;
             }
             let lq = if k.is_assign() { fq } else { Quals::NONE };
-            if !self.special_member_is_constexpr(fc, k, rq, lq) {
+            if !self.with_field_selection_place(f, |s| s.special_member_is_constexpr(fc, k, rq, lq))
+            {
                 return false;
             }
         }
@@ -1482,11 +1486,11 @@ impl Sema<'_, '_> {
         }
         let arg = if const_arg { Quals::CONST } else { Quals::NONE };
         let bases: Vec<BaseSpec> = self.ast.decls.bases(d, &self.ast.lists).copied().collect();
-        // (class, argument quals, object quals), as `walk_subobjects`.
-        let mut subs: Vec<(DeclId, Quals, Quals)> = bases
+        // (class, argument quals, object quals, field), as `walk_subobjects`.
+        let mut subs: Vec<(DeclId, Quals, Quals, Option<DeclId>)> = bases
             .iter()
             .filter_map(|b| self.base_class(b))
-            .map(|c| (c, arg, Quals::NONE))
+            .map(|c| (c, arg, Quals::NONE, None))
             .collect();
         for f in self.special_fields(d) {
             let Some(t) = self.ast.decls.get(f).ty() else { continue };
@@ -1497,13 +1501,21 @@ impl Sema<'_, '_> {
             let Some(c) = self.element_class(elem) else { continue };
             let q = self.ast.types.effective_quals(elem) & Quals::CV;
             let rhs = if const_arg && !self.field_is_mutable(f) { q | Quals::CONST } else { q };
-            subs.push((c, rhs, if k.is_assign() { q } else { Quals::NONE }));
+            subs.push((c, rhs, if k.is_assign() { q } else { Quals::NONE }, Some(f)));
         }
-        subs.into_iter().all(|(c, rhs, lhs)| match self.select_special(c, k, rhs, lhs) {
-            Selected::Found(m) | Selected::Deleted(m) => {
-                self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
+        subs.into_iter().all(|(c, rhs, lhs, field)| {
+            let sel = if let Some(f) = field {
+                self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs))
+            } else {
+                let place = self.base_type_performer(d, c);
+                self.with_selection_place(place, |s| s.select_special(c, k, rhs, lhs))
+            };
+            match sel {
+                Selected::Found(m) | Selected::Deleted(m) => {
+                    self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
+                }
+                _ => true,
             }
-            _ => true,
         })
     }
 

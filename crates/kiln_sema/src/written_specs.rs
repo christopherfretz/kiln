@@ -2289,11 +2289,17 @@ impl Sema<'_, '_> {
         name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
+        let head = self.ast.exprs.get(x).loc();
+        let attempts = self.take_expr_attempts(x);
         if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
             && let Some(w) = scope.calls.remove(&x)
         {
             self.note_written_call_lookup(w, x, name, facts);
+            self.attach_selection_attempts(
+                crate::performer::Performer::written_expr(w, head),
+                attempts,
+            );
             return;
         }
         let mut p = WrittenPush {
@@ -2305,12 +2311,24 @@ impl Sema<'_, '_> {
             // a substitution failure records nothing (§18.9.3).
             if self.inst.stack.is_sfinae() {
                 self.drop_written_spec_pending(x, name, facts);
+                self.propagate_selection_attempts(attempts);
                 return;
             }
-            let Some(q) = self.resolve_written_spec(x, None, None, None) else { return };
+            let Some(q) = self.resolve_written_spec(x, None, None, None) else {
+                self.propagate_selection_attempts(attempts);
+                return;
+            };
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
             p = q;
+        }
+        if let Some(id) = p.spec {
+            self.attach_selection_attempts(
+                crate::performer::Performer::spec_expr(id, head),
+                attempts,
+            );
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         let (entry, entity, found, cur_how) = match (p.spec, p.key) {
             (Some(id), _) => {
@@ -2465,26 +2483,28 @@ impl Sema<'_, '_> {
         naming: DeclId,
         name: DeclName,
         unqual_implicit: bool,
-    ) {
+    ) -> Option<crate::performer::Performer> {
+        let head = self.ast.exprs.get(x).loc();
         let pending_entry = self.pending_written_ref(x);
         self.resolve_written_ref(x, d, Some(f), Some(naming));
-        if !unqual_implicit || name == DeclName::EMPTY {
-            return;
-        }
         if let Some(w) = pending_entry {
-            let r = *self.ast.written_refs.get(w);
-            if r.role == RefRole::Expr
-                && r.qualifier.link() == QualLink::None
-                && r.flags & REF_MEMBER == 0
-                && r.entity.is_some()
-                && self.ast.written_refs.route_set_id(w).is_none()
-            {
-                let rs = self.implicit_member_entry_routes(d, Some(f), name);
-                self.ast.written_refs.set_routes(w, rs);
+            if unqual_implicit && name != DeclName::EMPTY {
+                let r = *self.ast.written_refs.get(w);
+                if r.role == RefRole::Expr
+                    && r.qualifier.link() == QualLink::None
+                    && r.flags & REF_MEMBER == 0
+                    && r.entity.is_some()
+                    && self.ast.written_refs.route_set_id(w).is_none()
+                {
+                    let rs = self.implicit_member_entry_routes(d, Some(f), name);
+                    self.ast.written_refs.set_routes(w, rs);
+                }
             }
-            return;
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
-        if let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
+        if unqual_implicit
+            && name != DeclName::EMPTY
+            && let Some(scope) = self.key_scopes.current_instantiation_rebuild.as_mut()
             && scope.depth == self.inst.stack.len()
             && let Some(w) = scope.calls.remove(&x)
         {
@@ -2498,11 +2518,16 @@ impl Sema<'_, '_> {
                 let rs = self.implicit_member_entry_routes(d, Some(f), name);
                 self.ast.written_refs.set_routes(w, rs);
             }
-            return;
+            return Some(crate::performer::Performer::written_expr(w, head));
         }
         let spec = self.ast.written_refs.take_spec_last(x);
         let key = self.ast.written_refs.take_subst_last(x);
-        self.attach_implicit_member_spec_routes(spec, key, name);
+        let spec = if unqual_implicit && name != DeclName::EMPTY {
+            self.attach_implicit_member_spec_routes(spec, key, name)
+        } else {
+            spec
+        };
+        spec.map(|id| crate::performer::Performer::spec_expr(id, head))
     }
 
     /// Attaches the implicit-`this` member-call route set to a resolved
@@ -2513,29 +2538,33 @@ impl Sema<'_, '_> {
         spec: Option<SpecRefId>,
         key: Option<(ScopeRef, u32)>,
         name: DeclName,
-    ) {
+    ) -> Option<SpecRefId> {
         let entry = match (spec, key) {
             (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
             (None, Some((k, i))) => self.key_scopes.row(k, i).map(|r| r.entry),
             (None, None) => None,
         };
-        let Some(entry) = entry else { return };
+        let Some(entry) = entry else { return spec };
         let pat = *self.ast.written_refs.get(entry);
         if pat.role != RefRole::Expr
             || pat.qualifier.link() != QualLink::None
             || pat.flags & REF_MEMBER != 0
         {
-            return;
+            return spec;
         }
         let rs = self.implicit_member_pattern_routes(entry, name);
+        let mut out_spec = spec;
         if let Some(old) = spec
             && self.ast.written_refs.spec(old).routes.is_none()
         {
             let id = self.ast.written_refs.update_spec(old, |r| {
                 r.routes = Some(rs);
             });
+            let updated = *self.ast.written_refs.spec(id);
+            self.note_spec_row_for_entry(updated.spec, updated.entry, id);
             self.rekey_scope_twin(old, id);
             self.capture_written_memo_row(id);
+            out_spec = Some(id);
         }
         if let Some((k, i)) = key
             && self.key_scopes.row(k, i).is_some_and(|r| r.routes.is_none())
@@ -2544,6 +2573,7 @@ impl Sema<'_, '_> {
                 r.routes = Some(rs);
             });
         }
+        out_spec
     }
 
     /// The member call of the overloaded member access `x` (named `name`)
@@ -2556,6 +2586,8 @@ impl Sema<'_, '_> {
         name: DeclName,
         unqual_implicit: bool,
     ) {
+        let head = self.ast.exprs.get(x).loc();
+        let attempts = self.take_expr_attempts(x);
         if let Some(w) = self.pending_written_ref(x) {
             self.written_call_failed(w);
             if unqual_implicit && name != DeclName::EMPTY {
@@ -2570,18 +2602,32 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.set_routes(w, rs);
                 }
             }
+            self.attach_selection_attempts(
+                crate::performer::Performer::written_expr(w, head),
+                attempts,
+            );
             return;
         }
         if !self.ast.written_refs.has_spec_pending() {
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if self.inst.stack.is_sfinae() {
             self.drop_written_spec_pending_with(x, name, None, unqual_implicit);
+            self.propagate_selection_attempts(attempts);
             return;
         }
         if let Some(p) = self.resolve_written_spec(x, None, None, None) {
             let _ = self.ast.written_refs.take_spec_last(x);
             let _ = self.ast.written_refs.take_subst_last(x);
+            if let Some(id) = p.spec {
+                self.attach_selection_attempts(
+                    crate::performer::Performer::spec_expr(id, head),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
             if unqual_implicit && name != DeclName::EMPTY {
                 let entry = match (p.spec, p.key) {
                     (Some(id), _) => Some(self.ast.written_refs.spec(id).entry),
@@ -2608,6 +2654,8 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
     }
 
@@ -2755,7 +2803,11 @@ impl Sema<'_, '_> {
         )
     }
 
-    #[allow(clippy::too_many_arguments, reason = "row fields")]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "row fields plus provenance, routes, and attempt links"
+    )]
     pub(crate) fn push_written_spec_with_credit(
         &mut self,
         w: WrittenRefId,
@@ -2860,6 +2912,7 @@ impl Sema<'_, '_> {
                 row.unkeyed = kind.bit();
             }
             let id = self.ast.written_refs.push_spec(row);
+            self.note_spec_row_for_entry(row.spec, row.entry, id);
             if let Some(kind) = keys.template_kind
                 && row.unkeyed == 0
                 && (entity.is_some() || builtin)
@@ -2892,11 +2945,14 @@ impl Sema<'_, '_> {
         self.note_written_spec_still_dependent_nns(w, key, nns);
     }
 
-    /// Walks `(w.qualifier, nns)` from right to left, skipping components that
-    /// remain dependent, and records each dependent qualifier component whose
-    /// substituted NNS component bound during this step: marks it as a reached
-    /// attempt lookup (fail-closed if no key records it) and pushes its keyed
-    /// row when `key` is recording.
+    /// Walks `(w.qualifier, nns)` from right to left and records each dependent
+    /// qualifier component during a still-dependent carry:
+    /// - if the substituted NNS component bound during this step, marks it as a
+    ///   reached attempt lookup (fail-closed if no key records it) and pushes
+    ///   its concrete keyed row when `key` is recording;
+    /// - if the substituted NNS component remains dependent, pushes a
+    ///   `SUBST_DEPENDENT` keyed row when `key` is recording (spec/ast.md
+    ///   §18.14.2, WP-4843).
     pub(crate) fn note_written_spec_still_dependent_nns(
         &mut self,
         w: WrittenRefId,
@@ -2927,16 +2983,25 @@ impl Sema<'_, '_> {
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
                     Nns::Global => Some((None, None)),
                 };
-                if let Some((entity, found)) = bound
-                    && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
-                {
-                    self.note_attempted_written_lookup(qid);
-                    self.note_verifier_carried_bound_qual(qid);
-                    if let Some(k) = key {
-                        let qual_keys =
-                            RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
+                if let Some((entity, found)) = bound {
+                    if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
+                        self.note_attempted_written_lookup(qid);
+                        self.note_verifier_carried_bound_qual(qid);
+                        if let Some(k) = key {
+                            let qual_keys = RowKeys {
+                                spec: None,
+                                key: Some(k),
+                                miss: None,
+                                template_kind: None,
+                            };
+                            self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
+                        }
                     }
+                } else if q.entity.is_none()
+                    && q.flags & REF_DEPENDENT != 0
+                    && let Some(k) = key
+                {
+                    self.push_keyed_still_dependent(qid, k);
                 }
             }
             link = q.qualifier;

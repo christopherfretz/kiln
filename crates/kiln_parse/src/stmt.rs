@@ -1024,6 +1024,7 @@ impl Parser<'_, '_> {
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
         let mut ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         // [stmt.pre]: only type-specifiers and `constexpr`.
         self.reject_type_name_specifiers(&mut ds, true);
@@ -1059,14 +1060,22 @@ impl Parser<'_, '_> {
             }
         };
         let decl_locus = self.prev_end();
-        let v = self.s.act_on_declarator(&ds, base, &d);
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
+        if let Some(vd) = v
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(vd, ds_place);
+        }
         self.ext_locus_with_bindings(v, decl_locus);
         // clang 19 corrects a condition declaration's delayed typos in
         // `AddInitializerToDecl`, with the initialization as the filter,
         // as for any other initializer (WP-408).
         // An undeduced variable is corrected unfiltered before deduction.
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
-        let c = self.finish_condition_decl(v, d.init_style, name_loc, typos);
+        let c = self.finish_condition_decl(v, d.init_style, name_loc, typos, ds_place);
         if let Some(v) = v {
             self.ext_declarator(Some(v), &d, specs_end);
             self.ext_finish_inner(Some(v), begin);
@@ -1083,6 +1092,7 @@ impl Parser<'_, '_> {
         style: Option<InitStyle>,
         name_loc: Loc,
         typos: Option<usize>,
+        ds_place: Option<kiln_sema::performer::Performer>,
     ) -> Option<Cond> {
         let init = self.parse_initializer(style, false);
         let typos = match (typos, v) {
@@ -1094,7 +1104,7 @@ impl Parser<'_, '_> {
         };
         let r = match (init, v) {
             (Ok(Some(init)), Some(v)) => {
-                self.s.act_on_init(v, init);
+                self.s.with_selection_place(ds_place, |s| s.act_on_init(v, init));
                 Some(self.s.act_on_condition_var(v, name_loc))
             }
             _ => None,
@@ -1187,7 +1197,17 @@ impl Parser<'_, '_> {
             self.in_exception_decl = false;
             self.set_abstract_loc(&mut d);
             let base = self.s.type_from_declspec_at(&ds, d.name_loc());
-            let v = self.s.act_on_exception_decl(&ds, base, &d);
+            let ds_place = self.s.performer_from_type_head(ds.type_head);
+            let collecting = ds_place.is_none() && self.s.push_attempt_collector();
+            let v =
+                self.s.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, base, &d));
+            let exc_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            if let Some(vd) = v {
+                self.s.note_decl_type_place(vd, ds_place);
+            }
+            if !exc_attempts.is_empty() {
+                self.s.finish_decl_init_attempts(v, d.name_loc(), exc_attempts);
+            }
             self.s.claim_written_refs(wmark, v);
             // The exception declaration's row, as a parameter's
             // (spec/ast.md §19.1).
@@ -1589,6 +1609,7 @@ impl Parser<'_, '_> {
         // Its own first token, never a pending lead (spec/ast.md §19.3).
         let (begin, specs_pos) = (self.loc(), self.pos());
         let ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             // `for (expr : r)`: clang `err_for_range_expected_decl` at the
@@ -1629,7 +1650,15 @@ impl Parser<'_, '_> {
         let range = self.parse_for_range_initializer();
         let temps = self.s.end_for_range_init(collect);
         d.init_style = Some(InitStyle::C);
-        let v = self.s.act_on_declarator(&ds, base, &d);
+        let decl_place = Some(ds_place.unwrap_or(kiln_sema::performer::Performer::unswept(
+            kiln_sema::performer::SiteKind::TypeHead,
+        )));
+        let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
+        if let Some(vd) = v
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(vd, ds_place);
+        }
         self.ext_for_range_var(v, &d, (begin, specs_end, decl_end));
         let v = v.filter(|&v| self.s.act_on_for_range_decl(&ds, v));
         self.finish_for_range(open, loc, init, v, range, temps, colon)
@@ -1738,6 +1767,10 @@ impl Parser<'_, '_> {
     }
 
     /// The head and body of an expansion statement after its `(`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "init, declaration, initializer, and body of one expansion statement"
+    )]
     fn parse_expansion_rest(&mut self, open: Loc, loc: Loc) -> Option<StmtId> {
         let init = if self.at_for_range_head() {
             None
@@ -1768,6 +1801,7 @@ impl Parser<'_, '_> {
         let ctx = DeclaratorContext::ForInit;
         let (begin, specs_pos) = (self.loc(), self.pos());
         let ds = self.parse_decl_specifiers(ctx);
+        let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(specs_pos);
         if ds.is_empty() {
             let _ = self.parse_expression();
@@ -1810,7 +1844,14 @@ impl Parser<'_, '_> {
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         d.init_style = Some(InitStyle::C);
-        let head = self.s.act_on_expansion_head(init, &ds, base, &d, range, colon, loc);
+        let head = self.s.with_selection_place(ds_place, |s| {
+            s.act_on_expansion_head(init, &ds, base, &d, range, colon, loc)
+        });
+        if let Some(h) = &head
+            && ds_place.is_some()
+        {
+            self.s.note_decl_type_place(h.decl(), ds_place);
+        }
         self.ext_for_range_var(head.map(|h| h.decl()), &d, (begin, specs_end, decl_end));
         // [stmt.expand]/1: the body is a compound-statement; any other
         // statement is accepted as an extension (clang 23
@@ -1838,7 +1879,9 @@ impl Parser<'_, '_> {
             let w = self.s.diag(id, body_loc);
             self.emit(w);
         }
-        head.and_then(|h| self.s.act_on_finish_expansion(h, body))
+        head.and_then(|h| {
+            self.s.with_selection_place(ds_place, |s| s.act_on_finish_expansion(h, body))
+        })
     }
 
     /// The body of a loop whose head was in error: analysed (clang keeps
