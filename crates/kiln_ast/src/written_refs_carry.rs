@@ -2385,6 +2385,7 @@ mod tests {
     #[test]
     fn inst_caller_events_round_trip_and_validation() {
         use crate::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation, SubstKind};
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
 
         let tu = DeclId::new(ast_tu_index());
         let (mut ast, args) = with_args();
@@ -2409,7 +2410,6 @@ mod tests {
         back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
         assert!(!back.written_refs.has_inst_caller_events(), "a keyless consumer drops them");
 
-        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
         let corrupt: [Corrupt; 4] = [
             ("out of order", |s| s.subst_inst_caller_events.reverse()),
             ("empty", |s| s.subst_inst_caller_events[0].1.clear()),

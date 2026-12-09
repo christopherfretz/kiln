@@ -11805,12 +11805,14 @@ fn failed_deduction_reuse_carries_caller_events() {
 
     // The header instantiates `and_<is_int<const char *&>>` in `a`; the
     // main file's repeat in `b` and the new deduction in `c` reuse it.
-    let prelude = lines
+    let mut prelude = lines
         .iter()
         .skip_while(|l| !l.starts_with("template<bool B"))
         .take_while(|l| !l.is_empty())
-        .map(|l| format!("{l}\n"))
-        .collect::<String>();
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    prelude.push('\n');
     let header = format!(
         "{prelude}struct opt {{
   opt(const char *);
