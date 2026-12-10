@@ -154,6 +154,9 @@ impl Sema<'_, '_> {
         for x in chain.into_iter().rev() {
             let s = match self.kind_of(x) {
                 DeclKind::CXXRecord => {
+                    // A class whose scope the context enters is read
+                    // (trait read sets, spec/ast.md §18.14.11).
+                    self.note_class_read(x);
                     Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
                 }
                 DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),

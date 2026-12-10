@@ -6,8 +6,12 @@
 //! definition is looked up, except under an entity extent opened inside
 //! the evaluation (that extent accounts for what it reads). At the end of
 //! the evaluation sema checks each logged class against the read set the
-//! evaluation recorded. The log is thread-local, transient, and compiled
-//! only into builds with debug assertions: release builds have no hook.
+//! evaluation recorded. Lookups that do not read a class's contents
+//! (forming a template-id, attribution hints, the written-reference route
+//! and decl-extent digest bookkeeping) run under
+//! [`crate::ast::audit_quiet`] and are not logged. The log is thread-local,
+//! transient, and compiled only into builds with debug assertions: release
+//! builds have no hook.
 
 use std::cell::RefCell;
 
@@ -21,6 +25,8 @@ struct Audit {
     /// Whether an extent opened inside the innermost audited evaluation
     /// is open.
     suppressed: bool,
+    /// Open [`crate::ast::AuditQuiet`] guards.
+    quiet: u32,
     log: Vec<DeclId>,
 }
 
@@ -34,6 +40,7 @@ pub(crate) fn note(d: DeclId) {
         if let Ok(mut a) = a.try_borrow_mut()
             && !a.marks.is_empty()
             && !a.suppressed
+            && a.quiet == 0
         {
             a.log.push(d);
         }
@@ -57,6 +64,15 @@ pub fn set_suppressed(on: bool) {
         let mut a = a.borrow_mut();
         if !a.marks.is_empty() {
             a.suppressed = on;
+        }
+    });
+}
+
+/// Opens (`true`) or closes a quiet section (nests).
+pub(crate) fn quiet(on: bool) {
+    AUDIT.with(|a| {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            a.quiet = if on { a.quiet + 1 } else { a.quiet.saturating_sub(1) };
         }
     });
 }
