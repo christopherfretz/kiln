@@ -1000,6 +1000,9 @@ pub(crate) struct KeyScopes {
     /// being evaluated again for a reader (WP-5059): a read of one of them
     /// inside its own evaluation charges instead of recursing. Transient.
     trait_init_reevals: Vec<DeclId>,
+    /// The class extents re-opened for late-parsed member declaration
+    /// parts (WP-5055 addendum A2), innermost last. Transient.
+    late_part_extents: Vec<Option<MemberExtent>>,
     /// `extents.len()` at the start of each audited trait read scope
     /// (WP-5055 §3.5; verifier-only, debug builds).
     #[cfg(debug_assertions)]
@@ -4816,58 +4819,56 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Notes the classes type `q` names for the open trait evaluations
-    /// (WP-5055 §3.4): cv, references, pointers, arrays, member pointers
-    /// (class and pointee) and function types (return and parameters) are
-    /// peeled; template arguments are not entered; dependent types are
-    /// skipped.
+    /// Notes the class type `q` names for the open trait evaluations
+    /// (WP-5055 §3.4, addendum N1): cv, references and arrays are peeled;
+    /// a pointer, member pointer or function type names no class read (a
+    /// pointee or signature class is read by a base query, a completion
+    /// request or a formed call, each a gate of its own); template
+    /// arguments are not entered; dependent types are skipped.
     pub(crate) fn note_type_read(&self, q: QualType) {
         if self.key_scopes.class_read_depth.get() == 0 {
             return;
         }
         let t = &self.ast.types;
-        let mut stack = vec![q];
-        let mut steps = 0u32;
-        while let Some(q) = stack.pop() {
-            steps += 1;
-            if steps > 256 || q == QualType::ERROR {
-                break;
+        let mut q = q;
+        for _ in 0..256 {
+            if q == QualType::ERROR {
+                return;
             }
             let c = t.canonical(q);
             if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
-                continue;
+                return;
             }
-            match t.view(c.ty()) {
-                TypeView::Pointer(x)
-                | TypeView::LValueRef(x)
+            q = match t.view(c.ty()) {
+                TypeView::LValueRef(x)
                 | TypeView::RValueRef(x)
                 | TypeView::IncompleteArray(x)
                 | TypeView::Paren(x)
                 | TypeView::Atomic(x)
-                | TypeView::ExtQual { base: x, .. } => stack.push(x),
-                TypeView::ConstantArray(a) => stack.push(a.elem),
-                TypeView::VariableArray { elem, .. } => stack.push(elem),
-                TypeView::MemberPointer { pointee, class } => {
-                    stack.push(pointee);
-                    stack.push(QualType::from(class));
+                | TypeView::ExtQual { base: x, .. } => x,
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::VariableArray { elem, .. } => elem,
+                TypeView::Pointer(_) | TypeView::MemberPointer { .. } | TypeView::Function(_) => {
+                    return;
                 }
-                TypeView::Function(p) => {
-                    stack.push(p.ret());
-                    stack.extend_from_slice(t.params(&p));
+                TypeView::Record(r) => {
+                    self.push_class_read(r);
+                    return;
                 }
-                TypeView::Record(r) => self.push_class_read(r),
                 _ => {
                     if let Some(r) = t.as_record(c) {
                         self.push_class_read(r);
                     }
+                    return;
                 }
-            }
+            };
         }
     }
 
     /// Notes the classes function `f` makes a trait evaluation read as a
-    /// candidate (WP-5055 G2): its semantic class, its lexical class (a
-    /// friend) and its return type.
+    /// candidate (WP-5055 G2, addendum N3): its semantic class and its
+    /// lexical class (a friend). Its return class is read where the result
+    /// is completed (G4), bound (G6) or tested for a base (G5).
     pub(crate) fn note_function_read(&self, f: DeclId) {
         if self.key_scopes.class_read_depth.get() == 0 {
             return;
@@ -4875,11 +4876,6 @@ impl Sema<'_, '_> {
         let d = self.ast.decls.get(f);
         for c in [d.ctx(), self.ast.decls.lexical_ctx(f)].into_iter().flatten() {
             self.push_class_read(c);
-        }
-        if let Some(fty) = d.ty()
-            && let Some(p) = self.ast.types.proto(fty)
-        {
-            self.note_type_read(p.ret());
         }
     }
 
@@ -4979,15 +4975,22 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Begins the completion extent of class `r` at its `}` (WP-5033 r2): a
-    /// class no instantiation extent is open for (a non-template class, an
-    /// explicit or member specialization, a local class) records what its
-    /// completion reads (destructor and eligible member selection, the
-    /// implicit members declared at `}`, the defaulted members' deletedness)
-    /// as a lazy member extent of its own, so a miss there puts the class in
-    /// `extent_miss`, where the M2 walk of every trait over it, or over a
-    /// class built on it, finds it.
-    pub(crate) fn begin_completion_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
+    /// Begins the declaration extent of class `r` (WP-5033 r2, WP-5055
+    /// addendum A1): a class no extent of its own is open for (a
+    /// non-template class, an explicit or member specialization, a local
+    /// class) is accounted like a specialization with no arguments. The
+    /// extent opens at the class's head, before its base clause
+    /// (`act_on_start_record_definition`; a class with no start hook opens
+    /// it at its `}`), and is kept through the completion at `}` (destructor
+    /// and eligible member selection, the implicit members declared there,
+    /// the defaulted members' deletedness). It is re-opened for the replay
+    /// of the class's default arguments, exception specifications and
+    /// default member initializers (A2), not for its member bodies. A miss
+    /// puts the class in `extent_miss` (`MemberFact::Declaration`), where
+    /// X3 at every completion link and the M2 walk of every trait over it,
+    /// or over a class built on it, find it; the holder below is charged
+    /// (observed).
+    pub(crate) fn begin_class_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
         if !self.extent_events_possible() || self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX) {
             return None;
         }
@@ -4998,11 +5001,42 @@ impl Sema<'_, '_> {
         Some(self.begin_member_extent(r, true))
     }
 
-    /// Ends a completion extent begun by [`Self::begin_completion_extent`].
-    pub(crate) fn end_completion_extent(&mut self, me: Option<MemberExtent>, r: DeclId) {
+    /// Ends an extent begun by [`Self::begin_class_extent`]. The extent is
+    /// the innermost open one: every exit of the class's definition ends
+    /// it (`ClassBuild` teardown, spec/ast.md §18.14.11).
+    pub(crate) fn end_class_extent(&mut self, me: Option<MemberExtent>, r: DeclId) {
         if let Some(me) = me {
+            debug_assert!(
+                !me.active
+                    || self.key_scopes.extents.last().map(|e| e.entity) == Some(self.ast.first(r)),
+                "a class extent ends as the innermost open extent"
+            );
             self.end_member_extent(me, Some(r), MemberFact::Declaration);
         }
+    }
+
+    /// Re-opens the extent of class `r` for the replay of its late-parsed
+    /// default arguments, exception specifications and default member
+    /// initializers (WP-5055 addendum A2); paired with
+    /// [`Self::act_on_finish_late_member_parts`]. Member bodies are not
+    /// declarations and replay outside it.
+    pub fn act_on_start_late_member_parts(&mut self, r: DeclId) {
+        let me = self.begin_class_extent(r);
+        self.key_scopes.late_part_extents.push(me);
+    }
+
+    /// Ends the extent [`Self::act_on_start_late_member_parts`] opened.
+    pub fn act_on_finish_late_member_parts(&mut self, r: DeclId) {
+        if let Some(me) = self.key_scopes.late_part_extents.pop() {
+            self.end_class_extent(me, r);
+        }
+    }
+
+    /// The number of entity extents open at the end of the unit: zero
+    /// unless an exit of an extent's region was missed (verified under
+    /// `KILN_VERIFY_WRITTEN_REFS`).
+    pub(crate) fn open_extent_count(&self) -> usize {
+        self.key_scopes.extents.len() + self.key_scopes.late_part_extents.len()
     }
 
     /// Whether substitution keys are recorded at all (an extent can open).
@@ -5046,9 +5080,12 @@ impl Sema<'_, '_> {
             // not known here.
             return WalkStep { missed: true, cacheable: false, height: 0 };
         }
-        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
-            // Being completed under an open extent, which takes its misses.
-            return WalkStep { missed: false, cacheable: false, height: 0 };
+        if let Some(e) = self.key_scopes.extents.iter().find(|e| e.entity == first) {
+            // Being declared or completed under an open extent of its own,
+            // which takes its misses: missed iff that extent already missed
+            // (WP-5055 addendum A4; a read before the miss cannot depend on
+            // it). Not memoized: the extent may still miss.
+            return WalkStep { missed: e.missed, cacheable: false, height: 0 };
         }
         if self.templ.extent_miss.contains(&first) {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
@@ -5208,6 +5245,9 @@ impl Sema<'_, '_> {
                     named[0] = Some(ex.constructor(x));
                 }
                 ExprKind::CXXBindTemporaryExpr => {
+                    // G10 (WP-5055 addendum §3): the temporary's class,
+                    // whose destructor is looked up, is read.
+                    self.note_type_read(ex.get(x).ty());
                     named[0] = self
                         .ast
                         .types
@@ -5225,6 +5265,10 @@ impl Sema<'_, '_> {
                     let mut dt = t.pointee(ex.get(ex.delete_operand(x)).ty());
                     while let Some(el) = dt.and_then(|d| t.element(d)) {
                         dt = Some(el);
+                    }
+                    if let Some(d) = dt {
+                        // G10: the deleted object's class is read.
+                        self.note_type_read(d);
                     }
                     named[1] = dt
                         .and_then(|d| t.as_record(d))

@@ -13325,6 +13325,111 @@ static_assert(!a1::value && !a2::value && !a3::value && c1::value && c2::value);
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
+/// WP-5055 addendum A1-A4 (spec/ast.md §18.14.11): a non-template class's
+/// declaration extent puts it in `extent_miss`, which a PCH and a module
+/// interface carry, so a consumer whose keys read the class (a trait over a
+/// converting constructor's parameter, a conversion result or a field; a
+/// member return type, a static member and a nested class's typedef read
+/// by non-trait keys) gives the same accounts as one file: charged over the
+/// missed member declarations, complete over the clean twins.
+/// (`Tr<long>` misses through its field's unkeyed `noexcept`; a member
+/// alias over a dependent nested type is avoided: an image consumer of a
+/// module that instantiates one fails the verifier on its own, also before
+/// WP-5055.)
+#[test]
+fn wp5055_class_declaration_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5055-class-decl-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+struct Meta {};
+struct Other {};
+struct Src2 {};
+struct NT { NT(const NT &); };
+template <bool B> struct Dt {};
+template <class T> struct Tr { Dt<noexcept(W<T>())> d; using type = Src2; };
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Meta; };
+template <class T> struct TrF { Dt<noexcept(W<T>())> d; using type = NT; };
+template <class T> struct TrC { Dt<__is_same(T, long)> d; using type = Src2; };
+struct T6 { T6(Tr<long>::type); };
+struct S5 { operator TrB<long>::type() const; };
+struct S8 { TrF<long>::type m; };
+struct S5b { TrB<long>::type f() const; };
+struct SM { static constexpr bool v = noexcept(W<long>()); };
+struct Out { struct In { using type = TrB<long>::type; }; };
+struct T6C { T6C(TrC<long>::type); };
+struct S5bC { TrC<long>::type f() const; };
+";
+    let consumer = "\
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class T> using SV = IC<bool, T::v>;
+template <class T> using InT = typename T::In::type;
+using u6 = Ctor<T6, Src2>;
+using u5 = Conv<S5, Meta>;
+using x1 = TC<S8>;
+using r5 = Ret<S5b>;
+using s1 = SV<SM>;
+using n2 = InT<Out>;
+using c6 = Ctor<T6C, Src2>;
+using cr5 = Ret<S5bC>;
+static_assert(u6::value && u5::value && !x1::value && !s1::value && c6::value);
+static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2));
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("Ctor<T6, Src2>", "0 unaccounted=1"),
+        ("Conv<S5, Meta>", "0 unaccounted=1"),
+        ("TC<S8>", "0 unaccounted=1"),
+        ("Ret<S5b>", "1 unaccounted=1"),
+        ("SV<SM>", "1 unaccounted=1"),
+        ("InT<Out>", "2 unaccounted=1"),
+        ("Ctor<T6C, Src2>", "0 unaccounted=0"),
+        ("Ret<S5bC>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
 /// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
 /// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
 /// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s

@@ -1824,6 +1824,11 @@ impl Sema<'_, '_> {
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
+            let open = self.open_extent_count();
+            if open != 0 {
+                let msg = format!("{open} entity extent(s) open at the end of the unit");
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
         }
     }
 

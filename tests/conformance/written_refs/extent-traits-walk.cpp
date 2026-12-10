@@ -101,12 +101,12 @@ using c11 = Empty<PR>;
 using c12 = Empty<Node>;
 using c13 = Empty<C10>;
 
-// 4. Memo: a satisfaction check during the completion extent of `NM` (its
+// 4. Memo: a satisfaction check during the completion of `NM` (its
 //    defaulted copy constructor's overload resolution) walks `Holder<NM>`
-//    while `NM`'s extent is open (not missed yet); `NM` then enters
-//    `extent_miss` (the unkeyed deduction of `CT<int>(CT &)`). A trait over
-//    `Holder<NM>` formed later charges, as it does when nothing walked it
-//    before, and so does its reuse.
+//    while `NM`'s declaration extent is open and has already missed (the
+//    unkeyed deduction of `CT<int>(CT &)`): the check charges (WP-5055 A4),
+//    unmemoized. A trait over `Holder<NM>` formed later charges, as it does
+//    when nothing walked it before, and so does its reuse.
 template <class T> struct Holder { T t; };
 struct NM;
 template <class T> struct CT {
