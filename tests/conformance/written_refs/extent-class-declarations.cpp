@@ -11,7 +11,8 @@
 // missed specialization puts the class in `extent_miss`, so every key that
 // reads the class charges, a trait (its read set) or not (the completion
 // link). The same shapes over clean classes stay complete. Section 4 adds
-// placeholder-return member bodies and member alias templates. Known gaps
+// placeholder-return member bodies and member alias templates, section 5
+// derived-to-base tests (the base side alone reads no definition). Known gaps
 // (`unaccounted=0` while the value flips) end sections 3 and 4: namespace
 // scope, base-query initializations, a class template's definition.
 //@ std: c++20
@@ -257,3 +258,51 @@ template <class T> struct MX { using type = TrB<long>::type; };
 using gq4 = MemT<MX<int>>;
 template <class T> struct MD { template <class U> using mdty = typename TrB<T>::type; };
 using gq5 = MD<long>::mdty<int>;
+
+// 5. Derivation tests (r3): a derived-to-base test reads the derived class,
+//    whose subobject walk covers its bases, and the base class only when
+//    that is invalid or not complete at the query (otherwise only its
+//    identity is compared). A missed class on the base side alone, not
+//    among the derived class's bases, leaves the answer fixed: complete. A
+//    missed class among the derived class's bases, direct or indirect,
+//    charges; so do a base class being defined whose extent has missed and
+//    a derived class being defined or instantiated.
+template <class T> struct DT : T {};
+template <class T> struct DI : T { using k = Conv<DI *, TrB<long> *>; };
+using h1 = Conv<Meta *, TrB<long> *>;
+using h2 = Conv<Other *, S5 *>;
+using h3 = Conv<Meta *, const BC *>;
+struct DP : Pick<noexcept(W<long>()), TrB<long>, Other>::type {};
+struct DP2 : DP {};
+using h4 = Conv<DP *, TrB<long> *>;
+using h5 = Conv<DP2 *, TrB<long> *>;
+using h6 = Conv<DT<DP> *, TrB<long> *>;
+using h7 = DI<DP>::k;
+struct BD {
+  using t = TrB<long>::type;
+  using k1 = Conv<Meta *, BD *>;
+};
+struct DD : TrB<long>::type {
+  using k2 = Conv<DD *, Meta *>;
+};
+// Complete: the clean twins, and a base class being defined whose extent
+// misses after the query.
+using ch1 = Conv<Meta *, TrBC<long> *>;
+struct DPC : Pick<__is_same(long, long), TrBC<long>, Other>::type {};
+struct DP2C : DPC {};
+using ch4 = Conv<DPC *, TrBC<long> *>;
+using ch5 = Conv<DP2C *, TrBC<long> *>;
+using ch6 = Conv<DT<DPC> *, TrBC<long> *>;
+template <class T> struct DIC : T { using k = Conv<DIC *, TrBC<long> *>; };
+using ch7 = DIC<DPC>::k;
+struct BDC {
+  using t = TrBC<long>::type;
+  using k1c = Conv<Meta *, BDC *>;
+};
+struct BDL {
+  using k1l = Conv<Meta *, BDL *>;
+  using t = TrB<long>::type;
+};
+struct DDC : TrBC<long>::type {
+  using k2c = Conv<DDC *, Meta *>;
+};
