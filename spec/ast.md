@@ -13206,8 +13206,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   arrays, not through a pointer, member pointer or function type); both types of every conversion whose
   user-defined conversions it enumerates or whose argument is a braced list (and an object argument's
   type); the class and the lexical class (a friend) of every function it considers as a candidate;
-  every class whose completion it requests, whose bases it queries (both classes of a derivation test,
-  whose definitions decide it), or whose special members or
+  every class whose completion it requests, whose bases it queries (the derived class of a derivation test,
+  whose definition and, through its subobject walk, its bases' definitions decide it; the base class
+  only when it is invalid or not complete at the query: otherwise only its identity is compared, since
+  a class that is not among the derived class's bases gives `false` whatever its definition, and one
+  that is is read by the derived class's walk), or whose special members or
   definition bits it reads (an aggregate's class included); every class whose scope it enters to check a
   constraint or instantiate a member (enclosing classes included); the class whose converting
   constructors decide when a non-dependent parameter's conversion is checked; the associated classes of

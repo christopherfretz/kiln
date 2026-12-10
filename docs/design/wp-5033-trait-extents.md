@@ -17,7 +17,8 @@
    types of a conversion at `build_conversion_set` (the one place user-defined conversions are enumerated) or with a braced-list
    argument, and the object type (G1); each candidate's class and lexical class (G2, at `add_candidate`,
    `add_conversion_candidate` and `Sema::new_candidate`, the only way to make a candidate); ADL's associated
-   classes (G3); every requested completion (G4, `link_completion`), base query (G5, `complete_class` / `defined_class`),
+   classes (G3); every requested completion (G4, `link_completion`), base query (G5, `complete_class` / `defined_class`; `derived_from_at` reads its base class only when that is
+   invalid or not complete, the derived class's walk covering a base among its bases),
    special member or definition-bit read (G6, `class_def`, `select_special`), aggregate class (G7), every class scope
    `enter_inst_context` enters (G8: constraint checks and member instantiations, enclosing classes included), the PR99599
    converting-constructor test (G9) and the class of each temporary or deleted object whose destructor the nothrow walks
