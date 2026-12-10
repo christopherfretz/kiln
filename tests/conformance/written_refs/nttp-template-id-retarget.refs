@@ -231,29 +231,44 @@
 156:52-156:55  expr  'pw1' -> pw1@153:39 in=use_member_and_controls@142:6
 156:63-156:66  expr  'pw2' -> pw2@154:42 in=use_member_and_controls@142:6
 keys  key=alias:Ad@22:50<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
+keys  key=alias:Ad@22:50<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> place=written:template@80:3
 keys  key=alias:Ad@22:50<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&m>
 keys  key=alias:MemberDep<char>::A@124:53<(void (*)(int, double))&MemberDep<char>::sm<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
+keys  key=alias:MemberDep<char>::A@124:53<(void (*)(int, double))&MemberDep<char>::sm<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> place=unplaced reason=class-definition
 keys  key=alias:MemberDep<char>::A@124:53<(void (*)(int, double))&MemberDep<char>::sm<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&sm>
 keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
+keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> place=written:template@144:20
 keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&m>
 keys  key=default:CD_dep_expr@51:59<int>#1 rows=1 unaccounted=0
+keys  key=default:CD_dep_expr@51:59<int>#1 place=written:template@90:3
 keys  key=default:CD_dep_expr@51:59<int>#1 root[0]=&m
 keys  key=default:Vary@44:48<int>#1 rows=1 unaccounted=0 failed
 keys  key=default:Vary@44:48<int>#1 fail=sema_cce_not_implicitly_convertible
+keys  key=default:Vary@44:48<int>#1 place=subst:sat:HasVary@45:33<int>
 keys  key=default:Vary@44:48<type-parameter-0-0>#1 rows=1 unaccounted=0
+keys  key=default:Vary@44:48<type-parameter-0-0>#1 place=written:template@45:63
 keys  key=default:Vary@44:48<type-parameter-0-0>#1 root[0]=m
 keys  key=default:Vary@44:48<void (*)(int)>#1 rows=1 unaccounted=0
+keys  key=default:Vary@44:48<void (*)(int)>#1 place=subst:sat:HasVary@45:33<void (*)(int)>
+keys  key=default:Vary@44:48<void (*)(int)>#1 place=written:template@87:3
 keys  key=default:Vary@44:48<void (*)(int)>#1 root[0]=&m
 keys  key=default:Vary@44:48<void (*)(int, double)>#1 rows=1 unaccounted=0
+keys  key=default:Vary@44:48<void (*)(int, double)>#1 place=subst:sat:HasVary@45:33<void (*)(int, double)>
+keys  key=default:Vary@44:48<void (*)(int, double)>#1 place=written:template@88:3
 keys  key=default:Vary@44:48<void (*)(int, double)>#1 root[0]=&m
 keys  key=default:VaryU@62:49<void (*)(int)>#1 rows=1 unaccounted=0
+keys  key=default:VaryU@62:49<void (*)(int)>#1 place=written:template@95:3
 keys  key=default:VaryU@62:49<void (*)(int)>#1 root[0]=&ua::um
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 rows=1 unaccounted=0
+keys  key=default:VaryU@62:49<void (*)(int, double)>#1 place=written:template@96:3
 keys  key=default:VaryU@62:49<void (*)(int, double)>#1 root[0]=&ub::um
 keys  key=sat:HasVary@45:33<int> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:HasVary@45:33<int> delegation=default:Vary@44:48<int>#1
+keys  key=sat:HasVary@45:33<int> place=written:concept@48:16
 keys  key=sat:HasVary@45:33<int> root[0]=requires { }
 keys  key=sat:HasVary@45:33<void (*)(int)> rows=0 unaccounted=0
+keys  key=sat:HasVary@45:33<void (*)(int)> place=written:concept@46:15
 keys  key=sat:HasVary@45:33<void (*)(int)> root[0]=requires { }
 keys  key=sat:HasVary@45:33<void (*)(int, double)> rows=0 unaccounted=0
+keys  key=sat:HasVary@45:33<void (*)(int, double)> place=written:concept@47:15
 keys  key=sat:HasVary@45:33<void (*)(int, double)> root[0]=requires { }

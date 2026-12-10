@@ -1,0 +1,402 @@
+20:20-20:21  type  'T' -> T@20:17 in=IC@21:8
+22:20-22:21  type  'T' -> T@20:17 in=IC::value@22:22
+22:30-22:31  expr  'v' -> v@20:22 in=IC::value@22:22
+26:1-26:2  type  'T' -> T@25:17 in=declval@26:5
+34:30-34:35  expr  'probe' -> (dependent) in=NewObj::NewObj<T>@34:3 def=2+adl
+34:30-34:35  expr  'probe' def=probe@28:6
+34:30-34:35  expr  'probe' def=probe@29:6
+34:30-34:35  expr  'probe' -> probe@28:6 spec=NewObj<int>::NewObj@34:3 adl-ns= routes=ord(::->probe@28:6)
+34:30-34:35  expr  'probe' -> probe@29:6 spec=NewObj<long>::NewObj@34:3 adl-ns= routes=ord(::->probe@29:6)
+34:44-34:45  type  'T' -> T@32:17 in=NewObj::NewObj<T>@34:3
+34:36-34:43  expr  'declval' -> (dependent) in=NewObj::NewObj<T>@34:3 def=1+adl
+34:36-34:43  expr  'declval' def=declval@26:5
+34:36-34:43  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=NewObj<int>::NewObj@34:3 adl-ns= routes=ord(::->declval@26:5)
+34:36-34:43  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=NewObj<long>::NewObj@34:3 adl-ns= routes=ord(::->declval@26:5)
+38:30-38:31  type  'T' -> T@36:17 in=ce_new@37:16
+38:23-38:29  template  'NewObj' -> NewObj@33:8 in=ce_new@37:16
+38:19-38:22  operator  'new' -> (dependent) in=ce_new@37:16
+38:19-38:22  operator  'new' -> operator new@? spec=ce_new<int>@37:16 how=qualified
+41:34-41:35  type  'T' -> T@40:17 in=use_new@41:8
+41:27-41:33  expr  'ce_new' -> (dependent) in=use_new@41:8 def=1+adl
+41:27-41:33  expr  'ce_new' def=ce_new@37:16
+41:27-41:33  expr  'ce_new' -> ce_new<int>@37:16 found=ce_new@37:16 spec=use_new<int>@41:8 adl-ns= routes=ord(::->ce_new@37:16)
+41:27-41:33  expr  'ce_new' -> ce_new<int>@37:16 found=ce_new@37:16 key=base-clause:use_new@41:8<int> adl-ns= routes=ord(::->ce_new@37:16)
+41:18-41:20  base  'IC' -> IC@21:8 in=use_new@41:8
+42:16-42:23  nns  'use_new' -> use_new@41:8 in=static_assert@42:1
+42:30-42:35  expr  'value' -> IC<bool, false>::value@22:22 q=42:16 in=static_assert@42:1
+47:24-47:31  expr  'declval' -> declval<void *>@26:5 found=declval@26:5 in=ce_pnew@46:16 adl-ns= routes=ord(::->declval@26:5)
+47:50-47:51  type  'T' -> T@45:17 in=ce_pnew@46:16
+47:43-47:49  template  'NewObj' -> NewObj@33:8 in=ce_pnew@46:16
+47:19-47:22  operator  'new' -> (dependent) in=ce_pnew@46:16
+47:19-47:22  operator  'new' -> operator new@18:7 spec=ce_pnew<int>@46:16 how=qualified
+47:19-47:22  operator  'new' -> operator new@18:7 spec=ce_pnew<long>@46:16 how=qualified
+50:36-50:37  type  'T' -> T@49:17 in=use_pnew@50:8
+50:28-50:35  expr  'ce_pnew' -> (dependent) in=use_pnew@50:8 def=1+adl
+50:28-50:35  expr  'ce_pnew' def=ce_pnew@46:16
+50:28-50:35  expr  'ce_pnew' -> ce_pnew<int>@46:16 found=ce_pnew@46:16 spec=use_pnew<int>@50:8 adl-ns= routes=ord(::->ce_pnew@46:16)
+50:28-50:35  expr  'ce_pnew' -> ce_pnew<long>@46:16 found=ce_pnew@46:16 spec=use_pnew<long>@50:8 adl-ns= routes=ord(::->ce_pnew@46:16)
+50:28-50:35  expr  'ce_pnew' -> ce_pnew<int>@46:16 found=ce_pnew@46:16 key=base-clause:use_pnew@50:8<int> adl-ns= routes=ord(::->ce_pnew@46:16)
+50:28-50:35  expr  'ce_pnew' -> ce_pnew<long>@46:16 found=ce_pnew@46:16 key=base-clause:use_pnew@50:8<long> adl-ns= routes=ord(::->ce_pnew@46:16)
+50:19-50:21  base  'IC' -> IC@21:8 in=use_pnew@50:8
+51:15-51:23  nns  'use_pnew' -> use_pnew@50:8 in=static_assert@51:1
+51:30-51:35  expr  'value' -> IC<bool, true>::value@22:22 q=51:15 in=static_assert@51:1
+52:16-52:24  nns  'use_pnew' -> use_pnew@50:8 in=static_assert@52:1
+52:32-52:37  expr  'value' -> IC<bool, false>::value@22:22 q=52:16 in=static_assert@52:1
+57:42-57:47  expr  'probe' -> (dependent) in=ConvObj::operator int@57:3 def=2+adl
+57:42-57:47  expr  'probe' def=probe@28:6
+57:42-57:47  expr  'probe' def=probe@29:6
+57:42-57:47  expr  'probe' -> probe@28:6 spec=ConvObj<int>::operator int@57:3 adl-ns= routes=ord(::->probe@28:6)
+57:42-57:47  expr  'probe' -> probe@29:6 spec=ConvObj<long>::operator int@57:3 adl-ns= routes=ord(::->probe@29:6)
+57:56-57:57  type  'T' -> T@55:17 in=ConvObj::operator int@57:3
+57:48-57:55  expr  'declval' -> (dependent) in=ConvObj::operator int@57:3 def=1+adl
+57:48-57:55  expr  'declval' def=declval@26:5
+57:48-57:55  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=ConvObj<int>::operator int@57:3 adl-ns= routes=ord(::->declval@26:5)
+57:48-57:55  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=ConvObj<long>::operator int@57:3 adl-ns= routes=ord(::->declval@26:5)
+61:52-61:53  type  'T' -> T@59:17 in=ce_conv@60:16
+61:44-61:51  template  'ConvObj' -> ConvObj@56:8 in=ce_conv@60:16
+61:36-61:43  expr  'declval' -> (dependent) in=ce_conv@60:16 def=1+adl
+61:36-61:43  expr  'declval' def=declval@26:5
+61:36-61:43  expr  'declval' -> declval<ConvObj<int>>@26:5 found=declval@26:5 spec=ce_conv<int>@60:16 adl-ns= routes=ord(::->declval@26:5)
+61:36-61:43  expr  'declval' -> declval<ConvObj<long>>@26:5 found=declval@26:5 spec=ce_conv<long>@60:16 adl-ns= routes=ord(::->declval@26:5)
+64:36-64:37  type  'T' -> T@63:17 in=use_conv@64:8
+64:28-64:35  expr  'ce_conv' -> (dependent) in=use_conv@64:8 def=1+adl
+64:28-64:35  expr  'ce_conv' def=ce_conv@60:16
+64:28-64:35  expr  'ce_conv' -> ce_conv<int>@60:16 found=ce_conv@60:16 spec=use_conv<int>@64:8 adl-ns= routes=ord(::->ce_conv@60:16)
+64:28-64:35  expr  'ce_conv' -> ce_conv<long>@60:16 found=ce_conv@60:16 spec=use_conv<long>@64:8 adl-ns= routes=ord(::->ce_conv@60:16)
+64:28-64:35  expr  'ce_conv' -> ce_conv<int>@60:16 found=ce_conv@60:16 key=base-clause:use_conv@64:8<int> adl-ns= routes=ord(::->ce_conv@60:16)
+64:28-64:35  expr  'ce_conv' -> ce_conv<long>@60:16 found=ce_conv@60:16 key=base-clause:use_conv@64:8<long> adl-ns= routes=ord(::->ce_conv@60:16)
+64:19-64:21  base  'IC' -> IC@21:8 in=use_conv@64:8
+65:15-65:23  nns  'use_conv' -> use_conv@64:8 in=static_assert@65:1
+65:30-65:35  expr  'value' -> IC<bool, true>::value@22:22 q=65:15 in=static_assert@65:1
+66:16-66:24  nns  'use_conv' -> use_conv@64:8 in=static_assert@66:1
+66:32-66:37  expr  'value' -> IC<bool, false>::value@22:22 q=66:16 in=static_assert@66:1
+71:23-71:29  type  'BinObj' -> BinObj@70:8 in=(anonymous)@71:31 how=injected
+71:57-71:62  expr  'probe' -> (dependent) in=BinObj::operator+@71:7 def=2+adl
+71:57-71:62  expr  'probe' def=probe@28:6
+71:57-71:62  expr  'probe' def=probe@29:6
+71:57-71:62  expr  'probe' -> probe@28:6 spec=BinObj<int>::operator+@71:7 adl-ns= routes=ord(::->probe@28:6)
+71:57-71:62  expr  'probe' -> probe@29:6 spec=BinObj<long>::operator+@71:7 adl-ns= routes=ord(::->probe@29:6)
+71:71-71:72  type  'T' -> T@69:17 in=BinObj::operator+@71:7
+71:63-71:70  expr  'declval' -> (dependent) in=BinObj::operator+@71:7 def=1+adl
+71:63-71:70  expr  'declval' def=declval@26:5
+71:63-71:70  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=BinObj<int>::operator+@71:7 adl-ns= routes=ord(::->declval@26:5)
+71:63-71:70  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=BinObj<long>::operator+@71:7 adl-ns= routes=ord(::->declval@26:5)
+75:34-75:35  type  'T' -> T@73:17 in=ce_binop@74:16
+75:27-75:33  template  'BinObj' -> BinObj@70:8 in=ce_binop@74:16
+75:19-75:26  expr  'declval' -> (dependent) in=ce_binop@74:16 def=1+adl
+75:19-75:26  expr  'declval' def=declval@26:5
+75:19-75:26  expr  'declval' -> declval<BinObj<int>>@26:5 found=declval@26:5 spec=ce_binop<int>@74:16 adl-ns= routes=ord(::->declval@26:5)
+75:19-75:26  expr  'declval' -> declval<BinObj<long>>@26:5 found=declval@26:5 spec=ce_binop<long>@74:16 adl-ns= routes=ord(::->declval@26:5)
+75:57-75:58  type  'T' -> T@73:17 in=ce_binop@74:16
+75:50-75:56  template  'BinObj' -> BinObj@70:8 in=ce_binop@74:16
+75:42-75:49  expr  'declval' -> (dependent) in=ce_binop@74:16 def=1+adl
+75:42-75:49  expr  'declval' def=declval@26:5
+75:42-75:49  expr  'declval' -> declval<BinObj<int>>@26:5 found=declval@26:5 spec=ce_binop<int>@74:16 adl-ns= routes=ord(::->declval@26:5)
+75:42-75:49  expr  'declval' -> declval<BinObj<long>>@26:5 found=declval@26:5 spec=ce_binop<long>@74:16 adl-ns= routes=ord(::->declval@26:5)
+75:40-75:41  operator  '+' -> (dependent) in=ce_binop@74:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+75:40-75:41  operator  '+' -> BinObj<int>::operator+@71:7 spec=ce_binop<int>@74:16 how=member adl-ns=:: adl-cls=BinObj@70:8 adl-bring=::<-BinObj@70:8 routes=none search=operator+:member+unqualified+adl()
+75:40-75:41  operator  '+' -> BinObj<long>::operator+@71:7 spec=ce_binop<long>@74:16 how=member adl-ns=:: adl-cls=BinObj@70:8 adl-bring=::<-BinObj@70:8 routes=none search=operator+:member+unqualified+adl()
+78:38-78:39  type  'T' -> T@77:17 in=use_binop@78:8
+78:29-78:37  expr  'ce_binop' -> (dependent) in=use_binop@78:8 def=1+adl
+78:29-78:37  expr  'ce_binop' def=ce_binop@74:16
+78:29-78:37  expr  'ce_binop' -> ce_binop<int>@74:16 found=ce_binop@74:16 spec=use_binop<int>@78:8 adl-ns= routes=ord(::->ce_binop@74:16)
+78:29-78:37  expr  'ce_binop' -> ce_binop<long>@74:16 found=ce_binop@74:16 spec=use_binop<long>@78:8 adl-ns= routes=ord(::->ce_binop@74:16)
+78:29-78:37  expr  'ce_binop' -> ce_binop<int>@74:16 found=ce_binop@74:16 key=base-clause:use_binop@78:8<int> adl-ns= routes=ord(::->ce_binop@74:16)
+78:29-78:37  expr  'ce_binop' -> ce_binop<long>@74:16 found=ce_binop@74:16 key=base-clause:use_binop@78:8<long> adl-ns= routes=ord(::->ce_binop@74:16)
+78:20-78:22  base  'IC' -> IC@21:8 in=use_binop@78:8
+79:15-79:24  nns  'use_binop' -> use_binop@78:8 in=static_assert@79:1
+79:31-79:36  expr  'value' -> IC<bool, true>::value@22:22 q=79:15 in=static_assert@79:1
+80:16-80:25  nns  'use_binop' -> use_binop@78:8 in=static_assert@80:1
+80:33-80:38  expr  'value' -> IC<bool, false>::value@22:22 q=80:16 in=static_assert@80:1
+88:35-88:36  type  'T' -> T@86:17 in=ce_typeid@87:16
+88:27-88:34  expr  'declval' -> (dependent) in=ce_typeid@87:16 def=1+adl
+88:27-88:34  expr  'declval' def=declval@26:5
+88:27-88:34  expr  'declval' -> declval<Poly *>@26:5 found=declval@26:5 spec=ce_typeid<Poly>@87:16 adl-ns= routes=ord(::->declval@26:5)
+88:26-88:27  operator  '*' -> (dependent) in=ce_typeid@87:16 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+88:26-88:27  operator  '*' -> (builtin) spec=ce_typeid<Poly>@87:16 how=builtin routes=none
+91:40-91:41  type  'T' -> T@90:17 in=use_typeid@91:8
+91:30-91:39  expr  'ce_typeid' -> (dependent) in=use_typeid@91:8 def=1+adl
+91:30-91:39  expr  'ce_typeid' def=ce_typeid@87:16
+91:30-91:39  expr  'ce_typeid' -> ce_typeid<Poly>@87:16 found=ce_typeid@87:16 spec=use_typeid<Poly>@91:8 adl-ns= routes=ord(::->ce_typeid@87:16)
+91:30-91:39  expr  'ce_typeid' -> ce_typeid<Poly>@87:16 found=ce_typeid@87:16 key=base-clause:use_typeid@91:8<Poly> adl-ns= routes=ord(::->ce_typeid@87:16)
+91:21-91:23  base  'IC' -> IC@21:8 in=use_typeid@91:8
+92:38-92:42  type  'Poly' -> Poly@83:8 in=v_typeid@92:16
+92:27-92:37  nns  'use_typeid' -> use_typeid@91:8 in=v_typeid@92:16
+92:45-92:50  expr  'value' -> IC<bool, true>::value@22:22 q=92:27 in=v_typeid@92:16
+97:26-97:27  type  'T' -> T@95:17 in=ce_throw@96:16
+100:38-100:39  type  'T' -> T@99:17 in=use_throw@100:8
+100:29-100:37  expr  'ce_throw' -> (dependent) in=use_throw@100:8 def=1+adl
+100:29-100:37  expr  'ce_throw' def=ce_throw@96:16
+100:29-100:37  expr  'ce_throw' -> ce_throw<int>@96:16 found=ce_throw@96:16 spec=use_throw<int>@100:8 adl-ns= routes=ord(::->ce_throw@96:16)
+100:29-100:37  expr  'ce_throw' -> ce_throw<int>@96:16 found=ce_throw@96:16 key=base-clause:use_throw@100:8<int> adl-ns= routes=ord(::->ce_throw@96:16)
+100:20-100:22  base  'IC' -> IC@21:8 in=use_throw@100:8
+101:16-101:25  nns  'use_throw' -> use_throw@100:8 in=static_assert@101:1
+101:32-101:37  expr  'value' -> IC<bool, false>::value@22:22 q=101:16 in=static_assert@101:1
+106:27-106:29  type  'Fn' -> Fn@104:17 in=ce_fnptr@105:16
+106:19-106:26  expr  'declval' -> (dependent) in=ce_fnptr@105:16 def=1+adl
+106:19-106:26  expr  'declval' def=declval@26:5
+106:19-106:26  expr  'declval' -> declval<void (*)() noexcept>@26:5 found=declval@26:5 spec=ce_fnptr<void (*)() noexcept>@105:16 adl-ns= routes=ord(::->declval@26:5)
+106:19-106:26  expr  'declval' -> declval<void (*)()>@26:5 found=declval@26:5 spec=ce_fnptr<void (*)()>@105:16 adl-ns= routes=ord(::->declval@26:5)
+106:32-106:33  operator  '(' -> (dependent) close=106:33 in=ce_fnptr@105:16 search=operator():per-instantiation(member,conversions)
+106:32-106:33  operator  '(' -> (builtin) spec=ce_fnptr<void (*)() noexcept>@105:16 how=builtin routes=none
+106:32-106:33  operator  '(' -> (builtin) spec=ce_fnptr<void (*)()>@105:16 how=builtin routes=none
+109:38-109:40  type  'Fn' -> Fn@108:17 in=use_fnptr@109:8
+109:29-109:37  expr  'ce_fnptr' -> (dependent) in=use_fnptr@109:8 def=1+adl
+109:29-109:37  expr  'ce_fnptr' def=ce_fnptr@105:16
+109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)() noexcept>@105:16 found=ce_fnptr@105:16 spec=use_fnptr<void (*)() noexcept>@109:8 adl-ns= routes=ord(::->ce_fnptr@105:16)
+109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)()>@105:16 found=ce_fnptr@105:16 spec=use_fnptr<void (*)()>@109:8 adl-ns= routes=ord(::->ce_fnptr@105:16)
+109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)() noexcept>@105:16 found=ce_fnptr@105:16 key=base-clause:use_fnptr@109:8<void (*)() noexcept> adl-ns= routes=ord(::->ce_fnptr@105:16)
+109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)()>@105:16 found=ce_fnptr@105:16 key=base-clause:use_fnptr@109:8<void (*)()> adl-ns= routes=ord(::->ce_fnptr@105:16)
+109:20-109:22  base  'IC' -> IC@21:8 in=use_fnptr@109:8
+110:15-110:24  nns  'use_fnptr' -> use_fnptr@109:8 in=static_assert@110:1
+110:47-110:52  expr  'value' -> IC<bool, true>::value@22:22 q=110:15 in=static_assert@110:1
+111:16-111:25  nns  'use_fnptr' -> use_fnptr@109:8 in=static_assert@111:1
+111:39-111:44  expr  'value' -> IC<bool, false>::value@22:22 q=111:16 in=static_assert@111:1
+120:28-120:34  type  'PmHost' -> PmHost@114:8 in=ce_pm@119:16
+120:20-120:27  expr  'declval' -> declval<PmHost &>@26:5 found=declval@26:5 in=ce_pm@119:16 adl-ns= routes=ord(::->declval@26:5)
+120:49-120:51  type  'PM' -> PM@118:17 in=ce_pm@119:16
+120:41-120:48  expr  'declval' -> (dependent) in=ce_pm@119:16 def=1+adl
+120:41-120:48  expr  'declval' def=declval@26:5
+120:41-120:48  expr  'declval' -> declval<void (PmHost::*)() noexcept>@26:5 found=declval@26:5 spec=ce_pm<void (PmHost::*)() noexcept>@119:16 adl-ns= routes=ord(::->declval@26:5)
+120:41-120:48  expr  'declval' -> declval<void (PmHost::*)()>@26:5 found=declval@26:5 spec=ce_pm<void (PmHost::*)()>@119:16 adl-ns= routes=ord(::->declval@26:5)
+120:39-120:41  operator  '.*' -> (dependent) in=ce_pm@119:16
+120:39-120:41  operator  '.*' -> (builtin) spec=ce_pm<void (PmHost::*)() noexcept>@119:16 how=builtin
+120:39-120:41  operator  '.*' -> (builtin) spec=ce_pm<void (PmHost::*)()>@119:16 how=builtin
+120:55-120:56  operator  '(' -> (dependent) close=120:56 in=ce_pm@119:16 search=operator():per-instantiation(member,conversions)
+120:55-120:56  operator  '(' -> (builtin) spec=ce_pm<void (PmHost::*)() noexcept>@119:16 how=builtin
+120:55-120:56  operator  '(' -> (builtin) spec=ce_pm<void (PmHost::*)()>@119:16 how=builtin
+123:32-123:34  type  'PM' -> PM@122:17 in=use_pm@123:8
+123:26-123:31  expr  'ce_pm' -> (dependent) in=use_pm@123:8 def=1+adl
+123:26-123:31  expr  'ce_pm' def=ce_pm@119:16
+123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)() noexcept>@119:16 found=ce_pm@119:16 spec=use_pm<void (PmHost::*)() noexcept>@123:8 adl-ns= routes=ord(::->ce_pm@119:16)
+123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)()>@119:16 found=ce_pm@119:16 spec=use_pm<void (PmHost::*)()>@123:8 adl-ns= routes=ord(::->ce_pm@119:16)
+123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)() noexcept>@119:16 found=ce_pm@119:16 key=base-clause:use_pm@123:8<void (PmHost::*)() noexcept> adl-ns= routes=ord(::->ce_pm@119:16)
+123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)()>@119:16 found=ce_pm@119:16 key=base-clause:use_pm@123:8<void (PmHost::*)()> adl-ns= routes=ord(::->ce_pm@119:16)
+123:17-123:19  base  'IC' -> IC@21:8 in=use_pm@123:8
+124:28-124:34  nns  'PmHost' -> PmHost@114:8 in=static_assert@124:1
+124:15-124:21  nns  'use_pm' -> use_pm@123:8 in=static_assert@124:1
+124:52-124:57  expr  'value' -> IC<bool, true>::value@22:22 q=124:15 in=static_assert@124:1
+125:29-125:35  nns  'PmHost' -> PmHost@114:8 in=static_assert@125:1
+125:16-125:22  nns  'use_pm' -> use_pm@123:8 in=static_assert@125:1
+125:44-125:49  expr  'value' -> IC<bool, false>::value@22:22 q=125:16 in=static_assert@125:1
+129:34-129:39  expr  'probe' -> (dependent) in=make_def@129:5 def=2+adl
+129:34-129:39  expr  'probe' def=probe@28:6
+129:34-129:39  expr  'probe' def=probe@29:6
+129:34-129:39  expr  'probe' -> probe@28:6 spec=make_def<int>@129:5 adl-ns= routes=ord(::->probe@28:6)
+129:34-129:39  expr  'probe' -> probe@29:6 spec=make_def<long>@129:5 adl-ns= routes=ord(::->probe@29:6)
+129:48-129:49  type  'T' -> T@128:17 in=make_def@129:5
+129:40-129:47  expr  'declval' -> (dependent) in=make_def@129:5 def=1+adl
+129:40-129:47  expr  'declval' def=declval@26:5
+129:40-129:47  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=make_def<int>@129:5 adl-ns= routes=ord(::->declval@26:5)
+129:40-129:47  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=make_def<long>@129:5 adl-ns= routes=ord(::->declval@26:5)
+131:31-131:32  type  'T' -> T@130:17 in=(anonymous)@131:20
+131:22-131:30  expr  'make_def' -> (dependent) in=(anonymous)@131:20 def=1+adl
+131:22-131:30  expr  'make_def' def=make_def@129:5
+131:22-131:30  expr  'make_def' -> make_def<int>@129:5 found=make_def@129:5 spec=takes_def<int>@131:6 adl-ns= routes=ord(::->make_def@129:5)
+131:22-131:30  expr  'make_def' -> make_def<long>@129:5 found=make_def@129:5 spec=takes_def<long>@131:6 adl-ns= routes=ord(::->make_def@129:5)
+134:29-134:30  type  'T' -> T@132:17 in=ce_defarg@133:16
+134:19-134:28  expr  'takes_def' -> (dependent) in=ce_defarg@133:16 def=1+adl
+134:19-134:28  expr  'takes_def' def=takes_def@131:6
+134:19-134:28  expr  'takes_def' -> takes_def<int>@131:6 found=takes_def@131:6 spec=ce_defarg<int>@133:16 adl-ns= routes=ord(::->takes_def@131:6)
+134:19-134:28  expr  'takes_def' -> takes_def<long>@131:6 found=takes_def@131:6 spec=ce_defarg<long>@133:16 adl-ns= routes=ord(::->takes_def@131:6)
+137:40-137:41  type  'T' -> T@136:17 in=use_defarg@137:8
+137:30-137:39  expr  'ce_defarg' -> (dependent) in=use_defarg@137:8 def=1+adl
+137:30-137:39  expr  'ce_defarg' def=ce_defarg@133:16
+137:30-137:39  expr  'ce_defarg' -> ce_defarg<int>@133:16 found=ce_defarg@133:16 spec=use_defarg<int>@137:8 adl-ns= routes=ord(::->ce_defarg@133:16)
+137:30-137:39  expr  'ce_defarg' -> ce_defarg<long>@133:16 found=ce_defarg@133:16 spec=use_defarg<long>@137:8 adl-ns= routes=ord(::->ce_defarg@133:16)
+137:30-137:39  expr  'ce_defarg' -> ce_defarg<int>@133:16 found=ce_defarg@133:16 key=base-clause:use_defarg@137:8<int> adl-ns= routes=ord(::->ce_defarg@133:16)
+137:30-137:39  expr  'ce_defarg' -> ce_defarg<long>@133:16 found=ce_defarg@133:16 key=base-clause:use_defarg@137:8<long> adl-ns= routes=ord(::->ce_defarg@133:16)
+137:21-137:23  base  'IC' -> IC@21:8 in=use_defarg@137:8
+138:15-138:25  nns  'use_defarg' -> use_defarg@137:8 in=static_assert@138:1
+138:32-138:37  expr  'value' -> IC<bool, true>::value@22:22 q=138:15 in=static_assert@138:1
+139:16-139:26  nns  'use_defarg' -> use_defarg@137:8 in=static_assert@139:1
+139:34-139:39  expr  'value' -> IC<bool, false>::value@22:22 q=139:16 in=static_assert@139:1
+144:20-144:21  type  'T' -> T@142:17 in=AggDmi::x@144:7
+144:11-144:19  expr  'make_def' -> (dependent) in=AggDmi::x@144:7 def=1+adl
+144:11-144:19  expr  'make_def' def=make_def@129:5
+144:11-144:19  expr  'make_def' -> make_def<int>@129:5 found=make_def@129:5 spec=AggDmi<int>::x@144:7 adl-ns= routes=ord(::->make_def@129:5)
+144:11-144:19  expr  'make_def' -> make_def<long>@129:5 found=make_def@129:5 spec=AggDmi<long>::x@144:7 adl-ns= routes=ord(::->make_def@129:5)
+148:26-148:27  type  'T' -> T@146:17 in=ce_agg@147:16
+148:19-148:25  template  'AggDmi' -> AggDmi@143:8 in=ce_agg@147:16
+151:34-151:35  type  'T' -> T@150:17 in=use_agg@151:8
+151:27-151:33  expr  'ce_agg' -> (dependent) in=use_agg@151:8 def=1+adl
+151:27-151:33  expr  'ce_agg' def=ce_agg@147:16
+151:27-151:33  expr  'ce_agg' -> ce_agg<int>@147:16 found=ce_agg@147:16 spec=use_agg<int>@151:8 adl-ns= routes=ord(::->ce_agg@147:16)
+151:27-151:33  expr  'ce_agg' -> ce_agg<long>@147:16 found=ce_agg@147:16 spec=use_agg<long>@151:8 adl-ns= routes=ord(::->ce_agg@147:16)
+151:27-151:33  expr  'ce_agg' -> ce_agg<int>@147:16 found=ce_agg@147:16 key=base-clause:use_agg@151:8<int> adl-ns= routes=ord(::->ce_agg@147:16)
+151:27-151:33  expr  'ce_agg' -> ce_agg<long>@147:16 found=ce_agg@147:16 key=base-clause:use_agg@151:8<long> adl-ns= routes=ord(::->ce_agg@147:16)
+151:18-151:20  base  'IC' -> IC@21:8 in=use_agg@151:8
+152:15-152:22  nns  'use_agg' -> use_agg@151:8 in=static_assert@152:1
+152:29-152:34  expr  'value' -> IC<bool, true>::value@22:22 q=152:15 in=static_assert@152:1
+153:16-153:23  nns  'use_agg' -> use_agg@151:8 in=static_assert@153:1
+153:31-153:36  expr  'value' -> IC<bool, false>::value@22:22 q=153:16 in=static_assert@153:1
+158:3-158:4  type  'T' -> T@156:17 in=DepLayout::data@158:5
+162:51-162:52  type  'T' -> T@160:17 in=has_sizeof_rec::value@162:25
+162:41-162:50  template  'DepLayout' -> DepLayout@157:8 in=has_sizeof_rec::value@162:25
+165:49-165:50  type  'T' -> T@164:17 in=use_sizeof_rec@165:8
+165:34-165:48  nns  'has_sizeof_rec' -> has_sizeof_rec@161:8 in=use_sizeof_rec@165:8
+165:53-165:58  expr  'value' -> (dependent) q=165:34 in=use_sizeof_rec@165:8 dep-lookup=type-member
+165:53-165:58  expr  'value' -> has_sizeof_rec<int>::value@162:25 spec=use_sizeof_rec<int>@165:8
+165:53-165:58  expr  'value' -> has_sizeof_rec<int>::value@162:25 key=base-clause:use_sizeof_rec@165:8<int>
+165:25-165:27  base  'IC' -> IC@21:8 in=use_sizeof_rec@165:8
+166:15-166:29  nns  'use_sizeof_rec' -> use_sizeof_rec@165:8 in=static_assert@166:1
+166:36-166:41  expr  'value' -> IC<bool, true>::value@22:22 q=166:15 in=static_assert@166:1
+169:40-169:41  expr  'x' -> x@169:19 in=(lambda)::operator()@169:12
+172:27-172:29  type  'Fn' -> Fn@170:17 in=ce_call@171:16
+172:19-172:26  expr  'declval' -> (dependent) in=ce_call@171:16 def=1+adl
+172:19-172:26  expr  'declval' def=declval@26:5
+172:19-172:26  expr  'declval' -> declval<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@26:5 found=declval@26:5 spec=ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 adl-ns= routes=ord(::->declval@26:5)
+172:19-172:26  expr  'declval' -> declval<TmplDepFn<int> &>@26:5 found=declval@26:5 spec=ce_call<TmplDepFn<int> &>@171:16 adl-ns= routes=ord(::->declval@26:5)
+172:19-172:26  expr  'declval' -> declval<TmplDepFn<long> &>@26:5 found=declval@26:5 spec=ce_call<TmplDepFn<long> &>@171:16 adl-ns= routes=ord(::->declval@26:5)
+172:19-172:26  expr  'declval' -> declval<TmplPlainFn<int> &>@26:5 found=declval@26:5 spec=ce_call<TmplPlainFn<int> &>@171:16 adl-ns= routes=ord(::->declval@26:5)
+172:33-172:40  expr  'declval' -> declval<int>@26:5 found=declval@26:5 in=ce_call@171:16 adl-ns= routes=ord(::->declval@26:5)
+172:32-172:33  operator  '(' -> (dependent) close=172:47 in=ce_call@171:16 search=operator():per-instantiation(member,conversions)
+172:32-172:33  operator  '(' -> (lambda)::operator()@169:12 spec=ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 how=member routes=none search=operator():member+conversions
+172:32-172:33  operator  '(' -> TmplDepFn<int>::operator()@194:8 spec=ce_call<TmplDepFn<int> &>@171:16 how=member routes=none search=operator():member+conversions
+172:32-172:33  operator  '(' -> TmplDepFn<long>::operator()@194:8 spec=ce_call<TmplDepFn<long> &>@171:16 how=member routes=none search=operator():member+conversions
+172:32-172:33  operator  '(' -> TmplPlainFn<int>::operator()@198:8 spec=ce_call<TmplPlainFn<int> &>@171:16 how=member routes=none search=operator():member+conversions
+175:36-175:38  type  'Fn' -> Fn@174:17 in=use_call@175:8
+175:28-175:35  expr  'ce_call' -> (dependent) in=use_call@175:8 def=1+adl
+175:28-175:35  expr  'ce_call' def=ce_call@171:16
+175:28-175:35  expr  'ce_call' -> ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 found=ce_call@171:16 spec=use_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplDepFn<int> &>@171:16 found=ce_call@171:16 spec=use_call<TmplDepFn<int> &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplDepFn<long> &>@171:16 found=ce_call@171:16 spec=use_call<TmplDepFn<long> &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplPlainFn<int> &>@171:16 found=ce_call@171:16 spec=use_call<TmplPlainFn<int> &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 found=ce_call@171:16 key=base-clause:use_call@175:8<lam::(lambda #1) &> adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplDepFn<int> &>@171:16 found=ce_call@171:16 key=base-clause:use_call@175:8<TmplDepFn<int> &> adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplDepFn<long> &>@171:16 found=ce_call@171:16 key=base-clause:use_call@175:8<TmplDepFn<long> &> adl-ns= routes=ord(::->ce_call@171:16)
+175:28-175:35  expr  'ce_call' -> ce_call<TmplPlainFn<int> &>@171:16 found=ce_call@171:16 key=base-clause:use_call@175:8<TmplPlainFn<int> &> adl-ns= routes=ord(::->ce_call@171:16)
+175:19-175:21  base  'IC' -> IC@21:8 in=use_call@175:8
+176:33-176:36  expr  'lam' -> lam@169:6 in=static_assert@176:1
+176:15-176:23  nns  'use_call' -> use_call@175:8 in=static_assert@176:1
+176:42-176:47  expr  'value' -> IC<bool, true>::value@22:22 q=176:15 in=static_assert@176:1
+182:21-182:28  base  'DynBase' -> DynBase@179:8 in=DynDerived@182:8
+185:32-185:35  type  'Dst' -> Dst@183:17 in=ce_dyncast@184:16
+185:47-185:54  type  'DynBase' -> DynBase@179:8 in=ce_dyncast@184:16
+185:39-185:46  expr  'declval' -> declval<DynBase &>@26:5 found=declval@26:5 in=ce_dyncast@184:16 adl-ns= routes=ord(::->declval@26:5)
+188:42-188:45  type  'Dst' -> Dst@187:17 in=use_dyncast@188:8
+188:31-188:41  expr  'ce_dyncast' -> (dependent) in=use_dyncast@188:8 def=1+adl
+188:31-188:41  expr  'ce_dyncast' def=ce_dyncast@184:16
+188:31-188:41  expr  'ce_dyncast' -> ce_dyncast<DynDerived>@184:16 found=ce_dyncast@184:16 spec=use_dyncast<DynDerived>@188:8 adl-ns= routes=ord(::->ce_dyncast@184:16)
+188:31-188:41  expr  'ce_dyncast' -> ce_dyncast<DynDerived>@184:16 found=ce_dyncast@184:16 key=base-clause:use_dyncast@188:8<DynDerived> adl-ns= routes=ord(::->ce_dyncast@184:16)
+188:22-188:24  base  'IC' -> IC@21:8 in=use_dyncast@188:8
+189:28-189:38  type  'DynDerived' -> DynDerived@182:8 in=static_assert@189:1
+189:16-189:27  nns  'use_dyncast' -> use_dyncast@188:8 in=static_assert@189:1
+189:41-189:46  expr  'value' -> IC<bool, false>::value@22:22 q=189:16 in=static_assert@189:1
+194:48-194:53  expr  'probe' -> (dependent) in=TmplDepFn::operator()@194:8 def=2+adl
+194:48-194:53  expr  'probe' def=probe@28:6
+194:48-194:53  expr  'probe' def=probe@29:6
+194:48-194:53  expr  'probe' -> probe@28:6 spec=TmplDepFn<int>::operator()@194:8 adl-ns= routes=ord(::->probe@28:6)
+194:48-194:53  expr  'probe' -> probe@29:6 spec=TmplDepFn<long>::operator()@194:8 adl-ns= routes=ord(::->probe@29:6)
+194:62-194:63  type  'T' -> T@192:17 in=TmplDepFn::operator()@194:8
+194:54-194:61  expr  'declval' -> (dependent) in=TmplDepFn::operator()@194:8 def=1+adl
+194:54-194:61  expr  'declval' def=declval@26:5
+194:54-194:61  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=TmplDepFn<int>::operator()@194:8 adl-ns= routes=ord(::->declval@26:5)
+194:54-194:61  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=TmplDepFn<long>::operator()@194:8 adl-ns= routes=ord(::->declval@26:5)
+200:24-200:33  template  'TmplDepFn' -> TmplDepFn@193:8 in=static_assert@200:1
+200:15-200:23  nns  'use_call' -> use_call@175:8 in=static_assert@200:1
+200:43-200:48  expr  'value' -> IC<bool, true>::value@22:22 q=200:15 in=static_assert@200:1
+201:25-201:34  template  'TmplDepFn' -> TmplDepFn@193:8 in=static_assert@201:1
+201:16-201:24  nns  'use_call' -> use_call@175:8 in=static_assert@201:1
+201:45-201:50  expr  'value' -> IC<bool, false>::value@22:22 q=201:16 in=static_assert@201:1
+202:24-202:35  template  'TmplPlainFn' -> TmplPlainFn@197:8 in=static_assert@202:1
+202:15-202:23  nns  'use_call' -> use_call@175:8 in=static_assert@202:1
+202:45-202:50  expr  'value' -> IC<bool, true>::value@22:22 q=202:15 in=static_assert@202:1
+keys  key=base-clause:use_agg@151:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_agg@151:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_agg@151:8<int> root[0]=IC<bool, ce_agg<int>()>
+keys  key=base-clause:use_agg@151:8<int> unaccounted-misses=1
+keys  key=base-clause:use_agg@151:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_agg@151:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:use_agg@151:8<long> root[0]=IC<bool, ce_agg<long>()>
+keys  key=base-clause:use_agg@151:8<long> unaccounted-misses=1
+keys  key=base-clause:use_binop@78:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_binop@78:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_binop@78:8<int> root[0]=IC<bool, ce_binop<int>()>
+keys  key=base-clause:use_binop@78:8<int> unaccounted-misses=1
+keys  key=base-clause:use_binop@78:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_binop@78:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:use_binop@78:8<long> root[0]=IC<bool, ce_binop<long>()>
+keys  key=base-clause:use_binop@78:8<long> unaccounted-misses=1
+keys  key=base-clause:use_call@175:8<TmplDepFn<int> &> rows=1 unaccounted=1
+keys  key=base-clause:use_call@175:8<TmplDepFn<int> &> place=unplaced reason=class-definition
+keys  key=base-clause:use_call@175:8<TmplDepFn<int> &> root[0]=IC<bool, ce_call<TmplDepFn<int> &>()>
+keys  key=base-clause:use_call@175:8<TmplDepFn<int> &> unaccounted-misses=1
+keys  key=base-clause:use_call@175:8<TmplDepFn<long> &> rows=1 unaccounted=1
+keys  key=base-clause:use_call@175:8<TmplDepFn<long> &> place=unplaced reason=class-definition
+keys  key=base-clause:use_call@175:8<TmplDepFn<long> &> root[0]=IC<bool, ce_call<TmplDepFn<long> &>()>
+keys  key=base-clause:use_call@175:8<TmplDepFn<long> &> unaccounted-misses=1
+keys  key=base-clause:use_call@175:8<TmplPlainFn<int> &> rows=1 unaccounted=1
+keys  key=base-clause:use_call@175:8<TmplPlainFn<int> &> place=unplaced reason=class-definition
+keys  key=base-clause:use_call@175:8<TmplPlainFn<int> &> root[0]=IC<bool, ce_call<TmplPlainFn<int> &>()>
+keys  key=base-clause:use_call@175:8<TmplPlainFn<int> &> unaccounted-misses=1
+keys  key=base-clause:use_call@175:8<lam::(lambda #1) &> rows=1 unaccounted=1
+keys  key=base-clause:use_call@175:8<lam::(lambda #1) &> place=unplaced reason=class-definition
+keys  key=base-clause:use_call@175:8<lam::(lambda #1) &> root[0]=IC<bool, ce_call<(lambda) &>()>
+keys  key=base-clause:use_call@175:8<lam::(lambda #1) &> unaccounted-misses=1
+keys  key=base-clause:use_conv@64:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_conv@64:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_conv@64:8<int> root[0]=IC<bool, ce_conv<int>()>
+keys  key=base-clause:use_conv@64:8<int> unaccounted-misses=1
+keys  key=base-clause:use_conv@64:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_conv@64:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:use_conv@64:8<long> root[0]=IC<bool, ce_conv<long>()>
+keys  key=base-clause:use_conv@64:8<long> unaccounted-misses=1
+keys  key=base-clause:use_defarg@137:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_defarg@137:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_defarg@137:8<int> root[0]=IC<bool, ce_defarg<int>()>
+keys  key=base-clause:use_defarg@137:8<int> unaccounted-misses=1
+keys  key=base-clause:use_defarg@137:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_defarg@137:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:use_defarg@137:8<long> root[0]=IC<bool, ce_defarg<long>()>
+keys  key=base-clause:use_defarg@137:8<long> unaccounted-misses=1
+keys  key=base-clause:use_dyncast@188:8<DynDerived> rows=1 unaccounted=1
+keys  key=base-clause:use_dyncast@188:8<DynDerived> place=unplaced reason=class-definition
+keys  key=base-clause:use_dyncast@188:8<DynDerived> root[0]=IC<bool, ce_dyncast<DynDerived>()>
+keys  key=base-clause:use_dyncast@188:8<DynDerived> unaccounted-misses=1
+keys  key=base-clause:use_fnptr@109:8<void (*)() noexcept> rows=1 unaccounted=1
+keys  key=base-clause:use_fnptr@109:8<void (*)() noexcept> place=unplaced reason=class-definition
+keys  key=base-clause:use_fnptr@109:8<void (*)() noexcept> root[0]=IC<bool, ce_fnptr<void (*)() noexcept>()>
+keys  key=base-clause:use_fnptr@109:8<void (*)() noexcept> unaccounted-misses=1
+keys  key=base-clause:use_fnptr@109:8<void (*)()> rows=1 unaccounted=1
+keys  key=base-clause:use_fnptr@109:8<void (*)()> place=unplaced reason=class-definition
+keys  key=base-clause:use_fnptr@109:8<void (*)()> root[0]=IC<bool, ce_fnptr<void (*)()>()>
+keys  key=base-clause:use_fnptr@109:8<void (*)()> unaccounted-misses=1
+keys  key=base-clause:use_new@41:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_new@41:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_new@41:8<int> root[0]=IC<bool, ce_new<int>()>
+keys  key=base-clause:use_new@41:8<int> unaccounted-misses=1
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)() noexcept> rows=1 unaccounted=1
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)() noexcept> place=unplaced reason=class-definition
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)() noexcept> root[0]=IC<bool, ce_pm<void (PmHost::*)() noexcept>()>
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)() noexcept> unaccounted-misses=1
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)()> rows=1 unaccounted=1
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)()> place=unplaced reason=class-definition
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)()> root[0]=IC<bool, ce_pm<void (PmHost::*)()>()>
+keys  key=base-clause:use_pm@123:8<void (PmHost::*)()> unaccounted-misses=1
+keys  key=base-clause:use_pnew@50:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_pnew@50:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_pnew@50:8<int> root[0]=IC<bool, ce_pnew<int>()>
+keys  key=base-clause:use_pnew@50:8<int> unaccounted-misses=1
+keys  key=base-clause:use_pnew@50:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_pnew@50:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:use_pnew@50:8<long> root[0]=IC<bool, ce_pnew<long>()>
+keys  key=base-clause:use_pnew@50:8<long> unaccounted-misses=1
+keys  key=base-clause:use_sizeof_rec@165:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_sizeof_rec@165:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_sizeof_rec@165:8<int> root[0]=IC<bool, has_sizeof_rec<int>::value>
+keys  key=base-clause:use_sizeof_rec@165:8<int> unaccounted-misses=1
+keys  key=base-clause:use_throw@100:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_throw@100:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:use_throw@100:8<int> root[0]=IC<bool, ce_throw<int>()>
+keys  key=base-clause:use_throw@100:8<int> unaccounted-misses=1
+keys  key=base-clause:use_typeid@91:8<Poly> rows=1 unaccounted=1
+keys  key=base-clause:use_typeid@91:8<Poly> place=unplaced reason=class-definition
+keys  key=base-clause:use_typeid@91:8<Poly> root[0]=IC<bool, ce_typeid<Poly>()>
+keys  key=base-clause:use_typeid@91:8<Poly> unaccounted-misses=1
+token-less  38:19  operator-new -> operator new@? in=ce_new@37:16 spec=ce_new<int>@37:16 how=qualified
+token-less  38:19  operator-delete -> operator delete@? in=ce_new@37:16 spec=ce_new<int>@37:16 how=qualified
+token-less  47:19  operator-new -> operator new@18:7 in=ce_pnew@46:16 spec=ce_pnew<int>@46:16 how=qualified
+token-less  47:19  operator-new -> operator new@18:7 in=ce_pnew@46:16 spec=ce_pnew<long>@46:16 how=qualified
+token-less  61:36  conversion-function -> ConvObj<int>::operator int@57:3 in=ce_conv@60:16 spec=ce_conv<int>@60:16 how=member
+token-less  61:36  conversion-function -> ConvObj<long>::operator int@57:3 in=ce_conv@60:16 spec=ce_conv<long>@60:16 how=member

@@ -273,7 +273,7 @@ keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 fail=sema_expr_not_cce
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@112:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@114:11
-keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=0 failed
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=122:37
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@124:11
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@126:11

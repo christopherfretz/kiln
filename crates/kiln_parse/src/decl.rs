@@ -6204,6 +6204,7 @@ impl Parser<'_, '_> {
         // WP-399).
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
         let outer_invalid = std::mem::replace(&mut self.expr_invalid, false);
+        let init_wmark = self.s.ast.written_refs.len() as u32;
         let init = self.parse_initializer(d.init_style, d.is_function_declarator());
         // clang's `ParseDeclarationAfterDeclaratorAndAttributes`: an
         // invalid `= expression` (`ExprError`, `expr_invalid`) skips to
@@ -6227,6 +6228,11 @@ impl Parser<'_, '_> {
             (t, _) => t,
         };
         let r = self.finish_declarator_initializer(d, v, init, ds_place);
+        if r.is_ok()
+            && let Some(v) = v
+        {
+            self.s.note_var_init_region(v, init_wmark);
+        }
         if let Some(m) = typos {
             self.s.end_delayed_typos(m);
         }
@@ -6655,15 +6661,28 @@ impl Parser<'_, '_> {
             if v.is_none()
                 && tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation)
                 && let Some(m) = wmark
-                && self.s.records_written_refs()
             {
-                // An explicit instantiation of a function or variable
-                // declares nothing: its names are enclosed by the context
-                // around it, whose scope the declarator-id's qualifier
-                // entered (spec/ast.md §18.3). Prototype parameters inside it
-                // stay unowned (§18.3.2).
-                let ctx = self.s.context();
-                self.s.ast.written_refs.claim(m, ctx);
+                if let Some(x) = inst_named {
+                    // An explicit instantiation of a function or variable that
+                    // matches a specialization or member holds its written
+                    // names (decl-specifiers, qualifier, template arguments,
+                    // declarator-id, trailing return type, exception
+                    // specification, attributes) and adopts its declarator
+                    // parameters onto the directive's written declaration
+                    // (spec/ast.md §18.3, §18.3.2, WP-5011).
+                    self.s.adopt_explicit_inst_params(&d, x);
+                    self.s.claim_written_names(Some(m), Some(x));
+                } else {
+                    // An ill-formed explicit instantiation that matched no
+                    // declaration falls back to the lexically enclosing
+                    // context (never the qualifier scope), leaving prototype
+                    // parameters unowned (spec/ast.md §18.3, §18.3.2).
+                    let ctx = self.s.context();
+                    self.s.adopt_explicit_inst_params(&d, ctx);
+                    if self.s.records_written_refs() {
+                        self.s.ast.written_refs.claim(m, ctx);
+                    }
+                }
             }
             self.end_declaration_with_contracts(v, &d, contracts);
             // A declarator without a type is invalid too (`static y, z;`).
