@@ -1,0 +1,152 @@
+diff --git a/crates/kiln_sema/src/class/construct.rs b/crates/kiln_sema/src/class/construct.rs
+index 04cc302ec..e9095f24c 100644
+--- a/crates/kiln_sema/src/class/construct.rs
++++ b/crates/kiln_sema/src/class/construct.rs
+@@ -89,12 +89,14 @@ impl Sema<'_, '_> {
+         self.instantiate_for_init(target, entity_at);
+         self.instantiate_for_init(source, self.begin_loc(e));
+         let class = self.ast.definition(target)?;
+-        let src = conv::bases::complete_class(self, source)?;
+-        if !conv::bases::same_class(self, src, class)
+-            && !conv::bases::is_derived_from(self, src, class)
+-        {
++        let ety = self.ety(e);
++        let src = if conv::bases::same_class(self, source, class) {
++            conv::bases::complete_class(self, source)?
++        } else if self.derived_from_at(ety, to, self.begin_loc(e)) {
++            self.ast.definition(source)?
++        } else {
+             return None;
+-        }
++        };
+         let vk = self.ast.exprs.get(e).value_category();
+         if vk == ValueCategory::PRValue && conv::bases::same_class(self, src, class) {
+             // Not into a base subobject or a delegating constructor's
+diff --git a/crates/kiln_sema/src/class/ctor_select.rs b/crates/kiln_sema/src/class/ctor_select.rs
+index d7fdeb06e..f35bebe62 100644
+--- a/crates/kiln_sema/src/class/ctor_select.rs
++++ b/crates/kiln_sema/src/class/ctor_select.rs
+@@ -104,11 +104,14 @@ impl Sema<'_, '_> {
+         // still not viable.
+         let (kind, opts, by_ctor) = if style == InitStyle::Copy {
+             let same_or_derived = match args {
+-                [a] => self.ast.types.as_record(self.ety(*a)).is_some_and(|r| {
+-                    crate::conv::bases::same_class(self, r, c)
+-                        || crate::conv::bases::complete_class(self, r)
+-                            .is_some_and(|r| crate::conv::bases::is_derived_from(self, r, c))
+-                }),
++                [a] => {
++                    let ety = self.ety(*a);
++                    let cty = self.class_type(c);
++                    self.ast.types.as_record(ety).is_some_and(|r| {
++                        crate::conv::bases::same_class(self, r, c)
++                            || self.derived_from_at(ety, cty, loc)
++                    })
++                }
+                 _ => false,
+             };
+             let opts = if same_or_derived && !no_udc {
+diff --git a/crates/kiln_sema/src/conv/mod.rs b/crates/kiln_sema/src/conv/mod.rs
+index 224a33891..9f092c68a 100644
+--- a/crates/kiln_sema/src/conv/mod.rs
++++ b/crates/kiln_sema/src/conv/mod.rs
+@@ -1005,8 +1005,11 @@ fn bind_reference(
+             // `CompareReferenceRelationship`), so `S<int>& r = d;` binds a
+             // `D<int>` nothing else has completed.
+             let at = s.begin_loc(e);
+-            let _ = s.require_complete_silent(f_un, at);
+-            find_base(s, d, b)
++            if s.require_complete_silent(f_un, at) && s.derived_from_at(f_un, r_un, at) {
++                find_base(s, d, b)
++            } else {
++                BaseSearch::NotDerived
++            }
+         }
+         _ => BaseSearch::NotDerived,
+     };
+diff --git a/crates/kiln_sema/src/conv/scs.rs b/crates/kiln_sema/src/conv/scs.rs
+index 7bf3bc359..20a912623 100644
+--- a/crates/kiln_sema/src/conv/scs.rs
++++ b/crates/kiln_sema/src/conv/scs.rs
+@@ -685,7 +685,12 @@ fn member_pointer_conversion(
+     if s.ast.types.same_unqualified(QualType::unqual(from_class), QualType::unqual(to_class)) {
+         return None;
+     }
+-    if !is_derived_from(s, d, b) {
++    let _ = (d, b);
++    if !s.derived_from_at(
++        QualType::unqual(to_class),
++        QualType::unqual(from_class),
++        kiln_source::Loc::INVALID,
++    ) {
+         return None;
+     }
+     Some(s.ast.types.member_pointer(from_pointee, to_class))
+diff --git a/crates/kiln_sema/src/init.rs b/crates/kiln_sema/src/init.rs
+index cc83b592d..0168562e1 100644
+--- a/crates/kiln_sema/src/init.rs
++++ b/crates/kiln_sema/src/init.rs
+@@ -2216,6 +2216,7 @@ impl Sema<'_, '_> {
+             if let Some(r) = self.ast.types.as_record(ty)
+                 && let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
+                 && designator.is_empty()
++                && self.std >= kiln_lex::Std::Cxx11
+                 && let Some(u) = self.ast.types.as_record(self.ety(*x))
+                 && (conv::bases::same_class(self, u, r)
+                     || self.derived_from_at(self.ety(*x), ty, l.lbrace))
+diff --git a/crates/kiln_sema/src/overload/ics.rs b/crates/kiln_sema/src/overload/ics.rs
+index 43bcb9370..04dec2d41 100644
+--- a/crates/kiln_sema/src/overload/ics.rs
++++ b/crates/kiln_sema/src/overload/ics.rs
+@@ -353,7 +353,8 @@ impl Sema<'_, '_> {
+                 if same_class(self, f, t) {
+                     return Ics::Standard(StandardConversion::identity(a.ty, to, RefBinding::NONE));
+                 }
+-                if complete_class(self, f).is_some() && is_derived_from(self, f, t) {
++                let at = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
++                if self.derived_from_at(a.ty, to, at) {
+                     return Ics::Standard(derived_to_base(a.ty, to, RefBinding::NONE));
+                 }
+             }
+@@ -439,11 +440,11 @@ impl Sema<'_, '_> {
+         {
+             let _ = self.require_complete_silent(t2, Loc::INVALID);
+         }
+-        let t = &self.ast.types;
+-        match (t.as_record(t2), t.as_record(t1)) {
++        match (self.ast.types.as_record(t2), self.ast.types.as_record(t1)) {
+             (Some(d), Some(b)) if same_class(self, d, b) => (true, false),
+-            (Some(d), Some(b))
+-                if complete_class(self, d).is_some() && is_derived_from(self, d, b) =>
++            (Some(d), Some(_))
++                if complete_class(self, d).is_some()
++                    && self.derived_from_at(t2, t1, Loc::INVALID) =>
+             {
+                 (true, true)
+             }
+@@ -992,8 +993,11 @@ impl Sema<'_, '_> {
+         else {
+             return false;
+         };
+-        self.require_complete_silent(derived, loc)
+-            && !self.is_invalid_class(derived)
++        if same_class(self, d, b) {
++            return false;
++        }
++        let _ = self.require_complete_silent(derived, loc);
++        !self.is_invalid_class(derived)
+             && !self.is_invalid_class(base)
+             && is_derived_from(self, d, b)
+     }
+@@ -2096,7 +2100,10 @@ impl Sema<'_, '_> {
+                 // `IsDerivedFrom` completes the type at its begin). A
+                 // class whose instantiation failed is derived from
+                 // nothing (`IsDerivedFrom`'s `isInvalidDecl`).
+-                if same_class(self, rr, tr) {
++                let at = a.expr.map_or(set.loc, |e| self.begin_loc(e));
++                if rvk == ValueCategory::PRValue && !self.require_complete_silent(rty, at) {
++                    None
++                } else if same_class(self, rr, tr) {
+                     Some(StandardConversion::identity(rty, to, RefBinding::NONE))
+                 } else if self.derived_from_at(
+                     rty,
