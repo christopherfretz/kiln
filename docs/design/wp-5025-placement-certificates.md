@@ -38,6 +38,8 @@ between them is no token; the parser saw the pair.
 **Rules.** At the site, once (the bytes are shared): `TriviaInExtent` lexes the `site` bytes; `QualifierGlues` runs
 `check_root_boundary` on the written neighbours (file lexing for `Arg`; for `Body` the previous replacement-list token,
 none for body token 0, and a parameter use is left to the landings); `QualifierIsMacro` uses `macro_state_at(c, site)`.
+`Body` site: an added component spelled like a parameter of `def`, `__VA_ARGS__` or `__VA_OPT__` is
+`QualifierIsParameter`; `def` tied to another definition by `DefEnd::Replaced` (either side) is `MacroRedefined`.
 At each landing whose `before` is not `Site`: `QualifierGlues` with the adding table on `before.kind` whenever `rooted`
 changes, minus the lexical cases (`:`/`::` spacing, merging on removal: the tokens are already separate), and always for
 `::`, `.`, `->`, `~` or `template` before it (so an argument declarator-id after a body `::` refuses there);
@@ -46,14 +48,13 @@ changes, minus the lexical cases (`:`/`::` spacing, merging on removal: the toke
 **Landing row.** A lazy session map (received E start -> rows, same chain depth) gives the row starting at `at`. None:
 `NoLandingRow`; its own E not `written_range` to the same `site`: `LandingDiffers`. That row runs the same query without
 the certificate step (lookup at `at`'s expansion location; the qualified declaration frame found in token expansion
-order inside that expansion, `decl_order::token_cmp`); its refusal is the landing's verdict, and a different returned
-path is `LandingDiffers` (one byte edit must suit every landing).
-**Record.** Needs `PpRecordScope::Full` (off or `Structure`: `NoRecord`, before any work). `RESTORED` (a PCH-carried
-record lacks the prefix's logs): `Restored`; `TRUNCATED`/`LOC_SPACE_EXHAUSTED`: `Unrecorded`; both before any landing.
+order inside that expansion, `decl_order::token_cmp`; a declaration token-before the name in that expansion named like a
+component or the name, or a using-directive there, is `EarlierInExpansion`: lookup there cannot see it); its refusal is
+the landing's verdict, and a different returned path is `LandingDiffers` (one byte edit must suit every landing).
+**Record.** `Full` needed (else `NoRecord`); `RESTORED`: `Restored`; `TRUNCATED`/`LOC_SPACE_EXHAUSTED`: `Unrecorded`.
 **Cost.** Per query, lazy: `written_range` (O(levels)), one KM-1 walk or KM-4 query for `w`, O(log runs) per
 predecessor, one memoized semantic query per landing. Once per session: `run_prev` (with KM-1's index), the row map
-(O(rows in expansions)). Nothing unless a row needs it; nothing at all when the record is off.
-**Edges.** E split over argument and body: `InsideMacroInvocation`. Object-like macros: body sites and chain positions
-only. Two expansions or two uses where one landing glues: refused as a whole. A landing at a file line start or after a
-directive: `before` is the last delivered token. PCH-restored: refused. A name starting or ending in file text
-(`OWNER::get`, `OWNER` a macro) keeps today's path.
+(O(rows in expansions)), the redefined set (O(defs)), declarations by expansion (O(decls)). None if record off.
+**Edges.** E split over argument and body: `InsideMacroInvocation`. Object-like: body sites and chain positions only.
+One gluing landing refuses the whole. At a file line start or after a directive, `before` is the last delivered
+token. PCH-restored: refused. A name starting or ending in file text (`OWNER::get`) keeps today's path.

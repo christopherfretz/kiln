@@ -401,3 +401,248 @@ fn km1_fates_and_km4_carried_agree_on_an_arguments_first_token() {
     .unwrap();
     assert_eq!(report.errors, 0, "{:?}", report.first_error);
 }
+
+/// F1 (r2): an added component spelled like a parameter of the macro that
+/// holds the site would be replaced by the argument in every expansion
+/// (`N::g()` in `CALL(N)` becomes `0::g()`): refused at the site, rooted or
+/// not, for an expression row and a nested-name-specifier row.
+#[test]
+fn added_component_spelling_a_parameter_is_refused() {
+    let src = concat!(
+        "namespace N { void g(); }\n",
+        "namespace N {\n",
+        "#define CALL(N) ((void)(N), g())\n",
+        "void h() { CALL(0); }\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [g] = spelled(fe, find(src, "g())"), RefRole::Expr)[..] else { panic!() };
+        for rooted in [false, true] {
+            assert_eq!(
+                requal_admissible(&session, g, n, rooted),
+                landing(LandingReason::QualifierIsParameter),
+                "rooted {rooted}"
+            );
+            assert_eq!(
+                placement_certificate(&session, g, 0, n, rooted).unwrap_err(),
+                RequalReason::Landing(LandingReason::QualifierIsParameter)
+            );
+        }
+    });
+    let src = concat!(
+        "namespace N { struct C { void f(); }; }\n",
+        "#define DEF(N) void C::f() { (void)N; }\n",
+        "namespace N { DEF(0) }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [c] = spelled(fe, find(src, "C::f"), RefRole::Nns)[..] else { panic!() };
+        for rooted in [false, true] {
+            assert_eq!(
+                respell_admissible(&session, c, 0, n, rooted),
+                landing(LandingReason::QualifierIsParameter),
+                "rooted {rooted}"
+            );
+        }
+    });
+}
+
+/// F1 (r2): `__VA_ARGS__` and `__VA_OPT__` are parameters of a variadic
+/// definition's replacement list too; a component spelled like a parameter
+/// of another macro, or like none, is admitted.
+#[test]
+fn added_component_spelling_va_args_is_refused() {
+    for (outer, reason) in [
+        ("__VA_ARGS__", Some(LandingReason::QualifierIsParameter)),
+        ("__VA_OPT__", Some(LandingReason::QualifierIsParameter)),
+        ("P", None),
+    ] {
+        let src = format!(
+            "namespace {outer} {{ void g(); }}\n\
+             #define OTHER(P) P\n\
+             #define CALL(...) ((void)0, g())\n\
+             namespace {outer} {{ void h() {{ CALL(1); }} }}\n",
+        );
+        // `__VA_ARGS__` and `__VA_OPT__` outside a variadic replacement
+        // list only warn.
+        let scratch = Scratch::new();
+        let path = scratch.write("test.cpp", &src);
+        let args = ["-std=c++20", "-fsyntax-only", "-w", path.to_str().unwrap()].map(str::to_owned);
+        let report = run_front_end("kiln++", &args, options(), |fe| {
+            let session = session(fe);
+            let target = fe.ast.first(lookup(fe.ast, fe.ast.tu, outer));
+            let [g] = spelled(fe, find(&src, "g())"), RefRole::Expr)[..] else { panic!("{src}") };
+            let got = requal_admissible(&session, g, NsRef::Real(target), false);
+            match reason {
+                Some(reason) => assert_eq!(got, landing(reason), "{src}"),
+                None => assert_eq!(spell(fe.ast, &got.unwrap(), false), format!("{outer}::")),
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
+        report.value.expect("checked");
+    }
+}
+
+/// F2 (r2): a name received from a macro expansion is looked up at its
+/// outermost invocation, where declarations and using-directives written
+/// earlier in the same expansion are not yet visible. Such a lookup is
+/// refused (the file-text control sees them and refuses for its own
+/// reason).
+#[test]
+fn declarations_earlier_in_the_same_expansion_refuse_the_lookup() {
+    let body = "namespace B { namespace A { void f(); } void use() { f(); } }";
+    let pre = "namespace A { void f(); }\nusing namespace A;\n";
+    let src = format!("{pre}#define M {body}\nM\n");
+    parse(&src, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let [f] = spelled(fe, find(&src, "f(); } }"), RefRole::Expr)[..] else { panic!() };
+        assert_eq!(
+            requal_admissible(&session, f, a, false),
+            landing(LandingReason::EarlierInExpansion)
+        );
+    });
+    let file = format!("{pre}{body}\n");
+    parse(&file, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let f = row(fe, find(&file, "f(); } }"), RefRole::Expr);
+        assert_eq!(requal_admissible(&session, f, a, false), Err(RequalReason::QualifierUnstable));
+    });
+
+    let pre = concat!(
+        "namespace A { void f(); }\n",
+        "namespace B { namespace A { void f(); } }\n",
+        "using namespace A;\n",
+    );
+    let body = "void use() { using namespace B; f(); }";
+    let src = format!("{pre}#define U {body}\nU\n");
+    parse(&src, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let [f] = spelled(fe, src.rfind("f(); }").unwrap(), RefRole::Expr)[..] else { panic!() };
+        assert_eq!(
+            requal_admissible(&session, f, a, false),
+            landing(LandingReason::EarlierInExpansion)
+        );
+    });
+    let file = format!("{pre}{body}\n");
+    parse(&file, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let f = row(fe, file.rfind("f(); }").unwrap(), RefRole::Expr);
+        assert_eq!(requal_admissible(&session, f, a, false), Err(RequalReason::NoEvidence));
+    });
+}
+
+/// F2 (r2): what the same expansion declares after the name, or under
+/// other names, leaves the lookup alone.
+#[test]
+fn declarations_later_in_the_expansion_or_of_other_names_are_admitted() {
+    let src = concat!(
+        "namespace A { void f(); }\n",
+        "#define M void use() { int x = 0; (void)x; f(); } namespace A { void later(); }\n",
+        "namespace A { M }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let [f] = spelled(fe, src.rfind("f(); }").unwrap(), RefRole::Expr)[..] else { panic!() };
+        let path = requal_admissible(&session, f, a, false).unwrap();
+        assert_eq!(spell(fe.ast, &path, false), "A::");
+    });
+}
+
+/// F3 (r2): a definition that redefines the macro, or that a later
+/// definition redefines, must keep its replacement list identical to the
+/// other's ([cpp.replace.general]/2): editing one is refused.
+#[test]
+fn editing_an_identically_redefined_macro_is_refused() {
+    let src = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#define CALLEE f\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [f] = spelled(fe, src.rfind("CALLEE f").unwrap() + 7, RefRole::Expr)[..] else {
+            panic!()
+        };
+        for rooted in [false, true] {
+            assert_eq!(
+                requal_admissible(&session, f, n, rooted),
+                landing(LandingReason::MacroRedefined)
+            );
+        }
+    });
+    // The first of two identical definitions, expanded before the second.
+    let src = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+        "#define CALLEE f\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [f] = spelled(fe, find(src, "CALLEE f") + 7, RefRole::Expr)[..] else { panic!() };
+        assert_eq!(
+            requal_admissible(&session, f, n, false),
+            landing(LandingReason::MacroRedefined)
+        );
+    });
+    // After `#undef`, a redefinition need not be identical: admitted.
+    let src = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#undef CALLEE\n",
+        "#define CALLEE f\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [f] = spelled(fe, src.rfind("CALLEE f").unwrap() + 7, RefRole::Expr)[..] else {
+            panic!()
+        };
+        let path = requal_admissible(&session, f, n, false).unwrap();
+        assert_eq!(spell(fe.ast, &path, false), "N::");
+    });
+}
+
+/// F2 (r2): the operand-accessor shape defines several members in one
+/// expansion; the earlier definitions declare other names than the class
+/// and namespace looked up, so every `CLASS` copy stays admitted.
+#[test]
+fn operand_accessors_with_several_definitions_stay_admitted() {
+    let src = concat!(
+        "namespace N { struct Foo {\n",
+        "  using op_iterator = int*; using const_op_iterator = const int*;\n",
+        "  op_iterator op_begin(); const_op_iterator op_begin() const; unsigned getNumOperands() const;\n",
+        "}; }\n",
+        "#define OPERAND_ACCESSORS(CLASS) \\\n",
+        "  CLASS::op_iterator CLASS::op_begin() { return nullptr; } \\\n",
+        "  CLASS::const_op_iterator CLASS::op_begin() const { return nullptr; } \\\n",
+        "  unsigned CLASS::getNumOperands() const { unsigned i = 0; return i; }\n",
+        "namespace N { OPERAND_ACCESSORS(Foo) }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session = session(fe);
+        let n = NsRef::Real(ns(ast, &["N"]));
+        let rows = spelled(fe, find(src, "(Foo)") + 1, RefRole::Nns);
+        assert_eq!(rows.len(), 5, "{rows:?}");
+        for &row in &rows {
+            let path = respell_admissible(&session, row, 0, n, false).unwrap();
+            assert_eq!(spell(ast, &path, false), "N::");
+        }
+        let cert = placement_certificate(&session, rows[0], 0, n, false).unwrap();
+        assert_eq!(verdicts(&cert), [Ok(()); 5], "{cert:?}");
+    });
+}

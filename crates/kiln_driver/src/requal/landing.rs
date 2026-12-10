@@ -5,13 +5,18 @@
 //! refused whole.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use kiln_ast::DeclId;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::decl_order::token_cmp;
+use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::written_refs::{QualLink, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{
-    Carried, DeliveredBefore, ExpIx, Fate, NoWritten, Place, PpRecordScope, RecordFlags, Written,
+    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, NoWritten, Place, PpRecordScope,
+    RecordFlags, Written,
 };
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -48,6 +53,18 @@ pub enum LandingReason {
     NoLandingRow,
     /// The landing's row edits other bytes or certifies another path.
     LandingDiffers,
+    /// An added component is spelled like a parameter of the definition
+    /// whose replacement list holds the site (`__VA_ARGS__` and
+    /// `__VA_OPT__` included): every expansion would substitute for it.
+    QualifierIsParameter,
+    /// The edited definition redefines its macro, or a later definition
+    /// redefines it, without an `#undef` between: the two replacement
+    /// lists must stay identical ([cpp.replace.general]/2).
+    MacroRedefined,
+    /// A declaration or using-directive written earlier in the same macro
+    /// expansion could change the name's lookup, which runs at the
+    /// expansion's location where it is not yet visible.
+    EarlierInExpansion,
 }
 
 /// The token the client received just before a landing.
@@ -144,6 +161,11 @@ pub(super) struct LandingState {
     queries: std::cell::RefCell<HashMap<QueryKey, QueryResult>>,
     /// Rows by the received location their written name starts at.
     starts: std::cell::OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
+    /// Definitions linked to another by a redefinition (either side).
+    redefined: std::cell::OnceCell<HashSet<DefIx>>,
+    /// Declarations written in a macro expansion, by the expansion's
+    /// location: `(received location, declaration)`.
+    in_expansions: std::cell::OnceCell<HashMap<Loc, Vec<(Loc, DeclId)>>>,
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
@@ -409,6 +431,9 @@ fn check_site(
     if !lexer.take_comments().is_empty() {
         return Err(R::TriviaInExtent);
     }
+    if let Place::Body { def, .. } = site.place {
+        check_definition(session, def, path)?;
+    }
     if root_changes {
         match site.place {
             Place::Arg { .. } => check_root_boundary(session, w, w, adding)?,
@@ -428,12 +453,87 @@ fn check_site(
     Ok(())
 }
 
+/// The definition whose replacement list holds the site: an added
+/// component must not spell one of its parameters (`QualifierIsParameter`:
+/// each expansion would substitute the argument for it, [cpp.subst]), and
+/// no other definition's list may have to stay identical to it
+/// (`MacroRedefined`, [cpp.replace.general]/2).
+fn check_definition(
+    session: &RequalSession<'_, '_>,
+    def: DefIx,
+    path: &[Symbol],
+) -> Result<(), RequalReason> {
+    use LandingReason as L;
+    let pp = session.pp;
+    let macro_def = &pp.def(def).def;
+    let symbols = session.ast.symbols();
+    let names: Vec<&str> = macro_def.params().iter().map(|&p| p.as_str(symbols)).collect();
+    if path.iter().any(|&c| {
+        let c = c.as_str(symbols);
+        matches!(c, "__VA_ARGS__" | "__VA_OPT__") || names.contains(&c)
+    }) {
+        return Err(RequalReason::Landing(L::QualifierIsParameter));
+    }
+    let redefined = session.landing.redefined.get_or_init(|| {
+        let mut set = HashSet::new();
+        for (i, d) in pp.defs().iter().enumerate() {
+            if let DefEnd::Replaced(next) = d.ended {
+                set.insert(DefIx::from_index(i));
+                set.insert(next);
+            }
+        }
+        set
+    });
+    if redefined.contains(&def) {
+        return Err(RequalReason::Landing(L::MacroRedefined));
+    }
+    Ok(())
+}
+
+/// The lookup of a name received from a macro expansion runs at the
+/// expansion's location, where nothing written in that expansion is
+/// visible yet. Ordered by token inside the expansion, a declaration
+/// before `written` that the lookup could find (named like a component,
+/// a component of `path`, or the name itself) or a using-directive
+/// (or `using enum`) refuses: `EarlierInExpansion`. Later ones are
+/// correctly invisible.
+pub(super) fn check_expansion_order(
+    session: &RequalSession<'_, '_>,
+    written: Loc,
+    components: &[Symbol],
+    name: DeclName,
+) -> Result<(), RequalReason> {
+    let sm = session.sm;
+    let ast = session.ast;
+    let by_exp = session.landing.in_expansions.get_or_init(|| {
+        let mut map: HashMap<Loc, Vec<(Loc, DeclId)>> = HashMap::new();
+        for d in ast.decls.ids() {
+            let loc = ast.decls.get(d).loc();
+            if loc.is_valid() && !loc.is_file() {
+                map.entry(sm.expansion_loc(loc)).or_default().push((loc, d));
+            }
+        }
+        map
+    });
+    let Some(decls) = by_exp.get(&sm.expansion_loc(written)) else { return Ok(()) };
+    let relevant = |d: DeclId| {
+        let node = ast.decls.get(d);
+        matches!(node.kind(), DeclKind::UsingDirective | DeclKind::UsingEnum)
+            || node.name() == name
+            || components.iter().any(|&c| node.name() == DeclName::ident(c))
+    };
+    if decls.iter().any(|&(loc, d)| token_cmp(sm, loc, written).is_lt() && relevant(d)) {
+        return Err(RequalReason::Landing(LandingReason::EarlierInExpansion));
+    }
+    Ok(())
+}
+
 /// `QualifierGlues` at a replacement-list site: the previous body token on
 /// the define line (body token 0 follows the macro name or `)`, which an
 /// added or removed `::` never joins).
 fn body_boundary(
     session: &RequalSession<'_, '_>,
-    def: kiln_pp::DefIx,
+    def: DefIx,
     first: u32,
     base: Loc,
     adding: bool,

@@ -3538,7 +3538,15 @@ one. Comments and line splices in its bytes give `TriviaInExtent`. When
 the root changes, the written neighbour must not glue. A body token's
 neighbour is the previous replacement-list token. A parameter use before
 it is checked at each landing instead. A component that is an active
-macro at the site gives `QualifierIsMacro`.
+macro at the site gives `QualifierIsMacro`. For a replacement-list site,
+an added component spelled like a parameter of that definition, or
+`__VA_ARGS__` or `__VA_OPT__`, gives `Landing(QualifierIsParameter)`,
+rooted or not: every expansion would substitute the argument for it.
+A definition that redefines its macro, or that a later definition
+redefines, with no `#undef` between gives `Landing(MacroRedefined)`: the
+two replacement lists must stay identical ([cpp.replace.general]/2),
+and the edit changes only one. A redefinition after `#undef` is not
+constrained.
 
 The landings are the KM-1 fates of the run's first written token: every
 copy, through every forward and pre-expansion. A `##` chain's plain first
@@ -3566,7 +3574,13 @@ otherwise). Its own edit extent must be the same written run
 (`Landing(LandingDiffers)` otherwise). The row re-runs the full query,
 memoized. The query's positions are the outermost invocation's location
 for lookup, plus token expansion order inside that expansion for the
-qualified-declaration frame. Every landing must return the same path
+qualified-declaration frame. Lookup at the invocation's location sees
+nothing written in that expansion, so, in token expansion order, a
+declaration written before the name in the same expansion that is named
+like a written or added component or the name itself, or a
+using-directive or `using enum` there, gives
+`Landing(EarlierInExpansion)`. Declarations after the name are invisible
+to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
 

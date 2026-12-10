@@ -859,6 +859,13 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
+    if original.in_macro {
+        // KM-3: lookup runs at the outermost invocation; what the same
+        // expansion wrote before the name is not visible there.
+        let added = session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default();
+        let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
+        landing::check_expansion_order(session, original.written, &components, original.name)?;
+    }
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
