@@ -2517,7 +2517,7 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
-        if self.var_pattern_deduces_type(v) {
+        if self.reach_part_active() && self.var_pattern_deduces_type(v) {
             self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
         }
         if self.inst.anon_window.tracking

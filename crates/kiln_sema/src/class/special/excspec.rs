@@ -56,7 +56,10 @@ impl Sema<'_, '_> {
 
     fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
-        let unobservable_implicit_ctor_dtor = !observed
+        // Keys off, nothing observes the reach: skip the pattern walk of
+        // `ctor_dtor_has_written_exc_spec` (keys-off hygiene, WP-5026).
+        let unobservable_implicit_ctor_dtor = self.ast.written_refs.subst_keys_on()
+            && !observed
             && matches!(
                 self.kind_of(first),
                 kiln_ast::decl::DeclKind::CXXConstructor | kiln_ast::decl::DeclKind::CXXDestructor

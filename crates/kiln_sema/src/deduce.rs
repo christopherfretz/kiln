@@ -958,8 +958,12 @@ impl Sema<'_, '_> {
             let pret = s.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)?;
             Some(s.contains_placeholder(pret) || s.contains_undeduced_auto(pret))
         };
-        if pat_has_placeholder(self, d) == Some(true)
-            || self.ast.redecls_of(d).any(|r| r != d && pat_has_placeholder(self, r) == Some(true))
+        if self.reach_part_active()
+            && (pat_has_placeholder(self, d) == Some(true)
+                || self
+                    .ast
+                    .redecls_of(d)
+                    .any(|r| r != d && pat_has_placeholder(self, r) == Some(true)))
         {
             self.reach_part(crate::written_keys::OnDemandPart::ReturnTypeDeduction, d);
         }

@@ -13176,10 +13176,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   reaches the entity, at its first instantiation or later, is charged once while the summary is set. An
   on-demand part is charged to whatever reaches it, at every reach, unless its pattern is proved independent
   of template arguments or it has a committed key of its own that the reacher records as a delegation;
-  charges inside it are not attributed again. A scope that closes without a key after it recorded a charge
+  charges inside it are not attributed again. A variable's initializer is proved only if the variable's
+  declared type in its pattern is not dependent either: the value of an object of a dependent type also
+  comes from its class's default member initializers, selected constructor and (for a polymorphic class
+  template specialization) overriders, and from a conversion function, which are proved only by the same
+  rules, part by part. A scope that closes without a key after it recorded a charge
   charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
-  selection only if every attempt key, accepted or failed, exists with account zero. In a constant evaluation
+  selection only if every attempt key, accepted or failed, exists with account zero, for a variable
+  template specialization as for a class specialization (an Alias key records an attempt edge to each
+  attempt key instead, WP-4649). In a constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits

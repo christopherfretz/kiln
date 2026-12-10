@@ -63,7 +63,7 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
-            if self.var_pattern_deduces_type(s) {
+            if self.reach_part_active() && self.var_pattern_deduces_type(s) {
                 self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, s);
             }
             if self.inst.anon_window.tracking
