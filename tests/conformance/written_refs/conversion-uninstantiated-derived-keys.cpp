@@ -2,7 +2,7 @@
 // conversion function yielding a class template specialization derived
 // from the target instantiates it when a keyed substitution forms the
 // conversion: the base-clause key of `ConvBase<Src>` (through
-// `__is_convertible`, which keeps its fail-closed trait miss) and the
+// `__is_convertible`, whose read set misses nothing, WP-5055) and the
 // deduction of `pick<Src3>` (a SFINAE copy-initialization, its base-clause
 // key `PickBase<Src3>`). `D<long>` and `D<short>` are first instantiated
 // there, `D<int>` and `D<char>` beforehand: their keys are the same, and
