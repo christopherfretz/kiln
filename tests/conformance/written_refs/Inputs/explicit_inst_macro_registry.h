@@ -1,0 +1,3 @@
+namespace legacy { template<class T> class Registry { public: typedef T type; class node { public: node* Next; }; static node* Head; static void add_node(node* N); }; struct GCS {}; typedef Registry<GCS> GCRegistry; struct GCS2 {}; typedef Registry<GCS2> GCRegistry2; }
+#define INSTREG(RC) namespace legacy { template<typename T> typename Registry<T>::node *Registry<T>::Head = nullptr; template<typename T> void Registry<T>::add_node(typename Registry<T>::node *N) { Head = N; } template RC::node *Registry<RC::type>::Head; template void Registry<RC::type>::add_node(RC::node*); }
+#define EXTERN_INSTREG(RC) namespace legacy { extern template RC::node *Registry<RC::type>::Head; extern template void Registry<RC::type>::add_node(RC::node*); }

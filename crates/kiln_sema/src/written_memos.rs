@@ -218,6 +218,7 @@ impl Sema<'_, '_> {
                     let hint_args = fact.owner.is_none().then_some(args).flatten();
                     if let Some(d) = self.failed_key_for_memo_miss(natural, hint_args, at) {
                         self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                        self.note_subst_key_use(d);
                         continue;
                     }
                     self.note_verifier_non_attempt_spec_miss(spec, at);
