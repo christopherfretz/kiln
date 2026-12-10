@@ -566,7 +566,11 @@ impl WrittenRefs {
                     if self.has_subst_region_for(first, d.kind) { first } else { return false }
                 }
             }
-            SubstKind::PartialMatch | SubstKind::Deduction | SubstKind::BaseClause => return false,
+            SubstKind::PartialMatch
+            | SubstKind::Deduction
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => return false,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -2355,6 +2359,8 @@ impl WrittenRefs {
             let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
             let mut unlinked_base = 0usize;
+            let mut unlinked_var_init = 0usize;
+            let mut unlinked_constexpr_body = 0usize;
             let mut committed_no_account_delegs = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
@@ -2371,6 +2377,8 @@ impl WrittenRefs {
                         SubstKind::NttpType => unlinked_nttp += 1,
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
                         SubstKind::BaseClause => unlinked_base += 1,
+                        SubstKind::VarInit => unlinked_var_init += 1,
+                        SubstKind::ConstexprBody => unlinked_constexpr_body += 1,
                     }
                 }
             }
@@ -2423,7 +2431,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base} unlinked_var_init={unlinked_var_init} unlinked_constexpr_body={unlinked_constexpr_body}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -3327,13 +3335,19 @@ mod tests {
             (8, RegionPart::Noexcept),
             (9, RegionPart::Explicit),
             (10, RegionPart::BaseClause),
+            (11, RegionPart::VarInit),
+            (12, RegionPart::ConstexprBody),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(11), None);
+        assert_eq!(RegionPart::from_u8(13), None);
         assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
         assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
         assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::VarInit.belongs_to(SubstKind::VarInit));
+        assert!(!RegionPart::VarInit.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::ConstexprBody.belongs_to(SubstKind::ConstexprBody));
+        assert!(!RegionPart::ConstexprBody.belongs_to(SubstKind::VarInit));
         for part in [
             RegionPart::ReturnType,
             RegionPart::ParamType,

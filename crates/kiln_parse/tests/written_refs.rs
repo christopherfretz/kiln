@@ -35322,3 +35322,448 @@ fn check_wp5022_case_chains(
     }
     assert_eq!(wp5022_delivered_locs(clang_compat, rec, sm, intr_body_loc, 4), intr_locs);
 }
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4996): default-deny proof rules close
+/// `VarInit` (R1 sizeof probe) and `ConstexprBody` (R2 noexcept of a fixed
+/// functor call) accounts on the Stage-1 positive reductions (including warm
+/// paths and missing-provider attempt-edge delegation), while failing closed
+/// across all three charging groups with zero `VarInit`/`ConstexprBody` keys.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies Stage-1 positive reductions and all three default-deny charging groups at compat 19 and 22"
+)]
+fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let positive_src = include_str!(
+        "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-keys.cpp"
+    );
+    for compat in [19, 22] {
+        with_keys_in_compat(positive_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut uses_fp_count = 0usize;
+            let mut warm_fp_count = 0usize;
+            let mut var_init_with_failed_deduce = 0usize;
+            let mut call_nt_base_ok = 0usize;
+            let mut warm_nt_base_ok = 0usize;
+
+            for (id, key) in refs.subst_keys() {
+                match (key.kind, decl_name(key.template)) {
+                    (SubstKind::BaseClause, Some("uses_format_provider")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "uses_format_provider compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::VarInit
+                                    && decl_name(d.template) == Some("value")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "uses_format_provider must delegate to VarInit(value) (compat {compat}):\n{dump}"
+                        );
+                        uses_fp_count += 1;
+                    }
+                    (SubstKind::BaseClause, Some("uses_format_provider2")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "uses_format_provider2 compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::VarInit
+                                    && decl_name(d.template) == Some("value")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "uses_format_provider2 must delegate to VarInit(value) (compat {compat}):\n{dump}"
+                        );
+                        warm_fp_count += 1;
+                    }
+                    (SubstKind::VarInit, Some("value")) => {
+                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        assert!(
+                            refs.subst_root(id).is_empty(),
+                            "VarInit keeps empty root:\n{dump}"
+                        );
+                        if refs.subst_delegations(id).iter().any(|&d| {
+                            d.kind == SubstKind::Deduction
+                                && refs.subst_delegation_key(d).is_some_and(|k| {
+                                    refs.subst_key(k).outcome == SubstOutcome::Failed
+                                })
+                        }) {
+                            var_init_with_failed_deduce += 1;
+                        }
+                    }
+                    (SubstKind::BaseClause, Some("call_is_nothrow")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "call_is_nothrow compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::ConstexprBody
+                                    && decl_name(d.template) == Some("call_is_nt")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "call_is_nothrow must delegate to ConstexprBody(call_is_nt) (compat {compat}):\n{dump}"
+                        );
+                        call_nt_base_ok += 1;
+                    }
+                    (SubstKind::BaseClause, Some("call_is_nothrow2")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "call_is_nothrow2 compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                d.kind == SubstKind::ConstexprBody
+                                    && decl_name(d.template) == Some("call_is_nt")
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "call_is_nothrow2 must delegate to ConstexprBody(call_is_nt) (compat {compat}):\n{dump}"
+                        );
+                        warm_nt_base_ok += 1;
+                    }
+                    (SubstKind::ConstexprBody, Some("call_is_nt")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "ConstexprBody compat {compat}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_root(id).is_empty(),
+                            "ConstexprBody keeps empty root:\n{dump}"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
+            assert_eq!(uses_fp_count, 3, "ptr, int(warm), missing (compat {compat}):\n{dump}");
+            assert_eq!(warm_fp_count, 3, "second read warm path (compat {compat}):\n{dump}");
+            assert_eq!(
+                var_init_with_failed_deduce, 1,
+                "missing provider attempt-edge delegation (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                call_nt_base_ok, 4,
+                "Hash<int>, Hash<long>, ZeroArgNt, TwoArgNt (compat {compat}):\n{dump}"
+            );
+            assert_eq!(warm_nt_base_ok, 2, "second read warm path (compat {compat}):\n{dump}");
+        });
+    }
+
+    // Additional positive controls and the P2 boundary pin (member typedef of
+    // another class named through class parameters only): all complete with
+    // linked VarInit / ConstexprBody delegations at both compat 19 and 22.
+    let controls_src = include_str!(
+        "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp"
+    );
+    for compat in [19, 22] {
+        with_keys_in_compat(controls_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            let mut use_ok = 0usize;
+            let mut var_init_ok = 0usize;
+            let mut constexpr_ok = 0usize;
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                match key.kind {
+                    SubstKind::BaseClause if name.is_some_and(|n| n.starts_with("Use")) => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "controls-and-boundary compat {compat} {name:?}:\n{dump}"
+                        );
+                        assert!(
+                            refs.subst_delegations(id).iter().any(|&d| {
+                                matches!(d.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
+                                    && refs.is_delegation_linked(ast, d)
+                            }),
+                            "controls-and-boundary compat {compat} {name:?} must link VarInit/ConstexprBody:\n{dump}"
+                        );
+                        use_ok += 1;
+                    }
+                    SubstKind::VarInit => {
+                        assert_eq!(key.unaccounted(), Some(0), "VarInit compat {compat}:\n{dump}");
+                        var_init_ok += 1;
+                    }
+                    SubstKind::ConstexprBody => {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(0),
+                            "ConstexprBody compat {compat}:\n{dump}"
+                        );
+                        constexpr_ok += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                use_ok, 11,
+                "controls + boundary BaseClause keys (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                var_init_ok, 7,
+                "controls + boundary VarInit keys (compat {compat}):\n{dump}"
+            );
+            assert_eq!(
+                constexpr_ok, 4,
+                "controls + boundary ConstexprBody keys (compat {compat}):\n{dump}"
+            );
+        });
+    }
+
+    // All seven charging conformance groups must emit ZERO VarInit /
+    // ConstexprBody keys and charge every caller BaseClause key.
+    let charge_groups: &[(&str, &str)] = &[
+        (
+            "charge-special",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-charge-special.cpp"
+            ),
+        ),
+        (
+            "charge-consults",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-charge-consults.cpp"
+            ),
+        ),
+        (
+            "charge-r1-body",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-charge-r1-body.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-addr",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-addr.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-values",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-cxx20",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-var-init-closed-grammar-charge-cxx20.cpp"
+            ),
+        ),
+        (
+            "closed-grammar-charge-r2",
+            include_str!(
+                "../../../tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp"
+            ),
+        ),
+    ];
+    for &(label, src) in charge_groups {
+        for compat in [19, 22] {
+            with_keys_in_compat(src, compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let decl_name =
+                    |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                let mut base_clauses = 0usize;
+                for (id, key) in refs.subst_keys() {
+                    assert!(
+                        !matches!(key.kind, SubstKind::VarInit | SubstKind::ConstexprBody),
+                        "{label} compat {compat}: unexpected VarInit/ConstexprBody key:\n{dump}"
+                    );
+                    if key.kind == SubstKind::BaseClause
+                        && decl_name(key.template).is_some_and(|n| {
+                            n.starts_with("u_") || n.starts_with("use_") || n.starts_with("Use")
+                        })
+                    {
+                        assert!(
+                            key.unaccounted().is_some_and(|u| u > 0),
+                            "{label} compat {compat}: BaseClause must charge (id={id:?}):\n{dump}"
+                        );
+                        base_clauses += 1;
+                    }
+                }
+                assert!(base_clauses > 0, "{label} compat {compat}: expected BaseClause keys");
+            });
+        }
+    }
+}
+
+/// spec/ast.md §18.14.1, §18.14.11 (WP-4996): default-deny rules charge
+/// nested member templates (`O<A>::I<int>::v`, `O<A>::I<int>::f()`,
+/// `O<A>::f<int>()`, `O<A>::v<int>`) and every constructor/destructor/NSDMI
+/// `noexcept(...)` form (including trivial-subobject constructors) with zero
+/// `VarInit`/`ConstexprBody` keys committed.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks member-template identity guards and constructor/destructor/NSDMI default-deny charging at compat 19 and 22"
+)]
+fn wp4996_member_class_template_and_implicit_special_noexcept_fail_closed() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SRC: &str = r"
+template <class T, T v> struct IC { static constexpr T value = v; };
+template <class T> T &&declval() noexcept;
+
+struct NoThrowFn { void operator()(int) const noexcept; };
+struct ThrowFn { void operator()(int) const; };
+template <class T> struct DepNoexcept {
+  void operator()(int) const noexcept(sizeof(T) == 4);
+};
+
+// Member class template static member and constexpr member function:
+// must fail closed without colliding across enclosing O<T> arguments.
+template <class T> struct O {
+  template <class U> struct I {
+    static constexpr bool v = noexcept(declval<T>()(declval<U>()));
+    static constexpr bool f() { return noexcept(declval<T>()(declval<U>())); }
+  };
+};
+template <class T> struct u_var : IC<bool, O<T>::template I<int>::v> {};
+template <class T> struct u_fn : IC<bool, O<T>::template I<int>::f()> {};
+static_assert(u_var<NoThrowFn>::value);
+static_assert(!u_var<ThrowFn>::value);
+static_assert(u_var<DepNoexcept<int>>::value);
+static_assert(u_fn<NoThrowFn>::value);
+static_assert(!u_fn<ThrowFn>::value);
+
+// Implicit and defaulted special members hiding dependent noexcept(expr) on
+// member/base/destructor/NSDMI subobjects must fail closed.
+void probe(int) noexcept;
+void probe(long);
+template <class T> struct InnerMove {
+  InnerMove();
+  InnerMove(InnerMove &&) noexcept(noexcept(probe(declval<T>())));
+};
+template <class T> struct WMove { InnerMove<T> m; };
+template <class T> constexpr bool nt_move() { return noexcept(WMove<T>(declval<WMove<T>>())); }
+template <class T> struct u_move : IC<bool, nt_move<T>()> {};
+static_assert(u_move<int>::value);
+static_assert(!u_move<long>::value);
+
+template <class T> struct WBase : InnerMove<T> {
+  WBase() = default;
+  WBase(WBase &&) = default;
+};
+template <class T> constexpr bool nt_base() { return noexcept(WBase<T>(declval<WBase<T>>())); }
+template <class T> struct u_base : IC<bool, nt_base<T>()> {};
+static_assert(u_base<int>::value);
+static_assert(!u_base<long>::value);
+
+template <class T> struct InnerDtor {
+  InnerDtor() noexcept;
+  ~InnerDtor() noexcept(noexcept(probe(declval<T>())));
+};
+template <class T> struct WDtor { InnerDtor<T> m; };
+template <class T> constexpr bool nt_dtor() { return noexcept(WDtor<T>()); }
+template <class T> struct u_dtor : IC<bool, nt_dtor<T>()> {};
+static_assert(u_dtor<int>::value);
+static_assert(!u_dtor<long>::value);
+
+template <class T> int make_val() noexcept(noexcept(probe(declval<T>())));
+template <class T> struct WNsdmi { int x = make_val<T>(); };
+template <class T> constexpr bool nt_nsdmi() { return noexcept(WNsdmi<T>()); }
+template <class T> struct u_nsdmi : IC<bool, nt_nsdmi<T>()> {};
+static_assert(u_nsdmi<int>::value);
+static_assert(!u_nsdmi<long>::value);
+
+// Under Stage-1 default-deny, constructor calls inside noexcept(...) charge
+// even for trivial-subobject class template specializations.
+template <class T> struct PlainPair { T a; int b; };
+template <class T> constexpr bool nt_plain() {
+  return noexcept(PlainPair<T>(declval<PlainPair<T>>()));
+}
+template <class T> struct u_plain : IC<bool, nt_plain<T>()> {};
+static_assert(u_plain<int>::value);
+";
+
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let decl_name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+
+            let mut u_var_misses = 0usize;
+            let mut u_fn_misses = 0usize;
+            let mut u_move_misses = 0usize;
+            let mut u_base_misses = 0usize;
+            let mut u_dtor_misses = 0usize;
+            let mut u_nsdmi_misses = 0usize;
+            let mut u_plain_misses = 0usize;
+
+            for (id, key) in refs.subst_keys() {
+                let name = decl_name(key.template);
+                match (key.kind, name) {
+                    (SubstKind::VarInit | SubstKind::ConstexprBody, _) => {
+                        panic!(
+                            "default-deny must withhold VarInit/ConstexprBody for {name:?} (compat {compat}):\n{dump}"
+                        );
+                    }
+                    (SubstKind::BaseClause, Some("u_var")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_var compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_var compat {compat}:\n{dump}");
+                        u_var_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_fn")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_fn compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_fn compat {compat}:\n{dump}");
+                        u_fn_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_move")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_move compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_move compat {compat}:\n{dump}");
+                        u_move_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_base")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_base compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_base compat {compat}:\n{dump}");
+                        u_base_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_dtor")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_dtor compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_dtor compat {compat}:\n{dump}");
+                        u_dtor_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_nsdmi")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_nsdmi compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_nsdmi compat {compat}:\n{dump}");
+                        u_nsdmi_misses += 1;
+                    }
+                    (SubstKind::BaseClause, Some("u_plain")) => {
+                        assert_eq!(key.unaccounted(), Some(1), "u_plain compat {compat}:\n{dump}");
+                        assert_eq!(refs.subst_misses(id), 1, "u_plain compat {compat}:\n{dump}");
+                        u_plain_misses += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(u_var_misses, 3, "compat {compat}:\n{dump}");
+            assert_eq!(u_fn_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_move_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_base_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_dtor_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_nsdmi_misses, 2, "compat {compat}:\n{dump}");
+            assert_eq!(u_plain_misses, 1, "compat {compat}:\n{dump}");
+        });
+    }
+}

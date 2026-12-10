@@ -2368,7 +2368,13 @@ impl Sema<'_, '_> {
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
                 } else if has_region
-                    && matches!(k.kind, SubstKind::PartialMatch | SubstKind::BaseClause)
+                    && matches!(
+                        k.kind,
+                        SubstKind::PartialMatch
+                            | SubstKind::BaseClause
+                            | SubstKind::VarInit
+                            | SubstKind::ConstexprBody
+                    )
                 {
                     emit_err(
                         at,
