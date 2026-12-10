@@ -3818,6 +3818,22 @@ fn measure_view_steps(f: &dyn Fn() -> usize, n: usize) -> (u64, std::time::Durat
     (kiln_ast::ns_lookup::view_steps(), elapsed)
 }
 
+/// Best-of-three minimum wall time and deterministic `view_steps` of `f()`,
+/// asserting `f() == n` and identical step counts across all three runs.
+fn best_of_three_view_steps(f: &dyn Fn() -> usize, n: usize) -> (u64, std::time::Duration) {
+    let mut best = std::time::Duration::MAX;
+    let mut steps = None;
+    for _ in 0..3 {
+        let (s, d) = measure_view_steps(f, n);
+        if let Some(prev) = steps {
+            assert_eq!(s, prev, "view_steps must be deterministic across repeated runs");
+        }
+        steps = Some(s);
+        best = best.min(d);
+    }
+    (steps.unwrap(), best)
+}
+
 /// A plain lookup through n using-directives (a star: one namespace
 /// nominating n namespaces that each declare the name) or along a chain
 /// of n costs work linear in n: each found declaration's directive comes
@@ -3827,8 +3843,12 @@ fn measure_view_steps(f: &dyn Fn() -> usize, n: usize) -> (u64, std::time::Durat
 /// returns n paths of up to n namespaces: quadratic in n, its output's
 /// size (it was cubic: 76 s for 4,000).
 ///
-/// Counted in deterministic work units (`kiln_ast::ns_lookup::view_steps`);
-/// wall time is printed for diagnostics only.
+/// Primary guards use deterministic work units (`kiln_ast::ns_lookup::view_steps`),
+/// catching superlinear regressions in the counted directive, closure, index,
+/// and parent-chain loops regardless of runner load. A coarse best-of-three
+/// wall-clock backstop (n=500 vs n=8000) catches uncounted quadratic/cubic
+/// regressions (such as replacing a hash-map lookup with a linear scan) while
+/// leaving wide headroom against shared-runner load.
 #[test]
 fn directive_lookup_cost_is_linear() {
     let star = |n: usize| {
@@ -3844,7 +3864,7 @@ fn directive_lookup_cost_is_linear() {
         let u = parse(&s);
         let a = NsRef::Real(u.ns("A"));
         let f = || lookup_in_namespace(&u.ast, a, u.id("x"), &NsCounterfactual::NONE).unwrap();
-        measure_view_steps(&|| f().found.len(), n)
+        best_of_three_view_steps(&|| f().found.len(), n)
     };
     let chain = |n: usize, closure: bool| {
         let mut s = String::new();
@@ -3859,7 +3879,7 @@ fn directive_lookup_cost_is_linear() {
         let d0 = NsRef::Real(u.ns("D0"));
         let cf = NsCounterfactual::NONE;
         if closure {
-            measure_view_steps(&|| ns_closure(&u.ast, d0, &cf).unwrap().len(), n - 1)
+            best_of_three_view_steps(&|| ns_closure(&u.ast, d0, &cf).unwrap().len(), n - 1)
         } else {
             let f = || {
                 let r = lookup_in_namespace(&u.ast, d0, u.id("x"), &cf).unwrap();
@@ -3868,12 +3888,13 @@ fn directive_lookup_cost_is_linear() {
                     _ => 0,
                 }
             };
-            measure_view_steps(&f, n - 1)
+            best_of_three_view_steps(&f, n - 1)
         }
     };
-    let ((s1, st1), (s2, st2), (s4, st4)) = (star(1000), star(2000), star(4000));
+    let ((s0, st0), (s1, st1), (s2, st2), (s4, st4), (s8, st8)) =
+        (star(500), star(1000), star(2000), star(4000), star(8000));
     eprintln!(
-        "star: 1000 in {s1} steps ({st1:?}); 2000 in {s2} steps ({st2:?}); 4000 in {s4} steps ({st4:?})"
+        "star: 500 in {s0} ({st0:?}); 1000 in {s1} ({st1:?}); 2000 in {s2} ({st2:?}); 4000 in {s4} ({st4:?}); 8000 in {s8} ({st8:?})"
     );
     assert!(s1 >= 1000, "star view_steps unexpectedly low for 1000: {s1}");
     assert!(
@@ -3884,11 +3905,21 @@ fn directive_lookup_cost_is_linear() {
         s4 * 10 <= s1 * 50,
         "a star of directives is superlinear (4x): {s4} steps against {s1} steps"
     );
+    // Coarse wall-clock backstop (16x input: linear ~16x, quadratic ~256x).
+    assert!(
+        st8 <= st0 * 64 + std::time::Duration::from_millis(10),
+        "star wall-clock backstop tripped (500->8000): {st8:?} against {st0:?}"
+    );
 
-    let ((c1, ct1), (c2, ct2), (c4, ct4)) =
-        (chain(1000, false), chain(2000, false), chain(4000, false));
+    let ((c0, ct0), (c1, ct1), (c2, ct2), (c4, ct4), (c8, ct8)) = (
+        chain(500, false),
+        chain(1000, false),
+        chain(2000, false),
+        chain(4000, false),
+        chain(8000, false),
+    );
     eprintln!(
-        "chain: 1000 in {c1} steps ({ct1:?}); 2000 in {c2} steps ({ct2:?}); 4000 in {c4} steps ({ct4:?})"
+        "chain: 500 in {c0} ({ct0:?}); 1000 in {c1} ({ct1:?}); 2000 in {c2} ({ct2:?}); 4000 in {c4} ({ct4:?}); 8000 in {c8} ({ct8:?})"
     );
     assert!(c1 >= 1000, "chain view_steps unexpectedly low for 1000: {c1}");
     assert!(
@@ -3899,11 +3930,16 @@ fn directive_lookup_cost_is_linear() {
         c4 * 10 <= c1 * 50,
         "a chain of directives is superlinear (4x): {c4} steps against {c1} steps"
     );
+    // Coarse wall-clock backstop (16x input: linear ~16x, quadratic ~256x).
+    assert!(
+        ct8 <= ct0 * 64 + std::time::Duration::from_millis(10),
+        "chain wall-clock backstop tripped (500->8000): {ct8:?} against {ct0:?}"
+    );
 
-    let ((k1, kt1), (k2, kt2), (k4, kt4)) =
-        (chain(1000, true), chain(2000, true), chain(4000, true));
+    let ((k0, kt0), (k1, kt1), (k2, kt2), (k4, kt4)) =
+        (chain(500, true), chain(1000, true), chain(2000, true), chain(4000, true));
     eprintln!(
-        "ns_closure on a chain: 1000 in {k1} steps ({kt1:?}); 2000 in {k2} steps ({kt2:?}); 4000 in {k4} steps ({kt4:?})"
+        "ns_closure on a chain: 500 in {k0} ({kt0:?}); 1000 in {k1} ({kt1:?}); 2000 in {k2} ({kt2:?}); 4000 in {k4} ({kt4:?})"
     );
     assert!(k1 >= (1000 * 999 / 2) as u64, "ns_closure view_steps unexpectedly low for 1000: {k1}");
     // Output size is n*(n-1)/2: 2x input is ~4x work (cubic is ~8x),
@@ -3915,6 +3951,11 @@ fn directive_lookup_cost_is_linear() {
     assert!(
         k4 * 10 <= k1 * 180,
         "ns_closure on a chain is above quadratic (4x): {k4} steps against {k1} steps"
+    );
+    // Coarse wall-clock backstop (8x input: quadratic ~64x, cubic ~512x).
+    assert!(
+        kt4 <= kt0 * 200 + std::time::Duration::from_millis(10),
+        "ns_closure wall-clock backstop tripped (500->4000): {kt4:?} against {kt0:?}"
     );
 }
 

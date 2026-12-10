@@ -1875,12 +1875,18 @@ pub enum MacroState { Undefined, Defined(u32) }
     directive naming a target is found from a per-namespace index of its
     directives by target, built once per query, so n directives cost
     O(n), not O(n^2). The scaling tests count work units
-    (`ns_lookup::view_steps`: each own set read, each add read there,
+    (`ns_lookup::view_steps`: each own set read, each visited
+    using-directive edge and closure visited-set probe in `walk_closure`'s
+    `Seen`, each `directive_decls` member scan, each directive-index build
+    insertion and lookup, each parent-chain hop, each `ns_closure` path
+    element extended, each `add` read and indexed in `holder_adds`, each
+    moved-directive reach probe and `LookupTables::keys` scan, each
+    `carried_left` / `lookup_local` / `tags_named` carried-member check,
     each declaration the conflict test puts or compares, each written
     name and type node the stability check reads, and requalification's
     written-span index construction, stabbing queries over its implicit
-    max-`hi` segment tree, and linear template-head owner sweep, WP-4784)
-    rather than relying on wall time alone. The elaborated-class checks read each lexical
+    max-`hi` segment tree, and linear template-head owner sweep, WP-4784,
+    WP-5036) rather than relying on wall time alone. The elaborated-class checks read each lexical
     context's member extents sorted once per query, a class's carriers
     by binary search, and the unqualified class names written in an
     added declaration from an index of the written-reference table by
