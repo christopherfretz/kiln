@@ -2294,10 +2294,10 @@ impl Sema<'_, '_> {
                 );
             }
 
-            // Selection-place attempt links (§18.14.12, WP-4790): bidirectional
-            // consistency, liveness, kind restriction, and completeness.
+            // Selection-place links (§18.14.12, WP-4790; every key kind since
+            // WP-4981): bidirectional consistency, liveness, and completeness.
             let attempt_places = wr.subst_attempt_places(id);
-            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            {
                 for &place in attempt_places {
                     if !wr.is_selection_place_live(place) {
                         emit_err(
@@ -2356,28 +2356,6 @@ impl Sema<'_, '_> {
                             id.index(),
                             k.kind,
                             k.outcome
-                        ),
-                    );
-                }
-            } else {
-                if !attempt_places.is_empty() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
-                            id.index(),
-                            k.kind,
-                            attempt_places.len()
-                        ),
-                    );
-                }
-                if wr.subst_place_incomplete(id).is_some() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly carries PLACE_INCOMPLETE",
-                            id.index(),
-                            k.kind
                         ),
                     );
                 }
@@ -5309,7 +5287,12 @@ impl Sema<'_, '_> {
         // for `(old, old_found)` (same name, class context, and
         // `semantic_parent` of `found`); class-template pattern members stay
         // unresolved until instantiation (WP-4971) and dispatch to
-        // `repoint_written_spec` above.
+        // `repoint_written_spec` above. A member found in a non-dependent
+        // base of a class template (or through a using-declaration naming
+        // one) is resolved early and reaches this parse-time path too; the
+        // refresh stays redundant there because `old` and `new` come from
+        // the same lookup stop (`implicit_member_lookup_final` gives the
+        // same answer for both).
         if let Some(name) = self.unqualified_function_name(&r, new) {
             if same_key && self.ast.written_refs.routes_complete(id) {
                 return;

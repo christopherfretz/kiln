@@ -1,0 +1,33 @@
+24:14-24:17  nns  'lib' -> lib@8:11 in=v@29:7 exp=29:11 routes=ord(::->lib@8:11)
+24:19-24:22  nns  'X86' -> lib::X86@9:11 q=24:14 in=v@29:7 exp=29:11 routes=qual(lib@8:11->lib::X86@9:11)
+<scratch space>:1:1-1:12  expr  'FEATURE_AVX' -> lib::X86::FEATURE_AVX@11:3 q=24:19 in=v@29:7 exp=29:11 routes=qual(lib::X86@9:11->lib::X86::FEATURE_AVX@11:3)
+30:10-30:11  expr  'v' -> v@29:7 in=direct_paste@28:5
+33:18-33:27  nns  'Intrinsic' -> Intrinsic@17:11 in=id@33:32 routes=ord(::->Intrinsic@17:11)
+33:29-33:31  type  'ID' -> Intrinsic::ID@18:6 q=33:18 in=id@33:32 routes=qual(Intrinsic@17:11->Intrinsic::ID@18:6)
+34:11-34:13  expr  'id' -> id@33:32 in=switch_cases@33:5
+25:20-25:29  nns  'Intrinsic' -> Intrinsic@17:11 in=switch_cases@33:5 exp=35:5 routes=ord(::->Intrinsic@17:11)
+35:7-35:10  expr  'add' -> Intrinsic::add@19:3 q=25:20 in=switch_cases@33:5 exp=35:5 routes=qual(Intrinsic@17:11->Intrinsic::add@19:3)
+25:20-25:29  nns  'Intrinsic' -> Intrinsic@17:11 in=switch_cases@33:5 exp=36:5 routes=ord(::->Intrinsic@17:11)
+36:20-36:23  expr  'sub' -> Intrinsic::sub@20:3 q=25:20 in=switch_cases@33:5 exp=36:5 routes=qual(Intrinsic@17:11->Intrinsic::sub@20:3)
+24:14-24:17  nns  'lib' -> lib@8:11 in=default_forwarded@42:11 exp=macro-qualifiers.def:4:1 routes=ord(::->lib@8:11)
+24:19-24:22  nns  'X86' -> lib::X86@9:11 q=24:14 in=default_forwarded@42:11 exp=macro-qualifiers.def:4:1 routes=qual(lib@8:11->lib::X86@9:11)
+<scratch space>:1:1-1:12  expr  'FEATURE_AVX' -> lib::X86::FEATURE_AVX@11:3 q=24:19 in=default_forwarded@42:11 exp=macro-qualifiers.def:4:1 routes=qual(lib::X86@9:11->lib::X86::FEATURE_AVX@11:3)
+24:14-24:17  nns  'lib' -> lib@8:11 in=default_forwarded@42:11 exp=macro-qualifiers.def:5:1 routes=ord(::->lib@8:11)
+24:19-24:22  nns  'X86' -> lib::X86@9:11 q=24:14 in=default_forwarded@42:11 exp=macro-qualifiers.def:5:1 routes=qual(lib@8:11->lib::X86@9:11)
+<scratch space>:1:1-1:12  expr  'FEATURE_SSE' -> lib::X86::FEATURE_SSE@12:3 q=24:19 in=default_forwarded@42:11 exp=macro-qualifiers.def:5:1 routes=qual(lib::X86@9:11->lib::X86::FEATURE_SSE@12:3)
+24:14-24:17  nns  'lib' -> lib@8:11 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:4:1 routes=ord(::->lib@8:11)
+24:19-24:22  nns  'X86' -> lib::X86@9:11 q=24:14 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:4:1 routes=qual(lib@8:11->lib::X86@9:11)
+<scratch space>:1:1-1:12  expr  'FEATURE_AVX' -> lib::X86::FEATURE_AVX@11:3 q=24:19 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:4:1 routes=qual(lib::X86@9:11->lib::X86::FEATURE_AVX@11:3)
+24:14-24:17  nns  'lib' -> lib@8:11 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:5:1 routes=ord(::->lib@8:11)
+24:19-24:22  nns  'X86' -> lib::X86@9:11 q=24:14 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:5:1 routes=qual(lib@8:11->lib::X86@9:11)
+<scratch space>:1:1-1:12  expr  'FEATURE_SSE' -> lib::X86::FEATURE_SSE@12:3 q=24:19 in=explicit_forwarded@48:11 exp=macro-qualifiers.def:5:1 routes=qual(lib::X86@9:11->lib::X86::FEATURE_SSE@12:3)
+token-less  11:17  builtin-conversion -> (builtin) in=lib::X86@9:11 how=builtin
+token-less  12:17  builtin-conversion -> (builtin) in=lib::X86@9:11 how=builtin
+token-less  19:9  builtin-conversion -> (builtin) in=Intrinsic@17:11 how=builtin
+token-less  20:9  builtin-conversion -> (builtin) in=Intrinsic@17:11 how=builtin
+token-less  34:11  builtin-conversion -> (builtin) in=switch_cases@33:5 how=builtin
+token-less  35:7  builtin-conversion -> (builtin) in=switch_cases@33:5 how=builtin
+token-less  36:20  builtin-conversion -> (builtin) in=switch_cases@33:5 how=builtin
+token-less  <scratch space>:1:1  builtin-conversion -> (builtin) in=default_forwarded@42:11 how=builtin
+token-less  <scratch space>:1:1  builtin-conversion -> (builtin) in=explicit_forwarded@48:11 how=builtin
+token-less  <scratch space>:1:1  builtin-conversion -> (builtin) in=v@29:7 how=builtin
