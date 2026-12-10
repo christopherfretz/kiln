@@ -86,6 +86,19 @@ pub enum Fate {
     Unrecorded,
 }
 
+/// What the client received just before a delivered token
+/// ([`PpRecord::delivered_before`], KM-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeliveredBefore {
+    /// The token before it in the same delivered run: the same buffer
+    /// range or expansion entry, only white space between them.
+    Run,
+    /// The last token of the run delivered just before its run.
+    Token(Loc),
+    /// It is the first token the client received.
+    Start,
+}
+
 /// The result of [`PpRecord::check_fates`]: the closed-world invariant F1
 /// checked against the tokens a client received.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,6 +209,9 @@ pub(super) struct FateIndex {
     key: [usize; 10],
     /// `(first, last, tokens)`, sorted.
     runs: Vec<(Loc, Loc, u32)>,
+    /// Per run of `runs`: the `last` of the run delivered just before it
+    /// (an invalid location for the unit's first run), KM-3.
+    run_prev: Vec<Loc>,
     dirs: Vec<(Loc, Loc)>,
     /// `(name, exp)`.
     pub(super) names: Vec<(Loc, u32)>,
@@ -228,6 +244,7 @@ impl FateIndex {
         use std::mem::size_of;
         size_of::<FateIndex>()
             + self.runs.capacity() * size_of::<(Loc, Loc, u32)>()
+            + self.run_prev.capacity() * size_of::<Loc>()
             + self.dirs.capacity() * size_of::<(Loc, Loc)>()
             + self.by_spelling.capacity() * size_of::<(Loc, Loc, u32)>()
             + (self.names.capacity() + self.puncts.capacity()) * size_of::<(Loc, u32)>()
@@ -297,6 +314,23 @@ impl FateIndex {
     pub(super) fn delivered(&self, l: Loc) -> bool {
         let i = self.runs.partition_point(|&(a, _, _)| a <= l);
         i > 0 && l <= self.runs[i - 1].1
+    }
+
+    /// What the client received just before the delivered token at `l`
+    /// ([`PpRecord::delivered_before`]).
+    fn delivered_before(&self, l: Loc) -> Option<DeliveredBefore> {
+        let i = self.runs.partition_point(|&(a, _, _)| a <= l).checked_sub(1)?;
+        let (first, last, _) = self.runs[i];
+        if l > last {
+            return None;
+        }
+        Some(if l != first {
+            DeliveredBefore::Run
+        } else if self.run_prev[i].is_valid() {
+            DeliveredBefore::Token(self.run_prev[i])
+        } else {
+            DeliveredBefore::Start
+        })
     }
 
     /// The tokens delivered from runs that start in `lo..hi`.
@@ -501,8 +535,15 @@ impl PpRecord {
     fn build_fate_index(&self, sm: &SourceManager, key: [usize; 10]) -> FateIndex {
         let log = &self.fates;
         let mut ix = FateIndex { key, ..FateIndex::default() };
-        ix.runs.clone_from(&log.runs);
-        ix.runs.sort_unstable();
+        // Each run with the last token of the run delivered before it.
+        let mut runs: Vec<((Loc, Loc, u32), Loc)> = log
+            .runs
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| (r, i.checked_sub(1).map_or(Loc::INVALID, |p| log.runs[p].1)))
+            .collect();
+        runs.sort_unstable_by_key(|x| x.0);
+        (ix.runs, ix.run_prev) = runs.into_iter().unzip();
         ix.dirs.clone_from(&log.dirs);
         ix.dirs.sort_unstable();
         ix.va_opt.clone_from(&log.va_opt);
@@ -831,6 +872,18 @@ record_methods! {
         at: Loc,
     ) -> impl ExactSizeIterator<Item = (Option<ExpIx>, Fate)> + '_ {
         self.fates_vec(sm, at).into_iter()
+    }
+
+    /// What the client received just before the token it received at `at`
+    /// (KM-3, spec/pp.md "Fates"): the previous token of the same delivered
+    /// run, the last token of the run delivered before (a directive line
+    /// between them is no token), or nothing. `None` when `at` was not
+    /// delivered or the record is not [`crate::PpRecordScope::Full`].
+    pub fn delivered_before(&self, sm: &SourceManager, at: Loc) -> Option<DeliveredBefore> {
+        if !self.is_full() || !at.is_valid() {
+            return None;
+        }
+        self.fate_index(sm).delivered_before(at)
     }
 
     /// The fates of the token made at `made` (a `##` or `#` result, a

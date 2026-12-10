@@ -67,7 +67,7 @@ mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
-pub use fates::{Fate, FateCheck};
+pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};

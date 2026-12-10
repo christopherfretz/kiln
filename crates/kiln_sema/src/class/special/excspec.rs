@@ -28,7 +28,7 @@ impl Sema<'_, '_> {
     /// member's pattern is instantiated, with `at` as its point of
     /// instantiation.
     pub(crate) fn resolve_exception_spec(&mut self, f: DeclId, at: Loc) {
-        let _ = self.resolve_exc(f, 0, at);
+        let _ = self.resolve_exc_inner(f, 0, at, false);
     }
 
     /// Whether `f` is non-throwing when that is known without resolving
@@ -46,12 +46,29 @@ impl Sema<'_, '_> {
     /// Whether `f` is non-throwing, resolving its exception specification
     /// first (at `at`) if needed.
     pub(crate) fn resolve_nothrow(&mut self, f: DeclId, at: Loc) -> bool {
-        self.resolve_exc(f, 0, at)
+        self.resolve_exc_inner(f, 0, at, true)
     }
 
     /// Whether `f` is non-throwing, resolving it first if deferred.
     fn resolve_exc(&mut self, f: DeclId, depth: usize, at: Loc) -> bool {
+        self.resolve_exc_inner(f, depth, at, true)
+    }
+
+    fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
+        // Keys off, nothing observes the reach: skip the pattern walk of
+        // `ctor_dtor_has_written_exc_spec` (keys-off hygiene, WP-5026).
+        let unobservable_implicit_ctor_dtor = self.ast.written_refs.subst_keys_on()
+            && !observed
+            && matches!(
+                self.kind_of(first),
+                kiln_ast::decl::DeclKind::CXXConstructor | kiln_ast::decl::DeclKind::CXXDestructor
+            )
+            && !self.uninstantiated_exc.contains_key(&first)
+            && !self.ctor_dtor_has_written_exc_spec(first);
+        if !unobservable_implicit_ctor_dtor {
+            self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
+        }
         if self.uninstantiated_exc.contains_key(&first) {
             self.instantiate_exception_spec(first, at);
         } else if self.eval_replay.is_some() {
@@ -109,7 +126,13 @@ impl Sema<'_, '_> {
         // In an evaluation session's run: a unit of its own, under its
         // exception-specification context (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin_synth();
+        if unobservable_implicit_ctor_dtor {
+            self.key_scopes.unobservable_exc_depth += 1;
+        }
         let nothrow = self.implicit_nothrow(first, class, k, &inherited, depth);
+        if unobservable_implicit_ctor_dtor {
+            self.key_scopes.unobservable_exc_depth -= 1;
+        }
         self.sess_window_end(crate::session::Key::Exc(first), unit);
         if self.synth_noted.get() == self.synth.len() {
             self.synth_noted.set(0);

@@ -234,12 +234,30 @@ impl EvalAnswer for PreparedStub {
 /// Hidden test-only gate forwarding directly to the real `Sema::with_oven`
 /// so `crates/kiln_sema/tests/eval_answer_compile_fail.rs` and doctests
 /// exercise the real `Sema::with_oven<R: EvalAnswer>` bound (LOW-1).
+/// Root of an Oven constant evaluation sealed into [`Sema::with_oven`]
+/// (H5, spec/ast.md §18.14.11, WP-5026) so no evaluation entry can omit
+/// extent accounting.
+#[derive(Clone, Copy, Debug)]
+enum EvalRoot {
+    /// Expression root not yet passed to [`Sema::note_key_constexpr_eval`].
+    Expr(ExprId),
+    /// Expression root already noted before a cache lookup (`eval_const`,
+    /// `eval_const_at`).
+    Noted,
+    /// Variable initializer / destruction evaluation root.
+    Var(DeclId),
+    /// Function call evaluation root.
+    Call(DeclId),
+    /// Sub-step or test gate with no standalone root expression.
+    Continuation,
+}
+
 #[doc(hidden)]
 pub fn __eval_answer_with_oven_gate<R: EvalAnswer>(
     sema: &mut Sema<'_, '_>,
     f: impl FnOnce() -> R,
 ) -> R {
-    sema.with_oven(None, |_, _| f())
+    sema.with_oven(None, EvalRoot::Continuation, |_, _| f())
 }
 
 /// The bridge over a `Sema` (its `Oven` taken out) for the duration of
@@ -632,8 +650,15 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     fn with_oven<R: EvalAnswer>(
         &mut self,
         eval_loc: Option<Loc>,
+        root: EvalRoot,
         f: impl FnOnce(&mut Oven, &mut Bridge<'_, 'a, 'sm>) -> R,
     ) -> R {
+        match root {
+            EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
+            EvalRoot::Noted | EvalRoot::Continuation => {}
+            EvalRoot::Var(v) => self.reach_part(crate::written_keys::OnDemandPart::Initializer, v),
+            EvalRoot::Call(func) => self.reach_part(crate::written_keys::OnDemandPart::Body, func),
+        }
         let Some(mut oven) = self.oven.take() else {
             unreachable!("sema evaluated a constant while its Oven was out (outside ensure_body)")
         };
@@ -792,7 +817,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // No local lives across the evaluation for this: `eval_const`
         // recurses with instantiation, a frame per level (WP-2410).
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate(b, e, ctx));
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| oven.evaluate(b, e, ctx));
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -823,7 +848,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate_in(b, e, ctx, Some(at)));
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| {
+            oven.evaluate_in(b, e, ctx, Some(at))
+        });
         if r.is_err() && self.host_call_failed() {
             self.note_host_failure_in_sfinae();
         }
@@ -875,7 +902,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[size, data]);
-        self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate_chars(b, size, data, ctx))
+        self.note_key_constexpr_eval(size);
+        self.with_oven(Some(ctx.loc), EvalRoot::Expr(data), |oven, b| {
+            oven.evaluate_chars(b, size, data, ctx)
+        })
     }
 
     /// The value of `e` if it is a constant expression. Silent (no
@@ -887,6 +917,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let _caller =
             kiln_oven::trial_stats::CallerGuard::new("try_fold", std::panic::Location::caller());
         if let Some(v) = self.early_immediate_value(e) {
+            self.note_key_constexpr_eval(e);
             let r = Some(v);
             self.record_eval_answer(&r);
             return r;
@@ -894,7 +925,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.try_fold(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.try_fold(b, e))
     }
 
     /// As [`Sema::try_fold`], delegating to [`Oven::try_fold_checked`]
@@ -909,6 +940,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
+            self.note_key_constexpr_eval(e);
             let r = Some(FoldValue { value, flags: FoldFlags::NONE });
             self.record_eval_answer(&r);
             return r;
@@ -916,7 +948,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.try_fold_checked(b, e, policy))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.try_fold_checked(b, e, policy))
     }
 
     /// The value of `e` if it is a constant expression evaluated in a
@@ -925,6 +957,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// expression evaluated so (WP-1943). Silent, not recorded.
     pub(crate) fn fold_manifest(&mut self, e: ExprId) -> Option<ConstValueId> {
         if let Some(v) = self.early_immediate_value(e) {
+            self.note_key_constexpr_eval(e);
             let r = Some(v);
             self.record_eval_answer(&r);
             return r;
@@ -932,7 +965,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_manifest(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_manifest(b, e))
     }
 
     /// As [`Sema::fold_manifest`], delegating to [`Oven::fold_manifest_checked`]
@@ -941,6 +974,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
+            self.note_key_constexpr_eval(e);
             let r = Some(FoldValue { value, flags: FoldFlags::NONE });
             self.record_eval_answer(&r);
             return r;
@@ -948,7 +982,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_manifest_checked(b, e, policy))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_manifest_checked(b, e, policy))
     }
 
     /// [`Sema::fold_manifest`] of integral `e`, as an integer (clang
@@ -966,7 +1000,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_constant_init(b, e, var))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_constant_init(b, e, var))
     }
 
     /// How the initializer `e` of variable `var` of static or thread
@@ -979,7 +1013,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
         self.clear_last_eval_rejected();
-        self.with_oven(None, |oven, b| oven.static_init(b, e, var, fallback))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.static_init(b, e, var, fallback))
     }
 
     /// Code generation's fold of a static variable's scalar or
@@ -989,7 +1023,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_static_fallback(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_static_fallback(b, e))
     }
 
     /// Whether the native stack allows evaluating `e` (without the
@@ -1008,7 +1042,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         value: Option<ConstValueId>,
         const_context: bool,
     ) -> bool {
-        self.with_oven(None, |oven, b| oven.has_constant_destruction(b, var, value, const_context))
+        self.with_oven(None, EvalRoot::Var(var), |oven, b| {
+            oven.has_constant_destruction(b, var, value, const_context)
+        })
     }
 
     /// [`Sema::try_fold`]'s two paths for `e` (`lax`: those of the lax
@@ -1028,13 +1064,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// The fast path of [`Self::trial_fold_paths`] only (test-only).
     #[doc(hidden)]
     pub fn trial_fold_fast(&mut self, e: ExprId) -> Option<Option<ConstValueId>> {
-        self.with_oven(None, |oven, b| oven.try_fold_leaf(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.try_fold_leaf(b, e))
     }
 
     /// The full path of [`Self::trial_fold_paths`] only (test-only).
     #[doc(hidden)]
     pub fn trial_fold_full(&mut self, e: ExprId, lax: bool) -> Option<ConstValueId> {
-        self.with_oven(None, |oven, b| {
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| {
             if lax { oven.fold_rvalue_full(b, e) } else { oven.try_fold_full(b, e) }
         })
     }
@@ -1043,7 +1079,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// (`tests/trial_fold.rs`; test-only).
     #[doc(hidden)]
     pub fn is_constant_initialized_full(&mut self, var: DeclId) -> bool {
-        self.with_oven(None, |oven, b| oven.is_constant_initialized_full(b, var))
+        self.with_oven(None, EvalRoot::Var(var), |oven, b| {
+            oven.is_constant_initialized_full(b, var)
+        })
     }
 
     /// `cond` (`None`: `true`) evaluated with each parameter of `binds`
@@ -1059,7 +1097,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(at) {
             return None;
         }
-        self.with_oven(Some(loc), |oven, b| oven.evaluate_with_params(b, cond, binds, at))
+        for &(_, arg) in binds {
+            self.note_key_constexpr_eval(arg);
+        }
+        let root = cond.map_or(EvalRoot::Continuation, EvalRoot::Expr);
+        self.with_oven(Some(loc), root, |oven, b| oven.evaluate_with_params(b, cond, binds, at))
     }
 
     /// [`Sema::try_fold`], laxly ([`Oven::fold_rvalue`], clang
@@ -1104,6 +1146,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
+            self.note_key_constexpr_eval(e);
             let r = Some(FoldValue { value, flags: FoldFlags::NONE });
             self.record_eval_answer(&r);
             return r;
@@ -1111,7 +1154,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_rvalue_checked(b, e, policy))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_rvalue_checked(b, e, policy))
     }
 
     /// The time-trace span of a fold of `e` that clang traces as `name`
@@ -1135,6 +1178,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// ([`Oven::set_fold_addr_int`]; only whether it folds is read).
     pub(crate) fn folds_as_static_init(&mut self, e: ExprId) -> bool {
         if self.early_immediate_value(e).is_some() {
+            self.note_key_constexpr_eval(e);
             self.record_eval_answer(&true);
             return true;
         }
@@ -1146,7 +1190,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // or infinite stay IEEE values (C23 6.6p5, 6.7.11p4: a static's
         // floating initializer is evaluated as at translation time) and
         // leaks are not checked.
-        self.with_oven(None, |oven, b| {
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| {
             oven.set_fold_addr_int(true);
             oven.set_fold_float_ub(true);
             oven.set_fold_leaks(true);
@@ -1165,6 +1209,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// walk, `EvaluateAsInt`).
     pub(crate) fn fold_rvalue_untraced(&mut self, e: ExprId) -> Option<ConstValueId> {
         if let Some(v) = self.early_immediate_value(e) {
+            self.note_key_constexpr_eval(e);
             let r = Some(v);
             self.record_eval_answer(&r);
             return r;
@@ -1172,7 +1217,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, |oven, b| oven.fold_rvalue(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_rvalue(b, e))
     }
 
     /// [`Oven::fold_for_overflow`] of `e` (clang `EvaluateForOverflow`):
@@ -1189,6 +1234,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std::panic::Location::caller(),
         );
         if let Some(v) = self.early_immediate_value(e) {
+            self.note_key_constexpr_eval(e);
             let r = (Some(v), Vec::new());
             self.record_eval_answer(&r);
             return r;
@@ -1196,7 +1242,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return (None, Vec::new());
         }
-        self.with_oven(None, |oven, b| oven.fold_for_overflow(b, e))
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_for_overflow(b, e))
     }
 
     /// [`Oven::evaluate_call`] of `f` without arguments at `at`: the
@@ -1207,7 +1253,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         {
             return Ok(());
         }
-        self.with_oven(Some(at), |oven, b| oven.evaluate_call(b, f, at))
+        self.with_oven(Some(at), EvalRoot::Call(f), |oven, b| oven.evaluate_call(b, f, at))
     }
 
     /// [`Oven::evaluate_potential`] of `e` (a never-constant check of a
@@ -1222,7 +1268,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.with_oven(Some(at), |oven, b| oven.evaluate_potential(b, e))
+        self.with_oven(Some(at), EvalRoot::Expr(e), |oven, b| oven.evaluate_potential(b, e))
     }
 
     /// [`Oven::frame_local`] of local variable `d` of a `constexpr`
@@ -1245,7 +1291,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(init.as_slice());
-        self.with_oven(Some(at), |oven, b| oven.frame_local(b, d, init, frame))
+        let root = init.map_or(EvalRoot::Continuation, EvalRoot::Expr);
+        self.with_oven(Some(at), root, |oven, b| oven.frame_local(b, d, init, frame))
     }
 
     /// [`Oven::evaluate_in_frame`] of `e` in the never-constant walk's
@@ -1262,7 +1309,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.with_oven(Some(at), |oven, b| oven.evaluate_in_frame(b, e, frame, how))
+        self.with_oven(Some(at), EvalRoot::Expr(e), |oven, b| {
+            oven.evaluate_in_frame(b, e, frame, how)
+        })
     }
 
     /// [`Oven::evaluate_loop_in_frame`] of loop statement `s` (anchored
@@ -1281,7 +1330,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.with_oven(Some(at), |oven, b| oven.evaluate_loop_in_frame(b, s, e, frame, steps))
+        self.with_oven(Some(at), EvalRoot::Expr(e), |oven, b| {
+            oven.evaluate_loop_in_frame(b, s, e, frame, steps)
+        })
     }
 
     /// [`Oven::frame_free`] of `o`; nothing without the Oven.
@@ -1333,7 +1384,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[cond]);
-        Some(self.with_oven(None, |oven, b| PreparedStub(oven.prepare_int_eval(b, cond, var))).0)
+        Some(
+            self.with_oven(None, EvalRoot::Expr(cond), |oven, b| {
+                PreparedStub(oven.prepare_int_eval(b, cond, var))
+            })
+            .0,
+        )
     }
 
     /// Evaluates a stub from [`Sema::prepare_int_eval`] with its integer
@@ -1349,7 +1405,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             return Err(EvalFailure::silent(kiln_oven::FailKind::NotConstant));
         }
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), |oven, b| {
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::Expr(cond), |oven, b| {
             oven.evaluate_prepared_int(b, func, cond, val, ctx)
         });
         if r.is_err() && self.host_call_failed() {
@@ -1383,7 +1439,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             let _ = self.stack_ok(crate::stack_guard::StackPhase::ConstantEvaluation, loc);
             return false;
         }
-        self.with_oven(None, |oven, b| oven.is_constant_initialized(b, var))
+        self.with_oven(None, EvalRoot::Var(var), |oven, b| oven.is_constant_initialized(b, var))
     }
 
     /// clang's `-Wconstant-evaluated` for the initializer `e` of variable
@@ -1405,7 +1461,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         {
             return;
         }
-        self.with_oven(None, |oven, b| oven.warn_constant_evaluated(b, e, v));
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.warn_constant_evaluated(b, e, v));
     }
 
     /// The contract assertions of the initializer `e` of variable `v`
@@ -1424,7 +1480,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         {
             return;
         }
-        self.with_oven(None, |oven, b| oven.check_contract_init(b, e, v));
+        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.check_contract_init(b, e, v));
     }
 
     /// Whether `v` is a variable neither `constexpr` nor `constinit`
