@@ -3546,7 +3546,10 @@ A definition that redefines its macro, or that a later definition
 redefines, with no `#undef` between gives `Landing(MacroRedefined)`: the
 two replacement lists must stay identical ([cpp.replace.general]/2),
 and the edit changes only one. A redefinition after `#undef` is not
-constrained.
+constrained. A redefinition across `#pragma push_macro`/`pop_macro`
+counts as a redefinition: a definition made while a defined macro is
+pushed and the definition the pop restores both give
+`Landing(MacroRedefined)`, even with an `#undef` between them.
 
 The landings are the KM-1 fates of the run's first written token: every
 copy, through every forward and pre-expansion. A `##` chain's plain first

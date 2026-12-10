@@ -616,6 +616,138 @@ fn editing_an_identically_redefined_macro_is_refused() {
     });
 }
 
+/// Requalifies `CALLEE`'s `f` (the definition spelled at `offset`) under
+/// `N`, rooted and not: the results, unrooted first.
+fn requal_callee(src: &str, offset: usize) -> Vec<Result<String, RequalReason>> {
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [f] = spelled(fe, offset, RefRole::Expr)[..] else { panic!() };
+        [false, true]
+            .map(|rooted| {
+                requal_admissible(&session, f, n, rooted).map(|p| spell(fe.ast, &p, rooted))
+            })
+            .to_vec()
+    })
+}
+
+fn redefined() -> Vec<Result<String, RequalReason>> {
+    vec![Err(RequalReason::Landing(LandingReason::MacroRedefined)); 2]
+}
+
+/// F5 (r3): a definition made while its macro is pushed, and the pushed
+/// definition a `pop_macro` restores, are linked like a redefinition
+/// ([cpp.replace.general]/2): editing either is refused, whether the use
+/// comes after the pop (the restored list) or before it (the pushed-over
+/// one).
+#[test]
+fn a_redefinition_across_push_and_pop_macro_is_refused() {
+    let after_pop = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#define CALLEE f\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    assert_eq!(requal_callee(after_pop, find(after_pop, "CALLEE f") + 7), redefined());
+    let before_pop = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#define CALLEE f\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+    );
+    assert_eq!(requal_callee(before_pop, before_pop.rfind("CALLEE f").unwrap() + 7), redefined());
+}
+
+/// F5 (r3), fail-closed edges: an `#undef` while pushed does not unlink a
+/// later definition from the one the pop restores; a redefinition that is
+/// itself undefined before the pop stays linked; nested pushes link the
+/// definition restored by each pop.
+#[test]
+fn push_macro_redefinition_edges_are_refused() {
+    // `#undef` then `#define` while pushed: the pop brings the first back.
+    let undef_then_define = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#undef CALLEE\n",
+        "#define CALLEE f\n",
+        "namespace N { void g() { CALLEE(); } }\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    let src = undef_then_define;
+    assert_eq!(requal_callee(src, find(src, "CALLEE f") + 7), redefined());
+    assert_eq!(requal_callee(src, src.rfind("CALLEE f").unwrap() + 7), redefined());
+    // A redefinition of the pushed macro, undefined before the pop: the pop
+    // ends no definition, yet both are linked.
+    let define_then_undef = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#define CALLEE f\n",
+        "namespace N { void g() { CALLEE(); } }\n",
+        "#undef CALLEE\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    let src = define_then_undef;
+    assert_eq!(requal_callee(src, find(src, "CALLEE f") + 7), redefined());
+    assert_eq!(requal_callee(src, src.rfind("CALLEE f").unwrap() + 7), redefined());
+    // Nested: push, push, redefine, pop, pop.
+    let nested = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#define CALLEE f\n",
+        "namespace N { void g() { CALLEE(); } }\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    let src = nested;
+    assert_eq!(requal_callee(src, find(src, "CALLEE f") + 7), redefined());
+    assert_eq!(requal_callee(src, src.rfind("CALLEE f").unwrap() + 7), redefined());
+}
+
+/// F5 (r3) controls: a push and pop with no definition between (with or
+/// without an `#undef` there), and a definition made while the pushed
+/// macro was undefined, link nothing: admitted as before.
+#[test]
+fn push_and_pop_without_a_redefinition_are_admitted() {
+    let admitted = || vec![Ok("N::".to_string()), Ok("::N::".to_string())];
+    let plain = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    assert_eq!(requal_callee(plain, find(plain, "CALLEE f") + 7), admitted());
+    let undef_only = concat!(
+        "namespace N { void f(); }\n",
+        "#define CALLEE f\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#undef CALLEE\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+    );
+    assert_eq!(requal_callee(undef_only, find(undef_only, "CALLEE f") + 7), admitted());
+    let pushed_undefined = concat!(
+        "namespace N { void f(); }\n",
+        "#pragma push_macro(\"CALLEE\")\n",
+        "#define CALLEE f\n",
+        "namespace N { void h() { CALLEE(); } }\n",
+        "#pragma pop_macro(\"CALLEE\")\n",
+    );
+    let src = pushed_undefined;
+    assert_eq!(requal_callee(src, find(src, "CALLEE f") + 7), admitted());
+}
+
 /// F2 (r2): the operand-accessor shape defines several members in one
 /// expansion; the earlier definitions declare other names than the class
 /// and namespace looked up, so every `CLASS` copy stays admitted.

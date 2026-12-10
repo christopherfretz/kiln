@@ -10,13 +10,14 @@ use std::collections::{HashMap, HashSet};
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::decl_order::token_cmp;
+use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::written_refs::{QualLink, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{
     Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, NoWritten, Place, PpRecordScope,
-    RecordFlags, Written,
+    RecordFlags, StackKind, Written,
 };
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -161,7 +162,8 @@ pub(super) struct LandingState {
     queries: std::cell::RefCell<HashMap<QueryKey, QueryResult>>,
     /// Rows by the received location their written name starts at.
     starts: std::cell::OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
-    /// Definitions linked to another by a redefinition (either side).
+    /// Definitions linked to another by a redefinition (either side),
+    /// also across `push_macro`/`pop_macro` ([`redefined_defs`]).
     redefined: std::cell::OnceCell<HashSet<DefIx>>,
     /// Declarations written in a macro expansion, by the expansion's
     /// location: `(received location, declaration)`.
@@ -474,20 +476,62 @@ fn check_definition(
     }) {
         return Err(RequalReason::Landing(L::QualifierIsParameter));
     }
-    let redefined = session.landing.redefined.get_or_init(|| {
-        let mut set = HashSet::new();
-        for (i, d) in pp.defs().iter().enumerate() {
-            if let DefEnd::Replaced(next) = d.ended {
-                set.insert(DefIx::from_index(i));
-                set.insert(next);
-            }
-        }
-        set
-    });
+    let redefined = session.landing.redefined.get_or_init(|| redefined_defs(session));
     if redefined.contains(&def) {
         return Err(RequalReason::Landing(L::MacroRedefined));
     }
     Ok(())
+}
+
+/// Definitions whose replacement list must stay identical to another's.
+/// A redefinition without `#undef` ties both sides (`DefEnd::Replaced`).
+/// Across `#pragma push_macro`/`pop_macro` the latest end hides that link,
+/// so, fail-closed, a pop that restores a definition ties it to every
+/// definition of the name made between its push and the pop (with or
+/// without an `#undef` there), and to the definition the pop ends. A pop
+/// whose push was not recorded ties only those two.
+fn redefined_defs(session: &RequalSession<'_, '_>) -> HashSet<DefIx> {
+    let pp = session.pp;
+    let mut set = HashSet::new();
+    for (i, d) in pp.defs().iter().enumerate() {
+        if let DefEnd::Replaced(next) = d.ended {
+            set.insert(DefIx::from_index(i));
+            set.insert(next);
+        }
+    }
+    let events = pp.stack_events();
+    let popped: HashSet<Symbol> =
+        events.iter().filter(|e| e.kind() == StackKind::Pop).map(|e| e.name).collect();
+    if popped.is_empty() {
+        return set;
+    }
+    let mut by_name: HashMap<Symbol, Vec<DefIx>> = HashMap::new();
+    for (i, d) in pp.defs().iter().enumerate() {
+        if popped.contains(&d.def.name()) {
+            by_name.entry(d.def.name()).or_default().push(DefIx::from_index(i));
+        }
+    }
+    for (i, ev) in events.iter().enumerate() {
+        let Some(restored) = ev.def().filter(|_| ev.kind() == StackKind::Pop) else {
+            continue;
+        };
+        if let Some(ended) = ev.replaced().filter(|&e| e != restored) {
+            set.insert(restored);
+            set.insert(ended);
+        }
+        let Some(push) = pp.push_of(i).map(|j| events[j].at) else { continue };
+        for &d in by_name.get(&ev.name).into_iter().flatten() {
+            let hash = pp.def(d).hash;
+            if d != restored
+                && is_before_in_tu(session.sm, push, hash)
+                && is_before_in_tu(session.sm, hash, ev.at)
+            {
+                set.insert(restored);
+                set.insert(d);
+            }
+        }
+    }
+    set
 }
 
 /// The lookup of a name received from a macro expansion runs at the

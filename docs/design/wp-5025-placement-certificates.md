@@ -39,7 +39,7 @@ between them is no token; the parser saw the pair.
 `check_root_boundary` on the written neighbours (file lexing for `Arg`; for `Body` the previous replacement-list token,
 none for body token 0, and a parameter use is left to the landings); `QualifierIsMacro` uses `macro_state_at(c, site)`.
 `Body` site: an added component spelled like a parameter of `def`, `__VA_ARGS__` or `__VA_OPT__` is
-`QualifierIsParameter`; `def` tied to another definition by `DefEnd::Replaced` (either side) is `MacroRedefined`.
+`QualifierIsParameter`; `def` tied to another by `DefEnd::Replaced` or push/pop (either side) is `MacroRedefined`.
 At each landing whose `before` is not `Site`: `QualifierGlues` with the adding table on `before.kind` whenever `rooted`
 changes, minus the lexical cases (`:`/`::` spacing, merging on removal: the tokens are already separate), and always for
 `::`, `.`, `->`, `~` or `template` before it (so an argument declarator-id after a body `::` refuses there);
