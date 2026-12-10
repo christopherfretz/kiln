@@ -36022,3 +36022,87 @@ void use() {
         });
     }
 }
+
+/// WP-5031 (spec/ast.md §18.14.12): for an explicit class template
+/// specialization (`template <> struct X<int> { SRef tag; };`), `spec_info` is
+/// `Some`, so `synth_class` is `None` and `selection_home` normalizes the
+/// lazily declared implicit copy-assignment member to `X<int>`, linking its
+/// field-type selection via `SelectionPlace::SpecEntry` owned by `X<int>`
+/// (never `IterPred<X<int>>`).
+#[test]
+fn wp5031_explicit_spec_lazy_implicit_special_uses_spec_entry() {
+    use kiln_ast::written_refs::{SelectionPlace, SubstKind};
+
+    const EXPLICIT_SPEC_SRC: &str = r"
+template <bool B, typename T = void> struct ei {};
+template <typename T> struct ei<true, T> { using type = T; };
+template <bool B, typename T = void> using ei_t = typename ei<B, T>::type;
+template <typename T, typename U> struct is_same { static constexpr bool value = false; };
+template <typename T> struct is_same<T, T> { static constexpr bool value = true; };
+
+struct SRef {
+  SRef() = default;
+  template <typename T, ei_t<!is_same<T, SRef>::value, int> = 0>
+  SRef(T &&) {}
+  SRef &operator=(const SRef &) = default;
+};
+
+template <class T> struct X;
+template <> struct X<int> { SRef tag; };
+
+template <class P> struct IterPred {
+  P p;
+  IterPred &operator=(const IterPred &) = default;
+};
+
+void use(X<int> h) {
+  IterPred<X<int>> a{h}, b{h};
+  a = b;
+}
+";
+
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(EXPLICIT_SPEC_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                refs.rejected_attempt_links().is_empty(),
+                "explicit spec compat {compat}: rejected links:\n{dump}"
+            );
+            assert!(
+                refs.misheaded_attempt_links().is_empty(),
+                "explicit spec compat {compat}: misheaded links:\n{dump}"
+            );
+            let mut saw_x_spec_entry = false;
+            for (kid, key) in refs.subst_keys() {
+                if key.kind != SubstKind::Deduction {
+                    continue;
+                }
+                for &place in refs.subst_attempt_places(kid) {
+                    if let SelectionPlace::SpecEntry { spec, .. } = place {
+                        let name =
+                            ast.decls.get(spec).name().as_ident().map(|n| ast.symbols().as_str(n));
+                        assert_eq!(
+                            name,
+                            Some("X"),
+                            "explicit spec deduction must be owned by X<int>, not {name:?}:\n{dump}"
+                        );
+                        saw_x_spec_entry = true;
+                    }
+                }
+            }
+            assert!(
+                saw_x_spec_entry,
+                "expected SpecEntry owned by explicit spec X<int> (compat {compat}):\n{dump}"
+            );
+        });
+    }
+}

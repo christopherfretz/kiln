@@ -13683,8 +13683,25 @@ special-member, type-trait, and partial-specialization match attempts:
   `Exempt(DeductionGuide)` (alias-template CTAD guide building),
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
-  instantiation or synthesized member body), or `Unit` (top-level
-  parsing/checking). Every noted attempt carries its note-time home in a
+  instantiation or synthesized special-member/inheriting-constructor home), or
+  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
+  lazy declaration of an implicit special member (`declare_implicit`,
+  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
+  selection attempts during lazy declaration stay owned by the class being
+  declared rather than leaking to the triggering caller or enclosing template
+  instantiation (WP-5031; test `wp5031_lazy_implicit_special_owner_is_struct_not_caller`).
+  When `synth_class` is `None` (a class template specialization, including an
+  explicit specialization where `spec_info` is `Some`), `selection_home`
+  normalizes an implicit, pattern-less member (`DeclFlags::IMPLICIT`,
+  `instantiated_from == None`) to its enclosing `CXXRecord` specialization as
+  `entity`, because implicit pattern-less members are not serialized as separate
+  BMI member records. For an explicit class template specialization (such as
+  `template <> struct X<int> { SRef tag; };`), `synth_class` is `None` so
+  `sink_attempt` links its field-type selection through `SpecEntry`
+  (`in=X<int>`) pairing `X<int>` with its own field-type written entry,
+  consistent with explicit-specialization member homes already using `SpecEntry`
+  (test `wp5031_explicit_spec_lazy_implicit_special_uses_spec_entry`). Every noted attempt carries its note-time home in a
   module-private `NotedAttempt { key, home }` (stamped only by `stamp_attempt`
   at note/completion time, or restamped by `rehome` at a keyless key-scope
   close). Propagation, stashing, taking, draining, and merging preserve that
