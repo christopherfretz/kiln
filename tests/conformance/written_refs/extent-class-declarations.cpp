@@ -1,0 +1,166 @@
+// A non-template class is accounted like a specialization with no
+// arguments (WP-5055, spec/ast.md §18.14.11): its declaration extent opens
+// at its head, before its base clause, and is kept through its completion;
+// the replay of its default arguments, exception specifications and default
+// member initializers re-opens it, its member bodies do not. A member
+// declaration (a converting constructor's parameter, a conversion
+// function's result, a field, a member function's return type, a member
+// typedef, a static member's initializer, an enumerator), its base clause,
+// an ADL friend, a nested class (which charges its enclosing class), a
+// sibling class's typedef, a local class and each late part that reads a
+// missed specialization puts the class in `extent_miss`, so every key that
+// reads the class charges, a trait (its read set) or not (the completion
+// link). The same shapes over clean classes stay complete. The last rows
+// are known gaps (`unaccounted=0` while the value flips): reads made by a
+// namespace-scope declaration and an initialization whose constructor
+// choice is a base query.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-class-declarations.refs
+
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+struct Src2 {};
+struct NT { NT(const NT &); };
+// `Tr<long>`, `TrB<long>` and `TrF<long>` read an unkeyed `noexcept`
+// (`extent_miss`); the `C` twins are clean.
+template <class T> struct Tr { using type = typename Pick<noexcept(W<T>()), Src2, int>::type; };
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrF { using type = typename Pick<noexcept(W<T>()), int, NT>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Src2, int>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <class T> struct TrFC { using type = typename Pick<__is_same(T, long), int, NT>::type; };
+
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
+template <class T> using NtDef = IC<bool, __is_nothrow_constructible(T)>;
+template <class B, class T> using Base = IC<bool, __is_base_of(B, T)>;
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class T> using MemT = typename T::type;
+template <class T> using InT = typename T::In::type;
+template <class T> using InCT = typename T::InC::type;
+template <class T> using SV = IC<bool, T::v>;
+template <class T> using EV = IC<int, T::v>;
+template <class T> using AdlR = decltype(adl_f(T{}));
+template <class T> struct Box { T t; };
+
+// 1. Charged (`unaccounted=1`).
+struct T6 { T6(Tr<long>::type); };
+using u6 = Ctor<T6, Src2>;
+struct S5 { operator TrB<long>::type() const; };
+using u5 = Conv<S5, Meta>;
+struct S8 { TrF<long>::type m; };
+using x1 = TC<S8>;
+template <class T> struct T7 { T7(typename Tr<T>::type); };
+using u7 = Ctor<T7<long>, Src2>;
+struct S5b { TrB<long>::type f() const; };
+using r5 = Ret<S5b>;
+struct MT { using type = TrB<long>::type; };
+using m1 = MemT<MT>;
+struct SM { static constexpr bool v = noexcept(W<long>()); };
+using s1 = SV<SM>;
+struct EN { enum { v = noexcept(W<long>()) }; };
+using e1 = EV<EN>;
+struct BC : TrB<long>::type {};
+using b1 = Base<Meta, BC>;
+struct AF { friend TrB<long>::type adl_f(AF); };
+using f1 = AdlR<AF>;
+struct Out { struct In { using type = TrB<long>::type; }; };
+using n1 = MemT<Out::In>;
+using n2 = InT<Out>;
+struct Sib1 { using type = TrB<long>::type; };
+struct Sib2 { Sib1::type f() const; };
+using sb = Ret<Sib2>;
+inline auto lc() {
+  struct L { TrB<long>::type f() const; };
+  return L{};
+}
+using l1 = Ret<decltype(lc())>;
+using x2 = TC<Box<S8>>;
+// Late parts: a default argument, an exception specification and a
+// default member initializer.
+struct LA { void f(int = sizeof(Tr<long>::type)); };
+using p1 = TC<LA>;
+struct LE { LE() noexcept(noexcept(W<long>())); };
+using p2 = NtDef<LE>;
+struct LN { int m = sizeof(Tr<long>::type); };
+using p3 = TC<LN>;
+
+// 2. Complete (`unaccounted=0`): the same shapes over clean classes, and a
+//    member body that names a missed specialization (a body is not a
+//    declaration).
+struct T6C { T6C(TrC<long>::type); };
+using c6 = Ctor<T6C, Src2>;
+struct S5C { operator TrBC<long>::type() const; };
+using c5 = Conv<S5C, Meta>;
+struct S8C { TrFC<long>::type m; };
+using cx1 = TC<S8C>;
+template <class T> struct T7C { T7C(typename TrC<T>::type); };
+using c7 = Ctor<T7C<long>, Src2>;
+struct S5bC { TrBC<long>::type f() const; };
+using cr5 = Ret<S5bC>;
+struct MTC { using type = TrBC<long>::type; };
+using cm1 = MemT<MTC>;
+struct SMC { static constexpr bool v = __is_same(TrBC<long>::type, Meta); };
+using cs1 = SV<SMC>;
+struct ENC { enum { v = __is_same(TrBC<long>::type, Meta) }; };
+using ce1 = EV<ENC>;
+struct BCC : TrBC<long>::type {};
+using cb1 = Base<Meta, BCC>;
+struct AFC { friend TrBC<long>::type adl_f(AFC); };
+using cf1 = AdlR<AFC>;
+struct OutC { struct InC { using type = TrBC<long>::type; }; };
+using cn1 = MemT<OutC::InC>;
+using cn2 = InCT<OutC>;
+struct Sib1C { using type = TrBC<long>::type; };
+struct Sib2C { Sib1C::type f() const; };
+using csb = Ret<Sib2C>;
+inline auto lcc() {
+  struct LC { TrBC<long>::type f() const; };
+  return LC{};
+}
+using cl1 = Ret<decltype(lcc())>;
+using cx2 = TC<Box<S8C>>;
+struct LAC { void f(int = sizeof(TrC<long>::type)); };
+using cp1 = TC<LAC>;
+struct LEC { LEC() noexcept(__is_same(TrBC<long>::type, Meta)); };
+using cp2 = NtDef<LEC>;
+struct LNC { int m = sizeof(TrC<long>::type); };
+using cp3 = TC<LNC>;
+struct LB { void f() { (void)sizeof(Tr<long>::type); } };
+using cp4 = TC<LB>;
+
+// 3. Known gaps (`unaccounted=0` while the value flips): a namespace-scope
+//    function found by ADL, a namespace-scope alias used as a member's
+//    return type, a namespace-scope lambda's return type, and two
+//    initializations whose constructor choice is a base query of a missed
+//    class (a conversion function's pointer result, a cast).
+struct Tg {};
+TrB<long>::type adl_g(Tg);
+template <class T> using AdlG = decltype(adl_g(T{}));
+using g1 = AdlG<Tg>;
+using GT = TrB<long>::type;
+struct UG { GT f() const; };
+using g2 = Ret<UG>;
+inline auto lam = []() -> TrB<long>::type { return {}; };
+template <class F> using Call = decltype((*(F *)0)());
+using g3 = Call<decltype(lam)>;
+struct D6 : TrB<long>::type {};
+struct S58 { constexpr operator D6 *() const { return nullptr; } };
+struct X58 {
+  int v;
+  constexpr X58(Meta *) : v(1) {}
+  constexpr X58(Other *) : v(2) {}
+};
+struct Hold { using Tgt = X58; };
+template <class T> constexpr typename T::Tgt v58{S58()};
+template <class T> constexpr typename T::Tgt v58b{(D6 *)nullptr};
+template <class T> using A58 = IC<int, v58<T>.v>;
+template <class T> using A58b = IC<int, v58b<T>.v>;
+using g4 = A58<Hold>;
+using g5 = A58b<Hold>;

@@ -36786,7 +36786,8 @@ static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::val
 
 /// The keys of `extent-trait-reads.cpp` a trait's read set charges, and
 /// those it leaves complete (WP-5055).
-const WP5055_CHARGED: [&str; 11] = [
+const WP5055_CHARGED: [&str; 12] = [
+    "alias:NtCtor<LoggerM>",
     "alias:Conv<Src, Meta>",
     "alias:Ctor<Meta, Src>",
     "alias:NtConv<Src, Meta>",
@@ -36799,7 +36800,12 @@ const WP5055_CHARGED: [&str; 11] = [
     "alias:Ctor<T10, S10>",
     "alias:Conv<S11, Meta>",
 ];
-const WP5055_COMPLETE: [&str; 15] = [
+const WP5055_COMPLETE: [&str; 20] = [
+    "alias:NtCtor<Logger>",
+    "alias:NtCtor<T1>",
+    "alias:NtInv<F2, Src2>",
+    "alias:NtConv2<Src2, T3>",
+    "alias:NtCtor<LoggerC>",
     "alias:Conv<SrcC, Meta>",
     "alias:Ctor<Meta, SrcC>",
     "alias:NtConv<SrcC, Meta>",
@@ -36827,7 +36833,10 @@ const WP5055_COMPLETE: [&str; 15] = [
 /// shapes over clean classes, a conversion to the same class, a pointer to a
 /// never instantiated specialization and a read class whose partial
 /// selection is keyed stay complete, at both compat levels, under the
-/// verifier and the read-set audit.
+/// verifier and the read-set audit. A nothrow answer reads the class of a
+/// default argument's temporary whose destructor it looks up (G10): one
+/// whose destructor's exception specification is unkeyed charges, the four
+/// default-argument shapes over ordinary classes stay complete.
 #[test]
 fn wp5055_trait_read_sets_charge_what_overload_resolution_reads() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-trait-reads.cpp");
@@ -36873,6 +36882,8 @@ static_assert(a9::value == {eq} && !a11::value);
 static_assert(c1::value && c2::value && c3::value && c4::value && c5::value && c6::value);
 static_assert(c7::value && c8::value && c9::value && c10::value && !c11::value);
 static_assert(c12::value && c13::value && c14::value && c15::value);
+static_assert(d1::value && d2::value && d3::value && d4::value);
+static_assert(d5::value == {yes} && d6::value);
 "
             );
             let (accounts, dump) = key_accounts("trait_reads_flip.cpp", &twin, compat);
@@ -36890,6 +36901,219 @@ static_assert(c12::value && c13::value && c14::value && c15::value);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+        }
+    }
+}
+
+/// The keys of `extent-class-declarations.cpp` a declaration extent of a
+/// non-template class charges, those it leaves complete, and the known
+/// gaps (WP-5055 addendum A1-A4).
+const WP5055_DECL_CHARGED: [&str; 18] = [
+    "alias:Ctor<T6, Src2>",
+    "alias:Conv<S5, Meta>",
+    "alias:TC<S8>",
+    "alias:Ctor<T7<long>, Src2>",
+    "alias:Ret<S5b>",
+    "alias:MemT<MT>",
+    "alias:SV<SM>",
+    "alias:EV<EN>",
+    "alias:Base<Meta, BC>",
+    "alias:AdlR<AF>",
+    "alias:MemT<In>",
+    "alias:InT<Out>",
+    "alias:Ret<Sib2>",
+    "alias:Ret<L>",
+    "alias:TC<Box<S8>>",
+    "alias:TC<LA>",
+    "alias:NtDef<LE>",
+    "alias:TC<LN>",
+];
+const WP5055_DECL_COMPLETE: [&str; 19] = [
+    "alias:Ctor<T6C, Src2>",
+    "alias:Conv<S5C, Meta>",
+    "alias:TC<S8C>",
+    "alias:Ctor<T7C<long>, Src2>",
+    "alias:Ret<S5bC>",
+    "alias:MemT<MTC>",
+    "alias:SV<SMC>",
+    "alias:EV<ENC>",
+    "alias:Base<Meta, BCC>",
+    "alias:AdlR<AFC>",
+    "alias:MemT<InC>",
+    "alias:InCT<OutC>",
+    "alias:Ret<Sib2C>",
+    "alias:TC<Box<S8C>>",
+    "alias:TC<LAC>",
+    "alias:NtDef<LEC>",
+    "alias:TC<LNC>",
+    "alias:TC<LB>",
+    "alias:Ret<LC>",
+];
+/// Known gaps: complete while the value flips (namespace-scope
+/// declarations, the lambda's key apart; a constructor choice that is a
+/// base query, WP-5058).
+const WP5055_DECL_GAPS: [&str; 4] =
+    ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
+
+/// The account of the key over the namespace-scope lambda's closure type
+/// (a known gap), whose label spells the closure.
+fn wp5055_lambda_gap(accounts: &std::collections::BTreeMap<String, Option<u16>>) -> Option<u16> {
+    let mut it = accounts.iter().filter(|(k, _)| k.starts_with("alias:Call<"));
+    let (_, a) = it.next()?;
+    assert!(it.next().is_none(), "one Call key: {accounts:?}");
+    *a
+}
+
+/// WP-5055 addendum A1-A4 (spec/ast.md §18.14.11): a non-template class is
+/// accounted through its declaration extent, so a member declaration, a
+/// base clause, an ADL friend, a nested or sibling class, a local class and
+/// each late declaration part that reads a missed specialization charge
+/// every key reading the class, trait or not; the same shapes over clean
+/// classes and an inline member body stay complete; the known gaps read
+/// `unaccounted=0`. At both compat levels, under the verifier and the
+/// read-set audit.
+#[test]
+fn wp5055_class_declaration_extents_charge() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
+        for label in WP5055_DECL_CHARGED {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in WP5055_DECL_COMPLETE.iter().chain(&WP5055_DECL_GAPS) {
+            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+        assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "compat {compat}:\n{dump}");
+    }
+}
+
+/// WP-5055 addendum value-flip twins: with `W`'s `noexcept` over
+/// `sizeof(int)` and over `sizeof(long)`, the converting-constructor
+/// parameter (`T6`, and `T7<long>`), the conversion result (`S5`), the field
+/// (`S8`), the member return type read by a non-trait key (`Ret<S5b>`), the
+/// static member and the nested class forms flip their values (clang 19's
+/// and 22's, checked by the static assertions) and charge both ways; so do
+/// the known gaps' values, which stay complete.
+#[test]
+fn wp5055_class_declaration_extents_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
+    let flips = [
+        "alias:Ctor<T6, Src2>",
+        "alias:Ctor<T7<long>, Src2>",
+        "alias:Conv<S5, Meta>",
+        "alias:TC<S8>",
+        "alias:Ret<S5b>",
+        "alias:SV<SM>",
+        "alias:MemT<In>",
+        "alias:InT<Out>",
+    ];
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(u6::value == {yes} && u7::value == {yes} && u5::value == {yes});
+static_assert(x1::value == {yes} && __is_same(r5, Meta) == {yes} && s1::value == {yes});
+static_assert(__is_same(n1, Meta) == {yes} && __is_same(n2, Meta) == {yes});
+static_assert(c6::value && c7::value && c5::value && cx1::value && __is_same(cr5, Meta));
+static_assert(cs1::value && __is_same(cn1, Meta) && __is_same(cn2, Meta));
+static_assert(__is_same(g1, Meta) == {yes} && __is_same(g2, Meta) == {yes});
+static_assert(__is_same(g3, Meta) == {yes});
+static_assert(g4::value == ({yes} ? 1 : 2) && g5::value == ({yes} ? 1 : 2));
+"
+            );
+            let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
+            for label in flips {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5055_DECL_GAPS {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "sizeof({size}) compat {compat}");
+        }
+    }
+}
+
+/// WP-5055 addendum risk 1: every exit of a class definition's parse ends
+/// the declaration extent opened at its head, so the extent stack stays
+/// balanced. An ill-formed class body (unbalanced parentheses, a missing
+/// initializer, a nested class cut short, and a body closed early, late or
+/// never) followed by a charged trait over a converting constructor's
+/// parameter and its clean twin: the verifier reports no extent open at the
+/// end of the unit and the two keys keep their accounts.
+#[test]
+fn wp5055_ill_formed_class_body_keeps_the_extent_stack_balanced() {
+    let head = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Src2 {};
+template <class T> struct Tr { using type = typename Pick<noexcept(W<T>()), Src2, int>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Src2, int>::type; };
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+struct Bad {
+  Tr<long>::type m;
+  struct Inner { int f( };
+  void g( ;
+  int x = ;
+";
+    let tail = "\
+struct T6C { T6C(TrC<long>::type); };
+using c6 = Ctor<T6C, Src2>;
+struct T6 { T6(Tr<long>::type); };
+using u6 = Ctor<T6, Src2>;
+";
+    for close in ["", "};\n", "} } };\n"] {
+        let src = format!("{head}{close}{tail}");
+        for clang_compat in [19, 22] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat,
+                std: kiln_lex::Std::Cxx20,
+                ..ParseOptions::default()
+            };
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("bad.cpp", src.clone()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            drop(engine);
+            let diags = sink.take();
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(!diags.is_empty(), "{close:?} compat {clang_compat}: ill-formed");
+            let verify: Vec<_> = diags
+                .iter()
+                .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+                .collect();
+            assert!(verify.is_empty(), "{close:?} compat {clang_compat}: {verify:?}\n{dump}");
+            let account = |ty: &str| {
+                dump.lines()
+                    .find(|l| {
+                        l.starts_with("keys  key=alias:Ctor@")
+                            && l.contains(&format!("{ty}, Src2> rows="))
+                    })
+                    .and_then(|l| l.rsplit_once(" unaccounted="))
+                    .map(|(_, a)| a.to_owned())
+            };
+            assert_eq!(account("T6").as_deref(), Some("1"), "{close:?} {clang_compat}:\n{dump}");
+            assert_eq!(account("T6C").as_deref(), Some("0"), "{close:?} {clang_compat}:\n{dump}");
         }
     }
 }

@@ -183,6 +183,47 @@
 138:18-138:21  type  'S15' -> S15@137:8 in=c15@138:7
 138:23-138:27  type  'Meta' -> Meta@25:8 in=c15@138:7
 138:13-138:17  template  'Conv' -> Conv@34:35 in=c15@138:7
+147:71-147:72  type  'T' -> T@147:17 in=NtCtor@147:26
+147:74-147:78  type  'Src2' -> Src2@49:8 in=NtCtor@147:26
+147:35-147:37  template  'IC' -> IC@19:32 in=NtCtor@147:26
+148:75-148:76  type  'F' -> F@148:17 in=NtInv@148:35
+148:78-148:79  type  'A' -> A@148:26 in=NtInv@148:35
+148:43-148:45  template  'IC' -> IC@19:32 in=NtInv@148:35
+149:79-149:80  type  'F' -> F@149:17 in=NtConv2@149:35
+149:82-149:83  type  'T' -> T@149:26 in=NtConv2@149:35
+149:45-149:47  template  'IC' -> IC@19:32 in=NtConv2@149:35
+151:24-151:28  type  'Src2' -> Src2@49:8 in=(anonymous)@151:28
+151:30-151:34  type  'Name' -> Name@150:8 in=(anonymous)@151:35
+152:19-152:25  type  'Logger' -> Logger@151:8 in=d1@152:7
+152:12-152:18  template  'NtCtor' -> NtCtor@147:26 in=d1@152:7
+153:16-153:20  type  'Src2' -> Src2@49:8 in=(anonymous)@153:20
+153:22-153:26  type  'Name' -> Name@150:8 in=(anonymous)@153:27
+154:13-154:15  base  'B1' -> B1@153:8 in=T1@154:8
+154:24-154:26  nns  'B1' -> B1@153:8 in=T1::T1@154:28 how=injected
+154:28-154:30  using-decl  'B1' -> B1::B1@153:13 q=154:24 in=T1::T1@154:28
+155:19-155:21  type  'T1' -> T1@154:8 in=d2@155:7
+155:12-155:18  template  'NtCtor' -> NtCtor@147:26 in=d2@155:7
+156:29-156:33  type  'Src2' -> Src2@49:8 in=(anonymous)@156:33
+156:35-156:39  type  'Name' -> Name@150:8 in=(anonymous)@156:40
+157:18-157:20  type  'F2' -> F2@156:8 in=d3@157:7
+157:22-157:26  type  'Src2' -> Src2@49:8 in=d3@157:7
+157:12-157:17  template  'NtInv' -> NtInv@148:35 in=d3@157:7
+159:16-159:20  type  'Src2' -> Src2@49:8 in=(anonymous)@159:20
+159:22-159:25  type  'DD3' -> DD3@158:8 in=(anonymous)@159:26
+159:28-159:31  type  'DD3' -> DD3@158:8 in=(anonymous)@159:26
+160:20-160:24  type  'Src2' -> Src2@49:8 in=d4@160:7
+160:26-160:28  type  'T3' -> T3@159:8 in=d4@160:7
+160:12-160:19  template  'NtConv2' -> NtConv2@149:35 in=d4@160:7
+161:85-161:86  type  'T' -> T@161:17 in=Nm::~Nm<T>@161:59
+161:83-161:84  template  'W' -> W@20:27 in=Nm::~Nm<T>@161:59
+163:26-163:30  type  'Src2' -> Src2@49:8 in=(anonymous)@163:30
+163:38-163:40  template  'Nm' -> Nm@161:27 in=(anonymous)@163:49
+164:19-164:26  type  'LoggerM' -> LoggerM@163:8 in=d5@164:7
+164:12-164:18  template  'NtCtor' -> NtCtor@147:26 in=d5@164:7
+165:26-165:30  type  'Src2' -> Src2@49:8 in=(anonymous)@165:30
+165:38-165:40  template  'Nc' -> Nc@162:27 in=(anonymous)@165:49
+166:19-166:26  type  'LoggerC' -> LoggerC@165:8 in=d6@166:7
+166:12-166:18  template  'NtCtor' -> NtCtor@147:26 in=d6@166:7
 keys  key=alias:Asg@37:35<T4 &, Src2> rows=0 unaccounted=1
 keys  key=alias:Asg@37:35<T4 &, Src2> place=written:template@54:12
 keys  key=alias:Asg@37:35<T4 &, Src2> root[0]=IC<bool, __is_assignable(T4 &, Src2)>
@@ -265,6 +306,9 @@ keys  key=alias:Inv@38:35<R (*)(P), Src2> unaccounted-misses=1
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> rows=0 unaccounted=0
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> place=written:template@111:12
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> root[0]=IC<bool, __is_invocable(RC (*)(PC), Src2)>
+keys  key=alias:NtConv2@149:35<Src2, T3> rows=0 unaccounted=0
+keys  key=alias:NtConv2@149:35<Src2, T3> place=written:template@160:12
+keys  key=alias:NtConv2@149:35<Src2, T3> root[0]=IC<bool, __is_nothrow_convertible(Src2, T3)>
 keys  key=alias:NtConv@35:35<Src, Meta> rows=0 unaccounted=1
 keys  key=alias:NtConv@35:35<Src, Meta> place=written:template@47:12
 keys  key=alias:NtConv@35:35<Src, Meta> root[0]=IC<bool, __is_nothrow_convertible(Src, Meta)>
@@ -272,6 +316,22 @@ keys  key=alias:NtConv@35:35<Src, Meta> unaccounted-misses=1
 keys  key=alias:NtConv@35:35<SrcC, Meta> rows=0 unaccounted=0
 keys  key=alias:NtConv@35:35<SrcC, Meta> place=written:template@100:12
 keys  key=alias:NtConv@35:35<SrcC, Meta> root[0]=IC<bool, __is_nothrow_convertible(SrcC, Meta)>
+keys  key=alias:NtCtor@147:26<Logger> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<Logger> place=written:template@152:12
+keys  key=alias:NtCtor@147:26<Logger> root[0]=IC<bool, __is_nothrow_constructible(Logger, Src2)>
+keys  key=alias:NtCtor@147:26<LoggerC> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<LoggerC> place=written:template@166:12
+keys  key=alias:NtCtor@147:26<LoggerC> root[0]=IC<bool, __is_nothrow_constructible(LoggerC, Src2)>
+keys  key=alias:NtCtor@147:26<LoggerM> rows=0 unaccounted=1
+keys  key=alias:NtCtor@147:26<LoggerM> place=written:template@164:12
+keys  key=alias:NtCtor@147:26<LoggerM> root[0]=IC<bool, __is_nothrow_constructible(LoggerM, Src2)>
+keys  key=alias:NtCtor@147:26<LoggerM> unaccounted-misses=1
+keys  key=alias:NtCtor@147:26<T1> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<T1> place=written:template@155:12
+keys  key=alias:NtCtor@147:26<T1> root[0]=IC<bool, __is_nothrow_constructible(T1, Src2)>
+keys  key=alias:NtInv@148:35<F2, Src2> rows=0 unaccounted=0
+keys  key=alias:NtInv@148:35<F2, Src2> place=written:template@157:12
+keys  key=alias:NtInv@148:35<F2, Src2> root[0]=IC<bool, __is_nothrow_invocable(F2, Src2)>
 keys  key=base-clause:H@29:27<long> rows=1 unaccounted=1
 keys  key=base-clause:H@29:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:H@29:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
@@ -295,3 +355,8 @@ keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[2]=int
 token-less  34:51  type-query -> (none) in=Conv@34:35 spec=Conv@34:35
 token-less  67:43  defaulted-cmp-member[0] -> (builtin) in=X::operator==@67:43 spec=X<Tag<long>>@67:27 how=builtin routes=none
 token-less  67:43  defaulted-cmp-member[0] -> (builtin) in=X::operator==@67:43 spec=X<TagC<long>>@67:27 how=builtin routes=none
+token-less  151:37  converting-ctor -> Name::Name@150:15 in=(anonymous)@151:35 how=member
+token-less  153:29  converting-ctor -> Name::Name@150:15 in=(anonymous)@153:27 how=member
+token-less  156:42  converting-ctor -> Name::Name@150:15 in=(anonymous)@156:40 how=member
+token-less  163:51  converting-ctor -> Nm<long>::Nm@161:32 in=(anonymous)@163:49 how=member
+token-less  165:51  converting-ctor -> Nc<long>::Nc@162:32 in=(anonymous)@165:49 how=member

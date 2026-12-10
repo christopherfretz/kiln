@@ -136,3 +136,31 @@ template <class T> struct PS<T *> : Meta { int y; };
 constexpr unsigned long ps_size = sizeof(PS<long *>);
 struct S15 { operator PS<long *>() const; };
 using c15 = Conv<S15, Meta>;
+
+// 3. Default arguments a nothrow answer reads (G10): the nothrow walk
+//    looks up the destructor of each temporary of a default argument the
+//    operation uses, so the temporary's class is read. A destructor whose
+//    exception specification follows `W<long>` charges; with a clean
+//    `Nc<long>` and with an ordinary destructor the accounts stay complete
+//    (a constructor, an inherited constructor, an `operator()` and a
+//    converting constructor).
+template <class T> using NtCtor = IC<bool, __is_nothrow_constructible(T, Src2)>;
+template <class F, class A> using NtInv = IC<bool, __is_nothrow_invocable(F, A)>;
+template <class F, class T> using NtConv2 = IC<bool, __is_nothrow_convertible(F, T)>;
+struct Name { Name(const char *) noexcept; ~Name(); };
+struct Logger { Logger(Src2, Name = "default") noexcept; };
+using d1 = NtCtor<Logger>;
+struct B1 { B1(Src2, Name = "default") noexcept; };
+struct T1 : B1 { using B1::B1; };
+using d2 = NtCtor<T1>;
+struct F2 { void operator()(Src2, Name = "default") const noexcept; };
+using d3 = NtInv<F2, Src2>;
+struct DD3 { ~DD3(); };
+struct T3 { T3(Src2, DD3 = DD3{}) noexcept; };
+using d4 = NtConv2<Src2, T3>;
+template <class T> struct Nm { Nm(const char *) noexcept; ~Nm() noexcept(noexcept(W<T>())); };
+template <class T> struct Nc { Nc(const char *) noexcept; ~Nc(); };
+struct LoggerM { LoggerM(Src2, const Nm<long> & = "d") noexcept; };
+using d5 = NtCtor<LoggerM>;
+struct LoggerC { LoggerC(Src2, const Nc<long> & = "d") noexcept; };
+using d6 = NtCtor<LoggerC>;
