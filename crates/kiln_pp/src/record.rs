@@ -1217,6 +1217,64 @@ impl RecordFlags {
     }
 }
 
+/// Why a record is [`RecordFlags::RESTORED`] ([`PpRecord::restored_why`],
+/// spec/pp.md "Coverage"): one bit per cause, empty exactly when the
+/// record is not `RESTORED`. A `Full` record carried with a PCH snapshot
+/// is complete; these are what cannot be carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RestoredWhy(u8);
+
+impl RestoredWhy {
+    /// A PCH snapshot was restored without a record (the PCH was built
+    /// with recording off): the prefix's rows are absent.
+    pub const NOT_CARRIED: RestoredWhy = RestoredWhy(1);
+    /// A `Full` consumer restored a PCH whose record is `Structure`
+    /// scoped: the prefix's macro tables are absent.
+    pub const STRUCTURE_PREFIX: RestoredWhy = RestoredWhy(2);
+    /// A preprocessor-state record was installed
+    /// (`Preprocessor::install_state`): its macros came without rows.
+    pub const STATE_RECORD: RestoredWhy = RestoredWhy(4);
+    /// A definition was met that the record did not see made (source
+    /// [`DefSource::Restored`]).
+    pub const UNSEEN_DEFINITION: RestoredWhy = RestoredWhy(8);
+    /// Every cause, with its name in the dump.
+    pub const ALL: [(RestoredWhy, &'static str); 4] = [
+        (RestoredWhy::NOT_CARRIED, "not-carried"),
+        (RestoredWhy::STRUCTURE_PREFIX, "structure-prefix"),
+        (RestoredWhy::STATE_RECORD, "state-record"),
+        (RestoredWhy::UNSEEN_DEFINITION, "unseen-definition"),
+    ];
+
+    /// No cause.
+    pub const fn empty() -> RestoredWhy {
+        RestoredWhy(0)
+    }
+
+    /// All of `w` are set.
+    pub const fn contains(self, w: RestoredWhy) -> bool {
+        self.0 & w.0 == w.0
+    }
+
+    /// No cause is set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The causes as bits.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The names of the causes set, in bit order.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        Self::ALL.into_iter().filter(move |&(w, _)| self.contains(w)).map(|(_, n)| n)
+    }
+
+    const fn known(self) -> bool {
+        self.0 & !0xf == 0
+    }
+}
+
 /// The preprocessing record of one translation unit.
 #[derive(Debug, Snap)]
 pub struct PpRecord {
@@ -1249,6 +1307,8 @@ pub struct PpRecord {
     #[snap(skip)]
     image_by_file: BTreeMap<FileId, usize>,
     flags: SharedFlags,
+    /// Why the record is `RESTORED` ([`RestoredWhy`] bits).
+    restored_why: AtomicU8,
     /// Parameter locations of the `#define` being read.
     #[snap(skip)]
     pub(crate) pending_params: Vec<Loc>,
@@ -1281,8 +1341,8 @@ pub struct PpRecord {
     shadow: Option<Box<RecShadow>>,
     /// What became of each written token ([`PpRecord::fates`]): the
     /// delivered runs, invocation punctuation, `__VA_OPT__` outcomes and
-    /// directive lines, with their index; not carried by a snapshot.
-    #[snap(skip)]
+    /// directive lines, carried by a snapshot (WP-5043), with their index
+    /// (not carried).
     fates: fates::FateLog,
     /// Every file location where a `__COUNTER__` that was expanded is
     /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
@@ -1377,6 +1437,7 @@ record_methods! {
             images: Vec::new(),
             image_by_file: BTreeMap::new(),
             flags: SharedFlags::default(),
+            restored_why: AtomicU8::new(0),
             pending_params: Vec::new(),
             pending_end: Loc::INVALID,
             predef_tail: None,
@@ -1637,18 +1698,29 @@ record_methods! {
     // ---- building (the preprocessor's hooks) ----
 
     /// Sets `f`, a flag that never makes the record `SHADOW_INCOMPLETE`
-    /// (`RESTORED`, `IMPORTED`), from a shared borrow.
+    /// (`IMPORTED`), from a shared borrow. `RESTORED` is set with its
+    /// cause ([`Self::set_restored`]).
     pub(crate) fn set_plain_flag(&self, f: RecordFlags) {
         debug_assert!(
             f.0 & (RecordFlags::TRUNCATED.0
                 | RecordFlags::LOC_SPACE_EXHAUSTED.0
-                | RecordFlags::SHADOW_INCOMPLETE.0)
+                | RecordFlags::SHADOW_INCOMPLETE.0
+                | RecordFlags::RESTORED.0)
                 == 0
         );
-        if f.0 & RecordFlags::RESTORED.0 != 0 {
-            self.fates.restored_other();
-        }
         self.flags.insert(f);
+    }
+
+    /// [`Self::restored_why`], not counted as a read.
+    fn why(&self) -> RestoredWhy {
+        RestoredWhy(self.restored_why.load(Ordering::Relaxed))
+    }
+
+    /// Sets `RESTORED` for `why`, from a shared borrow.
+    pub(crate) fn set_restored(&self, why: RestoredWhy) {
+        debug_assert!(!why.is_empty());
+        self.restored_why.fetch_or(why.0, Ordering::Relaxed);
+        self.flags.insert(RecordFlags::RESTORED);
     }
 
     /// Sets `f`; dropped reads or locations make a shadow record
@@ -1662,9 +1734,7 @@ record_methods! {
         {
             f |= RecordFlags::SHADOW_INCOMPLETE.0;
         }
-        if f & RecordFlags::RESTORED.0 != 0 {
-            self.fates.restored_other();
-        }
+        debug_assert!(f & RecordFlags::RESTORED.0 == 0, "RESTORED is set with its cause");
         let was = self.flags.get();
         self.flags.set(RecordFlags(was.0 | f));
         if f & RecordFlags::SHADOW_INCOMPLETE.0 != 0
@@ -1754,7 +1824,7 @@ record_methods! {
         let source = if def.builtin.is_some() {
             DefSource::Builtin
         } else {
-            self.set_flag(RecordFlags::RESTORED);
+            self.set_restored(RestoredWhy::UNSEEN_DEFINITION);
             DefSource::Restored
         };
         self.pending_params.clear();
@@ -2302,6 +2372,12 @@ record_methods! {
     /// What the record does not cover (empty: complete).
     pub fn gaps(&self) -> RecordFlags {
         self.flags.get()
+    }
+
+    /// Why the record is [`RecordFlags::RESTORED`]: every cause met so
+    /// far, empty exactly when it is not.
+    pub fn restored_why(&self) -> RestoredWhy {
+        self.why()
     }
 
     /// The record covers the whole translation unit.
@@ -3244,6 +3320,10 @@ impl<'r, 's> Dumper<'r, 's> {
             ] {
                 if g.contains(flag) {
                     out.push_str(s);
+                }
+                if flag == RecordFlags::RESTORED && g.contains(flag) {
+                    let names: Vec<&str> = self.r.why().names().collect();
+                    let _ = write!(out, " ({})", names.join(", "));
                 }
             }
             out.push('\n');

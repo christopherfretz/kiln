@@ -96,7 +96,7 @@ pub use record::{
     DefSource, Definition, Divergence, DumpOptions, ExpFlags, ExpIx, Expansion, Fate, FateCheck,
     ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, LineDirective, Made, MadeKind,
     Origin, ParamUse, PpRecord, Provenance, Query, Read, ReadKind, ReadOwner, RecordCarry,
-    RecordFlags, ShadowInfo, ShadowStats, SkippedIncIx, SkippedIncOperandKind,
+    RecordFlags, RestoredWhy, ShadowInfo, ShadowStats, SkippedIncIx, SkippedIncOperandKind,
     SkippedIncResolution, SkippedInclusion, SkippedMacro, SkippedMacroIx, SkippedMacroKind,
     SpelledIn, StackEvent, StackKind, Undef, Use,
 };

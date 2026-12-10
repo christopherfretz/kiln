@@ -22,7 +22,7 @@ use kiln_pp::{
     HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, MadeKind,
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
     Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
-    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
+    RestoredWhy, SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
     SpelledIn, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
@@ -780,7 +780,8 @@ fn restored_state_is_a_gap() {
     pp.install_state(&PpState::default(), Loc::INVALID);
     let rec = pp.record().unwrap();
     assert!(!rec.is_complete());
-    assert!(rec.dump(&sm, &interner, &[]).ends_with("record incomplete: restored\n"));
+    assert_eq!(rec.restored_why(), RestoredWhy::STATE_RECORD);
+    assert!(rec.dump(&sm, &interner, &[]).ends_with("record incomplete: restored (state-record)\n"));
 }
 
 /// Recording off: no record.
@@ -1495,37 +1496,55 @@ fn carry(s: &Setup, prefix: &str, main: &str) -> CarryRun {
     pp2.enter_next_main_file(m2).unwrap();
     let main_toks = all_locs(&mut pp);
     assert_eq!(all_locs(&mut pp2), main_toks, "the restored front end read other tokens");
-    toks.extend(main_toks);
+    toks.extend(&main_toks);
     let (a, b) = (pp.record().unwrap(), pp2.record().unwrap());
     assert!(a.is_complete());
-    assert_same_but_carried_gap(a, b);
-    assert_eq!(
-        without_gaps(&a.dump(&sm, &interner, &[])),
-        without_gaps(&b.dump(&sm2, &interner2, &[]))
-    );
+    assert_same_record(a, b);
+    assert_eq!(a.dump(&sm, &interner, &[]), b.dump(&sm2, &interner2, &[]));
+    assert_same_fates((&sm, &interner, a, &toks), (&sm2, &interner2, b, &main_toks));
     let cov = check_complete(&sm2, b, &toks);
     let record_snap = snap.bytes[3].len() - snap.pp_len;
     CarryRun { cov, bytes: b.bytes(), record_snap, tokens: toks.len() }
 }
 
-/// A carried `Full` record is the original plus `RESTORED` (WP-5024: the
-/// prefix's fate logs are not carried); a `Structure` one is the original.
-/// `flags` is one byte of the encoding, so the bytes differ by that bit only.
-fn assert_same_but_carried_gap(a: &PpRecord, b: &PpRecord) {
-    let full = b.scope() == PpRecordScope::Full;
-    let want = if full { RecordFlags::RESTORED } else { RecordFlags::default() };
-    assert_eq!(b.gaps(), want);
-    let (x, y) = (to_bytes(a), to_bytes(b));
-    assert_eq!(x.len(), y.len(), "the restored record differs from the original");
-    let diff: Vec<u8> = x.iter().zip(&y).filter(|(p, q)| p != q).map(|(p, q)| p ^ q).collect();
-    let want: &[u8] = if full { &[1] } else { &[] };
-    assert_eq!(diff, want, "the restored record differs from the original");
+/// A carried record is the original, fate logs included (WP-5043): its
+/// encoding is the original's byte for byte, and it is complete.
+fn assert_same_record(a: &PpRecord, b: &PpRecord) {
+    assert_eq!(b.gaps(), RecordFlags::default());
+    assert!(b.restored_why().is_empty());
+    assert!(to_bytes(a) == to_bytes(b), "the restored record differs from the original");
 }
 
-/// A dump without its last line (`record complete` / `record incomplete: ...`).
-fn without_gaps(dump: &str) -> &str {
-    let body = dump.strip_suffix('\n').unwrap_or(dump);
-    body.rfind('\n').map_or("", |i| &body[..=i])
+/// KM-1 and KM-4 answer the same through a carried prefix as in the
+/// producer going on (WP-5043): the restore lays the prefix out as the
+/// producer did, so every answer is equal `Loc` for `Loc` (the fates dump:
+/// every argument and copied replacement-list token, every carried
+/// position) and for every token received. The restored F1 check, given
+/// only the main file's tokens (`check_fates` counts a delivery in a
+/// carried run as received), finds no mismatch the producer's, given every
+/// token, does not (here the prefix is the producer's first main file, not
+/// an inclusion, so its tokens are written `Outside` the unit in both), and
+/// the carried checks are equal and clean.
+fn assert_same_fates(
+    (sm, interner, a, all): (&SourceManager, &Interner, &PpRecord, &[Loc]),
+    (sm2, interner2, b, main): (&SourceManager, &Interner, &PpRecord, &[Loc]),
+) {
+    if b.scope() != PpRecordScope::Full {
+        return;
+    }
+    let answers = |d: String| -> String {
+        let check = |l: &str| l.starts_with("fates-check ") || l.starts_with("fates-mismatch ");
+        d.lines().filter(|l| !check(l)).map(|l| format!("{l}\n")).collect()
+    };
+    let (da, db) = (a.dump_fates(sm, interner, all), b.dump_fates(sm2, interner2, main));
+    assert_eq!(answers(da), answers(db));
+    let (ca, cb) = (a.check_fates(sm, all), b.check_fates(sm2, main));
+    assert!(cb.mismatches.iter().all(|m| ca.mismatches.contains(m)), "{ca:?}\n{cb:?}");
+    assert!(cb.carried.mismatches.is_empty() && ca.carried == cb.carried, "{ca:?}\n{cb:?}");
+    for &at in all {
+        let fa: Vec<_> = a.fates(sm, at).collect();
+        assert_eq!(fa, b.fates(sm2, at).collect::<Vec<_>>(), "fates at {at:?}");
+    }
 }
 
 fn snapshot_with_record(
@@ -1686,13 +1705,15 @@ fn carriage_on_and_off() {
     };
     let (c, dump) = consume(&off, true);
     assert_eq!(c, RecordCarry::NotCarried);
-    assert!(dump.unwrap().ends_with("record incomplete: restored\n"));
+    // The prefix's definitions, met in the main file, were not seen made.
+    let last = "record incomplete: restored (not-carried, unseen-definition)\n";
+    assert!(dump.as_deref().unwrap().ends_with(last), "{dump:?}");
     assert_eq!(consume(&on, false), (RecordCarry::Off, None));
     assert_eq!(consume(&off, false), (RecordCarry::Off, None));
     let (c, dump) = consume(&on, true);
     assert_eq!(c, RecordCarry::Restored);
-    // WP-5024: the prefix's fate logs are not carried.
-    assert!(dump.unwrap().ends_with("record incomplete: restored\n"));
+    // WP-5043: the prefix's fate logs are carried; the record is complete.
+    assert!(dump.unwrap().ends_with("\nrecord complete\n"));
 }
 
 /// A damaged record is refused with an error, never a panic: cut short
@@ -1729,6 +1750,8 @@ fn damaged_record_refused() {
             all_locs(&mut pp2);
             let rec = pp2.record().unwrap();
             let _ = rec.dump(&sm2, &interner2, &[]);
+            // The carried fate logs (WP-5043): walked, never a panic.
+            let _ = rec.dump_fates(&sm2, &interner2, &[]);
         }
     };
     let step = (n / 400).max(1);
@@ -2435,7 +2458,7 @@ int y = PX;
         let info = pp.record().map(|rec| {
             (
                 rec.scope(),
-                rec.gaps(),
+                (rec.gaps(), rec.restored_why()),
                 rec.defs().len(),
                 rec.exps().len(),
                 rec.conds().len(),
@@ -2455,7 +2478,7 @@ int y = PX;
     assert_eq!(carry_same, RecordCarry::Restored);
     let (sc, gaps, defs, exps, conds, skipped, same_dump) = same_info.unwrap();
     assert_eq!(sc, PpRecordScope::Structure);
-    assert_eq!(gaps, RecordFlags::empty());
+    assert_eq!(gaps, (RecordFlags::empty(), RestoredWhy::empty()));
     assert_eq!((defs, exps), (0, 0));
     assert!(conds >= 6);
     assert_eq!(skipped, 2);
@@ -2465,7 +2488,7 @@ int y = PX;
     assert_eq!(carry_narrow, RecordCarry::Restored);
     let (sc, gaps, defs, exps, narrow_conds, narrow_skipped, narrow_dump) = narrow_info.unwrap();
     assert_eq!(sc, PpRecordScope::Structure);
-    assert_eq!(gaps, RecordFlags::empty());
+    assert_eq!(gaps, (RecordFlags::empty(), RestoredWhy::empty()));
     assert_eq!((defs, exps), (0, 0));
     assert_eq!((narrow_conds, narrow_skipped), (conds, skipped));
     assert_eq!(narrow_dump, same_dump);
@@ -2473,9 +2496,12 @@ int y = PX;
     // Structure -> Full: NarrowerScope, Full record marked RESTORED.
     let (carry_wider, wider_info) = consume(&s_struct, Some(PpRecordScope::Full));
     assert_eq!(carry_wider, RecordCarry::NarrowerScope);
-    let (sc, gaps, _defs, exps, _conds, skipped, _dump) = wider_info.unwrap();
+    let (sc, gaps, _defs, exps, _conds, skipped, dump) = wider_info.unwrap();
     assert_eq!(sc, PpRecordScope::Full);
-    assert!(gaps.contains(RecordFlags::RESTORED));
+    let why = RestoredWhy::STRUCTURE_PREFIX.bits() | RestoredWhy::UNSEEN_DEFINITION.bits();
+    assert_eq!((gaps.0, gaps.1.bits()), (RecordFlags::RESTORED, why));
+    let last = "record incomplete: restored (structure-prefix, unseen-definition)\n";
+    assert!(dump.ends_with(last), "{dump}");
     assert!(exps > 0, "main file expansions still recorded in Full scope");
     assert_eq!(skipped, 1, "only main file's skipped inclusion is in the fresh record");
 
@@ -2484,7 +2510,8 @@ int y = PX;
     assert_eq!(carry_missing, RecordCarry::NotCarried);
     let (sc, gaps, defs, exps, _, _, _) = missing_info.unwrap();
     assert_eq!(sc, PpRecordScope::Structure);
-    assert!(gaps.contains(RecordFlags::RESTORED));
+    assert!(gaps.0 == RecordFlags::RESTORED && gaps.1.contains(RestoredWhy::NOT_CARRIED));
+    assert!(!gaps.1.contains(RestoredWhy::STRUCTURE_PREFIX), "{gaps:?}");
     assert_eq!((defs, exps), (0, 0));
 
     // Structure -> Off: Off.
@@ -6275,12 +6302,8 @@ fn wp4075_once_macro_locs_survive_snapshot_roundtrip() {
         while !pp2.next().is_eof() {}
 
         let rec = pp2.record().unwrap();
-        // A carried `Full` record is `RESTORED` (WP-5024: the prefix's fate logs).
-        let gaps = if cons_scope == PpRecordScope::Full {
-            RecordFlags::RESTORED
-        } else {
-            RecordFlags::default()
-        };
+        // A carried record is complete (WP-5043: the prefix's fate logs too).
+        let gaps = RecordFlags::default();
         assert!(rec.gaps() == gaps && rec.scope() == cons_scope && rec.onces().len() == 4);
         assert_macro_once_loc(&sm2, rec.onces()[0], ("owned.h", 18), ("vh.h", 0));
         assert_macro_once_loc(&sm2, rec.onces()[1], ("vj.h", 11), ("vj.h", 6));

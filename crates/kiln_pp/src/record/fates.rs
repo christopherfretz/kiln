@@ -21,7 +21,6 @@
 //! argument is dropped).
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_lex::{Interner, Punct, Symbol};
@@ -134,8 +133,9 @@ pub(super) enum OpKind {
 }
 
 /// The logs kept while recording, and the index built from them and the
-/// record's tables on first use.
-#[derive(Debug, Default)]
+/// record's tables on first use. The logs are carried by a PCH snapshot
+/// (spec/pp.md "Fates", WP-5043); the index is rebuilt by the first query.
+#[derive(Debug, Default, kiln_snap::Snap)]
 pub(crate) struct FateLog {
     /// Runs of delivered tokens `(first, last, tokens)`: each run lies in
     /// one buffer range or expansion entry, with only white space between
@@ -149,10 +149,11 @@ pub(crate) struct FateLog {
     va_opt: Vec<(u32, bool)>,
     /// Each directive line: its `#` and the end of its line.
     dirs: Vec<(Loc, Loc)>,
-    /// `RESTORED` was set only because a PCH prefix's record was carried
-    /// (its logs are not): walks into the prefix end in `Unrecorded`, the
-    /// live run's lists stay closed. Cleared by any other `RESTORED`.
-    carry_only: AtomicBool,
+    /// `runs[..carried_runs]` came with a PCH snapshot: their tokens were
+    /// received when the PCH was built, not in this run (set on restore).
+    #[snap(skip)]
+    carried_runs: usize,
+    #[snap(skip)]
     index: Mutex<Option<Arc<FateIndex>>>,
 }
 
@@ -173,19 +174,51 @@ impl FateLog {
 }
 
 impl FateLog {
-    /// `RESTORED` is now set by something other than a carried prefix.
-    pub(super) fn restored_other(&self) {
-        self.carry_only.store(false, Ordering::Relaxed);
+    /// The logs were just restored from a PCH snapshot: every run so far
+    /// was received when the PCH was built.
+    pub(super) fn restored_from_snapshot(&mut self) {
+        self.carried_runs = self.runs.len();
     }
 
-    /// `RESTORED` was just set for a carried PCH prefix (`only`: nothing
-    /// else had set it).
-    pub(super) fn restored_by_carry(&self, only: bool) {
-        self.carry_only.store(only, Ordering::Relaxed);
+    /// No log has a row.
+    pub(super) fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+            && self.puncts.is_empty()
+            && self.va_opt.is_empty()
+            && self.dirs.is_empty()
+            && !self.last_hi.is_valid()
     }
 
-    pub(super) fn carry_only(&self) -> bool {
-        self.carry_only.load(Ordering::Relaxed)
+    /// The carried runs ([`Self::restored_from_snapshot`]), sorted.
+    fn carried_sorted(&self) -> Vec<(Loc, Loc, u32)> {
+        let mut v = self.runs[..self.carried_runs.min(self.runs.len())].to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    /// The invariants the walk relies on, for logs decoded from a snapshot
+    /// (`ne`: the record's expansions; `one_entry`: whether two locations
+    /// lie in one buffer range or expansion entry): every expansion index
+    /// in range, every directive line from its `#` to its end in file
+    /// locations, every run's ends in one range or entry, in order.
+    pub(super) fn check(
+        &self,
+        ne: usize,
+        one_entry: &dyn Fn(Loc, Loc) -> bool,
+    ) -> Result<(), &'static str> {
+        let exp = |e: u32| (e as usize) < ne;
+        if !self.puncts.iter().all(|&(l, e)| l.is_valid() && exp(e))
+            || !self.va_opt.iter().all(|&(e, _)| exp(e))
+        {
+            return Err("a fate log row names an expansion out of range");
+        }
+        if !self.dirs.iter().all(|&(h, end)| h.is_file() && end.is_file() && h <= end) {
+            return Err("a directive line is not a file range");
+        }
+        if !self.runs.iter().all(|&(a, b, n)| a.is_valid() && a <= b && n > 0 && one_entry(a, b)) {
+            return Err("a delivered run is not in one range or entry");
+        }
+        Ok(())
     }
 }
 
@@ -900,7 +933,10 @@ record_methods! {
     /// [`Fate::Delivered`] of that token, and no list of those tokens or of
     /// any written argument or replacement-list token may deliver anything
     /// else (spec/pp.md "Fates"). Written tokens with an
-    /// [`Fate::Unrecorded`] are counted, not checked.
+    /// [`Fate::Unrecorded`] are counted, not checked. Under a record
+    /// carried with a PCH snapshot, a delivery in one of the prefix's runs
+    /// counts as received (when the PCH was built; `received` holds this
+    /// run's tokens only).
     pub fn check_fates(&self, sm: &SourceManager, received: &[Loc]) -> FateCheck {
         let mut by_at: Vec<(Loc, Loc)> = received
             .iter()
@@ -914,7 +950,14 @@ record_methods! {
         if !self.is_full() {
             return check;
         }
-        check.carried = self.check_carried(sm, received);
+        // The runs carried from a PCH prefix were received when the PCH was
+        // built (not in `received`): a delivery in one counts as received.
+        let carried = self.fates.carried_sorted();
+        let at_build = |l: Loc| {
+            let i = carried.partition_point(|&(a, _, _)| a <= l);
+            i > 0 && l <= carried[i - 1].1
+        };
+        check.carried = self.check_carried(sm, received, &at_build);
         // Every written token received from, and every argument and
         // replacement-list token (whose fates may claim a delivery).
         let mut subjects: Vec<Loc> = by_at.iter().map(|x| x.0).collect();
@@ -941,7 +984,13 @@ record_methods! {
                 })
                 .collect();
             got.sort_unstable();
-            let want: Vec<Loc> = by_at[lo..hi].iter().map(|x| x.1).collect();
+            let mut want: Vec<Loc> = by_at[lo..hi].iter().map(|x| x.1).collect();
+            let mut built: Vec<Loc> = got.iter().copied().filter(|&l| at_build(l)).collect();
+            if !built.is_empty() {
+                built.dedup();
+                want.extend(built);
+                want.sort_unstable();
+            }
             check.mismatches.extend(sorted_difference(&got, &want).map(|l| (at, l)));
         }
         check
@@ -1046,11 +1095,9 @@ impl PpRecord {
             res.extend(w.out.into_iter().map(|f| (None, f)));
         }
         drop(ix);
-        // A carried PCH prefix alone leaves the live run's lists closed:
-        // walks into the prefix end in `Unrecorded` themselves.
-        let restored = if self.fates.carry_only() { 0 } else { RecordFlags::RESTORED.0 };
-        let gaps =
-            RecordFlags(RecordFlags::LOC_SPACE_EXHAUSTED.0 | RecordFlags::TRUNCATED.0 | restored);
+        let gaps = RecordFlags(
+            RecordFlags::LOC_SPACE_EXHAUSTED.0 | RecordFlags::TRUNCATED.0 | RecordFlags::RESTORED.0,
+        );
         if self.gaps().0 & gaps.0 != 0 && !res.iter().any(|x| x.1 == Fate::Unrecorded) {
             res.push((None, Fate::Unrecorded));
         }
@@ -1136,5 +1183,65 @@ impl Dumper<'_, '_> {
             let _ = writeln!(out, "fates-mismatch {} {}", self.file_loc(at), self.loc(l));
         }
         self.write_carried_check(out, &c.carried);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_snap::{Reader, Writer};
+    use kiln_source::{Loc, SourceManager};
+
+    use super::super::{PpRecord, RecordCarry};
+    use crate::{PpOptions, Preprocessor};
+
+    /// WP-5043: the fate logs carried by a snapshot are checked on restore;
+    /// a damaged log (an expansion out of range, a directive line not a
+    /// file range, a run across entries) refuses the record (the driver
+    /// then replays the header), never a panic. An intact copy restores.
+    #[test]
+    fn damaged_fate_logs_refuse_the_record() {
+        let sm = SourceManager::new();
+        let interner = kiln_lex::Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let src = "#define F(a, ...) a __VA_OPT__(+) __VA_ARGS__\nint x = F(1, 2);\nint y = F(3);\n";
+        let main = sm.add_virtual("t.cpp", src.into()).unwrap();
+        let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
+        let opts = PpOptions { pp_record: true, ..PpOptions::default() };
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let mut w = Writer::new();
+        w.put(pp.record().unwrap());
+        let bytes = w.into_bytes();
+        let decoded = || -> PpRecord { Reader::new(&bytes).get().unwrap() };
+        let d = decoded();
+        assert!(!d.fates.runs.is_empty() && !d.fates.puncts.is_empty());
+        assert!(d.fates.va_opt.len() == 2 && !d.fates.dirs.is_empty());
+        let restore = |rec: &PpRecord| {
+            let mut w = Writer::new();
+            w.put(rec);
+            let b = w.into_bytes();
+            let opts = PpOptions { pp_record: true, ..PpOptions::default() };
+            let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+            let mut r = Reader::new(&b);
+            pp.snap_restore_record(&mut r).map(|c| (c, pp.record().unwrap().is_complete()))
+        };
+        assert_eq!(restore(&decoded()).unwrap(), (RecordCarry::Restored, true));
+        let (far, elsewhere) = (1 << 20, sm.loc(other, 0));
+        let damaged: [(&str, Box<dyn Fn(&mut PpRecord)>); 5] = [
+            ("punct", Box::new(move |r| r.fates.puncts[0].1 = far)),
+            ("va_opt", Box::new(move |r| r.fates.va_opt[0].0 = far)),
+            ("dir", Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),
+            ("run", Box::new(move |r| r.fates.runs[0].1 = elsewhere)),
+            ("empty run", Box::new(|r| r.fates.runs[0].2 = 0)),
+        ];
+        for (what, damage) in damaged {
+            let mut rec = decoded();
+            damage(&mut rec);
+            let e = restore(&rec).expect_err(what);
+            assert!(format!("{e}").contains("PpRecord"), "{what}: {e}");
+        }
+        assert!(!decoded().fates.dirs[0].0.is_macro() && decoded().fates.last_hi != Loc::INVALID);
     }
 }
