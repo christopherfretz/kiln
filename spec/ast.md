@@ -13251,12 +13251,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   class's head, before its base clause, and is kept through its completion at `}` (destructor and
   eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness);
   the replay of its default arguments, exception specifications and default member initializers
-  re-opens it, its member bodies do not (a body is not a declaration). A class with no parsed head (a
+  re-opens it, its member bodies do not (a body is not a declaration), except the inline body of a
+  member or hidden friend declared with a placeholder return type (`auto`, `decltype(auto)`, `-> auto`,
+  `operator auto`, a member function template's included), whose deduction decides the member's
+  declared type: each such body replays under the re-opened extent (WP-5055 r3), and a body of a
+  member whose return type is written stays outside it. A class with no parsed head (a
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
-  through the completion link (X3) or the walk, a trait or not. Reads made by a declaration at namespace
-  scope are not covered (a known gap). A
+  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
+  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
+  charges when the class, one accounted through its declaration extent (a non-template class, an
+  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
+  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
+  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
+  definition (a class template's non-dependent member alias template or typedef), which are in no
+  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
+  linked. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

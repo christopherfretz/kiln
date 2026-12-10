@@ -726,6 +726,7 @@ impl Sema<'_, '_> {
         };
         if let Some(k) = alias_key {
             self.key_scope_defer_parent(k, parent);
+            self.link_member_alias_class(tmpl);
         }
         // Names in the aliased type are looked up from the alias's own
         // context, not from the use ([temp.res.general]/1): `f<int>(t)`

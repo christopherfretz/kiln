@@ -30,8 +30,10 @@
    memoized per class (pure in subobjects + `extent_miss`; none under an open extent; a memoized clean class entering
    `extent_miss` drops all clean answers). A class no extent of its own covers is accounted like a specialization with no
    arguments: a declaration extent from its head (before the base clause) through its completion at `}`, re-opened for its
-   late default arguments, exception specifications and default member initializers, not its bodies; a class with no parsed
-   head opens it at `}`; misses → `extent_miss`, observed (a nested class charges its enclosing one). Debug builds under verification audit each evaluation: a class definition
+   late default arguments, exception specifications and default member initializers, not its bodies (except the body of a
+   member with a placeholder return type, whose deduction decides its type: WP-5055 r3); a class with no parsed
+   head opens it at `}`; misses → `extent_miss`, observed (a nested class charges its enclosing one). A member alias
+   template's key links its class (X3) when it opens, for a class with a declaration extent (not an instantiation). Debug builds under verification audit each evaluation: a class definition
    looked up outside the read set's subobject closure, the classes being defined and the extents it opened charges (identity
    and bookkeeping lookups run under `audit_quiet`).
  M3 lazy member extents: `begin_member_extent`/`end_member_extent` around member facts computed lazily outside the class extent:

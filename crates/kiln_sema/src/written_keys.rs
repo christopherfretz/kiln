@@ -5025,7 +5025,63 @@ impl Sema<'_, '_> {
         self.key_scopes.late_part_extents.push(me);
     }
 
-    /// Ends the extent [`Self::act_on_start_late_member_parts`] opened.
+    /// Re-opens the extent of class `r` for the replay of the inline body
+    /// of member or hidden friend `f` when `f` is declared with a
+    /// placeholder return type (`auto`, `decltype(auto)`, `operator auto`;
+    /// spec/ast.md §18.14.11, WP-5055 r3 F6): the body's deduction decides
+    /// the member's declared type, so a miss in it is a miss of the class's
+    /// declarations. A body of a member with a written return type stays
+    /// outside the extent. Paired with
+    /// [`Self::act_on_finish_late_member_parts`].
+    pub fn act_on_start_late_member_body(&mut self, r: DeclId, f: DeclId) {
+        let me = if self.declared_with_placeholder_return(f) {
+            self.begin_class_extent(r)
+        } else {
+            None
+        };
+        self.key_scopes.late_part_extents.push(me);
+    }
+
+    /// X3 for a member alias template (spec/ast.md §18.14.11, WP-5055 r3
+    /// F7): the alias `tmpl`'s aliased type is one of its class's
+    /// declarations, read by every substitution of the alias, so the alias
+    /// key consults the bit of a class accounted through its declaration
+    /// extent (a non-template class, an explicit specialization). A class
+    /// still under an open extent of its own reads as missed iff that
+    /// extent has already missed (A4). A member alias template of an
+    /// instantiated class is not linked (a known gap: its class's bit is
+    /// class-wide), nor is a non-dependent read of a class template's
+    /// definition, which is in no extent.
+    pub(crate) fn link_member_alias_class(&mut self, tmpl: DeclId) {
+        if !self.extent_events_recorded() {
+            return;
+        }
+        let Some(ctx) = self.ast.decls.get(tmpl).ctx() else { return };
+        let declared = match self.ast.spec_info(ctx) {
+            Some((_, i)) => i.kind == SpecKind::ExplicitSpecialization,
+            None => self.ast.instantiated_from(ctx).is_none(),
+        };
+        if !declared
+            || !matches!(
+                self.kind_of(ctx),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+            || self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let c = self.ast.first(ctx);
+        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == c) {
+            Some(e) => e.missed,
+            None => self.templ.extent_miss.contains(&c),
+        };
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Ends the extent [`Self::act_on_start_late_member_parts`] or
+    /// [`Self::act_on_start_late_member_body`] opened.
     pub fn act_on_finish_late_member_parts(&mut self, r: DeclId) {
         if let Some(me) = self.key_scopes.late_part_extents.pop() {
             self.end_class_extent(me, r);

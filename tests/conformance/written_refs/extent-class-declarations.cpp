@@ -10,10 +10,10 @@
 // sibling class's typedef, a local class and each late part that reads a
 // missed specialization puts the class in `extent_miss`, so every key that
 // reads the class charges, a trait (its read set) or not (the completion
-// link). The same shapes over clean classes stay complete. The last rows
-// are known gaps (`unaccounted=0` while the value flips): reads made by a
-// namespace-scope declaration and an initialization whose constructor
-// choice is a base query.
+// link). The same shapes over clean classes stay complete. Section 4 adds
+// placeholder-return member bodies and member alias templates. Known gaps
+// (`unaccounted=0` while the value flips) end sections 3 and 4: namespace
+// scope, base-query initializations, a class template's definition.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-declarations.refs
@@ -164,3 +164,96 @@ template <class T> using A58 = IC<int, v58<T>.v>;
 template <class T> using A58b = IC<int, v58b<T>.v>;
 using g4 = A58<Hold>;
 using g5 = A58b<Hold>;
+
+// 4. Placeholder return types and member alias templates (r3). The inline
+//    body of a member declared with a placeholder return type (`auto`,
+//    `decltype(auto)`, `-> auto`, `operator auto`, a hidden friend, a
+//    member function template) decides the member's declared type: it
+//    replays under the class's re-opened extent, in a nested and a local
+//    class too. The key of a member alias template consults its class's
+//    bit: a non-template class's or an explicit specialization's.
+template <class T> using RetG = decltype(((T *)0)->g(0));
+template <class T> using AdlH = decltype(adl_h(T{}));
+template <class T> using MAT = typename T::template mty<int>;
+template <class T> using MATC = typename T::template mtyc<int>;
+struct DC { operator auto() const { return TrB<long>::type{}; } };
+using q1 = Conv<DC, Meta>;
+struct DR { auto f() const { return TrB<long>::type{}; } };
+using q2 = Ret<DR>;
+struct DD2 { decltype(auto) f() const { return TrB<long>::type{}; } };
+using q3 = Ret<DD2>;
+struct DTA { auto f() const -> auto { return TrB<long>::type{}; } };
+using q4 = Ret<DTA>;
+struct HF { friend auto adl_h(HF) { return TrB<long>::type{}; } };
+using q5 = AdlH<HF>;
+struct DTm { template <class U> auto g(U) const { return TrB<long>::type{}; } };
+using q6 = RetG<DTm>;
+struct ON { struct IN2 { auto f() const { return TrB<long>::type{}; } }; };
+using q7 = Ret<ON::IN2>;
+inline auto ld() {
+  struct LD { auto f() const { return TrB<long>::type{}; } };
+  return LD{};
+}
+using q8 = Ret<decltype(ld())>;
+struct MA { template <class U> using mty = TrB<long>::type; };
+using q9 = MA::mty<int>;
+using q10 = MAT<MA>;
+template <class T> struct XS;
+template <> struct XS<int> { template <class U> using xty = TrB<long>::type; };
+using q11 = XS<int>::xty<int>;
+// Complete: the clean twins, and a replayed body of a member whose return
+// type is written (`Meta`, `-> Meta`, a lambda's deduction inside it).
+struct DCC { operator auto() const { return TrBC<long>::type{}; } };
+using cq1 = Conv<DCC, Meta>;
+struct DRC { auto f() const { return TrBC<long>::type{}; } };
+using cq2 = Ret<DRC>;
+struct DD2C { decltype(auto) f() const { return TrBC<long>::type{}; } };
+using cq3 = Ret<DD2C>;
+struct DTAC { auto f() const -> auto { return TrBC<long>::type{}; } };
+using cq4 = Ret<DTAC>;
+struct HFC { friend auto adl_h(HFC) { return TrBC<long>::type{}; } };
+using cq5 = AdlH<HFC>;
+struct DTmC { template <class U> auto g(U) const { return TrBC<long>::type{}; } };
+using cq6 = RetG<DTmC>;
+struct ONC { struct IN2C { auto f() const { return TrBC<long>::type{}; } }; };
+using cq7 = Ret<ONC::IN2C>;
+inline auto ldc() {
+  struct LDC { auto f() const { return TrBC<long>::type{}; } };
+  return LDC{};
+}
+using cq8 = Ret<decltype(ldc())>;
+struct MAC { template <class U> using mtyc = TrBC<long>::type; };
+using cq9 = MAC::mtyc<int>;
+using cq10 = MATC<MAC>;
+template <class T> struct XSC;
+template <> struct XSC<int> { template <class U> using xtyc = TrBC<long>::type; };
+using cq11 = XSC<int>::xtyc<int>;
+struct DN { Meta f() const { (void)TrB<long>::type{}; return {}; } };
+using cq12 = Ret<DN>;
+struct DTN { auto f() const -> Meta { (void)TrB<long>::type{}; return {}; } };
+using cq13 = Ret<DTN>;
+struct DLm {
+  int f() const {
+    auto l = [] { return TrB<long>::type{}; };
+    (void)l;
+    return 0;
+  }
+};
+using cq14 = Ret<DLm>;
+// Known gaps (`unaccounted=0` while the value flips): an out-of-line
+// definition of a placeholder member and a namespace-scope alias template
+// (namespace-scope declarations); a class template's non-dependent member
+// alias template and member typedef (read at the template's definition, in
+// no extent); a member alias template of an implicit instantiation (its
+// class's bit is not linked: it is class-wide).
+struct DS { auto f() const; };
+auto DS::f() const { return TrB<long>::type{}; }
+using gq1 = Ret<DS>;
+template <class U> using NG = TrB<long>::type;
+using gq2 = NG<int>;
+template <class T> struct MTq { template <class U> using mtq = TrB<long>::type; };
+using gq3 = MTq<int>::mtq<int>;
+template <class T> struct MX { using type = TrB<long>::type; };
+using gq4 = MemT<MX<int>>;
+template <class T> struct MD { template <class U> using mdty = typename TrB<T>::type; };
+using gq5 = MD<long>::mdty<int>;
