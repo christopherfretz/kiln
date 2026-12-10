@@ -13258,11 +13258,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
   charges when the class, one accounted through its declaration extent (a non-template class, an
   explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
-  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
-  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
-  definition (a class template's non-dependent member alias template or typedef), which are in no
-  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
-  linked. A
+  extent has already missed. A declaration at namespace scope is accounted the same way, through an
+  extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
+  decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
+  its own, each declaration in it is) and is kept through its declarators and initializers. A function
+  body is suspended out of it unless the function's return type is a placeholder (the body's deduction
+  decides the declared type) or the function is a `constexpr` or `consteval` function the declaration
+  declares (a constant evaluation reads its body); a member body replayed at the end of a class declared
+  there is the class's. A miss puts what the declaration declares in `extent_miss`: a variable, a
+  function (an out-of-line member definition's member, a deduction guide), a typedef or alias, an
+  enumeration, a concept, a function, variable or alias template, or an explicit specialization; not a
+  class or class template (accounted through its own extents), an implicit declaration or an
+  instantiation. A simple-declaration's decl-specifiers are read by each declarator, and a declarator's
+  own part (its declarator and initializer) charges that declarator alone; a miss in the initializer
+  alone is dropped for a variable whose type is written, complete, not `const` and not a reference, and
+  which is not `constexpr`, since no constant expression reads its value. A use charges where it names
+  such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
+  an overload candidate, a concept-id, an alias template-id): an enumerator reads its enumeration (whose
+  range gives its promoted type), and a specialization reads its template. A substitution key of such a
+  template (an alias template's pattern, a concept's constraint, any key kind) opens charged, since every
+  substitution reads the pattern's definition-time reads, and a function or variable specialization's
+  declaration extent reads its template's bit. A closure type's extent opens at the lambda's introducer
+  and is kept through its lambda-declarator and, for a deduced return type, its body, so a key that
+  calls the closure charges through the completion link when its return type read a missed
+  specialization; a body under a written return type is not the closure's declaration. The bits are
+  carried by `extent_miss`, so the accounts do not depend on order, PCH or module images. An overload set
+  with a missed member charges every call that considers it (its signature is read for viability).
+  Not covered (known gaps): non-dependent reads in a template's definition (a class template's
+  non-dependent member alias template or typedef), which are in no extent, and a member alias template
+  of an implicitly instantiated class, whose class-wide bit is not linked. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
