@@ -52,6 +52,7 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
             | SubstKind::PartialMatch
             | SubstKind::DefaultArg
             | SubstKind::NttpType
+            | SubstKind::BaseClause
     )
 }
 
@@ -116,7 +117,7 @@ const PURITY_STEP_LIMIT: u32 = 4096;
 #[derive(Debug, Default)]
 struct PurityCache {
     partials_count: usize,
-    base_class: FxHashMap<DeclId, bool>,
+    pattern_base_impure: FxHashMap<DeclId, bool>,
     dep_type: FxHashMap<QualType, bool>,
     class_template: FxHashMap<DeclId, bool>,
     template_member: FxHashMap<(DeclId, Symbol), bool>,
@@ -126,7 +127,7 @@ impl PurityCache {
     fn sync(&mut self, partials_count: usize) {
         if self.partials_count != partials_count {
             self.partials_count = partials_count;
-            self.base_class.clear();
+            self.pattern_base_impure.clear();
             self.dep_type.clear();
             self.class_template.clear();
             self.template_member.clear();
@@ -139,7 +140,6 @@ impl PurityCache {
 struct PurityWalk {
     steps: u32,
     tainted: bool,
-    active_classes: FxHashSet<DeclId>,
     active_dep_types: FxHashSet<QualType>,
     active_class_templates: FxHashSet<DeclId>,
     active_template_members: FxHashSet<(DeclId, Symbol)>,
@@ -335,6 +335,19 @@ pub(crate) struct CarriedLookupCheck {
     pub(crate) node_id: u32,
     pub(crate) bound: u32,
     pub(crate) recorded: u32,
+}
+
+/// A failed deduction or partial specialization match that is neither
+/// committed as a key nor charged to an enclosing key (verifier-only,
+/// WP-4979).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DroppedAttempt {
+    /// `Deduction` or `PartialMatch`.
+    pub(crate) kind: SubstKind,
+    /// The function template or partial specialization (first declaration).
+    pub(crate) template: DeclId,
+    /// Where the attempt was made.
+    pub(crate) loc: Loc,
 }
 
 #[derive(Debug)]
@@ -572,6 +585,11 @@ pub(crate) struct KeyScopes {
     /// Verifier-only set of `(first(spec), at)` `SpecMiss` entries emitted outside
     /// discarded attempts (WP-4670 PR 5).
     pub(crate) non_attempt_spec_misses: Option<FxHashSet<(DeclId, Loc)>>,
+    /// Verifier-only ledger of failed function template deductions and
+    /// partial specialization matches that buffered evidence but lost their
+    /// key to a recording gap and had no enclosing key to charge (WP-4979):
+    /// the attempt is lost.
+    pub(crate) dropped_attempts: Option<Vec<DroppedAttempt>>,
     /// Verifier-only shadow mismatches on `Skip` repeats of committed failed keys
     /// (WP-4670 PR 5; reported without failing valid code).
     pub(crate) shadow_failed_repeats: Vec<ShadowFailedRepeat>,
@@ -1127,6 +1145,7 @@ impl Sema<'_, '_> {
         self.key_scopes.errored_substitutions = verify.then(Default::default);
         self.key_scopes.failed_attempts = verify.then(Vec::new);
         self.key_scopes.non_attempt_spec_misses = verify.then(FxHashSet::default);
+        self.key_scopes.dropped_attempts = verify.then(Vec::new);
         if !verify {
             self.key_scopes.shadow_failed_repeats.clear();
         }
@@ -1450,6 +1469,36 @@ impl Sema<'_, '_> {
             .scopes
             .get(id.0 as usize)
             .is_some_and(|s| !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
+    }
+
+    /// Whether open scope `id` can lose its key only to a recording gap
+    /// (WP-4979): it buffered evidence, and none of the reasons that make an
+    /// attempt's result unfit for a key applies — a new closure (`!stable`),
+    /// a diagnosed error, the instantiation depth limit, dependent `args`, a
+    /// shadow replay, or the attempt-key table limit (§18.14.12). Such an
+    /// attempt that still commits no key must charge its caller.
+    pub(crate) fn key_scope_droppable(
+        &self,
+        id: KeyScopeId,
+        stable: bool,
+        args: Option<ArgListId>,
+    ) -> bool {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
+        let dependent = args.is_some_and(|a| {
+            self.ast
+                .types
+                .arg_list_flags(a)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        });
+        has_evidence
+            && stable
+            && !dependent
+            && !s.shadow_dependent
+            && !self.inst.fatal
+            && self.diags.error_count() == s.errors
+            && self.key_scopes.shadow_alias_replays == 0
+            && !self.ast.written_refs.subst_attempt_limit_reached()
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -3434,16 +3483,25 @@ impl Sema<'_, '_> {
     }
 
     /// Resolving a name records its binding. Getting the result used by
-    /// this constraint can still require a separate substitution.
-    fn binding_may_need_other_lookup(
+    /// this constraint can still require a separate substitution. Pure
+    /// base-specifier chains need no extra evidence; non-pure dependent
+    /// base-clauses delegate to their committed `BaseClause` key(s) in `delegs`,
+    /// failing closed (`true` = charge miss) when any non-pure base lacks a
+    /// committed account or when the entity has an impure dependent initializer
+    /// (WP-4696, WP-4986).
+    fn binding_needs_miss_or_base_delegations(
         &self,
         entity: DeclId,
         naming_class: Option<DeclId>,
         cache: &mut PurityCache,
+        delegs: &mut Vec<SubstDelegation>,
     ) -> bool {
-        self.has_dependent_initializer(entity)
-            || naming_class
-                .is_some_and(|class| self.lookup_may_need_dependent_base(class, entity, cache))
+        if self.has_dependent_initializer(entity) {
+            return true;
+        }
+        naming_class.is_some_and(|class| {
+            self.collect_base_clause_delegations(class, entity, cache, delegs).is_err()
+        })
     }
 
     fn binding_uses_incomplete_partial(
@@ -3559,17 +3617,29 @@ impl Sema<'_, '_> {
         }
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         let missed = self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
                 && self.ast.first(row.spec) == template
                 && row.entity.is_some_and(|d| {
-                    self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                    self.binding_needs_miss_or_base_delegations(
+                        d,
+                        row.naming_class,
+                        &mut cache,
+                        &mut delegs,
+                    ) || self.binding_uses_incomplete_partial(d, row.naming_class)
                 })
         });
         self.key_scopes.purity_cache = cache;
         if missed {
             self.key_scopes.scopes[index].misses = 1;
+        } else {
+            let scope = &mut self.key_scopes.scopes[index];
+            for d in delegs {
+                if !scope.delegations.contains(&d) {
+                    scope.delegations.push(d);
+                }
+            }
         }
     }
 
@@ -4299,93 +4369,176 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Canonical `(template, args)` identity for a `SubstKind::BaseClause` key
+    /// of concrete class instantiation `spec` (primary/partial class template
+    /// specialization, member class template specialization, or depth-0 member
+    /// class of a class template specialization; WP-4986).
+    pub(crate) fn base_clause_key_identity(&self, spec: DeclId) -> Option<(DeclId, ArgListId)> {
+        let ast = &self.ast;
+        if ast.decls.get(spec).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        if let Some((_, info)) = ast.spec_info(spec) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return None;
+            }
+            let args = ast.types.canonical_args(info.args);
+            if ast.types.arg_list_flags(args).intersects(dep) {
+                return None;
+            }
+            return Some((ast.first(info.template), args));
+        }
+        let pat = ast.instantiated_from(spec).filter(|&p| p != spec)?;
+        let parent = ast.decls.get(spec).ctx()?;
+        if self.kind_of(parent) != DeclKind::CXXRecord {
+            return None;
+        }
+        let (_, pinfo) = ast.spec_info(parent)?;
+        if pinfo.kind == SpecKind::ExplicitSpecialization
+            || ast.instantiated_from(pinfo.template).is_some()
+        {
+            return None;
+        }
+        let args = ast.types.canonical_args(pinfo.args);
+        if ast.types.arg_list_flags(args).intersects(dep) {
+            return None;
+        }
+        Some((ast.first(pat), args))
+    }
+
+    /// Whether pattern class definition `def` has at least one base-specifier
+    /// that is not provably pure (and therefore warrants a `BaseClause` key
+    /// when instantiated; WP-4986).
+    pub(crate) fn def_has_non_pure_dependent_base(&mut self, def: DeclId) -> bool {
+        if !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let mut walk = PurityWalk::default();
+        let impure = self.pattern_has_non_pure_base(def, &mut cache, &mut walk) || walk.tainted;
+        self.key_scopes.purity_cache = cache;
+        impure
+    }
+
+    fn pattern_has_non_pure_base(
+        &self,
+        pat_def: DeclId,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if let Some(&cached) = cache.pattern_base_impure.get(&pat_def) {
+            return cached;
+        }
+        let ast = &self.ast;
+        if !ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let saved_tainted = walk.tainted;
+        walk.tainted = false;
+        if !ast.decls.record(pat_def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
+            walk.tainted = true;
+        }
+        let impure = ast.decls.bases(pat_def, &ast.lists).any(|base| {
+            base.pack_expansion
+                || (self.is_dependent_type(base.ty)
+                    && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
+        });
+        let sub_tainted = walk.tainted;
+        walk.tainted |= saved_tainted;
+        if !sub_tainted {
+            cache.pattern_base_impure.insert(pat_def, impure);
+        }
+        impure
+    }
+
     /// The inherited declaration is known now, but its selection can
-    /// depend on a base-specifier substituted outside the key.
-    fn lookup_may_need_dependent_base(
+    /// depend on a base-specifier substituted outside the key. Pure base
+    /// chains need no delegation; non-pure dependent bases delegate to their
+    /// committed `BaseClause` keys in `out`, or return `Err(())` to fail closed.
+    fn collect_base_clause_delegations(
         &self,
         class: DeclId,
         entity: DeclId,
         cache: &mut PurityCache,
-    ) -> bool {
-        let Some(owner) = self.decl_class_owner(entity) else { return false };
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let Some(owner) = self.decl_class_owner(entity) else { return Ok(()) };
         if self.ast.first(class) == self.ast.first(owner) {
-            return false;
+            return Ok(());
         }
         let mut walk = PurityWalk::default();
-        self.class_bases_may_need_other_lookup(class, 0, cache, &mut walk)
+        let mut visited = FxHashSet::default();
+        self.walk_base_clause_delegations(class, 0, cache, &mut walk, &mut visited, out)
     }
 
-    fn class_bases_may_need_other_lookup(
+    fn walk_base_clause_delegations(
         &self,
         class: DeclId,
         depth: u32,
         cache: &mut PurityCache,
         walk: &mut PurityWalk,
-    ) -> bool {
-        if let Some(&cached) = cache.base_class.get(&class) {
-            return cached;
+        visited: &mut FxHashSet<DeclId>,
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let ast = &self.ast;
+        if !visited.insert(ast.first(class)) {
+            return Ok(());
         }
         if depth > 32 || !walk.tick() {
-            walk.tainted = true;
-            return true;
+            return Err(());
         }
-        let ast = &self.ast;
         let Some(def) = ast.definition(class) else {
-            walk.tainted = true;
-            return false;
+            return Ok(());
         };
-        if !walk.active_classes.insert(class) {
-            walk.tainted = true;
-            return true;
-        }
-        let saved_tainted = walk.tainted;
-        walk.tainted = false;
         if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
-            walk.tainted = true;
+            return Err(());
         }
-        let needs_lookup = (|| {
-            let mut cur = class;
-            loop {
-                if let Some(pat_def) = ast.definition(cur)
-                    && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
-                {
-                    if !ast
-                        .decls
-                        .record(pat_def)
-                        .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
-                    {
-                        walk.tainted = true;
-                    }
-                    for base in ast.decls.bases(pat_def, &ast.lists) {
-                        if base.pack_expansion
-                            || (self.is_dependent_type(base.ty)
-                                && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
-                        {
-                            return true;
-                        }
-                    }
-                }
-                let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+        if depth > 0 && self.accepted_partial_has_miss(class) {
+            return Err(());
+        }
+        let mut needs_key = false;
+        let mut cur = class;
+        loop {
+            if let Some(pat_def) = ast.definition(cur)
+                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+            {
+                let saved_tainted = walk.tainted;
+                walk.tainted = false;
+                let impure = self.pattern_has_non_pure_base(pat_def, cache, walk);
+                let tainted = walk.tainted;
+                walk.tainted |= saved_tainted;
+                if impure || tainted {
+                    needs_key = true;
                     break;
-                };
-                cur = pattern;
-            }
-            for base in ast.decls.bases(def, &ast.lists) {
-                if let Some(base_rec) = ast.types.as_record(base.ty)
-                    && self.class_bases_may_need_other_lookup(base_rec, depth + 1, cache, walk)
-                {
-                    return true;
                 }
             }
-            false
-        })();
-        walk.active_classes.remove(&class);
-        let sub_tainted = walk.tainted;
-        walk.tainted |= saved_tainted;
-        if !sub_tainted {
-            cache.base_class.insert(class, needs_lookup);
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            cur = pattern;
         }
-        needs_lookup
+        if needs_key {
+            let Some((template, args)) = self.base_clause_key_identity(class) else {
+                return Err(());
+            };
+            let Some(key_id) =
+                ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+            else {
+                return Err(());
+            };
+            if ast.written_refs.subst_key(key_id).unaccounted().is_none() {
+                return Err(());
+            }
+            out.push(SubstDelegation { kind: SubstKind::BaseClause, template, args, extra: 0 });
+        }
+        for base in ast.decls.bases(def, &ast.lists) {
+            if let Some(base_rec) = ast.types.as_record(base.ty) {
+                self.walk_base_clause_delegations(base_rec, depth + 1, cache, walk, visited, out)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether substituting a dependent base-specifier type cannot depend on
@@ -5214,14 +5367,27 @@ impl Sema<'_, '_> {
         s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         for row in &s.rows {
-            if row.entity.is_some_and(|d| {
-                self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-            }) {
-                s.misses = s.misses.saturating_add(1);
+            if let Some(d) = row.entity {
+                let before = delegs.len();
+                if self.binding_needs_miss_or_base_delegations(
+                    d,
+                    row.naming_class,
+                    &mut cache,
+                    &mut delegs,
+                ) {
+                    delegs.truncate(before);
+                    s.misses = s.misses.saturating_add(1);
+                }
             }
         }
         self.key_scopes.purity_cache = cache;
+        for d in delegs {
+            if !s.delegations.contains(&d) {
+                s.delegations.push(d);
+            }
+        }
         if s.misses == 0
             && s.rows.iter().any(|row| {
                 row.entity
@@ -5959,6 +6125,28 @@ impl Sema<'_, '_> {
         })?;
         let id = KeyScopeId(u32::try_from(index).ok()?);
         self.key_scope_records(id).then(|| self.key_scope_mark_for(id))
+    }
+
+    /// A failed `kind` attempt (`Deduction` or `PartialMatch`) of
+    /// `template` at `loc` buffered evidence but lost its key to a recording
+    /// gap (§18.14.12): its caller's answer depends on a run nobody can read, so
+    /// the caller is charged a miss. With no recording caller the attempt is
+    /// lost, a verifier fault (WP-4979).
+    pub(crate) fn note_dropped_attempt(
+        &mut self,
+        kind: SubstKind,
+        template: DeclId,
+        caller: Option<KeyScopeMark>,
+        loc: Loc,
+    ) {
+        let charged = caller.is_some_and(|m| {
+            self.key_scopes.scopes.get(m.index as usize).is_some_and(|s| s.serial == m.serial)
+                && self.key_scope_records(KeyScopeId(m.index))
+        });
+        self.note_rejected_deduction_miss(caller);
+        if !charged && let Some(v) = &mut self.key_scopes.dropped_attempts {
+            v.push(DroppedAttempt { kind, template, loc });
+        }
     }
 
     /// The rejected deduction's evidence cannot commit with its own key.
@@ -7290,6 +7478,68 @@ mod tests {
                 extra: unit.raw(),
             };
             assert!(!s.is_errored_written_substitution(Some(other)));
+        });
+    }
+
+    /// WP-4979: a failed deduction or partial match that reached written
+    /// names but committed no key must be charged to a recording enclosing
+    /// key. With no caller (the old behaviour for a failure inside a qualified
+    /// dependent template-id) the verifier fails; a recording caller is
+    /// charged one miss instead and the verifier stays quiet.
+    #[test]
+    fn verifies_dropped_attempts_are_charged() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("d.cpp", "f(1);".to_owned()).unwrap();
+            let loc = s.diags.sm().loc(f, 0);
+            let loc2 = s.diags.sm().loc(f, 2);
+            let ft = dummy_fn_template(s, 1);
+            s.set_verify_written_substitutions(true);
+
+            // Neither committed nor charged: both kinds fault.
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, loc);
+            s.note_dropped_attempt(SubstKind::PartialMatch, ft, None, loc2);
+            s.report_written_ref_faults();
+            let diags = sink.take();
+            assert_eq!(diags.len(), 2, "expected two dropped-attempt faults: {diags:?}");
+            assert!(diags.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(diags[0].message.contains("failed deduction attempt"), "{diags:?}");
+            assert!(diags[1].message.contains("failed partial specialization match"));
+            assert!(diags.iter().all(|d| d.message.contains("charged no enclosing key")));
+
+            // A recording enclosing key is charged exactly one miss per mark.
+            s.key_scopes.dropped_attempts = Some(Vec::new());
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, ft, ft, Loc::INVALID));
+            let outer = s.key_scope_open(SubstKind::PartialMatch, ft, args, 0, Some(args)).unwrap();
+            let mark = s.key_scope_mark();
+            assert!(mark.is_some());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, loc);
+            assert_eq!(s.key_scopes.scopes[outer.0 as usize].misses, 1);
+            let _ = s.key_scope_close(outer, false);
+            s.pop_inst_frame();
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty(), "a charged caller accounts the attempt");
+
+            // A stale mark (its scope closed) charges nothing, so it faults.
+            assert!(s.key_scopes.scopes.get(outer.0 as usize).is_none());
+            s.note_dropped_attempt(SubstKind::Deduction, ft, mark, s.diags.sm().loc(f, 4));
+            assert_eq!(s.key_scopes.dropped_attempts.as_ref().map(Vec::len), Some(1));
+            s.report_written_ref_faults();
+            assert_eq!(sink.take().len(), 1, "a stale caller mark must not hide a drop");
+        });
+
+        // Outside verifier mode nothing is collected.
+        with_diagnostics(|s, sink| {
+            let ft = dummy_fn_template(s, 1);
+            s.note_dropped_attempt(SubstKind::Deduction, ft, None, Loc::INVALID);
+            assert!(s.key_scopes.dropped_attempts.is_none());
+            s.report_written_ref_faults();
+            assert!(sink.take().is_empty());
         });
     }
 

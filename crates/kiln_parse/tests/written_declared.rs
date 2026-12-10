@@ -237,11 +237,12 @@ fn check_declared(
                     ),
                     "{label}"
                 );
+                // Matched explicit instantiations (classes, functions, and
+                // variables) hold their written names on the directive's
+                // declaration (spec/ast.md §18.3, WP-5011).
+                assert_eq!(row.enclosing, Some(declared), "{label}");
                 if kind == CXXRecord {
                     assert_eq!(node.loc(), row.range.lo, "{label}");
-                    assert_eq!(row.enclosing, Some(declared), "{label}");
-                } else {
-                    assert_ne!(row.enclosing, Some(declared), "{label}");
                 }
             }
         }
@@ -256,11 +257,13 @@ fn check_declared(
             assert_eq!(node.kind(), kind, "{label}");
             assert_eq!(row.entity, Some(ast.first(declared)), "{label}");
             let (_, spec) = ast.member_spec_info(declared).expect("member specialization");
+            // Matched explicit instantiations (member classes, member
+            // functions, and static data members) hold their written names
+            // on the directive's declaration (spec/ast.md §18.3, WP-5011).
+            assert_eq!(row.enclosing, Some(declared), "{label}");
             if kind == CXXRecord {
-                assert_eq!(row.enclosing, Some(declared), "{label}");
                 assert_eq!(ast.explicit_inst_qualifiers(declared).count(), 2, "{label}");
             } else {
-                assert_ne!(row.enclosing, Some(declared), "{label}");
                 assert_eq!(spec.kind, SpecKind::ExplicitInstantiationDefinition, "{label}");
             }
         }
