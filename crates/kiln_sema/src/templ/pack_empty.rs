@@ -28,6 +28,7 @@ use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT};
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, StmtId, TemplateNameId};
 use kiln_source::Loc;
 
+use crate::Sema;
 use crate::templ::args::ArgLookup;
 use crate::templ::pack::PackName;
 use crate::templ::subst::{DeclOrPack, Substituter};
@@ -66,16 +67,16 @@ pub(crate) enum PackPrecheck {
     Run,
 }
 
-enum PackHit {
+pub(crate) enum PackHit {
     TemplateParm { depth: u16, index: u16, decl: Option<DeclId>, loc: Loc },
     LocalPack { decl: DeclId, loc: Loc },
     KeptOuter { len: u32, name: PackName, loc: Loc },
 }
 
 #[derive(Default)]
-struct PackCollector {
-    hits: Vec<PackHit>,
-    unknown: bool,
+pub(crate) struct PackCollector {
+    pub(crate) hits: Vec<PackHit>,
+    pub(crate) unknown: bool,
 }
 
 impl Substituter<'_, '_, '_> {
@@ -89,14 +90,14 @@ impl Substituter<'_, '_, '_> {
         for &pat in patterns {
             match pat {
                 PackPattern::Type(q, loc) | PackPattern::ScopedType(q, loc, _) => {
-                    self.collect_type_packs(q, loc, &mut col, 0);
+                    self.sema.collect_type_packs(q, loc, &mut col, 0);
                 }
-                PackPattern::Expr(e) => self.collect_expr_packs(e, &mut col, 0),
+                PackPattern::Expr(e) => self.sema.collect_expr_packs(e, &mut col, 0),
                 PackPattern::Nns(n, loc) | PackPattern::ScopedNns(n, loc, _) => {
-                    self.collect_nns_packs(n, loc, &mut col, 0);
+                    self.sema.collect_nns_packs(n, loc, &mut col, 0);
                 }
                 PackPattern::TemplateName(tn, loc) => {
-                    self.collect_template_name_packs(tn, loc, &mut col, 0);
+                    self.sema.collect_template_name_packs(tn, loc, &mut col, 0);
                 }
                 PackPattern::Decl(_) => {}
             }
@@ -166,9 +167,17 @@ impl Substituter<'_, '_, '_> {
             _ => PackPrecheck::Run,
         }
     }
+}
 
+impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)]
-    fn collect_type_packs(&self, q: QualType, loc: Loc, col: &mut PackCollector, depth: u32) {
+    pub(crate) fn collect_type_packs(
+        &self,
+        q: QualType,
+        loc: Loc,
+        col: &mut PackCollector,
+        depth: u32,
+    ) {
         if col.unknown {
             return;
         }
@@ -176,10 +185,10 @@ impl Substituter<'_, '_, '_> {
             col.unknown = true;
             return;
         }
-        if !self.sema.has_unexpanded_pack(q) {
+        if !self.has_unexpanded_pack(q) {
             return;
         }
-        let t = &self.sema.ast.types;
+        let t = &self.ast.types;
         let d = depth + 1;
         match t.view(q.ty()) {
             // Inner `PackExpansion` expands its own packs.
@@ -192,7 +201,7 @@ impl Substituter<'_, '_, '_> {
                 col.unknown = true;
             }
             TypeView::TemplateTypeParm(decl) => {
-                if let Some(info) = self.sema.ast.template_parm(decl)
+                if let Some(info) = self.ast.template_parm(decl)
                     && info.pack
                 {
                     col.hits.push(PackHit::TemplateParm {
@@ -310,7 +319,7 @@ impl Substituter<'_, '_, '_> {
                 self.collect_arg_list_packs(args, loc, col, d);
                 if alias
                     && let Some(u) = underlying
-                    && self.sema.has_unexpanded_pack(u)
+                    && self.has_unexpanded_pack(u)
                 {
                     self.collect_type_packs(u, loc, col, d);
                 }
@@ -347,8 +356,8 @@ impl Substituter<'_, '_, '_> {
                     return;
                 }
                 if let Some(c) = concept
-                    && self.sema.is_pack_decl(c)
-                    && let Some(info) = self.sema.ast.template_parm(c)
+                    && self.is_pack_decl(c)
+                    && let Some(info) = self.ast.template_parm(c)
                 {
                     col.hits.push(PackHit::TemplateParm {
                         depth: info.depth,
@@ -376,14 +385,14 @@ impl Substituter<'_, '_, '_> {
     fn collect_operand_packs(&self, op: ExprOperand, col: &mut PackCollector, depth: u32) {
         match op {
             ExprOperand::Expr(e) => self.collect_expr_packs(e, col, depth),
-            ExprOperand::Profile(pr) => match self.sema.ast.types.profile_expr(pr) {
+            ExprOperand::Profile(pr) => match self.ast.types.profile_expr(pr) {
                 Some(e) => self.collect_expr_packs(e, col, depth),
                 None => col.unknown = true,
             },
         }
     }
 
-    fn collect_template_name_packs(
+    pub(crate) fn collect_template_name_packs(
         &self,
         tn: TemplateNameId,
         loc: Loc,
@@ -398,10 +407,10 @@ impl Substituter<'_, '_, '_> {
             return;
         }
         let d = depth + 1;
-        match self.sema.ast.types.template_name_view(tn) {
+        match self.ast.types.template_name_view(tn) {
             TemplateName::Template(decl) => {
-                if self.sema.is_pack_decl(decl)
-                    && let Some(info) = self.sema.ast.template_parm(decl)
+                if self.is_pack_decl(decl)
+                    && let Some(info) = self.ast.template_parm(decl)
                 {
                     col.hits.push(PackHit::TemplateParm {
                         depth: info.depth,
@@ -443,7 +452,7 @@ impl Substituter<'_, '_, '_> {
                 self.collect_template_name_packs(replacement, loc, col, d);
             }
             TemplateName::SubstTemplateTemplateParmPack { args, .. } => {
-                let len = u32::try_from(self.sema.ast.types.args(args).len()).unwrap_or(u32::MAX);
+                let len = u32::try_from(self.ast.types.args(args).len()).unwrap_or(u32::MAX);
                 col.hits.push(PackHit::KeptOuter { len, name: PackName::outer(), loc });
             }
             TemplateName::Using { underlying, .. } => {
@@ -457,7 +466,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     fn collect_arg_list_packs(&self, l: ArgListId, loc: Loc, col: &mut PackCollector, depth: u32) {
-        for &a in self.sema.ast.types.args(l) {
+        for &a in self.ast.types.args(l) {
             self.collect_arg_packs(a, loc, col, depth);
             if col.unknown {
                 return;
@@ -494,7 +503,7 @@ impl Substituter<'_, '_, '_> {
             col.unknown = true;
             return;
         }
-        let t = &self.sema.ast.types;
+        let t = &self.ast.types;
         if !t.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK) {
             return;
         }
@@ -517,7 +526,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     fn collect_name_packs(&self, name: DeclName, loc: Loc, col: &mut PackCollector, depth: u32) {
-        match self.sema.ast.names.view(name) {
+        match self.ast.names.view(name) {
             DeclNameView::Conversion(t) => self.collect_type_packs(t, loc, col, depth + 1),
             DeclNameView::Constructor(t) | DeclNameView::Destructor(t) => {
                 self.collect_type_packs(QualType::unqual(t), loc, col, depth + 1);
@@ -531,7 +540,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn collect_expr_packs(&self, e: ExprId, col: &mut PackCollector, depth: u32) {
+    pub(crate) fn collect_expr_packs(&self, e: ExprId, col: &mut PackCollector, depth: u32) {
         if col.unknown {
             return;
         }
@@ -539,7 +548,7 @@ impl Substituter<'_, '_, '_> {
             col.unknown = true;
             return;
         }
-        let ex = &self.sema.ast.exprs;
+        let ex = &self.ast.exprs;
         let n = ex.get(e);
         if !n.deps().contains(ExprDeps::UNEXPANDED_PACK) {
             return;
@@ -570,19 +579,16 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::SubstNonTypeTemplateParmPackExpr => {
                 let l = ex.subst_pack_args(e);
-                let len = u32::try_from(self.sema.ast.types.args(l).len()).unwrap_or(u32::MAX);
+                let len = u32::try_from(self.ast.types.args(l).len()).unwrap_or(u32::MAX);
                 col.hits.push(PackHit::KeptOuter { len, name: PackName::outer(), loc });
                 return;
             }
             ExprKind::FunctionParmPackExpr => {
                 let decl = ex.parm_pack_parameter(e);
                 let l = ex.parm_pack_params(e);
-                let len = u32::try_from(self.sema.ast.lists.len(l)).unwrap_or(u32::MAX);
-                let name = PackName {
-                    name: self.sema.decl_name(decl),
-                    outer: true,
-                    ..PackName::default()
-                };
+                let len = u32::try_from(self.ast.lists.len(l)).unwrap_or(u32::MAX);
+                let name =
+                    PackName { name: self.decl_name(decl), outer: true, ..PackName::default() };
                 col.hits.push(PackHit::KeptOuter { len, name, loc });
                 return;
             }
@@ -596,8 +602,8 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::DeclRefExpr => {
                 let decl = ex.decl(e);
-                if self.sema.is_pack_decl(decl) {
-                    if let Some(info) = self.sema.ast.template_parm(decl) {
+                if self.is_pack_decl(decl) {
+                    if let Some(info) = self.ast.template_parm(decl) {
                         col.hits.push(PackHit::TemplateParm {
                             depth: info.depth,
                             index: info.index,
@@ -611,8 +617,8 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::ConceptSpecializationExpr => {
                 if let Some(decl) = DeclId::from_raw(n.a())
-                    && self.sema.is_pack_decl(decl)
-                    && let Some(info) = self.sema.ast.template_parm(decl)
+                    && self.is_pack_decl(decl)
+                    && let Some(info) = self.ast.template_parm(decl)
                 {
                     col.hits.push(PackHit::TemplateParm {
                         depth: info.depth,
@@ -626,9 +632,9 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             ExprKind::UnresolvedLookupExpr => {
-                if let Some(decl) = self.sema.var_ttp_ref(e)
-                    && self.sema.is_pack_decl(decl)
-                    && let Some(info) = self.sema.ast.template_parm(decl)
+                if let Some(decl) = self.var_ttp_ref(e)
+                    && self.is_pack_decl(decl)
+                    && let Some(info) = self.ast.template_parm(decl)
                 {
                     col.hits.push(PackHit::TemplateParm {
                         depth: info.depth,
@@ -643,12 +649,12 @@ impl Substituter<'_, '_, '_> {
                     self.collect_nns_packs(q, loc, col, d);
                 }
                 if ex.conv_written_type(e).is_none() {
-                    self.collect_name_packs(self.sema.ast.dependent_scope_ref_name(e), loc, col, d);
+                    self.collect_name_packs(self.ast.dependent_scope_ref_name(e), loc, col, d);
                 }
             }
             ExprKind::CXXDependentScopeMemberExpr => {
                 if ex.conv_written_type(e).is_none() {
-                    self.collect_name_packs(self.sema.ast.dependent_member_name(e), loc, col, d);
+                    self.collect_name_packs(self.ast.dependent_member_name(e), loc, col, d);
                 }
             }
             ExprKind::CXXPseudoDestructorExpr => {
@@ -668,7 +674,7 @@ impl Substituter<'_, '_, '_> {
                 }
             }
             ExprKind::TypeTraitExpr => {
-                for t in self.sema.ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
+                for t in self.ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
                     self.collect_type_packs(t, loc, col, d);
                 }
             }
@@ -692,7 +698,7 @@ impl Substituter<'_, '_, '_> {
                 self.collect_type_packs(ex.va_arg(e).1, loc, col, d);
             }
             ExprKind::GenericSelectionExpr => {
-                let lists = &self.sema.ast.lists;
+                let lists = &self.ast.lists;
                 if let GenericControl::Type(t, _) = ex.generic_control(e, lists) {
                     self.collect_type_packs(t, loc, col, d);
                 }
@@ -705,8 +711,8 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXReflectExpr => match ex.reflect_operand(e) {
                 Reflectee::Type(t) => self.collect_type_packs(t, loc, col, d),
                 Reflectee::Decl(decl) => {
-                    if self.sema.is_pack_decl(decl) {
-                        if let Some(info) = self.sema.ast.template_parm(decl) {
+                    if self.is_pack_decl(decl) {
+                        if let Some(info) = self.ast.template_parm(decl) {
                             col.hits.push(PackHit::TemplateParm {
                                 depth: info.depth,
                                 index: info.index,
@@ -722,13 +728,13 @@ impl Substituter<'_, '_, '_> {
                 _ => {}
             },
             ExprKind::RequiresExpr => {
-                let Some(rq) = self.sema.ast.requires_of(e) else { return };
-                for p in self.sema.ast.lists.iter::<DeclId>(rq.params) {
-                    if let Some(t) = self.sema.ast.decls.get(p).ty() {
+                let Some(rq) = self.ast.requires_of(e) else { return };
+                for p in self.ast.lists.iter::<DeclId>(rq.params) {
+                    if let Some(t) = self.ast.decls.get(p).ty() {
                         self.collect_type_packs(t, loc, col, d);
                     }
                 }
-                for r in self.sema.ast.templates.requirements(rq) {
+                for r in self.ast.templates.requirements(rq) {
                     match *r {
                         Requirement::Simple(x) | Requirement::Nested(x) => {
                             self.collect_expr_packs(x, col, d);
@@ -754,20 +760,22 @@ impl Substituter<'_, '_, '_> {
         if let Some(t) = ex.conv_written_type(e) {
             self.collect_type_packs(t, loc, col, d);
         }
-        if let Some(&l) = self.sema.ast.templates.expr_targs.get(e) {
+        if let Some(&l) = self.ast.templates.expr_targs.get(e) {
             self.collect_arg_list_packs(l, loc, col, d);
         }
-        if let Some(&q) = self.sema.ast.templates.expr_nns.get(e) {
+        if let Some(&q) = self.ast.templates.expr_nns.get(e) {
             self.collect_nns_packs(q, loc, col, d);
         }
-        for k in ex.children(e, &self.sema.ast.lists) {
+        for k in ex.children(e, &self.ast.lists) {
             self.collect_expr_packs(k, col, d);
         }
         if n.kind() != ExprKind::DeclRefExpr {
             self.collect_type_packs(n.ty(), loc, col, d);
         }
     }
+}
 
+impl Substituter<'_, '_, '_> {
     /// Marks every dependent written reference inside `patterns` as not-reached
     /// on the active recording key scope (under `SuspendKind::EmptySweep`) and
     /// advances `written_used` past skipped occurrences.
