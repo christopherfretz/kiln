@@ -3009,7 +3009,9 @@ int g = a + b;
         let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
         assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
         let rec = pp.record().expect("recording is on");
-        assert!(rec.is_complete());
+        // A carried `Full` record is `RESTORED` (WP-5024: the prefix's fate
+        // logs are not carried); its tables are all there.
+        assert_eq!(rec.gaps(), kiln_pp::RecordFlags::RESTORED);
         let restored = query(&sm, rec);
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);

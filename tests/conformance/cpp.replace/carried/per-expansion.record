@@ -1,0 +1,27 @@
+tok 1 per-expansion.cpp:339:a0@b0[0]<per-expansion.cpp:341
+tok 2 per-expansion.cpp:353/1:a0@b0[0]<per-expansion.cpp:359
+tok 3 per-expansion.cpp:371:a0@b0<per-expansion.cpp:374:a0@b0[0]<per-expansion.cpp:376
+def per-expansion.cpp:308 ID(x) file dir per-expansion.cpp:300..per-expansion.cpp:315 = x
+param per-expansion.cpp:308 0 x per-expansion.cpp:311 uses b0:plain
+def per-expansion.cpp:324 T(x) file dir per-expansion.cpp:316..per-expansion.cpp:330 = x
+param per-expansion.cpp:324 0 x per-expansion.cpp:326 uses b0:plain
+exp per-expansion.cpp:339 T def per-expansion.cpp:324 end per-expansion.cpp:342 args a0=per-expansion.cpp:341..per-expansion.cpp:342/1
+exp per-expansion.cpp:353 T def per-expansion.cpp:324 end per-expansion.cpp:357 args a0=per-expansion.cpp:355..per-expansion.cpp:357/1
+exp per-expansion.cpp:353/1 ID def per-expansion.cpp:308 name per-expansion.cpp:353:a0@b0[0]<per-expansion.cpp:355 parent per-expansion.cpp:353 end per-expansion.cpp:360 args a0=per-expansion.cpp:359..per-expansion.cpp:360/1
+exp per-expansion.cpp:371 ID def per-expansion.cpp:308 end per-expansion.cpp:378 args a0=per-expansion.cpp:374..per-expansion.cpp:378/4
+exp per-expansion.cpp:374 T def per-expansion.cpp:324 parent per-expansion.cpp:371 end per-expansion.cpp:377 args a0=per-expansion.cpp:376..per-expansion.cpp:377/1
+record complete
+fate per-expansion.cpp:341 1 delivered per-expansion.cpp:339:a0@b0[0]<per-expansion.cpp:341
+fate per-expansion.cpp:355 ID invoked per-expansion.cpp:353/1
+fate per-expansion.cpp:359 2 delivered per-expansion.cpp:353/1:a0@b0[0]<per-expansion.cpp:359
+fate per-expansion.cpp:374 T invoked per-expansion.cpp:374
+fate per-expansion.cpp:375 ( invoked per-expansion.cpp:374
+fate per-expansion.cpp:376 3 delivered per-expansion.cpp:371:a0@b0<per-expansion.cpp:374:a0@b0[0]<per-expansion.cpp:376
+fate per-expansion.cpp:377 ) invoked per-expansion.cpp:374
+carried per-expansion.cpp:308 t0 exp per-expansion.cpp:353/1 delivered per-expansion.cpp:353/1:a0@b0[0]<per-expansion.cpp:359 1
+carried per-expansion.cpp:308 t0 exp per-expansion.cpp:371 delivered per-expansion.cpp:371:a0@b0<per-expansion.cpp:374:a0@b0[0]<per-expansion.cpp:376 1
+carried per-expansion.cpp:324 t0 exp per-expansion.cpp:339 delivered per-expansion.cpp:339:a0@b0[0]<per-expansion.cpp:341 1
+carried per-expansion.cpp:324 t0 exp per-expansion.cpp:353 invoked per-expansion.cpp:353/1
+carried per-expansion.cpp:324 t0 exp per-expansion.cpp:374 forwarded per-expansion.cpp:371 a0
+fates-check received 15 written 19 unrecorded 0 mismatches 0
+carried-check entries 5 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

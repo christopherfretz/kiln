@@ -1,0 +1,371 @@
+//! Carried fates (spec/pp.md "Carried fates"; KM-4): for a parameter use
+//! or the first operand of a `##` chain, what became of the first token
+//! it put into each expansion, checked against the tokens the client
+//! received (C1-C3) and through every forward chain ([cpp.subst],
+//! [cpp.stringize], [cpp.concat], [cpp.rescan], [cpp.cond], [cpp.pragma.op]).
+
+mod common;
+
+use common::PREDEFINES;
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_lex::{Interner, Std, TokKind};
+use kiln_pp::{
+    Carried, DefIx, ExpIx, MemoryResolver, PpOptions, PpRecord, PpRecordScope, Preprocessor,
+    RecordCarry, RecordFlags,
+};
+use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
+use kiln_source::{Loc, SourceManager};
+
+struct Run<'a> {
+    sm: &'a SourceManager,
+    interner: &'a Interner,
+    rec: &'a PpRecord,
+    seen: &'a [Loc],
+}
+
+impl Run<'_> {
+    /// The last definition named `name`.
+    fn def(&self, name: &str) -> DefIx {
+        let i = self
+            .rec
+            .defs()
+            .iter()
+            .rposition(|d| self.interner.as_str(d.def.name()) == name)
+            .unwrap_or_else(|| panic!("no definition of {name}"));
+        DefIx::from_index(i)
+    }
+
+    fn carried(&self, name: &str, tok: u32) -> Vec<(ExpIx, Carried)> {
+        self.rec.carried(self.sm, self.def(name), tok).collect()
+    }
+
+    fn kinds(&self, name: &str, tok: u32) -> Vec<String> {
+        self.carried(name, tok).iter().map(|&(_, c)| self.show(c)).collect()
+    }
+
+    /// `c` with its expansion's macro name and the spelling of `first`.
+    fn show(&self, c: Carried) -> String {
+        let name = |e: ExpIx| {
+            let d = self.rec.exps()[e.index()].def;
+            self.interner.as_str(self.rec.defs()[d.index()].def.name()).to_owned()
+        };
+        match c {
+            Carried::Delivered { first, count } => {
+                format!("delivered {} {count}", self.text(first))
+            }
+            Carried::Empty => "empty".into(),
+            Carried::Dropped { exp } => format!("dropped {}", name(exp)),
+            Carried::Stringized { .. } => "stringized".into(),
+            Carried::Pasted { .. } => "pasted".into(),
+            Carried::Forwarded { exp, arg } => format!("forwarded {} a{arg}", name(exp)),
+            Carried::Invoked { exp } => format!("invoked {}", name(exp)),
+            Carried::Directive { exp } => format!("directive {}", name(exp)),
+            Carried::Unrecorded => "unrecorded".into(),
+        }
+    }
+
+    /// The spelling of the token at `l` (up to white space or a
+    /// punctuator boundary).
+    fn text(&self, l: Loc) -> String {
+        let at = self.sm.spelling_loc(l);
+        let (file, off) = self.sm.offset_of(at).expect("a file location");
+        let rest = &self.sm.text(file)[off as usize..];
+        let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let len = if rest.starts_with(word) {
+            rest.find(|ch| !word(ch)).unwrap_or(rest.len())
+        } else {
+            1
+        };
+        rest[..len].to_owned()
+    }
+
+    /// C1-C3 and the forward chains hold, nothing is unrecorded.
+    fn check(&self, what: &str) {
+        let c = self.rec.check_fates(self.sm, self.seen);
+        assert!(c.mismatches.is_empty(), "{what}: {c:?}");
+        let k = &c.carried;
+        assert!(k.mismatches.is_empty(), "{what}: {k:?}");
+        assert_eq!(
+            (k.unrecorded, k.forward_dangling, k.forward_cycles),
+            (0, 0, 0),
+            "{what}: {k:?}"
+        );
+    }
+}
+
+fn with<R>(src: &str, f: impl FnOnce(&Run<'_>) -> R) -> R {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    opts.pp_record_scope = PpRecordScope::Full;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    pp.enter_main_file(main);
+    let seen = drain(&mut pp);
+    let rec = pp.record().expect("recording is on");
+    f(&Run { sm: &sm, interner: &interner, rec, seen: &seen })
+}
+
+fn drain(pp: &mut Preprocessor<'_, '_>) -> Vec<Loc> {
+    let mut seen = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        seen.push(t.span.lo);
+    }
+    seen
+}
+
+/// A plain parameter use: the first received token and how many came
+/// from the position; a parameter used twice is two positions.
+#[test]
+fn plain_use_and_twice() {
+    let src = "#define P(x) [x]\n#define TWICE(x) x + x\nP(a b) TWICE(c d)\n";
+    with(src, |r| {
+        r.check("plain");
+        assert_eq!(r.kinds("P", 1), ["delivered a 2"]);
+        assert_eq!(r.kinds("TWICE", 0), ["delivered c 2"]);
+        assert_eq!(r.kinds("TWICE", 2), ["delivered c 2"]);
+        let (one, two) = (r.carried("TWICE", 0), r.carried("TWICE", 2));
+        assert_ne!(one, two, "each use has its own copy");
+        // Not a position: the `[` of `P`'s body, the `+` of TWICE.
+        assert!(r.carried("P", 0).is_empty() && r.carried("TWICE", 1).is_empty());
+        assert_eq!(r.rec.carried_positions(r.def("TWICE")), [0, 2]);
+    });
+}
+
+/// A paste chain answers at its first operand only; a many-token
+/// argument starts with a copied, unjoined token; an object-like chain.
+#[test]
+fn paste_first_operand() {
+    let src = "#define CAT(a, b) a ## b\n#define PRE(x) pre ## x ## _t\n#define OBJ a ## b\n\
+CAT(x, y) CAT(p q, r) PRE(z) OBJ CAT(, y) CAT(m,)\n";
+    with(src, |r| {
+        r.check("paste");
+        assert_eq!(r.kinds("CAT", 0), ["pasted", "delivered p 1", "empty", "delivered m 1"]);
+        assert_eq!(r.kinds("CAT", 2), ["pasted", "pasted", "delivered y 1", "empty"]);
+        assert_eq!(r.rec.carried_positions(r.def("PRE")), [0, 2]);
+        assert_eq!(r.kinds("PRE", 0), ["pasted"]);
+        assert_eq!(r.kinds("PRE", 2), ["pasted"]);
+        assert!(r.carried("PRE", 4).is_empty(), "only the chain's first operand counts");
+        assert_eq!(r.kinds("OBJ", 0), ["pasted"]);
+    });
+}
+
+/// `#x` is stringized, an empty argument too; `#__VA_OPT__( )` stringizes
+/// its copies.
+#[test]
+fn stringized() {
+    let src = "#define S(x) #x\n#define SV(...) #__VA_OPT__(<__VA_ARGS__>)\nS(a b) S() SV(c)\n";
+    with(src, |r| {
+        r.check("stringized");
+        assert_eq!(r.kinds("S", 1), ["stringized", "stringized"]);
+        assert_eq!(r.kinds("SV", 4), ["stringized"]);
+    });
+}
+
+/// An empty argument, one that pre-expands to nothing, an omitted
+/// variadic argument.
+#[test]
+fn empty() {
+    let src = "#define E\n#define P(x) [x]\n#define V(a, ...) a __VA_ARGS__ ;\nP() P(E) V(1)\n";
+    with(src, |r| {
+        r.check("empty");
+        assert_eq!(r.kinds("P", 1), ["empty", "empty"]);
+        assert_eq!(r.kinds("V", 1), ["empty"]);
+    });
+}
+
+/// Forwarded into a nested invocation in the body, into an outer
+/// invocation's pre-expanded argument, and dropped by an unused
+/// parameter; re-querying the forwarded argument's uses ends in other
+/// answers.
+#[test]
+fn forwarded() {
+    let src = "#define ID(x) x\n#define FWD(x) ID(x)\n#define P(x) [x]\n#define IGN(x)\n\
+#define FI(x) IGN(x)\nFWD(k) ID(P(a)) FI(q)\n";
+    with(src, |r| {
+        r.check("forwarded");
+        assert_eq!(r.kinds("FWD", 2), ["forwarded ID a0"]);
+        assert_eq!(r.kinds("P", 1), ["forwarded ID a0"]);
+        assert_eq!(r.kinds("FI", 2), ["dropped IGN"]);
+        // One level at a time: `FWD`'s `ID` answers for the copy of `k`.
+        let Carried::Forwarded { exp, .. } = r.carried("FWD", 2)[0].1 else { unreachable!() };
+        let id = r.carried("ID", 0);
+        let inner = id.iter().find(|x| x.0 == exp).expect("ID's entry");
+        assert_eq!(r.show(inner.1), "delivered k 1");
+    });
+}
+
+/// A parameter used as a function-like macro's name is invoked on rescan;
+/// its argument forwarded.
+#[test]
+fn invoked() {
+    let src = "#define ID(x) x\n#define APPLY(f, v) f(v)\nAPPLY(ID, 1)\n";
+    with(src, |r| {
+        r.check("invoked");
+        assert_eq!(r.kinds("APPLY", 0), ["invoked ID"]);
+        assert_eq!(r.kinds("APPLY", 2), ["forwarded ID a0"]);
+    });
+}
+
+/// Rescan turns the position's received tokens into a further expansion:
+/// the parameter's raw tokens form a function-like macro's name and
+/// arguments. The first token named the invocation: `Invoked`, no
+/// `first`/`count`. When the first token is received, `count` also counts
+/// the copies the rescan's invocation substituted (`2` comes through
+/// `ID`'s parameter).
+#[test]
+fn rescan_expands_the_received_tokens() {
+    let src =
+        "#define ID(x) x\n#define RAW(x, y) x ## y\nRAW(ID(2),) RAW(p ID(2),) RAW(p ID(2) q,)\n";
+    with(src, |r| {
+        r.check("rescan");
+        assert_eq!(
+            r.kinds("RAW", 0),
+            ["invoked ID", "delivered p 2", "delivered p 3"],
+            "{:?}",
+            r.carried("RAW", 0)
+        );
+    });
+}
+
+/// An expansion inside `#if`, and `_Pragma`'s operand.
+#[test]
+fn directive() {
+    let src = "#define P2(x) x\n#define PR(x) _Pragma(x)\n#define PS(x) _Pragma(#x)\n\
+#if P2(1)\nok\n#endif\nPR(\"GCC diagnostic push\") PS(GCC diagnostic pop)\n";
+    with(src, |r| {
+        r.check("directive");
+        assert_eq!(r.kinds("P2", 0), ["directive P2"]);
+        assert_eq!(r.kinds("PR", 2), ["directive _Pragma"]);
+        assert_eq!(r.kinds("PS", 3), ["stringized"]);
+    });
+}
+
+/// Variadic and `__VA_OPT__`: taken, taken but expanding to nothing, not
+/// taken (`Dropped`), and the GNU comma kept or removed.
+#[test]
+fn variadic_and_va_opt() {
+    let src = "#define E\n#define V(a, ...) a __VA_OPT__(: __VA_ARGS__)\n\
+#define W(a, ...) <__VA_OPT__(a)>\n#define G(a, ...) g(a, ##__VA_ARGS__)\n\
+V(1, 2) V(1) V(1, E) W(, x) W(y, z) W(y) G(1) G(1, 2)\n";
+    with(src, |r| {
+        r.check("variadic");
+        // `V`: `__VA_ARGS__` at body index 4.
+        assert_eq!(r.kinds("V", 4), ["delivered 2 1", "dropped V", "dropped V"]);
+        // `W`: `a` inside `__VA_OPT__` (index 3), taken with an empty `a`.
+        assert_eq!(r.kinds("W", 3), ["empty", "delivered y 1", "dropped W"]);
+        // `G`: the `,` of `, ## __VA_ARGS__` (index 3), `__VA_ARGS__` (5).
+        assert_eq!(r.rec.carried_positions(r.def("G")), [2, 3, 5]);
+        assert_eq!(r.kinds("G", 3), ["dropped G", "delivered , 1"]);
+        assert_eq!(r.kinds("G", 5), ["empty", "delivered 2 1"]);
+    });
+}
+
+/// Two expansions of one definition with different fates.
+#[test]
+fn per_expansion() {
+    let src = "#define ID(x) x\n#define T(x) x\nT(a) T(ID)(1) ID(T(b))\n";
+    with(src, |r| {
+        r.check("per expansion");
+        assert_eq!(r.kinds("T", 0), ["delivered a 1", "invoked ID", "forwarded ID a0"]);
+    });
+}
+
+/// Recursion and names painted blue are plain tokens.
+#[test]
+fn painted() {
+    let src = "#define SELF(x) SELF(x) + x\n#define ID(x) x\nSELF(w) ID(ID)(v)\n";
+    with(src, |r| {
+        r.check("painted");
+        assert_eq!(r.kinds("SELF", 2), ["delivered w 1"]);
+        assert_eq!(r.kinds("SELF", 5), ["delivered w 1"]);
+    });
+}
+
+/// A directive inside the arguments is not part of them.
+#[test]
+fn directive_inside_arguments() {
+    let src = "#define P(x) [x]\nP(a\n#define B b\nB)\n";
+    with(src, |r| {
+        r.check("directive in arguments");
+        assert_eq!(r.kinds("P", 1), ["delivered a 2"]);
+    });
+}
+
+/// A record off answers nothing, and a `Structure` record too.
+#[test]
+fn structure_scope_is_empty() {
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", "#define P(x) x\nP(a)\n".to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.pp_record = true;
+    opts.pp_record_scope = PpRecordScope::Structure;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.enter_main_file(main);
+    drain(&mut pp);
+    let rec = pp.record().unwrap();
+    assert!(rec.carried_positions(DefIx::from_index(0)).is_empty());
+    assert_eq!(rec.carried(&sm, DefIx::from_index(0), 0).len(), 0);
+}
+
+/// PCH round trip: a carried prefix is `RESTORED` (its fate logs are not
+/// carried); a prefix expansion whose first token was delivered when the
+/// PCH was built is `Unrecorded`, while made rows (`Pasted`) and argument
+/// entries (`Empty`) still answer; the consumer's own expansions are exact.
+#[test]
+fn pch_prefix_round_trip() {
+    let prefix = "#define P(x) [x]\n#define CAT(a, b) a ## b\nP(h) CAT(u, v) P()\n";
+    let main_src = "P(m) CAT(s, t)\n";
+    let interner1 = Interner::new();
+    let sm1 = SourceManager::new();
+    let engine1 = DiagEngine::new(&sm1, &DiagOptions::default(), MemorySink::new());
+    let mut opts1 = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts1.predefines);
+    opts1.pp_record = true;
+    let mut pp1 = Preprocessor::new(&sm1, &engine1, &interner1, opts1);
+    let pf = sm1.add_virtual("prefix.h", prefix.to_owned()).unwrap();
+    pp1.enter_main_file(pf);
+    drain(&mut pp1);
+    pp1.end_main_file().unwrap();
+    assert!(!pp1.record().unwrap().gaps().contains(RecordFlags::RESTORED));
+    let mut w = Writer::new();
+    pp1.snap_put(&mut w).unwrap();
+    pp1.snap_put_record(&mut w);
+    let (snap_pp, snap_i, snap_sm) = (w.into_bytes(), to_bytes(&interner1), to_bytes(&sm1));
+
+    let interner: Interner = from_bytes(&snap_i).unwrap();
+    let sm: SourceManager = from_bytes(&snap_sm).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    PREDEFINES.clone_into(&mut opts.predefines);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    let mut r = Reader::new(&snap_pp);
+    pp.snap_restore(&mut r).unwrap();
+    assert_eq!(pp.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+    r.finish().unwrap();
+    let mf = sm.add_virtual("t.cpp", main_src.to_owned()).unwrap();
+    pp.enter_next_main_file(mf).unwrap();
+    let seen = drain(&mut pp);
+    let rec = pp.record().unwrap();
+    // (a) never silent: the gap flag names the prefix.
+    assert!(rec.gaps().contains(RecordFlags::RESTORED), "{:?}", rec.gaps());
+    let run = Run { sm: &sm, interner: &interner, rec, seen: &seen };
+    assert_eq!(run.kinds("P", 1), ["unrecorded", "empty", "delivered m 1"]);
+    assert_eq!(run.kinds("CAT", 0), ["pasted", "pasted"]);
+    let c = rec.check_fates(&sm, &seen);
+    assert!(c.mismatches.is_empty() && c.carried.mismatches.is_empty(), "{c:?}");
+    assert_eq!(c.carried.unrecorded, 1, "{c:?}");
+    // The live run's KM-1 lists stay closed under a carried prefix.
+    assert_eq!(c.unrecorded, 3, "only `h` and `P`'s `[`, `]` (a prefix expansion): {c:?}");
+}

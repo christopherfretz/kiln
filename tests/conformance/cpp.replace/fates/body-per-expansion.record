@@ -46,4 +46,9 @@ fate body-per-expansion.cpp:462 LOG invoked body-per-expansion.cpp:462
 fate body-per-expansion.cpp:465 ( invoked body-per-expansion.cpp:462
 fate body-per-expansion.cpp:466 3 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:a0@b4[0]<body-per-expansion.cpp:466
 fate body-per-expansion.cpp:467 ) invoked body-per-expansion.cpp:462
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:a0@b4[0]<body-per-expansion.cpp:444 1
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:a0@b4[0]<body-per-expansion.cpp:454 1
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:462 forwarded body-per-expansion.cpp:460 a0
+carried body-per-expansion.cpp:420 t0 exp body-per-expansion.cpp:460 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b0 6
 fates-check received 39 written 32 unrecorded 0 mismatches 0
+carried-check entries 4 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

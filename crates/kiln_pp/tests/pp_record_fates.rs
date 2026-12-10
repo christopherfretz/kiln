@@ -144,6 +144,11 @@ fn closed_world_on_a_mixed_unit() {
         assert!(c.mismatches.is_empty(), "{c:?}");
         assert_eq!(c.unrecorded, 0, "{c:?}");
         assert!(c.received > 60 && c.written > 40, "{c:?}");
+        // KM-4: `carried` on the same unit (C1-C3, forward chains).
+        let k = &c.carried;
+        assert!(k.mismatches.is_empty(), "{k:?}");
+        assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
+        assert!(k.entries > 60, "{k:?}");
     });
 }
 
@@ -162,6 +167,9 @@ fn closed_world_per_line() {
         with(&src, |sm, rec, seen| {
             let c = rec.check_fates(sm, seen);
             assert!(c.mismatches.is_empty(), "{line}: {c:?}");
+            let k = &c.carried;
+            assert!(k.mismatches.is_empty(), "{line}: {k:?}");
+            assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{line}");
         });
     }
 }
@@ -514,6 +522,17 @@ fn closed_world_on_a_real_tu() {
     );
     assert!(c.mismatches.is_empty(), "{:?}", &c.mismatches[..c.mismatches.len().min(20)]);
     assert!(c.received > 100_000, "{c:?}");
+    let k = &c.carried;
+    println!(
+        "carried entries {} unrecorded {} mismatches {} forward dangling {} cycles {}",
+        k.entries,
+        k.unrecorded,
+        k.mismatches.len(),
+        k.forward_dangling,
+        k.forward_cycles
+    );
+    assert!(k.mismatches.is_empty(), "{:?}", &k.mismatches[..k.mismatches.len().min(20)]);
+    assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
 }
 
 /// Parameters next to `##` (or `%:%:`) inside `#__VA_OPT__(...)` are

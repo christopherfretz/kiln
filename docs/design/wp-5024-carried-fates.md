@@ -1,60 +1,63 @@
 # WP-5024 (KM-4) `PpRecord::carried`: design note
 
-**API** (new `crates/kiln_pp/src/record/carried.rs`, `record_methods!`): `carried(sm, def: DefIx, tok: u32) -> impl
-ExactSizeIterator<Item = (ExpIx, Carried)>`, `carried_positions(def) -> Vec<u32>`. Positions are body indices (as in
-`body_tokens`): a parameter use (`param_uses`: plain, `#x`'s `x`, paste operand, inside `__VA_OPT__`) or a plain token
-that is a `##` chain's first operand (`a` of `a ## b ## c`, `b`/`c` only if parameters; `,` of `, ## __VA_ARGS__`).
-Another `tok`, or a definition never expanded: empty. Else exactly one entry per `exps_of(def)`, in expansion order:
-what became of the first token the position put into `e`'s result (what an insertion in front of it would precede).
+**API** (`crates/kiln_pp/src/record/carried.rs`): `carried(sm, def: DefIx, tok: u32) -> impl ExactSizeIterator<Item =
+(ExpIx, Carried)>`, `carried_positions(def) -> Vec<u32>`. Positions are body indices (as in `body_tokens`): a parameter
+use (`param_uses`: plain, `#x`'s `x`, paste operand, inside `__VA_OPT__`) or a plain token that is a `##` chain's first
+operand (`a` of `a ## b ## c`, `b`/`c` only if parameters; `,` of `, ## __VA_ARGS__`). Another `tok`, a definition never
+expanded, a `Structure` record: empty. Else exactly one entry per `exps_of(def)`, in expansion order: what became of the
+first token the position put into `e`'s result (what an insertion in front of it would precede).
 
 **Nothing stored per expansion; derived.** The first token is:
-- For a parameter use, it is the copy at the lowest base among the source manager's `MacroArg` entries whose expansion
-  point is `P = e.entry + def.rel[tok].lo`. `relocate` makes these entries for every substitution, recording or not.
-  KM-1's `copies` index already has them sorted by `P`. Raw copies (paste operands) and pre-expanded copies (plain
-  uses) each have their own `P`, so a parameter used twice, or both pasted and plain, gives independent positions.
-- For a chain's plain first operand, it is the instance `e.entry + def.rel[tok].lo` in `e`'s `Body` entry.
-That token is walked by KM-1's `Walk` in `ctx_of(e)`, with a new `cut` flag that stops the walk at its first event:
-- `Forwarded{x, a}`: the token was collected as argument `a` of invocation `x` in the same stream (`G(x)` in a body,
-  `f(f(1))`, or an invocation opened before `e`). The same holds when `e` ran inside the pre-expansion of argument `a`
-  of `h` and the token reached the end of that stream: `Forwarded{h, a}`. The caller then calls `carried` on that
-  parameter's uses in `x`'s or `h`'s definition (F2, one level at a time). If `x` is `REGROUPED`: `Unrecorded`.
-- `Pasted{made}`: an operand of a made token (`ops`: `x ## y` with one-token `x`, a chain's `a`); `Stringized{made}`:
-  `#x` (`strs[(e, tok)]`, `""` too) or a copy in `#__VA_OPT__( )` (`ops`). A many-token `x ## y` starts with a copied,
-  unjoined token, walked on (F3). The made token's own fates: `fates_of_made(made)`.
-- `Invoked{exp}`: the token is the name or `(`, `,`, `)` of an invocation in the same stream (`names`, `puncts`), e.g.
-  `x(1)` with `x` = `F`, or `F LP(...)` with `LP` giving `(`. It is also `Invoked` as a builtin's operand. A copy that
-  is `_Pragma`'s string operand is `Directive{exp: the _Pragma}`.
-- `Delivered{first, count}`: the token is in a top-level delivered run. `first` is the received location. `count` is
-  the number of the position's own tokens the client received: the token counts of the delivered runs inside `P`'s
-  entries (a run never crosses an entry). A chain operand gives 1.
-- `Directive{exp}`: an `IN_DIRECTIVE` stream (`#if F(1)`, `#include M(x)`). `exp` is KM-1's `origin` (`e` for a copy).
-`Empty`: the position put nothing into the result. That is an empty argument (`P` has no entry and either the raw
-argument row is empty or the use is plain, e.g. an argument `E` that expands to nothing), an elided variadic
-(`VA_ELIDED`, no argument row), an untaken `__VA_OPT__` (`va_taken == Some(false)`), or the GNU comma removed with an
-elided `__VA_ARGS__`. A paste use whose raw argument is non-empty but has no entry is `Unrecorded`, not `Empty`.
-`Unrecorded` appears only where data is missing: every entry under `LOC_SPACE_EXHAUSTED` (copies not relocated) or
-`TRUNCATED`; else a `REGROUPED` `e`, `va_taken == None`, depth > 512, or a top-level token neither delivered nor
-consumed (KM-1's rule; restored PCH prefix, below).
-Other cases: object-like macros have only chain positions; a trivial `Single` expansion has none (`is_trivial`
-refuses a parameter, and the body has no `##`); painted or recursive copies (`#define f(x) f(x)`) are plain tokens; a
-directive inside the arguments is not an argument (its line is in `dirs`; expansions on it are `IN_DIRECTIVE`);
-each redefinition is its own `DefIx`.
+- a parameter use: the copy at the lowest base among the source manager's `MacroArg` entries whose expansion point is
+  `P = e.entry + def.rel[tok].lo` (`relocate` makes them for every substitution; KM-1's `copies` index has them).
+  Raw (paste) and pre-expanded (plain) copies each have their own `P`: a parameter used twice, or pasted and
+  plain, is independent positions;
+- a chain's plain first operand: its instance `e.entry + def.rel[tok].lo` in `e`'s `Body` entry.
+One step of KM-1's walk from it, in `ctx_of(e)` (`PpRecord::step`), decides the answer:
+- `Forwarded{x, a}`: collected as argument `a` of invocation `x` in that stream (`G(x)` in a body, an invocation
+  opened before `e`), or left in `h`'s pre-expanded argument `a` when `e` ran inside it (`Forwarded{h, a}`).
+  The uses of that parameter in `x`'s definition answer for it, one level at a time. `Dropped{x}` when no use takes
+  the tokens (an unused parameter; for a pre-expanded argument, no plain use). `REGROUPED` `x`: `Unrecorded`;
+- `Pasted{made}` / `Stringized{made}`: an operand of a made token (`ops`), or `#x` (`strs[(e, tok)]`, `""` too). A
+  many-token `x ## y` starts with a copied, unjoined token (F3). The made token goes on in `fates_of_made`;
+- `Invoked{exp}`: the name or `(`, `,`, `)` of an invocation in that stream, or a builtin's operand. It is also the
+  answer when rescan turns the position's own tokens into an invocation (`RAW(ID(2),)`): no `first`/`count`; and
+  the received tokens come from `exp`, whose positions answer for them. `_Pragma`'s string operand is `Directive`; a
+  copy between a builtin's parentheses is found through its parameter's location (KM-1's lookup gains this too);
+- `Delivered{first, count}`: received at `first`, the first token the client receives from the position after rescan.
+  `count` = tokens received from it: delivered runs in `P`'s entries and in every `MacroArg` entry spelled inside them,
+  at any depth (copies a rescan invocation substituted: `RAW(p ID(2),)` counts `p` and `2`). A chain operand: 1;
+- `Directive{exp}`: an `IN_DIRECTIVE` stream (`#if F(1)`), `exp` as KM-1's `origin`.
+`Empty`: the position put nothing in: an empty argument (no entry, and the raw row is empty or the use is plain, as for
+an argument that pre-expands to nothing), an omitted variadic (`VA_ELIDED`), a parameter in a taken `__VA_OPT__` whose
+argument is empty. A paste use with a non-empty raw argument but no entry is `Unrecorded`.
+`Dropped{exp}` (own variant): an inserted token vanishes. One decision site for the position itself
+(`PpRecord::dropped`: an untaken `__VA_OPT__`, the GNU comma removed with an elided `__VA_ARGS__`), and one for
+forwarding (`PpRecord::forward`, above).
+`Unrecorded` only where data is missing: all under `LOC_SPACE_EXHAUSTED`/`TRUNCATED`; a `REGROUPED` `e`,
+`va_taken == None`, a top-level token neither delivered nor consumed (a PCH prefix's).
+Also: object-like macros have only chain positions, `Single` expansions none; painted copies are plain tokens.
 
-**Cost.** Full scope only; nothing when the record is off. The one change while recording: `FateLog::runs` becomes
-`(first, last, ntoks)`, +4 bytes per delivered run, O(tokens delivered); re-lexing would need an `Interner` and cannot
-tell copied tokens from skipped bytes (`a E b`). The query reuses KM-1's lazy `FateIndex` (no new vectors): O(log n +
-runs in `P`'s entries) per expansion. Phase 2 measures `bytes()`/RSS on and off (all-headers unit, macro-heavy TU).
+**Cost.** Full scope only; nothing when the record is off. While recording, `FateLog::runs` becomes `(first, last,
+ntoks)`, +4 bytes per delivered run, O(tokens delivered) (re-lexing would need an `Interner` and cannot tell copied
+tokens from skipped bytes, `a E b`). KM-1's lazy `FateIndex` gains `by_spelling` (12 bytes per `MacroArg` entry).
+Per expansion: O(log n + the position's descendant entries).
 
-**PCH / BMI.** Nothing new is carried. The inputs are carried tables (exps, args, made rows, definitions, the source
-manager's expansion entries) or KM-1's `#[snap(skip)]` logs. The run count lives inside the skipped `FateLog`, so
-`pch-snapshot-format.txt` stays unchanged (phase 2 checks). A carried prefix was not delivered in the consuming run, so
-its walks end in `Unrecorded`, except where made rows give `Pasted`/`Stringized` or restored entries give `Empty`.
-No record restored: no rows. BMI unchanged: header units replay as source; the importer never preprocesses images.
+**PCH / BMI.** Nothing new is carried, and the PCH format does not change. The inputs are carried tables or KM-1's
+`#[snap(skip)]` logs, and the run count lives in the skipped `FateLog`. The prefix's logs are not carried, so a prefix
+expansion whose first token was delivered at PCH build is `Unrecorded`. Made rows (`Pasted`/`Stringized`), restored
+argument entries (`Empty`) and carried tables (`Forwarded`, `Invoked` by name) still answer.
+Never silent: `snap_restore_record` sets `RESTORED` on a carried `Full` record, which was `record complete` before
+(a known limit, spec/pp.md). A `FateLog::carry_only` bit, cleared by any other `RESTORED`, keeps KM-1 from appending
+`Unrecorded` to the live run's lists for that cause. BMI unchanged: header units replay as source.
 
-**Completeness (`check_fates`).** `FateCheck` gets `carried`, `carried_unrecorded` and `carried_mismatches:
-Vec<(DefIx, u32, ExpIx)>`, checked for every position of every expanded definition. C1: exactly one entry per
-`exps_of(def)`, in order. C2 (closed world, independent of runs): every received `l` that is a position's first token
-(the base of `P`'s first `MacroArg` entry, or a chain operand's `Body` instance) is exactly one `Delivered{first: l}`,
-and every `Delivered` is such an `l`. C3: `count` equals the number of received tokens whose immediate entry is one of
-`P`'s. Positions with an `Unrecorded` are counted, not checked (tests assert zero on gap-free units). The `fates` dump
-gets `carried <def-key> t<tok> exp <key> <carried>` lines and a `carried-check` line.
+**Completeness (`check_fates`).** `FateCheck::carried: CarriedCheck { entries, unrecorded, mismatches: Vec<(DefIx, u32,
+ExpIx)>, forward_dangling, forward_cycles }` covers every position of every expanded definition:
+- C1: exactly one entry per expansion, in order;
+- C2 (from `received`, independent of runs): a received `l` that is a position's first token (the lowest entry's
+  base for `P`, or the instance) is exactly that entry's `Delivered{first: l}`, and no other answer has one;
+- C3: `count` equals the number of received tokens whose spelling chain passes one of `P`'s entries;
+- Forward chains: re-query each `Forwarded{x, a}` through the uses of `a` in `x`'s definition until every answer is
+  non-`Forwarded`. `x` or `a` out of range, no use, or no entry for `x` counts as dangling; a revisit counts as a cycle.
+Tests assert zero mismatches, unrecorded, dangling and cycles on gap-free units. The `fates` dump adds
+`carried <def-key> t<tok> exp <key> <carried>` lines and a `carried-check` line.

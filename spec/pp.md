@@ -1892,7 +1892,10 @@ prefix restored without a record is `RESTORED`, so every list ends with
 `Unrecorded`; a record carried with the snapshot keeps its tables but
 not the prefix's logs, so a walk through the prefix's delivered tokens,
 punctuation or `__VA_OPT__` ends in `Unrecorded` (the prefix's tokens are
-not received in the consuming run).
+not received in the consuming run). Since WP-5024 such a carried `Full`
+record is `RESTORED` too (never silent; "Carried fates"), but that cause
+alone does not append `Unrecorded` to every list: only the walks through
+the prefix end in it, as before.
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -1913,6 +1916,96 @@ counts those with a written place; `written` counts the places checked:
 those places, every argument token and every copied replacement-list
 token of a file-source definition that was expanded), with a
 `fates-mismatch <at> <loc>` line per mismatch (`PpRecord::dump_fates`).
+
+**Carried fates (WP-5024, KM-4).** `carried(sm, def, tok) -> impl
+ExactSizeIterator<Item = (ExpIx, Carried)>` answers, for a position `tok`
+of a definition's replacement list (its body index, as in `body_tokens`),
+what became, in each expansion of `def`, of the first token the position
+put into the expansion's result: what a token inserted in front of it
+would precede. `carried_positions(def)` lists the positions: every
+parameter use (`param_uses`: plain, the `x` of `#x`, a paste operand, inside
+`__VA_OPT__`) and every plain token that is the first operand of a `##`
+chain (`a` of `a ## b ## c`; `b` and `c` only as parameters; the `,` of
+`, ## __VA_ARGS__`). An object-like macro has only chain positions. For
+another `tok`, a definition never expanded, or a `Structure` record the
+iterator is empty; otherwise it has exactly one entry per expansion of
+`def` (`exps_of`), in expansion order. A parameter used twice, or used
+both pasted and plain, is two positions. `Carried` is:
+- `Delivered { first, count }`: the client received the position's
+  first token at `first` (after rescan), and `count` tokens in all whose
+  spelling passes through the position's argument copies, including those
+  a rescan invocation substituted from them (`RAW(p ID(2),)` with `x ## y`
+  delivers `p` and `2`: count 2). A chain operand's count is 1.
+- `Empty`: the position put nothing in: an empty argument, one that
+  pre-expands to nothing for a plain use, an omitted variadic argument, a
+  parameter in a taken `__VA_OPT__` whose argument is empty.
+- `Dropped { exp }`: the tokens vanish: an untaken `__VA_OPT__` (`exp` is
+  the expansion), the GNU comma removed with an omitted `__VA_ARGS__`, or
+  tokens forwarded as an argument of `exp` whose parameter no use
+  substitutes (for a pre-expanded argument: no plain use).
+- `Stringized { made }` / `Pasted { made }`: the made string literal of
+  `#x` (also for an empty argument), or the token a `##` (or `#__VA_OPT__`)
+  made from it.
+- `Forwarded { exp, arg }`: collected as argument `arg` of the invocation
+  `exp` on rescan, or left in argument `arg` of the invocation `exp` whose
+  argument pre-expansion ran this expansion. The uses of that parameter
+  in `exp`'s definition answer for it (`carried(sm, def(exp), use)` at
+  `exp`), one level at a time; the answer is for the argument's first token,
+  exact for an insertion only when the position's tokens begin it.
+- `Invoked { exp }`: the first token names, or is the `(`, `,` or `)`
+  of, the invocation `exp` (a parameter naming a function-like macro, or
+  rescan turning the position's own tokens into one: `RAW(ID(2),)`), or
+  is a builtin's operand; no `first` or `count`, the received tokens come
+  from `exp`.
+- `Directive { exp }`: consumed by a directive (`#if F(1)`, `_Pragma`'s
+  string operand; `exp` as in the fate `Directive`).
+- `Unrecorded`: data is missing: the record is `LOC_SPACE_EXHAUSTED` or
+  `TRUNCATED`, the expansion or a forwarding invocation is `REGROUPED`,
+  `__VA_OPT__` was tested without a recorded outcome, or the first token
+  is a PCH prefix's (below).
+
+Derived, with nothing stored per expansion: a parameter use's first token
+is the lowest of the source manager's argument entries whose expansion
+point is the parameter's token in the expansion's body entry (raw and
+pre-expanded copies have distinct points), a chain operand's its instance
+in the body entry; one step of the fates walk (`ctx_of`) from it decides
+the answer. While recording, each delivered run also counts its tokens
+(+4 bytes per run), which gives `count` (`<bits/stdc++.h>`, C++26,
+release: `bytes()` 17,307,255 to 17,569,399, +1.5%; time and peak RSS
+within noise, with the record on and off); the fates index gains the
+argument entries by spelling location (12 bytes per entry), built on the
+first query.
+
+`check_fates` checks carried fates (`FateCheck::carried`, a
+`CarriedCheck`) on every position of every expanded definition: C1, one
+entry per expansion in order; C2, from the received tokens alone, a
+received token that is a position's first token is exactly that entry's
+`Delivered { first }`, and no other answer has one; C3, `count` is the
+number of received tokens whose spelling chain passes through the
+position's argument entries; and every `Forwarded` chain is re-queried
+until each answer is not `Forwarded`: an invocation or argument out of
+range, a parameter with no use, or a re-query without an entry for the
+invocation counts as `forward_dangling`, a revisit as `forward_cycles`.
+`entries` and `unrecorded` count the answers.
+
+PCH: nothing new is carried and the snapshot format is unchanged. A
+carried `Full` record is `RESTORED` ("Coverage"); made rows, restored
+argument entries and the carried tables still answer `Pasted`,
+`Stringized`, `Empty`, `Forwarded` and `Invoked`, but an expansion in the
+prefix whose first token was delivered at PCH build answers `Unrecorded`.
+*Known limit: fates through a PCH prefix* are not recovered (the prefix's
+logs are not carried); the flag makes it visible. BMI: header units are
+replayed as source, so their expansions answer as the main file's.
+
+Dump: `-fkiln-dump-pp-record=fates` adds, after the `fate` lines, `carried
+<def-key> t<tok> exp <exp-key> <carried>` for every position of every
+file-source definition that was expanded, where `<carried>` is
+`delivered <loc> <count>`, `empty`, `dropped <exp-key>`, `stringized
+<loc>`, `pasted <loc>`, `forwarded <exp-key> a<i>`, `invoked <exp-key>`,
+`directive <exp-key>` or `unrecorded`; and after `fates-check`, `carried-check
+entries <n> unrecorded <n> mismatches <n> forward-dangling <n>
+forward-cycles <n>` with a `carried-mismatch <def-key> t<tok> exp <exp-key>`
+line per mismatch.
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
@@ -2015,7 +2108,9 @@ directive with its outcome, every inclusion directive met inside a
 skipped conditional group, and the include context of every location.
 Gaps are never silent:
 `gaps()` (`is_complete()`) has `RESTORED` when a PCH snapshot without
-a record (stage 4) or a preprocessor-state record was installed, or a
+a record (stage 4) or a preprocessor-state record was installed, a
+`Full` record was carried with a PCH snapshot (its prefix's fate logs
+are not carried, WP-5024; its tables are all present), or a
 definition was met that the record did not see made (registered when
 first met, source `Restored`), `IMPORTED` when a module's unit was built
 from its declaration image, or a header unit's macros were met that the
@@ -2026,7 +2121,7 @@ run; "Shadow preprocessing"), and
 inclusion could not get its own locations (two inclusions may then share
 `Loc`s, and `inclusion_of` cannot tell them apart). Under `RESTORED` the
 conditionals, inclusions, skipped inclusions and `#pragma once` of the restored prefix are
-absent too, and a skip (`SkippedGuard`, `SkippedOnce`) may come from a
+absent too (unless the record was carried: `RecordCarry::Restored`), and a skip (`SkippedGuard`, `SkippedOnce`) may come from a
 guard or once mark of the prefix; so are the prefix's condition
 reads, queries and stack events, and a `Pop` of a name pushed in the
 prefix has no `push_of`.
@@ -2064,7 +2159,11 @@ place of the PCH, table for table and index for index (definitions and
 their parameters, expansions, arguments, entries, `#undef`s,
 conditionals, inclusions, skipped inclusions, instances, once marks, made rows, reads,
 queries, stack events, nesting): the producer reads the same
-predefines and `-include`s in the same order. What differs is the
+predefines and `-include`s in the same order. One flag differs: a carried
+`Full` record is `RESTORED` (WP-5024), because the prefix's fate logs are
+not carried, so the dump's last line is `record incomplete: restored`
+where the `-include` compile's is `record complete`; a carried
+`Structure` record (fates are `Full` only) stays complete. What differs is the
 `Loc` values (the producer laid the prefix out after an empty main
 file, the consumer's own run after its main file), so the equality is
 the dump's, whose keys are `file:offset`. Recording is not part of a
