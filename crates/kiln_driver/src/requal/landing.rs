@@ -5,7 +5,7 @@
 //! refused whole.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::written_refs::{QualLink, WrittenRefId};
@@ -44,8 +44,6 @@ pub enum LandingReason {
     Directive,
     /// The position put no token into an expansion's result.
     Empty,
-    /// A forwarded copy was not followed to a certified end.
-    ForwardUnended,
     /// No written row starts at the landing.
     NoLandingRow,
     /// The landing's row edits other bytes or certifies another path.
@@ -315,14 +313,9 @@ fn build(
             before: None,
             verdict: Err(RequalReason::Landing(reason)),
         };
-        landings.push(match fate {
-            Fate::Delivered { at } => Landing { at, exp, row: None, before: None, verdict: Ok(()) },
-            Fate::Stringized { .. } => refused(L::Stringized),
-            Fate::Pasted { .. } => refused(L::Pasted),
-            Fate::Dropped { .. } => refused(L::Dropped),
-            Fate::Invoked { .. } => refused(L::Invoked),
-            Fate::Directive { .. } => refused(L::Directive),
-            Fate::Unrecorded => refused(L::Unrecorded),
+        landings.push(match fate_end(fate) {
+            Ok(at) => Landing { at, exp, row: None, before: None, verdict: Ok(()) },
+            Err(reason) => refused(reason),
         });
     }
     if landings.is_empty() {
@@ -607,7 +600,8 @@ fn landing_query(
 }
 
 /// KM-4 for a site KM-1 leaves without fates (a `##` chain's plain first
-/// operand): one answer per expansion, `Forwarded` followed to its end.
+/// operand): one answer per expansion, a `Forwarded` one continued
+/// through the fates of its copy.
 fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Vec<Landing> {
     let Place::Body { def, toks: (tok, _) } = site.place else { return Vec::new() };
     let pp = session.pp;
@@ -617,18 +611,7 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
     }
     let mut out = Vec::new();
     for (exp, carried) in pp.carried(sm, def, tok) {
-        let mut ends = Vec::new();
-        follow_carried(
-            carried,
-            &|x, a| {
-                let d = pp.exp(x).def;
-                pp.param_uses(d, a as usize)
-                    .into_iter()
-                    .flat_map(|u| pp.carried(sm, d, u.tok).filter(|&(e, _)| e == x).map(|(_, c)| c))
-                    .collect()
-            },
-            &mut ends,
-        );
+        let ends = follow_carried(carried, |first| pp.fates_of_copy(sm, first).collect());
         out.extend(ends.into_iter().map(|end| match end {
             Ok(at) => Landing { at, exp: Some(exp), row: None, before: None, verdict: Ok(()) },
             Err(reason) => Landing {
@@ -643,43 +626,48 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
     out
 }
 
-/// The most forwarding levels followed before `ForwardUnended`.
-const MAX_FORWARDS: usize = 256;
+/// A KM-1 fate as a landing (`Delivered`) or the name it is refused by.
+fn fate_end(fate: Fate) -> Result<Loc, LandingReason> {
+    use LandingReason as L;
+    match fate {
+        Fate::Delivered { at } => Ok(at),
+        Fate::Stringized { .. } => Err(L::Stringized),
+        Fate::Pasted { .. } => Err(L::Pasted),
+        Fate::Dropped { .. } => Err(L::Dropped),
+        Fate::Invoked { .. } => Err(L::Invoked),
+        Fate::Directive { .. } => Err(L::Directive),
+        Fate::Unrecorded => Err(L::Unrecorded),
+    }
+}
 
 /// Follows one KM-4 answer to its ends: `Delivered` is a landing, any
-/// other answer is refused by name, and `Forwarded{exp, arg}` continues
-/// through `uses(exp, arg)`, the answers of each use of `arg` in `exp`'s
-/// definition for `exp`, level by level. No use, no answer or a revisit is
-/// `ForwardUnended`.
+/// other answer is refused by name, and `Forwarded { first: Some(c), .. }`
+/// continues through `copy_fates(c)`, the KM-1 fates of that copy
+/// (`PpRecord::fates_of_copy`, exact mid-argument). `first: None` means
+/// the position contributes no token there: `Empty`. A copy with no fates
+/// is `Unrecorded`.
 pub(super) fn follow_carried(
-    start: Carried,
-    uses: &dyn Fn(ExpIx, u32) -> Vec<Carried>,
-    out: &mut Vec<Result<Loc, LandingReason>>,
-) {
+    carried: Carried,
+    copy_fates: impl FnOnce(Loc) -> Vec<Fate>,
+) -> Vec<Result<Loc, LandingReason>> {
     use LandingReason as L;
-    let mut seen = HashSet::new();
-    let mut todo = vec![start];
-    while let Some(c) = todo.pop() {
-        out.push(match c {
-            Carried::Delivered { first, .. } => Ok(first),
-            Carried::Empty => Err(L::Empty),
-            Carried::Dropped { .. } => Err(L::Dropped),
-            Carried::Stringized { .. } => Err(L::Stringized),
-            Carried::Pasted { .. } => Err(L::Pasted),
-            Carried::Invoked { .. } => Err(L::Invoked),
-            Carried::Directive { .. } => Err(L::Directive),
-            Carried::Unrecorded => Err(L::Unrecorded),
-            Carried::Forwarded { exp, arg } => {
-                let next = uses(exp, arg);
-                if next.is_empty() || !seen.insert((exp, arg)) || seen.len() > MAX_FORWARDS {
-                    Err(L::ForwardUnended)
-                } else {
-                    todo.extend(next.into_iter().rev());
-                    continue;
-                }
+    vec![match carried {
+        Carried::Delivered { first, .. } => Ok(first),
+        Carried::Forwarded { first: Some(first), .. } => {
+            let fates = copy_fates(first);
+            if fates.is_empty() {
+                return vec![Err(L::Unrecorded)];
             }
-        });
-    }
+            return fates.into_iter().map(fate_end).collect();
+        }
+        Carried::Forwarded { first: None, .. } | Carried::Empty => Err(L::Empty),
+        Carried::Dropped { .. } => Err(L::Dropped),
+        Carried::Stringized { .. } => Err(L::Stringized),
+        Carried::Pasted { .. } => Err(L::Pasted),
+        Carried::Invoked { .. } => Err(L::Invoked),
+        Carried::Directive { .. } => Err(L::Directive),
+        Carried::Unrecorded => Err(L::Unrecorded),
+    }]
 }
 
 #[cfg(test)]
@@ -691,43 +679,50 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_answers_are_followed_to_their_ends() {
+    fn forwarded_answers_continue_through_the_fates_of_their_copy() {
         use LandingReason as L;
         let x = ExpIx::from_index(1);
-        let fwd = Carried::Forwarded { exp: x, arg: 0 };
-        let mut out = Vec::new();
-        // One level: two uses, one delivered and one pasted.
-        follow_carried(
-            fwd,
-            &|_, _| {
-                vec![Carried::Delivered { first: at(7), count: 1 }, Carried::Pasted { made: at(9) }]
-            },
-            &mut out,
-        );
-        assert_eq!(out, [Ok(at(7)), Err(LandingReason::Pasted)]);
-        // No use answers: unended.
-        out.clear();
-        follow_carried(fwd, &|_, _| Vec::new(), &mut out);
-        assert_eq!(out, [Err(LandingReason::ForwardUnended)]);
-        // A chain that comes back to itself: unended.
-        out.clear();
-        follow_carried(fwd, &|e, a| vec![Carried::Forwarded { exp: e, arg: a }], &mut out);
-        assert_eq!(out, [Err(LandingReason::ForwardUnended)]);
+        let fwd = Carried::Forwarded { exp: x, arg: 0, first: Some(at(5)) };
+        // The copy's fates: one delivered, one pasted.
+        let ends = follow_carried(fwd, |c| {
+            assert_eq!(c, at(5));
+            vec![Fate::Delivered { at: at(7) }, Fate::Pasted { made: at(9) }]
+        });
+        assert_eq!(ends, [Ok(at(7)), Err(L::Pasted)]);
+        // A copy with no fates: unrecorded.
+        assert_eq!(follow_carried(fwd, |_| Vec::new()), [Err(L::Unrecorded)]);
+        // No token in the forwarded argument: empty, no fates asked.
+        let none = Carried::Forwarded { exp: x, arg: 0, first: None };
+        assert_eq!(follow_carried(none, |_| unreachable!()), [Err(L::Empty)]);
         // Every other answer is refused by name.
-        out.clear();
-        for c in [
+        let ends: Vec<_> = [
             Carried::Empty,
             Carried::Dropped { exp: x },
             Carried::Stringized { made: at(3) },
+            Carried::Pasted { made: at(3) },
             Carried::Invoked { exp: x },
             Carried::Directive { exp: x },
             Carried::Unrecorded,
-        ] {
-            follow_carried(c, &|_, _| Vec::new(), &mut out);
-        }
+        ]
+        .into_iter()
+        .flat_map(|c| follow_carried(c, |_| unreachable!()))
+        .collect();
         assert_eq!(
-            out,
-            [L::Empty, L::Dropped, L::Stringized, L::Invoked, L::Directive, L::Unrecorded].map(Err)
+            ends,
+            [
+                L::Empty,
+                L::Dropped,
+                L::Stringized,
+                L::Pasted,
+                L::Invoked,
+                L::Directive,
+                L::Unrecorded
+            ]
+            .map(Err)
+        );
+        assert_eq!(
+            follow_carried(Carried::Delivered { first: at(4), count: 2 }, |_| unreachable!()),
+            [Ok(at(4))]
         );
     }
 }

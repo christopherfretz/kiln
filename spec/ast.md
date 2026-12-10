@@ -3542,11 +3542,12 @@ macro at the site gives `QualifierIsMacro`.
 
 The landings are the KM-1 fates of the run's first written token: every
 copy, through every forward and pre-expansion. A `##` chain's plain first
-operand, which KM-1 leaves empty, uses KM-4 `carried`, with each
-`Forwarded` answer followed through the forwarded argument's uses. Each
-landing that is not delivered as a token refuses by name: `Stringized`,
-`Pasted`, `Dropped`, `Invoked`, `Directive`, `Unrecorded`, `Empty` or
-`ForwardUnended`.
+operand, which KM-1 leaves empty, uses KM-4 `carried`. A `Forwarded`
+answer continues through the KM-1 fates of its `first` copy
+(`fates_of_copy`). A `Forwarded` answer without `first` gives `Empty`,
+and a copy with no fates gives `Unrecorded`. Each landing that is not
+delivered as a token refuses by name: `Stringized`, `Pasted`, `Dropped`,
+`Invoked`, `Directive`, `Unrecorded` or `Empty`.
 
 A delivered landing's predecessor comes from the delivery log, never the
 file. Inside a delivered run the predecessor is the site's own neighbour.

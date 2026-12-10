@@ -22,10 +22,9 @@ today's path. `NoWritten::Mixed` (E straddles argument and body) stays `InsideMa
 **Landings.** `w` = the site's first written token. Argument text and plain body tokens: KM-1 `fates(sm, w)`, closed
 world (F1), one entry per copy (per expansion for a body token), walked through every forward and pre-expansion. A
 position KM-1 leaves empty (a `##` chain's plain first operand) uses KM-4 `carried(def, tok)`, one entry per expansion;
-`Forwarded{x, a}` is re-queried through each use of `a` in `x`'s definition (entry for `x`), level by level, until every
-branch is non-`Forwarded`; no use, no entry or a revisit is `ForwardUnended`. `Delivered` is a landing (KM-4: `first`,
-whatever `count`); any other answer refuses it, named after the fate: `Stringized`, `Pasted`, `Dropped`, `Invoked`,
-`Directive`, `Unrecorded`, `Empty`, `ForwardUnended`.
+`Forwarded{x, a, first}` continues through KM-1 `fates_of_copy(first)` (exact mid-argument); `first: None` is `Empty`, a
+copy with no fates `Unrecorded`. `Delivered` is a landing (KM-4: `first`, whatever `count`); any other answer refuses
+it, named after the fate: `Stringized`, `Pasted`, `Dropped`, `Invoked`, `Directive`, `Unrecorded`, `Empty`.
 
 **Predecessor** (exact, from the delivery log, never the file). KM-1 logs delivered runs `(first, last, n)` in delivery
 order (one entry, white space only between tokens). Its lazy `FateIndex` gains `run_prev: Vec<Loc>` (per sorted run, the
