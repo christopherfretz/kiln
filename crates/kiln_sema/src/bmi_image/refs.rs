@@ -1566,12 +1566,13 @@ impl Writer<'_, '_, '_> {
             out.nodes.push(match n {
                 PatternNode::Expr(e) => match self.expr_word(e) {
                     Ok(expr) => NodeRec::Expr { entry, expr },
-                    Err(_) => match self.bs.nttp_sect_defaults.get(&e) {
-                        Some(&decl) if !self.s.ast.written_refs.has_spec_pending() => {
+                    Err(_) => {
+                        if let Some(&decl) = self.bs.nttp_sect_defaults.get(&e) {
                             NodeRec::Decl { entry, decl }
+                        } else {
+                            return Err("a dependent written name outside the image's bodies");
                         }
-                        _ => return Err("a dependent written name outside the image's bodies"),
-                    },
+                    }
                 },
                 PatternNode::Type(q, l) => {
                     let loc = self.ref_loc(l)?;

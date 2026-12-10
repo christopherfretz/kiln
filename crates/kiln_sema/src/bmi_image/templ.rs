@@ -64,10 +64,14 @@ impl Writer<'_, '_, '_> {
                 match self.texpr(e) {
                     Ok(i) => {
                         (default, sect) = (i, true);
-                        // Dependent member-template NTTP defaults inside an
-                        // instantiated specialization require carrying
-                        // `spec_pending` (WP-5037); keep them out of the
-                        // declaration image so import replays cleanly.
+                        // Map only non-dependent `sect = true` NTTP defaults so
+                        // `ref_nodes` carries their `PatternNode::Expr` via
+                        // `NodeRec::Decl`. Any dependent NTTP default (at
+                        // namespace scope or in a member template, whether or
+                        // not an enclosing class is instantiated) stays out of
+                        // `nttp_sect_defaults` so `ref_nodes` declines the
+                        // declaration image and import replays (WP-5037 lifts
+                        // this exclusion).
                         if !dep {
                             let rec = self.img.decls.len() as u32;
                             let _ = self.bs.nttp_sect_defaults.insert(addr_e, rec);

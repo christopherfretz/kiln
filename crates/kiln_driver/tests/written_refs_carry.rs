@@ -12742,13 +12742,18 @@ fn wp5035_bmi_member_template_ule_defaults_in_instantiated_class() {
     }
 }
 
-/// `[temp.param]/13`, `[over.over]/1` (WP-5035): a member template's dependent
-/// template-id NTTP default (`= m<X>`) inside a class template specialization
-/// already instantiated in a module interface has a transient `spec_pending`
-/// entry, so BMI declaration-image export declines the image (until WP-5037
-/// carries those rows) and the consumer replays with an identical dump at
+/// `[temp.param]/13`, `[over.over]/1` (WP-5035): any dependent `sect = true`
+/// template-id NTTP default (`= m<X>`) is kept out of `nttp_sect_defaults`
+/// (whether on a member template of an instantiated class specialization, a
+/// namespace-scope template, or a member template of a never-instantiated
+/// class), so BMI declaration-image export declines the image (until WP-5037
+/// carries these cases) and the consumer replays with an identical dump at
 /// compat 19 and 22.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests three dependent NTTP default shapes at compat 19/22"
+)]
 fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
     let dir = scratch("wp5035-bmi-dep-member-default-replay");
     let bin = kilnpp();
@@ -12764,88 +12769,149 @@ fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
         (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
     };
 
-    std::fs::write(
-        dir.join("mo.cppm"),
-        concat!(
-            "export module mo;\n",
-            "export template <typename T> void m(T) {}\n",
-            "export template <typename T, typename U> void m(T, U) {}\n",
-            "export template <class X> struct O {\n",
-            "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
-            "  static constexpr int touch = 0;\n",
-            "};\n",
-            "export inline int module_use() { return O<int>::touch; }\n",
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "inst_member",
+            concat!(
+                "export module inst_member;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+                "  static constexpr int touch = 0;\n",
+                "};\n",
+                "export inline int module_use() { return O<int>::touch; }\n",
+            ),
+            concat!(
+                "import inst_member;\n",
+                "int main() {\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  O<double>::In<>::p(1.0, 2.0);\n",
+                "  return module_use();\n",
+                "}\n",
+            ),
+            &["spec=O<int>@", "key=default:O<int>::In@", "<>#0"],
         ),
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("ui.cpp"),
-        concat!(
-            "import mo;\n",
-            "int main() {\n",
-            "  O<int>::In<>::p(1, 2.0);\n",
-            "  O<double>::In<>::p(1.0, 2.0);\n",
-            "  return module_use();\n",
-            "}\n",
+        (
+            "ns_scope",
+            concat!(
+                "export module ns_scope;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X, void (*P)(X, double) = m<X>> struct N {\n",
+                "  static constexpr auto p = P;\n",
+                "};\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(int, double) = m<int>> struct In { static constexpr auto p = P; };\n",
+                "  static constexpr int touch = 0;\n",
+                "};\n",
+                "export inline int module_use() { return O<int>::touch; }\n",
+            ),
+            concat!(
+                "import ns_scope;\n",
+                "int main() {\n",
+                "  N<int>::p(1, 2.0);\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  return module_use();\n",
+                "}\n",
+            ),
+            &["key=default:N@", "<int>#1"],
         ),
-    )
-    .unwrap();
+        (
+            "uninst_member",
+            concat!(
+                "export module uninst_member;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+                "};\n",
+            ),
+            concat!(
+                "import uninst_member;\n",
+                "int main() {\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  return 0;\n",
+                "}\n",
+            ),
+            &["spec=O<int>@", "key=default:O<int>::In@", "<>#0"],
+        ),
+    ];
 
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        let pcm = format!("mo_{}.pcm", if compat.ends_with("19") { "19" } else { "22" });
-        let mod_pcm = format!("-fmodule-file=mo={pcm}");
-        let (_, build_err) = run(&[
-            "-std=c++20",
-            compat,
-            "-v",
-            "-fkiln-bmi-image",
-            "-fkiln-written-ref-keys",
-            "--precompile",
-            "-x",
-            "c++-module",
-            "mo.cppm",
-            "-o",
-            &pcm,
-        ]);
-        assert!(
-            build_err.contains("no declaration image"),
-            "compat={compat} should decline declaration image:\n{build_err}"
-        );
-        let (img_out, img_err) = run(&[
-            "-std=c++20",
-            compat,
-            "-v",
-            "-fkiln-bmi-image",
-            "-fsyntax-only",
-            "-fkiln-written-ref-keys",
-            "-fkiln-dump-written-refs",
-            &mod_pcm,
-            "ui.cpp",
-        ]);
-        assert!(
-            !img_err.contains("imported 'mo' from its declaration image"),
-            "compat={compat} unexpectedly imported from declaration image:\n{img_err}"
-        );
-        let (replay_out, _) = run(&[
-            "-std=c++20",
-            compat,
-            "-fsyntax-only",
-            "-fkiln-written-ref-keys",
-            "-fkiln-dump-written-refs",
-            "-fmodule-file=mo=mo.cppm",
-            "ui.cpp",
-        ]);
-        assert_eq!(img_out, replay_out, "BMI image-mode vs replay mismatch (compat={compat})");
-        assert!(!img_out.contains("spec-miss"), "unexpected spec-miss ({compat}):\n{img_out}");
-        assert!(
-            img_out.contains("spec=O<int>@")
-                && img_out.contains("key=default:O<int>::In@")
-                && img_out.contains("<>#0"),
-            "missing expected O<int> rows ({compat}):\n{img_out}"
-        );
-        for line in img_out.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
-        {
-            assert!(line.contains("unaccounted=0"), "non-zero unaccounted ({compat}):\n{line}");
+    for &(mod_name, cppm, ui, expected) in cases {
+        let cppm_file = format!("{mod_name}.cppm");
+        let ui_file = format!("ui_{mod_name}.cpp");
+        std::fs::write(dir.join(&cppm_file), cppm).unwrap();
+        std::fs::write(dir.join(&ui_file), ui).unwrap();
+
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let tag = if compat.ends_with("19") { "19" } else { "22" };
+            let pcm = format!("{mod_name}_{tag}.pcm");
+            let mod_pcm = format!("-fmodule-file={mod_name}={pcm}");
+            let mod_src = format!("-fmodule-file={mod_name}={cppm_file}");
+            let (_, build_err) = run(&[
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-written-ref-keys",
+                "--precompile",
+                "-x",
+                "c++-module",
+                &cppm_file,
+                "-o",
+                &pcm,
+            ]);
+            assert!(
+                build_err.contains("no declaration image"),
+                "case={mod_name} compat={compat} should decline declaration image:\n{build_err}"
+            );
+            let (img_out, img_err) = run(&[
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                &mod_pcm,
+                &ui_file,
+            ]);
+            assert!(
+                !img_err.contains(&format!("imported '{mod_name}' from its declaration image")),
+                "case={mod_name} compat={compat} unexpectedly imported from declaration image:\n{img_err}"
+            );
+            let (replay_out, _) = run(&[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                &mod_src,
+                &ui_file,
+            ]);
+            assert_eq!(
+                img_out, replay_out,
+                "case={mod_name} BMI image-mode vs replay mismatch (compat={compat})"
+            );
+            assert!(
+                !img_out.contains("spec-miss"),
+                "case={mod_name} unexpected spec-miss ({compat}):\n{img_out}"
+            );
+            for needle in expected {
+                assert!(
+                    img_out.contains(needle),
+                    "case={mod_name} missing expected '{needle}' ({compat}):\n{img_out}"
+                );
+            }
+            for line in
+                img_out.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+            {
+                assert!(
+                    line.contains("unaccounted=0"),
+                    "case={mod_name} non-zero unaccounted ({compat}):\n{line}"
+                );
+            }
         }
     }
 }
