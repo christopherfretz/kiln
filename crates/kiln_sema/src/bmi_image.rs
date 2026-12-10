@@ -208,7 +208,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
 /// Version 192 (WP-4987) carries each carried instantiation's caller events
 /// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 192;
+/// Version 193 (WP-4999) turns each instantiation's caller events into a set
+/// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
+/// Version 194 (WP-5026) carries `TemplState::extent_miss` in `refs` for
+/// cross-module entity-extent accounting (spec/ast.md §18.14.11).
+pub(crate) const IMAGE_VERSION: u32 = 194;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7350,6 +7354,7 @@ impl Sema<'_, '_> {
                 let _ = self.ast.decls.set_default_arg(params_all[g], built.expr(p.default));
             }
         }
+        self.image_texprs.pending_defaults.clear();
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);

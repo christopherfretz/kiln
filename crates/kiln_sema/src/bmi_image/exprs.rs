@@ -619,6 +619,9 @@ pub(crate) struct TexprState {
     /// WP-1369: `alignas` operands instantiated before they were in
     /// ([`super::alignfix`]).
     pub(crate) aligned: super::alignfix::AlignedFixups,
+    /// WP-5040: the parameters whose default argument arrives with the
+    /// bodies ([`super::protoparams`]).
+    pub(crate) pending_defaults: kiln_source::fx::FxHashSet<DeclId>,
 }
 
 impl Sema<'_, '_> {
@@ -631,6 +634,7 @@ impl Sema<'_, '_> {
             req_params: Vec::new(),
             partial_sels: kiln_source::fx::FxHashMap::default(),
             aligned: super::alignfix::AlignedFixups::default(),
+            pending_defaults: kiln_source::fx::FxHashSet::default(),
         };
         std::mem::replace(&mut self.image_texprs, fresh)
     }

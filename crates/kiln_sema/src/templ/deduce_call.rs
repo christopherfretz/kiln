@@ -480,10 +480,8 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         let ret_of =
             |s: &Self, t: QualType| s.ast.types.proto(t).map(kiln_ast::types::FuncProto::ret);
-        let sty = self.ast.decls.get(spec).ty()?;
-        if ret_of(self, sty).is_some_and(|r| self.contains_undeduced_auto(r)) {
-            self.instantiate_function_definition(spec, loc);
-        }
+        let _ = self.ast.decls.get(spec).ty()?;
+        let _ = self.try_deduce_return_type(spec, loc);
         let sty = self.ast.decls.get(spec).ty()?;
         let (sret, tret) = (ret_of(self, sty)?, ret_of(self, target)?);
         if self.contains_undeduced_auto(sret) || self.ast.types.same_type(sret, tret) {
@@ -3405,14 +3403,12 @@ impl Sema<'_, '_> {
     fn overload_member_type(&mut self, f: DeclId, set: &OverloadSetArg) -> Option<QualType> {
         let ret_of =
             |s: &Self, q: QualType| s.ast.types.proto(q).map(kiln_ast::types::FuncProto::ret);
-        let mut ft = self.ast.decls.get(f).ty()?;
+        let _ = self.ast.decls.get(f).ty()?;
+        let loc = self.ast.exprs.get(set.ule).loc();
+        let _ = self.try_deduce_return_type(f, loc);
+        let ft = self.ast.decls.get(f).ty()?;
         if ret_of(self, ft).is_some_and(|r| self.contains_undeduced_auto(r)) {
-            let loc = self.ast.exprs.get(set.ule).loc();
-            self.instantiate_function_definition(f, loc);
-            ft = self.ast.decls.get(f).ty()?;
-            if ret_of(self, ft).is_some_and(|r| self.contains_undeduced_auto(r)) {
-                return None;
-            }
+            return None;
         }
         if self.is_implicit_object_member(f) {
             if !set.member_form {

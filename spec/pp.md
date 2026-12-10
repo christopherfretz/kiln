@@ -1821,6 +1821,20 @@ answers `Arg` or `Body` for, such as a carried `Forwarded`'s `first`),
 walked from that copy in the stream the expansion's result is read in:
 the written token's fates for that copy alone. Empty for another
 location and on a `Structure` record.
+`delivered_before(sm, at) -> Option<DeliveredBefore>` (WP-5025, KM-3)
+says what the client received just before the token it received at
+`at`, from the delivery log, never from the file: `Run` when `at` is not
+the first token of its delivered run (one buffer range or expansion
+entry, only white space between its tokens, a line end included), so
+the token before it is the one written before it there; `Token(l)` at a
+run's start, `l` the last token of the run delivered just before it
+(`run_prev`), which can be a body token before a parameter use, the
+previous argument's last token past an empty argument (which delivers
+none), a token of another expansion, or the file token before an
+invocation, a directive line between the two being no token; and
+`Start` for the unit's first delivered token. `None` when `at` was not
+delivered (an invocation's name, a parameter, a directive's token) or
+the record is not `Full`. O(log runs) per query, from the index below.
 
 The walk follows a token through the streams preprocessing reads: the
 top level (what the client receives), a directive's line, and the
@@ -1898,7 +1912,9 @@ and each argument-ending `,` of every function-like invocation, whether
 each expansion that tested `__VA_OPT__` took it, and each directive's
 `#` and end of line. The rest comes from the tables above and the
 source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown. Not carried by a PCH snapshot
+and rebuilt when the record has grown (it keeps, per delivered run, the
+previous run's last token in delivery order: `run_prev`, one location
+per run). Not carried by a PCH snapshot
 (the field is `#[snap(skip)]`, `FORMAT_VERSION` 294 for the schema): a
 prefix restored without a record is `RESTORED`, so every list ends with
 `Unrecorded`; a record carried with the snapshot keeps its tables but
