@@ -12280,20 +12280,13 @@ impl Sema<'_, '_> {
     /// The start of function `f`'s body: a body is not a declaration, so
     /// the namespace-scope declaration's extent is suspended for it unless
     /// `f`'s return type is a placeholder, which the body's deduction
-    /// decides, or `f` is a `constexpr` or `consteval` function this
-    /// declaration declares, whose body a constant evaluation reads
-    /// ([expr.const]; a member function's body replayed at the end of its
-    /// class is the class's). Returns whether it was suspended
-    /// ([`Self::act_on_finish_definition_body`]).
+    /// decides. (A `constexpr` body read by a constant evaluation is not a
+    /// declaration either: a use naming `f` without evaluating a call, an
+    /// overload candidate, does not read it.) Returns whether it was
+    /// suspended ([`Self::act_on_finish_definition_body`]).
     pub fn act_on_start_definition_body(&mut self, f: DeclId) -> bool {
         let Some(i) = self.ns_decl_innermost() else { return false };
-        let declared_here = || {
-            let n = self.ast.decls.get(f);
-            self.ast.decls.lexical_ctx(f).or(n.ctx()) == Some(self.key_scopes.ns_decls[i].ctx)
-        };
-        if self.declared_with_placeholder_return(f)
-            || (self.fn_spec(f).constexpr_kind() != ConstexprKind::None && declared_here())
-        {
+        if self.declared_with_placeholder_return(f) {
             return false;
         }
         let e = self.key_scopes.extents.pop();

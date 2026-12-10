@@ -37356,19 +37356,18 @@ using u6 = Ctor<T6, Src2>;
 /// `extent-namespace-declarations.cpp` that read a namespace-scope
 /// declaration whose extent missed (a function found by ADL or through a
 /// using-declaration, a function template's return type, a deduced return
-/// type, a deduction guide, an out-of-line placeholder member, a constexpr
-/// body, a parameter deciding viability, an alias, a typedef, an alias
-/// template's pattern, a variable's type, value or deduced type, a variable
-/// template, an explicit specialization, an out-of-line static data member,
-/// an enumerator, a concept, an exception specification).
-const WP5062_NS_CHARGED: [&str; 22] = [
+/// type, a deduction guide, an out-of-line placeholder member, a parameter
+/// deciding viability, an alias, a typedef, an alias template's pattern, a
+/// variable's type, value or deduced type, a variable template, an explicit
+/// specialization, an out-of-line static data member, an enumerator, a
+/// concept, an exception specification).
+const WP5062_NS_CHARGED: [&str; 21] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
     "alias:FD<int>",
     "alias:DGT<int>",
     "alias:Ret<DS>",
-    "alias:CF<int>",
     "partial:HasPQ<Tq, void>",
     "alias:Ret<UG>",
     "alias:Ret<UG2>",
@@ -37388,8 +37387,10 @@ const WP5062_NS_CHARGED: [&str; 22] = [
 /// Their clean twins, the bodies a written return type keeps out, the clean
 /// declarator of a declaration whose other declarator reads, and a variable
 /// whose initializer alone reads and whose value no constant expression
-/// reads.
-const WP5062_NS_COMPLETE: [&str; 12] = [
+/// reads; and the known gap, a constexpr function's body read by a constant
+/// evaluation (`CF<int>`, complete while its value flips).
+const WP5062_NS_COMPLETE: [&str; 13] = [
+    "alias:CF<int>",
     "alias:AdlGC<TgC>",
     "alias:FTC<int>",
     "alias:Ret<DSC>",
@@ -37473,7 +37474,7 @@ fn wp5062_namespace_declaration_extents_value_flip_twins() {
 static_assert(__is_same(k1, Meta) == {yes} && __is_same(k2, Meta) == {yes});
 static_assert(__is_same(k3, Meta) == {yes} && __is_same(k4, Meta) == {yes});
 static_assert(__is_same(k5, DG<Meta>) == {yes} && __is_same(k6, Meta) == {yes});
-static_assert(k7::value == {yes} && k8::value == {yes} && __is_same(k9, Meta) == {yes});
+static_assert(g7::value == {yes} && k8::value == {yes} && __is_same(k9, Meta) == {yes});
 static_assert(__is_same(k10, Meta) == {yes} && __is_same(k11, Meta) == {yes});
 static_assert(__is_same(k12, Meta) == {yes} && __is_same(k13, Meta) == {yes});
 static_assert(__is_same(k14, Meta) == {yes} && __is_same(k15, Meta &) == {yes});

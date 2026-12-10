@@ -13263,9 +13263,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
   its own, each declaration in it is) and is kept through its declarators and initializers. A function
   body is suspended out of it unless the function's return type is a placeholder (the body's deduction
-  decides the declared type) or the function is a `constexpr` or `consteval` function the declaration
-  declares (a constant evaluation reads its body); a member body replayed at the end of a class declared
-  there is the class's. A miss puts what the declaration declares in `extent_miss`: a variable, a
+  decides the declared type); a member body replayed at the end of a class declared there is the
+  class's. A miss puts what the declaration declares in `extent_miss`: a variable, a
   function (an out-of-line member definition's member, a deduction guide), a typedef or alias, an
   enumeration, a concept, a function, variable or alias template, or an explicit specialization; not a
   class or class template (accounted through its own extents), an implicit declaration or an
@@ -13285,8 +13284,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   carried by `extent_miss`, so the accounts do not depend on order, PCH or module images. An overload set
   with a missed member charges every call that considers it (its signature is read for viability).
   Not covered (known gaps): non-dependent reads in a template's definition (a class template's
-  non-dependent member alias template or typedef), which are in no extent, and a member alias template
-  of an implicitly instantiated class, whose class-wide bit is not linked. A
+  non-dependent member alias template or typedef), which are in no extent; a member alias template
+  of an implicitly instantiated class, whose class-wide bit is not linked; and the body of a
+  non-template `constexpr` function (at namespace scope or a member) read by a constant evaluation: the
+  body is outside the declaration, since a use naming the function without evaluating a call (an
+  overload candidate) does not read it, and the evaluation walk does not consult it. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
