@@ -115,6 +115,7 @@
 69:25-69:29  nns  'Fold' -> Fold@65:54 in=static_assert@69:1
 69:64-69:68  type  'type' -> Common<unsigned int, short, long>::type@64:60 q=69:25 in=static_assert@69:1
 keys  key=base-clause:Fold@65:54<CommonResult, Pack<pack<short, long>...>, void> rows=1 unaccounted=0
+keys  key=base-clause:Fold@65:54<CommonResult, Pack<pack<short, long>...>, void> place=unplaced reason=class-definition
 keys  key=base-clause:Fold@65:54<CommonResult, Pack<pack<short, long>...>, void> root[0]=Common<typename CommonResult::type, short, long>
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> rows=1 unaccounted=0
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> place=written:nns@61:25

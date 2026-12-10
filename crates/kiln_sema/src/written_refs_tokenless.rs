@@ -1867,7 +1867,7 @@ impl Sema<'_, '_> {
         mut attempts: crate::written_keys::AttemptBuf,
     ) {
         use crate::performer::Performer;
-        if attempts.is_empty() {
+        if attempts.is_empty() || self.shed_non_attempt_keys(&mut attempts) {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -1954,7 +1954,8 @@ impl Sema<'_, '_> {
                 Some(self.written_spec_key()?)
             }
         };
-        self.push_token_less_resolved(
+        let mark = self.ast.written_refs.token_less_mark();
+        let id = self.push_token_less_resolved(
             cause,
             loc,
             spec,
@@ -1967,7 +1968,15 @@ impl Sema<'_, '_> {
             None,
             None,
             0,
-        )
+        );
+        if in_special
+            && spec.is_none()
+            && id.is_some()
+            && let TokenLessCause::Decl(field) = cause
+        {
+            self.ast.written_refs.pin_token_less_since(mark, field);
+        }
+        id
     }
 
     /// Attaches `attempts` to an on-demand `role` token-less row at `loc`
@@ -1981,7 +1990,7 @@ impl Sema<'_, '_> {
         mut attempts: crate::written_keys::AttemptBuf,
     ) {
         use crate::performer::Performer;
-        if attempts.is_empty() {
+        if attempts.is_empty() || self.shed_non_attempt_keys(&mut attempts) {
             self.recycle_attempt_vec(attempts);
             return;
         }

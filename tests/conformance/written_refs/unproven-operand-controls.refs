@@ -1,0 +1,189 @@
+9:20-9:21  type  'T' -> T@9:17 in=IC@9:32
+9:54-9:55  type  'T' -> T@9:17 in=IC::value@9:56
+9:64-9:65  expr  'v' -> v@9:22 in=IC::value@9:56
+10:45-10:46  type  'T' -> T@10:17 in=Id::type@10:38
+13:39-13:40  type  'T' -> T@13:17 in=Mk::make@13:41
+14:48-14:49  type  'T' -> T@14:17 in=D1@14:81
+14:45-14:47  nns  'Id' -> Id@10:27 in=D1@14:81
+14:52-14:56  type  'type' -> (dependent) q=14:45 in=D1@14:81 dep-lookup=type-member
+14:52-14:56  type  'type' -> Id<char>::type@10:38 spec=D1@14:81
+14:52-14:56  type  'type' -> Id<int>::type@10:38 spec=D1@14:81
+14:52-14:56  type  'type' -> Id<char>::type@10:38 key=default:D1@14:81<char>#1
+14:52-14:56  type  'type' -> Id<int>::type@10:38 key=default:D1@14:81<int>#1
+14:95-14:96  expr  'B' -> B@14:25 in=D1@14:81
+14:86-14:88  base  'IC' -> IC@9:32 in=D1@14:81
+15:49-15:50  type  'T' -> T@15:17 in=D2@15:85
+15:46-15:48  nns  'Id' -> Id@10:27 in=D2@15:85
+15:53-15:57  type  'type' -> (dependent) q=15:46 in=D2@15:85 dep-lookup=type-member
+15:53-15:57  type  'type' -> Id<char>::type@10:38 spec=D2@15:85
+15:53-15:57  type  'type' -> Id<int>::type@10:38 spec=D2@15:85
+15:53-15:57  type  'type' -> Id<char>::type@10:38 key=default:D2@15:85<char>#1
+15:53-15:57  type  'type' -> Id<int>::type@10:38 key=default:D2@15:85<int>#1
+15:70-15:75  type  'Plain' -> Plain@11:8 in=D2@15:85
+15:99-15:100  expr  'B' -> B@15:25 in=D2@15:85
+15:90-15:92  base  'IC' -> IC@9:32 in=D2@15:85
+16:51-16:52  type  'T' -> T@16:17 in=D3@16:74
+16:48-16:50  nns  'Id' -> Id@10:27 in=D3@16:74
+16:55-16:59  type  'type' -> (dependent) q=16:48 in=D3@16:74 dep-lookup=type-member
+16:55-16:59  type  'type' -> Id<char>::type@10:38 spec=D3@16:74
+16:55-16:59  type  'type' -> Id<int>::type@10:38 spec=D3@16:74
+16:55-16:59  type  'type' -> Id<char>::type@10:38 key=default:D3@16:74<char>#1
+16:55-16:59  type  'type' -> Id<int>::type@10:38 key=default:D3@16:74<int>#1
+16:88-16:89  expr  'B' -> B@16:25 in=D3@16:74
+16:79-16:81  base  'IC' -> IC@9:32 in=D3@16:74
+17:44-17:45  type  'T' -> T@17:17 in=D4@17:82
+17:40-17:43  template  'Box' -> Box@12:27 in=D4@17:82
+17:70-17:71  type  'T' -> T@17:17 in=D4@17:82
+17:66-17:69  template  'Box' -> Box@12:27 in=D4@17:82
+17:96-17:97  expr  'B' -> B@17:25 in=D4@17:82
+17:87-17:89  base  'IC' -> IC@9:32 in=D4@17:82
+19:39-19:40  type  'T' -> T@19:17 in=D5@19:74
+19:36-19:38  nns  'Mk' -> Mk@13:27 in=D5@19:74
+19:43-19:47  expr  'make' -> (dependent) q=19:36 in=D5@19:74 dep-lookup=type-member
+19:43-19:47  expr  'make' -> Mk<char>::make@13:41 spec=D5@19:74
+19:43-19:47  expr  'make' -> Mk<int>::make@13:41 spec=D5@19:74
+19:43-19:47  expr  'make' -> Mk<char>::make@13:41 key=default:D5@19:74<char>#1
+19:43-19:47  expr  'make' -> Mk<int>::make@13:41 key=default:D5@19:74<int>#1
+19:88-19:89  expr  'B' -> B@19:25 in=D5@19:74
+19:79-19:81  base  'IC' -> IC@9:32 in=D5@19:74
+20:63-20:64  type  'T' -> T@20:17 in=A1@20:26
+20:60-20:62  nns  'Id' -> Id@10:27 in=A1@20:26
+20:67-20:71  type  'type' -> (dependent) q=20:60 in=A1@20:26 dep-lookup=type-member
+20:67-20:71  type  'type' -> Id<char>::type@10:38 spec=A1@20:26
+20:67-20:71  type  'type' -> Id<int>::type@10:38 spec=A1@20:26
+20:67-20:71  type  'type' -> Id<char>::type@10:38 key=alias:A1@20:26<char>
+20:67-20:71  type  'type' -> Id<int>::type@10:38 key=alias:A1@20:26<int>
+20:31-20:33  template  'IC' -> IC@9:32 in=A1@20:26
+21:54-21:55  type  'T' -> T@21:17 in=A2@21:26
+21:50-21:53  template  'Box' -> Box@12:27 in=A2@21:26
+21:58-21:61  template  'Box' -> Box@12:27 in=A2@21:26
+21:31-21:33  template  'IC' -> IC@9:32 in=A2@21:26
+22:52-22:53  type  'T' -> T@22:17 in=N1@22:78
+22:49-22:51  nns  'Id' -> Id@10:27 in=N1@22:78
+22:56-22:60  type  'type' -> (dependent) q=22:49 in=N1@22:78 dep-lookup=type-member
+22:56-22:60  type  'type' -> Id<char>::type@10:38 spec=N1@22:78
+22:56-22:60  type  'type' -> Id<int>::type@10:38 spec=N1@22:78
+22:56-22:60  type  'type' -> Id<char>::type@10:38 key=nttp-type:N1@22:78<char>#1
+22:56-22:60  type  'type' -> Id<int>::type@10:38 key=nttp-type:N1@22:78<int>#1
+22:20-22:22  template  'IC' -> IC@9:32 in=N1@22:78
+23:37-23:38  expr  'V' -> V@22:63 in=N1::value@23:29
+23:39-23:44  member  'value' -> (dependent) in=N1::value@23:29
+23:39-23:44  member  'value' -> IC<unsigned int, 1>::value@9:56 spec=N1<char>::value@23:29
+23:39-23:44  member  'value' -> IC<unsigned int, 4>::value@9:56 spec=N1<int>::value@23:29
+25:52-25:53  type  'T' -> T@25:17 in=C1@25:28
+25:49-25:51  nns  'Id' -> Id@10:27 in=C1@25:28
+25:56-25:60  type  'type' -> (dependent) q=25:49 in=C1@25:28 dep-lookup=type-member
+25:56-25:60  type  'type' -> Id<char>::type@10:38 spec=C1@25:28
+25:56-25:60  type  'type' -> Id<int>::type@10:38 spec=C1@25:28
+25:56-25:60  type  'type' -> Id<char>::type@10:38 key=sat:C1@25:28<char> unsatisfied
+25:56-25:60  type  'type' -> Id<int>::type@10:38 key=sat:C1@25:28<int>
+26:55-26:56  type  'T' -> T@26:17 in=C2@26:28
+26:52-26:54  nns  'Id' -> Id@10:27 in=C2@26:28
+26:59-26:63  type  'type' -> (dependent) q=26:52 in=C2@26:28 dep-lookup=type-member
+26:59-26:63  type  'type' -> Id<char>::type@10:38 spec=C2@26:28
+26:59-26:63  type  'type' -> Id<int>::type@10:38 spec=C2@26:28
+26:59-26:63  type  'type' -> Id<char>::type@10:38 key=sat:C2@26:28<char> unsatisfied
+26:59-26:63  type  'type' -> Id<int>::type@10:38 key=sat:C2@26:28<int>
+27:15-27:17  nns  'D1' -> D1@14:81 in=static_assert@27:1
+27:24-27:29  expr  'value' -> IC<bool, true>::value@9:56 q=27:15 in=static_assert@27:1
+27:34-27:36  nns  'D1' -> D1@14:81 in=static_assert@27:1
+27:44-27:49  expr  'value' -> IC<bool, false>::value@9:56 q=27:34 in=static_assert@27:1
+28:15-28:17  nns  'D2' -> D2@15:85 in=static_assert@28:1
+28:24-28:29  expr  'value' -> IC<bool, true>::value@9:56 q=28:15 in=static_assert@28:1
+28:34-28:36  nns  'D2' -> D2@15:85 in=static_assert@28:1
+28:44-28:49  expr  'value' -> IC<bool, false>::value@9:56 q=28:34 in=static_assert@28:1
+29:15-29:17  nns  'D3' -> D3@16:74 in=static_assert@29:1
+29:24-29:29  expr  'value' -> IC<bool, true>::value@9:56 q=29:15 in=static_assert@29:1
+29:34-29:36  nns  'D3' -> D3@16:74 in=static_assert@29:1
+29:44-29:49  expr  'value' -> IC<bool, false>::value@9:56 q=29:34 in=static_assert@29:1
+30:15-30:17  nns  'D4' -> D4@17:82 in=static_assert@30:1
+30:24-30:29  expr  'value' -> IC<bool, true>::value@9:56 q=30:15 in=static_assert@30:1
+30:33-30:35  nns  'D4' -> D4@17:82 in=static_assert@30:1
+30:43-30:48  expr  'value' -> IC<bool, true>::value@9:56 q=30:33 in=static_assert@30:1
+31:15-31:17  nns  'D5' -> D5@19:74 in=static_assert@31:1
+31:24-31:29  expr  'value' -> IC<bool, true>::value@9:56 q=31:15 in=static_assert@31:1
+31:34-31:36  nns  'D5' -> D5@19:74 in=static_assert@31:1
+31:44-31:49  expr  'value' -> IC<bool, false>::value@9:56 q=31:34 in=static_assert@31:1
+32:15-32:17  nns  'A1' -> A1@20:26 in=static_assert@32:1
+32:24-32:29  expr  'value' -> IC<unsigned int, 4>::value@9:56 q=32:15 in=static_assert@32:1
+32:38-32:40  nns  'A1' -> A1@20:26 in=static_assert@32:1
+32:48-32:53  expr  'value' -> IC<unsigned int, 1>::value@9:56 q=32:38 in=static_assert@32:1
+33:15-33:17  nns  'A2' -> A2@21:26 in=static_assert@33:1
+33:24-33:29  expr  'value' -> IC<bool, true>::value@9:56 q=33:15 in=static_assert@33:1
+33:34-33:36  nns  'A2' -> A2@21:26 in=static_assert@33:1
+33:44-33:49  expr  'value' -> IC<bool, false>::value@9:56 q=33:34 in=static_assert@33:1
+34:15-34:17  nns  'N1' -> N1@22:78 in=static_assert@34:1
+34:24-34:29  expr  'value' -> N1<int>::value@23:29 q=34:15 in=static_assert@34:1
+34:38-34:40  nns  'N1' -> N1@22:78 in=static_assert@34:1
+34:48-34:53  expr  'value' -> N1<char>::value@23:29 q=34:38 in=static_assert@34:1
+35:15-35:17  concept  'C1' -> C1@25:28 in=static_assert@35:1
+35:27-35:29  concept  'C1' -> C1@25:28 in=static_assert@35:1
+36:15-36:17  concept  'C2' -> C2@26:28 in=static_assert@36:1
+36:27-36:29  concept  'C2' -> C2@26:28 in=static_assert@36:1
+keys  key=alias:A1@20:26<char> rows=1 unaccounted=0
+keys  key=alias:A1@20:26<char> place=written:nns@32:38
+keys  key=alias:A1@20:26<char> root[0]=IC<unsigned int, sizeof(typename Id<char>::type)>
+keys  key=alias:A1@20:26<int> rows=1 unaccounted=0
+keys  key=alias:A1@20:26<int> place=written:nns@32:15
+keys  key=alias:A1@20:26<int> root[0]=IC<unsigned int, sizeof(typename Id<int>::type)>
+keys  key=alias:A2@21:26<char> rows=0 unaccounted=0
+keys  key=alias:A2@21:26<char> place=written:nns@33:34
+keys  key=alias:A2@21:26<char> root[0]=IC<bool, __is_same(Box<char>, Box<int>)>
+keys  key=alias:A2@21:26<int> rows=0 unaccounted=0
+keys  key=alias:A2@21:26<int> place=written:nns@33:15
+keys  key=alias:A2@21:26<int> root[0]=IC<bool, __is_same(Box<int>, Box<int>)>
+keys  key=default:D1@14:81<char>#1 rows=1 unaccounted=0
+keys  key=default:D1@14:81<char>#1 place=written:nns@27:34
+keys  key=default:D1@14:81<char>#1 root[0]=false
+keys  key=default:D1@14:81<int>#1 rows=1 unaccounted=0
+keys  key=default:D1@14:81<int>#1 place=written:nns@27:15
+keys  key=default:D1@14:81<int>#1 root[0]=true
+keys  key=default:D2@15:85<char>#1 rows=1 unaccounted=0
+keys  key=default:D2@15:85<char>#1 place=written:nns@28:34
+keys  key=default:D2@15:85<char>#1 root[0]=false
+keys  key=default:D2@15:85<int>#1 rows=1 unaccounted=0
+keys  key=default:D2@15:85<int>#1 place=written:nns@28:15
+keys  key=default:D2@15:85<int>#1 root[0]=true
+keys  key=default:D3@16:74<char>#1 rows=1 unaccounted=0
+keys  key=default:D3@16:74<char>#1 place=written:nns@29:34
+keys  key=default:D3@16:74<char>#1 root[0]=false
+keys  key=default:D3@16:74<int>#1 rows=1 unaccounted=0
+keys  key=default:D3@16:74<int>#1 place=written:nns@29:15
+keys  key=default:D3@16:74<int>#1 root[0]=true
+keys  key=default:D4@17:82<char>#1 rows=0 unaccounted=0
+keys  key=default:D4@17:82<char>#1 place=written:nns@30:33
+keys  key=default:D4@17:82<char>#1 root[0]=true
+keys  key=default:D4@17:82<int>#1 rows=0 unaccounted=0
+keys  key=default:D4@17:82<int>#1 place=written:nns@30:15
+keys  key=default:D4@17:82<int>#1 root[0]=true
+keys  key=default:D5@19:74<char>#1 rows=1 unaccounted=0
+keys  key=default:D5@19:74<char>#1 place=written:nns@31:34
+keys  key=default:D5@19:74<char>#1 root[0]=false
+keys  key=default:D5@19:74<int>#1 rows=1 unaccounted=0
+keys  key=default:D5@19:74<int>#1 place=written:nns@31:15
+keys  key=default:D5@19:74<int>#1 root[0]=true
+keys  key=nttp-type:N1@22:78<char>#1 rows=1 unaccounted=0
+keys  key=nttp-type:N1@22:78<char>#1 place=written:nns@34:38
+keys  key=nttp-type:N1@22:78<char>#1 root[0]=IC<unsigned int, sizeof(typename Id<char>::type)>
+keys  key=nttp-type:N1@22:78<int>#1 rows=1 unaccounted=0
+keys  key=nttp-type:N1@22:78<int>#1 place=written:nns@34:15
+keys  key=nttp-type:N1@22:78<int>#1 root[0]=IC<unsigned int, sizeof(typename Id<int>::type)>
+keys  key=sat:C1@25:28<char> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:C1@25:28<char> place=written:concept@35:27
+keys  key=sat:C1@25:28<char> root[0]=sizeof(typename Id<char>::type) == 4
+keys  key=sat:C1@25:28<int> rows=1 unaccounted=0
+keys  key=sat:C1@25:28<int> place=written:concept@35:15
+keys  key=sat:C1@25:28<int> root[0]=sizeof(typename Id<int>::type) == 4
+keys  key=sat:C2@26:28<char> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:C2@26:28<char> place=written:concept@36:27
+keys  key=sat:C2@26:28<char> root[0]=__is_same(typename Id<char>::type, int)
+keys  key=sat:C2@26:28<int> rows=1 unaccounted=0
+keys  key=sat:C2@26:28<int> place=written:concept@36:15
+keys  key=sat:C2@26:28<int> root[0]=__is_same(typename Id<int>::type, int)
+token-less  20:44  builtin-conversion -> (builtin) in=A1@20:26 spec=A1@20:26 how=builtin
+token-less  22:33  builtin-conversion -> (builtin) in=N1@22:78 spec=N1@22:78 how=builtin
+token-less  25:65  builtin-conversion -> (builtin) in=C1@25:28 how=builtin
+token-less  32:33  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
+token-less  32:57  builtin-conversion -> (builtin) in=static_assert@32:1 how=builtin
+token-less  34:33  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin
+token-less  34:57  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin

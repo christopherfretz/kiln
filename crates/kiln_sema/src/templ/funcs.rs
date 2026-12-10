@@ -71,6 +71,7 @@ impl Sema<'_, '_> {
         let _ = self.templ.fn_spec_failed_gen.remove(&s);
         let _ = self.templ.fn_spec_failures.remove(&s);
         let _ = self.templ.fn_spec_unformed.remove(&s);
+        let _ = self.templ.fn_spec_eval_miss.remove(&s);
         let _ = self.templ.explicit_pending.remove(&s);
     }
 
@@ -196,6 +197,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let sig_eval = self.begin_signature_eval();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -209,6 +211,7 @@ impl Sema<'_, '_> {
             }
             r
         });
+        self.end_signature_eval(sig_eval, spec);
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
@@ -327,6 +330,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let sig_eval = self.begin_signature_eval();
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -334,6 +338,7 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        self.end_signature_eval(sig_eval, spec);
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
@@ -446,6 +451,10 @@ impl Sema<'_, '_> {
     /// Instantiates the definition of function template specialization
     /// `f` from the pattern's definition `pdef` (body `body`) at `poi`
     /// ([temp.inst]/5, §4.4).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "instantiates function spec body with optional ConstexprBody key scope"
+    )]
     pub(crate) fn instantiate_function_spec_definition(
         &mut self,
         f: DeclId,
@@ -530,7 +539,41 @@ impl Sema<'_, '_> {
                 // template member's (`templ/class.rs`).
                 inits_failed = sub.ctor_initializer(f, pdef);
             }
+            let constexpr_body_key_scope = if sub.sema.key_scopes.constexpr_eval_instantiations != 0
+                && sub.sema.ast.written_refs.subst_keys_on()
+                && sub.sema.inst.stack.frames.last().is_some_and(|fr| {
+                    fr.key_scope == 0
+                        && fr.entity == f
+                        && fr.kind == crate::templ::stack::FrameKind::FunctionSpec
+                })
+                && sub
+                    .sema
+                    .ast
+                    .written_refs
+                    .has_subst_region_for(pdef, kiln_ast::written_refs::SubstKind::ConstexprBody)
+                && sub.sema.body_may_need_dependent_lookup(body)
+                && let Some((template, args)) = sub.sema.constexpr_body_key_identity(f)
+            {
+                sub.sema.key_scope_open_with_region(
+                    kiln_ast::written_refs::SubstKind::ConstexprBody,
+                    template,
+                    pdef,
+                    args,
+                    0,
+                    None,
+                )
+            } else {
+                None
+            };
             let b = sub.body(body);
+            if let Some(ks) = constexpr_body_key_scope {
+                sub.sema.close_constexpr_body_scope(ks, body, b);
+                sub.sema.key_scope_close_as(
+                    ks,
+                    true,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             let discarded = std::mem::take(&mut sub.discarded);
             sub.sema.mark_template_arg_uses(pdef, &discarded);
             // After the body: a deduced return type is known

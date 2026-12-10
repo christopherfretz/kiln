@@ -72,8 +72,10 @@
 70:33-70:38  expr  'value' -> HasStructTag<X>::value@58:45 q=70:16 in=static_assert@70:1
 keys  key=alias:TypeOf@23:25<X> rows=1 unaccounted=0 failed
 keys  key=alias:TypeOf@23:25<X> fail=sema_typename_nested_not_type at=23:46
+keys  key=alias:TypeOf@23:25<X> place=subst:partial:HasAlias@27:8<X, void>
 keys  key=default:DefaultHolder@30:8<X>#1 rows=1 unaccounted=0 failed
 keys  key=default:DefaultHolder@30:8<X>#1 fail=sema_typename_nested_not_type at=29:39
+keys  key=default:DefaultHolder@30:8<X>#1 place=subst:partial:HasDefault@34:8<X, void>
 keys  key=partial:HasAlias@27:8<X, void> rows=0 unaccounted=0 failed
 keys  key=partial:HasAlias@27:8<X, void> fail=child child=alias:TypeOf@23:25<X>
 keys  key=partial:HasAlias@27:8<X, void> delegation=alias:TypeOf@23:25<X>

@@ -438,6 +438,12 @@ pub struct TemplState {
     /// a formed invalid declaration, a later deduction's substitution
     /// failure without a reason (WP-1857).
     pub(crate) fn_spec_unformed: kiln_source::fx::FxHashSet<DeclId>,
+    /// Function template specializations whose substituted signature
+    /// (or explicit-specifier) evaluated an operand no written proof
+    /// covers, with written-reference keys on (spec/ast.md §18.14.11,
+    /// WP-5018): a deduction in a key's region that forms or finds one
+    /// charges the key. Carried in PCH snapshots.
+    pub(crate) fn_spec_eval_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
@@ -3237,6 +3243,65 @@ impl Sema<'_, '_> {
                 lo: wmark,
                 hi,
                 part: kiln_ast::written_refs::RegionPart::BaseClause,
+                index: 0,
+            },
+        );
+    }
+
+    /// Appends the parse-time `VarInit` region span of a dependent static data
+    /// member or variable template initializer `var` (keys on only; WP-4996).
+    pub fn note_var_init_region(&mut self, var: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(var) != DeclKind::Var
+            || self.ast.decls.var(var).is_none_or(|x| x.init.is_none())
+            || !self.ast.decls.get(var).ctx().is_none_or(|c| {
+                matches!(
+                    self.kind_of(c),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                        | DeclKind::CXXRecord
+                )
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            var,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::VarInit,
+                index: 0,
+            },
+        );
+    }
+
+    /// Appends the parse-time `ConstexprBody` region span of a dependent
+    /// `constexpr`/`consteval` non-constructor function definition `f`
+    /// (keys on only; WP-4996).
+    pub fn note_constexpr_body_region(&mut self, f: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(f) == DeclKind::CXXConstructor
+            || !self.ast.decls.function(f).is_some_and(|fd| {
+                fd.body.is_some() && fd.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            f,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::ConstexprBody,
                 index: 0,
             },
         );
