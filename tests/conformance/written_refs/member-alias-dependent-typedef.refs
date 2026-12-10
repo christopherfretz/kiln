@@ -93,22 +93,32 @@
 73:25-73:35  type  'DirectLate' -> DirectLate@58:7 in=static_assert@73:1
 73:37-73:45  type  'Expected' -> Expected@62:7 in=static_assert@73:1
 keys  key=alias:Chained<Traits>::Pointer@27:27<int> rows=1 unaccounted=0
+keys  key=alias:Chained<Traits>::Pointer@27:27<int> place=unplaced reason=class-definition
 keys  key=alias:Chained<Traits>::Pointer@27:27<int> root[0]=typename AT::pointer
 keys  key=alias:Direct<Other>::Pointer@37:27<int> rows=1 unaccounted=0
+keys  key=alias:Direct<Other>::Pointer@37:27<int> place=unplaced reason=class-definition
 keys  key=alias:Direct<Other>::Pointer@37:27<int> root[0]=typename Other::pointer
 keys  key=alias:Direct<Traits>::Pointer@37:27<int> rows=1 unaccounted=0
+keys  key=alias:Direct<Traits>::Pointer@37:27<int> place=unplaced reason=class-definition
 keys  key=alias:Direct<Traits>::Pointer@37:27<int> root[0]=typename Traits::pointer
 keys  key=alias:Direct<Traits>::Pointer@37:27<long> rows=1 unaccounted=0
+keys  key=alias:Direct<Traits>::Pointer@37:27<long> place=written:template@58:36
 keys  key=alias:Direct<Traits>::Pointer@37:27<long> root[0]=typename Traits::pointer
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> rows=1 unaccounted=0
+keys  key=alias:FromBase<Traits>::Pointer@33:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> root[0]=typename AT::pointer
 keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> rows=1 unaccounted=0
+keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> root[0]=typename decltype(Traits())::pointer
 keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> rows=1 unaccounted=0
+keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> place=unplaced reason=class-definition
 keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> root[0]=typename Base<Traits>::pointer
 keys  key=alias:Node<Other>::Pointer@21:27<int> rows=1 unaccounted=0
+keys  key=alias:Node<Other>::Pointer@21:27<int> place=unplaced reason=class-definition
 keys  key=alias:Node<Other>::Pointer@21:27<int> root[0]=typename AT::pointer
 keys  key=alias:Node<Traits>::Pointer@21:27<int> rows=1 unaccounted=0
+keys  key=alias:Node<Traits>::Pointer@21:27<int> place=unplaced reason=class-definition
 keys  key=alias:Node<Traits>::Pointer@21:27<int> root[0]=typename AT::pointer
 keys  key=alias:Node<Traits>::Pointer@21:27<long> rows=1 unaccounted=0
+keys  key=alias:Node<Traits>::Pointer@21:27<long> place=written:template@53:28
 keys  key=alias:Node<Traits>::Pointer@21:27<long> root[0]=typename AT::pointer

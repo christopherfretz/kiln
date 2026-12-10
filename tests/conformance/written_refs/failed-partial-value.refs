@@ -41,13 +41,17 @@ keys  key=partial:result@15:34<n::X, void> place=subst:sat:FromValueAgain@22:27<
 keys  key=partial:result@15:34<n::X, void> root[0]=n::X
 keys  key=partial:result@15:34<n::X, void> root[1]=failed
 keys  key=sat:C@19:8@19:8<n::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:C@19:8@19:8<n::X> place=written:concept@27:61
 keys  key=sat:C@19:8@19:8<n::X> root[0]=requires (n::X t) { }
 keys  key=sat:FromConstraint@23:27<n::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:FromConstraint@23:27<n::X> delegation=partial:C@19:8<n::X, void>
+keys  key=sat:FromConstraint@23:27<n::X> place=written:concept@27:61
 keys  key=sat:FromConstraint@23:27<n::X> root[0]=C<n::X>::selected
 keys  key=sat:FromValue@21:27<n::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:FromValue@21:27<n::X> delegation=partial:result@15:34<n::X, void>
+keys  key=sat:FromValue@21:27<n::X> place=written:concept@27:16
 keys  key=sat:FromValue@21:27<n::X> root[0]=result
 keys  key=sat:FromValueAgain@22:27<n::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:FromValueAgain@22:27<n::X> delegation=partial:result@15:34<n::X, void>
+keys  key=sat:FromValueAgain@22:27<n::X> place=written:concept@27:36
 keys  key=sat:FromValueAgain@22:27<n::X> root[0]=result

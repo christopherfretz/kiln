@@ -266,120 +266,180 @@
 132:19-132:20  type  'S' -> adl_ns::S@84:8 q=132:11 in=h_bad_alias@132:22 routes=qual(adl_ns@83:11->adl_ns::S@84:8)
 132:1-132:10  template  'HBadAlias' -> HBadAlias@103:54 in=h_bad_alias@132:22
 keys  key=alias:ar_t@19:25<int> rows=1 unaccounted=0
+keys  key=alias:ar_t@19:25<int> place=subst:base-clause:DArAlias@22:26<int>
+keys  key=alias:ar_t@19:25<int> place=subst:base-clause:KPlusP@64:30<pack<int>...>
 keys  key=alias:ar_t@19:25<int> root[0]=typename AR<int>::type
 keys  key=alias:ar_t@19:25<void> rows=1 unaccounted=0
+keys  key=alias:ar_t@19:25<void> place=subst:base-clause:DArAlias@22:26<void>
+keys  key=alias:ar_t@19:25<void> place=subst:base-clause:KPlusP@64:30<pack<void>...>
 keys  key=alias:ar_t@19:25<void> root[0]=typename AR<void>::type
 keys  key=alias:bad_p_t@96:25<adl_ns::S> rows=1 unaccounted=0
+keys  key=alias:bad_p_t@96:25<adl_ns::S> place=subst:base-clause:DBadAlias@100:26<adl_ns::S>
+keys  key=alias:bad_p_t@96:25<adl_ns::S> place=written:template@108:24
 keys  key=alias:bad_p_t@96:25<adl_ns::S> root[0]=typename BadP<adl_ns::S>::type
 keys  key=alias:en_if_t@90:24<true> rows=1 unaccounted=0
+keys  key=alias:en_if_t@90:24<true> place=subst:partial:BadP@95:8<adl_ns::S, void>
 keys  key=alias:en_if_t@90:24<true> root[0]=typename en_if<true>::type
 keys  key=alias:has_m_t@36:25<NoM> rows=1 unaccounted=0
 keys  key=alias:has_m_t@36:25<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=alias:has_m_t@36:25<NoM> place=subst:base-clause:DHasMAlias@40:26<NoM>
 keys  key=alias:has_m_t@36:25<NoM> root[0]=typename HasM<NoM>::type
 keys  key=alias:has_m_t@36:25<WithM> rows=1 unaccounted=0
+keys  key=alias:has_m_t@36:25<WithM> place=subst:base-clause:DHasMAlias@40:26<WithM>
 keys  key=alias:has_m_t@36:25<WithM> root[0]=typename HasM<WithM>::type
 keys  key=alias:sp_t@28:25<int *> rows=1 unaccounted=0
+keys  key=alias:sp_t@28:25<int *> place=unplaced reason=class-definition
 keys  key=alias:sp_t@28:25<int *> root[0]=typename StructPart<int *>::type
 keys  key=alias:ypack_t@46:29<pack<double, int>...> rows=0 unaccounted=0
+keys  key=alias:ypack_t@46:29<pack<double, int>...> place=subst:base-clause:DAliasPack@48:30<pack<double, int>...>
 keys  key=alias:ypack_t@46:29<pack<double, int>...> root[0]=YPack<double, int>
 keys  key=alias:ypack_t@46:29<pack<int, int>...> rows=0 unaccounted=0
+keys  key=alias:ypack_t@46:29<pack<int, int>...> place=subst:base-clause:DAliasPack@48:30<pack<int, int>...>
 keys  key=alias:ypack_t@46:29<pack<int, int>...> root[0]=YPack<int, int>
 keys  key=base-clause:DAliasPack@48:30<pack<double, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DAliasPack@48:30<pack<double, int>...> place=unplaced reason=class-definition
 keys  key=base-clause:DAliasPack@48:30<pack<double, int>...> root[0]=ypack_t<double, int>
 keys  key=base-clause:DAliasPack@48:30<pack<int, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DAliasPack@48:30<pack<int, int>...> place=unplaced reason=class-definition
 keys  key=base-clause:DAliasPack@48:30<pack<int, int>...> root[0]=ypack_t<int, int>
 keys  key=base-clause:DArAlias@22:26<int> rows=0 unaccounted=0
+keys  key=base-clause:DArAlias@22:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:DArAlias@22:26<int> root[0]=Y<int, ar_t<int>>
 keys  key=base-clause:DArAlias@22:26<void> rows=0 unaccounted=0
+keys  key=base-clause:DArAlias@22:26<void> place=unplaced reason=class-definition
 keys  key=base-clause:DArAlias@22:26<void> root[0]=Y<void, ar_t<void>>
 keys  key=base-clause:DArDirect@23:26<int> rows=1 unaccounted=0
+keys  key=base-clause:DArDirect@23:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:DArDirect@23:26<int> root[0]=Y<int, typename AR<int>::type>
 keys  key=base-clause:DArDirect@23:26<void> rows=1 unaccounted=0
+keys  key=base-clause:DArDirect@23:26<void> place=unplaced reason=class-definition
 keys  key=base-clause:DArDirect@23:26<void> root[0]=Y<void, typename AR<void>::type>
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> rows=0 unaccounted=0
+keys  key=base-clause:DBadAlias@100:26<adl_ns::S> place=unplaced reason=class-definition
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> root[0]=Y<adl_ns::S, bad_p_t<adl_ns::S>>
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> rows=1 unaccounted=1
+keys  key=base-clause:DBadArg@99:26<adl_ns::S> place=unplaced reason=class-definition
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> root[0]=Y<adl_ns::S, typename BadP<adl_ns::S>::type>
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> unaccounted-misses=1
 keys  key=base-clause:DBadDirect@98:26<adl_ns::S> rows=0 unaccounted=0
+keys  key=base-clause:DBadDirect@98:26<adl_ns::S> place=unplaced reason=class-definition
 keys  key=base-clause:DBadDirect@98:26<adl_ns::S> root[0]=BadP<adl_ns::S>
 keys  key=base-clause:DHasMAlias@40:26<NoM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMAlias@40:26<NoM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMAlias@40:26<NoM> root[0]=Y<NoM, has_m_t<NoM>>
 keys  key=base-clause:DHasMAlias@40:26<WithM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMAlias@40:26<WithM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMAlias@40:26<WithM> root[0]=Y<WithM, has_m_t<WithM>>
 keys  key=base-clause:DHasMBase@42:26<NoM> rows=0 unaccounted=0
 keys  key=base-clause:DHasMBase@42:26<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=base-clause:DHasMBase@42:26<NoM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMBase@42:26<NoM> root[0]=HasM<NoM>
 keys  key=base-clause:DHasMBase@42:26<WithM> rows=0 unaccounted=0
+keys  key=base-clause:DHasMBase@42:26<WithM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMBase@42:26<WithM> root[0]=HasM<WithM>
 keys  key=base-clause:DHasMDirect@41:26<NoM> rows=1 unaccounted=0
 keys  key=base-clause:DHasMDirect@41:26<NoM> delegation=partial:HasM@35:8<NoM, void>
+keys  key=base-clause:DHasMDirect@41:26<NoM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMDirect@41:26<NoM> root[0]=Y<NoM, typename HasM<NoM>::type>
 keys  key=base-clause:DHasMDirect@41:26<WithM> rows=1 unaccounted=0
+keys  key=base-clause:DHasMDirect@41:26<WithM> place=unplaced reason=class-definition
 keys  key=base-clause:DHasMDirect@41:26<WithM> root[0]=Y<WithM, typename HasM<WithM>::type>
 keys  key=base-clause:DNttp@56:28<pack<4, 1>...> rows=0 unaccounted=0
+keys  key=base-clause:DNttp@56:28<pack<4, 1>...> place=unplaced reason=class-definition
 keys  key=base-clause:DNttp@56:28<pack<4, 1>...> root[0]=YNttp<4, 1>
 keys  key=base-clause:DPack@47:30<pack<>...> rows=0 unaccounted=0
+keys  key=base-clause:DPack@47:30<pack<>...> place=unplaced reason=class-definition
 keys  key=base-clause:DPack@47:30<pack<>...> root[0]=YPack<>
 keys  key=base-clause:DPack@47:30<pack<int, int>...> rows=0 unaccounted=0
+keys  key=base-clause:DPack@47:30<pack<int, int>...> place=unplaced reason=class-definition
 keys  key=base-clause:DPack@47:30<pack<int, int>...> root[0]=YPack<int, int>
 keys  key=base-clause:DPackWrap@49:30<pack<>...> rows=0 unaccounted=0
+keys  key=base-clause:DPackWrap@49:30<pack<>...> place=unplaced reason=class-definition
 keys  key=base-clause:DPackWrap@49:30<pack<>...> root[0]=DPack<>
 keys  key=base-clause:DTtp@59:46<pack<Box, Box>...> rows=0 unaccounted=0
+keys  key=base-clause:DTtp@59:46<pack<Box, Box>...> place=unplaced reason=class-definition
 keys  key=base-clause:DTtp@59:46<pack<Box, Box>...> root[0]=YTtp<Box, Box>
 keys  key=base-clause:KPlusP@64:30<pack<int>...> rows=0 unaccounted=0
+keys  key=base-clause:KPlusP@64:30<pack<int>...> place=unplaced reason=class-definition
 keys  key=base-clause:KPlusP@64:30<pack<int>...> root[0]=Y<int, ar_t<int>>
 keys  key=base-clause:KPlusP@64:30<pack<void>...> rows=0 unaccounted=0
+keys  key=base-clause:KPlusP@64:30<pack<void>...> place=unplaced reason=class-definition
 keys  key=base-clause:KPlusP@64:30<pack<void>...> root[0]=Y<void, ar_t<void>>
 keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> rows=0 unaccounted=0
+keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> place=unplaced reason=class-definition
 keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> root[0]=TagA
 keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> root[1]=DAliasPack<int, int>
 keys  key=default:HAliasPack@74:60<double>#1 rows=1 unaccounted=0
+keys  key=default:HAliasPack@74:60<double>#1 place=written:template@122:1
 keys  key=default:HAliasPack@74:60<double>#1 root[0]=true
 keys  key=default:HArAlias@67:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HArAlias@67:53<int>#1 place=written:template@110:1
 keys  key=default:HArAlias@67:53<int>#1 root[0]=true
 keys  key=default:HArAlias@67:53<void>#1 rows=1 unaccounted=0
+keys  key=default:HArAlias@67:53<void>#1 place=written:template@111:1
 keys  key=default:HArAlias@67:53<void>#1 root[0]=true
 keys  key=default:HArDirect@68:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HArDirect@68:54<int>#1 place=written:template@112:1
 keys  key=default:HArDirect@68:54<int>#1 root[0]=true
 keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0
+keys  key=default:HArDirect@68:54<void>#1 place=written:template@113:1
 keys  key=default:HArDirect@68:54<void>#1 root[0]=true
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HBadAlias@103:54<adl_ns::S>#1 place=written:template@132:1
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HBadArg@102:52<adl_ns::S>#1 place=written:template@131:1
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 rows=1 unaccounted=1
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 place=written:template@130:1
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 unaccounted-misses=1
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 rows=1 unaccounted=0
+keys  key=default:HEmptyPack@75:64<DPackWrap>#1 place=written:template@123:1
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 root[0]=true
 keys  key=default:HHasMAlias@70:55<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMAlias@70:55<NoM>#1 place=written:template@116:1
 keys  key=default:HHasMAlias@70:55<NoM>#1 root[0]=true
 keys  key=default:HHasMAlias@70:55<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMAlias@70:55<WithM>#1 place=written:template@115:1
 keys  key=default:HHasMAlias@70:55<WithM>#1 root[0]=true
 keys  key=default:HHasMBase@72:54<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMBase@72:54<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
+keys  key=default:HHasMBase@72:54<NoM>#1 place=written:template@120:1
 keys  key=default:HHasMBase@72:54<NoM>#1 root[0]=false
 keys  key=default:HHasMBase@72:54<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMBase@72:54<WithM>#1 place=written:template@119:1
 keys  key=default:HHasMBase@72:54<WithM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMDirect@71:56<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
+keys  key=default:HHasMDirect@71:56<NoM>#1 place=written:template@118:1
 keys  key=default:HHasMDirect@71:56<NoM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<WithM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMDirect@71:56<WithM>#1 place=written:template@117:1
 keys  key=default:HHasMDirect@71:56<WithM>#1 root[0]=true
 keys  key=default:HKPlusP@80:51<int>#1 rows=1 unaccounted=0
+keys  key=default:HKPlusP@80:51<int>#1 place=written:template@128:1
 keys  key=default:HKPlusP@80:51<int>#1 root[0]=true
 keys  key=default:HKPlusP@80:51<void>#1 rows=1 unaccounted=0
+keys  key=default:HKPlusP@80:51<void>#1 place=written:template@129:1
 keys  key=default:HKPlusP@80:51<void>#1 root[0]=true
 keys  key=default:HMulti@79:73<int>#1 rows=1 unaccounted=0
+keys  key=default:HMulti@79:73<int>#1 place=written:template@127:1
 keys  key=default:HMulti@79:73<int>#1 root[0]=true
 keys  key=default:HNonPack@76:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HNonPack@76:53<int>#1 place=written:template@124:1
 keys  key=default:HNonPack@76:53<int>#1 root[0]=true
 keys  key=default:HNttp@77:51<4>#1 rows=1 unaccounted=0
+keys  key=default:HNttp@77:51<4>#1 place=written:template@125:1
 keys  key=default:HNttp@77:51<4>#1 root[0]=true
 keys  key=default:HPack@73:55<int>#1 rows=1 unaccounted=0
+keys  key=default:HPack@73:55<int>#1 place=written:template@121:1
 keys  key=default:HPack@73:55<int>#1 root[0]=true
 keys  key=default:HStructPart@69:56<int *>#1 rows=1 unaccounted=0
+keys  key=default:HStructPart@69:56<int *>#1 place=written:template@114:1
 keys  key=default:HStructPart@69:56<int *>#1 root[0]=true
 keys  key=default:HTtp@78:70<Box>#1 rows=1 unaccounted=0
+keys  key=default:HTtp@78:70<Box>#1 place=written:template@126:1
 keys  key=default:HTtp@78:70<Box>#1 root[0]=true
 keys  key=partial:AR@18:26<int, void> rows=0 unaccounted=0
 keys  key=partial:AR@18:26<int, void> place=subst:alias:ar_t@19:25<int>

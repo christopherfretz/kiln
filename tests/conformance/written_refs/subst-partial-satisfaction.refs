@@ -58,22 +58,32 @@ keys  key=partial:Select@23:8<n2::B> place=written:nns@25:15
 keys  key=partial:Select@23:8<n2::B> place=unplaced reason=unrecorded-selection
 keys  key=partial:Select@23:8<n2::B> root[0]=n2::B
 keys  key=sat:Bridge@15:36<n1::A, (no value)> rows=0 unaccounted=0
+keys  key=sat:Bridge@15:36<n1::A, (no value)> place=subst:sat:Mapped@16:27<n1::A>
 keys  key=sat:Bridge@15:36<n1::A, (no value)> root[0]=true
 keys  key=sat:Bridge@15:36<n2::B, (no value)> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:Bridge@15:36<n2::B, (no value)> place=subst:sat:Mapped@16:27<n2::B>
 keys  key=sat:Bridge@15:36<n2::B, (no value)> root[0]=false
 keys  key=sat:CP2@14:9<n1::A, (no value)> rows=2 unaccounted=0
+keys  key=sat:CP2@14:9<n1::A, (no value)> place=subst:sat:Bridge@15:36<n1::A, (no value)>
+keys  key=sat:CP2@14:9<n1::A, (no value)> place=subst:sat:Select@23:8@23:8<n1::A>
 keys  key=sat:CP2@14:9<n1::A, (no value)> root[0]=sizeof (f(mk<n1::A>())) == sizeof(int)
 keys  key=sat:CP2@14:9<n1::A, (no value)> root[1]=-
 keys  key=sat:CP2@14:9<n2::B, (no value)> rows=2 unaccounted=0 unsatisfied
+keys  key=sat:CP2@14:9<n2::B, (no value)> place=subst:sat:Bridge@15:36<n2::B, (no value)>
+keys  key=sat:CP2@14:9<n2::B, (no value)> place=subst:sat:Select@23:8@23:8<n2::B>
 keys  key=sat:CP2@14:9<n2::B, (no value)> root[0]=sizeof (f(mk<n2::B>())) == sizeof(int)
 keys  key=sat:CP2@14:9<n2::B, (no value)> root[1]=failed
 keys  key=sat:Mapped@16:27<n1::A> rows=1 unaccounted=0
+keys  key=sat:Mapped@16:27<n1::A> place=written:concept@18:15
 keys  key=sat:Mapped@16:27<n1::A> root[0]=true
 keys  key=sat:Mapped@16:27<n2::B> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Mapped@16:27<n2::B> place=written:concept@19:16
 keys  key=sat:Mapped@16:27<n2::B> root[0]=false
 keys  key=sat:Select@23:8@23:8<n1::A> rows=1 unaccounted=0
+keys  key=sat:Select@23:8@23:8<n1::A> place=written:nns@24:15
 keys  key=sat:Select@23:8@23:8<n1::A> root[0]=true
 keys  key=sat:Select@23:8@23:8<n2::B> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Select@23:8@23:8<n2::B> place=written:nns@25:15
 keys  key=sat:Select@23:8@23:8<n2::B> root[0]=false
 token-less  14:24  builtin-conversion -> (builtin) in=CP2@14:9 spec=CP2@14:9 how=builtin
 token-less  14:65  builtin-conversion -> (builtin) in=CP2@14:9 how=builtin
