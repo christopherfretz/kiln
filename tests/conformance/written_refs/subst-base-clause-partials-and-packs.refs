@@ -404,12 +404,14 @@ keys  key=default:HHasMAlias@70:55<WithM>#1 rows=1 unaccounted=0
 keys  key=default:HHasMAlias@70:55<WithM>#1 place=written:template@115:1
 keys  key=default:HHasMAlias@70:55<WithM>#1 root[0]=true
 keys  key=default:HHasMBase@72:54<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMBase@72:54<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
 keys  key=default:HHasMBase@72:54<NoM>#1 place=written:template@120:1
 keys  key=default:HHasMBase@72:54<NoM>#1 root[0]=false
 keys  key=default:HHasMBase@72:54<WithM>#1 rows=1 unaccounted=0
 keys  key=default:HHasMBase@72:54<WithM>#1 place=written:template@119:1
 keys  key=default:HHasMBase@72:54<WithM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<NoM>#1 rows=1 unaccounted=0
+keys  key=default:HHasMDirect@71:56<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
 keys  key=default:HHasMDirect@71:56<NoM>#1 place=written:template@118:1
 keys  key=default:HHasMDirect@71:56<NoM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<WithM>#1 rows=1 unaccounted=0

@@ -206,6 +206,7 @@ keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long 
 keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> place=unplaced reason=class-definition
 keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> root[0]=IC<bool, call_is_nt<const Hash<long> &, const long &>(InvokeOther{})>
 keys  key=base-clause:uses_format_provider2@82:8<const Missing &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider2@82:8<const Missing &> delegation=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1
 keys  key=base-clause:uses_format_provider2@82:8<const Missing &> place=unplaced reason=class-definition
 keys  key=base-clause:uses_format_provider2@82:8<const Missing &> root[0]=IC<bool, has_format_provider<const Missing &>::value>
 keys  key=base-clause:uses_format_provider2@82:8<const char *const &> rows=1 unaccounted=0
@@ -215,6 +216,7 @@ keys  key=base-clause:uses_format_provider2@82:8<const int &> rows=1 unaccounted
 keys  key=base-clause:uses_format_provider2@82:8<const int &> place=unplaced reason=class-definition
 keys  key=base-clause:uses_format_provider2@82:8<const int &> root[0]=IC<bool, has_format_provider<const int &>::value>
 keys  key=base-clause:uses_format_provider@79:8<const Missing &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider@79:8<const Missing &> delegation=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1
 keys  key=base-clause:uses_format_provider@79:8<const Missing &> place=unplaced reason=class-definition
 keys  key=base-clause:uses_format_provider@79:8<const Missing &> root[0]=IC<bool, has_format_provider<const Missing &>::value>
 keys  key=base-clause:uses_format_provider@79:8<const char *const &> rows=1 unaccounted=0

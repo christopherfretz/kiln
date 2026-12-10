@@ -12,9 +12,9 @@ use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
-    ClangCompat, ClangFeatures, DirGroup, ExpIx, Fate, HeaderSearch, MadeKind, MemoryResolver,
-    PpOptions, PpRecord, PpRecordScope, PredefConfig, Preprocessor, RealFs, RecordCarry,
-    SearchDirSpec, SearchList, build_predefines,
+    ClangCompat, ClangFeatures, DeliveredBefore, DirGroup, ExpIx, Fate, HeaderSearch, MadeKind,
+    MemoryResolver, PpOptions, PpRecord, PpRecordScope, PredefConfig, Preprocessor, RealFs,
+    RecordCarry, SearchDirSpec, SearchList, build_predefines,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{FileId, Loc, SourceManager};
@@ -144,6 +144,11 @@ fn closed_world_on_a_mixed_unit() {
         assert!(c.mismatches.is_empty(), "{c:?}");
         assert_eq!(c.unrecorded, 0, "{c:?}");
         assert!(c.received > 60 && c.written > 40, "{c:?}");
+        // KM-4: `carried` on the same unit (C1-C3, forward chains).
+        let k = &c.carried;
+        assert!(k.mismatches.is_empty(), "{k:?}");
+        assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
+        assert!(k.entries > 60, "{k:?}");
     });
 }
 
@@ -162,6 +167,9 @@ fn closed_world_per_line() {
         with(&src, |sm, rec, seen| {
             let c = rec.check_fates(sm, seen);
             assert!(c.mismatches.is_empty(), "{line}: {c:?}");
+            let k = &c.carried;
+            assert!(k.mismatches.is_empty(), "{line}: {k:?}");
+            assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{line}");
         });
     }
 }
@@ -354,6 +362,50 @@ fn builtin_names_parens_and_operands() {
     });
 }
 
+/// WP-5024 (a change to `fates()`): a `_Pragma` operand substituted from a
+/// parameter (`#define PR(x) _Pragma(x)`) is consumed by the pragma, so
+/// its written token is `Directive { the _Pragma }`. Until WP-5024 it was
+/// `Unrecorded`: the builtin's operand was looked for only in the body
+/// entry, not in the argument entry its copy lives in. `PS(x) _Pragma(#x)`
+/// differs and is unchanged: the written token is `Stringized`, and the
+/// made literal's `fates_of_made` is still `Unrecorded` (a known KM-1 gap:
+/// a made operand is not found as the builtin's).
+#[test]
+fn pragma_operand_from_a_parameter() {
+    let src = "#define PR(x) _Pragma(x)\n#define PS(x) _Pragma(#x)\n\
+               PR(\"once\") int a;\nPS(GCC diagnostic push) int b;\n";
+    with(src, |sm, rec, seen| {
+        let one = |needle: &str, n: usize| fates(sm, rec, at(sm, src, needle, n));
+        let invoked = |v: &[(Option<ExpIx>, Fate)]| match v {
+            [(_, Fate::Invoked { exp })] => *exp,
+            _ => panic!("not one invoked: {v:?}"),
+        };
+        // `PR`: the body's `_Pragma` is the invocation; the argument's
+        // written `"once"` is consumed by it.
+        let pr = invoked(&one("_Pragma", 0));
+        let v = one("\"once\"", 0);
+        assert_eq!(v, [(None, Fate::Directive { exp: Some(pr) })]);
+        // `PS`: `#x` makes the literal, which the pragma consumes; the made
+        // token's own fate is the known gap (not a written token's fate).
+        let ps = invoked(&one("_Pragma", 1));
+        assert_ne!(pr, ps);
+        let v = one("GCC", 0);
+        let [(None, Fate::Stringized { made })] = v[..] else { panic!("{v:?}") };
+        let m: Vec<Fate> = rec.fates_of_made(sm, made).collect();
+        assert_eq!(m, [Fate::Unrecorded], "the gap is closed: expect Directive {{ {ps:?} }}");
+        // Nothing is unrecorded, and the closed world holds.
+        for needle in ["\"once\"", "GCC", "diagnostic", "push", "_Pragma"] {
+            for n in 0..src.matches(needle).count() {
+                let v = one(needle, n);
+                assert!(!v.iter().any(|f| f.1 == Fate::Unrecorded), "{needle} #{n}: {v:?}");
+            }
+        }
+        let c = rec.check_fates(sm, seen);
+        assert!(c.mismatches.is_empty(), "{c:?}");
+        assert_eq!(c.unrecorded, 0, "{c:?}");
+    });
+}
+
 /// Skipped groups hold no tokens: no fates.
 #[test]
 fn skipped_group_has_none() {
@@ -514,6 +566,17 @@ fn closed_world_on_a_real_tu() {
     );
     assert!(c.mismatches.is_empty(), "{:?}", &c.mismatches[..c.mismatches.len().min(20)]);
     assert!(c.received > 100_000, "{c:?}");
+    let k = &c.carried;
+    println!(
+        "carried entries {} unrecorded {} mismatches {} forward dangling {} cycles {}",
+        k.entries,
+        k.unrecorded,
+        k.mismatches.len(),
+        k.forward_dangling,
+        k.forward_cycles
+    );
+    assert!(k.mismatches.is_empty(), "{:?}", &k.mismatches[..k.mismatches.len().min(20)]);
+    assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
 }
 
 /// Parameters next to `##` (or `%:%:`) inside `#__VA_OPT__(...)` are
@@ -927,4 +990,90 @@ fn check_qualifiers_in_paste_and_forwarding(compat: ClangCompat) {
         }
     }
     assert_eq!(def_arg_checked, 4, "{compat:?}: 2 calls per .def inclusion");
+}
+
+/// The location the client received the only delivered copy of the token
+/// written at `l`.
+fn delivered(sm: &SourceManager, rec: &PpRecord, l: Loc) -> Loc {
+    let got: Vec<Loc> = rec
+        .fates(sm, l)
+        .filter_map(|(_, f)| match f {
+            Fate::Delivered { at } => Some(at),
+            _ => None,
+        })
+        .collect();
+    let [at] = got[..] else { panic!("{got:?}") };
+    at
+}
+
+/// KM-3 (spec/pp.md "Fates", `delivered_before`): what the client received
+/// just before a delivered token. Inside one run (a buffer range or an
+/// expansion entry, white space only between its tokens, a line end
+/// included) it is `Run`; at a run's start it is the previous run's last
+/// token in delivery order (`run_prev`): past an empty argument, and past
+/// a directive line, which delivers nothing; the unit's first token is
+/// `Start`. An undelivered location has no answer.
+#[test]
+fn delivered_before_runs_starts_and_gaps() {
+    let src = concat!(
+        "first a b\nc;\n",
+        "#define M(x, y, z) x y z\n",
+        "#define B int u v;\n",
+        "M(p, , r) B\n",
+        "#define D 1\n",
+        "after;\n",
+        "#define ID(x) x\n",
+        "ID(\nq)\n",
+    );
+    with(src, |sm, rec, seen| {
+        let before = |l: Loc| rec.delivered_before(sm, l);
+        // The unit's first delivered token.
+        assert_eq!(seen[0], at(sm, src, "first", 0));
+        assert_eq!(before(seen[0]), Some(DeliveredBefore::Start));
+        // Mid-run in a file, and at a file line start inside the run.
+        assert_eq!(before(at(sm, src, "a b", 0)), Some(DeliveredBefore::Run));
+        assert_eq!(before(at(sm, src, "c;", 0)), Some(DeliveredBefore::Run));
+        // `M(p, , r)`: `r`'s copy starts a run; the empty argument put no
+        // token there, so the previous run's last token is `p`'s copy.
+        let p = delivered(sm, rec, at(sm, src, "p,", 0));
+        let r = delivered(sm, rec, at(sm, src, "r)", 0));
+        assert_eq!(
+            before(p),
+            Some(DeliveredBefore::Token(at(
+                sm, src, ";
+", 0
+            )))
+        );
+        assert_eq!(before(r), Some(DeliveredBefore::Token(p)));
+        // Mid-run in an object-like expansion entry.
+        let int = delivered(sm, rec, at(sm, src, "int u", 0));
+        let u = delivered(sm, rec, at(sm, src, "u v", 0));
+        assert_eq!(before(int), Some(DeliveredBefore::Token(r)));
+        assert_eq!(before(u), Some(DeliveredBefore::Run));
+        // A directive line between two runs is no token: `after` follows
+        // `B`'s last token.
+        let semi = delivered(sm, rec, at(sm, src, "v;", 0).with_offset(1));
+        assert_eq!(before(at(sm, src, "after", 0)), Some(DeliveredBefore::Token(semi)));
+        // A landing written at a file line start (`q` in `ID(\nq)`) follows
+        // the last token delivered before the invocation.
+        let q = delivered(sm, rec, at(sm, src, "q)", 0));
+        assert_eq!(
+            before(q),
+            Some(DeliveredBefore::Token(at(sm, src, "after;", 0).with_offset(5)))
+        );
+        // Not delivered: an invocation's name, a parameter, a directive's
+        // token.
+        assert_eq!(before(at(sm, src, "M(p", 0)), None);
+        assert_eq!(before(at(sm, src, "ID(\n", 0)), None);
+        assert_eq!(before(at(sm, src, "1\n", 0)), None);
+    });
+}
+
+/// No answer without a full record.
+#[test]
+fn delivered_before_needs_a_full_record() {
+    let src = "int a;\n";
+    with_scope(src, PpRecordScope::Structure, |sm, rec, seen| {
+        assert_eq!(rec.delivered_before(sm, seen[0]), None);
+    });
 }

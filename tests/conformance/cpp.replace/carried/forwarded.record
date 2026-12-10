@@ -1,0 +1,41 @@
+tok 1 forwarded.cpp:511/1:a0@b0[0]<forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515
+tok 2 forwarded.cpp:527:a0@b0<forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
+def forwarded.cpp:438 ID(x) file dir forwarded.cpp:430..forwarded.cpp:445 = x
+param forwarded.cpp:438 0 x forwarded.cpp:441 uses b0:plain
+def forwarded.cpp:454 FWD(x) file dir forwarded.cpp:446..forwarded.cpp:466 = ID ( x )
+param forwarded.cpp:454 0 x forwarded.cpp:458 uses b2:plain
+def forwarded.cpp:475 IGN(x) file dir forwarded.cpp:467..forwarded.cpp:481 =
+param forwarded.cpp:475 0 x forwarded.cpp:479 uses none
+def forwarded.cpp:490 FI(x) file dir forwarded.cpp:482..forwarded.cpp:502 = IGN ( x )
+param forwarded.cpp:490 0 x forwarded.cpp:493 uses b2:plain
+exp forwarded.cpp:511 FWD def forwarded.cpp:454 end forwarded.cpp:516 args a0=forwarded.cpp:515..forwarded.cpp:516/1
+exp forwarded.cpp:511/1 ID def forwarded.cpp:438 name forwarded.cpp:511:b0 parent forwarded.cpp:511 end forwarded.cpp:511:b3 args a0=forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515..forwarded.cpp:511:a0@b2<forwarded.cpp:516/1
+exp forwarded.cpp:527 ID def forwarded.cpp:438 end forwarded.cpp:536 args a0=forwarded.cpp:530..forwarded.cpp:536/4
+exp forwarded.cpp:530 FWD def forwarded.cpp:454 parent forwarded.cpp:527 end forwarded.cpp:535 args a0=forwarded.cpp:534..forwarded.cpp:535/1
+exp forwarded.cpp:530/1 ID def forwarded.cpp:438 name forwarded.cpp:530:b0 parent forwarded.cpp:530 end forwarded.cpp:530:b3 args a0=forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534..forwarded.cpp:530:a0@b2<forwarded.cpp:535/1
+exp forwarded.cpp:549 FI def forwarded.cpp:490 end forwarded.cpp:553 args a0=forwarded.cpp:552..forwarded.cpp:553/1
+exp forwarded.cpp:549/1 IGN def forwarded.cpp:475 name forwarded.cpp:549:b0 parent forwarded.cpp:549 end forwarded.cpp:549:b3 empty args a0=forwarded.cpp:549:a0@b2[0]<forwarded.cpp:552..forwarded.cpp:549:a0@b2<forwarded.cpp:553/1
+record complete
+fate forwarded.cpp:461 ID exp forwarded.cpp:511 invoked forwarded.cpp:511/1
+fate forwarded.cpp:461 ID exp forwarded.cpp:530 invoked forwarded.cpp:530/1
+fate forwarded.cpp:463 ( exp forwarded.cpp:511 invoked forwarded.cpp:511/1
+fate forwarded.cpp:463 ( exp forwarded.cpp:530 invoked forwarded.cpp:530/1
+fate forwarded.cpp:465 ) exp forwarded.cpp:511 invoked forwarded.cpp:511/1
+fate forwarded.cpp:465 ) exp forwarded.cpp:530 invoked forwarded.cpp:530/1
+fate forwarded.cpp:496 IGN exp forwarded.cpp:549 invoked forwarded.cpp:549/1
+fate forwarded.cpp:499 ( exp forwarded.cpp:549 invoked forwarded.cpp:549/1
+fate forwarded.cpp:501 ) exp forwarded.cpp:549 invoked forwarded.cpp:549/1
+fate forwarded.cpp:515 1 delivered forwarded.cpp:511/1:a0@b0[0]<forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515
+fate forwarded.cpp:530 FWD invoked forwarded.cpp:530
+fate forwarded.cpp:533 ( invoked forwarded.cpp:530
+fate forwarded.cpp:534 2 delivered forwarded.cpp:527:a0@b0<forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
+fate forwarded.cpp:535 ) invoked forwarded.cpp:530
+fate forwarded.cpp:552 q dropped forwarded.cpp:549/1 a0
+carried forwarded.cpp:438 t0 exp forwarded.cpp:511/1 delivered forwarded.cpp:511/1:a0@b0[0]<forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515 1
+carried forwarded.cpp:438 t0 exp forwarded.cpp:527 delivered forwarded.cpp:527:a0@b0<forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534 1
+carried forwarded.cpp:438 t0 exp forwarded.cpp:530/1 forwarded forwarded.cpp:527 a0 forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
+carried forwarded.cpp:454 t2 exp forwarded.cpp:511 forwarded forwarded.cpp:511/1 a0 forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515
+carried forwarded.cpp:454 t2 exp forwarded.cpp:530 forwarded forwarded.cpp:530/1 a0 forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
+carried forwarded.cpp:490 t2 exp forwarded.cpp:549 dropped forwarded.cpp:549/1
+fates-check received 15 written 25 unrecorded 0 mismatches 0
+carried-check entries 6 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

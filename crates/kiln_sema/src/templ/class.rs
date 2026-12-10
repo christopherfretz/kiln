@@ -1913,7 +1913,22 @@ impl Sema<'_, '_> {
         if self.ast.spec_info(spec).is_none() {
             return self.instantiate_member_class(spec, poi);
         }
-        let Some((tmpl, mut args)) = self.spec_args(spec) else { return false };
+        let Some((tmpl, args)) = self.spec_args(spec) else { return false };
+        let extent = self.begin_extent(spec);
+        let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
+        self.end_extent(extent, Some(spec));
+        ok
+    }
+
+    fn instantiate_class_spec_extent(
+        &mut self,
+        spec: DeclId,
+        tmpl: DeclId,
+        mut args: MultiLevelArgs,
+        poi: Loc,
+        diagnose: bool,
+        implicit: bool,
+    ) -> bool {
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
         let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
             self.link_completion(spec, None);
@@ -2085,12 +2100,14 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::MemberClass, r, pattern, poi) {
             return false;
         }
+        let extent = self.begin_extent(r);
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(r).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| s.instantiate_class_body(r, def, &args, &outer));
         self.replay_dependent_access(def, r);
         self.sess_window_end(crate::session::Key::Class(first), unit);
         self.pop_inst_frame();
+        self.end_extent(extent, Some(r));
         // As for a specialization: an instantiation that failed leaves
         // the class complete but invalid ([`Sema::instantiation_fails`]).
         self.ast.definition(r).is_some() && !self.ast.decls.get(r).has(DeclFlags::INVALID)
@@ -2216,6 +2233,10 @@ impl Sema<'_, '_> {
             // use reaches it (spec/eval-session.md §5.1).
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Inst(f), poi);
+            }
+            // Already instantiated: reached again (§18.14.12, WP-4987).
+            if self.ast.definition(f).is_some() {
+                self.replay_inst_caller_events(f, kiln_ast::written_refs::InstReach::Body);
             }
             return;
         }
@@ -2491,6 +2512,9 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if self.reach_part_active() && self.var_pattern_deduces_type(v) {
+            self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
+        }
         if self.inst.anon_window.tracking
             && !decl_only
             && (odr || self.might_be_constant_var(v))
@@ -2511,6 +2535,14 @@ impl Sema<'_, '_> {
             self.sess_reach_at(&crate::session::Key::Init(self.ast.first(v)), loc);
         }
         if !deferred && !self.inst.member_defs.contains(&v) {
+            // A reference that would instantiate the initializer reuses it
+            // (§18.14.12, WP-4987).
+            if !decl_only
+                && self.ast.written_refs.has_inst_caller_events()
+                && self.might_be_constant_var(v)
+            {
+                self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
+            }
             if self.is_var_spec(v) && self.var_pattern_def(v).is_none() {
                 let used = odr;
                 let poi = self.inst.undefined_var_uses.entry(v).or_insert((loc, used));
@@ -2746,7 +2778,7 @@ impl Sema<'_, '_> {
         if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
             self.note_anon_inst_entry(v);
         }
-        if self.inst.fatal || !self.inst.member_defs.contains(&v) {
+        if self.member_def_not_pending(v) {
             return;
         }
         if self.is_var_spec(v) {
@@ -3091,6 +3123,36 @@ impl Sema<'_, '_> {
         if first != f && self.ast.instantiated_from(first).is_some() { first } else { f }
     }
 
+    /// Whether static data member or variable template specialization `v`
+    /// has no definition left to instantiate here: instantiation stopped,
+    /// or it is instantiated already, a reuse that gives the current caller
+    /// key the attempt events its instantiation gave (§18.14.12, WP-4987).
+    pub(crate) fn member_def_not_pending(&mut self, v: DeclId) -> bool {
+        if self.inst.fatal {
+            return true;
+        }
+        if self.inst.member_defs.contains(&v) {
+            return false;
+        }
+        self.replay_inst_caller_events(v, kiln_ast::written_refs::InstReach::Initializer);
+        true
+    }
+
+    /// Whether an odr-use of function `f` instantiates its definition at
+    /// the use (constexpr, or a deduced return type), not at the end of
+    /// the translation unit.
+    fn instantiated_at_use(&self, f: DeclId) -> bool {
+        self.ast.decls.function(f).is_some_and(|x| {
+            x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
+                || self.is_undeduced_auto(
+                    self.ast
+                        .types
+                        .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
+                        .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
+                )
+        })
+    }
+
     pub(crate) fn inst_owner(&self, f: DeclId) -> Option<DeclId> {
         let mut c = self.ast.decls.lexical_ctx(f).or_else(|| self.ast.decls.get(f).ctx());
         while let Some(x) = c {
@@ -3122,6 +3184,18 @@ impl Sema<'_, '_> {
             if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
                 self.defer_default_use(f, loc);
             }
+            // A use that would instantiate the definition now reuses it
+            // (§18.14.12, WP-4987).
+            if self.ast.written_refs.has_inst_caller_events()
+                && self.ast.definition(f).is_some()
+                && self.ast.instantiated_from(f).is_some_and(|p| {
+                    // A deduced return type is deduced by now: the
+                    // pattern's tells.
+                    self.instantiated_at_use(f) || self.instantiated_at_use(p)
+                })
+            {
+                self.replay_inst_caller_events(f, kiln_ast::written_refs::InstReach::Body);
+            }
             return;
         }
         if !matches!(
@@ -3134,16 +3208,7 @@ impl Sema<'_, '_> {
         ) {
             return;
         }
-        let constexpr = self.ast.decls.function(f).is_some_and(|x| {
-            x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
-                || self.is_undeduced_auto(
-                    self.ast
-                        .types
-                        .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
-                        .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
-                )
-        });
-        if constexpr {
+        if self.instantiated_at_use(f) {
             // Instantiated now, so the evaluator never has to (clang's
             // `MarkFunctionReferenced`); if its pattern is not defined
             // yet, it is retried at end of TU (and stays undefined for

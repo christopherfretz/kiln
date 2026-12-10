@@ -71,6 +71,7 @@ impl Sema<'_, '_> {
         let _ = self.templ.fn_spec_failed_gen.remove(&s);
         let _ = self.templ.fn_spec_failures.remove(&s);
         let _ = self.templ.fn_spec_unformed.remove(&s);
+        let _ = self.templ.extent_miss.remove(&self.ast.first(s));
         let _ = self.templ.explicit_pending.remove(&s);
     }
 
@@ -196,6 +197,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let sig_eval = self.begin_extent(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -209,6 +211,7 @@ impl Sema<'_, '_> {
             }
             r
         });
+        self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
@@ -327,6 +330,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let sig_eval = self.begin_extent(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -334,6 +338,7 @@ impl Sema<'_, '_> {
             sub.map_contexts(&pairs);
             sub.function_spec_explicit(pattern, spec)
         });
+        self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
         }
