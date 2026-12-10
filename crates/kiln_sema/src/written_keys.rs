@@ -911,8 +911,16 @@ const TRAIT_INIT_REEVAL_CAP: usize = 16;
 struct TraitInitReader {
     var: DeclId,
     holder: HolderStamp,
-    recording: bool,
+    charges: ReaderCharges,
     exempt_home: bool,
+}
+
+/// Which charges reach a reader's holder (WP-5059 r2): whether written
+/// references are recorded at all, and whether a non-value `static_assert`
+/// or an unobservable exception specification drops some of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ReaderCharges {
+    recording: bool,
     no_value: bool,
     unobservable_exc: bool,
 }
@@ -5710,10 +5718,12 @@ impl Sema<'_, '_> {
         Some(TraitInitReader {
             var,
             holder: self.holder_stamp(holder)?,
-            recording: self.extent_events_recorded(),
+            charges: ReaderCharges {
+                recording: self.extent_events_recorded(),
+                no_value: self.is_no_value_suppressed(holder),
+                unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
+            },
             exempt_home: self.current_noted_home().is_none(),
-            no_value: self.is_no_value_suppressed(holder),
-            unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
         })
     }
 

@@ -13611,10 +13611,10 @@ static_assert(s::value);
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
             }
-            if start.elapsed() > std::time::Duration::from_secs(120) {
+            if start.elapsed() > std::time::Duration::from_mins(2) {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("{args:?} did not finish within 120 s");
+                panic!("{args:?} did not finish within 2 min");
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
