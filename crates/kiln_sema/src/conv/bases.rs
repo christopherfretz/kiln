@@ -49,6 +49,9 @@ impl BaseSearch {
 
 /// The complete definition of class `d`, if any.
 pub(crate) fn complete_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
+    // G5 (spec/ast.md §18.14.11, WP-5055): every base-relation query reads
+    // the class through this or [`defined_class`].
+    s.note_class_read(d);
     let def = s.ast.definition(d)?;
     let r = s.ast.decls.record(def)?;
     r.defn.contains(DefinitionBits::COMPLETE).then_some(def)
@@ -58,6 +61,8 @@ pub(crate) fn complete_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
 /// or being defined (clang's `IsDerivedFrom` needs only
 /// `hasDefinition`: the bases of a class are known from its `{`).
 fn defined_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
+    // G5 (WP-5055).
+    s.note_class_read(d);
     let def = s.ast.definition(d)?;
     let r = s.ast.decls.record(def)?;
     (r.defn.contains(DefinitionBits::COMPLETE) || r.defn.contains(DefinitionBits::BEING_DEFINED))

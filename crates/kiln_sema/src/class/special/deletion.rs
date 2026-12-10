@@ -97,6 +97,8 @@ impl Sema<'_, '_> {
         lhs: Quals,
     ) -> Selected {
         use SpecialKind as K;
+        // G6 (spec/ast.md §18.14.11, WP-5055): before any cached answer.
+        self.note_class_read(class);
         let c = self.class_def(class);
         match k {
             K::DefaultCtor => self.ensure_implicit(c, K::DefaultCtor),

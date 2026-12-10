@@ -129,6 +129,9 @@ enum DtorKind {
 impl Sema<'_, '_> {
     /// The definition of class `r` (or `r`).
     pub(crate) fn class_def(&self, r: DeclId) -> DeclId {
+        // G6 (spec/ast.md §18.14.11, WP-5055): the definition bits and the
+        // special members are read through here.
+        self.note_class_read(r);
         self.ast.definition(r).unwrap_or(r)
     }
 

@@ -318,6 +318,10 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("try_implicit_conversion");
         self.ovl.stats.ics += 1;
+        // G1 (spec/ast.md §18.14.11, WP-5055): both types of a conversion
+        // are read.
+        self.note_type_read(a.ty);
+        self.note_type_read(to);
         if let Some(i) = a.list {
             return self.list_ics_at(i, to, opts);
         }
@@ -670,6 +674,8 @@ impl Sema<'_, '_> {
     /// ([over.match.funcs.general]/4; clang's `ActingContext`).
     pub(crate) fn object_ics_found(&mut self, o: &ArgInfo, m: DeclId, found: DeclId) -> Ics {
         self.ovl.stats.ics += 1;
+        // G1 (WP-5055): the object type is read.
+        self.note_type_read(o.ty);
         if self.ics_is_error(o.ty) {
             return super::ignored_object(o.ty);
         }
@@ -1059,6 +1065,8 @@ impl Sema<'_, '_> {
             return Some(vec![(elem, None); n]);
         }
         let r = self.ast.types.as_record(to)?;
+        // G7 (spec/ast.md §18.14.11, WP-5055): the aggregate class is read.
+        self.note_class_read(r);
         if !self.require_complete_silent(to, Loc::INVALID) {
             return None;
         }
@@ -1300,7 +1308,7 @@ impl Sema<'_, '_> {
                 return true;
             }
             self.ovl.stats.candidates += 1;
-            let mut c = super::Candidate::new(pattern, fd, CandidateKind::Ctor);
+            let mut c = self.new_candidate(pattern, fd, CandidateKind::Ctor);
             let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
             c.ics = start..start;
             c.template = Some(ft);
@@ -1926,6 +1934,8 @@ impl Sema<'_, '_> {
     /// C++23; clang `TryObjectArgumentInitialization`), else the implicit
     /// object parameter's binding.
     pub(crate) fn conv_object_ics(&mut self, a: &ArgInfo, f: DeclId) -> Ics {
+        // G1 (WP-5055): the object type is read.
+        self.note_type_read(a.ty);
         if let Some(p) = self.explicit_object_param_type(f) {
             return self.try_implicit_conversion(a, p, IcsOptions::SUPPRESS_UDC);
         }
@@ -1972,6 +1982,11 @@ impl Sema<'_, '_> {
         to: QualType,
         opts: IcsOptions,
     ) {
+        // G2 (spec/ast.md §18.14.11, WP-5055): a candidate's classes are
+        // read; a lazily formed member whose declaration extent missed
+        // charges the reader on reuse (WP-5033 M3).
+        self.note_function_read(f);
+        self.probe_member_extent(f);
         if self.kind_of(f) == DeclKind::FunctionTemplate {
             self.add_conversion_template_candidate(set, f, found, to, opts);
             return;
@@ -1986,7 +2001,7 @@ impl Sema<'_, '_> {
         self.ovl.stats.candidates += 1;
         let a = set.args[0];
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
-        let mut cand = super::Candidate::new(f, found, CandidateKind::ConvFn);
+        let mut cand = self.new_candidate(f, found, CandidateKind::ConvFn);
         let obj = self.conv_object_ics(&a, f);
         set.ics.push(obj);
         cand.ics = start..start + 1;
@@ -2110,7 +2125,7 @@ impl Sema<'_, '_> {
             // candidate" (a reference binding skips it).
             if !matches!(set.kind, SetKind::ConvToRef { .. }) {
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, CandidateKind::ConvFn);
+                let mut c = self.new_candidate(pattern, found, CandidateKind::ConvFn);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);
@@ -2132,7 +2147,7 @@ impl Sema<'_, '_> {
             }
             Err(fail) => {
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, CandidateKind::ConvFn);
+                let mut c = self.new_candidate(pattern, found, CandidateKind::ConvFn);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);

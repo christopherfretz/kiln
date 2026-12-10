@@ -771,6 +771,8 @@ impl Sema<'_, '_> {
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use kiln_ast::expr::ConstructInfo;
         let target = self.ast.types.as_record(ty)?;
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_class_read(target);
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
         // A `std::initializer_list<E>` is list-initialized by
@@ -879,6 +881,8 @@ impl Sema<'_, '_> {
     /// of [dcl.init.list]/3.5 (true when that cannot be decided: the
     /// value-initialization path then reports what is wrong).
     fn list_has_default_ctor(&mut self, ty: QualType) -> bool {
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_type_read(ty);
         let Some(class) = self
             .ast
             .types
