@@ -227,6 +227,8 @@ pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
 pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
+#[doc(hidden)]
+pub use written_keys::{inst_event_work, reset_inst_event_work};
 pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression
