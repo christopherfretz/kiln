@@ -21,7 +21,7 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DefinitionBits};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, DefinitionBits, EnumData};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
@@ -148,6 +148,18 @@ fn is_safe_builtin_cast(kind: CastKind, allow_dependent: bool) -> bool {
 
 /// Per-check step budget for dependent base-chain purity walks.
 const PURITY_STEP_LIMIT: u32 = 4096;
+
+/// Depth and step limits of one WP-5061 R3 recorded-typedef walk; a walk
+/// that reaches either fails closed.
+const R3_DEPTH_LIMIT: u32 = 32;
+const R3_STEP_LIMIT: u32 = 1024;
+
+/// One step of an R3 walk at `depth`: `false` once a limit is reached.
+fn r3_tick(steps: &std::cell::Cell<u32>, depth: u32) -> bool {
+    let n = steps.get();
+    steps.set(n.saturating_add(1));
+    depth <= R3_DEPTH_LIMIT && n < R3_STEP_LIMIT
+}
 
 /// Transient per-TU memoization for dependent base-chain purity checks
 /// (not serialized; zero allocation while keys are off).
@@ -3872,6 +3884,25 @@ impl Sema<'_, '_> {
         self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
 
+    /// Whether any partial specialization of `spec`'s template has a
+    /// committed `PartialMatch` key for `spec`'s arguments that is uncounted
+    /// or has a miss (WP-5061): which pattern `spec` instantiated (primary or
+    /// partial) then rests on an unproved match, accepted or rejected.
+    fn any_partial_match_has_miss(&self, spec: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        let args = ast.types.canonical_args(info.args);
+        let refs = &ast.written_refs;
+        ast.templates.partials_of(ast.first(info.template)).iter().any(|&i| {
+            ast.templates.partial(i).is_some_and(|p| {
+                refs.subst_key_of(SubstKind::PartialMatch, ast.first(p.partial), args, 0)
+                    .is_some_and(|key| {
+                        refs.subst_key(key).unaccounted().is_none() || refs.subst_misses(key) != 0
+                    })
+            })
+        })
+    }
+
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
         let Some(caller) = self.key_scope_mark() else { return false };
         if caller.misses != 0
@@ -4779,7 +4810,8 @@ impl Sema<'_, '_> {
         }
         let src_ty = ex.cast_written_type(source).unwrap_or_else(|| ex.get(source).ty());
         let conc_ty = ex.get(concrete).ty();
-        self.pure_type_param_matches(src_ty, conc_ty, own_params)
+        (self.pure_type_param_matches(src_ty, conc_ty, own_params)
+            || (own_params.is_none() && self.is_owner_typedef_cast_target(src_ty, conc_ty)))
             && self.is_pure_dependent_value_expr(
                 ex.operand(source),
                 Some(ex.operand(concrete)),
@@ -4787,6 +4819,408 @@ impl Sema<'_, '_> {
                 depth + 1,
                 closed,
             )
+    }
+
+    /// Rule R3 (WP-5061, spec/ast.md §18.14.11): an explicit cast whose
+    /// written type is a member typedef `M` of a class template pattern and
+    /// whose concrete type is `M'`, the member typedef of a concrete class
+    /// instantiated from `M`, with an arithmetic canonical type. The cast is
+    /// a builtin conversion to a type the class specialization fixed when it
+    /// instantiated `M'` (P2), provided that substitution is recorded
+    /// ([`Self::owner_typedef_recorded`]).
+    fn is_owner_typedef_cast_target(&self, src_ty: QualType, conc_ty: QualType) -> bool {
+        let ast = &self.ast;
+        if src_ty.quals_bits() != 0 || conc_ty.quals_bits() != 0 {
+            return false;
+        }
+        let TypeView::Typedef { decl: m, .. } = ast.types.view(src_ty.ty()) else { return false };
+        let TypeView::Typedef { decl: mc, .. } = ast.types.view(conc_ty.ty()) else {
+            return false;
+        };
+        ast.types.is_arithmetic(ast.types.canonical(conc_ty))
+            && self.owner_typedef_recorded(&std::cell::Cell::new(0), m, mc, 0)
+    }
+
+    /// Whether concrete member typedef `mc` is the instantiation of pattern
+    /// member typedef `m` and that substitution is recorded (WP-5061 R3):
+    /// a closed grammar over `m`'s written type ([`Self::typedef_type_recorded`]).
+    /// A typedef that is not a direct member of a class, a member of a
+    /// dependent context, or a walk past [`R3_DEPTH_LIMIT`] or [`R3_STEP_LIMIT`]
+    /// is `false`.
+    fn owner_typedef_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        m: DeclId,
+        mc: DeclId,
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth)
+            || !matches!(self.kind_of(m), DeclKind::Typedef | DeclKind::TypeAlias)
+            || self.kind_of(mc) != self.kind_of(m)
+            || ast.described_template(m).is_some()
+            || ast.instantiated_from(mc) != Some(m)
+            || ast.decls.get(mc).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        let (Some(p), Some(c)) = (ast.decls.get(m).ctx(), ast.decls.get(mc).ctx()) else {
+            return false;
+        };
+        if self.kind_of(p) != DeclKind::CXXRecord || self.kind_of(c) != DeclKind::CXXRecord {
+            return false;
+        }
+        let (Some(w), Some(x)) = (ast.decls.typedef(m), ast.decls.typedef(mc)) else {
+            return false;
+        };
+        self.typedef_type_recorded(b, w.underlying, Some(x.underlying), (p, c), depth + 1)
+    }
+
+    /// Closed grammar of WP-5061 R3 over written type `w` of a member
+    /// typedef of pattern class `pc.0`, paired with its substituted type `x`
+    /// in concrete class `pc.1` where the concrete counterpart sits at a
+    /// fixed position (`None` where it does not). Accepted: a non-dependent
+    /// type; a non-pack template type parameter; another member typedef of
+    /// `pc.0`, recursively, with its instantiation in `pc.1`; a class
+    /// template-id whose arguments pass; an alias template-id only where
+    /// paired, with a complete Alias key for the concrete arguments
+    /// ([`Self::alias_key_complete`]); a dependent member name `typename Q::n`
+    /// only where paired, read back as a member typedef of the class `Q`
+    /// names ([`Self::dependent_member_recorded`]); and `Elaborated` with at most a
+    /// namespace qualifier, `Paren`, pointers and references around those. Every other
+    /// form is `false`, including a dependent template name used as a type.
+    fn typedef_type_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        w: QualType,
+        x: Option<QualType>,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth) {
+            return false;
+        }
+        if !self.is_instantiation_dependent_type(w) {
+            return true;
+        }
+        let xv = x.map(|x| ast.types.view(x.ty()));
+        match ast.types.view(w.ty()) {
+            TypeView::TemplateTypeParm(d) => !self.is_pack_decl(d),
+            TypeView::Typedef { decl: m2, .. } => {
+                let mc2 = match xv {
+                    Some(TypeView::Typedef { decl, .. }) => Some(decl),
+                    _ => self.owner_member_instance(m2, pc),
+                };
+                mc2.is_some_and(|mc2| self.owner_typedef_recorded(b, m2, mc2, depth + 1))
+            }
+            TypeView::TemplateSpecialization { name, args, alias, .. } => {
+                let Some(tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+                    return false;
+                };
+                let paired = match xv {
+                    Some(TypeView::TemplateSpecialization {
+                        name: xn,
+                        args: xa,
+                        alias: xal,
+                        ..
+                    }) if xal == alias
+                        && ast.types.template_decl(xn).map(|d| ast.first(d)) == Some(tmpl) =>
+                    {
+                        Some(xa)
+                    }
+                    _ => None,
+                };
+                if alias {
+                    let Some(xa) = paired else { return false };
+                    self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+                        && self.alias_key_complete(tmpl, ast.types.canonical_args(xa))
+                        && self.template_args_recorded(b, args, Some(xa), pc, depth + 1)
+                } else {
+                    self.kind_of(tmpl) == DeclKind::ClassTemplate
+                        && self.template_args_recorded(b, args, paired, pc, depth + 1)
+                }
+            }
+            TypeView::DependentName { nns, .. } => {
+                x.is_some_and(|x| self.dependent_member_recorded(b, nns, x, pc, depth + 1))
+            }
+            TypeView::Elaborated { nns, named, .. }
+                if nns.is_none_or(|n| self.is_namespace_only_nns(n, 0)) =>
+            {
+                let xn = match xv {
+                    Some(TypeView::Elaborated { named, .. }) => Some(named),
+                    _ => x,
+                };
+                self.typedef_type_recorded(b, named, xn, pc, depth + 1)
+            }
+            TypeView::Paren(inner) => {
+                let xi = match xv {
+                    Some(TypeView::Paren(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::Pointer(inner) => {
+                let xi = match xv {
+                    Some(TypeView::Pointer(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::LValueRef(inner) => {
+                let xi = match xv {
+                    Some(TypeView::LValueRef(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::RValueRef(inner) => {
+                let xi = match xv {
+                    Some(TypeView::RValueRef(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// The member of concrete class `pc.1` instantiated from member `m` of
+    /// pattern class `pc.0` (a direct member of each; `None` otherwise).
+    fn owner_member_instance(&self, m: DeclId, pc: (DeclId, DeclId)) -> Option<DeclId> {
+        let ast = &self.ast;
+        if ast.decls.get(m).ctx() != Some(pc.0) {
+            return None;
+        }
+        ast.members(pc.1).find(|&d| ast.instantiated_from(d) == Some(m))
+    }
+
+    /// WP-5061 R3 for a dependent member name `typename Q::n` (qualifier
+    /// `nns`) whose substituted type `x` sits at a fixed position: `x`,
+    /// through `Elaborated` sugar, is a member typedef `f` of a class `K`
+    /// (not a dependent context) and `Q` names `K` itself
+    /// ([`Self::qualifier_names_class`]), so `n` was found directly in the
+    /// class the qualifier names, not through a base clause or an alias.
+    fn dependent_member_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        x: QualType,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let mut x = x;
+        for _ in 0..8 {
+            match ast.types.view(x.ty()) {
+                TypeView::Elaborated { named, .. } => x = named,
+                _ => break,
+            }
+        }
+        let TypeView::Typedef { decl: f, .. } = ast.types.view(x.ty()) else { return false };
+        if !matches!(self.kind_of(f), DeclKind::Typedef | DeclKind::TypeAlias)
+            || ast.described_template(f).is_some()
+            || ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        let Some(k) = ast.decls.get(f).ctx() else { return false };
+        self.kind_of(k) == DeclKind::CXXRecord && self.nns_names_class(b, nns, k, pc, depth + 1)
+    }
+
+    /// A dependent qualifier `nns` that is one type component (after a
+    /// non-dependent namespace prefix at most) naming class `k`.
+    fn nns_names_class(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        k: DeclId,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let Nns::Type { prefix, ty, .. } = ast.types.nns_view(nns) else { return false };
+        // A dependent prefix is accepted only as the qualifier's own
+        // `Q2::` of `Q2::template t<...>` / `typename Q2::t`, which
+        // `qualifier_names_class` checks names `k`'s enclosing class.
+        let own_nns = match ast.types.view(ty.ty()) {
+            TypeView::DependentTemplateSpecialization { nns, .. }
+            | TypeView::DependentName { nns, .. } => Some(nns),
+            _ => None,
+        };
+        prefix.is_none_or(|p| {
+            own_nns == Some(p)
+                || !ast.types.nns_flags(p).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        }) && self.qualifier_names_class(b, ty, k, pc, depth + 1)
+    }
+
+    /// Whether written qualifier type `q` (in a member typedef of pattern
+    /// class `pc.0`) names concrete class `k` in `pc.1`, read back from `k`
+    /// at a fixed position for each form (WP-5061 R3): a template type
+    /// parameter whose concrete argument is `k` itself (lookup found `n`
+    /// directly in the argument's class, not in one of its bases); another member typedef of
+    /// `pc.0` whose instantiation is recorded and is canonically `k`; a class
+    /// template-id whose template is `k`'s; `Q2::template t<...>` or
+    /// `typename Q2::t` where `k` is named `t` and `Q2` names `k`'s enclosing
+    /// class. `k` must not rest on a partial match with a miss: neither
+    /// the accepted partial's key nor any rejected partial's committed key
+    /// ([`Self::any_partial_match_has_miss`]). Anything else
+    /// (including an alias template-id) is `false`.
+    fn qualifier_names_class(
+        &self,
+        b: &std::cell::Cell<u32>,
+        q: QualType,
+        k: DeclId,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth)
+            || ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
+            || self.accepted_partial_has_miss(k)
+            || self.any_partial_match_has_miss(k)
+        {
+            return false;
+        }
+        let k_template = || ast.spec_info(k).map(|(_, info)| ast.first(info.template));
+        let spec_args = || ast.spec_info(k).map(|(_, info)| info.args);
+        if !self.is_instantiation_dependent_type(q) {
+            return ast.types.as_record(ast.types.canonical(q)).map(|r| ast.first(r))
+                == Some(ast.first(k));
+        }
+        match ast.types.view(q.ty()) {
+            TypeView::TemplateTypeParm(d) => self.own_type_param_arg(d, pc).is_some_and(|t| {
+                ast.types.as_record(ast.types.canonical(t)).map(|r| ast.first(r))
+                    == Some(ast.first(k))
+            }),
+            TypeView::Typedef { decl: m2, .. } => {
+                self.owner_member_instance(m2, pc).is_some_and(|mc2| {
+                    self.owner_typedef_recorded(b, m2, mc2, depth + 1)
+                        && ast
+                            .decls
+                            .typedef(mc2)
+                            .and_then(|t| ast.types.as_record(ast.types.canonical(t.underlying)))
+                            .map(|r| ast.first(r))
+                            == Some(ast.first(k))
+                })
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
+                let Some(tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+                    return false;
+                };
+                self.kind_of(tmpl) == DeclKind::ClassTemplate
+                    && k_template() == Some(tmpl)
+                    && self.template_args_recorded(b, args, spec_args(), pc, depth + 1)
+            }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
+                k_template().is_some_and(|t| ast.decls.get(t).name() == DeclName::ident(name))
+                    && ast.decls.get(k).ctx().is_some_and(|k2| {
+                        self.kind_of(k2) == DeclKind::CXXRecord
+                            && self.nns_names_class(b, nns, k2, pc, depth + 1)
+                    })
+                    && self.template_args_recorded(b, args, spec_args(), pc, depth + 1)
+            }
+            TypeView::DependentName { nns, name, .. } => {
+                ast.decls.get(k).name() == DeclName::ident(name)
+                    && ast.decls.get(k).ctx().is_some_and(|k2| {
+                        self.kind_of(k2) == DeclKind::CXXRecord
+                            && self.nns_names_class(b, nns, k2, pc, depth + 1)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// The concrete type argument of `pc.1` for non-pack type parameter `d`
+    /// of the primary class template whose pattern is `pc.0` (`None` for a
+    /// parameter of an enclosing template, a partial specialization's
+    /// pattern, or a non-type argument).
+    fn own_type_param_arg(&self, d: DeclId, pc: (DeclId, DeclId)) -> Option<QualType> {
+        let ast = &self.ast;
+        let parm = ast.template_parm(d)?;
+        if parm.pack || self.kind_of(d) != DeclKind::TemplateTypeParm {
+            return None;
+        }
+        let (_, info) = ast.spec_info(pc.1)?;
+        let t = ast.template_info(info.template)?;
+        if t.pattern.map(|p| ast.first(p)) != Some(ast.first(pc.0))
+            || ast.templates.param_list(t.params).depth != parm.depth
+        {
+            return None;
+        }
+        match ast.types.args(info.args).get(usize::from(parm.index))?.view() {
+            ArgView::Type(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The arguments of a template-id in WP-5061 R3, paired by position with
+    /// the concrete arguments `xargs` when both lists have the same length:
+    /// a type passes [`Self::typedef_type_recorded`]; an expression is not
+    /// value-dependent or names a non-pack non-type template parameter; a
+    /// converted value has a non-dependent type. Anything else is `false`.
+    fn template_args_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        args: ArgListId,
+        xargs: Option<ArgListId>,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let wa = ast.types.args(args);
+        let xa = xargs.map(|a| ast.types.args(a)).filter(|xa| xa.len() == wa.len());
+        wa.iter().enumerate().all(|(i, a)| match a.view() {
+            ArgView::Type(t) => {
+                let xt = xa.and_then(|xa| match xa[i].view() {
+                    ArgView::Type(xt) => Some(xt),
+                    _ => None,
+                });
+                self.typedef_type_recorded(b, t, xt, pc, depth + 1)
+            }
+            ArgView::Expr { expr, .. } => {
+                let e = self.strip_pure_value_wrappers(expr, true);
+                !self.expr_is_value_dependent(e)
+                    || (ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+                        && self.kind_of(ast.exprs.decl(e)) == DeclKind::NonTypeTemplateParm
+                        && !self.is_pack_decl(ast.exprs.decl(e)))
+            }
+            ArgView::Value { ty, .. } => {
+                !self.is_dependent_type(ty) && !self.is_instantiation_dependent_type(ty)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether the substitution of alias template `tmpl` with canonical
+    /// arguments `args` is recorded completely (WP-5061 R3): its committed
+    /// Alias key has outcome `Substituted`, account 0 and every delegation
+    /// it carries complete in turn ([`Self::delegation_complete`]); with no
+    /// key, the alias pattern is provably trivial
+    /// ([`WrittenRefs::is_delegation_trivial`]).
+    fn alias_key_complete(&self, tmpl: DeclId, args: ArgListId) -> bool {
+        let d = SubstDelegation { kind: SubstKind::Alias, template: tmpl, args, extra: 0 };
+        let refs = &self.ast.written_refs;
+        refs.subst_delegation_key(d)
+            .is_none_or(|id| refs.subst_key(id).outcome == SubstOutcome::Substituted)
+            && self.delegation_complete(d, 0)
+    }
+
+    /// A delegation target with account 0 whose own delegations are complete
+    /// (at most 8 levels), or no key and a provably trivial pattern.
+    fn delegation_complete(&self, d: SubstDelegation, depth: u32) -> bool {
+        let refs = &self.ast.written_refs;
+        match refs.subst_delegation_key(d) {
+            Some(id) => {
+                depth <= 8
+                    && refs.subst_key(id).unaccounted() == Some(0)
+                    && refs
+                        .subst_delegations(id)
+                        .iter()
+                        .all(|&n| self.delegation_complete(n, depth + 1))
+            }
+            None => refs.is_delegation_trivial(&self.ast, d),
+        }
     }
 
     fn is_pure_decl_ref_value(
@@ -7559,7 +7993,8 @@ impl Sema<'_, '_> {
                 decls.var(d).and_then(|v| v.init).is_some_and(|init| {
                     self.expr_is_value_dependent(init)
                         && !self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
-                }) || self.has_dependent_enumerator_value(d)
+                }) || (self.has_dependent_enumerator_value(d)
+                    && !self.enumerator_value_is_proved(d, entity))
             }) {
                 return true;
             }
@@ -7580,6 +8015,87 @@ impl Sema<'_, '_> {
                 .last()
         };
         enumerator.init.or_else(previous).is_some_and(|e| self.expr_is_value_dependent(e))
+    }
+
+    /// The explicit initializer enumerator `d`'s value counts from, with the
+    /// enumerator that wrote it: `d`'s own, else the last earlier one.
+    fn enumerator_value_init(&self, d: DeclId) -> Option<(DeclId, ExprId)> {
+        let decls = &self.ast.decls;
+        if let Some(init) = decls.enumerator(d)?.init {
+            return Some((d, init));
+        }
+        decls
+            .members(decls.get(d).ctx()?)
+            .take_while(|&member| member != d)
+            .filter_map(|member| Some((member, decls.enumerator(member)?.init?)))
+            .last()
+    }
+
+    /// Rule E1 (WP-5061, spec/ast.md §18.14.11): the value-dependent value
+    /// of pattern enumerator `d` is proved for concrete enumerator `concrete`
+    /// (a member of a class specialization) when the pattern initializer it
+    /// counts from, paired with the concrete initializer at the same
+    /// position (written by an instantiation of the same enumerator), is
+    /// built from pure dependent value forms (`is_pure_dependent_value_expr`
+    /// with no own parameters: literals, builtin operators, non-type
+    /// template parameters, and `sizeof` / `alignof` of a template parameter
+    /// whose concrete type has a fixed layout), and the pattern enumeration
+    /// has no dependent fixed underlying type. Everything the value reads is
+    /// then fixed by the specialization's arguments; a read of another
+    /// enumerator, a variable, a call or any other form stays unproved.
+    fn enumerator_value_is_proved(&self, d: DeclId, concrete: DeclId) -> bool {
+        let ast = &self.ast;
+        let decls = &ast.decls;
+        let (Some(pe), Some(ce)) = (decls.get(d).ctx(), decls.get(concrete).ctx()) else {
+            return false;
+        };
+        if decls.enumerator(concrete).is_none()
+            || decls.get(concrete).has(DeclFlags::DEPENDENT_CTX)
+            || decls.enumeration(pe).is_none_or(|e| {
+                e.flags & EnumData::FIXED != 0
+                    && e.int_type.is_none_or(|t| self.is_instantiation_dependent_type(t))
+            })
+        {
+            return false;
+        }
+        // An enumeration without a fixed underlying type takes its
+        // underlying and promoted type from every enumerator's value
+        // ([dcl.enum]/7, [conv.prom]/3), so every value-dependent sibling,
+        // paired by position, must be proved as well.
+        let pattern: Vec<DeclId> =
+            decls.members(pe).filter(|&m| decls.enumerator(m).is_some()).collect();
+        let concrete_members: Vec<DeclId> =
+            decls.members(ce).filter(|&m| decls.enumerator(m).is_some()).collect();
+        pattern.len() == concrete_members.len()
+            && pattern.iter().zip(&concrete_members).any(|(&p, &c)| p == d && c == concrete)
+            && pattern.iter().zip(&concrete_members).all(|(&p, &c)| {
+                !self.has_dependent_enumerator_value(p) || self.enumerator_init_is_pure(p, c)
+            })
+    }
+
+    /// E1 for one enumerator: its value's initializer, paired with the
+    /// concrete one written by an instantiation of the same enumerator, is
+    /// a pure dependent value expression.
+    fn enumerator_init_is_pure(&self, d: DeclId, concrete: DeclId) -> bool {
+        let ast = &self.ast;
+        let (Some((src_owner, source)), Some((conc_owner, conc))) =
+            (self.enumerator_value_init(d), self.enumerator_value_init(concrete))
+        else {
+            return false;
+        };
+        let mut cur = conc_owner;
+        let mut paired = false;
+        for _ in 0..8 {
+            match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                Some(p) if p == src_owner => {
+                    paired = true;
+                    break;
+                }
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
+        paired && self.is_pure_dependent_value_expr(source, Some(conc), None, 0, None)
     }
 
     fn repeated_attempt_key(&mut self, s: &KeyScope, close: CloseKind<'_>) -> Option<SubstKeyId> {
