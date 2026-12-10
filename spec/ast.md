@@ -13259,15 +13259,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   whole value. A reader that records no delegation to its committed `VarInit` key (an entity extent
   records none) evaluates the trait again under its own holder and is charged exactly what that
   evaluation reads, as if the trait were written in the reader (WP-5059); the read charges as before
-  when the evaluation fails, gives another answer, or re-enters a variable already being evaluated this
-  way. Every class is walked, an
-  implicit instantiation included: its own entity extent does not summarize every class it is built on
-  (a class whose extent opens at its `}`, or one whose late declaration parts miss after the extent read
-  it). The walk is memoized per class for the unit, and its answer is a function of the class's
+  when the evaluation fails, gives another answer, re-enters a variable already being evaluated this
+  way, or would be the 17th such evaluation nested in one another. The trait such an evaluation runs
+  can read the next such variable several times (each candidate, conversion and walked operand), so
+  within one outermost evaluation a nested one is memoized (WP-5059 r2) per variable and reader: the
+  holder instance it runs under, whether that holder's charges are suppressed (a non-value
+  `static_assert`, an unobservable exception specification), and whether its selection home is exempt.
+  An entry is kept only when `extent_miss` and `exc_spec_miss` did not change during its evaluation,
+  and reused only while they are still unchanged; the memo is dropped when the outermost evaluation
+  ends and is never carried in a PCH or BMI. Every mutation of the two miss sets advances that
+  generation: an extent's or member extent's miss, a retired function specialization leaving
+  `extent_miss`, a module image restoring them and a PCH snapshot restore replacing them; so does an
+  open extent's first miss, which a class read under its own open extent reads. A reuse is
+  the same evaluation (the same trait and operands over the same miss sets): it gives the same answer,
+  and the holder instance already has its charges (a flag), completion links and delegations, as have
+  the trait read scopes open around it (those opened under that holder drain to it, the ones below it are the same scopes); only the
+  selection attempts it routed are replayed, stamped in the current home when they were stamped in the
+  home of the first evaluation. A reader's work is thus linear in the chain of such variables it
+  reaches (each evaluated in full about once per holder), and the read that would nest a 17th
+  evaluation charges. Every part of the memo key is a function of the program and the miss sets, so
+  the outcome is the same in a debug or release build, in every evaluation order, and through a PCH or
+  a module. Every class is walked, an implicit instantiation included: its own entity extent does not
+  summarize every class it is built on (a class whose extent opens at its `}`, or one whose late
+  declaration parts miss after the extent read it). The walk is memoized per class for the unit, and
+  its answer is a function of the class's
   subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
   consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
   (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read
-  before the miss cannot depend on it) and is not memoized, a missed answer is kept, and a class with a
+  before the miss cannot depend on it) or the class is already in `extent_miss` (a re-opened class
+  extent, below: the earlier miss precedes the read; WP-5055 r4) and is not memoized, a missed answer is kept, and a class with a
   memoized clean answer entering `extent_miss` drops every clean answer. A class no extent of its own
   covers (a non-template class, an explicit or member specialization, a local class) is accounted like a
   specialization with no arguments, through its declaration extent (WP-5055): the extent opens at the
@@ -13278,7 +13298,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   member or hidden friend declared with a placeholder return type (`auto`, `decltype(auto)`, `-> auto`,
   `operator auto`, a member function template's included), whose deduction decides the member's
   declared type: each such body replays under the re-opened extent (WP-5055 r3), and a body of a
-  member whose return type is written stays outside it. A class with no parsed head (a
+  member whose return type is written stays outside it. A re-opened extent keeps the class's earlier
+  miss: under it, the walk, the completion link (X3) and a member alias template's key read the class
+  as missed when it is already in `extent_miss`. Re-opening happens only at the end of the class's own
+  definition, after every earlier extent of the class has ended, in every unit that parses the class,
+  so the answer does not depend on reading order, and a PCH or module image (which records
+  `extent_miss`) never re-opens it. A class with no parsed head (a
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,

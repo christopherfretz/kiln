@@ -898,6 +898,46 @@ struct TraitInitializer {
     value: bool,
 }
 
+/// The nesting depth past which a trait-form initializer read charges
+/// instead of evaluating its trait again (WP-5059).
+const TRAIT_INIT_REEVAL_CAP: usize = 16;
+
+/// What a nested re-evaluation of a trait-form initializer is memoized by
+/// (WP-5059 r2): the variable, and everything about the reader its account
+/// depends on: the holder instance its charges, links and delegations go
+/// to, whether written references are recorded, the two flags that drop
+/// charges under that holder, and whether its selection home is exempt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct TraitInitReader {
+    var: DeclId,
+    holder: HolderStamp,
+    charges: ReaderCharges,
+    exempt_home: bool,
+}
+
+/// Which charges reach a reader's holder (WP-5059 r2): whether written
+/// references are recorded at all, and whether a non-value `static_assert`
+/// or an unobservable exception specification drops some of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ReaderCharges {
+    recording: bool,
+    no_value: bool,
+    unobservable_exc: bool,
+}
+
+/// One memoized nested re-evaluation (WP-5059 r2): valid while the miss
+/// sets are at `generation`, which they kept for the whole evaluation.
+#[derive(Debug)]
+struct TraitInitMemo {
+    reader: TraitInitReader,
+    generation: u32,
+    value: bool,
+    /// The selection home the evaluation ran in, and the attempts it
+    /// propagated there.
+    home: Option<NotedHome>,
+    attempts: AttemptBuf,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -1009,6 +1049,18 @@ pub(crate) struct KeyScopes {
     dep_init_memo: std::cell::RefCell<FxHashMap<DeclId, bool>>,
     /// The nesting depth of [`Sema::has_dependent_initializer`] calls.
     dep_init_depth: std::cell::Cell<u32>,
+    /// The nested re-evaluations of the open outermost one (WP-5059 r2),
+    /// cleared when it ends. Transient.
+    trait_init_memo: Vec<TraitInitMemo>,
+    /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
+    /// changes, or an open extent records its first miss: the generation
+    /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
+    /// sets goes through [`Sema::insert_extent_miss`],
+    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
+    /// [`Sema::miss_sets_replaced`] (module image restore included); an
+    /// extent's `missed` is set only in [`Sema::note_extent_miss`].
+    /// Transient.
+    miss_gen: u32,
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
@@ -1106,6 +1158,8 @@ impl KeyScopes {
             && self.extents.is_empty()
             && self.no_value_extents.is_empty()
             && self.unobservable_exc_depth == 0
+            && self.trait_init_reevals.is_empty()
+            && self.trait_init_memo.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -3572,13 +3626,24 @@ impl Sema<'_, '_> {
         self.note_class_read(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
+        // An open extent of a variable `spec` takes its misses (A4). A
+        // class already in `extent_miss` with an open extent of its own is
+        // under a re-opened extent (A2, F6): the earlier miss precedes the
+        // read, so it charges (r4 F9).
+        let excuses = |e: &Extent| {
+            self.ast.first(e.entity) == spec
+                && !matches!(
+                    self.kind_of(spec),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                )
+        };
         if self.templ.extent_miss.contains(&spec)
             && !self
                 .defining
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&x| self.ast.first(x) == spec)
-            && !self.key_scopes.extents.iter().any(|e| self.ast.first(e.entity) == spec)
+            && !self.key_scopes.extents.iter().any(excuses)
         {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -4495,6 +4560,12 @@ impl Sema<'_, '_> {
                 if let Some(ext) = self.key_scopes.extents.last_mut() {
                     let newly = !ext.missed;
                     ext.missed = true;
+                    if newly {
+                        // An open extent's miss is read like `extent_miss`
+                        // (a class under its own open extent, WP-5055 r4):
+                        // it advances the trait-form memo's generation.
+                        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+                    }
                     newly && self.key_scopes.shadow_alias_replays == 0
                 } else {
                     false
@@ -4625,6 +4696,9 @@ impl Sema<'_, '_> {
     /// (`Missed` entries stay true, the set only grows).
     pub(crate) fn insert_extent_miss(&mut self, target: DeclId) -> bool {
         let new = self.templ.extent_miss.insert(target);
+        if new {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
         if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
         {
             self.key_scopes.operand_walks.retain(|_, w| *w == OperandWalk::Missed);
@@ -4632,13 +4706,34 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`,
+    /// the one way in (lazy exception-specification extents, module
+    /// images): advances the miss-set generation the trait-form memo is
+    /// valid for (WP-5059 r2).
+    pub(crate) fn insert_exc_spec_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.exc_spec_miss.insert(target);
+        if new {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+        new
+    }
+
+    /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
+    /// replaced as a whole (a PCH snapshot restore, which also requires the
+    /// transient memo to be empty).
+    pub(crate) fn miss_sets_replaced(&mut self) {
+        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+    }
+
     /// Removes `target` from `TemplState::extent_miss` (a retired function
     /// specialization). A memoized class leaving the set clears the M2
     /// memo (WP-5033 r3); only functions leave it today.
     pub(crate) fn remove_extent_miss(&mut self, target: DeclId) {
-        if self.templ.extent_miss.remove(&target)
-            && self.key_scopes.operand_walks.contains_key(&target)
-        {
+        if !self.templ.extent_miss.remove(&target) {
+            return;
+        }
+        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        if self.key_scopes.operand_walks.contains_key(&target) {
             self.key_scopes.operand_walks.clear();
         }
     }
@@ -5080,10 +5175,10 @@ impl Sema<'_, '_> {
             return;
         }
         let c = self.ast.first(ctx);
-        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == c) {
-            Some(e) => e.missed,
-            None => self.templ.extent_miss.contains(&c),
-        };
+        // Under the class's own open extent (A4), or a re-opened one that
+        // keeps an earlier miss (r4 F9).
+        let missed = self.templ.extent_miss.contains(&c)
+            || self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -5149,8 +5244,11 @@ impl Sema<'_, '_> {
             // Being declared or completed under an open extent of its own,
             // which takes its misses: missed iff that extent already missed
             // (WP-5055 addendum A4; a read before the miss cannot depend on
-            // it). Not memoized: the extent may still miss.
-            return WalkStep { missed: e.missed, cacheable: false, height: 0 };
+            // it), or, for a re-opened class extent (A2, F6), iff an earlier
+            // extent of the class missed (r4 F9). Not memoized: the extent
+            // may still miss.
+            let missed = e.missed || self.templ.extent_miss.contains(&first);
+            return WalkStep { missed, cacheable: false, height: 0 };
         }
         if self.templ.extent_miss.contains(&first) {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
@@ -5245,7 +5343,7 @@ impl Sema<'_, '_> {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             let _ = match fact {
                 MemberFact::Declaration => self.insert_extent_miss(target),
-                MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
+                MemberFact::ExceptionSpec => self.insert_exc_spec_miss(target),
             };
             if me.observed {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
@@ -5561,7 +5659,34 @@ impl Sema<'_, '_> {
     /// so the reader evaluates the trait again under its own holder, which
     /// receives every charge of that evaluation's read set (WP-5055) as if
     /// the trait were written in the reader. True when the evaluation gives
-    /// the variable's value; false (the read charges) otherwise.
+    /// the variable's value; false (the read charges) otherwise: it fails,
+    /// gives another answer, re-enters a variable being evaluated this way,
+    /// or is nested [`TRAIT_INIT_REEVAL_CAP`] deep.
+    ///
+    /// The bound (WP-5059 r2): the trait an evaluation runs can read the
+    /// next trait-form variable several times (each candidate, conversion
+    /// and walk arm), so a chain of them would be evaluated a number of
+    /// times exponential in its length. Within one outermost evaluation a
+    /// nested one is memoized per [`TraitInitReader`], and only when the
+    /// miss sets kept one generation throughout it; it is reused while they
+    /// still have it. A reuse is the same computation: the same trait on
+    /// the same operands, reading the same `extent_miss` / `exc_spec_miss`
+    /// and the same open extents with the same `missed` flags (the holder
+    /// is the same innermost instance, so no extent opened above it),
+    /// so it reads the same classes with the same answers and its charges,
+    /// completion links and delegations are those the first evaluation
+    /// already gave the same holder instance (a holder's charge is a flag,
+    /// its links and delegations sets). The trait read scopes open around
+    /// the reuse are those of the first evaluation (the ones opened under
+    /// that holder drain to it, the ones below it are the same scopes,
+    /// still holding what it noted), so only its selection attempts, which
+    /// go to the innermost collector, are replayed (stamped in the current
+    /// home when they were stamped in the first evaluation's). A nested
+    /// evaluation cut by the cap or a re-entry charged its holder when it
+    /// ran; a reuse adds no charge to it. Every part of the key is a
+    /// function of the program and the miss sets, so the outcome is the same
+    /// in every build, order, PCH or module consumer; the memo is never
+    /// carried.
     fn reevaluate_trait_initializer(&mut self, var: DeclId) -> bool {
         let Some(TraitInitializer { trait_kind, args, loc, value }) =
             self.trait_form_initializer(var)
@@ -5570,15 +5695,85 @@ impl Sema<'_, '_> {
         };
         let first = self.ast.first(var);
         if self.key_scopes.trait_init_reevals.contains(&first)
-            || self.key_scopes.trait_init_reevals.len() >= 16
+            || self.key_scopes.trait_init_reevals.len() >= TRAIT_INIT_REEVAL_CAP
         {
             return false;
         }
+        let nested = !self.key_scopes.trait_init_reevals.is_empty();
+        let reader = if nested { self.trait_init_reader(first) } else { None };
+        let generation = self.key_scopes.miss_gen;
+        if let Some(reader) = reader
+            && let Some(m) = self
+                .key_scopes
+                .trait_init_memo
+                .iter()
+                .find(|m| m.reader == reader && m.generation == generation)
+        {
+            let value = m.value;
+            if !m.attempts.is_empty() {
+                let (home, attempts) = (m.home, m.attempts.clone());
+                self.replay_trait_init_attempts(home, attempts);
+            }
+            return value;
+        }
         self.key_scopes.trait_init_reevals.push(first);
-        let (res, failure) =
-            self.quiet_trait(|s| s.eval_type_trait_reads(trait_kind, &args, loc, loc));
+        let mut attempts = AttemptBuf::new();
+        let (res, failure) = self.quiet_trait(|s| {
+            s.eval_type_trait_reads_keeping(trait_kind, &args, loc, loc, Some(&mut attempts))
+        });
         let _ = self.key_scopes.trait_init_reevals.pop();
-        failure.is_none() && res == Some(value)
+        let answer = failure.is_none() && res == Some(value);
+        if !nested {
+            self.key_scopes.trait_init_memo.clear();
+        } else if let Some(reader) = reader
+            && self.key_scopes.miss_gen == generation
+        {
+            let home = self.current_noted_home();
+            self.key_scopes.trait_init_memo.push(TraitInitMemo {
+                reader,
+                generation,
+                value: answer,
+                home,
+                attempts,
+            });
+        }
+        answer
+    }
+
+    /// Replays the selection attempts a memoized trait-form re-evaluation
+    /// propagated in selection home `home` (WP-5059 r2): those it stamped
+    /// there are stamped in the current home, as the evaluation would stamp
+    /// them now; the others (attempt keys of other homes) are routed as
+    /// they are.
+    fn replay_trait_init_attempts(&mut self, home: Option<NotedHome>, attempts: AttemptBuf) {
+        let mut out = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        for &a in &attempts {
+            if Some(a.home) == home {
+                if let Some(restamped) = self.stamp_attempt(a.key) {
+                    push_attempt(&mut out, restamped);
+                }
+            } else {
+                push_attempt(&mut out, a);
+            }
+        }
+        self.recycle_attempt_vec(attempts);
+        self.propagate_selection_attempts(out);
+    }
+
+    /// The reader a nested trait-form re-evaluation of `var` would be
+    /// memoized for (WP-5059 r2); `None` when no recording holder is open.
+    fn trait_init_reader(&self, var: DeclId) -> Option<TraitInitReader> {
+        let holder = self.extent_holder();
+        Some(TraitInitReader {
+            var,
+            holder: self.holder_stamp(holder)?,
+            charges: ReaderCharges {
+                recording: self.extent_events_recorded(),
+                no_value: self.is_no_value_suppressed(holder),
+                unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
+            },
+            exempt_home: self.current_noted_home().is_none(),
+        })
     }
 
     /// The trait, concrete operands, location and value of variable

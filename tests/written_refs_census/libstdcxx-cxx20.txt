@@ -13,9 +13,9 @@ kind=alias keys=1988 complete=1882 no-account=0 rows=1677 unkeyed=36 failed=138 
   unaccounted by reason: silent 0  miss 106  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=base-clause keys=1471 complete=1403 no-account=0 rows=707 unkeyed=0
+kind=base-clause keys=1471 complete=1404 no-account=0 rows=707 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 68  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 67  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 2  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=7 complete=7 no-account=0 rows=3 unkeyed=0
@@ -66,7 +66,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=16 no-account=0 tus=1 template=std::__detail::__weakly_eq_cmp_with
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__divide
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__is_harmonic
-  kind=base-clause unaccounted=15 no-account=0 tus=1 template=std::is_convertible
+  kind=base-clause unaccounted=14 no-account=0 tus=1 template=std::is_convertible
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::incrementable_traits
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::span::span<_Type, _Extent>
