@@ -645,6 +645,14 @@ pub(crate) struct KeyScope {
     /// to the scope's close are the scope's share, which its close flushes
     /// to the enclosing caller (WP-5039).
     frame_events_start: u32,
+    /// Parallel to a prefix of `inst_given`: the misses each queued entry's
+    /// expansion first counts, in queue order with one visited set, as
+    /// [`Sema::materialize_scope_inst_events`] counts them (WP-5039). Walked
+    /// on demand by [`Sema::queued_misses_since`] only.
+    miss_walk: Vec<u32>,
+    /// The instantiations `miss_walk` reached, each with the index of the
+    /// entry that reached it first, so a probe's truncation drops its share.
+    miss_walk_seen: FxHashMap<(DeclId, InstReach), u32>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -1651,6 +1659,8 @@ impl Sema<'_, '_> {
             inst_given_range: Vec::new(),
             undelivered_misses: 0,
             frame_events_start,
+            miss_walk: Vec::new(),
+            miss_walk_seen: FxHashMap::default(),
         });
         Some(KeyScopeId(id))
     }
@@ -1734,6 +1744,8 @@ impl Sema<'_, '_> {
             inst_given_range: Vec::new(),
             undelivered_misses: 0,
             frame_events_start,
+            miss_walk: Vec::new(),
+            miss_walk_seen: FxHashMap::default(),
         });
         Some(KeyScopeId(id))
     }
@@ -8777,11 +8789,9 @@ impl Sema<'_, '_> {
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
             return None;
         }
-        if s.rows.is_empty() && s.delegations.is_empty() && !s.has_miss() {
-            // The scope's only evidence may be queued instantiations (WP-5039):
-            // main's eager visit had given their edges by now.
-            self.materialize_scope_inst_events(s);
-        }
+        // Only a nested key queues instantiations lazily (WP-5039), and a
+        // nested key closes completed or aborted, never failed.
+        debug_assert_eq!(s.inst_materialized, s.inst_given.len(), "a failed key has no queue");
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -10058,8 +10068,16 @@ impl Sema<'_, '_> {
                 return;
             }
         } else {
-            let scope = &mut self.key_scopes.scopes[mark.index as usize];
-            if scope.misses == mark.misses && scope.undelivered_misses == mark.undelivered_misses {
+            // No miss since the mark: none counted, and none the instantiations
+            // queued since then add (main counted those at the reach, but only
+            // the ones its visited set had not given the scope yet, WP-5039).
+            let index = mark.index as usize;
+            let scope = &self.key_scopes.scopes[index];
+            let unchanged = scope.misses == mark.misses
+                && (scope.undelivered_misses == mark.undelivered_misses
+                    || self.queued_misses_since(index, mark.given_len) == 0);
+            if unchanged {
+                let scope = &mut self.key_scopes.scopes[index];
                 scope.misses = scope.misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
@@ -10316,6 +10334,67 @@ impl Sema<'_, '_> {
             }
         }
         result
+    }
+
+    /// The misses the entries queued on nested scope `index` from entry
+    /// `from` on add when the scope is materialized (WP-5039): what main's
+    /// eager visit counted at their reaches. `undelivered_misses` tells only
+    /// whether a queued entry reaches a miss; an entry whose misses all lie in
+    /// instantiations an earlier entry reached adds none, as main's visited
+    /// set gave it none.
+    ///
+    /// Extends the scope's `miss_walk` over the entries queued since the last
+    /// call, in queue order with one visited set, so each instantiation is
+    /// walked once per scope over all calls (linear). Called only when an
+    /// entry reaching a miss was queued since the mark.
+    fn queued_misses_since(&mut self, index: usize, from: usize) -> u32 {
+        let refs = &self.ast.written_refs;
+        let s = &mut self.key_scopes.scopes[index];
+        let mut stack: Vec<(DeclId, InstReach)> = Vec::new();
+        while s.miss_walk.len() < s.inst_given.len() {
+            let i = s.miss_walk.len();
+            let entry = u32::try_from(i).unwrap_or(u32::MAX);
+            let key = s.inst_given[i];
+            match s.inst_given_range[i] {
+                // A root: its whole expansion.
+                None => {
+                    if s.miss_walk_seen.insert(key, entry).is_none() {
+                        stack.push(key);
+                    }
+                }
+                // A frame range: the links in the range, not the frame's own
+                // misses (as `expand_inst_entry`).
+                Some((start, end)) => {
+                    let events = refs.inst_caller_events(key.0, key.1);
+                    let end = (end as usize).min(events.len());
+                    for &ev in events.get(start as usize..end).unwrap_or(&[]) {
+                        bump_inst_event_work();
+                        if let CallerEvent::Inst(entity, reach) = ev
+                            && s.miss_walk_seen.insert((entity, reach), entry).is_none()
+                        {
+                            stack.push((entity, reach));
+                        }
+                    }
+                }
+            }
+            let mut misses = 0u32;
+            while let Some(node) = stack.pop() {
+                for &ev in refs.inst_caller_events(node.0, node.1) {
+                    bump_inst_event_work();
+                    match ev {
+                        CallerEvent::Miss => misses = misses.saturating_add(1),
+                        CallerEvent::Edge(_) => {}
+                        CallerEvent::Inst(entity, reach) => {
+                            if s.miss_walk_seen.insert((entity, reach), entry).is_none() {
+                                stack.push((entity, reach));
+                            }
+                        }
+                    }
+                }
+            }
+            s.miss_walk.push(misses);
+        }
+        s.miss_walk.get(from..).unwrap_or(&[]).iter().copied().fold(0, u32::saturating_add)
     }
 
     /// The length of the caller-event list of instantiation frame `frame`
@@ -10777,6 +10856,10 @@ impl Sema<'_, '_> {
             }
             s.inst_given_pos.truncate(m.given_len);
             s.inst_given_range.truncate(m.given_len);
+        }
+        if s.miss_walk.len() > m.given_len {
+            s.miss_walk.truncate(m.given_len);
+            s.miss_walk_seen.retain(|_, first| (*first as usize) < m.given_len);
         }
         s.inst_materialized = s.inst_materialized.min(s.inst_given.len());
         if s.pending_exprs.len() > m.pending_len {
@@ -17122,6 +17205,90 @@ mod tests {
                 "{kind:?} chain work must scale linearly: 50 -> {small}, 200 -> {big}"
             );
         }
+    }
+
+    /// WP-5039 (`spec/ast.md` §18.9.3, §18.9.4): a rejected attempt's root
+    /// rule charges its nested caller only when no miss reached the caller
+    /// since the mark, counted as main's eager visit counted it. `X` holds a
+    /// miss; `Y` links `X` (and, in the variants, `Z` holding its own miss).
+    /// Main 436457b7 gives 2 in every case: `X` given before the mark, then
+    /// `Y` adds no miss (`X` was visited), so the attempt charges; `Y` linking
+    /// a new `Z` adds one and the attempt does not charge; a discarded probe
+    /// that gave `Z` leaves `Z` to `Y` again.
+    #[test]
+    fn wp5039_rejected_root_rule_counts_queued_misses_like_main() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation};
+
+        with_sema(|s| {
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let edge = |s: &mut Sema<'_, '_>| SubstDelegation {
+                kind: SubstKind::PartialMatch,
+                template: dummy_fn_template(s, 1),
+                args,
+                extra: 0,
+            };
+            // An instantiation `of` whose caller events are a keyless edge,
+            // then `links` reused in order, then a miss when `miss`.
+            let build = |s: &mut Sema<'_, '_>, links: &[DeclId], miss: bool| {
+                let of = dummy_fn_template(s, 1);
+                let e = edge(s);
+                assert!(s.push_inst_frame(FrameKind::ClassInstantiation, of, of, Loc::INVALID));
+                s.note_attempt_edge(None, e.kind, e.template, e.args, e.extra);
+                for &l in links {
+                    s.replay_inst_caller_events(l, R::Definition);
+                }
+                if miss {
+                    s.note_rejected_deduction_miss(None);
+                }
+                s.pop_inst_frame();
+                of
+            };
+            for (kind, frame_kind) in [
+                (SubstKind::BaseClause, FrameKind::ClassInstantiation),
+                (SubstKind::VarInit, FrameKind::StaticDataMember),
+                (SubstKind::ConstexprBody, FrameKind::FunctionSpec),
+            ] {
+                // (Y links X, Y links Z, probe gives Z first, Y links nothing)
+                for case in 0..4 {
+                    let x = build(s, &[], true);
+                    let z = build(s, &[], true);
+                    let y = match case {
+                        0 => build(s, &[x], false),
+                        1 | 2 => build(s, &[x, z], false),
+                        _ => build(s, &[], false),
+                    };
+                    if case < 3 {
+                        let ev = s.ast.written_refs.inst_caller_events(y, R::Definition);
+                        assert_eq!(ev[1], E::Inst(x, R::Definition));
+                    }
+                    let node = dummy_fn_template(s, 1);
+                    assert!(s.push_inst_frame(frame_kind, node, node, Loc::INVALID));
+                    let ks = s.key_scope_open(kind, node, args, 0, None).unwrap();
+                    s.replay_inst_caller_events(x, R::Definition);
+                    let mark = s.deduction_caller_mark();
+                    assert_eq!(mark.map(|m| m.index), Some(ks.0));
+                    if case == 2 {
+                        // A probe gives `Z`, a rejected attempt inside it does
+                        // not charge (`Z` is new), and the probe is discarded.
+                        let probe = s.key_scope_mark();
+                        s.replay_inst_caller_events(z, R::Definition);
+                        s.note_rejected_deduction_miss(mark);
+                        s.key_scope_truncate(probe);
+                    }
+                    s.replay_inst_caller_events(y, R::Definition);
+                    s.note_rejected_deduction_miss(mark);
+                    let mut sc = s.key_scopes.scopes.pop().unwrap();
+                    s.materialize_scope_inst_events(&mut sc);
+                    let misses = sc.misses;
+                    s.key_scopes.scopes.push(sc);
+                    let _ = s.key_scope_close(ks, true);
+                    s.pop_inst_frame();
+                    assert_eq!(misses, 2, "{kind:?} case {case}");
+                }
+            }
+        });
     }
 
     /// WP-5039 r2 (`spec/ast.md` §18.9.3): a nested key's delegations stay in
