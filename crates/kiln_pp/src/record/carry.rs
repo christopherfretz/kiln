@@ -120,6 +120,20 @@ record_methods! {
         }
     }
 
+    /// The named causes match `RESTORED` (WP-5043), and the carried fate
+    /// logs hold (`FateLog::check`; `one_entry`: whether two locations lie
+    /// in one buffer range or expansion entry).
+    fn check_restored_and_fates(
+        &self,
+        one_entry: &dyn Fn(Loc, Loc) -> bool,
+    ) -> Result<(), &'static str> {
+        let why = self.why();
+        if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
+            return Err("the restored causes mismatch the RESTORED flag");
+        }
+        self.fates.check(self.exps.len(), one_entry)
+    }
+
     fn check_structure_empty(&self) -> Result<(), &'static str> {
         if self.scope == PpRecordScope::Structure
             && (!self.defs.is_empty()
@@ -192,14 +206,13 @@ record_methods! {
     /// decoded record: every index in range, every sorted table sorted,
     /// every start within its table and in order. `file` and `sym` say
     /// whether a file id is allocated and a symbol interned; `def` checks a
-    /// definition the macro table does not hold; `one_entry` whether two
-    /// locations lie in one buffer range or expansion entry.
+    /// definition the macro table does not hold. The named causes and the
+    /// fate logs are [`Self::check_restored_and_fates`]'s.
     fn check(
         &self,
         file: &dyn Fn(FileId) -> bool,
         sym: &dyn Fn(kiln_lex::Symbol) -> bool,
         def: &dyn Fn(&MacroDef) -> bool,
-        one_entry: &dyn Fn(Loc, Loc) -> bool,
     ) -> Result<(), &'static str> {
         let (nd, ne, nc, ni, nl) = (
             self.defs.len(),
@@ -220,11 +233,6 @@ record_methods! {
             return Err("a table past its index space");
         }
         self.check_structure_empty()?;
-        let why = self.why();
-        if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
-            return Err("the restored causes mismatch the RESTORED flag");
-        }
-        self.fates.check(ne, one_entry)?;
         if self.scope == PpRecordScope::Full && self.s3.cond_prov.len() != nc {
             return Err("the conditional provenance table length mismatches conds");
         }
@@ -353,7 +361,9 @@ impl Preprocessor<'_, '_> {
         let def = |m: &MacroDef| self.def_consistent(m);
         let sm = self.sm;
         let one_entry = |a: Loc, b: Loc| sm.same_entry_distance(a, b).is_some();
-        if let Err(why) = rec.check(&file, &sym, &def, &one_entry) {
+        if let Err(why) =
+            rec.check(&file, &sym, &def).and_then(|()| rec.check_restored_and_fates(&one_entry))
+        {
             return Err(r.invalid::<PpRecord>(why));
         }
         match (rec.scope, want_scope) {

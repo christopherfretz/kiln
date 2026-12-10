@@ -1543,7 +1543,7 @@ fn assert_same_fates(
     }
     let answers = |d: String| -> String {
         let check = |l: &str| l.starts_with("fates-check ") || l.starts_with("fates-mismatch ");
-        d.lines().filter(|l| !check(l)).map(|l| format!("{l}\n")).collect()
+        d.lines().filter(|l| !check(l)).flat_map(|l| [l, "\n"]).collect()
     };
     let (da, db) = (a.dump_fates(sm, interner, all), b.dump_fates(sm2, interner2, main));
     assert_eq!(answers(da), answers(db));
@@ -2411,6 +2411,7 @@ const unsigned char b[] = {
 /// - `Off` -> `Structure`: `NotCarried`, marked `RESTORED`;
 /// - `Structure` -> `Off`: `Off`.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn structure_scope_snapshot_roundtrip_and_cross_scope() {
     let prefix = "\
 #pragma once

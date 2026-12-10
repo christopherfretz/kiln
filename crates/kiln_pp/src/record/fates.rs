@@ -1205,6 +1205,8 @@ mod tests {
     use super::super::{PpRecord, RecordCarry};
     use crate::{PpOptions, Preprocessor};
 
+    type Damage = Box<dyn Fn(&mut PpRecord)>;
+
     /// WP-5043: the fate logs carried by a snapshot are checked on restore;
     /// a damaged log (an expansion out of range, a directive line not a
     /// file range, a run across entries) refuses the record (the driver
@@ -1240,7 +1242,7 @@ mod tests {
         };
         assert_eq!(restore(&decoded()).unwrap(), (RecordCarry::Restored, true));
         let (far, elsewhere) = (1 << 20, sm.loc(other, 0));
-        let damaged: [(&str, Box<dyn Fn(&mut PpRecord)>); 5] = [
+        let damaged: [(&str, Damage); 5] = [
             ("punct", Box::new(move |r| r.fates.puncts[0].1 = far)),
             ("va_opt", Box::new(move |r| r.fates.va_opt[0].0 = far)),
             ("dir", Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),

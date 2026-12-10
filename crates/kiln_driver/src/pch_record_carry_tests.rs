@@ -266,25 +266,25 @@ fn received(pp: &mut Preprocessor<'_, '_>) -> Vec<Loc> {
 /// `args` parsed as `kiln++`'s, and the syntax job of `path` built from
 /// them, handed to `f`.
 fn with_job<R>(
-    argv: &[&str],
+    words: &[&str],
     path: &str,
     f: impl FnOnce(&crate::syntax_cmd::SyntaxJob<'_>, &crate::args::Args, &Capture) -> R,
 ) -> R {
-    let args =
-        crate::args::Args::parse_as("kiln++", &argv.iter().map(|&s| s.into()).collect::<Vec<_>>());
+    let parsed =
+        crate::args::Args::parse_as("kiln++", &words.iter().map(|&s| s.into()).collect::<Vec<_>>());
     let drv_sm = SourceManager::new();
-    let diag_opts = crate::diag_options(&args);
+    let diag_opts = crate::diag_options(&parsed);
     let err = Capture::default();
     let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err.clone()), None);
-    let tc = crate::toolchain_of(&args, &drv);
-    let std = crate::input_std(&args, crate::args::Lang::Cxx).unwrap();
-    let in_refs: Vec<&crate::args::Input> = args.inputs.iter().collect();
-    let args = if !argv.contains(&"-include-pch") {
-        args
-    } else {
-        crate::pch::consumer(&args, &tc, &in_refs, &diag_opts, &SharedWriter::new(err.clone()))
+    let tc = crate::toolchain_of(&parsed, &drv);
+    let std = crate::input_std(&parsed, crate::args::Lang::Cxx).unwrap();
+    let in_refs: Vec<&crate::args::Input> = parsed.inputs.iter().collect();
+    let args = if words.contains(&"-include-pch") {
+        crate::pch::consumer(&parsed, &tc, &in_refs, &diag_opts, &SharedWriter::new(err.clone()))
             .expect("pch consumer")
             .expect("pch args")
+    } else {
+        parsed
     };
     let sjob = crate::syntax_cmd::SyntaxJob(crate::pp_cmd::Job {
         args: &args,
