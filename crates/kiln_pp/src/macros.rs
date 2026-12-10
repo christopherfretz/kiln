@@ -1,9 +1,9 @@
 //! Macro definitions and the macro table ([cpp.replace]).
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kiln_lex::{Punct, Symbol, TokKind, Token};
 use kiln_snap::Snap;
@@ -62,11 +62,37 @@ pub struct MacroDef {
     pub(crate) def_len: u32,
     pub(crate) builtin: Option<Builtin>,
     /// False while the macro is being expanded ([cpp.rescan]/2).
-    pub(crate) enabled: Cell<bool>,
-    pub(crate) used: Cell<bool>,
+    pub(crate) enabled: Flag,
+    pub(crate) used: Flag,
     /// clang `isAllowRedefinitionsWithoutWarning`: set by
     /// `#pragma push_macro` so a later redefinition does not warn.
-    pub(crate) allow_redef: Cell<bool>,
+    pub(crate) allow_redef: Flag,
+}
+
+/// A preprocessor-state bit of a [`MacroDef`], set through a shared
+/// reference by the preprocessor that owns the definition, so that a
+/// definition (and the record that keeps it) can be read from other
+/// threads (spec/pp.md "Thread safety"). `Relaxed`: only the thread
+/// running the preprocessor writes it, and a reader on another thread
+/// sees the record only after it was handed over (a happens-before edge);
+/// a relaxed byte load or store is a plain one.
+#[derive(Debug, Default, Snap)]
+pub(crate) struct Flag(AtomicBool);
+
+impl Flag {
+    pub(crate) const fn new(v: bool) -> Flag {
+        Flag(AtomicBool::new(v))
+    }
+
+    #[inline]
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set(&self, v: bool) {
+        self.0.store(v, Ordering::Relaxed);
+    }
 }
 
 impl MacroDef {
@@ -125,7 +151,7 @@ impl MacroDef {
 /// The macro table: name to current definition.
 #[derive(Debug, Default, Snap)]
 pub struct MacroTable {
-    pub(crate) map: SymMap<Rc<MacroDef>>,
+    pub(crate) map: SymMap<Arc<MacroDef>>,
 }
 
 impl MacroTable {
@@ -154,7 +180,7 @@ impl MacroTable {
         self.map.iter().map(|(&k, v)| (k, &**v))
     }
 
-    pub(crate) fn get_rc(&self, name: Symbol) -> Option<&Rc<MacroDef>> {
+    pub(crate) fn get_rc(&self, name: Symbol) -> Option<&Arc<MacroDef>> {
         self.map.get(&name)
     }
 }

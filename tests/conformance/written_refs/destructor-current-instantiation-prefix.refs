@@ -2,7 +2,7 @@
 22:12-22:23  base  'BaseAliases' -> BaseAliases@17:8 in=E@22:8
 23:13-23:17  type  'Impl' -> Impl@13:8 in=E::A@23:9
 24:13-24:14  type  'A' -> E::A@23:9 in=E::B@24:9
-25:9-25:20  nns  'BaseAliases' -> BaseAliases@17:8 in=E::ShadowA@25:22 how=injected
+25:9-25:20  nns  'BaseAliases' -> BaseAliases@17:8 found=BaseAliases@17:8 in=E::ShadowA@25:22 how=injected
 25:22-25:29  using-decl  'ShadowA' -> BaseAliases::ShadowA@18:9 q=25:9 in=E::ShadowA@25:22
 27:19-27:23  type  'Impl' -> Impl@13:8 in=p@27:25
 31:15-31:19  type  'Impl' -> Impl@13:8 in=p@31:21

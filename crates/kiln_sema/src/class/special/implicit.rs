@@ -129,6 +129,9 @@ enum DtorKind {
 impl Sema<'_, '_> {
     /// The definition of class `r` (or `r`).
     pub(crate) fn class_def(&self, r: DeclId) -> DeclId {
+        // G6 (spec/ast.md §18.14.11, WP-5055): the definition bits and the
+        // special members are read through here.
+        self.note_class_read(r);
         self.ast.definition(r).unwrap_or(r)
     }
 
@@ -500,7 +503,10 @@ impl Sema<'_, '_> {
             .collect();
         let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
         for b in bases {
-            if !self.special_member_is_constexpr(b, k, rhs, Quals::NONE) {
+            let bplace = self.base_type_performer(c, b);
+            if !self.with_selection_place(bplace, |s| {
+                s.special_member_is_constexpr(b, k, rhs, Quals::NONE)
+            }) {
                 return false;
             }
         }
@@ -520,7 +526,8 @@ impl Sema<'_, '_> {
                 rq |= Quals::CONST;
             }
             let lq = if k.is_assign() { fq } else { Quals::NONE };
-            if !self.special_member_is_constexpr(fc, k, rq, lq) {
+            if !self.with_field_selection_place(f, |s| s.special_member_is_constexpr(fc, k, rq, lq))
+            {
                 return false;
             }
         }
@@ -1482,11 +1489,11 @@ impl Sema<'_, '_> {
         }
         let arg = if const_arg { Quals::CONST } else { Quals::NONE };
         let bases: Vec<BaseSpec> = self.ast.decls.bases(d, &self.ast.lists).copied().collect();
-        // (class, argument quals, object quals), as `walk_subobjects`.
-        let mut subs: Vec<(DeclId, Quals, Quals)> = bases
+        // (class, argument quals, object quals, field), as `walk_subobjects`.
+        let mut subs: Vec<(DeclId, Quals, Quals, Option<DeclId>)> = bases
             .iter()
             .filter_map(|b| self.base_class(b))
-            .map(|c| (c, arg, Quals::NONE))
+            .map(|c| (c, arg, Quals::NONE, None))
             .collect();
         for f in self.special_fields(d) {
             let Some(t) = self.ast.decls.get(f).ty() else { continue };
@@ -1497,13 +1504,21 @@ impl Sema<'_, '_> {
             let Some(c) = self.element_class(elem) else { continue };
             let q = self.ast.types.effective_quals(elem) & Quals::CV;
             let rhs = if const_arg && !self.field_is_mutable(f) { q | Quals::CONST } else { q };
-            subs.push((c, rhs, if k.is_assign() { q } else { Quals::NONE }));
+            subs.push((c, rhs, if k.is_assign() { q } else { Quals::NONE }, Some(f)));
         }
-        subs.into_iter().all(|(c, rhs, lhs)| match self.select_special(c, k, rhs, lhs) {
-            Selected::Found(m) | Selected::Deleted(m) => {
-                self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
+        subs.into_iter().all(|(c, rhs, lhs, field)| {
+            let sel = if let Some(f) = field {
+                self.with_field_selection_place(f, |s| s.select_special(c, k, rhs, lhs))
+            } else {
+                let place = self.base_type_performer(d, c);
+                self.with_selection_place(place, |s| s.select_special(c, k, rhs, lhs))
+            };
+            match sel {
+                Selected::Found(m) | Selected::Deleted(m) => {
+                    self.ast.decls.function(m).is_some_and(|x| x.spec.is_trivial())
+                }
+                _ => true,
             }
-            _ => true,
         })
     }
 
@@ -1511,8 +1526,19 @@ impl Sema<'_, '_> {
     /// `DeclareImplicit*`): public, inline, `Defaulted::Implicit`,
     /// `constexpr` per §4.6, trivial per the class bits, deleted per
     /// [`Sema::should_delete`], and the deferred exception specification.
-    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
     pub(crate) fn declare_implicit(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
+        // A lazy member extent (spec/ast.md §18.14.11, WP-5033 M3): what the
+        // declaration reads (its deletedness and triviality selections)
+        // charges a reader of the member, now and on reuse.
+        let d = self.class_def(r);
+        let me = self.begin_member_extent(d, true);
+        let f = self.declare_implicit_inner(r, k);
+        self.end_member_extent(me, Some(f), crate::written_keys::MemberFact::Declaration);
+        f
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
+    fn declare_implicit_inner(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
         use SpecialKind as K;
         let d = self.class_def(r);
         let bits = self.defn_bits(d);
@@ -1567,6 +1593,51 @@ impl Sema<'_, '_> {
         };
         let fty = self.ast.types.function(ret, &params, FuncInfo::new(), ExcSpec::None);
         let mut spec = FnSpec::new().with_inline(true).with_defaulted(Defaulted::Implicit);
+        let loc = self.ast.decls.get(d).loc();
+        let h = DeclHead::new(d, name, loc)
+            .flags(DeclFlags::IMPLICIT)
+            .access(kiln_ast::decl::Access::Public);
+        // An implicit member is in a dependent context exactly when its
+        // class is ([temp.dep]/1): the first use of a non-template class
+        // may sit in a template definition (`S x;` in a function template
+        // body declares `S::~S()`), and that must not make every later
+        // `v.~S()` instantiation-dependent.
+        let dep = self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX);
+        let saved = self.ast.templates.dependent_depth;
+        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
+        let f = self.builder().append_implicit_member(h, kind, fty, spec);
+        if !dep {
+            let fp = self.fp_pragma_state();
+            let _ = self.special.fp_at_decl.insert(f, fp);
+        }
+        let ps: Vec<DeclId> = params
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let i = u16::try_from(i).unwrap_or(u16::MAX);
+                self.builder().param(f, DeclName::EMPTY, loc, t, i, 0)
+            })
+            .collect();
+        self.ast.templates.dependent_depth = saved;
+        if !ps.is_empty() {
+            let _ = self.builder().set_params(f, &ps);
+        }
+        let t = self.with_exc_spec(fty, ExcSpec::Deferred(f));
+        self.ast.decls.set_ty(f, t);
+
+        // Push `DeclaringSpecialMember` (`SynthKind::Declaring`) before any
+        // member/base overload resolution (`defaulted_is_constexpr`,
+        // `selected_all_trivial`, override checks, `should_delete`) so that a
+        // lazy implicit declaration triggered from an unrelated template
+        // instantiation establishes its own synthesis home rather than
+        // attributing selections to the caller's instantiation (WP-5031).
+        let inst_depth = self.inst.stack.len();
+        self.synth.push(super::define::SynthContext {
+            member: f,
+            kind: super::define::SynthKind::Declaring(k),
+            loc,
+            inst_depth,
+        });
         let const_arg = k == K::CopyCtor
             && bits.contains(DefinitionBits::IMPLICIT_COPY_CTOR_CONST_PARAM)
             || k == K::CopyAssign
@@ -1576,10 +1647,6 @@ impl Sema<'_, '_> {
         }
         let trivial = match k.needs_ovl_bit() {
             Some(n) if k != K::Dtor && bits.contains(n) => {
-                let const_arg = k == K::CopyCtor
-                    && bits.contains(DefinitionBits::IMPLICIT_COPY_CTOR_CONST_PARAM)
-                    || k == K::CopyAssign
-                        && bits.contains(DefinitionBits::IMPLICIT_COPY_ASSIGN_CONST_PARAM);
                 let t = self.selected_all_trivial(d, k, const_arg);
                 // The class's trivial bit now follows its declared member
                 // (clang `addedMember` / `addedEligibleSpecialMember`), so a
@@ -1627,35 +1694,7 @@ impl Sema<'_, '_> {
         if !overridden.is_empty() {
             spec = spec.with_virtual(true);
         }
-        let loc = self.ast.decls.get(d).loc();
-        let h = DeclHead::new(d, name, loc)
-            .flags(DeclFlags::IMPLICIT)
-            .access(kiln_ast::decl::Access::Public);
-        // An implicit member is in a dependent context exactly when its
-        // class is ([temp.dep]/1): the first use of a non-template class
-        // may sit in a template definition (`S x;` in a function template
-        // body declares `S::~S()`), and that must not make every later
-        // `v.~S()` instantiation-dependent.
-        let dep = self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX);
-        let saved = self.ast.templates.dependent_depth;
-        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
-        let f = self.builder().append_implicit_member(h, kind, fty, spec);
-        if !dep {
-            let fp = self.fp_pragma_state();
-            let _ = self.special.fp_at_decl.insert(f, fp);
-        }
-        let ps: Vec<DeclId> = params
-            .iter()
-            .enumerate()
-            .map(|(i, &t)| {
-                let i = u16::try_from(i).unwrap_or(u16::MAX);
-                self.builder().param(f, DeclName::EMPTY, loc, t, i, 0)
-            })
-            .collect();
-        self.ast.templates.dependent_depth = saved;
-        if !ps.is_empty() {
-            let _ = self.builder().set_params(f, &ps);
-        }
+        self.ast.decls.respecify_function(f, spec);
         let _ = self.builder().set_overrides(f, &overridden);
         self.check_implicit_overrider(f, k, fty, loc, &overridden);
         // [namespace.udecl]/14: the implicit copy or move assignment
@@ -1681,8 +1720,6 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let t = self.with_exc_spec(fty, ExcSpec::Deferred(f));
-        self.ast.decls.set_ty(f, t);
         if self.should_delete(f, k) {
             self.ast.decls.mark_function(f, FnSpec::new().with_deleted(true));
             // An assignment operator has no `DEFAULTED_*_DELETED` bit: it
@@ -1697,6 +1734,10 @@ impl Sema<'_, '_> {
                 _ => *self.special.deleted_implicit.entry(d).or_default() |= k.bit(),
             }
         }
+        if self.synth_noted.get() == self.synth.len() {
+            self.synth_noted.set(0);
+        }
+        self.synth.pop();
         f
     }
 

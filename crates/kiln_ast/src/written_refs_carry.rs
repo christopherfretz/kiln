@@ -21,12 +21,14 @@
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
+//! | `member_default_spec_owners` | state: specialization row owners of instantiated member template NTTP defaults (§18.11.1, §18.16, WP-5037) |
 //! | `pending_proto_params` | transient: parse-time unclaimed function-prototype `ParmVar`s inside non-owning lexical scopes; never carried (§18.3.2) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
-//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark` | the parse's own counts, not carried (a restore starts at 0) |
+//! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
+//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `last_found`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
@@ -40,15 +42,17 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeductionExtra, FailReason, FoundDecl, FoundKey,
-    FoundSetId, FoundSetRec, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
-    PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
-    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
-    RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail,
-    SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD,
-    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId,
-    UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeductionExtra, ExtentChargeEvent,
+    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KnownDivergence,
+    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
+    QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
+    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -123,6 +127,21 @@ pub struct WrittenRefsSection {
     /// Sparse per-key reach-short runs (sorted by `SubstKeyId`, WP-4245 D8).
     subst_key_reach_short_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_reach_short: Vec<WrittenRefId>,
+    /// Selection-place to `Deduction`/`PartialMatch` key links, strictly sorted
+    /// by `(place, key)` (§18.14.12, WP-4790).
+    subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
+    /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key,
+    /// strictly sorted by `SubstKeyId`, stored as raw wire bytes so unknown
+    /// reason tags fail closed to [`PlaceIncomplete::Unplaced`] (§18.14.12,
+    /// WP-4790).
+    subst_place_incomplete: Vec<(SubstKeyId, u8)>,
+    /// Carried AST/token head locations for pattern-place nodes, strictly
+    /// sorted by `PatternNode` (§18.14.12, WP-4790).
+    subst_pattern_heads: Vec<(PatternNode, Loc)>,
+    /// The caller events of each instantiation, strictly sorted by
+    /// `(entity, reach)`, each list non-empty and in the order given, an
+    /// edge at most once (§18.9.3, WP-4987).
+    subst_inst_caller_events: Vec<((DeclId, InstReach), Vec<CallerEvent>)>,
     /// Sorted.
     expanded_nodes: Vec<PatternNode>,
     /// Token-less selections (§18.15, WP-3706), live rows only.
@@ -146,6 +165,10 @@ pub struct WrittenRefsSection {
     /// Canonical text-owning declarations for function-prototype `ParmVar`s,
     /// strictly sorted by parameter `DeclId` (§18.3.2, WP-4702).
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners for instantiated member template non-type
+    /// parameters whose default expression was deferred (`(param, owner)`,
+    /// strictly sorted by `param`; §18.11.1, §18.16, WP-5037).
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// The operator name search records (§18.13.10, WP-3849), by
     /// `OperSearchId` index.
     search_pool: Vec<OperSearch>,
@@ -171,7 +194,7 @@ pub struct WrittenRefsSection {
 /// folds after the AST's.
 pub const CARRY_SCHEMA_HASH: u64 = <WrittenRefsSection as kiln_snap::Snap>::SCHEMA_HASH;
 
-fn sorted<K: Ord + Copy, V: Copy>(m: &HashMap<K, V>) -> Vec<(K, V)> {
+fn sorted<K: Ord + Copy, V: Copy, S>(m: &HashMap<K, V, S>) -> Vec<(K, V)> {
     let mut v: Vec<(K, V)> = m.iter().map(|(&k, &v)| (k, v)).collect();
     v.sort_unstable_by_key(|&(k, _)| k);
     v
@@ -197,8 +220,41 @@ fn groups_ok(s: &WrittenRefsSection) -> bool {
 }
 
 impl WrittenRefs {
+    #[allow(clippy::too_many_lines, reason = "packs all written-reference table sections")]
     fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
+        let mut token_less = Vec::with_capacity(self.token_less_len());
+        let mut tl_remap = if self.subst.attempts_by_place.is_empty() {
+            Vec::new()
+        } else {
+            vec![None; self.token_less.len()]
+        };
+        for (i, r) in self.token_less.iter().enumerate() {
+            if r.flags & TOKEN_LESS_DEAD == 0 {
+                let new_idx = token_less.len();
+                token_less.push(*r);
+                if !tl_remap.is_empty() {
+                    tl_remap[i] = Some(TokenLessId::from_index(new_idx));
+                }
+            }
+        }
+        let mut subst_place_attempts = Vec::new();
+        if !self.subst.attempts_by_place.is_empty() {
+            for (place, key) in self.selection_attempt_links() {
+                let mapped = match place {
+                    SelectionPlace::TokenLess(id) => {
+                        let Some(new_id) = tl_remap.get(id.index()).copied().flatten() else {
+                            continue;
+                        };
+                        SelectionPlace::TokenLess(new_id)
+                    }
+                    other => other,
+                };
+                subst_place_attempts.push((mapped, key));
+            }
+            subst_place_attempts.sort_unstable();
+            subst_place_attempts.dedup();
+        }
         WrittenRefsSection {
             entries: self.entries.clone(),
             declared: sorted(&self.declared),
@@ -214,7 +270,11 @@ impl WrittenRefs {
             udir_cache: sorted(&self.udir_cache),
             designators: sorted(&self.designators),
             specs: self.specs.clone(),
-            spec_nodes: sorted(&self.spec_nodes),
+            spec_nodes: {
+                let mut v: Vec<(PatternNode, WrittenRefId)> = self.pattern_nodes().collect();
+                v.sort_unstable_by_key(|&(k, _)| k);
+                v
+            },
             spec_udirs: sorted(&self.spec_udirs),
             pattern_udir_paths: sorted(&self.pattern_udir_paths),
             spec_ord_routes: sorted(&self.spec_ord_routes),
@@ -251,18 +311,27 @@ impl WrittenRefs {
             subst_key_not_reached: self.subst.key_not_reached.clone(),
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
+            subst_place_attempts,
+            subst_place_incomplete: self
+                .sorted_place_incomplete()
+                .into_iter()
+                .map(|(k, r)| (k, r as u8))
+                .collect(),
+            subst_pattern_heads: self.sorted_pattern_heads(),
+            subst_inst_caller_events: self.sorted_inst_caller_events(),
             expanded_nodes: {
                 let mut v: Vec<PatternNode> = self.subst.expanded_nodes.iter().copied().collect();
                 v.sort_unstable();
                 v
             },
-            token_less: self.token_less_selections().copied().collect(),
+            token_less,
             stmt_ord_routes: sorted(&self.stmt_ord_routes),
             stmt_udirs: sorted(&self.stmt_udirs),
             stmt_pattern_origins: sorted(&self.stmt_pattern_origins),
             known_divergences: self.known_divergences.clone(),
             friend_head_refs: self.friend_head_refs.clone(),
             proto_param_owners: self.proto_param_owners.clone(),
+            member_default_spec_owners: self.member_default_spec_owners.clone(),
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
@@ -440,6 +509,102 @@ impl WrittenRefs {
             return Err("a substitution key reach-short run out of order or out of range");
         }
         Self::check_subst_attempts(s)?;
+        if !s.keys_on && !s.subst_place_attempts.is_empty() {
+            return Err("selection attempt links present while substitution keys are off");
+        }
+        if !s.subst_place_attempts.windows(2).all(|w| w[0] < w[1]) {
+            return Err("selection attempt links out of order or duplicate");
+        }
+        let mut attempts_by_place: FxHashMap<SelectionPlace, SmallIds<SubstKeyId>> =
+            FxHashMap::default();
+        let mut places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>> =
+            FxHashMap::default();
+        for &(place, key) in &s.subst_place_attempts {
+            if key.index() >= s.subst_keys.len() {
+                return Err("a selection attempt link names a key out of range");
+            }
+            if place == SelectionPlace::Subst(key) {
+                return Err("a selection attempt link references itself");
+            }
+            let place_ok = match place {
+                SelectionPlace::Written(id) => id.index() < n,
+                SelectionPlace::Spec(id) => {
+                    s.specs.get(id.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0)
+                }
+                SelectionPlace::TokenLess(id) => id.index() < s.token_less.len(),
+                SelectionPlace::Subst(parent) => parent.index() < nkeys,
+                SelectionPlace::SpecEntry { entry, .. } => entry.index() < n,
+            };
+            if !place_ok {
+                return Err("a selection attempt link names a dead or out-of-range place");
+            }
+            attempts_by_place
+                .entry(place)
+                .and_modify(|list| list.push_unchecked(key))
+                .or_insert(SmallIds::One(key));
+            places_by_attempt
+                .entry(key)
+                .and_modify(|list| list.push_unchecked(place))
+                .or_insert(SmallIds::One(place));
+        }
+        if !s.keys_on && !s.subst_place_incomplete.is_empty() {
+            return Err("place-incomplete flags present while substitution keys are off");
+        }
+        if !s.subst_place_incomplete.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("place-incomplete flags out of order or duplicate");
+        }
+        for &(key, _) in &s.subst_place_incomplete {
+            if key.index() >= s.subst_keys.len() {
+                return Err("a place-incomplete flag names a key out of range");
+            }
+        }
+        let key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete> = s
+            .subst_place_incomplete
+            .drain(..)
+            .map(|(k, b)| (k, PlaceIncomplete::from_u8_fail_closed(b)))
+            .collect();
+        if !s.keys_on && !s.subst_pattern_heads.is_empty() {
+            return Err("pattern head locations present while substitution keys are off");
+        }
+        if !s.subst_pattern_heads.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("pattern head locations out of order or duplicate");
+        }
+        let pattern_heads: FxHashMap<PatternNode, Loc> = s.subst_pattern_heads.drain(..).collect();
+        if !s.keys_on && !s.subst_inst_caller_events.is_empty() {
+            return Err("instantiation caller events present while substitution keys are off");
+        }
+        if !s.subst_inst_caller_events.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("instantiation caller events out of order or duplicate");
+        }
+        let mut inst_caller_seen: FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>> =
+            FxHashMap::default();
+        for (key, events) in &s.subst_inst_caller_events {
+            if events.is_empty() {
+                return Err("instantiation caller events empty");
+            }
+            let mut seen = FxHashSet::default();
+            for &ev in events {
+                if !seen.insert(ev) {
+                    return Err("instantiation caller events with a repeated event");
+                }
+                if let CallerEvent::Inst(target, reach) = ev {
+                    let target_key = (target, reach);
+                    if target_key == *key {
+                        return Err("instantiation caller events with a self link");
+                    }
+                    if s.subst_inst_caller_events
+                        .binary_search_by_key(&target_key, |x| x.0)
+                        .is_err()
+                    {
+                        return Err("instantiation caller events with a dangling link");
+                    }
+                }
+            }
+            if events.len() > super::INST_CALLER_HASH_THRESHOLD {
+                inst_caller_seen.insert(*key, seen);
+            }
+        }
+        let inst_caller_events = s.subst_inst_caller_events.drain(..).collect();
         let attempt_keys = u32::try_from(
             s.subst_keys
                 .iter()
@@ -475,6 +640,7 @@ impl WrittenRefs {
             inert_key_commits: 0,
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
+            extent_charges: [0; ExtentChargeEvent::ALL.len()],
             attempt_keys,
             attempt_limit_hits: 0,
             attempt_limit_override: None,
@@ -482,6 +648,19 @@ impl WrittenRefs {
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),
             last: None,
+            decl_type_nodes: FxHashMap::default(),
+            expr_type_nodes: FxHashMap::default(),
+            expr_row_nodes: FxHashMap::default(),
+            attempts_by_place,
+            places_by_attempt,
+            key_place_incomplete,
+            pattern_heads,
+            inst_caller_events,
+            inst_caller_seen,
+            rejected_attempt_links: Vec::new(),
+            misheaded_attempt_links: Vec::new(),
+            dangling_handovers: Vec::new(),
+            written_rows_under_declared_performer: 0,
         })
     }
 
@@ -539,7 +718,28 @@ impl WrittenRefs {
     /// entry, row and set id in range, every qualifier before the entry
     /// it qualifies), with recording `on`.
     fn from_section(mut s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
-        let subst = Self::subst_from_section(&mut s)?;
+        let mut subst = Self::subst_from_section(&mut s)?;
+        let raw_spec_nodes = std::mem::take(&mut s.spec_nodes);
+        if !raw_spec_nodes.iter().all(|&(_, id)| id.index() < s.entries.len()) {
+            return Err("a written-reference map entry out of range");
+        }
+        let mut spec_nodes = FxHashMap::default();
+        for (node, id) in raw_spec_nodes {
+            match node {
+                PatternNode::DeclType(d) => {
+                    subst.decl_type_nodes.insert(d, id);
+                }
+                PatternNode::ExprType(e) => {
+                    subst.expr_type_nodes.insert(e, id);
+                }
+                PatternNode::ExprRow(e) => {
+                    subst.expr_row_nodes.insert(e, id);
+                }
+                other => {
+                    spec_nodes.insert(other, id);
+                }
+            }
+        }
         let marks = (
             s.marks_on,
             std::mem::take(&mut s.marks),
@@ -547,6 +747,7 @@ impl WrittenRefs {
             std::mem::take(&mut s.inst_decls),
         );
         let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
     }
@@ -772,6 +973,7 @@ impl WrittenRefs {
             known_divergence_seen,
             friend_head_refs: s.friend_head_refs,
             proto_param_owners: s.proto_param_owners,
+            member_default_spec_owners: s.member_default_spec_owners,
             search,
             spec_misses: s.spec_misses,
             spec_miss_seen,
@@ -1075,6 +1277,7 @@ impl Ast {
             .and_then(|()| self.check_specifier_namespaces(&s))
             .and_then(|()| self.check_qual_path_decls(&s))
             .and_then(|()| self.check_proto_param_owners(&s))
+            .and_then(|()| self.check_member_default_spec_owners(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -1135,6 +1338,23 @@ impl Ast {
                 && WrittenRefs::is_valid_prototype_param_owner_kind(self.decls.get(owner).kind())
         }) {
             return Err("prototype parameter owner link with wrong declaration kind");
+        }
+        Ok(())
+    }
+
+    /// Checks carried member template default specialization-owner links after
+    /// their IDs are range checked: strictly sorted by parameter, every key a
+    /// `NonTypeTemplateParm`, and no self-ownership (WP-5037).
+    fn check_member_default_spec_owners(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if !s.member_default_spec_owners.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("member default spec owners out of order or duplicate");
+        }
+        if !s.member_default_spec_owners.iter().all(|&(param, owner)| {
+            param != owner
+                && owner != self.tu
+                && self.decls.get(param).kind() == DeclKind::NonTypeTemplateParm
+        }) {
+            return Err("member default spec owner link with wrong declaration kind");
         }
         Ok(())
     }
@@ -1239,7 +1459,11 @@ impl Ast {
                 k.extra != 0 && k.extra as usize <= self.decls.len()
             }
             SubstKind::PartialMatch => k.extra as usize <= args,
-            SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
+            SubstKind::Satisfaction
+            | SubstKind::Alias
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => k.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
         });
         if !ok {
@@ -1247,11 +1471,22 @@ impl Ast {
         }
         let bounds = self.id_bounds();
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
-        let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
+        let edges = s.subst_inst_caller_events.iter().flat_map(|(_, events)| {
+            events.iter().filter_map(|e| match e {
+                CallerEvent::Edge(d) => Some(d),
+                CallerEvent::Miss | CallerEvent::Inst(_, _) => None,
+            })
+        });
+        let deleg_ok = s.subst_delegations.iter().chain(edges).all(|d| match d.kind {
             SubstKind::DefaultArg | SubstKind::NttpType => {
                 d.extra != 0 && d.extra as usize <= self.decls.len()
             }
-            SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
+            SubstKind::Satisfaction
+            | SubstKind::Alias
+            | SubstKind::PartialMatch
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => d.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
         if !deleg_ok {
@@ -1378,6 +1613,7 @@ mod tests {
 
         let make_ast = || {
             let mut ast = new_ast();
+            ast.written_refs.set_on(true);
             let tu = ast.tu;
             let ns = AstBuilder::new(&mut ast).namespace(
                 DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
@@ -1477,6 +1713,81 @@ mod tests {
             "out-of-range DeclId",
             vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))],
         );
+    }
+
+    /// WP-5037 (`spec/ast.md` §18.11.1, §18.16): `member_default_spec_owners`
+    /// rolls back with `truncate`, round-trips through snapshots, and rejects
+    /// unsorted, duplicate, self-owned, TU-owned, wrong-kind, or out-of-range
+    /// rows.
+    #[test]
+    fn member_default_spec_owners_follow_rollback_and_validate() {
+        use crate::builder::AstBuilder;
+        use crate::decl::TagKind;
+        use crate::names::DeclName;
+        use crate::{DeclHead, QualType};
+
+        let make_ast = || {
+            let mut ast = new_ast();
+            ast.written_refs.set_on(true);
+            let tu = ast.tu;
+            let owner = AstBuilder::new(&mut ast).record(
+                DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let p1 = AstBuilder::new(&mut ast).non_type_template_parm(
+                DeclHead::new(owner, DeclName::EMPTY, Loc::INVALID),
+                QualType::INT,
+                0,
+                0,
+                false,
+            );
+            let p2 = AstBuilder::new(&mut ast).non_type_template_parm(
+                DeclHead::new(owner, DeclName::EMPTY, Loc::INVALID),
+                QualType::INT,
+                0,
+                1,
+                false,
+            );
+            (ast, owner, p1, p2)
+        };
+
+        let (mut ast, owner, p1, p2) = make_ast();
+        ast.written_refs.note_member_default_spec_owner(p1, owner);
+        let mark = ast.written_refs.mark(p1.index() as usize);
+        ast.written_refs.note_member_default_spec_owner(p2, owner);
+        assert_eq!(ast.written_refs.member_default_spec_owner(p2), Some(owner));
+        ast.written_refs.truncate(mark);
+        assert_eq!(ast.written_refs.member_default_spec_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.member_default_spec_owner(p2), None);
+
+        let bytes = put(&ast);
+        let (mut back, ..) = make_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0)
+            .expect("valid member_default_spec_owners restore");
+        assert_eq!(back.written_refs.member_default_spec_owner(p1), Some(owner));
+        assert_eq!(back.written_refs.member_default_spec_owners(), &[(p1, owner)]);
+
+        let assert_rejected = |label: &str, rows: Vec<(DeclId, DeclId)>| {
+            let mut sec = ast.written_refs.section();
+            sec.member_default_spec_owners = rows;
+            let mut body = Writer::new();
+            body.put(&sec);
+            let mut out = Writer::new();
+            out.length(body.as_bytes().len());
+            out.bytes(body.as_bytes());
+            let (mut b, ..) = make_ast();
+            assert!(
+                b.get_written_refs(&mut Reader::new(&out.into_bytes()), (true, false), 0).is_err(),
+                "expected {label} to be rejected"
+            );
+        };
+        assert_rejected("duplicate keys", vec![(p1, owner), (p1, owner)]);
+        assert_rejected("unordered keys", vec![(p2, owner), (p1, owner)]);
+        assert_rejected("non-NTTP key", vec![(owner, p1)]);
+        assert_rejected("self owner", vec![(p1, p1)]);
+        assert_rejected("TU owner", vec![(p1, ast.tu)]);
+        assert_rejected("out-of-range owner", vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))]);
     }
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
@@ -2194,6 +2505,74 @@ mod tests {
         assert_eq!(back.subst_root(k.unwrap()), &[RootSlot::expr(e)]);
     }
 
+    /// WP-4987 / WP-4999: the caller-event sets of instantiations round-trip
+    /// in order (each event kind kept once, including `Inst` links), rebuild
+    /// the hash index past the linear threshold, reject repeated events, self
+    /// links, and dangling links on restore, are dropped by a keyless consumer,
+    /// and are noted only while keys are recorded.
+    #[test]
+    fn inst_caller_events_round_trip_and_validation() {
+        use crate::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation, SubstKind};
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+
+        let tu = DeclId::new(ast_tu_index());
+        let (mut ast, args) = with_args();
+        ast.written_refs.set_on(true);
+        let edge =
+            E::Edge(SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 });
+        assert!(!ast.written_refs.note_inst_caller_event(tu, R::Body, edge));
+        assert!(!ast.written_refs.has_inst_caller_events(), "keys off: nothing noted");
+        ast.written_refs.set_keys_on(true);
+        assert!(ast.written_refs.note_inst_caller_event(tu, R::Initializer, E::Miss));
+        assert!(!ast.written_refs.note_inst_caller_event(tu, R::Initializer, E::Miss));
+        assert!(!ast.written_refs.note_inst_caller_event(
+            tu,
+            R::Definition,
+            E::Inst(tu, R::Definition)
+        ));
+        for e in
+            [edge, E::Miss, edge, E::Miss, E::Inst(tu, R::Initializer), E::Inst(tu, R::Initializer)]
+        {
+            let _ = ast.written_refs.note_inst_caller_event(tu, R::Definition, e);
+        }
+        let want = [edge, E::Miss, E::Inst(tu, R::Initializer)];
+        assert_eq!(ast.written_refs.inst_caller_events(tu, R::Definition), &want);
+        let bytes = put(&ast);
+        let (mut back, _) = with_args();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).expect("read");
+        assert_eq!(back.written_refs.inst_caller_events(tu, R::Definition), &want);
+        assert_eq!(back.written_refs.inst_caller_events(tu, R::Initializer), &[E::Miss]);
+        assert!(back.written_refs.inst_caller_events(tu, R::Body).is_empty());
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
+        assert!(!back.written_refs.has_inst_caller_events(), "a keyless consumer drops them");
+
+        let corrupt: [Corrupt; 7] = [
+            ("out of order", |s| s.subst_inst_caller_events.reverse()),
+            ("empty", |s| s.subst_inst_caller_events[0].1.clear()),
+            ("repeated edge", |s| {
+                let e = s.subst_inst_caller_events[0].1[0];
+                s.subst_inst_caller_events[0].1.push(e);
+            }),
+            ("repeated miss", |s| {
+                s.subst_inst_caller_events[0].1.push(E::Miss);
+            }),
+            ("self link", |s| {
+                let k = s.subst_inst_caller_events[0].0;
+                s.subst_inst_caller_events[0].1.push(E::Inst(k.0, k.1));
+            }),
+            ("dangling link", |s| {
+                let d = s.subst_inst_caller_events[0].0.0;
+                s.subst_inst_caller_events[0].1.push(E::Inst(d, R::Body));
+            }),
+            ("keys off", |s| s.keys_on = false),
+        ];
+        for (why, f) in corrupt {
+            let mut section = ast.written_refs.section();
+            f(&mut section);
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{why}");
+        }
+    }
+
     /// WP-4245: completeness account, regions, `outer_bound`, delegations,
     /// `not_reached`, and `reach_short` round-trip and are validated on restore.
     #[test]
@@ -2641,7 +3020,7 @@ mod tests {
             how: RefLookup::Adl,
             flags: 0,
         };
-        assert!(ast.written_refs.push_token_less(row));
+        assert!(ast.written_refs.push_token_less(row).is_some());
         let bytes = put(&ast);
         let mut back = new_ast();
         let mut rd = Reader::new(&bytes);
@@ -3162,6 +3541,239 @@ mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
+        reason = "covers all four SelectionPlace variants, compaction remapping, and corruption checks"
+    )]
+    fn selection_place_attempts_round_trip_and_validation() {
+        use crate::written_refs::{
+            DeductionExtra, DeductionStep, SelectionPlace, SubstAccountCommit, SubstKind,
+            SubstOutcome, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
+        };
+
+        let (mut ast, args, template) = with_deduction_template();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        refs.set_keys_on(true);
+
+        let w0 = refs.push(entry(RefQualifier::NONE)).unwrap();
+        let w1 = refs.push(entry(RefQualifier::NONE)).unwrap();
+        let s0 = refs.push_spec(SpecRef {
+            entry: w0,
+            spec: tu,
+            entity: Some(tu),
+            found: None,
+            adl: None,
+            udir: None,
+            naming_class: None,
+            routes: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+            unkeyed: 0,
+        });
+        let tl_dead = refs
+            .push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Decl(tu),
+                loc: Loc::from_raw(1),
+                holder: Some(tu),
+                spec: Some(tu),
+                entity: Some(tu),
+                found: None,
+                udir: None,
+                adl: None,
+                routes: None,
+                index: 0,
+                role: TokenLessRole::ConvertingCtor,
+                how: RefLookup::Member,
+                flags: 0,
+            })
+            .unwrap();
+        let tl_live = refs
+            .push_token_less(TokenLessSelection {
+                cause: TokenLessCause::Decl(tu),
+                loc: Loc::from_raw(2),
+                holder: Some(tu),
+                spec: None,
+                entity: Some(tu),
+                found: None,
+                udir: None,
+                adl: None,
+                routes: None,
+                index: 1,
+                role: TokenLessRole::ConvertingCtor,
+                how: RefLookup::Member,
+                flags: 0,
+            })
+            .unwrap();
+
+        let alias_key = refs
+            .commit_subst(SubstKind::Alias, SubstOutcome::Substituted, tu, args, 0, &[], &[])
+            .unwrap();
+        let partial_key = refs
+            .commit_subst(SubstKind::PartialMatch, SubstOutcome::Substituted, tu, args, 0, &[], &[])
+            .unwrap();
+        let ded_extra = DeductionExtra::new(DeductionStep::Post, 0, 0).encode();
+        let ded_key = refs
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                template,
+                args,
+                ded_extra,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+
+        // Repeated committed keys linked to multiple places, plus a link on a
+        // token_less row that will be dropped before section compaction.
+        let spec_decl = refs.spec(s0).spec;
+        let se0 = SelectionPlace::SpecEntry { spec: spec_decl, entry: w0 };
+        let link = |r: &mut WrittenRefs, place, key, owner| {
+            assert!(r.link_attempt(place, key, owner, |d| d, |_| None));
+        };
+        link(refs, SelectionPlace::Written(w0), ded_key, crate::written_refs::AttemptOwner::Unit);
+        link(refs, SelectionPlace::Written(w1), ded_key, crate::written_refs::AttemptOwner::Unit);
+        link(
+            refs,
+            SelectionPlace::Written(w0),
+            partial_key,
+            crate::written_refs::AttemptOwner::Unit,
+        );
+        link(
+            refs,
+            SelectionPlace::Spec(s0),
+            ded_key,
+            crate::written_refs::AttemptOwner::Entity { entity: spec_decl, synth_class: None },
+        );
+        link(
+            refs,
+            se0,
+            ded_key,
+            crate::written_refs::AttemptOwner::Entity { entity: spec_decl, synth_class: None },
+        );
+        let tl_dead_spec = refs.token_less(tl_dead).spec.unwrap();
+        link(
+            refs,
+            SelectionPlace::TokenLess(tl_dead),
+            ded_key,
+            crate::written_refs::AttemptOwner::Entity { entity: tl_dead_spec, synth_class: None },
+        );
+        link(
+            refs,
+            SelectionPlace::TokenLess(tl_live),
+            ded_key,
+            crate::written_refs::AttemptOwner::Unit,
+        );
+        link(
+            refs,
+            SelectionPlace::Subst(alias_key),
+            partial_key,
+            crate::written_refs::AttemptOwner::Key {
+                key: Some(alias_key),
+                spec_mark: 0,
+                tl_mark: 0,
+            },
+        );
+        refs.note_place_incomplete(ded_key, PlaceIncomplete::ConstEval);
+        refs.note_place_incomplete(partial_key, PlaceIncomplete::DeductionGuide);
+        refs.drop_token_less_matching(0, |s| s.is_some());
+
+        let bytes = put(&ast);
+        let (mut back, _, _) = with_deduction_template();
+        let mut read = Reader::new(&bytes);
+        back.get_written_refs(&mut read, (true, true), 0).unwrap();
+        assert_eq!(read.remaining(), 0);
+
+        // Live token_less compacted from index 1 -> 0 (`TokenLessId::from_index(0)`).
+        let tl_compacted = TokenLessId::from_index(0);
+        assert_eq!(back.subst_attempts_at(SelectionPlace::Written(w0)), &[partial_key, ded_key]);
+        assert_eq!(back.subst_attempts_at(SelectionPlace::Written(w1)), &[ded_key]);
+        assert_eq!(back.subst_attempts_at(SelectionPlace::Spec(s0)), &[ded_key]);
+        assert_eq!(back.subst_attempts_at(se0), &[ded_key]);
+        assert_eq!(back.subst_attempts_at(SelectionPlace::TokenLess(tl_compacted)), &[ded_key]);
+        assert_eq!(back.subst_attempts_at(SelectionPlace::Subst(alias_key)), &[partial_key]);
+        assert_eq!(back.subst_place_incomplete(ded_key), Some(PlaceIncomplete::ConstEval));
+        assert_eq!(back.subst_place_incomplete(partial_key), Some(PlaceIncomplete::DeductionGuide));
+        assert_eq!(
+            back.subst_attempt_places(ded_key),
+            &[
+                SelectionPlace::Written(w0),
+                SelectionPlace::Written(w1),
+                SelectionPlace::Spec(s0),
+                SelectionPlace::TokenLess(tl_compacted),
+                se0,
+            ]
+        );
+        assert_eq!(
+            back.subst_attempt_places(partial_key),
+            &[SelectionPlace::Written(w0), SelectionPlace::Subst(alias_key)]
+        );
+
+        let section = ast.written_refs.section();
+        let check_bad = |why: &str, corrupt: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = section.clone();
+            corrupt(&mut bad);
+            assert!(
+                WrittenRefs::from_section(bad, true).is_err(),
+                "expected corruption rejection for: {why}"
+            );
+        };
+        check_bad("non-empty when keys off", &|s| s.keys_on = false);
+        check_bad("out of order", &|s| s.subst_place_attempts.swap(0, 1));
+        check_bad("duplicate", &|s| {
+            let dup = s.subst_place_attempts[0];
+            s.subst_place_attempts.insert(0, dup);
+        });
+        check_bad("self-link", &|s| {
+            s.subst_place_attempts = vec![(SelectionPlace::Subst(ded_key), ded_key)];
+        });
+        check_bad("out-of-range written place", &|s| {
+            s.subst_place_attempts =
+                vec![(SelectionPlace::Written(WrittenRefId::from_index(99)), ded_key)];
+        });
+        check_bad("out-of-range spec-entry place", &|s| {
+            s.subst_place_attempts = vec![(
+                SelectionPlace::SpecEntry { spec: spec_decl, entry: WrittenRefId::from_index(99) },
+                ded_key,
+            )];
+        });
+        check_bad("out-of-range token_less place", &|s| {
+            s.subst_place_attempts =
+                vec![(SelectionPlace::TokenLess(TokenLessId::from_index(99)), ded_key)];
+        });
+        check_bad("out-of-range key", &|s| {
+            s.subst_place_attempts =
+                vec![(SelectionPlace::Written(w0), SubstKeyId::from_index(99))];
+        });
+        check_bad("place-incomplete out of order", &|s| s.subst_place_incomplete.swap(0, 1));
+        check_bad("place-incomplete out-of-range key", &|s| {
+            s.subst_place_incomplete =
+                vec![(SubstKeyId::from_index(99), PlaceIncomplete::Unplaced as u8)];
+        });
+        // A key of another kind than an attempt carries its places and
+        // reason too (WP-4981), including `ClassDefinition` (tag 8).
+        let mut other_kind = section.clone();
+        other_kind.subst_place_attempts.push((SelectionPlace::Written(w1), alias_key));
+        other_kind.subst_place_attempts.sort_unstable();
+        other_kind.subst_place_incomplete.push((alias_key, PlaceIncomplete::ClassDefinition as u8));
+        other_kind.subst_place_incomplete.sort_unstable();
+        let decoded = WrittenRefs::from_section(other_kind, true).unwrap();
+        assert_eq!(decoded.subst_attempt_places(alias_key), &[SelectionPlace::Written(w1)]);
+        assert_eq!(
+            decoded.subst_place_incomplete(alias_key),
+            Some(PlaceIncomplete::ClassDefinition)
+        );
+        // Unknown reason byte in a PCH snapshot fails closed to `Unplaced`.
+        let mut unknown_reason = section.clone();
+        unknown_reason.subst_place_incomplete = vec![(ded_key, 250)];
+        let decoded = WrittenRefs::from_section(unknown_reason, true).unwrap();
+        assert_eq!(decoded.subst_place_incomplete(ded_key), Some(PlaceIncomplete::Unplaced));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
         reason = "tests round-trip, 5-role completeness, and validation cases"
     )]
     fn dependent_range_for_and_divergences_round_trip_and_validate() {
@@ -3200,7 +3812,7 @@ mod tests {
                 how: RefLookup::None,
                 flags: TOKEN_LESS_DEPENDENT,
             };
-            assert!(ast.written_refs.push_token_less(dep_row));
+            assert!(ast.written_refs.push_token_less(dep_row).is_some());
         }
         // Dependent pattern rows must not populate `token_less_pattern` (so
         // instantiated built-in rows are never suppressed as duplicates).
@@ -3238,21 +3850,26 @@ mod tests {
         let mut partial = make_check_ast();
         let mut rd2 = Reader::new(&bytes);
         partial.get_written_refs(&mut rd2, (true, false), 0).expect("round trip");
-        assert!(partial.written_refs.push_token_less(TokenLessSelection {
-            cause: TokenLessCause::Stmt(s1),
-            loc: Loc::from_raw(5),
-            holder: Some(d1),
-            spec: Some(d1),
-            entity: None,
-            found: None,
-            udir: None,
-            adl: None,
-            routes: Some(rs),
-            index: 0,
-            role: TokenLessRole::RangeNe,
-            how: RefLookup::Builtin,
-            flags: 0,
-        }));
+        assert!(
+            partial
+                .written_refs
+                .push_token_less(TokenLessSelection {
+                    cause: TokenLessCause::Stmt(s1),
+                    loc: Loc::from_raw(5),
+                    holder: Some(d1),
+                    spec: Some(d1),
+                    entity: None,
+                    found: None,
+                    udir: None,
+                    adl: None,
+                    routes: Some(rs),
+                    index: 0,
+                    role: TokenLessRole::RangeNe,
+                    how: RefLookup::Builtin,
+                    flags: 0,
+                })
+                .is_some()
+        );
         assert!(!partial.stmt_oper_routes_complete(s1));
         assert!(!partial.stmt_oper_routes_complete(s2));
         assert_eq!(back.known_divergences(), &[div]);

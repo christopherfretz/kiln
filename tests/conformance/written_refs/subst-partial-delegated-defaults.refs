@@ -119,47 +119,76 @@
 66:16-66:19  template  'Ptr' -> Ptr@62:35 in=(anonymous)@66:25
 66:1-66:8  template  'Handler' -> Handler@64:27 in=handler@66:28
 keys  key=alias:A@26:25<n::S> rows=2 unaccounted=0
+keys  key=alias:A@26:25<n::S> place=subst:partial:Alias@28:26<n::S, void>
 keys  key=alias:A@26:25<n::S> root[0]=typename F<n::S::X>::type
 keys  key=alias:AddConst@55:25<n::S> rows=1 unaccounted=0
+keys  key=alias:AddConst@55:25<n::S> place=subst:partial:ThroughPointer@57:26<n::S *, void>
 keys  key=alias:AddConst@55:25<n::S> root[0]=const typename n::S::X
 keys  key=alias:Disjunction@38:28<n::S> rows=1 unaccounted=0
+keys  key=alias:Disjunction@38:28<n::S> place=subst:partial:CheckDisjunction@40:26<n::S, void>
 keys  key=alias:Disjunction@38:28<n::S> root[0]=typename Choose<n::S>::type
 keys  key=alias:EnableIf@33:40<true, void> rows=1 unaccounted=0
+keys  key=alias:EnableIf@33:40<true, void> place=subst:partial:FormatProvider@51:26<n::S, void>
 keys  key=alias:EnableIf@33:40<true, void> root[0]=typename Enable<true, void>::type
 keys  key=alias:Member@44:25<n::S> rows=1 unaccounted=0
+keys  key=alias:Member@44:25<n::S> place=subst:partial:Detector@46:52<n::S, void, Member>
 keys  key=alias:Member@44:25<n::S> root[0]=typename n::S::X
 keys  key=default:Choose@37:8<n::S>#1 rows=2 unaccounted=0
+keys  key=default:Choose@37:8<n::S>#1 place=subst:alias:Disjunction@38:28<n::S>
 keys  key=default:Choose@37:8<n::S>#1 root[0]=typename Enable<!bool(S::value)>::type
 keys  key=default:FD@20:60<n::S::X::Z>#1 rows=0 unaccounted=0
+keys  key=default:FD@20:60<n::S::X::Z>#1 place=subst:partial:TemplateDefault@22:26<n::S, void>
 keys  key=default:FD@20:60<n::S::X::Z>#1 root[0]=n::S::X::Z<int>
 keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 rows=0 unaccounted=0
+keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 place=written:nns@22:54
+keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 place=written:spec-target@22:26
 keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 root[0]=T::X::template Z<int>
 keys  key=default:Ptr@61:49<n::S>#1 rows=1 unaccounted=0
+keys  key=default:Ptr@61:49<n::S>#1 place=subst:partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)>
+keys  key=default:Ptr@61:49<n::S>#1 place=written:template@66:16
 keys  key=default:Ptr@61:49<n::S>#1 root[0]=typename n::S::X
 keys  key=partial:Alias@28:26<n::S, void> rows=0 unaccounted=0
+keys  key=partial:Alias@28:26<n::S, void> place=written:template@29:1
+keys  key=partial:Alias@28:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Alias@28:26<n::S, void> root[0]=n::S
 keys  key=partial:Alias@28:26<n::S, void> root[1]=A<n::S>
 keys  key=partial:CheckDisjunction@40:26<n::S, void> rows=0 unaccounted=0
+keys  key=partial:CheckDisjunction@40:26<n::S, void> place=written:template@41:1
+keys  key=partial:CheckDisjunction@40:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:CheckDisjunction@40:26<n::S, void> root[0]=n::S
 keys  key=partial:CheckDisjunction@40:26<n::S, void> root[1]=Disjunction<n::S>
 keys  key=partial:Designator@17:26<n::S, void> rows=2 unaccounted=0
+keys  key=partial:Designator@17:26<n::S, void> place=written:template@18:1
+keys  key=partial:Designator@17:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Designator@17:26<n::S, void> root[0]=n::S
 keys  key=partial:Designator@17:26<n::S, void> root[1]=V<decltype(Agg{S::k})>
 keys  key=partial:Detector@46:52<n::S, void, Member> rows=0 unaccounted=0
+keys  key=partial:Detector@46:52<n::S, void, Member> place=written:template@47:1
+keys  key=partial:Detector@46:52<n::S, void, Member> place=unplaced reason=unrecorded-selection
 keys  key=partial:Detector@46:52<n::S, void, Member> root[0]=n::S
 keys  key=partial:Detector@46:52<n::S, void, Member> root[1]=V<Member<n::S>>
 keys  key=partial:Detector@46:52<n::S, void, Member> root[2]=Member
 keys  key=partial:Enable@32:26<true, void> rows=0 unaccounted=0
+keys  key=partial:Enable@32:26<true, void> place=subst:alias:EnableIf@33:40<true, void>
+keys  key=partial:Enable@32:26<true, void> place=subst:default:Choose@37:8<n::S>#1
 keys  key=partial:Enable@32:26<true, void> root[0]=true
 keys  key=partial:Enable@32:26<true, void> root[1]=void
 keys  key=partial:FormatProvider@51:26<n::S, void> rows=1 unaccounted=0
+keys  key=partial:FormatProvider@51:26<n::S, void> place=written:template@52:1
+keys  key=partial:FormatProvider@51:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:FormatProvider@51:26<n::S, void> root[0]=n::S
 keys  key=partial:FormatProvider@51:26<n::S, void> root[1]=EnableIf<!bool(S::value)>
 keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> rows=0 unaccounted=0
+keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> place=written:template@66:1
+keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> place=unplaced reason=unrecorded-selection
 keys  key=partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)> root[0]=Error<n::S> (&)(Ptr<n::S>)
 keys  key=partial:TemplateDefault@22:26<n::S, void> rows=3 unaccounted=0
+keys  key=partial:TemplateDefault@22:26<n::S, void> place=written:template@23:1
+keys  key=partial:TemplateDefault@22:26<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:TemplateDefault@22:26<n::S, void> root[0]=n::S
 keys  key=partial:TemplateDefault@22:26<n::S, void> root[1]=typename FD<n::S::X::template Z>::type
 keys  key=partial:ThroughPointer@57:26<n::S *, void> rows=0 unaccounted=0
+keys  key=partial:ThroughPointer@57:26<n::S *, void> place=written:template@58:1
+keys  key=partial:ThroughPointer@57:26<n::S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ThroughPointer@57:26<n::S *, void> root[0]=n::S *
 keys  key=partial:ThroughPointer@57:26<n::S *, void> root[1]=V<AddConst<n::S>>

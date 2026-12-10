@@ -1234,11 +1234,27 @@ pub enum TokenLessRole {
     PromiseGetReturnObjectOnAllocFailure = 26,
     /// Defaulted comparison subobject (base or member) or secondary comparison (`index` = subobject index).
     DefaultedCmpMember = 27,
+    /// Conditional-operator arm copy/unification conversion (`[expr.cond]/4`, `[expr.cond]/7`; `index` = 0 for true arm, 1 for false arm).
+    ConditionalArm = 28,
+    /// Declaration initialization, deduction, or completion without a written type specifier (at the declarator-id, `[` of a structured binding, or `:` of a range-for/expansion head).
+    DeclInit = 29,
+    /// Lambda capture initialization, completion, or closure-field special-member selection (at the capture name or capture-default; `index` = 0-based capture ordinal).
+    LambdaCapture = 30,
+    /// `decltype(e)::` or splice nested-name-specifier completion (at the `decltype`/`template` keyword).
+    DecltypeScope = 31,
+    /// `return e;` / `return {...};` copy-initialization, return-type deduction, or completion (at `return`), or GNU statement-expression result copy-initialization.
+    ReturnInit = 32,
+    /// `sizeof(e)`, `alignof(e)`, `typeid(e)`, or type-query / type-trait operand without a written type ref (at the keyword).
+    TypeQuery = 33,
+    /// `throw e;` exception-object copy-initialization, completion, or destructor check (at `throw`).
+    ThrowInit = 34,
+    /// Placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) deduction, completion, or object initialization (at the allocated type specifier).
+    NewInit = 35,
 }
 
 impl TokenLessRole {
     /// Every role, in discriminant order.
-    pub const ALL: [TokenLessRole; 28] = [
+    pub const ALL: [TokenLessRole; 36] = [
         TokenLessRole::RangeBegin,
         TokenLessRole::RangeEnd,
         TokenLessRole::RangeNe,
@@ -1267,6 +1283,14 @@ impl TokenLessRole {
         TokenLessRole::PromiseUnhandledException,
         TokenLessRole::PromiseGetReturnObjectOnAllocFailure,
         TokenLessRole::DefaultedCmpMember,
+        TokenLessRole::ConditionalArm,
+        TokenLessRole::DeclInit,
+        TokenLessRole::LambdaCapture,
+        TokenLessRole::DecltypeScope,
+        TokenLessRole::ReturnInit,
+        TokenLessRole::TypeQuery,
+        TokenLessRole::ThrowInit,
+        TokenLessRole::NewInit,
     ];
 
     /// The role whose `as u8` is `b`.
@@ -1307,6 +1331,14 @@ impl TokenLessRole {
                 "promise-get-return-object-on-alloc-failure"
             }
             TokenLessRole::DefaultedCmpMember => "defaulted-cmp-member",
+            TokenLessRole::ConditionalArm => "conditional-arm",
+            TokenLessRole::DeclInit => "decl-init",
+            TokenLessRole::LambdaCapture => "lambda-capture",
+            TokenLessRole::DecltypeScope => "decltype-scope",
+            TokenLessRole::ReturnInit => "return-init",
+            TokenLessRole::TypeQuery => "type-query",
+            TokenLessRole::ThrowInit => "throw-init",
+            TokenLessRole::NewInit => "new-init",
         }
     }
 
@@ -1314,8 +1346,29 @@ impl TokenLessRole {
     pub const fn is_indexed(self) -> bool {
         matches!(
             self,
-            TokenLessRole::TupleElement | TokenLessRole::Get | TokenLessRole::DefaultedCmpMember
+            TokenLessRole::TupleElement
+                | TokenLessRole::Get
+                | TokenLessRole::DefaultedCmpMember
+                | TokenLessRole::ConditionalArm
+                | TokenLessRole::LambdaCapture
         )
+    }
+}
+
+/// The id of a token-less selection row (index + 1; spec/ast.md §18.15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct TokenLessId(NonZeroU32);
+
+impl TokenLessId {
+    /// The entry's index in recording order.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("token-less selection table exhausted");
+        TokenLessId(NonZeroU32::new(n).expect("index + 1 is never 0"))
     }
 }
 
@@ -1503,7 +1556,7 @@ pub struct WrittenRefs {
     specs: Vec<SpecRef>,
     /// The pattern node of each dependent entry, for the substituter to
     /// find the entry from the node it rebuilds (§18.9.4).
-    spec_nodes: HashMap<PatternNode, WrittenRefId>,
+    spec_nodes: FxHashMap<PatternNode, WrittenRefId>,
     /// The using-directive through which ordinary lookup at a dependent
     /// entry's definition found a declaration (the entry, the
     /// declaration's first declaration), for the rows of the
@@ -1648,6 +1701,15 @@ pub struct WrittenRefs {
     /// prototype. Empty (0 bytes) when recording is off or no claimed
     /// prototype parameter was recorded.
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners (`(param, owner)`, strictly sorted by `param`)
+    /// recorded when instantiating a member template's dependent NTTP default
+    /// expression (`spec/ast.md` §18.11.1, §18.16, WP-5037). Each key is an
+    /// instantiated `NonTypeTemplateParm` whose default was deferred under
+    /// `owner` (`written_spec_row()` at instantiation time). Carried in PCH
+    /// snapshots (and recorded live when BMI `image_complete_spec` instantiates
+    /// a specialization) so re-arming uses the exact same owner as textual
+    /// instantiation without a second structural walk.
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// Unclaimed function-prototype `ParmVar`s recorded while inside a
     /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
     /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
@@ -1685,6 +1747,66 @@ pub(crate) type TokenLessKey = (Option<DeclId>, Loc, TokenLessRole, u32, Option<
 pub(crate) enum CauseIndices {
     One(u32),
     Many(Vec<u32>),
+}
+
+/// Inline single-item or heap-backed list of unique ids, avoiding per-entry
+/// `Vec` allocations for the common single-link case while returning `&[T]`
+/// in O(1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SmallIds<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T: Copy + Eq> SmallIds<T> {
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[T] {
+        match self {
+            Self::One(x) => std::slice::from_ref(x),
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::One(_) => 1,
+            Self::Many(v) => v.len(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_unchecked(&mut self, item: T) {
+        match self {
+            Self::One(x) => {
+                let prev = *x;
+                *self = Self::Many(vec![prev, item]);
+            }
+            Self::Many(v) => v.push(item),
+        }
+    }
+
+    /// Removes `item`. Returns `true` when the container becomes empty.
+    #[inline]
+    pub(crate) fn remove_item(&mut self, item: T) -> bool {
+        match self {
+            Self::One(x) => *x == item,
+            Self::Many(v) => {
+                if let Some(pos) = v.iter().position(|&x| x == item) {
+                    v.remove(pos);
+                }
+                match v.len() {
+                    0 => true,
+                    1 => {
+                        let only = v[0];
+                        *self = Self::One(only);
+                        false
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
 }
 
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
@@ -1762,6 +1884,9 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// counter, WP-5026).
+    extent_charges: [u64; ExtentChargeEvent::ALL.len()],
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -1781,6 +1906,51 @@ struct SubstTable {
     /// overload set, the scope, the row's index in the scope's buffer
     /// (transient, as `spec_last`).
     last: Option<(ExprId, ScopeRef, u32)>,
+    /// Compact keys-only `PatternNode::DeclType` storage (`DeclId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    decl_type_nodes: FxHashMap<DeclId, WrittenRefId>,
+    /// Compact keys-only `PatternNode::ExprType` storage (`ExprId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    expr_type_nodes: FxHashMap<ExprId, WrittenRefId>,
+    /// Compact keys-only `PatternNode::ExprRow` storage (`ExprId -> WrittenRefId`,
+    /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
+    expr_row_nodes: FxHashMap<ExprId, WrittenRefId>,
+    /// Forward O(1) index from each selection place to the keys tried,
+    /// substituted or reused there (§18.14.12, WP-4790, WP-4981).
+    /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
+    attempts_by_place: FxHashMap<SelectionPlace, SmallIds<SubstKeyId>>,
+    /// Reverse O(1) index from each key to every selection place that
+    /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
+    /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
+    places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// The attempt events an instantiation keeps as an insertion-ordered set,
+    /// by instantiated entity (first declaration) and the point a reuse
+    /// reaches them (§18.9.3, WP-4987, WP-4999). Empty when keys are off.
+    inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+    /// Per-instantiation dedup index populated once an event list exceeds
+    /// [`INST_CALLER_HASH_THRESHOLD`] (transient, rebuilt on restore; WP-4999).
+    inst_caller_seen: FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>>,
+    /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
+    /// WP-4981). Sparse: empty when all keys are placed.
+    key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
+    /// Carried AST/token head locations for pattern-place nodes
+    /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
+    /// only from the performer's token/node head location (§18.14.12, WP-4790).
+    pattern_heads: FxHashMap<PatternNode, Loc>,
+    /// Links rejected by [`WrittenRefs::link_attempt`] due to home-owner
+    /// mismatch or stale/invalid attempt home (transient, never carried;
+    /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    rejected_attempt_links: Vec<(Option<SelectionPlace>, SubstKeyId, AttemptOwner)>,
+    /// Links rejected by the sink because the linked row's location disagreed
+    /// with the performer's head location (transient, never carried;
+    /// verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    misheaded_attempt_links: Vec<(SelectionPlace, SubstKeyId, Loc, Loc)>,
+    /// Unconsumed hand-over attempt keys left when a home ended (transient,
+    /// never carried; verified under `KILN_VERIFY_WRITTEN_REFS=1`).
+    dangling_handovers: Vec<(Loc, SubstKeyId)>,
+    /// Count of written rows created while a declared performer was open in
+    /// the same home (transient measurement; reported in census output).
+    written_rows_under_declared_performer: u64,
 }
 
 /// A key scope of the substituter (spec/ast.md §18.14.3) as the
@@ -1895,6 +2065,24 @@ pub enum PatternNode {
     /// default) with its name at the location (spec/ast.md §18.9.4,
     /// WP-3919).
     Template(TemplateNameId, Loc),
+    /// The declarator type entry of a declaration (`Var`, `Field`, `ParmVar`,
+    /// `Function`, etc.; §18.14.12, WP-4790).
+    DeclType(DeclId),
+    /// The written type entry of an expression construct that names a type
+    /// (`T(...)`, `T{...}`, cast, `new`, `sizeof`/`alignof`, `typeid`;
+    /// §18.14.12, WP-4790).
+    ExprType(ExprId),
+    /// The written operand/operator/callee row of an expression (`PatternNode::ExprRow`;
+    /// §18.14.12, WP-4790). Kept apart from [`PatternNode::ExprType`] so a
+    /// type-naming construct such as `new T(x)` carries its type entry in
+    /// `ExprType` and its operator row in `ExprRow`.
+    ExprRow(ExprId),
+    /// The base-specifier entry of class (or class template pattern) `DeclId`
+    /// at its base-specifier location (§18.14.12, WP-4790).
+    Base(DeclId, Loc),
+    /// The mem-initializer entry of constructor `DeclId` at its
+    /// mem-initializer location (§18.14.12, WP-4790).
+    MemInit(DeclId, Loc),
 }
 
 /// The id of a per-specialization entry (index + 1).
@@ -2184,6 +2372,183 @@ impl SubstKeyId {
     }
 }
 
+/// A selection place that tried one or more `Deduction` or `PartialMatch`
+/// candidate keys, or substituted or reused another key (spec/ast.md
+/// §18.14.12, WP-4790, WP-4981).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum SelectionPlace {
+    /// A written-reference entry in the main table (`WrittenRefs::get`).
+    Written(WrittenRefId),
+    /// A per-specialization resolution row (`WrittenRefs::spec`).
+    Spec(SpecRefId),
+    /// A token-less selection row (`WrittenRefs::token_less`).
+    TokenLess(TokenLessId),
+    /// A committed substitution key whose own substitution tried the
+    /// candidate without a surviving outer selection place (for example,
+    /// inside an alias expansion, satisfaction check, default template
+    /// argument, or nested deduction/partial match).
+    Subst(SubstKeyId),
+    /// A dependent construct with no per-specialization row of its own in
+    /// specialization `spec` (direct-init `T x(42)`, `T(43)`, mem-initializer,
+    /// field, base; §18.14.12, WP-4790 D1): pairs canonical first declaration
+    /// `spec` with the pattern's written entry `entry`.
+    SpecEntry {
+        /// The specialization (canonical first declaration).
+        spec: DeclId,
+        /// The pattern's written-reference entry.
+        entry: WrittenRefId,
+    },
+}
+
+/// Why a key carries `PLACE_INCOMPLETE` (spec/ast.md §18.14.12, WP-4790;
+/// every kind since WP-4981).
+///
+/// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
+/// and a difference in it is a real change. Ordered from strongest to weakest
+/// severity (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+/// so an exemption never masks a non-exempt placement failure, an unswept site,
+/// or an unrecorded-selection key.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum PlaceIncomplete {
+    /// Non-exempt: a link was rejected by the sink owner check, was misheaded,
+    /// or reached no selection place. Fails `KILN_VERIFY_WRITTEN_REFS=1`.
+    Unplaced = 0,
+    /// Unswept: a type-headed construct whose type specifier did not hand over its row.
+    UnsweptTypeHead = 1,
+    /// Unswept: an instantiation replay whose pattern head is not keyed.
+    UnsweptSpecReplay = 2,
+    /// Unswept: a compiler-initiated hook whose row id is not handed over.
+    UnsweptHook = 3,
+    /// Unswept: a selection that would have borrowed the currently declared place.
+    UnsweptAmbient = 4,
+    /// All linked places of this key are rows that record no selected function
+    /// (type rows, `SpecEntry` places, or on-demand site rows with `entity=(none)`).
+    UnrecordedSelection = 5,
+    /// D3 exemption: attempt made during constant evaluation outside any
+    /// instantiation or synthesis frame.
+    ConstEval = 6,
+    /// D4 exemption: attempt made while synthesizing deduction guides
+    /// (`BuildingDeductionGuides`).
+    DeductionGuide = 7,
+    /// A key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) substituted while a class template's
+    /// definition is replayed (a base clause or a member declaration), where
+    /// no row owns it (WP-4981).
+    ClassDefinition = 8,
+}
+
+impl PlaceIncomplete {
+    /// All variants in severity order.
+    pub const ALL: [Self; 9] = [
+        Self::Unplaced,
+        Self::UnsweptTypeHead,
+        Self::UnsweptSpecReplay,
+        Self::UnsweptHook,
+        Self::UnsweptAmbient,
+        Self::UnrecordedSelection,
+        Self::ConstEval,
+        Self::DeductionGuide,
+        Self::ClassDefinition,
+    ];
+
+    /// Decodes a wire discriminant from an image (`None` for unknown bytes).
+    #[must_use]
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Unplaced),
+            1 => Some(Self::UnsweptTypeHead),
+            2 => Some(Self::UnsweptSpecReplay),
+            3 => Some(Self::UnsweptHook),
+            4 => Some(Self::UnsweptAmbient),
+            5 => Some(Self::UnrecordedSelection),
+            6 => Some(Self::ConstEval),
+            7 => Some(Self::DeductionGuide),
+            8 => Some(Self::ClassDefinition),
+            _ => None,
+        }
+    }
+
+    /// Decodes a wire discriminant from a PCH or BMI image, failing closed to
+    /// [`Self::Unplaced`] for any unknown byte (§18.14.12).
+    #[inline]
+    #[must_use]
+    pub const fn from_u8_fail_closed(b: u8) -> Self {
+        match Self::from_u8(b) {
+            Some(r) => r,
+            None => Self::Unplaced,
+        }
+    }
+
+    /// True when this reason is accepted by `KILN_VERIFY_WRITTEN_REFS=1`
+    /// (everything except non-exempt [`Self::Unplaced`]).
+    #[inline]
+    #[must_use]
+    pub const fn is_exempt(self) -> bool {
+        !matches!(self, Self::Unplaced)
+    }
+
+    /// True when this reason is one of the four `unswept:*` site kinds.
+    #[inline]
+    #[must_use]
+    pub const fn is_unswept(self) -> bool {
+        matches!(
+            self,
+            Self::UnsweptTypeHead
+                | Self::UnsweptSpecReplay
+                | Self::UnsweptHook
+                | Self::UnsweptAmbient
+        )
+    }
+
+    /// Optional dump `reason=<...>` suffix (`None` for non-exempt `Unplaced`).
+    #[must_use]
+    pub const fn reason_spelling(self) -> Option<&'static str> {
+        match self {
+            Self::Unplaced => None,
+            Self::UnsweptTypeHead => Some("unswept:type-head"),
+            Self::UnsweptSpecReplay => Some("unswept:spec-replay"),
+            Self::UnsweptHook => Some("unswept:hook"),
+            Self::UnsweptAmbient => Some("unswept:ambient"),
+            Self::UnrecordedSelection => Some("unrecorded-selection"),
+            Self::ConstEval => Some("const-eval"),
+            Self::DeductionGuide => Some("deduction-guide"),
+            Self::ClassDefinition => Some("class-definition"),
+        }
+    }
+}
+
+/// The home owner checked by [`WrittenRefs::link_attempt`] (§18.14.12, WP-4790).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptOwner {
+    /// Top-level / non-instantiation unit scope: accepts `Written(w)` and
+    /// `TokenLess(t)` with `t.spec == None`.
+    Unit,
+    /// Cached entity `entity` (canonical first declaration): accepts
+    /// `Spec(sid)` with `first(specs[sid].spec) == entity`, `TokenLess(t)`
+    /// with `t.spec.map(first) == Some(entity)`, `SpecEntry { spec, .. }` with
+    /// `first(spec) == entity`, and (when `synth_class == Some(cls)` for a
+    /// synthesized member of a non-template class) `Written(w)` whose
+    /// `enclosing` chain reaches `cls`.
+    Entity {
+        /// Canonical first declaration of the cached entity being produced.
+        entity: DeclId,
+        /// For a synthesized special/comparison/inheriting member of a
+        /// non-template class, that class's canonical first declaration.
+        synth_class: Option<DeclId>,
+    },
+    /// Active recording key scope: accepts `Subst(k)` matching `key`, or a
+    /// `Spec` / `TokenLess` row created at or after `spec_mark` / `tl_mark`.
+    Key {
+        /// The committed key id when closing the scope (`None` while open).
+        key: Option<SubstKeyId>,
+        /// `WrittenRefs::spec_len_raw()` captured when the key scope opened.
+        spec_mark: usize,
+        /// `WrittenRefs::token_less_len_raw()` captured when the key scope opened.
+        tl_mark: usize,
+    },
+}
+
 /// The kind of substitution a key names (spec/ast.md §18.14.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
@@ -2203,17 +2568,29 @@ pub enum SubstKind {
     /// A non-type template parameter's type was substituted from prior arguments
     /// ([temp.param]/6, [temp.arg.nontype]/1).
     NttpType = 6,
+    /// A class template specialization's or member class's base-clause was
+    /// substituted ([class.derived], [temp.inst]/3; WP-4986).
+    BaseClause = 7,
+    /// A static data member's or variable template specialization's dependent
+    /// initializer was substituted ([temp.inst]/4, WP-4996).
+    VarInit = 8,
+    /// A dependent `constexpr`/`consteval` function body was instantiated for
+    /// constant evaluation (WP-4996).
+    ConstexprBody = 9,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 6] = [
+    pub const ALL: [SubstKind; 9] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
         SubstKind::Alias,
         SubstKind::Deduction,
         SubstKind::NttpType,
+        SubstKind::BaseClause,
+        SubstKind::VarInit,
+        SubstKind::ConstexprBody,
     ];
 
     /// The kind of discriminant `b`.
@@ -2230,12 +2607,77 @@ impl SubstKind {
             SubstKind::Alias => "alias",
             SubstKind::Deduction => "deduce",
             SubstKind::NttpType => "nttp-type",
+            SubstKind::BaseClause => "base-clause",
+            SubstKind::VarInit => "var-init",
+            SubstKind::ConstexprBody => "constexpr-body",
         }
+    }
+
+    /// Whether a key of this kind is a candidate a selection tries
+    /// (`Deduction`, `PartialMatch`; spec/ast.md §18.14.12). Every kind has
+    /// a place list (WP-4981); only an attempt kind's derives
+    /// `UnrecordedSelection` and is counted by `census-place-incomplete`.
+    #[inline]
+    #[must_use]
+    pub const fn is_selection_attempt(self) -> bool {
+        matches!(self, SubstKind::Deduction | SubstKind::PartialMatch)
     }
 }
 
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
+/// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
+/// matching design §4 letters `(a)`..`(h)`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentChargeEvent {
+    /// `(a)` value-producing unevaluated form without proof.
+    Unevaluated = 0,
+    /// `(b)` read of a variable, static data member, or enumerator with unproved initializer.
+    VarInit = 1,
+    /// `(c)` function named in an evaluated root whose definition is unproved (or polymorphic templated object).
+    FunctionBody = 2,
+    /// `(d)` default argument, default member initializer, or exception specification that is unproved.
+    MemberPart = 3,
+    /// `(e)` return type or variable type deduced from an unproved body or initializer.
+    DeducedType = 4,
+    /// `(f)` expression node kind outside the transparent whitelist.
+    NodeKind = 5,
+    /// `(g)` entity extent summary bit propagated on end or reuse (X3).
+    ExtentSummary = 6,
+    /// `(h)` charging child key scope closed without a committed key after a charge (X4).
+    UncommittedScope = 7,
+}
+
+impl ExtentChargeEvent {
+    /// All events in letter order `a`..`h`.
+    pub const ALL: [Self; 8] = [
+        Self::Unevaluated,
+        Self::VarInit,
+        Self::FunctionBody,
+        Self::MemberPart,
+        Self::DeducedType,
+        Self::NodeKind,
+        Self::ExtentSummary,
+        Self::UncommittedScope,
+    ];
+
+    /// Single-letter census label (`a`..`h`).
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Unevaluated => 'a',
+            Self::VarInit => 'b',
+            Self::FunctionBody => 'c',
+            Self::MemberPart => 'd',
+            Self::DeducedType => 'e',
+            Self::NodeKind => 'f',
+            Self::ExtentSummary => 'g',
+            Self::UncommittedScope => 'h',
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum SubstOutcome {
@@ -2269,7 +2711,13 @@ impl SubstOutcome {
         match self {
             Self::Substituted => true,
             Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
-            Self::Failed => !matches!(kind, SubstKind::Satisfaction),
+            Self::Failed => !matches!(
+                kind,
+                SubstKind::Satisfaction
+                    | SubstKind::BaseClause
+                    | SubstKind::VarInit
+                    | SubstKind::ConstexprBody
+            ),
             Self::Rejected => matches!(kind, SubstKind::Deduction),
         }
     }
@@ -2479,6 +2927,12 @@ pub enum RegionPart {
     Noexcept = 8,
     /// A function template's conditional `explicit(...)` specifier (WP-4742).
     Explicit = 9,
+    /// A class template pattern's base-clause (`: B1, B2`; WP-4986).
+    BaseClause = 10,
+    /// A dependent static data member's or variable template's initializer (WP-4996).
+    VarInit = 11,
+    /// A dependent `constexpr`/`consteval` function's body (WP-4996).
+    ConstexprBody = 12,
 }
 
 impl RegionPart {
@@ -2495,6 +2949,9 @@ impl RegionPart {
             7 => Some(RegionPart::ParamType),
             8 => Some(RegionPart::Noexcept),
             9 => Some(RegionPart::Explicit),
+            10 => Some(RegionPart::BaseClause),
+            11 => Some(RegionPart::VarInit),
+            12 => Some(RegionPart::ConstexprBody),
             _ => None,
         }
     }
@@ -2520,6 +2977,9 @@ impl RegionPart {
                     | RegionPart::Explicit
             ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
+            SubstKind::BaseClause => matches!(self, RegionPart::BaseClause),
+            SubstKind::VarInit => matches!(self, RegionPart::VarInit),
+            SubstKind::ConstexprBody => matches!(self, RegionPart::ConstexprBody),
         }
     }
 }
@@ -2575,6 +3035,46 @@ impl SubstDelegation {
             None
         }
     }
+}
+
+/// Where a reuse of an instantiated entity reaches the caller events of its
+/// instantiation (spec/ast.md §18.9.3, §18.14.12, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum InstReach {
+    /// A class (or member class) or variable template specialization's
+    /// definition or declaration: reached by completion linking.
+    Definition,
+    /// A variable template specialization's or static data member's
+    /// initializer: reached when its definition is required again.
+    Initializer,
+    /// A function template specialization's or member function's
+    /// definition: reached when it is required again.
+    Body,
+}
+
+impl InstReach {
+    /// The reach with byte `b` (`reach as u8`), as an image carries it.
+    pub fn from_u8(b: u8) -> Option<Self> {
+        [Self::Definition, Self::Initializer, Self::Body].get(usize::from(b)).copied()
+    }
+}
+
+/// Event count above which an instantiation's caller-event list maintains a
+/// hash set in `SubstTable::inst_caller_seen` for O(1) dedup (WP-4999).
+pub(super) const INST_CALLER_HASH_THRESHOLD: usize = 16;
+
+/// An attempt event recorded in an instantiation's caller-event set
+/// (spec/ast.md §18.9.3, WP-4987, WP-4999).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum CallerEvent {
+    /// A delegation to a committed attempt key.
+    Edge(SubstDelegation),
+    /// At least one attempt homed at this instantiation reached a lookup
+    /// without committing a key (at most one per instantiation).
+    Miss,
+    /// A link to a nested or reused instantiation whose caller-event set is
+    /// non-empty.
+    Inst(DeclId, InstReach),
 }
 
 /// Explicit record naming a region entry of a member partial specialization
@@ -2983,6 +3483,12 @@ impl WrittenRefs {
         &self.entries[id.index()]
     }
 
+    /// The `(WrittenRefId, &WrittenRef)` at raw index `index`, if in bounds.
+    #[inline]
+    pub fn entry_id_at(&self, index: usize) -> Option<(WrittenRefId, &WrittenRef)> {
+        self.entries.get(index).map(|r| (WrittenRefId::from_index(index), r))
+    }
+
     /// The contiguous slice of entries in `range`, clamped to the table.
     pub fn slice(&self, range: std::ops::Range<usize>) -> &[WrittenRef] {
         let hi = range.end.min(self.entries.len());
@@ -3235,6 +3741,35 @@ impl WrittenRefs {
     /// All recorded `(prototype_param, text_owner)` links, sorted by `param`.
     pub fn prototype_param_owners(&self) -> &[(DeclId, DeclId)] {
         &self.proto_param_owners
+    }
+
+    /// Records the specialization row owner `owner` returned by
+    /// `written_spec_row()` when instantiating member template non-type
+    /// parameter `param`'s dependent default expression (WP-5037).
+    pub fn note_member_default_spec_owner(&mut self, param: DeclId, owner: DeclId) {
+        if !self.on || param == owner {
+            return;
+        }
+        if self.member_default_spec_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.member_default_spec_owners.push((param, owner));
+        } else {
+            match self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.member_default_spec_owners[i].1 = owner,
+                Err(i) => self.member_default_spec_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// The specialization row owner recorded for instantiated member template
+    /// non-type parameter `param`, if any (WP-5037).
+    pub fn member_default_spec_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.member_default_spec_owners[at].1)
+    }
+
+    /// All recorded `(member_nttp, spec_owner)` links, sorted by `param`.
+    pub fn member_default_spec_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.member_default_spec_owners
     }
 
     /// The canonical text-owning declaration for `decl`: its
@@ -3677,6 +4212,52 @@ impl WrittenRefs {
         Some(WrittenRefId::from_index(i))
     }
 
+    /// Re-points known entry `id` when its current entity is `old`.
+    pub fn repoint_id(
+        &mut self,
+        id: WrittenRefId,
+        old: DeclId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<WrittenRefId> {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
+            return None;
+        }
+        r.entity = Some(entity);
+        r.found = found.filter(|&f| f != entity);
+        Some(id)
+    }
+
+    /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
+    /// used when an early-resolved function template-id becomes the default of a
+    /// dependent-typed non-type template parameter and may retarget per instantiation
+    /// (WP-5027).
+    pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
+        if let Some(r) = self.entries.get_mut(id.index()) {
+            r.flags |= REF_DEPENDENT;
+            r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
+        }
+    }
+
+    /// Finds the newest entry whose name begins at `lo` and names `entity`,
+    /// searching the trailing [`REPOINT_WINDOW`] first and falling back to
+    /// earlier entries (e.g. a template default argument declared far earlier
+    /// or carried in a PCH prefix).
+    pub fn find_entry_with_entity(&self, lo: Loc, entity: DeclId) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        let matches = |i: usize| {
+            self.entries[i].entity == Some(entity)
+                && (self.entries[i].range.lo == lo
+                    || self.name_lo(WrittenRefId::from_index(i)) == lo)
+        };
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| matches(i))
+            .or_else(|| (0..from).rev().find(|&i| matches(i)))
+            .map(WrittenRefId::from_index)
+    }
+
     /// The most recent entry whose range starts at `lo` within the trailing
     /// window (`REPOINT_WINDOW`), used for direct unqualified calls (WP-3885).
     pub fn last_entry_at(&self, lo: Loc) -> Option<WrittenRefId> {
@@ -3723,6 +4304,14 @@ impl WrittenRefs {
     /// Sets how entry `id` was found (§18.7.2).
     pub fn set_how(&mut self, id: WrittenRefId, how: RefLookup) {
         self.entries[id.index()].how = how;
+    }
+
+    /// Records that lookup found entry `id`'s name as the injected-class-name
+    /// of base class `base` (§18.2 `found`, WP-5069): kiln has no
+    /// declaration for an injected-class-name apart from its class, so
+    /// `found` is the class, also when it is the entity.
+    pub fn set_injected_found(&mut self, id: WrittenRefId, base: DeclId) {
+        self.entries[id.index()].found = Some(base);
     }
 
     /// Sets (or clears) the using-directive entry `id` was found through
@@ -4045,7 +4634,20 @@ impl WrittenRefs {
     /// node `n` (§18.9.4); nothing when off.
     pub fn note_pattern_node(&mut self, n: PatternNode, id: WrittenRefId) {
         if self.on && !self.no_nodes {
-            self.spec_nodes.insert(n, id);
+            match n {
+                PatternNode::DeclType(d) => {
+                    self.subst.decl_type_nodes.insert(d, id);
+                }
+                PatternNode::ExprType(e) => {
+                    self.subst.expr_type_nodes.insert(e, id);
+                }
+                PatternNode::ExprRow(e) => {
+                    self.subst.expr_row_nodes.insert(e, id);
+                }
+                other => {
+                    self.spec_nodes.insert(other, id);
+                }
+            }
         }
     }
 
@@ -4053,8 +4655,27 @@ impl WrittenRefs {
     /// overload set whose call turned out not to be dependent): it no
     /// longer stands for the entry (§18.9.4).
     pub fn forget_pattern_node(&mut self, n: PatternNode, id: WrittenRefId) {
-        if self.spec_nodes.get(&n) == Some(&id) {
-            self.spec_nodes.remove(&n);
+        match n {
+            PatternNode::DeclType(d) => {
+                if self.subst.decl_type_nodes.get(&d) == Some(&id) {
+                    self.subst.decl_type_nodes.remove(&d);
+                }
+            }
+            PatternNode::ExprType(e) => {
+                if self.subst.expr_type_nodes.get(&e) == Some(&id) {
+                    self.subst.expr_type_nodes.remove(&e);
+                }
+            }
+            PatternNode::ExprRow(e) => {
+                if self.subst.expr_row_nodes.get(&e) == Some(&id) {
+                    self.subst.expr_row_nodes.remove(&e);
+                }
+            }
+            other => {
+                if self.spec_nodes.get(&other) == Some(&id) {
+                    self.spec_nodes.remove(&other);
+                }
+            }
         }
     }
 
@@ -4094,12 +4715,25 @@ impl WrittenRefs {
     /// the substituter's one branch (§18.9.4).
     #[inline]
     pub fn has_pattern_nodes(&self) -> bool {
-        self.on && !self.spec_nodes.is_empty()
+        self.on
+            && (!self.spec_nodes.is_empty()
+                || !self.subst.decl_type_nodes.is_empty()
+                || !self.subst.expr_type_nodes.is_empty()
+                || !self.subst.expr_row_nodes.is_empty())
     }
 
     /// Every pattern node and its entry, in no particular order.
     pub fn pattern_nodes(&self) -> impl Iterator<Item = (PatternNode, WrittenRefId)> + '_ {
-        self.spec_nodes.iter().map(|(&n, &id)| (n, id))
+        self.spec_nodes
+            .iter()
+            .map(|(&n, &id)| (n, id))
+            .chain(
+                self.subst.decl_type_nodes.iter().map(|(&d, &id)| (PatternNode::DeclType(d), id)),
+            )
+            .chain(
+                self.subst.expr_type_nodes.iter().map(|(&e, &id)| (PatternNode::ExprType(e), id)),
+            )
+            .chain(self.subst.expr_row_nodes.iter().map(|(&e, &id)| (PatternNode::ExprRow(e), id)))
     }
 
     /// Remembers that ordinary lookup of dependent entry `id` at its
@@ -4152,7 +4786,36 @@ impl WrittenRefs {
     /// The dependent entry made from the pattern node `n`.
     #[inline]
     pub fn pattern_entry(&self, n: PatternNode) -> Option<WrittenRefId> {
-        if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
+        match n {
+            PatternNode::DeclType(d) => {
+                if self.subst.decl_type_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.decl_type_nodes.get(&d).copied()
+                }
+            }
+            PatternNode::ExprType(e) => {
+                if self.subst.expr_type_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.expr_type_nodes.get(&e).copied()
+                }
+            }
+            PatternNode::ExprRow(e) => {
+                if self.subst.expr_row_nodes.is_empty() {
+                    None
+                } else {
+                    self.subst.expr_row_nodes.get(&e).copied()
+                }
+            }
+            other => {
+                if self.spec_nodes.is_empty() {
+                    None
+                } else {
+                    self.spec_nodes.get(&other).copied()
+                }
+            }
+        }
     }
 
     /// Notes that a site could not place a specialization row of `m.spec`
@@ -4397,7 +5060,9 @@ impl WrittenRefs {
         if let Some(&j) = self.spec_seen.get(&new_identity) {
             self.specs[j as usize].unkeyed |= new.unkeyed;
             self.specs[i].flags |= SPEC_DEAD;
-            return SpecRefId::from_index(j as usize);
+            let merged = SpecRefId::from_index(j as usize);
+            self.rekey_selection_place(SelectionPlace::Spec(id), SelectionPlace::Spec(merged));
+            return merged;
         }
         self.specs[i] = new;
         self.spec_seen.insert(new_identity, i as u32);
@@ -4458,6 +5123,11 @@ impl WrittenRefs {
     /// overload resolution inside key scope `scope` (§18.14.3).
     pub fn defer_subst(&mut self, x: ExprId, entry: WrittenRefId, scope: ScopeRef) {
         self.subst.pending.insert(x, (entry, scope));
+    }
+
+    /// The keyed half of the pending resolution of `x`, left pending.
+    pub fn subst_pending_of(&self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
+        if self.subst.pending.is_empty() { None } else { self.subst.pending.get(&x).copied() }
     }
 
     /// Takes the keyed half of the pending resolution of `x`.
@@ -4704,6 +5374,7 @@ impl WrittenRefs {
                     self.spec_seen.remove(&identity);
                 }
                 self.specs[i].flags |= SPEC_DEAD;
+                self.drop_selection_place(SelectionPlace::Spec(SpecRefId::from_index(i)));
             }
         }
     }
@@ -4737,6 +5408,13 @@ impl WrittenRefs {
     /// The per-specialization entry `id`.
     pub fn spec(&self, id: SpecRefId) -> &SpecRef {
         &self.specs[id.index()]
+    }
+
+    /// The `(SpecRefId, &SpecRef)` at raw index `index`, if in bounds and live.
+    #[inline]
+    pub fn spec_id_at(&self, index: usize) -> Option<(SpecRefId, &SpecRef)> {
+        let r = self.specs.get(index)?;
+        (r.flags & SPEC_DEAD == 0).then(|| (SpecRefId::from_index(index), r))
     }
 
     /// The number of live per-specialization entries.
@@ -4890,10 +5568,14 @@ impl WrittenRefs {
                 self.token_less_seen.remove(&r);
             }
             let updated = TokenLessSelection { holder: Some(holder), ..r };
-            if self.token_less_seen.contains_key(&updated) {
+            if let Some(&existing) = self.token_less_seen.get(&updated) {
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
                 self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
+                self.rekey_selection_place(
+                    SelectionPlace::TokenLess(TokenLessId::from_index(i)),
+                    SelectionPlace::TokenLess(TokenLessId::from_index(existing as usize)),
+                );
             } else {
                 self.token_less[i] = updated;
                 self.token_less_seen.insert(updated, idx);
@@ -4991,22 +5673,23 @@ impl WrittenRefs {
         }
     }
 
-    /// Records a token-less selection row (§18.15, WP-3706). No-op when
-    /// recording is off or an identical live row is already present.
-    pub fn push_token_less(&mut self, mut row: TokenLessSelection) -> bool {
+    /// Records a token-less selection row (§18.15, WP-3706) and returns its
+    /// live [`TokenLessId`], or `None` when recording is off. An identical
+    /// live row is deduplicated and its existing id is returned.
+    pub fn push_token_less(&mut self, mut row: TokenLessSelection) -> Option<TokenLessId> {
         if !self.on {
-            return false;
+            return None;
         }
         row.flags &= !TOKEN_LESS_DEAD;
-        if self.token_less_seen.contains_key(&row) {
-            return false;
+        if let Some(&existing) = self.token_less_seen.get(&row) {
+            return Some(TokenLessId::from_index(existing as usize));
         }
         let idx = self.token_less.len() as u32;
         self.inc_token_less_pattern(&row);
         self.index_token_less_cause(row.cause, idx);
         self.token_less.push(row);
         self.token_less_seen.insert(row, idx);
-        true
+        Some(TokenLessId::from_index(idx as usize))
     }
 
     /// Replaces the cause of the most recent live token-less row matching `old`
@@ -5047,14 +5730,76 @@ impl WrittenRefs {
         self.unindex_token_less_cause(old, idx);
         let mut updated = r;
         updated.cause = new;
-        if self.token_less_seen.contains_key(&updated) {
+        if let Some(&existing) = self.token_less_seen.get(&updated) {
             self.token_less[i].flags |= TOKEN_LESS_DEAD;
             self.dec_token_less_pattern(&r);
+            self.rekey_selection_place(
+                SelectionPlace::TokenLess(TokenLessId::from_index(i)),
+                SelectionPlace::TokenLess(TokenLessId::from_index(existing as usize)),
+            );
         } else {
             self.token_less[i] = updated;
             self.token_less_seen.insert(updated, idx);
             self.index_token_less_cause(new, idx);
         }
+    }
+
+    /// Replaces the cause of live token-less row `id` with `new`, rekeying any
+    /// selection-place attempt links if the updated row deduplicates against an
+    /// existing live row. Returns the surviving live [`TokenLessId`].
+    pub fn replace_token_less_cause_by_id(
+        &mut self,
+        id: TokenLessId,
+        new: TokenLessCause,
+    ) -> TokenLessId {
+        if !self.on {
+            return id;
+        }
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return id };
+        if r.flags & TOKEN_LESS_DEAD != 0 || r.cause == new {
+            return id;
+        }
+        let idx = i as u32;
+        if self.token_less_seen.get(&r) == Some(&idx) {
+            self.token_less_seen.remove(&r);
+        }
+        self.unindex_token_less_cause(r.cause, idx);
+        let mut updated = r;
+        updated.cause = new;
+        if let Some(&existing) = self.token_less_seen.get(&updated) {
+            self.token_less[i].flags |= TOKEN_LESS_DEAD;
+            self.dec_token_less_pattern(&r);
+            let target = TokenLessId::from_index(existing as usize);
+            self.rekey_selection_place(
+                SelectionPlace::TokenLess(id),
+                SelectionPlace::TokenLess(target),
+            );
+            target
+        } else {
+            self.token_less[i] = updated;
+            self.token_less_seen.insert(updated, idx);
+            self.index_token_less_cause(new, idx);
+            id
+        }
+    }
+
+    /// Live `(TokenLessId, &TokenLessSelection)` rows indexed under `cause` in
+    /// recording order (O(1) via `token_less_by_cause`).
+    pub fn token_less_ids_for_cause(
+        &self,
+        cause: TokenLessCause,
+    ) -> impl Iterator<Item = (TokenLessId, &TokenLessSelection)> + '_ {
+        let indices: &[u32] = match self.token_less_by_cause.get(&cause) {
+            Some(CauseIndices::One(i)) => std::slice::from_ref(i),
+            Some(CauseIndices::Many(v)) => v.as_slice(),
+            None => &[],
+        };
+        indices.iter().filter_map(|&idx| {
+            let i = idx as usize;
+            let r = self.token_less.get(i)?;
+            (r.flags & TOKEN_LESS_DEAD == 0).then_some((TokenLessId::from_index(i), r))
+        })
     }
 
     /// True if a live token-less selection has already been recorded for
@@ -5094,14 +5839,26 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
-                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
-                    self.token_less_seen.remove(&r);
-                }
-                self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(&r);
-                self.unindex_token_less_cause(r.cause, i as u32);
+                self.drop_token_less_row(TokenLessId::from_index(i));
             }
         }
+    }
+
+    /// Drops live token-less row `id` (and the attempt links of its place);
+    /// a dead or unknown row is left alone.
+    pub fn drop_token_less_row(&mut self, id: TokenLessId) {
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return };
+        if r.flags & TOKEN_LESS_DEAD != 0 {
+            return;
+        }
+        if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+            self.token_less_seen.remove(&r);
+        }
+        self.token_less[i].flags |= TOKEN_LESS_DEAD;
+        self.dec_token_less_pattern(&r);
+        self.unindex_token_less_cause(r.cause, i as u32);
+        self.drop_selection_place(SelectionPlace::TokenLess(id));
     }
 
     /// Drops the token-less rows recorded since `mark` whose specialization
@@ -5123,9 +5880,13 @@ impl WrittenRefs {
                 self.dec_token_less_pattern(&r);
                 let mut updated = r;
                 updated.spec = Some(to);
-                if self.token_less_seen.contains_key(&updated) {
+                if let Some(&existing) = self.token_less_seen.get(&updated) {
                     self.token_less[i].flags |= TOKEN_LESS_DEAD;
                     self.unindex_token_less_cause(r.cause, i as u32);
+                    self.rekey_selection_place(
+                        SelectionPlace::TokenLess(TokenLessId::from_index(i)),
+                        SelectionPlace::TokenLess(TokenLessId::from_index(existing as usize)),
+                    );
                 } else {
                     self.token_less[i] = updated;
                     self.token_less_seen.insert(updated, i as u32);
@@ -5140,9 +5901,40 @@ impl WrittenRefs {
         self.token_less.iter().filter(|r| r.flags & TOKEN_LESS_DEAD == 0)
     }
 
+    /// Every live token-less selection with its [`TokenLessId`], in recording
+    /// order (§18.15.4, WP-4790).
+    pub fn token_less_entries(
+        &self,
+    ) -> impl Iterator<Item = (TokenLessId, &TokenLessSelection)> + '_ {
+        self.token_less
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.flags & TOKEN_LESS_DEAD == 0)
+            .map(|(i, r)| (TokenLessId::from_index(i), r))
+    }
+
+    /// The token-less selection row `id` (§18.15.4, WP-4790).
+    pub fn token_less(&self, id: TokenLessId) -> &TokenLessSelection {
+        &self.token_less[id.index()]
+    }
+
     /// The number of live token-less selections.
     pub fn token_less_len(&self) -> usize {
         self.token_less_seen.len()
+    }
+
+    /// The total number of token-less rows pushed so far (including dropped
+    /// rows), for mark-bounded lookups and `AttemptOwner::Key` marks.
+    #[inline]
+    pub fn token_less_len_raw(&self) -> usize {
+        self.token_less.len()
+    }
+
+    /// Returns the live token-less row at raw `index`, if in bounds and not dead.
+    #[inline]
+    pub fn token_less_id_at(&self, index: usize) -> Option<(TokenLessId, &TokenLessSelection)> {
+        let r = self.token_less.get(index)?;
+        (r.flags & TOKEN_LESS_DEAD == 0).then_some((TokenLessId::from_index(index), r))
     }
 
     /// Live token-less selections caused by `cause`, in recording order.
@@ -5344,7 +6136,8 @@ impl WrittenRefs {
     /// Drops the entries recorded after `m` (and their pending patches).
     pub fn truncate(&mut self, m: RefMark) {
         let tl = m.token_less as usize;
-        if tl < self.token_less.len() {
+        let tl_truncated = tl < self.token_less.len();
+        if tl_truncated {
             for i in tl..self.token_less.len() {
                 crate::expr::note_search_steps(1);
                 let r = self.token_less[i];
@@ -5361,7 +6154,7 @@ impl WrittenRefs {
             self.token_less_pinned.truncate(k);
         }
         let n = m.entries as usize;
-        self.truncate_subst(m);
+        self.truncate_subst(m, tl_truncated);
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {
@@ -5378,9 +6171,11 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
-        if !self.proto_param_owners.is_empty() {
-            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
-            self.proto_param_owners.truncate(k);
+        for owners in [&mut self.proto_param_owners, &mut self.member_default_spec_owners] {
+            if !owners.is_empty() {
+                let k = owners.partition_point(|&(p, _)| p.index() <= m.decls);
+                owners.truncate(k);
+            }
         }
         if !self.pending_proto_params.is_empty() {
             let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
@@ -5409,6 +6204,9 @@ impl WrittenRefs {
         self.failed_unqual_member_calls.retain(|id| id.index() < n);
         self.designators.retain(|_, id| id.index() < n);
         self.spec_nodes.retain(|_, id| id.index() < n);
+        self.subst.decl_type_nodes.retain(|_, id| id.index() < n);
+        self.subst.expr_type_nodes.retain(|_, id| id.index() < n);
+        self.subst.expr_row_nodes.retain(|_, id| id.index() < n);
         self.spec_udirs.retain(|(id, _), _| id.index() < n);
         self.pattern_udir_paths.retain(|(id, _), _| id.index() < n);
         self.spec_ord_routes.retain(|(id, _), _| id.index() < n);
@@ -5495,11 +6293,15 @@ impl WrittenRefs {
                 self.token_less_seen.remove(&r);
             }
             let updated = TokenLessSelection { holder: Some(d), ..r };
-            if self.token_less_seen.contains_key(&updated) {
+            if let Some(&existing) = self.token_less_seen.get(&updated) {
                 // The claim made it an exact duplicate of a live row.
                 self.token_less[i].flags |= TOKEN_LESS_DEAD;
                 self.dec_token_less_pattern(&r);
                 self.unindex_token_less_cause(r.cause, idx);
+                self.rekey_selection_place(
+                    SelectionPlace::TokenLess(TokenLessId::from_index(i)),
+                    SelectionPlace::TokenLess(TokenLessId::from_index(existing as usize)),
+                );
             } else {
                 self.token_less[i] = updated;
                 self.token_less_seen.insert(updated, idx);
@@ -5653,7 +6455,8 @@ impl WrittenRefs {
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr
-                + self.proto_param_owners.len() as u64 * ppo
+                + (self.proto_param_owners.len() + self.member_default_spec_owners.len()) as u64
+                    * ppo
                 + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
@@ -5673,7 +6476,9 @@ impl WrittenRefs {
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
                 + self.friend_head_refs.capacity() as u64 * fhr
-                + self.proto_param_owners.capacity() as u64 * ppo
+                + (self.proto_param_owners.capacity() + self.member_default_spec_owners.capacity())
+                    as u64
+                    * ppo
                 + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }
@@ -6546,6 +7351,50 @@ impl crate::Ast {
     /// All live token-less selections recorded for this AST (spec/ast.md §18.15).
     pub fn token_less_selections(&self) -> impl Iterator<Item = &TokenLessSelection> + '_ {
         self.written_refs.token_less_selections()
+    }
+
+    /// All live token-less selections with their [`TokenLessId`] (spec/ast.md
+    /// §18.15, WP-4790).
+    pub fn token_less_entries(
+        &self,
+    ) -> impl Iterator<Item = (TokenLessId, &TokenLessSelection)> + '_ {
+        self.written_refs.token_less_entries()
+    }
+
+    /// The token-less selection row `id` (spec/ast.md §18.15, WP-4790).
+    pub fn token_less(&self, id: TokenLessId) -> &TokenLessSelection {
+        self.written_refs.token_less(id)
+    }
+
+    /// The keys tried, substituted or reused at `place`, in O(1)
+    /// (spec/ast.md §18.14.12, WP-4790, WP-4981).
+    pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
+        self.written_refs.subst_attempts_at(place)
+    }
+
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
+    pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
+        self.written_refs.subst_attempt_places(key)
+    }
+
+    /// The `PLACE_INCOMPLETE` reason recorded for `key`, if any
+    /// (spec/ast.md §18.14.12, WP-4790 D2–D4).
+    pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
+        self.written_refs.subst_place_incomplete(key)
+    }
+
+    /// True when `key` carries `PLACE_INCOMPLETE` (§18.14.12, WP-4790 D2–D4).
+    pub fn is_subst_place_incomplete(&self, key: SubstKeyId) -> bool {
+        self.written_refs.is_subst_place_incomplete(key)
+    }
+
+    /// Every `(SelectionPlace, SubstKeyId)` candidate-attempt link in the
+    /// table (spec/ast.md §18.14.12, WP-4790).
+    pub fn selection_attempt_links(
+        &self,
+    ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId)> + '_ {
+        self.written_refs.selection_attempt_links()
     }
 
     /// Live token-less selections caused by `cause`, in recording order
@@ -7596,15 +8445,15 @@ mod tests {
             how: RefLookup::Member,
             flags: 0,
         };
-        assert!(!off.push_token_less(row));
+        assert!(off.push_token_less(row).is_none());
         assert_eq!(off.token_less_len(), 0);
         assert_eq!(off.token_less_mem(), (0, 0));
 
         // On records, deduplicates, replaces cause, rolls back on truncate & SFINAE.
         let mut t = WrittenRefs::default();
         t.set_on(true);
-        assert!(t.push_token_less(row));
-        assert!(!t.push_token_less(row));
+        let first_id = t.push_token_less(row).expect("first row");
+        assert_eq!(t.push_token_less(row), Some(first_id));
         assert_eq!(t.token_less_len(), 1);
         assert!(t.has_token_less_key(
             None,
@@ -7643,12 +8492,12 @@ mod tests {
             how: RefLookup::Adl,
             flags: 0,
         };
-        assert!(t.push_token_less(spec_row));
+        assert!(t.push_token_less(spec_row).is_some());
         assert_eq!(t.token_less_naming(DeclId::new(5)).count(), 1);
         assert_eq!(t.token_less_keys_since(tmark), vec![DeclId::new(11)]);
         t.drop_token_less_since(tmark, |d| d == DeclId::new(11));
         assert_eq!(t.token_less_len(), 1);
-        assert!(t.push_token_less(spec_row));
+        assert!(t.push_token_less(spec_row).is_some());
         t.rekey_token_less_since(tmark, DeclId::new(11), DeclId::new(12));
         assert_eq!(
             t.token_less_for(TokenLessCause::Stmt(StmtId::new(3))).next().unwrap().spec,
@@ -7678,9 +8527,9 @@ mod tests {
             flags: 0,
         };
         let row2 = TokenLessSelection { cause: TokenLessCause::Expr(ExprId::new(2)), ..base };
-        assert!(t.push_token_less(base));
+        assert!(t.push_token_less(base).is_some());
         let mark_after_first = t.token_less_mark();
-        assert!(t.push_token_less(row2));
+        assert!(t.push_token_less(row2).is_some());
         // Two live rows share the same pattern key (refcount = 2).
         assert!(t.has_token_less_key(
             Some(DeclId::new(5)),
@@ -7739,13 +8588,16 @@ mod tests {
         ));
         // Unrecorded cause lookup is O(1) even with many live rows in the table.
         for i in 10..210u32 {
-            assert!(t.push_token_less(TokenLessSelection {
-                cause: TokenLessCause::Expr(ExprId::new(i)),
-                loc: Loc::from_raw(i),
-                holder: None,
-                spec: None,
-                ..base
-            }));
+            assert!(
+                t.push_token_less(TokenLessSelection {
+                    cause: TokenLessCause::Expr(ExprId::new(i)),
+                    loc: Loc::from_raw(i),
+                    holder: None,
+                    spec: None,
+                    ..base
+                })
+                .is_some()
+            );
         }
         let before = crate::expr::search_steps().unwrap_or(0);
         for k in 0..50u32 {

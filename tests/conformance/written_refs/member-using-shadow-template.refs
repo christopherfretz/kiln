@@ -349,17 +349,17 @@
 73:28-73:29  operator  '+' -> (builtin) spec=DT<int>::f@50:7 how=builtin routes=none
 82:29-82:30  type  'U' -> U@82:19 in=(anonymous)@82:30
 87:14-87:16  base  'NB' -> NB@77:8 in=NBD@87:8
-88:9-88:11  nns  'NB' -> NB@77:8 in=NBD::Ty@88:13 how=injected
+88:9-88:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::Ty@88:13 how=injected
 88:13-88:15  using-decl  'Ty' -> NB::Ty@78:9 q=88:9 in=NBD::Ty@88:13
-89:9-89:11  nns  'NB' -> NB@77:8 in=NBD::m@89:13 how=injected
+89:9-89:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::m@89:13 how=injected
 89:13-89:14  using-decl  'm' -> NB::m@79:7 q=89:9 in=NBD::m@89:13
-90:9-90:11  nns  'NB' -> NB@77:8 in=NBD::g@90:13 how=injected
+90:9-90:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::g@90:13 how=injected
 90:13-90:14  using-decl  'g' -> NB::g@80:7 q=90:9 in=NBD::g@90:13
-91:9-91:11  nns  'NB' -> NB@77:8 in=NBD::h@91:13 how=injected
+91:9-91:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::h@91:13 how=injected
 91:13-91:14  using-decl  'h' -> NB::h@81:7 q=91:9 in=NBD::h@91:13
-92:9-92:11  nns  'NB' -> NB@77:8 in=NBD::mt@92:13 how=injected
+92:9-92:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::mt@92:13 how=injected
 92:13-92:15  using-decl  'mt' -> NB::mt@82:26 q=92:9 in=NBD::mt@92:13
-93:9-93:11  nns  'NB' -> NB@77:8 in=NBD::vt@93:13 how=injected
+93:9-93:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NBD::vt@93:13 how=injected
 93:13-93:15  using-decl  'vt' -> NB::vt@83:43 q=93:9 in=NBD::vt@93:13
 96:9-96:10  type  'T' -> T@86:17 in=x@96:11
 97:5-97:7  type  'Ty' -> NB::Ty@78:9 found=NBD::Ty@88:13 in=NBD::a@97:8
@@ -486,7 +486,7 @@
 106:41-106:42  operator  '+' -> (dependent) in=NBD::f@96:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 106:41-106:42  operator  '+' -> (builtin) spec=NBD<int>::f@96:7 how=builtin routes=none
 110:18-110:20  base  'NB' -> NB@77:8 in=NonTmpl@110:8
-111:9-111:11  nns  'NB' -> NB@77:8 in=NonTmpl::h@111:13 how=injected
+111:9-111:11  nns  'NB' -> NB@77:8 found=NB@77:8 in=NonTmpl::h@111:13 how=injected
 111:13-111:14  using-decl  'h' -> NB::h@81:7 q=111:9 in=NonTmpl::h@111:13
 114:10-114:11  type  'U' -> U@113:19 in=(anonymous)@114:11
 115:10-115:17  nns  'NonTmpl' -> NonTmpl@110:8 in=NonTmpl::p@115:20 how=injected
@@ -915,12 +915,18 @@
 180:27-180:30  expr  'dir' -> dir@176:10 in=run@173:5
 180:26-180:27  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=Direct@121:8,NB@77:8 adl-bring=::<-Direct@121:8,NB@77:8 routes=none search=operator&:member+unqualified+adl()
 keys  key=partial:HasField@165:27<DT<int>, void> rows=2 unaccounted=0
+keys  key=partial:HasField@165:27<DT<int>, void> place=written:nns@169:15
+keys  key=partial:HasField@165:27<DT<int>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<DT<int>, void> root[0]=DT<int>
 keys  key=partial:HasField@165:27<DT<int>, void> root[1]=decltype(void(make<DT<int>>().m))
 keys  key=partial:HasField@165:27<Direct, void> rows=2 unaccounted=0
+keys  key=partial:HasField@165:27<Direct, void> place=written:nns@171:15
+keys  key=partial:HasField@165:27<Direct, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<Direct, void> root[0]=Direct
 keys  key=partial:HasField@165:27<Direct, void> root[1]=decltype(void(make<Direct>().m))
 keys  key=partial:HasField@165:27<NBD<int>, void> rows=2 unaccounted=0
+keys  key=partial:HasField@165:27<NBD<int>, void> place=written:nns@170:15
+keys  key=partial:HasField@165:27<NBD<int>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasField@165:27<NBD<int>, void> root[0]=NBD<int>
 keys  key=partial:HasField@165:27<NBD<int>, void> root[1]=decltype(void(make<NBD<int>>().m))
 token-less  19:17  builtin-conversion -> (builtin) in=Base@16:8 spec=Base<int>@16:8 how=builtin

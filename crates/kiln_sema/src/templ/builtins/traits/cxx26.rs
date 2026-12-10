@@ -65,12 +65,18 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let l = operand(s, a);
                 let r = operand(s, b);
                 let e = s.binary_operator(op, l, r, None, loc);
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 s.ast.exprs.get(e).kind() == ExprKind::CXXRewrittenBinaryOperator
             })
         });
@@ -136,10 +142,24 @@ impl Sema<'_, '_> {
             return false;
         }
         // [class.prop]/9: some eligible constructor ([special]/6, the one
-        // test every trait uses) is trivial.
-        [K::DefaultCtor, K::CopyCtor, K::MoveCtor]
-            .into_iter()
-            .any(|k| self.eligible_specials(r, k).any_trivial)
+        // test every trait uses) is trivial. The copy and move constructors
+        // first: their eligibility is fixed at `}`. A trivial implicit
+        // default constructor's deletedness needs overload resolution and
+        // is formed lazily, by unrelated uses or never: reading it charges
+        // whatever the order (spec/ast.md §18.14.11, WP-5033 r2).
+        if [K::CopyCtor, K::MoveCtor].into_iter().any(|k| self.eligible_specials(r, k).any_trivial)
+        {
+            return true;
+        }
+        let implicit_default = self.needs_implicit(r, K::DefaultCtor)
+            || self.ast.constructors(r).iter().any(|m| {
+                self.ast.decls.get(m).has(kiln_ast::decl::DeclFlags::IMPLICIT)
+                    && self.special_kind_of(m) == Some(K::DefaultCtor)
+            });
+        if implicit_default && self.has_trivial(r, K::DefaultCtor) {
+            self.note_unformed_member_read();
+        }
+        self.eligible_specials(r, K::DefaultCtor).any_trivial
     }
 
     /// `__builtin_is_cpp_trivially_relocatable(T)` (clang 22

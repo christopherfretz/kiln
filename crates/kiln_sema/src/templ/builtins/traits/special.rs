@@ -103,6 +103,9 @@ impl Sema<'_, '_> {
             }
             found = true;
             self.resolve_exception_spec(m, loc);
+            // The specification is read (spec/ast.md §18.14.11, WP-5033 M3).
+            self.probe_member_extent(m);
+            self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, m);
             if !self.fn_is_nothrow(m) || max_params.is_some_and(|n| self.param_decls(m).len() > n) {
                 return false;
             }
@@ -188,12 +191,18 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let found = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let l = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
                 let rr = s.builder().opaque_value_of(operand_ty, ValueCategory::LValue, loc);
                 let e = s.binary_operator(BinaryOp::EQ, l, rr, None, loc);
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 if s.is_err_expr(e) { None } else { s.operator_call_callee(e) }
             })
         });

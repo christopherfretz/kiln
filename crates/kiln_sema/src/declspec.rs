@@ -288,6 +288,10 @@ pub struct DeclSpec {
     /// Written references from the base type specifier of a file-scope
     /// or member declaration.
     pub type_specifier_refs: std::ops::Range<usize>,
+    /// The head written row and token location recorded when the type-specifier
+    /// parser parsed this decl-specifier's type specifier (spec/ast.md
+    /// §18.14.12). Carried on `DeclSpec` rather than ambient state.
+    pub type_head: Option<crate::performer::TypeHead>,
     /// Written references recorded inside a conditional `explicit(...)`
     /// specifier when substitution keys are enabled (WP-4742).
     pub explicit_refs: Option<(u32, u32)>,
@@ -869,6 +873,12 @@ pub struct Declarator {
     /// declaration-extent table's name range (spec/ast.md §19). Set by
     /// the parser; invalid until then.
     pub id_span: Span,
+    /// `id_span` as its written-reference entry records it, measured when
+    /// the parser finished the declarator-id (spec/ast.md §18.2.1,
+    /// WP-4973): the entry is made only with the declaration, after the
+    /// parameters, trailing parts and body, when the parser's recent-token
+    /// window no longer holds a long name. `None` when not recording.
+    pub id_written: Option<crate::MeasuredName>,
     /// See `id_span`.
     pub id_qual: Loc,
     /// The name of the last component of the declarator-id's
@@ -889,6 +899,9 @@ pub struct Declarator {
     /// That entry (spec/ast.md §18.4): patched once the declaration says
     /// which template it names.
     pub id_ref: Option<kiln_ast::written_refs::WrittenRefId>,
+    /// Token start location of `id_ref` (read from the token stream, never
+    /// from the written-reference row).
+    pub id_ref_loc: Loc,
     /// The start of its last token, counting a trailing requires-clause,
     /// an asm label, GNU attributes and the last virt-specifier but not
     /// trailing C++11 attributes (clang's `getEndLoc`); invalid unless
@@ -1199,12 +1212,14 @@ impl Declarator {
             loc,
             after: Loc::INVALID,
             id_span: Span::INVALID,
+            id_written: None,
             id_qual: Loc::INVALID,
             qual_last: Loc::INVALID,
             id_link: kiln_ast::written_refs::RefQualifier::NONE,
             dtor_name: Loc::INVALID,
             id_recorded: false,
             id_ref: None,
+            id_ref_loc: Loc::INVALID,
             end: Loc::INVALID,
             invalid: false,
             missing_typename: false,

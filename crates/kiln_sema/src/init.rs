@@ -354,8 +354,9 @@ impl Sema<'_, '_> {
         if let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
             && designator.is_empty()
             && self.clang_compat < 22
+            && self.std >= kiln_lex::Std::Cxx11
             && !self.expr_is_type_dependent(*x)
-            && self.is_class_or_derived(*x, ty)
+            && self.is_class_or_derived_at(*x, ty, l.lbrace)
         {
             // [dcl.init.list]/3.2 as clang 19 applies DR1467 to every class
             // (not only aggregates): a single element of the class or a
@@ -364,7 +365,8 @@ impl Sema<'_, '_> {
             // candidates) and direct-initialized for direct-list; no
             // initializer-list constructor is considered. clang 20+
             // (CWG2137) keeps it to aggregates: a non-aggregate goes through
-            // [over.match.list] like any other list.
+            // [over.match.list] like any other list. A C++11 rule: C++03
+            // has no list-initialization of a non-aggregate.
             let ctx = if style == InitStyle::DirectList {
                 ConvCtx::DirectInitialization
             } else {
@@ -382,9 +384,11 @@ impl Sema<'_, '_> {
         {
             return Some(e);
         }
+        let copy_list_collecting = (style == InitStyle::CopyList) && self.push_attempt_collector();
         if let Some(e) =
             self.init_list_ctor_init(ty, l, style, at, temp_end, ctor_at, param_note.as_ref())
         {
+            self.finish_copy_list_attempts(copy_list_collecting, Some(at), None);
             return Some(e);
         }
         // clang 20+ (CWG2137, the single-element copy above gone): in phase
@@ -401,7 +405,9 @@ impl Sema<'_, '_> {
             } else {
                 ConvCtx::Initialization
             };
-            return Some(self.init_from_expr(ty, *x, ctx, at));
+            let res = self.init_from_expr(ty, *x, ctx, at);
+            self.finish_copy_list_attempts(copy_list_collecting, Some(at), None);
+            return Some(res);
         }
         let mut args = Vec::with_capacity(l.items.len());
         for item in &l.items {
@@ -417,6 +423,7 @@ impl Sema<'_, '_> {
             for &a in &args {
                 let _ = self.take_braced_arg(a);
             }
+            self.finish_copy_list_attempts(copy_list_collecting, None, None);
             return None;
         }
         let mut site = ConstructSite::at(at);
@@ -433,14 +440,42 @@ impl Sema<'_, '_> {
             site.sites.deleted_as = DeletedAs::Param(n);
         }
         let res = self.construct_class(ty, &args, style, site);
-        if self.records_written_refs()
+        let tl_id = if self.records_written_refs()
             && style == InitStyle::CopyList
             && let Some(c) = res
             && !self.is_err_expr(c)
         {
-            self.note_token_less_converting_ctor(c, c);
-        }
+            self.note_token_less_converting_ctor(c, c).map(|id| (id, self.ast.exprs.get(c).loc()))
+        } else {
+            None
+        };
+        self.finish_copy_list_attempts(copy_list_collecting, None, tl_id);
         res
+    }
+
+    fn finish_copy_list_attempts(
+        &mut self,
+        collecting: bool,
+        direct_at: Option<Loc>,
+        tl_id: Option<(kiln_ast::written_refs::TokenLessId, Loc)>,
+    ) {
+        if !collecting {
+            return;
+        }
+        let attempts = self.pop_attempt_collector();
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some((id, head)) = tl_id {
+            self.attach_selection_attempts_held(
+                crate::performer::Performer::conversion(id, head),
+                attempts,
+            );
+        } else {
+            let _ = direct_at;
+            self.propagate_selection_attempts(attempts);
+        }
     }
 
     /// "initialization of non-aggregate type 'T' with a designated
@@ -738,6 +773,8 @@ impl Sema<'_, '_> {
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use kiln_ast::expr::ConstructInfo;
         let target = self.ast.types.as_record(ty)?;
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_class_read(target);
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
         // A `std::initializer_list<E>` is list-initialized by
@@ -760,6 +797,7 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
         let mut set = self.begin_set(SetKind::ListCtor { phase: 1 }, at);
@@ -771,11 +809,19 @@ impl Sema<'_, '_> {
         if set.viable().next().is_none() {
             self.end_set(set);
             self.ovl.lists.pop();
+            if collecting {
+                let attempts = self.pop_attempt_collector();
+                self.propagate_selection_attempts(attempts);
+            }
             return None;
         }
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+        }
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
             // initializer-list constructors without a best one make the
@@ -837,6 +883,8 @@ impl Sema<'_, '_> {
     /// of [dcl.init.list]/3.5 (true when that cannot be decided: the
     /// value-initialization path then reports what is wrong).
     fn list_has_default_ctor(&mut self, ty: QualType) -> bool {
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_type_read(ty);
         let Some(class) = self
             .ast
             .types
@@ -1324,7 +1372,11 @@ impl Sema<'_, '_> {
         let v = self.ast.types.as_atomic(ty)?;
         let vr = self.ast.types.as_record(v)?;
         let er = self.ast.types.as_record(self.ety(e))?;
-        if !self.derived_inclusive(er, vr) {
+        // The source class is instantiated at its begin to decide
+        // (clang's `IsDerivedFrom` there).
+        if !conv::bases::same_class(self, er, vr)
+            && !self.derived_from_at(self.ety(e), v, self.begin_loc(e))
+        {
             return None;
         }
         let v = conv::strip_cv(self, v);
@@ -1595,7 +1647,8 @@ impl Sema<'_, '_> {
         }
         if self.field_has_nsdmi(f) {
             let ctx = self.context();
-            if let Some(e) = self.default_member_init(f, ctx, at) {
+            let res = self.default_member_init(f, ctx, at);
+            if let Some(e) = res {
                 self.note_default_use(e, f, at);
                 return e;
             }
@@ -1931,6 +1984,18 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// As [`Self::is_class_or_derived`], instantiating `e`'s class at
+    /// `loc` to decide ([`Sema::derived_from_at`]).
+    fn is_class_or_derived_at(&mut self, e: ExprId, ty: QualType, loc: Loc) -> bool {
+        let ety = self.ety(e);
+        match (self.ast.types.as_record(ety), self.ast.types.as_record(ty)) {
+            (Some(a), Some(b)) => {
+                conv::bases::same_class(self, a, b) || self.derived_from_at(ety, ty, loc)
+            }
+            _ => false,
+        }
+    }
+
     /// Runs `f` with the outermost constructor call built for a base
     /// subobject (clang `EK_Base`): the base-object variant is called
     /// (Itanium C2; spec/sema-class.md §5.6). `f` must reach a
@@ -2153,12 +2218,16 @@ impl Sema<'_, '_> {
         if self.is_list_aggregate(ty) {
             // [dcl.init.list]/3.2: an aggregate class initialized from a
             // single element of the same or a derived class type is
-            // initialized from that element.
+            // initialized from that element. A C++11 rule (DR1467; clang
+            // `TryListInitialization`): in C++03 the element initializes
+            // the first member, `Meta m = {d};` is an error.
             if let Some(r) = self.ast.types.as_record(ty)
                 && let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
                 && designator.is_empty()
+                && self.std >= kiln_lex::Std::Cxx11
                 && let Some(u) = self.ast.types.as_record(self.ety(*x))
-                && self.derived_inclusive(u, r)
+                && (conv::bases::same_class(self, u, r)
+                    || self.derived_from_at(self.ety(*x), ty, l.lbrace))
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
@@ -2420,7 +2489,7 @@ impl Sema<'_, '_> {
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
             if self.expr_is_type_dependent(e)
-                || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
+                || (self.ref_related(cr, ce, self.begin_loc(e)).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp
@@ -2719,9 +2788,15 @@ impl Sema<'_, '_> {
                             self.ast.first(x) != self.ast.first(r)
                                 && !conv::is_derived_from(self, x, r)
                                 && {
+                                    let collecting = self.push_attempt_collector();
                                     let a = self.arg_info(e);
                                     let opts = crate::overload::IcsOptions::NONE;
-                                    self.try_implicit_conversion(&a, ty, opts).is_bad()
+                                    let bad = self.try_implicit_conversion(&a, ty, opts).is_bad();
+                                    if collecting {
+                                        let attempts = self.pop_attempt_collector();
+                                        self.propagate_selection_attempts(attempts);
+                                    }
+                                    bad
                                 }
                         })
                         && !self.is_error_type(ety)
