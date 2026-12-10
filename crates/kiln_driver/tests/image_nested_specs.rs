@@ -360,3 +360,19 @@ fn class_member_initializers_decline() {
         );
     }
 }
+
+/// WP-5050: a static data member of placeholder type with a section
+/// initializer has its type deduced while the importer reads the records,
+/// before the unit's rows are appended; the token-less row that
+/// instantiation records (`spec=G<int>::k`) is one the pattern's row
+/// shadows, so it is dropped as replay never records it (WP-5042).
+#[test]
+fn placeholder_section_initializer_in_record_window() {
+    image_matches_replay(
+        "placeholder-section-init",
+        "export template <class X> struct G { static constexpr auto k = sizeof(X) + 1; using K = decltype(k); };\n\
+         export inline int module_use() { typename G<int>::K kk = G<int>::k; return (int)kk - 5; }\n",
+        "import mo;\nint main() { return module_use(); }\n",
+        Compare::All,
+    );
+}

@@ -5137,7 +5137,7 @@ records are read (`static constexpr auto k = sizeof(X) + 1;` in a
 completed `G<int>`); a token-less row it records that one of the
 unit's rows shadows is dropped once they are appended
 (`drop_shadowed_token_less` over the rows recorded before
-`image_refs`; WP-5042, kept by WP-5041 after WP-5044 had removed it:
+`image_refs`; WP-5042, kept by WP-5050 after WP-5044 had removed it:
 the importer's extra `spec=G<int>::k` row). A
 specialization the image does not carry that such an instantiation
 reaches, at any depth, has its rows made again (`vt<int>`'s and
