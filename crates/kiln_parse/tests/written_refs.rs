@@ -36905,6 +36905,53 @@ static_assert(d5::value == {yes} && d6::value);
     }
 }
 
+/// WP-5055 reuse vs first use (design §5, needs WP-5056): a conversion
+/// result class `DD<long>` whose member `H<long>` misses, read by a trait
+/// with and without an earlier `sizeof(DD<long>)`, gives clang's value, the
+/// same account and the same key set in both orders (the trait's
+/// `var-init` reader is withheld when charged, so it must be charged in
+/// both orders), with `W`'s `noexcept` over `sizeof(int)` and `sizeof(long)`.
+#[test]
+fn wp5055_trait_read_sets_reuse_matches_first_use() {
+    for compat in [19, 22] {
+        for (size, value) in [("int", "false"), ("long", "true")] {
+            let mut keys = Vec::new();
+            for early in ["", "static_assert(sizeof(DD<long>) > 0);\n"] {
+                let src = format!(
+                    "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ ~Dt() = delete; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{ Dt<noexcept(W<T>())> d; }};
+template <class T> struct DD : Meta {{ H<T> h; }};
+struct Src {{ operator DD<long>() const noexcept; }};
+{early}template <class F, class T> constexpr bool conv_v = __is_convertible(F, T);
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+using a = Conv<Src, Meta>;
+constexpr bool b = conv_v<Src, Meta>;
+static_assert(a::value == {value} && b == {value});
+"
+                );
+                let (accounts, dump) = key_accounts("trait_reads_reuse.cpp", &src, compat);
+                assert_eq!(
+                    accounts.get("alias:Conv<Src, Meta>"),
+                    Some(&Some(1)),
+                    "sizeof({size}) early={} compat {compat}:\n{dump}",
+                    !early.is_empty()
+                );
+                assert!(!accounts.contains_key("var-init:conv_v<Src, Meta>"), "{dump}");
+                keys.push(accounts);
+            }
+            assert_eq!(keys[0], keys[1], "sizeof({size}) compat {compat}");
+        }
+    }
+}
+
 /// The keys of `extent-class-declarations.cpp` a declaration extent of a
 /// non-template class charges, those it leaves complete, and the known
 /// gaps (WP-5055 addendum A1-A4).
