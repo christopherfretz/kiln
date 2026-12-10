@@ -13225,12 +13225,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   definition it looked up outside the subobject closure of its read set, outside the classes being
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
   charges; lookups that read no class contents (naming a specialization, attribution hints, route and
-  digest bookkeeping) are not audited. A variable template specialization whose initializer is exactly one T1 or T2 trait over the
-  template's own type parameters (each written as a parameter or a pack expansion of a parameter pack),
-  an implicit instantiation of a template without partial specializations whose declared type is not
-  dependent, has the trait's answer on its arguments as its whole value. A reader that records no
-  delegation to its committed `VarInit` key (an entity extent records none) evaluates the
-  trait again under its own holder and is charged exactly what that evaluation reads, as if the trait
+  digest bookkeeping) are not audited. A variable template specialization whose initializer is exactly
+  one T1 or T2 trait over the template's own type parameters (each written as a parameter or a pack
+  expansion of a parameter pack), an implicit instantiation of a template without partial
+  specializations whose declared type is not dependent, has the trait's answer on its arguments as its
+  whole value. A reader that records no delegation to its committed `VarInit` key (an entity extent
+  records none) evaluates the trait again under its own holder and is charged exactly what that evaluation reads, as if the trait
   were written in the reader (WP-5059); the read charges as before when the evaluation fails, gives
   another answer, or re-enters a variable already being evaluated this way. Every class is walked, an
   implicit instantiation included: its own entity extent does not summarize a non-template class or an
