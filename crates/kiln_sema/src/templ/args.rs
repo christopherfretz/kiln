@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
     /// The parameter that supplies the default, including defaults inherited
     /// from an earlier redeclaration. Its written `=` bounds occurrences,
     /// and its region describes the default of an instantiated member.
-    fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
+    pub(crate) fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
         let ast = &self.ast;
@@ -2688,6 +2688,35 @@ impl Sema<'_, '_> {
         clippy::too_many_lines,
         reason = "mirrors default_template_arg with delegation and substitution"
     )]
+    /// Whether default argument `def` of parameter `p` of `tmpl` is
+    /// substituted at each use: `(dependent, retargetable)`. A
+    /// non-dependent early-resolved multi-template function template-id
+    /// default whose parameter type is dependent
+    /// (`template<class Sig, Sig P = m<int>>`) can retarget to different
+    /// templates per instantiation, so it needs its own
+    /// `DefaultTemplateArg` substitution / key scope (WP-5027). Neither:
+    /// the default is used as written.
+    pub(crate) fn default_arg_substitution(
+        &self,
+        tmpl: DeclId,
+        p: DeclId,
+        def: TemplateArg,
+    ) -> (bool, bool) {
+        self.default_arg_substitution_with(def, self.default_param_is_dependent(tmpl, p))
+    }
+
+    fn default_arg_substitution_with(&self, def: TemplateArg, param_dep: bool) -> (bool, bool) {
+        let dependent = self
+            .ast
+            .types
+            .arg_flags(def)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        let retargetable = !dependent
+            && param_dep
+            && matches!(def.view(), ArgView::Expr { expr, .. } if self.is_retargetable_template_id(expr));
+        (dependent, retargetable)
+    }
+
     fn default_template_arg_in(
         &mut self,
         tmpl: DeclId,
@@ -2699,19 +2728,7 @@ impl Sema<'_, '_> {
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
         let param_dep = self.default_param_is_dependent(tmpl, p);
-        let dependent = self
-            .ast
-            .types
-            .arg_flags(def)
-            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
-        // A non-dependent early-resolved multi-template function template-id
-        // default whose parameter type is dependent
-        // (`template<class Sig, Sig P = m<int>>`) can retarget to different
-        // templates per instantiation, so it needs its own
-        // `DefaultTemplateArg` substitution / key scope (WP-5027).
-        let retargetable_default = !dependent
-            && param_dep
-            && matches!(def.view(), ArgView::Expr { expr, .. } if self.is_retargetable_template_id(expr));
+        let (dependent, retargetable_default) = self.default_arg_substitution_with(def, param_dep);
         let subst_default = dependent || retargetable_default;
         // Errors point into the default argument, as clang's do.
         let at = self.templ.default_locs.get(&p).copied().unwrap_or(loc);

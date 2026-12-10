@@ -4939,13 +4939,27 @@ impl Sema<'_, '_> {
                     _ => None,
                 };
                 if alias {
-                    let Some(xa) = paired else { return false };
+                    let (Some(xa), Some(x)) = (paired, x) else { return false };
+                    // The alias type keeps its arguments as written; its
+                    // identity is the converted list, defaults filled in.
+                    let full = ast.types.alias_converted(x.ty(), xa);
                     self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
-                        && self.alias_key_complete(tmpl, ast.types.canonical_args(xa))
-                        && self.template_args_recorded(b, args, Some(xa), pc, depth + 1)
+                        && self.alias_key_complete(tmpl, full)
+                        && self.template_args_recorded(
+                            b,
+                            tmpl,
+                            args,
+                            Some(xa),
+                            Some(full),
+                            pc,
+                            depth + 1,
+                        )
                 } else {
+                    // The class type may keep its arguments as written;
+                    // the specialization it denotes has them all.
+                    let full = x.and_then(|x| self.r3_specialization_args(x, tmpl));
                     self.kind_of(tmpl) == DeclKind::ClassTemplate
-                        && self.template_args_recorded(b, args, paired, pc, depth + 1)
+                        && self.template_args_recorded(b, tmpl, args, paired, full, pc, depth + 1)
                 }
             }
             TypeView::DependentName { nns, name, .. } => {
@@ -5111,8 +5125,16 @@ impl Sema<'_, '_> {
             && self.kind_of(k) == DeclKind::CXXRecord
             && !ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
             && self.nns_names_class(b, nns, k, pc, depth + 1)
-            && self.alias_key_complete(ast.first(t), ast.types.canonical_args(xa))
-            && self.template_args_recorded(b, args, Some(xa), pc, depth + 1)
+            && self.alias_key_complete(ast.first(t), ast.types.alias_converted(x.ty(), xa))
+            && self.template_args_recorded(
+                b,
+                ast.first(t),
+                args,
+                Some(xa),
+                Some(ast.types.alias_converted(x.ty(), xa)),
+                pc,
+                depth + 1,
+            )
     }
 
     /// The member typedef `f` of another class specialization, reached by
@@ -5209,15 +5231,32 @@ impl Sema<'_, '_> {
                 };
                 self.kind_of(tmpl) == DeclKind::ClassTemplate
                     && k_template() == Some(tmpl)
-                    && self.template_args_recorded(b, args, spec_args(), pc, depth + 1)
+                    && self.template_args_recorded(
+                        b,
+                        tmpl,
+                        args,
+                        spec_args(),
+                        spec_args(),
+                        pc,
+                        depth + 1,
+                    )
             }
             TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
-                k_template().is_some_and(|t| ast.decls.get(t).name() == DeclName::ident(name))
+                let Some(t) = k_template() else { return false };
+                ast.decls.get(t).name() == DeclName::ident(name)
                     && ast.decls.get(k).ctx().is_some_and(|k2| {
                         self.kind_of(k2) == DeclKind::CXXRecord
                             && self.nns_names_class(b, nns, k2, pc, depth + 1)
                     })
-                    && self.template_args_recorded(b, args, spec_args(), pc, depth + 1)
+                    && self.template_args_recorded(
+                        b,
+                        t,
+                        args,
+                        spec_args(),
+                        spec_args(),
+                        pc,
+                        depth + 1,
+                    )
             }
             TypeView::DependentName { nns, name, .. } => {
                 ast.decls.get(k).name() == DeclName::ident(name)
@@ -5255,30 +5294,58 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// The arguments of a template-id in WP-5061 R3, paired by position with
-    /// the concrete arguments `xargs` when both lists have the same length:
-    /// a type passes [`Self::typedef_type_recorded`]; an expression is not
-    /// value-dependent or names a non-pack non-type template parameter; a
-    /// converted value has a non-dependent type. Anything else is `false`.
+    /// The arguments of a template-id of `tmpl` in WP-5061 R3. Written
+    /// argument `i` is paired with concrete argument `i` of `xargs` where
+    /// that is a type (the written arguments precede any default and are
+    /// not pack expansions, so positions agree up to a pack parameter,
+    /// whose concrete argument is a pack): a type passes
+    /// [`Self::typedef_type_recorded`]; an expression or a converted value
+    /// passes [`Self::r3_value_arg_recorded`]. Every parameter past the
+    /// written arguments took its default, which must be recorded against
+    /// the full concrete list `full` ([`Self::r3_defaults_recorded`]).
+    /// Anything else is `false`.
+    #[allow(clippy::too_many_arguments, reason = "R3 walk state plus the template-id")]
     fn template_args_recorded(
         &self,
         b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
         args: ArgListId,
         xargs: Option<ArgListId>,
+        full: Option<ArgListId>,
         pc: (DeclId, DeclId),
         depth: u32,
     ) -> bool {
         let ast = &self.ast;
         let wa = ast.types.args(args);
-        let xa = xargs.map(|a| ast.types.args(a)).filter(|xa| xa.len() == wa.len());
+        let xa = xargs.map(|a| ast.types.args(a));
         wa.iter().enumerate().all(|(i, a)| match a.view() {
             ArgView::Type(t) => {
-                let xt = xa.and_then(|xa| match xa[i].view() {
+                let xt = xa.and_then(|xa| match xa.get(i)?.view() {
                     ArgView::Type(xt) => Some(xt),
                     _ => None,
                 });
                 self.typedef_type_recorded(b, t, xt, pc, depth + 1)
             }
+            _ => self.r3_value_arg_recorded(*a),
+        }) && self.r3_defaults_recorded(b, tmpl, wa.len(), full, depth + 1)
+    }
+
+    /// The arguments of the class template specialization of `tmpl` that
+    /// concrete type `x` denotes (canonically), one per parameter with the
+    /// defaults filled in.
+    fn r3_specialization_args(&self, x: QualType, tmpl: DeclId) -> Option<ArgListId> {
+        let ast = &self.ast;
+        let r = ast.types.as_record(ast.types.canonical(x))?;
+        let (_, info) = ast.spec_info(r)?;
+        (ast.first(info.template) == tmpl).then_some(info.args)
+    }
+
+    /// A non-type template argument in WP-5061 R3: an expression that is
+    /// not value-dependent or names a non-pack non-type template parameter,
+    /// or a converted value of non-dependent type.
+    fn r3_value_arg_recorded(&self, a: TemplateArg) -> bool {
+        let ast = &self.ast;
+        match a.view() {
             ArgView::Expr { expr, .. } => {
                 let e = self.strip_pure_value_wrappers(expr, true);
                 !self.expr_is_value_dependent(e)
@@ -5290,7 +5357,97 @@ impl Sema<'_, '_> {
                 !self.is_dependent_type(ty) && !self.is_instantiation_dependent_type(ty)
             }
             _ => false,
+        }
+    }
+
+    /// WP-5061 R3 for the parameters of `tmpl` from position `n` on, which
+    /// took their defaults: the concrete argument at such a position was
+    /// substituted from the default, so it is fixed only when that
+    /// substitution is recorded. Per parameter: a trailing pack is empty;
+    /// a default used as written (not dependent, not retargetable) is the
+    /// same in every specialization; otherwise, with the full concrete
+    /// list `full` (one argument per parameter), the `DefaultArg` key for
+    /// the canonical arguments before it must have outcome `Substituted`,
+    /// account 0 and complete delegations ([`Self::delegation_complete`]).
+    /// With no key, the default's written form, paired with its concrete
+    /// argument, must pass this closed grammar itself
+    /// ([`Self::r3_default_written_recorded`]). No `full`, a list of
+    /// another length, or a parameter without a default is `false`.
+    fn r3_defaults_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
+        n: usize,
+        full: Option<ArgListId>,
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let params = self.template_params(tmpl);
+        if n >= params.len() {
+            return true;
+        }
+        let xs = full.map(|f| ast.types.args(f));
+        let canon = full.map(|f| ast.types.args(ast.types.canonical_args(f)));
+        params.iter().enumerate().skip(n).all(|(i, &p)| {
+            let Some(parm) = ast.template_parm(p) else { return false };
+            if parm.pack {
+                return i + 1 == params.len();
+            }
+            let Some(def) = self.template_default(p) else { return false };
+            let (dependent, retargetable) = self.default_arg_substitution(tmpl, p, def);
+            if !dependent && !retargetable {
+                return true;
+            }
+            let (Some(xs), Some(canon)) = (xs, canon) else { return false };
+            if xs.len() != params.len() || canon.len() != params.len() {
+                return false;
+            }
+            let Some(prior) = ast.types.find_arg_list(&canon[..i]) else { return false };
+            let d = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: ast.first(tmpl),
+                args: prior,
+                extra: self.written_default_param(tmpl, p).raw(),
+            };
+            let refs = &ast.written_refs;
+            match refs.subst_delegation_key(d) {
+                Some(id) => {
+                    refs.subst_key(id).outcome == SubstOutcome::Substituted
+                        && self.delegation_complete(d, 0)
+                }
+                None => {
+                    !retargetable && self.r3_default_written_recorded(b, tmpl, def, xs[i], depth)
+                }
+            }
         })
+    }
+
+    /// A default of `tmpl` with no `DefaultArg` key (a pattern the key
+    /// system calls trivial) is still held to the R3 grammar: a type passes
+    /// [`Self::typedef_type_recorded`] paired with concrete argument `x`, an
+    /// expression [`Self::r3_value_arg_recorded`]. Template parameters in it
+    /// are `tmpl`'s (or an enclosing class's), fixed by the arguments; the
+    /// class pair `(tmpl, tmpl)` names no class specialization, so no
+    /// member typedef or type parameter is read back through it (those
+    /// forms fail closed).
+    fn r3_default_written_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
+        def: TemplateArg,
+        x: TemplateArg,
+        depth: u32,
+    ) -> bool {
+        match def.view() {
+            ArgView::Type(t) => {
+                let xt = match x.view() {
+                    ArgView::Type(xt) => Some(xt),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, t, xt, (tmpl, tmpl), depth + 1)
+            }
+            _ => self.r3_value_arg_recorded(def),
+        }
     }
 
     /// Whether the substitution of alias template `tmpl` with canonical

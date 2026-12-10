@@ -13012,12 +13012,30 @@ Over-reporting is acceptable; under-reporting is a defect.
       expressions that are not value-dependent or name a non-pack
       non-type template parameter, values of non-dependent type); a type
       parameter reads its argument from `C` or from an enclosing concrete
-      class paired as above;
+      class paired as above. Every parameter past the written arguments
+      took its default, and the concrete argument there is fixed only
+      when that substitution is recorded, so each must pass: a trailing
+      pack is empty; a default used as written (not dependent and not a
+      retargetable template-id) is the same in every specialization;
+      otherwise, against the concrete template-id's full argument list
+      (one argument per parameter; an unpaired template-id fails closed),
+      the `DefaultArg` key for the canonical arguments before it must
+      have outcome `Substituted`, account `0` and recursively complete
+      delegations (so a nested default whose own key misses charges too),
+      and with no key the default's written form, paired with its
+      concrete argument, must itself pass this grammar (template
+      parameters only, no member typedef or type parameter read back
+      through a class). Defaults are never dropped: a default whose
+      substitution misses (`class U = typename Cond<noexcept(T()), ...>::type`,
+      `bool B = noexcept(T())`) flips the selected specialization and the
+      cast's type, and charges;
     - an alias template-id, only when paired with the concrete alias
       template-id of the same template, whose `Alias` key for the concrete
-      canonical arguments has outcome `Substituted`, account `0`, and
-      recursively complete delegations (no key: the delegation is
-      provably trivial), and whose arguments pass;
+      converted arguments (the alias type keeps its written arguments; its
+      identity has the defaults filled in) has outcome `Substituted`,
+      account `0`, and recursively complete delegations (no key: the
+      delegation is provably trivial), and whose arguments pass, defaults
+      included, as for a class template-id;
     - `typename Q::n`, only when paired: the concrete type (through
       `Elaborated`) is a member typedef `f` of a class `K` that is not in a
       dependent context, and the qualifier `Q` (after at most a
@@ -13025,9 +13043,11 @@ Over-reporting is acceptable; under-reporting is a defect.
       position: a type parameter of `P`'s own template whose concrete
       argument is canonically `K`; an own member typedef of `P`
       (recursively recorded) whose instantiation is canonically `K`; a
-      class template-id of `K`'s template with passing arguments; or
-      `Q2::template t<...>` / `typename Q2::t` where `K` is named `t` and
-      `Q2` names `K`'s enclosing class. `K` (and every class a qualifier
+      class template-id of `K`'s template with passing arguments
+      (defaults checked against `K`'s arguments); or
+      `Q2::template t<...>` / `typename Q2::t` where `K` is named `t`,
+      `Q2` names `K`'s enclosing class, and the arguments of a member
+      class template-id pass the same way. `K` (and every class a qualifier
       names on the way) must not rest on a partial match with a miss:
       neither the accepted partial's `PartialMatch` key nor any rejected
       partial's committed key for `K`'s arguments may be uncounted or
@@ -13044,8 +13064,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     - `typename Q::template t<A...>` used as a type, only when paired: the
       concrete type (through `Elaborated`) is the alias template-id of a
       member alias template named `t` of a class `K` as above that `Q`
-      names, with a complete `Alias` key for the concrete canonical
-      arguments (as for alias template-ids) and passing arguments; any
+      names, with a complete `Alias` key for the concrete converted
+      arguments (as for alias template-ids) and passing arguments,
+      defaults included; any
       other dependent template name used as a type fails closed;
     - `Elaborated` with at most a namespace-only qualifier, `Paren`,
       pointers, and references around these.

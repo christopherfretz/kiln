@@ -218,3 +218,144 @@ template <class T> struct ByNested {
 template <class T> struct UseByNested : Probe<T, ByNested<T>::npos> {};
 UseByNested<Thrower> by_nested1;
 UseByNested<NoThrow> by_nested2;
+
+// Defaults (round 2). A template-id's parameters past its written arguments
+// took their defaults; each default's substitution must be recorded too.
+// Twin, charges: a defaulted argument of a class template-id in a qualifier
+// whose substitution misses (`noexcept`); the value flips with it.
+template <class T, class U = typename Cond<noexcept(T()), unsigned char, unsigned long>::type>
+struct TrD { typedef U size_type; };
+template <class T> struct ByDefault {
+  typedef typename TrD<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByDefault : Probe<T, ByDefault<T>::npos> {};
+UseByDefault<Thrower> d1;
+UseByDefault<NoThrow> d2;
+
+// Twin, charges: the same class template-id in an own typedef.
+template <class T> struct ByDefTraits {
+  typedef TrD<T> Traits;
+  typedef typename Traits::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByDefTraits : Probe<T, ByDefTraits<T>::npos> {};
+UseByDefTraits<Thrower> dt1;
+UseByDefTraits<NoThrow> dt2;
+
+// Twin, charges: a non-type default (no DefaultArg key) selects a partial
+// specialization; its written form is value-dependent.
+template <class T, bool B = noexcept(T())> struct Wrap { typedef unsigned long type; };
+template <class T> struct Wrap<T, true> { typedef unsigned char type; };
+template <class T> struct ByWrap {
+  typedef typename Wrap<T>::type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByWrap : Probe<T, ByWrap<T>::npos> {};
+UseByWrap<Thrower> w1;
+UseByWrap<NoThrow> w2;
+
+// Twin, charges: an alias template's default, keyed by its converted
+// arguments.
+template <class T, class U = typename Cond<noexcept(T()), unsigned char, unsigned long>::type>
+using dflt_t = U;
+template <class T> struct ByDfltAlias {
+  typedef dflt_t<T> size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByDfltAlias : Probe<T, ByDfltAlias<T>::npos> {};
+UseByDfltAlias<Thrower> da1;
+UseByDfltAlias<NoThrow> da2;
+
+// Proved: a non-dependent default, used as written; a default naming an
+// earlier parameter through a class template-id (complete DefaultArg key).
+template <class T, class U = unsigned long> struct TrN { typedef U size_type; };
+template <class T> struct ByNonDep {
+  typedef typename TrN<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByNonDep : Probe<T, ByNonDep<T>::npos> {};
+UseByNonDep<char> nd1;
+template <class T, class A = Alloc<T>> struct TrA { typedef typename A::value_type size_type; };
+template <class T> struct ByEarlier {
+  typedef typename TrA<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByEarlier : Probe<T, ByEarlier<T>::npos> {};
+UseByEarlier<unsigned char> e1;
+UseByEarlier<unsigned long> e2;
+// Hunt, charges: an earlier-parameter default that misses.
+template <class T, class A = typename Cond<noexcept(T()), Alloc<unsigned char>, Alloc<unsigned long>>::type>
+struct TrAN { typedef typename A::value_type size_type; };
+template <class T> struct ByEarlierMiss {
+  typedef typename TrAN<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByEarlierMiss : Probe<T, ByEarlierMiss<T>::npos> {};
+UseByEarlierMiss<Thrower> em1;
+UseByEarlierMiss<NoThrow> em2;
+
+// Hunt, charges: the primary's default used by a partial specialization.
+template <class T, class U = typename Cond<noexcept(T()), unsigned char, unsigned long>::type, class = void>
+struct PD { typedef unsigned short size_type; };
+template <class T, class U> struct PD<T, U, void> { typedef U size_type; };
+template <class T> struct ByPartialDefault {
+  typedef typename PD<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByPartialDefault : Probe<T, ByPartialDefault<T>::npos> {};
+UseByPartialDefault<Thrower> pd1;
+UseByPartialDefault<NoThrow> pd2;
+
+// Hunt, charges: a nested default (the default's own template-id uses a
+// default whose key misses).
+template <class T, class U = typename TrD<T>::size_type> struct NestD { typedef U size_type; };
+template <class T> struct ByNestedDefault {
+  typedef typename NestD<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByNestedDefault : Probe<T, ByNestedDefault<T>::npos> {};
+UseByNestedDefault<Thrower> nn1;
+UseByNestedDefault<NoThrow> nn2;
+
+// Hunt, charges: a default in a member alias template.
+template <class A> struct OuterD {
+  template <class U, class V = typename Cond<noexcept(U()), unsigned char, unsigned long>::type>
+  using m_t = V;
+};
+template <class T> struct ByMemberDefault {
+  typedef typename OuterD<T>::template m_t<T> size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByMemberDefault : Probe<T, ByMemberDefault<T>::npos> {};
+UseByMemberDefault<Thrower> md1;
+UseByMemberDefault<NoThrow> md2;
+
+// Hunt, charges: a default reached through another class's member typedef.
+template <class T> struct ProvD { typedef typename TrD<T>::size_type size_type; };
+template <class T> struct ByForeignDefault {
+  typedef typename ProvD<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByForeignDefault : Probe<T, ByForeignDefault<T>::npos> {};
+UseByForeignDefault<Thrower> fd1;
+UseByForeignDefault<NoThrow> fd2;
+
+// Proved: defaults with no DefaultArg key whose written form passes the
+// same grammar (a template parameter), for a class and an alias template.
+template <class T, class U = T> struct TrT { typedef U size_type; };
+template <class T> struct ByTrivialDefault {
+  typedef typename TrT<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByTrivialDefault : Probe<T, ByTrivialDefault<T>::npos> {};
+UseByTrivialDefault<unsigned char> t1;
+UseByTrivialDefault<unsigned long> t2;
+template <class T, class U = T> using same_t = U;
+template <class T> struct BySameAlias {
+  typedef same_t<T> size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseBySameAlias : Probe<T, BySameAlias<T>::npos> {};
+UseBySameAlias<unsigned char> s1;
+UseBySameAlias<unsigned long> s2;

@@ -398,6 +398,325 @@
 219:1-219:12  template  'UseByNested' -> UseByNested@218:27 in=by_nested1@219:22
 220:13-220:20  type  'NoThrow' -> NoThrow@18:8 in=by_nested2@220:22
 220:1-220:12  template  'UseByNested' -> UseByNested@218:27 in=by_nested2@220:22
+226:53-226:54  type  'T' -> T@226:17 in=TrD@227:8
+226:39-226:43  nns  'Cond' -> Cond@14:44 in=TrD@227:8
+226:90-226:94  type  'type' -> (dependent) q=226:39 in=TrD@227:8 dep-lookup=type-member
+226:90-226:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=TrD@227:8
+226:90-226:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=TrD@227:8
+226:90-226:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 key=default:TrD@227:8<Thrower>#1
+226:90-226:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 key=default:TrD@227:8<NoThrow>#1
+227:22-227:23  type  'U' -> U@226:26 in=TrD::size_type@227:24
+229:24-229:25  type  'T' -> T@228:17 in=ByDefault::size_type@229:38
+229:20-229:23  nns  'TrD' -> TrD@227:8 in=ByDefault::size_type@229:38
+229:28-229:37  type  'size_type' -> (dependent) q=229:20 in=ByDefault::size_type@229:38 dep-lookup=type-member
+229:28-229:37  type  'size_type' -> TrD<NoThrow>::size_type@227:24 spec=ByDefault<NoThrow>@228:27
+229:28-229:37  type  'size_type' -> TrD<Thrower>::size_type@227:24 spec=ByDefault<Thrower>@228:27
+230:16-230:25  type  'size_type' -> ByDefault::size_type@229:38 in=ByDefault::npos@230:26
+230:45-230:54  type  'size_type' -> ByDefault::size_type@229:38 in=ByDefault::npos@230:26
+232:48-232:49  type  'T' -> T@232:17 in=UseByDefault@232:27
+232:61-232:62  type  'T' -> T@232:17 in=UseByDefault@232:27
+232:51-232:60  nns  'ByDefault' -> ByDefault@228:27 in=UseByDefault@232:27
+232:65-232:69  expr  'npos' -> (dependent) q=232:51 in=UseByDefault@232:27 dep-lookup=type-member
+232:65-232:69  expr  'npos' -> ByDefault<NoThrow>::npos@230:26 spec=UseByDefault<NoThrow>@232:27
+232:65-232:69  expr  'npos' -> ByDefault<Thrower>::npos@230:26 spec=UseByDefault<Thrower>@232:27
+232:65-232:69  expr  'npos' -> ByDefault<NoThrow>::npos@230:26 key=base-clause:UseByDefault@232:27<NoThrow>
+232:65-232:69  expr  'npos' -> ByDefault<Thrower>::npos@230:26 key=base-clause:UseByDefault@232:27<Thrower>
+232:42-232:47  base  'Probe' -> Probe@16:44 in=UseByDefault@232:27
+233:14-233:21  type  'Thrower' -> Thrower@17:8 in=d1@233:23
+233:1-233:13  template  'UseByDefault' -> UseByDefault@232:27 in=d1@233:23
+234:14-234:21  type  'NoThrow' -> NoThrow@18:8 in=d2@234:23
+234:1-234:13  template  'UseByDefault' -> UseByDefault@232:27 in=d2@234:23
+238:15-238:16  type  'T' -> T@237:17 in=ByDefTraits::Traits@238:18
+238:11-238:14  template  'TrD' -> TrD@227:8 in=ByDefTraits::Traits@238:18
+239:20-239:26  nns  'Traits' -> ByDefTraits::Traits@238:18 in=ByDefTraits::size_type@239:38
+239:28-239:37  type  'size_type' -> (dependent) q=239:20 in=ByDefTraits::size_type@239:38 dep-lookup=type-member
+239:28-239:37  type  'size_type' -> TrD<NoThrow>::size_type@227:24 spec=ByDefTraits<NoThrow>@237:27
+239:28-239:37  type  'size_type' -> TrD<Thrower>::size_type@227:24 spec=ByDefTraits<Thrower>@237:27
+240:16-240:25  type  'size_type' -> ByDefTraits::size_type@239:38 in=ByDefTraits::npos@240:26
+240:45-240:54  type  'size_type' -> ByDefTraits::size_type@239:38 in=ByDefTraits::npos@240:26
+242:50-242:51  type  'T' -> T@242:17 in=UseByDefTraits@242:27
+242:65-242:66  type  'T' -> T@242:17 in=UseByDefTraits@242:27
+242:53-242:64  nns  'ByDefTraits' -> ByDefTraits@237:27 in=UseByDefTraits@242:27
+242:69-242:73  expr  'npos' -> (dependent) q=242:53 in=UseByDefTraits@242:27 dep-lookup=type-member
+242:69-242:73  expr  'npos' -> ByDefTraits<NoThrow>::npos@240:26 spec=UseByDefTraits<NoThrow>@242:27
+242:69-242:73  expr  'npos' -> ByDefTraits<Thrower>::npos@240:26 spec=UseByDefTraits<Thrower>@242:27
+242:69-242:73  expr  'npos' -> ByDefTraits<NoThrow>::npos@240:26 key=base-clause:UseByDefTraits@242:27<NoThrow>
+242:69-242:73  expr  'npos' -> ByDefTraits<Thrower>::npos@240:26 key=base-clause:UseByDefTraits@242:27<Thrower>
+242:44-242:49  base  'Probe' -> Probe@16:44 in=UseByDefTraits@242:27
+243:16-243:23  type  'Thrower' -> Thrower@17:8 in=dt1@243:25
+243:1-243:15  template  'UseByDefTraits' -> UseByDefTraits@242:27 in=dt1@243:25
+244:16-244:23  type  'NoThrow' -> NoThrow@18:8 in=dt2@244:25
+244:1-244:15  template  'UseByDefTraits' -> UseByDefTraits@242:27 in=dt2@244:25
+248:38-248:39  type  'T' -> T@248:17 in=Wrap@248:51
+249:32-249:33  type  'T' -> T@249:17 in=Wrap@249:27
+249:27-249:31  spec-target  'Wrap' -> Wrap@248:51 in=Wrap@249:27
+251:25-251:26  type  'T' -> T@250:17 in=ByWrap::size_type@251:34
+251:20-251:24  nns  'Wrap' -> Wrap@248:51 in=ByWrap::size_type@251:34
+251:29-251:33  type  'type' -> (dependent) q=251:20 in=ByWrap::size_type@251:34 dep-lookup=type-member
+251:29-251:33  type  'type' -> Wrap<NoThrow>::type@249:65 spec=ByWrap<NoThrow>@250:27
+251:29-251:33  type  'type' -> Wrap<Thrower>::type@248:80 spec=ByWrap<Thrower>@250:27
+252:16-252:25  type  'size_type' -> ByWrap::size_type@251:34 in=ByWrap::npos@252:26
+252:45-252:54  type  'size_type' -> ByWrap::size_type@251:34 in=ByWrap::npos@252:26
+254:45-254:46  type  'T' -> T@254:17 in=UseByWrap@254:27
+254:55-254:56  type  'T' -> T@254:17 in=UseByWrap@254:27
+254:48-254:54  nns  'ByWrap' -> ByWrap@250:27 in=UseByWrap@254:27
+254:59-254:63  expr  'npos' -> (dependent) q=254:48 in=UseByWrap@254:27 dep-lookup=type-member
+254:59-254:63  expr  'npos' -> ByWrap<NoThrow>::npos@252:26 spec=UseByWrap<NoThrow>@254:27
+254:59-254:63  expr  'npos' -> ByWrap<Thrower>::npos@252:26 spec=UseByWrap<Thrower>@254:27
+254:59-254:63  expr  'npos' -> ByWrap<NoThrow>::npos@252:26 key=base-clause:UseByWrap@254:27<NoThrow>
+254:59-254:63  expr  'npos' -> ByWrap<Thrower>::npos@252:26 key=base-clause:UseByWrap@254:27<Thrower>
+254:39-254:44  base  'Probe' -> Probe@16:44 in=UseByWrap@254:27
+255:11-255:18  type  'Thrower' -> Thrower@17:8 in=w1@255:20
+255:1-255:10  template  'UseByWrap' -> UseByWrap@254:27 in=w1@255:20
+256:11-256:18  type  'NoThrow' -> NoThrow@18:8 in=w2@256:20
+256:1-256:10  template  'UseByWrap' -> UseByWrap@254:27 in=w2@256:20
+260:53-260:54  type  'T' -> T@260:17 in=dflt_t@261:7
+260:39-260:43  nns  'Cond' -> Cond@14:44 in=dflt_t@261:7
+260:90-260:94  type  'type' -> (dependent) q=260:39 in=dflt_t@261:7 dep-lookup=type-member
+260:90-260:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=dflt_t@261:7
+260:90-260:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=dflt_t@261:7
+260:90-260:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 key=default:dflt_t@261:7<Thrower>#1
+260:90-260:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 key=default:dflt_t@261:7<NoThrow>#1
+261:16-261:17  type  'U' -> U@260:26 in=dflt_t@261:7
+263:18-263:19  type  'T' -> T@262:17 in=ByDfltAlias::size_type@263:21
+263:11-263:17  template  'dflt_t' -> dflt_t@261:7 in=ByDfltAlias::size_type@263:21
+264:16-264:25  type  'size_type' -> ByDfltAlias::size_type@263:21 in=ByDfltAlias::npos@264:26
+264:45-264:54  type  'size_type' -> ByDfltAlias::size_type@263:21 in=ByDfltAlias::npos@264:26
+266:50-266:51  type  'T' -> T@266:17 in=UseByDfltAlias@266:27
+266:65-266:66  type  'T' -> T@266:17 in=UseByDfltAlias@266:27
+266:53-266:64  nns  'ByDfltAlias' -> ByDfltAlias@262:27 in=UseByDfltAlias@266:27
+266:69-266:73  expr  'npos' -> (dependent) q=266:53 in=UseByDfltAlias@266:27 dep-lookup=type-member
+266:69-266:73  expr  'npos' -> ByDfltAlias<NoThrow>::npos@264:26 spec=UseByDfltAlias<NoThrow>@266:27
+266:69-266:73  expr  'npos' -> ByDfltAlias<Thrower>::npos@264:26 spec=UseByDfltAlias<Thrower>@266:27
+266:69-266:73  expr  'npos' -> ByDfltAlias<NoThrow>::npos@264:26 key=base-clause:UseByDfltAlias@266:27<NoThrow>
+266:69-266:73  expr  'npos' -> ByDfltAlias<Thrower>::npos@264:26 key=base-clause:UseByDfltAlias@266:27<Thrower>
+266:44-266:49  base  'Probe' -> Probe@16:44 in=UseByDfltAlias@266:27
+267:16-267:23  type  'Thrower' -> Thrower@17:8 in=da1@267:25
+267:1-267:15  template  'UseByDfltAlias' -> UseByDfltAlias@266:27 in=da1@267:25
+268:16-268:23  type  'NoThrow' -> NoThrow@18:8 in=da2@268:25
+268:1-268:15  template  'UseByDfltAlias' -> UseByDfltAlias@266:27 in=da2@268:25
+272:66-272:67  type  'U' -> U@272:26 in=TrN::size_type@272:68
+274:24-274:25  type  'T' -> T@273:17 in=ByNonDep::size_type@274:38
+274:20-274:23  nns  'TrN' -> TrN@272:52 in=ByNonDep::size_type@274:38
+274:28-274:37  type  'size_type' -> (dependent) q=274:20 in=ByNonDep::size_type@274:38 dep-lookup=type-member
+274:28-274:37  type  'size_type' -> TrN<char>::size_type@272:68 spec=ByNonDep<char>@273:27
+275:16-275:25  type  'size_type' -> ByNonDep::size_type@274:38 in=ByNonDep::npos@275:26
+275:45-275:54  type  'size_type' -> ByNonDep::size_type@274:38 in=ByNonDep::npos@275:26
+277:47-277:48  type  'T' -> T@277:17 in=UseByNonDep@277:27
+277:59-277:60  type  'T' -> T@277:17 in=UseByNonDep@277:27
+277:50-277:58  nns  'ByNonDep' -> ByNonDep@273:27 in=UseByNonDep@277:27
+277:63-277:67  expr  'npos' -> (dependent) q=277:50 in=UseByNonDep@277:27 dep-lookup=type-member
+277:63-277:67  expr  'npos' -> ByNonDep<char>::npos@275:26 spec=UseByNonDep<char>@277:27
+277:63-277:67  expr  'npos' -> ByNonDep<char>::npos@275:26 key=base-clause:UseByNonDep@277:27<char>
+277:41-277:46  base  'Probe' -> Probe@16:44 in=UseByNonDep@277:27
+278:1-278:12  template  'UseByNonDep' -> UseByNonDep@277:27 in=nd1@278:19
+279:36-279:37  type  'T' -> T@279:17 in=TrA@279:47
+279:30-279:35  template  'Alloc' -> Alloc@23:27 in=TrA@279:47
+279:70-279:71  nns  'A' -> A@279:26 in=TrA::size_type@279:84
+279:73-279:83  type  'value_type' -> (dependent) q=279:70 in=TrA::size_type@279:84 dep-lookup=type-member
+279:73-279:83  type  'value_type' -> Alloc<unsigned char>::value_type@23:45 spec=TrA<unsigned char>@279:47
+279:73-279:83  type  'value_type' -> Alloc<unsigned long>::value_type@23:45 spec=TrA<unsigned long>@279:47
+281:24-281:25  type  'T' -> T@280:17 in=ByEarlier::size_type@281:38
+281:20-281:23  nns  'TrA' -> TrA@279:47 in=ByEarlier::size_type@281:38
+281:28-281:37  type  'size_type' -> (dependent) q=281:20 in=ByEarlier::size_type@281:38 dep-lookup=type-member
+281:28-281:37  type  'size_type' -> TrA<unsigned char>::size_type@279:84 spec=ByEarlier<unsigned char>@280:27
+281:28-281:37  type  'size_type' -> TrA<unsigned long>::size_type@279:84 spec=ByEarlier<unsigned long>@280:27
+282:16-282:25  type  'size_type' -> ByEarlier::size_type@281:38 in=ByEarlier::npos@282:26
+282:45-282:54  type  'size_type' -> ByEarlier::size_type@281:38 in=ByEarlier::npos@282:26
+284:48-284:49  type  'T' -> T@284:17 in=UseByEarlier@284:27
+284:61-284:62  type  'T' -> T@284:17 in=UseByEarlier@284:27
+284:51-284:60  nns  'ByEarlier' -> ByEarlier@280:27 in=UseByEarlier@284:27
+284:65-284:69  expr  'npos' -> (dependent) q=284:51 in=UseByEarlier@284:27 dep-lookup=type-member
+284:65-284:69  expr  'npos' -> ByEarlier<unsigned char>::npos@282:26 spec=UseByEarlier<unsigned char>@284:27
+284:65-284:69  expr  'npos' -> ByEarlier<unsigned long>::npos@282:26 spec=UseByEarlier<unsigned long>@284:27
+284:65-284:69  expr  'npos' -> ByEarlier<unsigned char>::npos@282:26 key=base-clause:UseByEarlier@284:27<unsigned char>
+284:65-284:69  expr  'npos' -> ByEarlier<unsigned long>::npos@282:26 key=base-clause:UseByEarlier@284:27<unsigned long>
+284:42-284:47  base  'Probe' -> Probe@16:44 in=UseByEarlier@284:27
+285:1-285:13  template  'UseByEarlier' -> UseByEarlier@284:27 in=e1@285:29
+286:1-286:13  template  'UseByEarlier' -> UseByEarlier@284:27 in=e2@286:29
+288:53-288:54  type  'T' -> T@288:17 in=TrAN@289:8
+288:59-288:64  template  'Alloc' -> Alloc@23:27 in=TrAN@289:8
+288:81-288:86  template  'Alloc' -> Alloc@23:27 in=TrAN@289:8
+288:39-288:43  nns  'Cond' -> Cond@14:44 in=TrAN@289:8
+288:104-288:108  type  'type' -> (dependent) q=288:39 in=TrAN@289:8 dep-lookup=type-member
+288:104-288:108  type  'type' -> Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>::type@15:66 spec=TrAN@289:8
+288:104-288:108  type  'type' -> Cond<true, Alloc<unsigned char>, Alloc<unsigned long>>::type@14:61 spec=TrAN@289:8
+288:104-288:108  type  'type' -> Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>::type@15:66 key=default:TrAN@289:8<Thrower>#1
+288:104-288:108  type  'type' -> Cond<true, Alloc<unsigned char>, Alloc<unsigned long>>::type@14:61 key=default:TrAN@289:8<NoThrow>#1
+289:32-289:33  nns  'A' -> A@288:26 in=TrAN::size_type@289:46
+289:35-289:45  type  'value_type' -> (dependent) q=289:32 in=TrAN::size_type@289:46 dep-lookup=type-member
+289:35-289:45  type  'value_type' -> Alloc<unsigned char>::value_type@23:45 spec=TrAN<NoThrow>@289:8
+289:35-289:45  type  'value_type' -> Alloc<unsigned long>::value_type@23:45 spec=TrAN<Thrower>@289:8
+291:25-291:26  type  'T' -> T@290:17 in=ByEarlierMiss::size_type@291:39
+291:20-291:24  nns  'TrAN' -> TrAN@289:8 in=ByEarlierMiss::size_type@291:39
+291:29-291:38  type  'size_type' -> (dependent) q=291:20 in=ByEarlierMiss::size_type@291:39 dep-lookup=type-member
+291:29-291:38  type  'size_type' -> TrAN<NoThrow>::size_type@289:46 spec=ByEarlierMiss<NoThrow>@290:27
+291:29-291:38  type  'size_type' -> TrAN<Thrower>::size_type@289:46 spec=ByEarlierMiss<Thrower>@290:27
+292:16-292:25  type  'size_type' -> ByEarlierMiss::size_type@291:39 in=ByEarlierMiss::npos@292:26
+292:45-292:54  type  'size_type' -> ByEarlierMiss::size_type@291:39 in=ByEarlierMiss::npos@292:26
+294:52-294:53  type  'T' -> T@294:17 in=UseByEarlierMiss@294:27
+294:69-294:70  type  'T' -> T@294:17 in=UseByEarlierMiss@294:27
+294:55-294:68  nns  'ByEarlierMiss' -> ByEarlierMiss@290:27 in=UseByEarlierMiss@294:27
+294:73-294:77  expr  'npos' -> (dependent) q=294:55 in=UseByEarlierMiss@294:27 dep-lookup=type-member
+294:73-294:77  expr  'npos' -> ByEarlierMiss<NoThrow>::npos@292:26 spec=UseByEarlierMiss<NoThrow>@294:27
+294:73-294:77  expr  'npos' -> ByEarlierMiss<Thrower>::npos@292:26 spec=UseByEarlierMiss<Thrower>@294:27
+294:73-294:77  expr  'npos' -> ByEarlierMiss<NoThrow>::npos@292:26 key=base-clause:UseByEarlierMiss@294:27<NoThrow>
+294:73-294:77  expr  'npos' -> ByEarlierMiss<Thrower>::npos@292:26 key=base-clause:UseByEarlierMiss@294:27<Thrower>
+294:46-294:51  base  'Probe' -> Probe@16:44 in=UseByEarlierMiss@294:27
+295:18-295:25  type  'Thrower' -> Thrower@17:8 in=em1@295:27
+295:1-295:17  template  'UseByEarlierMiss' -> UseByEarlierMiss@294:27 in=em1@295:27
+296:18-296:25  type  'NoThrow' -> NoThrow@18:8 in=em2@296:27
+296:1-296:17  template  'UseByEarlierMiss' -> UseByEarlierMiss@294:27 in=em2@296:27
+299:53-299:54  type  'T' -> T@299:17 in=PD@300:8
+299:39-299:43  nns  'Cond' -> Cond@14:44 in=PD@300:8
+299:90-299:94  type  'type' -> (dependent) q=299:39 in=PD@300:8 dep-lookup=type-member
+299:90-299:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=PD@300:8
+299:90-299:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=PD@300:8
+299:90-299:94  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 key=default:PD@300:8<Thrower>#1
+299:90-299:94  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 key=default:PD@300:8<NoThrow>#1
+301:39-301:40  type  'T' -> T@301:17 in=PD@301:36
+301:42-301:43  type  'U' -> U@301:26 in=PD@301:36
+301:36-301:38  spec-target  'PD' -> PD@300:8 in=PD@301:36
+301:61-301:62  type  'U' -> U@301:26 in=PD::size_type@301:63
+303:23-303:24  type  'T' -> T@302:17 in=ByPartialDefault::size_type@303:37
+303:20-303:22  nns  'PD' -> PD@300:8 in=ByPartialDefault::size_type@303:37
+303:27-303:36  type  'size_type' -> (dependent) q=303:20 in=ByPartialDefault::size_type@303:37 dep-lookup=type-member
+303:27-303:36  type  'size_type' -> PD<NoThrow>::size_type@301:63 spec=ByPartialDefault<NoThrow>@302:27
+303:27-303:36  type  'size_type' -> PD<Thrower>::size_type@301:63 spec=ByPartialDefault<Thrower>@302:27
+304:16-304:25  type  'size_type' -> ByPartialDefault::size_type@303:37 in=ByPartialDefault::npos@304:26
+304:45-304:54  type  'size_type' -> ByPartialDefault::size_type@303:37 in=ByPartialDefault::npos@304:26
+306:55-306:56  type  'T' -> T@306:17 in=UseByPartialDefault@306:27
+306:75-306:76  type  'T' -> T@306:17 in=UseByPartialDefault@306:27
+306:58-306:74  nns  'ByPartialDefault' -> ByPartialDefault@302:27 in=UseByPartialDefault@306:27
+306:79-306:83  expr  'npos' -> (dependent) q=306:58 in=UseByPartialDefault@306:27 dep-lookup=type-member
+306:79-306:83  expr  'npos' -> ByPartialDefault<NoThrow>::npos@304:26 spec=UseByPartialDefault<NoThrow>@306:27
+306:79-306:83  expr  'npos' -> ByPartialDefault<Thrower>::npos@304:26 spec=UseByPartialDefault<Thrower>@306:27
+306:79-306:83  expr  'npos' -> ByPartialDefault<NoThrow>::npos@304:26 key=base-clause:UseByPartialDefault@306:27<NoThrow>
+306:79-306:83  expr  'npos' -> ByPartialDefault<Thrower>::npos@304:26 key=base-clause:UseByPartialDefault@306:27<Thrower>
+306:49-306:54  base  'Probe' -> Probe@16:44 in=UseByPartialDefault@306:27
+307:21-307:28  type  'Thrower' -> Thrower@17:8 in=pd1@307:30
+307:1-307:20  template  'UseByPartialDefault' -> UseByPartialDefault@306:27 in=pd1@307:30
+308:21-308:28  type  'NoThrow' -> NoThrow@18:8 in=pd2@308:30
+308:1-308:20  template  'UseByPartialDefault' -> UseByPartialDefault@306:27 in=pd2@308:30
+312:43-312:44  type  'T' -> T@312:17 in=NestD@312:65
+312:39-312:42  nns  'TrD' -> TrD@227:8 in=NestD@312:65
+312:47-312:56  type  'size_type' -> (dependent) q=312:39 in=NestD@312:65 dep-lookup=type-member
+312:47-312:56  type  'size_type' -> TrD<NoThrow>::size_type@227:24 spec=NestD@312:65
+312:47-312:56  type  'size_type' -> TrD<Thrower>::size_type@227:24 spec=NestD@312:65
+312:47-312:56  type  'size_type' -> TrD<NoThrow>::size_type@227:24 key=default:NestD@312:65<NoThrow>#1
+312:47-312:56  type  'size_type' -> TrD<Thrower>::size_type@227:24 key=default:NestD@312:65<Thrower>#1
+312:81-312:82  type  'U' -> U@312:26 in=NestD::size_type@312:83
+314:26-314:27  type  'T' -> T@313:17 in=ByNestedDefault::size_type@314:40
+314:20-314:25  nns  'NestD' -> NestD@312:65 in=ByNestedDefault::size_type@314:40
+314:30-314:39  type  'size_type' -> (dependent) q=314:20 in=ByNestedDefault::size_type@314:40 dep-lookup=type-member
+314:30-314:39  type  'size_type' -> NestD<NoThrow>::size_type@312:83 spec=ByNestedDefault<NoThrow>@313:27
+314:30-314:39  type  'size_type' -> NestD<Thrower>::size_type@312:83 spec=ByNestedDefault<Thrower>@313:27
+315:16-315:25  type  'size_type' -> ByNestedDefault::size_type@314:40 in=ByNestedDefault::npos@315:26
+315:45-315:54  type  'size_type' -> ByNestedDefault::size_type@314:40 in=ByNestedDefault::npos@315:26
+317:54-317:55  type  'T' -> T@317:17 in=UseByNestedDefault@317:27
+317:73-317:74  type  'T' -> T@317:17 in=UseByNestedDefault@317:27
+317:57-317:72  nns  'ByNestedDefault' -> ByNestedDefault@313:27 in=UseByNestedDefault@317:27
+317:77-317:81  expr  'npos' -> (dependent) q=317:57 in=UseByNestedDefault@317:27 dep-lookup=type-member
+317:77-317:81  expr  'npos' -> ByNestedDefault<NoThrow>::npos@315:26 spec=UseByNestedDefault<NoThrow>@317:27
+317:77-317:81  expr  'npos' -> ByNestedDefault<Thrower>::npos@315:26 spec=UseByNestedDefault<Thrower>@317:27
+317:77-317:81  expr  'npos' -> ByNestedDefault<NoThrow>::npos@315:26 key=base-clause:UseByNestedDefault@317:27<NoThrow>
+317:77-317:81  expr  'npos' -> ByNestedDefault<Thrower>::npos@315:26 key=base-clause:UseByNestedDefault@317:27<Thrower>
+317:48-317:53  base  'Probe' -> Probe@16:44 in=UseByNestedDefault@317:27
+318:20-318:27  type  'Thrower' -> Thrower@17:8 in=nn1@318:29
+318:1-318:19  template  'UseByNestedDefault' -> UseByNestedDefault@317:27 in=nn1@318:29
+319:20-319:27  type  'NoThrow' -> NoThrow@18:8 in=nn2@319:29
+319:1-319:19  template  'UseByNestedDefault' -> UseByNestedDefault@317:27 in=nn2@319:29
+323:55-323:56  type  'U' -> U@323:19 in=OuterD::m_t@324:9
+323:41-323:45  nns  'Cond' -> Cond@14:44 in=OuterD::m_t@324:9
+323:92-323:96  type  'type' -> (dependent) q=323:41 in=OuterD::m_t@324:9 dep-lookup=type-member
+323:92-323:96  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterD<Thrower>::m_t@324:9
+323:92-323:96  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterD<NoThrow>::m_t@324:9
+323:92-323:96  type  'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1
+323:92-323:96  type  'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1
+324:15-324:16  type  'V' -> V@323:28 in=OuterD::m_t@324:9
+327:27-327:28  type  'T' -> T@326:17 in=ByMemberDefault::size_type@327:47
+327:20-327:26  nns  'OuterD' -> OuterD@322:27 in=ByMemberDefault::size_type@327:47
+327:44-327:45  type  'T' -> T@326:17 in=ByMemberDefault::size_type@327:47
+327:40-327:43  template  'm_t' -> (dependent) q=327:20 in=ByMemberDefault::size_type@327:47 dep-lookup=type-member
+327:40-327:43  template  'm_t' -> OuterD<NoThrow>::m_t@324:9 spec=ByMemberDefault<NoThrow>@326:27
+327:40-327:43  template  'm_t' -> OuterD<Thrower>::m_t@324:9 spec=ByMemberDefault<Thrower>@326:27
+328:16-328:25  type  'size_type' -> ByMemberDefault::size_type@327:47 in=ByMemberDefault::npos@328:26
+328:45-328:54  type  'size_type' -> ByMemberDefault::size_type@327:47 in=ByMemberDefault::npos@328:26
+330:54-330:55  type  'T' -> T@330:17 in=UseByMemberDefault@330:27
+330:73-330:74  type  'T' -> T@330:17 in=UseByMemberDefault@330:27
+330:57-330:72  nns  'ByMemberDefault' -> ByMemberDefault@326:27 in=UseByMemberDefault@330:27
+330:77-330:81  expr  'npos' -> (dependent) q=330:57 in=UseByMemberDefault@330:27 dep-lookup=type-member
+330:77-330:81  expr  'npos' -> ByMemberDefault<NoThrow>::npos@328:26 spec=UseByMemberDefault<NoThrow>@330:27
+330:77-330:81  expr  'npos' -> ByMemberDefault<Thrower>::npos@328:26 spec=UseByMemberDefault<Thrower>@330:27
+330:77-330:81  expr  'npos' -> ByMemberDefault<NoThrow>::npos@328:26 key=base-clause:UseByMemberDefault@330:27<NoThrow>
+330:77-330:81  expr  'npos' -> ByMemberDefault<Thrower>::npos@328:26 key=base-clause:UseByMemberDefault@330:27<Thrower>
+330:48-330:53  base  'Probe' -> Probe@16:44 in=UseByMemberDefault@330:27
+331:20-331:27  type  'Thrower' -> Thrower@17:8 in=md1@331:29
+331:1-331:19  template  'UseByMemberDefault' -> UseByMemberDefault@330:27 in=md1@331:29
+332:20-332:27  type  'NoThrow' -> NoThrow@18:8 in=md2@332:29
+332:1-332:19  template  'UseByMemberDefault' -> UseByMemberDefault@330:27 in=md2@332:29
+335:56-335:57  type  'T' -> T@335:17 in=ProvD::size_type@335:70
+335:52-335:55  nns  'TrD' -> TrD@227:8 in=ProvD::size_type@335:70
+335:60-335:69  type  'size_type' -> (dependent) q=335:52 in=ProvD::size_type@335:70 dep-lookup=type-member
+335:60-335:69  type  'size_type' -> TrD<NoThrow>::size_type@227:24 spec=ProvD<NoThrow>@335:27
+335:60-335:69  type  'size_type' -> TrD<Thrower>::size_type@227:24 spec=ProvD<Thrower>@335:27
+337:26-337:27  type  'T' -> T@336:17 in=ByForeignDefault::size_type@337:40
+337:20-337:25  nns  'ProvD' -> ProvD@335:27 in=ByForeignDefault::size_type@337:40
+337:30-337:39  type  'size_type' -> (dependent) q=337:20 in=ByForeignDefault::size_type@337:40 dep-lookup=type-member
+337:30-337:39  type  'size_type' -> ProvD<NoThrow>::size_type@335:70 spec=ByForeignDefault<NoThrow>@336:27
+337:30-337:39  type  'size_type' -> ProvD<Thrower>::size_type@335:70 spec=ByForeignDefault<Thrower>@336:27
+338:16-338:25  type  'size_type' -> ByForeignDefault::size_type@337:40 in=ByForeignDefault::npos@338:26
+338:45-338:54  type  'size_type' -> ByForeignDefault::size_type@337:40 in=ByForeignDefault::npos@338:26
+340:55-340:56  type  'T' -> T@340:17 in=UseByForeignDefault@340:27
+340:75-340:76  type  'T' -> T@340:17 in=UseByForeignDefault@340:27
+340:58-340:74  nns  'ByForeignDefault' -> ByForeignDefault@336:27 in=UseByForeignDefault@340:27
+340:79-340:83  expr  'npos' -> (dependent) q=340:58 in=UseByForeignDefault@340:27 dep-lookup=type-member
+340:79-340:83  expr  'npos' -> ByForeignDefault<NoThrow>::npos@338:26 spec=UseByForeignDefault<NoThrow>@340:27
+340:79-340:83  expr  'npos' -> ByForeignDefault<Thrower>::npos@338:26 spec=UseByForeignDefault<Thrower>@340:27
+340:79-340:83  expr  'npos' -> ByForeignDefault<NoThrow>::npos@338:26 key=base-clause:UseByForeignDefault@340:27<NoThrow>
+340:79-340:83  expr  'npos' -> ByForeignDefault<Thrower>::npos@338:26 key=base-clause:UseByForeignDefault@340:27<Thrower>
+340:49-340:54  base  'Probe' -> Probe@16:44 in=UseByForeignDefault@340:27
+341:21-341:28  type  'Thrower' -> Thrower@17:8 in=fd1@341:30
+341:1-341:20  template  'UseByForeignDefault' -> UseByForeignDefault@340:27 in=fd1@341:30
+342:21-342:28  type  'NoThrow' -> NoThrow@18:8 in=fd2@342:30
+342:1-342:20  template  'UseByForeignDefault' -> UseByForeignDefault@340:27 in=fd2@342:30
+346:30-346:31  type  'T' -> T@346:17 in=TrT@346:40
+346:54-346:55  type  'U' -> U@346:26 in=TrT::size_type@346:56
+348:24-348:25  type  'T' -> T@347:17 in=ByTrivialDefault::size_type@348:38
+348:20-348:23  nns  'TrT' -> TrT@346:40 in=ByTrivialDefault::size_type@348:38
+348:28-348:37  type  'size_type' -> (dependent) q=348:20 in=ByTrivialDefault::size_type@348:38 dep-lookup=type-member
+348:28-348:37  type  'size_type' -> TrT<unsigned char>::size_type@346:56 spec=ByTrivialDefault<unsigned char>@347:27
+348:28-348:37  type  'size_type' -> TrT<unsigned long>::size_type@346:56 spec=ByTrivialDefault<unsigned long>@347:27
+349:16-349:25  type  'size_type' -> ByTrivialDefault::size_type@348:38 in=ByTrivialDefault::npos@349:26
+349:45-349:54  type  'size_type' -> ByTrivialDefault::size_type@348:38 in=ByTrivialDefault::npos@349:26
+351:55-351:56  type  'T' -> T@351:17 in=UseByTrivialDefault@351:27
+351:75-351:76  type  'T' -> T@351:17 in=UseByTrivialDefault@351:27
+351:58-351:74  nns  'ByTrivialDefault' -> ByTrivialDefault@347:27 in=UseByTrivialDefault@351:27
+351:79-351:83  expr  'npos' -> (dependent) q=351:58 in=UseByTrivialDefault@351:27 dep-lookup=type-member
+351:79-351:83  expr  'npos' -> ByTrivialDefault<unsigned char>::npos@349:26 spec=UseByTrivialDefault<unsigned char>@351:27
+351:79-351:83  expr  'npos' -> ByTrivialDefault<unsigned long>::npos@349:26 spec=UseByTrivialDefault<unsigned long>@351:27
+351:79-351:83  expr  'npos' -> ByTrivialDefault<unsigned char>::npos@349:26 key=base-clause:UseByTrivialDefault@351:27<unsigned char>
+351:79-351:83  expr  'npos' -> ByTrivialDefault<unsigned long>::npos@349:26 key=base-clause:UseByTrivialDefault@351:27<unsigned long>
+351:49-351:54  base  'Probe' -> Probe@16:44 in=UseByTrivialDefault@351:27
+352:1-352:20  template  'UseByTrivialDefault' -> UseByTrivialDefault@351:27 in=t1@352:36
+353:1-353:20  template  'UseByTrivialDefault' -> UseByTrivialDefault@351:27 in=t2@353:36
+354:30-354:31  type  'T' -> T@354:17 in=same_t@354:39
+354:48-354:49  type  'U' -> U@354:26 in=same_t@354:39
+356:18-356:19  type  'T' -> T@355:17 in=BySameAlias::size_type@356:21
+356:11-356:17  template  'same_t' -> same_t@354:39 in=BySameAlias::size_type@356:21
+357:16-357:25  type  'size_type' -> BySameAlias::size_type@356:21 in=BySameAlias::npos@357:26
+357:45-357:54  type  'size_type' -> BySameAlias::size_type@356:21 in=BySameAlias::npos@357:26
+359:50-359:51  type  'T' -> T@359:17 in=UseBySameAlias@359:27
+359:65-359:66  type  'T' -> T@359:17 in=UseBySameAlias@359:27
+359:53-359:64  nns  'BySameAlias' -> BySameAlias@355:27 in=UseBySameAlias@359:27
+359:69-359:73  expr  'npos' -> (dependent) q=359:53 in=UseBySameAlias@359:27 dep-lookup=type-member
+359:69-359:73  expr  'npos' -> BySameAlias<unsigned char>::npos@357:26 spec=UseBySameAlias<unsigned char>@359:27
+359:69-359:73  expr  'npos' -> BySameAlias<unsigned long>::npos@357:26 spec=UseBySameAlias<unsigned long>@359:27
+359:69-359:73  expr  'npos' -> BySameAlias<unsigned char>::npos@357:26 key=base-clause:UseBySameAlias@359:27<unsigned char>
+359:69-359:73  expr  'npos' -> BySameAlias<unsigned long>::npos@357:26 key=base-clause:UseBySameAlias@359:27<unsigned long>
+359:44-359:49  base  'Probe' -> Probe@16:44 in=UseBySameAlias@359:27
+360:1-360:15  template  'UseBySameAlias' -> UseBySameAlias@359:27 in=s1@360:31
+361:1-361:15  template  'UseBySameAlias' -> UseBySameAlias@359:27 in=s2@361:31
 keys  key=alias:BTraits<Alloc<char>>::rebind_alloc@191:28<char> rows=0 unaccounted=0
 keys  key=alias:BTraits<Alloc<char>>::rebind_alloc@191:28<char> place=unplaced reason=class-definition
 keys  key=alias:BTraits<Alloc<char>>::rebind_alloc@191:28<char> root[0]=Alloc<char>
@@ -462,6 +781,44 @@ keys  key=base-clause:UseByBase@136:27<char> rows=1 unaccounted=1
 keys  key=base-clause:UseByBase@136:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseByBase@136:27<char> root[0]=Probe<char, ByBase<char>::npos>
 keys  key=base-clause:UseByBase@136:27<char> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> root[0]=Probe<NoThrow, ByDefTraits<NoThrow>::npos>
+keys  key=base-clause:UseByDefTraits@242:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> root[0]=Probe<Thrower, ByDefTraits<Thrower>::npos>
+keys  key=base-clause:UseByDefTraits@242:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByDefault@232:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefault@232:27<NoThrow> root[0]=Probe<NoThrow, ByDefault<NoThrow>::npos>
+keys  key=base-clause:UseByDefault@232:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDefault@232:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByDefault@232:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDefault@232:27<Thrower> root[0]=Probe<Thrower, ByDefault<Thrower>::npos>
+keys  key=base-clause:UseByDefault@232:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> root[0]=Probe<NoThrow, ByDfltAlias<NoThrow>::npos>
+keys  key=base-clause:UseByDfltAlias@266:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> root[0]=Probe<Thrower, ByDfltAlias<Thrower>::npos>
+keys  key=base-clause:UseByDfltAlias@266:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByEarlier@284:27<unsigned char> rows=1 unaccounted=0
+keys  key=base-clause:UseByEarlier@284:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlier@284:27<unsigned char> root[0]=Probe<unsigned char, ByEarlier<unsigned char>::npos>
+keys  key=base-clause:UseByEarlier@284:27<unsigned long> rows=1 unaccounted=0
+keys  key=base-clause:UseByEarlier@284:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlier@284:27<unsigned long> root[0]=Probe<unsigned long, ByEarlier<unsigned long>::npos>
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> root[0]=Probe<NoThrow, ByEarlierMiss<NoThrow>::npos>
+keys  key=base-clause:UseByEarlierMiss@294:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> root[0]=Probe<Thrower, ByEarlierMiss<Thrower>::npos>
+keys  key=base-clause:UseByEarlierMiss@294:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByEnum@159:27<Small> rows=1 unaccounted=1
 keys  key=base-clause:UseByEnum@159:27<Small> place=unplaced reason=class-definition
 keys  key=base-clause:UseByEnum@159:27<Small> root[0]=Probe<Small, (unsigned long)ByEnum<Small>::npos>
@@ -474,6 +831,14 @@ keys  key=base-clause:UseByForeign@169:27<Thrower> rows=1 unaccounted=1
 keys  key=base-clause:UseByForeign@169:27<Thrower> place=unplaced reason=class-definition
 keys  key=base-clause:UseByForeign@169:27<Thrower> root[0]=Probe<Thrower, ByForeign<Thrower>::npos>
 keys  key=base-clause:UseByForeign@169:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> root[0]=Probe<NoThrow, ByForeignDefault<NoThrow>::npos>
+keys  key=base-clause:UseByForeignDefault@340:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> root[0]=Probe<Thrower, ByForeignDefault<Thrower>::npos>
+keys  key=base-clause:UseByForeignDefault@340:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> rows=1 unaccounted=0
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> place=unplaced reason=class-definition
 keys  key=base-clause:UseByForeignOk@180:27<unsigned char> root[0]=Probe<unsigned char, ByForeignOk<unsigned char>::npos>
@@ -486,6 +851,14 @@ keys  key=base-clause:UseByMemberAlias@100:27<unsigned char> root[0]=Probe<unsig
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> rows=1 unaccounted=0
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> place=unplaced reason=class-definition
 keys  key=base-clause:UseByMemberAlias@100:27<unsigned long> root[0]=Probe<unsigned long, ByMemberAlias<unsigned long>::npos>
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> root[0]=Probe<NoThrow, ByMemberDefault<NoThrow>::npos>
+keys  key=base-clause:UseByMemberDefault@330:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> root[0]=Probe<Thrower, ByMemberDefault<Thrower>::npos>
+keys  key=base-clause:UseByMemberDefault@330:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> rows=1 unaccounted=1
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> place=unplaced reason=class-definition
 keys  key=base-clause:UseByMemberMiss@111:27<NoThrow> root[0]=Probe<NoThrow, ByMemberMiss<NoThrow>::npos>
@@ -519,12 +892,31 @@ keys  key=base-clause:UseByNested@218:27<Thrower> rows=1 unaccounted=1
 keys  key=base-clause:UseByNested@218:27<Thrower> place=unplaced reason=class-definition
 keys  key=base-clause:UseByNested@218:27<Thrower> root[0]=Probe<Thrower, ByNested<Thrower>::npos>
 keys  key=base-clause:UseByNested@218:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> root[0]=Probe<NoThrow, ByNestedDefault<NoThrow>::npos>
+keys  key=base-clause:UseByNestedDefault@317:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> root[0]=Probe<Thrower, ByNestedDefault<Thrower>::npos>
+keys  key=base-clause:UseByNestedDefault@317:27<Thrower> unaccounted-misses=1
+keys  key=base-clause:UseByNonDep@277:27<char> rows=1 unaccounted=0
+keys  key=base-clause:UseByNonDep@277:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByNonDep@277:27<char> root[0]=Probe<char, ByNonDep<char>::npos>
 keys  key=base-clause:UseByPartial@69:27<char *> rows=1 unaccounted=0
 keys  key=base-clause:UseByPartial@69:27<char *> place=unplaced reason=class-definition
 keys  key=base-clause:UseByPartial@69:27<char *> root[0]=Probe<char *, ByPartial<char *>::npos>
 keys  key=base-clause:UseByPartial@69:27<char> rows=1 unaccounted=0
 keys  key=base-clause:UseByPartial@69:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseByPartial@69:27<char> root[0]=Probe<char, ByPartial<char>::npos>
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> root[0]=Probe<NoThrow, ByPartialDefault<NoThrow>::npos>
+keys  key=base-clause:UseByPartialDefault@306:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> root[0]=Probe<Thrower, ByPartialDefault<Thrower>::npos>
+keys  key=base-clause:UseByPartialDefault@306:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> rows=1 unaccounted=1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> place=unplaced reason=class-definition
 keys  key=base-clause:UseByQualAlias@89:27<unsigned char> root[0]=Probe<unsigned char, ByQualAlias<unsigned char>::npos>
@@ -533,6 +925,12 @@ keys  key=base-clause:UseByQualAlias@89:27<unsigned long> rows=1 unaccounted=1
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> place=unplaced reason=class-definition
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> root[0]=Probe<unsigned long, ByQualAlias<unsigned long>::npos>
 keys  key=base-clause:UseByQualAlias@89:27<unsigned long> unaccounted-misses=1
+keys  key=base-clause:UseBySameAlias@359:27<unsigned char> rows=1 unaccounted=0
+keys  key=base-clause:UseBySameAlias@359:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySameAlias@359:27<unsigned char> root[0]=Probe<unsigned char, BySameAlias<unsigned char>::npos>
+keys  key=base-clause:UseBySameAlias@359:27<unsigned long> rows=1 unaccounted=0
+keys  key=base-clause:UseBySameAlias@359:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseBySameAlias@359:27<unsigned long> root[0]=Probe<unsigned long, BySameAlias<unsigned long>::npos>
 keys  key=base-clause:UseBySizeof@148:27<char> rows=1 unaccounted=1
 keys  key=base-clause:UseBySizeof@148:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseBySizeof@148:27<char> root[0]=Probe<char, BySizeof<char>::npos>
@@ -541,6 +939,20 @@ keys  key=base-clause:UseBySizeof@148:27<int> rows=1 unaccounted=1
 keys  key=base-clause:UseBySizeof@148:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseBySizeof@148:27<int> root[0]=Probe<int, BySizeof<int>::npos>
 keys  key=base-clause:UseBySizeof@148:27<int> unaccounted-misses=1
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> rows=1 unaccounted=0
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> place=unplaced reason=class-definition
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned char> root[0]=Probe<unsigned char, ByTrivialDefault<unsigned char>::npos>
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> rows=1 unaccounted=0
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> place=unplaced reason=class-definition
+keys  key=base-clause:UseByTrivialDefault@351:27<unsigned long> root[0]=Probe<unsigned long, ByTrivialDefault<unsigned long>::npos>
+keys  key=base-clause:UseByWrap@254:27<NoThrow> rows=1 unaccounted=1
+keys  key=base-clause:UseByWrap@254:27<NoThrow> place=unplaced reason=class-definition
+keys  key=base-clause:UseByWrap@254:27<NoThrow> root[0]=Probe<NoThrow, ByWrap<NoThrow>::npos>
+keys  key=base-clause:UseByWrap@254:27<NoThrow> unaccounted-misses=1
+keys  key=base-clause:UseByWrap@254:27<Thrower> rows=1 unaccounted=1
+keys  key=base-clause:UseByWrap@254:27<Thrower> place=unplaced reason=class-definition
+keys  key=base-clause:UseByWrap@254:27<Thrower> root[0]=Probe<Thrower, ByWrap<Thrower>::npos>
+keys  key=base-clause:UseByWrap@254:27<Thrower> unaccounted-misses=1
 keys  key=base-clause:UseStr@36:27<char> rows=1 unaccounted=0
 keys  key=base-clause:UseStr@36:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseStr@36:27<char> root[0]=Probe<char, Str<char>::npos>
@@ -553,6 +965,28 @@ keys  key=base-clause:UseStrB@204:27<char> root[0]=Probe<char, StrB<char>::npos>
 keys  key=base-clause:UseStrB@204:27<wchar_t> rows=1 unaccounted=0
 keys  key=base-clause:UseStrB@204:27<wchar_t> place=unplaced reason=class-definition
 keys  key=base-clause:UseStrB@204:27<wchar_t> root[0]=Probe<wchar_t, StrB<wchar_t>::npos>
+keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:NestD@312:65<NoThrow>#1 root[0]=typename TrD<NoThrow>::size_type
+keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:NestD@312:65<Thrower>#1 root[0]=typename TrD<Thrower>::size_type
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 unaccounted-misses=1
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:PD@300:8<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:PD@300:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
+keys  key=default:PD@300:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:PD@300:8<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:PD@300:8<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:PD@300:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
+keys  key=default:PD@300:8<Thrower>#1 unaccounted-misses=1
 keys  key=default:Str@30:47<char>#1 rows=0 unaccounted=0
 keys  key=default:Str@30:47<char>#1 place=subst:base-clause:UseStr@36:27<char>
 keys  key=default:Str@30:47<char>#1 root[0]=Alloc<char>
@@ -562,6 +996,41 @@ keys  key=default:Str@30:47<type-parameter-0-0>#1 root[0]=Alloc<T>
 keys  key=default:Str@30:47<wchar_t>#1 rows=0 unaccounted=0
 keys  key=default:Str@30:47<wchar_t>#1 place=subst:base-clause:UseStr@36:27<wchar_t>
 keys  key=default:Str@30:47<wchar_t>#1 root[0]=Alloc<wchar_t>
+keys  key=default:TrA@279:47<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:TrA@279:47<type-parameter-0-0>#1 place=written:nns@281:20
+keys  key=default:TrA@279:47<type-parameter-0-0>#1 root[0]=Alloc<T>
+keys  key=default:TrA@279:47<unsigned char>#1 rows=0 unaccounted=0
+keys  key=default:TrA@279:47<unsigned char>#1 place=unplaced reason=class-definition
+keys  key=default:TrA@279:47<unsigned char>#1 root[0]=Alloc<unsigned char>
+keys  key=default:TrA@279:47<unsigned long>#1 rows=0 unaccounted=0
+keys  key=default:TrA@279:47<unsigned long>#1 place=unplaced reason=class-definition
+keys  key=default:TrA@279:47<unsigned long>#1 root[0]=Alloc<unsigned long>
+keys  key=default:TrAN@289:8<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:TrAN@289:8<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:TrAN@289:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), Alloc<unsigned char>, Alloc<unsigned long>>::type
+keys  key=default:TrAN@289:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrAN@289:8<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:TrAN@289:8<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:TrAN@289:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), Alloc<unsigned char>, Alloc<unsigned long>>::type
+keys  key=default:TrAN@289:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:TrD@227:8<NoThrow>#1 place=subst:default:NestD@312:65<NoThrow>#1
+keys  key=default:TrD@227:8<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:TrD@227:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
+keys  key=default:TrD@227:8<NoThrow>#1 unaccounted-misses=1
+keys  key=default:TrD@227:8<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:TrD@227:8<Thrower>#1 place=subst:default:NestD@312:65<Thrower>#1
+keys  key=default:TrD@227:8<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:TrD@227:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
+keys  key=default:TrD@227:8<Thrower>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:dflt_t@261:7<NoThrow>#1 place=unplaced reason=class-definition
+keys  key=default:dflt_t@261:7<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
+keys  key=default:dflt_t@261:7<NoThrow>#1 unaccounted-misses=1
+keys  key=default:dflt_t@261:7<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:dflt_t@261:7<Thrower>#1 place=unplaced reason=class-definition
+keys  key=default:dflt_t@261:7<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
+keys  key=default:dflt_t@261:7<Thrower>#1 unaccounted-misses=1
 keys  key=partial:BTraits@189:27<Alloc<char>> rows=0 unaccounted=0
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@195:20 in=XTraits<Alloc<char>>@193:27
 keys  key=partial:BTraits@189:27<Alloc<char>> place=spec-entry:nns@196:55 in=XTraits<Alloc<char>>::rebind<char>@196:29
@@ -572,10 +1041,19 @@ keys  key=partial:BTraits@189:27<Alloc<wchar_t>> place=spec-entry:nns@195:20 in=
 keys  key=partial:BTraits@189:27<Alloc<wchar_t>> place=spec-entry:nns@196:55 in=XTraits<Alloc<wchar_t>>::rebind<wchar_t>@196:29
 keys  key=partial:BTraits@189:27<Alloc<wchar_t>> place=unplaced reason=unswept:spec-replay
 keys  key=partial:BTraits@189:27<Alloc<wchar_t>> root[0]=Alloc<wchar_t>
+keys  key=partial:Cond@15:36<false, Alloc<unsigned char>, Alloc<unsigned long>> rows=0 unaccounted=0
+keys  key=partial:Cond@15:36<false, Alloc<unsigned char>, Alloc<unsigned long>> place=subst:default:TrAN@289:8<Thrower>#1
+keys  key=partial:Cond@15:36<false, Alloc<unsigned char>, Alloc<unsigned long>> root[0]=false
+keys  key=partial:Cond@15:36<false, Alloc<unsigned char>, Alloc<unsigned long>> root[1]=Alloc<unsigned char>
+keys  key=partial:Cond@15:36<false, Alloc<unsigned char>, Alloc<unsigned long>> root[2]=Alloc<unsigned long>
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> rows=0 unaccounted=0
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=spec-entry:nns@145:20 in=BySizeof<int>@144:27
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:alias:OuterN<Thrower>::m_t@105:28<Thrower>
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:alias:nx_t@74:26<Thrower>
+keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:default:OuterD<Thrower>::m_t@324:9<Thrower>#1
+keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:default:PD@300:8<Thrower>#1
+keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:default:TrD@227:8<Thrower>#1
+keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> place=subst:default:dflt_t@261:7<Thrower>#1
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> root[0]=false
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> root[1]=unsigned char
 keys  key=partial:Cond@15:36<false, unsigned char, unsigned long> root[2]=unsigned long
@@ -584,6 +1062,18 @@ keys  key=partial:Cond@15:36<false, void, int> place=subst:partial:TrM@118:27<Th
 keys  key=partial:Cond@15:36<false, void, int> root[0]=false
 keys  key=partial:Cond@15:36<false, void, int> root[1]=void
 keys  key=partial:Cond@15:36<false, void, int> root[2]=int
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> rows=0 unaccounted=0
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> place=spec-entry:nns@303:20 in=ByPartialDefault<NoThrow>@302:27
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> root[0]=NoThrow
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> root[1]=unsigned char
+keys  key=partial:PD@301:36<NoThrow, unsigned char, void> root[2]=void
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> rows=0 unaccounted=0
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> place=spec-entry:nns@303:20 in=ByPartialDefault<Thrower>@302:27
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> root[0]=Thrower
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> root[1]=unsigned long
+keys  key=partial:PD@301:36<Thrower, unsigned long, void> root[2]=void
 keys  key=partial:Tr@64:27<char *> rows=0 unaccounted=0
 keys  key=partial:Tr@64:27<char *> place=spec-entry:nns@66:20 in=ByPartial<char *>@65:27
 keys  key=partial:Tr@64:27<char *> place=unplaced reason=unrecorded-selection
@@ -601,6 +1091,11 @@ keys  key=partial:TrM@118:27<Thrower, void> place=unplaced reason=unrecorded-sel
 keys  key=partial:TrM@118:27<Thrower, void> root[0]=Thrower
 keys  key=partial:TrM@118:27<Thrower, void> root[1]=typename Cond<noexcept(Thrower()), void, int>::type
 keys  key=partial:TrM@118:27<Thrower, void> unaccounted-misses=1
+keys  key=partial:Wrap@249:27<NoThrow, true> rows=0 unaccounted=0
+keys  key=partial:Wrap@249:27<NoThrow, true> place=spec-entry:nns@251:20 in=ByWrap<NoThrow>@250:27
+keys  key=partial:Wrap@249:27<NoThrow, true> place=unplaced reason=unrecorded-selection
+keys  key=partial:Wrap@249:27<NoThrow, true> root[0]=NoThrow
+keys  key=partial:Wrap@249:27<NoThrow, true> root[1]=true
 token-less  34:56  builtin-conversion -> (builtin) in=Str::npos@34:26 spec=Str<char>@30:47 how=builtin
 token-less  34:56  builtin-conversion -> (builtin) in=Str::npos@34:26 spec=Str<wchar_t>@30:47 how=builtin
 token-less  44:56  builtin-conversion -> (builtin) in=ByAlias::npos@44:26 spec=ByAlias<unsigned char>@42:27 how=builtin
@@ -649,3 +1144,40 @@ token-less  202:56  builtin-conversion -> (builtin) in=StrB::npos@202:26 spec=St
 token-less  216:56  builtin-conversion -> (builtin) in=ByNested::npos@216:26 spec=ByNested<NoThrow>@214:27 how=builtin
 token-less  216:56  builtin-conversion -> (builtin) in=ByNested::npos@216:26 spec=ByNested<Thrower>@214:27 how=builtin
 token-less  218:63  builtin-conversion -> (builtin) in=UseByNested@218:27 spec=UseByNested<NoThrow>@218:27 how=builtin
+token-less  230:56  builtin-conversion -> (builtin) in=ByDefault::npos@230:26 spec=ByDefault<NoThrow>@228:27 how=builtin
+token-less  230:56  builtin-conversion -> (builtin) in=ByDefault::npos@230:26 spec=ByDefault<Thrower>@228:27 how=builtin
+token-less  232:65  builtin-conversion -> (builtin) in=UseByDefault@232:27 spec=UseByDefault<NoThrow>@232:27 how=builtin
+token-less  240:56  builtin-conversion -> (builtin) in=ByDefTraits::npos@240:26 spec=ByDefTraits<NoThrow>@237:27 how=builtin
+token-less  240:56  builtin-conversion -> (builtin) in=ByDefTraits::npos@240:26 spec=ByDefTraits<Thrower>@237:27 how=builtin
+token-less  242:69  builtin-conversion -> (builtin) in=UseByDefTraits@242:27 spec=UseByDefTraits<NoThrow>@242:27 how=builtin
+token-less  252:56  builtin-conversion -> (builtin) in=ByWrap::npos@252:26 spec=ByWrap<NoThrow>@250:27 how=builtin
+token-less  252:56  builtin-conversion -> (builtin) in=ByWrap::npos@252:26 spec=ByWrap<Thrower>@250:27 how=builtin
+token-less  254:59  builtin-conversion -> (builtin) in=UseByWrap@254:27 spec=UseByWrap<NoThrow>@254:27 how=builtin
+token-less  264:56  builtin-conversion -> (builtin) in=ByDfltAlias::npos@264:26 spec=ByDfltAlias<NoThrow>@262:27 how=builtin
+token-less  264:56  builtin-conversion -> (builtin) in=ByDfltAlias::npos@264:26 spec=ByDfltAlias<Thrower>@262:27 how=builtin
+token-less  266:69  builtin-conversion -> (builtin) in=UseByDfltAlias@266:27 spec=UseByDfltAlias<NoThrow>@266:27 how=builtin
+token-less  275:56  builtin-conversion -> (builtin) in=ByNonDep::npos@275:26 spec=ByNonDep<char>@273:27 how=builtin
+token-less  282:56  builtin-conversion -> (builtin) in=ByEarlier::npos@282:26 spec=ByEarlier<unsigned char>@280:27 how=builtin
+token-less  282:56  builtin-conversion -> (builtin) in=ByEarlier::npos@282:26 spec=ByEarlier<unsigned long>@280:27 how=builtin
+token-less  284:65  builtin-conversion -> (builtin) in=UseByEarlier@284:27 spec=UseByEarlier<unsigned char>@284:27 how=builtin
+token-less  292:56  builtin-conversion -> (builtin) in=ByEarlierMiss::npos@292:26 spec=ByEarlierMiss<NoThrow>@290:27 how=builtin
+token-less  292:56  builtin-conversion -> (builtin) in=ByEarlierMiss::npos@292:26 spec=ByEarlierMiss<Thrower>@290:27 how=builtin
+token-less  294:73  builtin-conversion -> (builtin) in=UseByEarlierMiss@294:27 spec=UseByEarlierMiss<NoThrow>@294:27 how=builtin
+token-less  304:56  builtin-conversion -> (builtin) in=ByPartialDefault::npos@304:26 spec=ByPartialDefault<NoThrow>@302:27 how=builtin
+token-less  304:56  builtin-conversion -> (builtin) in=ByPartialDefault::npos@304:26 spec=ByPartialDefault<Thrower>@302:27 how=builtin
+token-less  306:79  builtin-conversion -> (builtin) in=UseByPartialDefault@306:27 spec=UseByPartialDefault<NoThrow>@306:27 how=builtin
+token-less  315:56  builtin-conversion -> (builtin) in=ByNestedDefault::npos@315:26 spec=ByNestedDefault<NoThrow>@313:27 how=builtin
+token-less  315:56  builtin-conversion -> (builtin) in=ByNestedDefault::npos@315:26 spec=ByNestedDefault<Thrower>@313:27 how=builtin
+token-less  317:77  builtin-conversion -> (builtin) in=UseByNestedDefault@317:27 spec=UseByNestedDefault<NoThrow>@317:27 how=builtin
+token-less  328:56  builtin-conversion -> (builtin) in=ByMemberDefault::npos@328:26 spec=ByMemberDefault<NoThrow>@326:27 how=builtin
+token-less  328:56  builtin-conversion -> (builtin) in=ByMemberDefault::npos@328:26 spec=ByMemberDefault<Thrower>@326:27 how=builtin
+token-less  330:77  builtin-conversion -> (builtin) in=UseByMemberDefault@330:27 spec=UseByMemberDefault<NoThrow>@330:27 how=builtin
+token-less  338:56  builtin-conversion -> (builtin) in=ByForeignDefault::npos@338:26 spec=ByForeignDefault<NoThrow>@336:27 how=builtin
+token-less  338:56  builtin-conversion -> (builtin) in=ByForeignDefault::npos@338:26 spec=ByForeignDefault<Thrower>@336:27 how=builtin
+token-less  340:79  builtin-conversion -> (builtin) in=UseByForeignDefault@340:27 spec=UseByForeignDefault<NoThrow>@340:27 how=builtin
+token-less  349:56  builtin-conversion -> (builtin) in=ByTrivialDefault::npos@349:26 spec=ByTrivialDefault<unsigned char>@347:27 how=builtin
+token-less  349:56  builtin-conversion -> (builtin) in=ByTrivialDefault::npos@349:26 spec=ByTrivialDefault<unsigned long>@347:27 how=builtin
+token-less  351:79  builtin-conversion -> (builtin) in=UseByTrivialDefault@351:27 spec=UseByTrivialDefault<unsigned char>@351:27 how=builtin
+token-less  357:56  builtin-conversion -> (builtin) in=BySameAlias::npos@357:26 spec=BySameAlias<unsigned char>@355:27 how=builtin
+token-less  357:56  builtin-conversion -> (builtin) in=BySameAlias::npos@357:26 spec=BySameAlias<unsigned long>@355:27 how=builtin
+token-less  359:69  builtin-conversion -> (builtin) in=UseBySameAlias@359:27 spec=UseBySameAlias<unsigned char>@359:27 how=builtin
