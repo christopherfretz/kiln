@@ -2294,10 +2294,10 @@ impl Sema<'_, '_> {
                 );
             }
 
-            // Selection-place attempt links (§18.14.12, WP-4790): bidirectional
-            // consistency, liveness, kind restriction, and completeness.
+            // Selection-place links (§18.14.12, WP-4790; every key kind since
+            // WP-4981): bidirectional consistency, liveness, and completeness.
             let attempt_places = wr.subst_attempt_places(id);
-            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            {
                 for &place in attempt_places {
                     if !wr.is_selection_place_live(place) {
                         emit_err(
@@ -2359,28 +2359,6 @@ impl Sema<'_, '_> {
                         ),
                     );
                 }
-            } else {
-                if !attempt_places.is_empty() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
-                            id.index(),
-                            k.kind,
-                            attempt_places.len()
-                        ),
-                    );
-                }
-                if wr.subst_place_incomplete(id).is_some() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly carries PLACE_INCOMPLETE",
-                            id.index(),
-                            k.kind
-                        ),
-                    );
-                }
             }
 
             let Some(stored) = k.unaccounted() else {
@@ -2389,7 +2367,15 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(
+                        k.kind,
+                        SubstKind::PartialMatch
+                            | SubstKind::BaseClause
+                            | SubstKind::VarInit
+                            | SubstKind::ConstexprBody
+                    )
+                {
                     emit_err(
                         at,
                         format!(
@@ -2720,6 +2706,31 @@ impl Sema<'_, '_> {
         }
         self.verify_partial_match_miss_consistency();
         self.verify_failed_attempt_evidence();
+        self.verify_dropped_attempts();
+    }
+
+    /// WP-4979: a failed function template deduction or partial
+    /// specialization match whose scope buffered evidence and whose key was
+    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// the key whose answer depended on it. One that did neither is lost: no
+    /// key, no miss on an enclosing key, and the unit's keys still claim to be
+    /// complete.
+    fn verify_dropped_attempts(&self) {
+        let Some(dropped) = &self.key_scopes.dropped_attempts else { return };
+        let sm = self.diags.sm();
+        for d in dropped {
+            let name = self.decl_name(d.template);
+            let what = match d.kind {
+                kiln_ast::written_refs::SubstKind::PartialMatch => "partial specialization match",
+                _ => "deduction",
+            };
+            let msg = format!(
+                "failed {what} attempt of '{name}' buffered evidence but committed no key and charged no enclosing key"
+            );
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// WP-4670 PR 5 verifier checks for discarded attempts:
@@ -3522,28 +3533,42 @@ impl Sema<'_, '_> {
 
     /// True when unqualified member lookup of `entity` (found as `found`) in
     /// the current enclosing class scope(s) cannot be affected by a dependent
-    /// base (`[class.member.lookup]/2`, WP-4789).
+    /// base (`[class.member.lookup]/2`, `[basic.lookup.unqual]`, WP-4789,
+    /// WP-5028).
     fn implicit_member_lookup_final(&self, entity: DeclId, found: Option<DeclId>) -> bool {
         let seen = found.unwrap_or(entity);
-        let mut cur = self.this_class().map(|(_, c)| c).or(Some(self.ctx));
+        let parent = self.ast.semantic_parent(seen);
+        let not_unresolved_using =
+            self.kind_of(self.ast.strip_shadow(entity)) != DeclKind::UnresolvedUsingValue;
+        let mut cur = match self.this_class().map(|(_, c)| c) {
+            Some(tc) if !self.encloses(tc, self.ctx) => Some(tc),
+            _ => Some(self.ctx),
+        };
         for _ in 0..64 {
-            let Some(c) = cur else { break };
+            let Some(c) = cur else { return true };
             if crate::overload::adl::is_class_kind(self.kind_of(c)) {
                 let def = self.ast.definition(c).unwrap_or(c);
                 if !self.member_lookup_final(def, &[entity], &[seen]) {
                     return false;
                 }
-                if self
-                    .ast
-                    .semantic_parent(seen)
-                    .is_some_and(|p| self.ast.first(p) == self.ast.first(def))
+                // Unqualified lookup stops at the first enclosing class whose
+                // lookup (own members or non-dependent bases) finds `seen`.
+                // `member_lookup_final` already ensured `def` either has no
+                // dependent base at all or declares `seen` directly (not via
+                // an unresolved using-declaration), so matching `def` or a
+                // base of `def` cannot bypass any dependent base.
+                if not_unresolved_using
+                    && parent.is_some_and(|p| {
+                        self.ast.first(p) == self.ast.first(def)
+                            || crate::conv::bases::is_derived_from(self, def, p)
+                    })
                 {
                     return true;
                 }
             }
             cur = self.ast.decls.get(c).ctx();
         }
-        true
+        false
     }
 
     /// True when any enclosing class context has a dependent base (used for
@@ -5275,6 +5300,19 @@ impl Sema<'_, '_> {
             self.written_walk_prov.unconfirmed_tid_routes.remove(&u);
         }
         let same_key = self.winner_lookup_key(old) == self.winner_lookup_key(new);
+        // Unqualified class-member template-ids need no route refresh here
+        // (WP-4974): `old` and `new` come from the same unqualified
+        // `lookup_in_class_unqual` scope, so `note_function_name_routes`
+        // already attached the identical `implicit_member_entry_routes` set
+        // for `(old, old_found)` (same name, class context, and
+        // `semantic_parent` of `found`); class-template pattern members stay
+        // unresolved until instantiation (WP-4971) and dispatch to
+        // `repoint_written_spec` above. A member found in a non-dependent
+        // base of a class template (or through a using-declaration naming
+        // one) is resolved early and reaches this parse-time path too; the
+        // refresh stays redundant there because `old` and `new` come from
+        // the same lookup stop (`implicit_member_lookup_final` gives the
+        // same answer for both).
         if let Some(name) = self.unqualified_function_name(&r, new) {
             if same_key && self.ast.written_refs.routes_complete(id) {
                 return;
@@ -5285,16 +5323,6 @@ impl Sema<'_, '_> {
                 .and_then(|c| c.routes)
                 .unwrap_or_else(|| self.ast.written_refs.intern_routes(&[name], &[], 0));
             self.ast.written_refs.set_routes(id, set);
-        } else if r.role == RefRole::Expr
-            && r.qualifier.link() == QualLink::None
-            && r.flags & REF_MEMBER == 0
-            && self.is_class_member_fn(new)
-        {
-            let name = self.ast.decls.get(self.winner_lookup_key(new)).name();
-            if name != DeclName::EMPTY {
-                let rs = self.implicit_member_entry_routes(new, r.found, name);
-                self.ast.written_refs.set_routes(id, rs);
-            }
         } else if self.written_namespace_qualifier(id, &r).is_some() && !same_key {
             let udir =
                 ule.and_then(|u| self.qualified_written_udir(&r, u, true)).unwrap_or_default();

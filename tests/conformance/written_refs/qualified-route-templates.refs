@@ -23,12 +23,12 @@
 23:59-23:64  expr  'exact' def=source::exact@6:23 found=front::exact@14:15
 23:59-23:64  expr  'exact' -> source::exact<int>@5:23 found=front::exact@14:15 spec=dependent_call<int>@23:23 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15)
 23:65-23:66  expr  't' -> t@23:40 in=dependent_call@23:23
-24:14-24:28  spec-target  'dependent_call' -> dependent_call@23:23 in=(tu)
+24:14-24:28  spec-target  'dependent_call' -> dependent_call@23:23 in=dependent_call<int>@23:23
 25:50-25:51  nns  'T' -> T@25:16 in=dependent_class@25:23
 25:53-25:58  expr  'value' -> (dependent) q=25:50 in=dependent_class@25:23 dep-lookup=type-member
 25:53-25:58  expr  'value' -> Holder::value@26:38 spec=dependent_class<Holder>@25:23
-27:30-27:36  type  'Holder' -> Holder@26:8 in=(tu)
-27:14-27:29  spec-target  'dependent_class' -> dependent_class@25:23 in=(tu)
+27:30-27:36  type  'Holder' -> Holder@26:8 in=dependent_class<Holder>@25:23
+27:14-27:29  spec-target  'dependent_class' -> dependent_class@25:23 in=dependent_class<Holder>@25:23
 36:8-36:13  nns  'owned' -> owned@29:11 in=owned::Value@36:15 routes=ord(::->owned@29:11)
 36:15-36:20  redecl  'Value' -> owned::Value@31:8 q=36:8 in=owned::Value@36:15 routes=qual(owned@29:11,steps=inline:owned::v1@30:18->owned::Value@31:8)
 37:5-37:10  nns  'owned' -> owned@29:11 in=owned::variable@37:12 routes=ord(::->owned@29:11)
@@ -43,5 +43,5 @@
 39:60-39:65  expr  'exact' def=source::exact@5:23 found=front::exact@14:15
 39:60-39:65  expr  'exact' def=source::exact@6:23 found=front::exact@14:15
 39:60-39:65  expr  'exact' -> source::exact<const int>@5:23 found=front::exact@14:15 spec=explicit_dependent<Holder>@39:23 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15)
-40:33-40:39  type  'Holder' -> Holder@26:8 in=(tu)
-40:14-40:32  spec-target  'explicit_dependent' -> explicit_dependent@39:23 in=(tu)
+40:33-40:39  type  'Holder' -> Holder@26:8 in=explicit_dependent<Holder>@39:23
+40:14-40:32  spec-target  'explicit_dependent' -> explicit_dependent@39:23 in=explicit_dependent<Holder>@39:23

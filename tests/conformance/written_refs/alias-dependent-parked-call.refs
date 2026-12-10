@@ -78,16 +78,23 @@
 101:21-101:27  nns  'UseAdl' -> UseAdl@96:8 in=ConcreteAdl@101:7
 101:39-101:40  type  'R' -> UseAdl<ns::Item>::R@97:9 q=101:21 in=ConcreteAdl@101:7
 keys  key=alias:AdlCheck@69:7<ns::Item> rows=2 unaccounted=0
+keys  key=alias:AdlCheck@69:7<ns::Item> place=unplaced reason=class-definition
 keys  key=alias:AdlCheck@69:7<ns::Item> root[0]=decltype(probe(declval<ns::Item &>()))
 keys  key=alias:GenerateCheck@48:7<ConcreteSeq> rows=2 unaccounted=0
+keys  key=alias:GenerateCheck@48:7<ConcreteSeq> place=subst:default:IfSeedSeq@52:7<ConcreteSeq, int>#2
 keys  key=alias:GenerateCheck@48:7<ConcreteSeq> root[0]=decltype(declval<ConcreteSeq &>().generate(declval<int *>(), declval<int *>()))
 keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 rows=0 unaccounted=0
+keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 place=written:template@91:3
 keys  key=default:IfMixed@60:7<type-parameter-0-0, Fixed>#2 root[0]=MixedCheck<T, Fixed>
 keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 rows=0 unaccounted=0
+keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 place=written:template@100:22
 keys  key=default:IfSeedSeq@52:7<ConcreteSeq, int>#2 root[0]=GenerateCheck<ConcreteSeq>
 keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 rows=0 unaccounted=0
+keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 place=written:template@90:3
 keys  key=default:IfSeedSeq@52:7<type-parameter-0-0, int>#2 root[0]=GenerateCheck<T>
 keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 rows=0 unaccounted=0
+keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 place=written:template@85:14
 keys  key=default:Owner::Holder@82:10<type-parameter-1-0>#1 root[0]=Owner::PickCheck<U>
 keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 place=written:template@92:3
 keys  key=default:Wrapper@66:8<type-parameter-0-0>#1 root[0]=ForwardRef<T>

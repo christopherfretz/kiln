@@ -58,12 +58,14 @@ macro_rules! record_methods {
     };
 }
 
+mod carried;
 mod carry;
 mod fates;
 mod lazy;
 mod shadow;
 mod stage3;
 mod written;
+pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
 pub use fates::{Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
@@ -83,6 +85,14 @@ impl DefIx {
     /// The index.
     pub fn index(self) -> usize {
         self.0 as usize
+    }
+
+    /// The definition at position `i` of [`PpRecord::defs`].
+    ///
+    /// # Panics
+    /// If `i` does not fit in a `u32`.
+    pub fn from_index(i: usize) -> DefIx {
+        DefIx(u32::try_from(i).expect("a definition index"))
     }
 }
 
@@ -1154,9 +1164,10 @@ pub struct Use {
 pub enum ParamUse {
     /// Substituted (pre-expanded).
     Plain,
-    /// Operand of `#` (or inside `#__VA_OPT__( )`).
+    /// Operand of `#`, or a non-paste parameter inside `#__VA_OPT__( )`.
     Stringized,
-    /// Next to a `##` paste operator (substituted unexpanded).
+    /// Next to a `##` paste operator (substituted unexpanded, including inside
+    /// `#__VA_OPT__( )`).
     PasteOperand,
 }
 
@@ -1634,6 +1645,9 @@ record_methods! {
                 | RecordFlags::SHADOW_INCOMPLETE.0)
                 == 0
         );
+        if f.0 & RecordFlags::RESTORED.0 != 0 {
+            self.fates.restored_other();
+        }
         self.flags.insert(f);
     }
 
@@ -1647,6 +1661,9 @@ record_methods! {
             && f & (RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0) != 0
         {
             f |= RecordFlags::SHADOW_INCOMPLETE.0;
+        }
+        if f & RecordFlags::RESTORED.0 != 0 {
+            self.fates.restored_other();
         }
         let was = self.flags.get();
         self.flags.set(RecordFlags(was.0 | f));

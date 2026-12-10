@@ -90,6 +90,9 @@ pub(crate) struct KindStats {
     pub reason_deleg_default: u64,
     pub reason_deleg_nttp: u64,
     pub reason_deleg_attempt: u64,
+    pub reason_deleg_base: u64,
+    pub reason_deleg_var_init: u64,
+    pub reason_deleg_constexpr_body: u64,
     pub reason_ttp_head: u64,
     pub reason_nttp_type: u64,
     pub reason_reach_short: u64,
@@ -128,6 +131,10 @@ pub(crate) struct CensusReport {
     /// Counts of `PLACE_INCOMPLETE` keys grouped by reason label
     /// (`unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
     pub place_incomplete_by_reason: BTreeMap<String, u64>,
+    /// Counts of `PLACE_INCOMPLETE` keys of another kind than an attempt
+    /// (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType`; WP-4981), grouped
+    /// by `<kind> <reason>`. Reported by the keys sweep, not ratcheted.
+    pub subst_place_incomplete: BTreeMap<String, u64>,
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
     pub kinds: BTreeMap<String, KindStats>,
@@ -800,6 +807,14 @@ impl CensusReport {
                 *self.place_incomplete_by_reason.entry(reason.to_owned()).or_default() += n;
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-subst-place-incomplete ")
+                && let Some((kind_reason, count)) = rest.rsplit_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.subst_place_incomplete.entry(kind_reason.to_owned()).or_default() += n;
+                continue;
+            }
             if let Some(count) = line.strip_prefix("census-written-rows-under-declared-performer ")
             {
                 self.written_rows_under_declared_performer += count.parse::<u64>().unwrap_or(0);
@@ -851,6 +866,11 @@ impl CensusReport {
                     "unlinked_default" => unlinked_default = v.parse().unwrap_or(0),
                     "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
                     "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
+                    "unlinked_base" => attempt.reason_deleg_base = v.parse().unwrap_or(0),
+                    "unlinked_var_init" => attempt.reason_deleg_var_init = v.parse().unwrap_or(0),
+                    "unlinked_constexpr_body" => {
+                        attempt.reason_deleg_constexpr_body = v.parse().unwrap_or(0);
+                    }
                     "failed" => attempt.failed = v.parse().unwrap_or(0),
                     "rejected" => attempt.rejected = v.parse().unwrap_or(0),
                     "diverged" => attempt.diverged = v.parse().unwrap_or(0),
@@ -881,6 +901,9 @@ impl CensusReport {
             st.reason_deleg_default += unlinked_default;
             st.reason_deleg_nttp += unlinked_nttp;
             st.reason_deleg_attempt += attempt.reason_deleg_attempt;
+            st.reason_deleg_base += attempt.reason_deleg_base;
+            st.reason_deleg_var_init += attempt.reason_deleg_var_init;
+            st.reason_deleg_constexpr_body += attempt.reason_deleg_constexpr_body;
             st.failed += attempt.failed;
             st.rejected += attempt.rejected;
             st.diverged += attempt.diverged;
@@ -993,6 +1016,16 @@ impl CensusReport {
             }
             if st.reason_deleg_attempt != 0 {
                 let _ = write!(out, "  delegation:attempt {}", st.reason_deleg_attempt);
+            }
+            if st.reason_deleg_base != 0 {
+                let _ = write!(out, "  delegation:base-clause {}", st.reason_deleg_base);
+            }
+            if st.reason_deleg_var_init != 0 {
+                let _ = write!(out, "  delegation:var-init {}", st.reason_deleg_var_init);
+            }
+            if st.reason_deleg_constexpr_body != 0 {
+                let _ =
+                    write!(out, "  delegation:constexpr-body {}", st.reason_deleg_constexpr_body);
             }
             out.push('\n');
             let _ = write!(
@@ -1242,6 +1275,9 @@ impl CensusReport {
                         "delegation:default" => st.reason_deleg_default = v,
                         "delegation:nttp" => st.reason_deleg_nttp = v,
                         "delegation:attempt" => st.reason_deleg_attempt = v,
+                        "delegation:base-clause" => st.reason_deleg_base = v,
+                        "delegation:var-init" => st.reason_deleg_var_init = v,
+                        "delegation:constexpr-body" => st.reason_deleg_constexpr_body = v,
                         "ttp-head" => st.reason_ttp_head = v,
                         "nttp-type" => st.reason_nttp_type = v,
                         "reach-short" => st.reason_reach_short = v,
@@ -1335,6 +1371,13 @@ impl CensusReport {
                 ("delegation:default", got.reason_deleg_default, base.reason_deleg_default),
                 ("delegation:nttp", got.reason_deleg_nttp, base.reason_deleg_nttp),
                 ("delegation:attempt", got.reason_deleg_attempt, base.reason_deleg_attempt),
+                ("delegation:base-clause", got.reason_deleg_base, base.reason_deleg_base),
+                ("delegation:var-init", got.reason_deleg_var_init, base.reason_deleg_var_init),
+                (
+                    "delegation:constexpr-body",
+                    got.reason_deleg_constexpr_body,
+                    base.reason_deleg_constexpr_body,
+                ),
                 ("diverged", got.diverged, base.diverged),
                 ("ttp-head", got.reason_ttp_head, base.reason_ttp_head),
                 ("nttp-type", got.reason_nttp_type, base.reason_nttp_type),
@@ -2656,9 +2699,15 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             "census-place-incomplete unswept:spec-replay 17\n\
              census-place-incomplete unswept:hook 2\n\
              census-place-incomplete unrecorded-selection 729\n\
+             census-subst-place-incomplete alias unswept:spec-replay 5\n\
+             census-subst-place-incomplete default class-definition 3\n\
              census-written-rows-under-declared-performer 58\n",
         );
         assert_eq!(rep.place_incomplete_by_reason.get("unswept:spec-replay"), Some(&17));
+        // Other key kinds (WP-4981) are counted apart, outside the ratchet.
+        assert_eq!(rep.subst_place_incomplete.get("alias unswept:spec-replay"), Some(&5));
+        assert_eq!(rep.subst_place_incomplete.get("default class-definition"), Some(&3));
+        assert_eq!(rep.place_incomplete_by_reason.get("class-definition"), None);
         assert_eq!(rep.place_incomplete_by_reason.get("unswept:hook"), Some(&2));
         assert_eq!(rep.place_incomplete_by_reason.get("unrecorded-selection"), Some(&729));
         assert_eq!(rep.written_rows_under_declared_performer, 58);
