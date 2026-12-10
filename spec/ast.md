@@ -13206,7 +13206,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   conversion it computes (an object argument's type included); the class, the lexical class (a friend)
   and the return type of every function it considers as a candidate; every class whose completion it
   requests, whose bases it queries, or whose special members or definition bits it reads (an aggregate's
-  class included); and the associated classes of an argument-dependent lookup, whose friends it reads.
+  class included); every class whose scope it enters to check a constraint or instantiate a member
+  (enclosing classes included); the class whose converting constructors decide when a non-dependent
+  parameter's conversion is checked; and the associated classes of an argument-dependent lookup, whose
+  friends it reads.
   References, pointers, arrays, member pointers and function types are looked through, template
   arguments are not, and dependent types are skipped. At its end each read class that has a definition
   is linked as a completion of the holder (as a requested completion is) and charges when its subobject
@@ -13221,7 +13224,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   written-reference verification a build with debug assertions also audits each evaluation: a class
   definition it looked up outside the subobject closure of its read set, outside the classes being
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
-  charges. Every class is walked, an
+  charges; lookups that read no class contents (naming a specialization, attribution hints, route and
+  digest bookkeeping) are not audited. Every class is walked, an
   implicit instantiation included: its own entity extent does not summarize a non-template class or an
   explicit specialization it is built on, whose completion extent opened after its fields' classes were
   complete. The walk is memoized per class for the unit, and its answer is a function of the class's

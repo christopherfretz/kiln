@@ -13,18 +13,21 @@
    recording holders only: Key(index, serial), Extent(serial), Attempt(serial, in_default); serials never repeat). The node is proved
    iff the stamp equals the current holder, which already got every event (X1). The VarInit/ConstexprBody closing proof accepts a
    T1/T2 node stamped Key(that scope). Cleared when no holder is open; never spans a PCH prefix or BMI.
- M2 read set (WP-5055): a scope around the evaluation in `eval_type_trait` records each class it reads: operands (G0); both types
-   of every implicit conversion and the object type (G1); each candidate's class, lexical class and return type (G2, at
-   `add_candidate`, `add_conversion_candidate` and `Sema::new_candidate`, the only way to make a candidate); ADL's associated classes
-   (G3); every requested completion (G4, `link_completion`), base query (G5, `complete_class` / `defined_class`), special member or
-   definition-bit read (G6, `class_def`, `select_special`) and aggregate class (G7). Refs, cv, pointers, arrays, member pointers and
-   function types are peeled; template arguments are not entered. At the end each read class with a definition is linked
-   (`link_completion`: X3 on its own bit, R3 partial-match keys) and walked: it charges if `extent_miss` holds it or any subobject
-   class (bases, fields, arrays peeled; every class incl. implicit instantiations), past height 16, or at an unwalkable one (incl. a
-   definition being completed with no open extent of its own). Walks memoized per class (pure in subobjects + `extent_miss`; none
-   under an open extent; a memoized clean class entering `extent_miss` drops all clean answers). A class no instantiation extent
-   covers completes in a completion extent (misses → `extent_miss`). Debug builds under verification audit each evaluation: a
-   class definition looked up outside the read set's subobject closure, the classes being defined and the extents it opened charges.
+ M2 read set (WP-5055): a scope around the evaluation in `eval_type_trait` records each class it reads: operands (G0); both
+   types of every implicit conversion and the object type (G1); each candidate's class, lexical class and return type (G2, at
+   `add_candidate`, `add_conversion_candidate` and `Sema::new_candidate`, the only way to make a candidate); ADL's associated
+   classes (G3); every requested completion (G4, `link_completion`), base query (G5, `complete_class` / `defined_class`),
+   special member or definition-bit read (G6, `class_def`, `select_special`), aggregate class (G7), every class scope
+   `enter_inst_context` enters (G8: constraint checks and member instantiations, enclosing classes included) and the PR99599
+   converting-constructor test (G9). Refs, cv, pointers, arrays, member pointers and function types are peeled; template
+   arguments are not entered. At the end each read class with a definition is linked (`link_completion`: X3 on its own bit, R3
+   partial-match keys) and walked: it charges if `extent_miss` holds it or any subobject class (bases, fields, arrays peeled;
+   every class incl. implicit instantiations), past height 16, or at an unwalkable one (incl. a definition being completed
+   with no open extent of its own). Walks memoized per class (pure in subobjects + `extent_miss`; none under an open extent; a
+   memoized clean class entering `extent_miss` drops all clean answers). A class no instantiation extent covers completes in a
+   completion extent (misses → `extent_miss`). Debug builds under verification audit each evaluation: a class definition
+   looked up outside the read set's subobject closure, the classes being defined and the extents it opened charges (identity
+   and bookkeeping lookups run under `audit_quiet`).
  M3 lazy member extents: `begin_member_extent`/`end_member_extent` around member facts computed lazily outside the class extent:
    `declare_implicit`, inheriting ctors, out-of-line defaulted `==`/`<=>` deletedness (Declaration: `extent_miss`), implicit/defaulted
    exception specs (`implicit_nothrow`, `resolve_cmp_exc`; ExceptionSpec: new `exc_spec_miss`, carried in PCH (302) and BMI (194)).
