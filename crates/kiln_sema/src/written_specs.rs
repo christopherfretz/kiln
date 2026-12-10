@@ -2926,6 +2926,12 @@ impl Sema<'_, '_> {
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
         let found = found.filter(|&d| Some(d) != entity);
+        // A member being instantiated reads the base-specifier choices of
+        // a class it looks a name up in when the name is found in a base
+        // (spec/ast.md §18.14.11).
+        if let (Some(e), Some(nc)) = (entity, naming_class) {
+            self.note_base_set_lookup(e, nc);
+        }
         if keys.spec.is_none() && keys.key.is_none() {
             let concrete = entity.is_some() || builtin;
             if concrete && self.has_covered_written_row(w, entity, found, builtin) {

@@ -1011,10 +1011,14 @@ pub(crate) struct KeyScopes {
     /// member ([`Sema::note_sibling_named`]). Transient.
     member_extent_marks: Vec<u32>,
     /// The members of instantiated classes whose own declaration extent
-    /// missed, other than member alias templates and members of a
-    /// dependent context (which are in `extent_miss`, carried). Read only
-    /// while the class is being instantiated, by its later members, so
-    /// never carried. Transient.
+    /// missed, other than member alias templates, member typedefs and
+    /// members of a dependent context (which are in `extent_miss`,
+    /// carried): static data members, functions, enumerators, fields and
+    /// member classes. Read by [`Sema::note_sibling_named`] whenever a
+    /// member being instantiated in this unit names one: a later sibling,
+    /// or a member of a nested class instantiated later. Not carried: a
+    /// member's miss is observed by its class's instantiation extent, so
+    /// the class itself is in `extent_miss`, which is. Transient.
     member_miss: FxHashSet<DeclId>,
     /// `extents.len()` at the start of each audited trait read scope
     /// (WP-5055 §3.5; verifier-only, debug builds).
@@ -5164,14 +5168,18 @@ impl Sema<'_, '_> {
     }
 
     /// Records that member `d`'s own declaration extent missed: a member
-    /// alias template (read by its alias keys, at any later point) and a
-    /// member of a dependent context (read by the instantiations of its
-    /// class) in `extent_miss`, which is carried; any other member in the
-    /// transient set its later siblings read.
+    /// alias template (read by its alias keys, at any later point), a
+    /// member typedef (read by every member that names it, a nested
+    /// class's included, whenever that is instantiated) and a member of a
+    /// dependent context (read by the instantiations of its class) in
+    /// `extent_miss`, which is carried; any other member in the transient
+    /// `member_miss` (`KeyScopes::member_miss`).
     fn note_member_miss(&mut self, d: DeclId) {
         let d = self.ast.first(d);
-        if self.kind_of(d) == DeclKind::TypeAliasTemplate
-            || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+        if matches!(
+            self.kind_of(d),
+            DeclKind::TypeAliasTemplate | DeclKind::TypeAlias | DeclKind::Typedef
+        ) || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
         {
             let _ = self.insert_extent_miss(d);
         } else {
@@ -5193,6 +5201,106 @@ impl Sema<'_, '_> {
         if self.key_scopes.member_miss.contains(&x) || self.templ.extent_miss.contains(&x) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
+    }
+
+    /// A member being instantiated looks up `entity` in class `naming`
+    /// and finds it in `naming`'s base set (spec/ast.md §18.14.11): the
+    /// lookup reads which bases the class has, so the member reads every
+    /// dependent base-specifier choice of the class and of its bases. When
+    /// one of those choices is not fully keyed (its `BaseClause` key has an
+    /// unaccounted miss, or none was committed for an impure base-clause),
+    /// the member's own extent misses. A lookup that stays in the class,
+    /// or a class whose base-clauses are pure, reads no choice. Only while
+    /// a per-member extent is the innermost extent, at its own
+    /// instantiation depth.
+    pub(crate) fn note_base_set_lookup(&mut self, entity: DeclId, naming: DeclId) {
+        // The member's own substitution, not an instantiation it starts
+        // (that class's lookups are its own, and its `BaseClause` key holds
+        // its choices).
+        if self.key_scopes.member_extent_marks.last().copied()
+            != Some(self.key_scopes.extents.len() as u32)
+            || self.key_scopes.extents.last().map(|e| e.depth) != Some(self.inst.stack.len() as u32)
+            || !matches!(
+                self.kind_of(naming),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+            || self.ast.decls.get(naming).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let Some(owner) = self.decl_class_owner(entity) else { return };
+        if self.ast.first(owner) == self.ast.first(naming) {
+            return;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let mut walk = PurityWalk::default();
+        let mut visited = FxHashSet::default();
+        let missed = self.base_choice_missed(naming, 0, &mut cache, &mut walk, &mut visited);
+        self.key_scopes.purity_cache = cache;
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Whether a dependent base-specifier choice of `class` or of a class
+    /// in its base set is not fully keyed ([`Self::note_base_set_lookup`]):
+    /// a class whose pattern has an impure base-clause
+    /// ([`Self::pattern_has_non_pure_base`]) and whose committed
+    /// `BaseClause` key is missing or has an unaccounted miss. Fails closed
+    /// past the walk's bounds.
+    fn base_choice_missed(
+        &self,
+        class: DeclId,
+        depth: u32,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+        visited: &mut FxHashSet<DeclId>,
+    ) -> bool {
+        let ast = &self.ast;
+        if !visited.insert(ast.first(class)) {
+            return false;
+        }
+        if depth > 32 || !walk.tick() {
+            return true;
+        }
+        let mut impure = false;
+        let mut cur = class;
+        for _ in 0..32 {
+            if let Some(pat_def) = ast.definition(cur)
+                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+            {
+                let saved_tainted = walk.tainted;
+                walk.tainted = false;
+                let i = self.pattern_has_non_pure_base(pat_def, cache, walk);
+                let tainted = walk.tainted;
+                walk.tainted |= saved_tainted;
+                if i || tainted {
+                    impure = true;
+                    break;
+                }
+            }
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            cur = pattern;
+        }
+        if impure {
+            let account = self.base_clause_key_identity(class).and_then(|(template, args)| {
+                let key =
+                    ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)?;
+                ast.written_refs.subst_key(key).unaccounted()
+            });
+            if account != Some(0) {
+                return true;
+            }
+        }
+        let Some(def) = ast.definition(class) else { return false };
+        ast.decls.bases(def, &ast.lists).any(|base| {
+            ast.types
+                .as_record(base.ty)
+                .is_some_and(|b| self.base_choice_missed(b, depth + 1, cache, walk, visited))
+        })
     }
 
     /// Opens the per-member extent of a member-declaration of a class in a

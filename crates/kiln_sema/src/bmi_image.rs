@@ -212,7 +212,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// cross-module entity-extent accounting (spec/ast.md §18.14.11).
 /// Version 194 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
 /// (computed exception specifications that read an unproved part).
-pub(crate) const IMAGE_VERSION: u32 = 194;
+/// Version 195 carries `member_extent_miss` in `refs`: the missed members
+/// of instantiated classes that have no word of their own.
+pub(crate) const IMAGE_VERSION: u32 = 195;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
