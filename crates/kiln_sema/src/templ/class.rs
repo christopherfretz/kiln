@@ -1913,7 +1913,22 @@ impl Sema<'_, '_> {
         if self.ast.spec_info(spec).is_none() {
             return self.instantiate_member_class(spec, poi);
         }
-        let Some((tmpl, mut args)) = self.spec_args(spec) else { return false };
+        let Some((tmpl, args)) = self.spec_args(spec) else { return false };
+        let extent = self.begin_extent(spec);
+        let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
+        self.end_extent(extent, Some(spec));
+        ok
+    }
+
+    fn instantiate_class_spec_extent(
+        &mut self,
+        spec: DeclId,
+        tmpl: DeclId,
+        mut args: MultiLevelArgs,
+        poi: Loc,
+        diagnose: bool,
+        implicit: bool,
+    ) -> bool {
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
         let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
             self.link_completion(spec, None);
@@ -2085,12 +2100,14 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::MemberClass, r, pattern, poi) {
             return false;
         }
+        let extent = self.begin_extent(r);
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(r).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| s.instantiate_class_body(r, def, &args, &outer));
         self.replay_dependent_access(def, r);
         self.sess_window_end(crate::session::Key::Class(first), unit);
         self.pop_inst_frame();
+        self.end_extent(extent, Some(r));
         // As for a specialization: an instantiation that failed leaves
         // the class complete but invalid ([`Sema::instantiation_fails`]).
         self.ast.definition(r).is_some() && !self.ast.decls.get(r).has(DeclFlags::INVALID)
@@ -2495,6 +2512,9 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if self.reach_part_active() && self.var_pattern_deduces_type(v) {
+            self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
+        }
         if self.inst.anon_window.tracking
             && !decl_only
             && (odr || self.might_be_constant_var(v))
