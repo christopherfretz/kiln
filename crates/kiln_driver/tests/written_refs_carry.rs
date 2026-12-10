@@ -12916,10 +12916,12 @@ fn wp5037_bmi_dependent_nttp_defaults_import_from_image() {
     }
 }
 
-/// WP-5037: a member template's substituted `UnresolvedLookupExpr` NTTP default
-/// carries its pending `SpecRef` and `DefaultArg` key cleanly through both PCH
-/// snapshots and BMI declaration images when the enclosing class template
-/// specialization is already instantiated inside the PCH or module interface.
+/// WP-5037 (`[temp.param]/13`, `[over.over]/1`, `[temp.mem]/1`): a member
+/// template's substituted `UnresolvedLookupExpr` NTTP default carries its
+/// pending `SpecRef` and `DefaultArg` key cleanly through both PCH snapshots
+/// and BMI declaration images when the enclosing class template specialization
+/// (or nested instantiated member class) is already instantiated inside the PCH
+/// or module interface.
 #[test]
 #[allow(clippy::too_many_lines, reason = "tests PCH and BMI carry across compat modes")]
 fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
@@ -12980,8 +12982,31 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
     );
 
     // 1. PCH: -include vs -include-pch (snapshot restore), keys off & on, compat 19 & 22.
-    std::fs::write(dir.join("h5037.hpp"), format!("#pragma once\n{shared_decls}")).unwrap();
-    std::fs::write(dir.join("u5037.cpp"), consumer_body).unwrap();
+    // Includes nested instantiated member classes (`ONested<int>::Mid`,
+    // `ONested<int>::Mid::Deep`) and member variable templates (`Mid::v<>`)
+    // so re-armed rows keep the innermost instantiated member class as `spec=`.
+    let pch_extra_decls = concat!(
+        "template <class X> struct ONested {\n",
+        "  struct Mid {\n",
+        "    template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+        "    template <void (*P)(X, double) = m<X>> static constexpr auto v = P;\n",
+        "    struct Deep {\n",
+        "      template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+        "      static constexpr int touch = 0;\n",
+        "    };\n",
+        "    static constexpr int touch = 0;\n",
+        "  };\n",
+        "};\n",
+        "inline int use_nested_header() {\n",
+        "  return ONested<int>::Mid::touch + ONested<int>::Mid::Deep::touch;\n",
+        "}\n",
+    );
+    let pch_consumer_body = format!(
+        "{consumer_body}\nvoid use_nested() {{\n  ONested<int>::Mid::In<>::p(1, 2.0);\n  ONested<int>::Mid::v<>(1, 2.0);\n  ONested<int>::Mid::Deep::In<>::p(1, 2.0);\n  (void)use_nested_header();\n}}\n",
+    );
+    std::fs::write(dir.join("h5037.hpp"), format!("#pragma once\n{shared_decls}{pch_extra_decls}"))
+        .unwrap();
+    std::fs::write(dir.join("u5037.cpp"), &pch_consumer_body).unwrap();
 
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for keys in [false, true] {
@@ -13039,8 +13064,12 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
             );
             assert!(!pch_out.contains("spec-miss"), "unexpected spec-miss in PCH:\n{pch_out}");
             assert!(
-                pch_out.contains("spec=O<int>@") && pch_out.contains("spec=ODep<int>@"),
-                "expected spec=O<int> and spec=ODep<int> rows in PCH dump:\n{pch_out}"
+                pch_out.contains("spec=O<int>@")
+                    && pch_out.contains("spec=ODep<int>@")
+                    && pch_out.contains("spec=ONested<int>::Mid@")
+                    && pch_out.contains("spec=ONested<int>::Mid::Deep@"),
+                "expected spec=O<int>, spec=ODep<int>, spec=ONested<int>::Mid, and \
+                 spec=ONested<int>::Mid::Deep rows in PCH dump:\n{pch_out}"
             );
             if keys {
                 assert!(
@@ -13050,7 +13079,10 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
                         && pch_out.contains("<void (*)(int)>#1")
                         && pch_out.contains("<void (*)(int, double)>#1")
                         && pch_out.contains("key=default:O<int>::var_p@")
-                        && pch_out.contains("key=default:O<int>::Alias@"),
+                        && pch_out.contains("key=default:O<int>::Alias@")
+                        && pch_out.contains("key=default:ONested<int>::Mid::In@")
+                        && pch_out.contains("key=default:ONested<int>::Mid::v@")
+                        && pch_out.contains("key=default:ONested<int>::Mid::Deep::In@"),
                     "missing expected DefaultArg keys in PCH dump:\n{pch_out}"
                 );
                 for line in

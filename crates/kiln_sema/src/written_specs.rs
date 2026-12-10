@@ -2836,10 +2836,14 @@ impl Sema<'_, '_> {
         }
         let mut cur = self.ast.decls.get(tmpl).ctx();
         let mut owner = None;
+        let explicit = kiln_ast::templates::SpecKind::ExplicitSpecialization;
         for _ in 0..64 {
             let Some(c) = cur else { break };
-            if self.ast.spec_info(c).is_some() {
-                owner = Some(self.ast.first(c));
+            let first = self.ast.first(c);
+            let is_inst_class = self.ast.spec_info(first).is_some_and(|(_, s)| s.kind != explicit)
+                || self.ast.member_spec_info(first).is_some_and(|(_, m)| m.kind != explicit);
+            if is_inst_class {
+                owner = Some(first);
                 break;
             }
             cur = self.ast.decls.get(c).ctx();
