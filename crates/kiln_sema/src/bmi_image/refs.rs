@@ -6070,4 +6070,138 @@ mod tests {
             &[CallerEvent::Inst(DeclId::new(5), r), CallerEvent::Miss]
         );
     }
+
+    /// WP-4999 (`spec/ast.md` §18.9.3): exercises the BMI declaration-image
+    /// writer (`ref_inst_caller_events`) and importer (`image_inst_caller_events`)
+    /// end-to-end on a `WrittenRefs` table holding `CallerEvent::Inst` links,
+    /// verifying that surviving links round-trip through encode/decode/import
+    /// and that an uncarried target cascades leave-out through callers.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "producer/writer/encode/decode/importer round-trip and leave-out cascade"
+    )]
+    fn inst_caller_event_links_writer_and_reader_round_trip() {
+        use kiln_abi::Target;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent, InstReach, SubstDelegation, SubstKind};
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual("inst_links.cppm", "struct A; struct B; struct C; struct D;\n".into())
+            .unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        producer.act_on_module_directive(
+            sm.loc(main, 0),
+            true,
+            crate::modules::Directive::Module {
+                name: "inst_links",
+                partition: None,
+                kw_loc: sm.loc(main, 0),
+            },
+        );
+        let mk_struct = |s: &mut Sema<'_, '_>, name: &str, off: u32| {
+            let sym = s.ast.symbols().intern(name);
+            let loc = sm.loc(main, off);
+            s.act_on_tag(
+                kiln_ast::types::TagKeyword::Struct,
+                Some((sym, loc)),
+                None,
+                crate::decl::TagUse::Declaration,
+                0,
+                None,
+                loc,
+            )
+        };
+        let a = mk_struct(&mut producer, "A", 7);
+        let b = mk_struct(&mut producer, "B", 17);
+        let c = mk_struct(&mut producer, "C", 27);
+        let d = mk_struct(&mut producer, "D", 37);
+        let uncarried = mk_struct(&mut producer, "U", 39);
+
+        let int = TemplateArg::ty(QualType::INT);
+        let args = producer.ast.types.arg_list(&[int]);
+        let edge = SubstDelegation { kind: SubstKind::Alias, template: d, args, extra: 0 };
+        let def = InstReach::Definition;
+        let t = &mut producer.ast.written_refs;
+        // Surviving chain: A -> B (which carries Miss + Edge).
+        assert!(t.note_inst_caller_event(a, def, CallerEvent::Inst(b, def)));
+        assert!(t.note_inst_caller_event(b, def, CallerEvent::Miss));
+        assert!(t.note_inst_caller_event(b, def, CallerEvent::Edge(edge)));
+        // Cascading leave-out: C -> D -> uncarried (uncarried is omitted from
+        // the image, so D is left out and cascades to leave C out too).
+        assert!(t.note_inst_caller_event(c, def, CallerEvent::Inst(d, def)));
+        assert!(t.note_inst_caller_event(d, def, CallerEvent::Inst(uncarried, def)));
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut st = super::super::Pass::default();
+        for decl in [a, b, c, d] {
+            writer.one(decl, &mut st).unwrap();
+        }
+        writer.refs_section().unwrap();
+        let rec_a = writer.recs[&a];
+        let rec_b = writer.recs[&b];
+        let rec_c = writer.recs[&c];
+        let rec_d = writer.recs[&d];
+        let written = &table(&mut writer.img).inst_caller_events;
+        assert_eq!(written.len(), 2, "expected only A and B after C->D->U cascade: {written:?}");
+        assert!(
+            written.iter().any(|r| {
+                r.entity == rec_a
+                    && r.reach == def as u8
+                    && r.events == [InstCallerEvent::Inst { entity: rec_b, reach: def as u8 }]
+            }),
+            "writer dropped A -> B Inst link: {written:?}"
+        );
+        assert!(
+            written
+                .iter()
+                .any(|r| r.entity == rec_b && r.reach == def as u8 && r.events.len() == 2),
+            "writer dropped B events: {written:?}"
+        );
+        assert!(
+            written.iter().all(|r| r.entity != rec_c && r.entity != rec_d),
+            "C and D must cascade out: {written:?}"
+        );
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok(), "encoded image with Inst links must validate");
+
+        let mut consumer = sema();
+        consumer.load_module_image("inst_links.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let find_struct = |s: &Sema<'_, '_>, name: &str| {
+            let sym = s.ast.symbols().intern(name);
+            s.ast
+                .decls
+                .members(s.ast.tu)
+                .find(|&id| s.ast.decls.get(id).name().as_ident() == Some(sym))
+                .expect(name)
+        };
+        let ca = find_struct(&consumer, "A");
+        let cb = find_struct(&consumer, "B");
+        let cc = find_struct(&consumer, "C");
+        let cd = find_struct(&consumer, "D");
+        let cargs = consumer.ast.types.arg_list(&[int]);
+        let cedge = SubstDelegation { kind: SubstKind::Alias, template: cd, args: cargs, extra: 0 };
+        let ct = &consumer.ast.written_refs;
+        assert_eq!(ct.inst_caller_events(ca, def), &[CallerEvent::Inst(cb, def)]);
+        assert_eq!(ct.inst_caller_events(cb, def), &[CallerEvent::Miss, CallerEvent::Edge(cedge)]);
+        assert!(ct.inst_caller_events(cc, def).is_empty());
+        assert!(ct.inst_caller_events(cd, def).is_empty());
+    }
 }

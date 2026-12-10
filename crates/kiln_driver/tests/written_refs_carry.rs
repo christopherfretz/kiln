@@ -13073,12 +13073,19 @@ void wb(wopt &r, const char *v) { r = v; }
     }
 }
 
-/// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): an instantiation
-/// holding a miss and an edge (`M`) linked from an outer instantiation (`K`)
-/// carries across PCH snapshots and BMI images so a consumer reusing both `K`
-/// and `M` counts the miss once (`unaccounted=1`, `unaccounted-misses=1`) and
-/// produces identical `Consumer` key lines across `-include`, PCH, and BMI at
+/// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): a three-level nested
+/// instantiation (`K : J : M`, with misses and edges in `M` and `J`) linked
+/// through `CallerEvent::Inst` carries across PCH snapshots and modules so a
+/// consumer naming only `K` (`Consumer = BoolBox<K<U>::kval>`) counts both
+/// misses (`unaccounted=2`, `unaccounted-misses=2`) and both delegations
+/// (`edge_fn`, `edge2_fn`) identically across `-include`, PCH, and BMI at
 /// compat 19 and 22.
+///
+/// Note: this module's prelude uses template shapes that decline the BMI
+/// declaration image, so the BMI leg here verifies module replay parity;
+/// BMI declaration-image writer/reader carry of `CallerEvent::Inst` links
+/// (including leave-out cascades) is pinned by the unit test
+/// `bmi_image::refs::tests::inst_caller_event_links_writer_and_reader_round_trip`.
 #[test]
 #[allow(
     clippy::too_many_lines,
