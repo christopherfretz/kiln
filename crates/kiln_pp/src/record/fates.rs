@@ -256,6 +256,11 @@ impl FateIndex {
             .map(|&(_, e, a)| (e, a))
     }
 
+    /// Whether argument `a` of `e` collected `l` (O(log n)).
+    pub(super) fn collected(&self, l: Loc, e: u32, a: u32) -> bool {
+        self.arg_of.binary_search(&(l, e, a)).is_ok()
+    }
+
     pub(super) fn find(v: &[(Loc, u32)], l: Loc, ok: impl Fn(u32) -> bool) -> Option<u32> {
         let i = v.partition_point(|&(t, _)| t < l);
         v[i..].iter().take_while(|&&(t, _)| t == l).find(|&&(_, e)| ok(e)).map(|&(_, e)| e)

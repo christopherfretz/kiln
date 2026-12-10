@@ -156,6 +156,10 @@ thread_local! {
     /// Answers computed on this thread ([`PpRecord::answer`]): the work
     /// the scaling test counts.
     static ANSWERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Collected-token lookups by [`PpRecord::forwarded_first`] (each
+    /// O(log n)), and its calls.
+    static ARG_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FORWARDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl PpRecord {
@@ -516,7 +520,7 @@ impl PpRecord {
                     }
                     Carried::Forwarded { exp, arg, first } => {
                         !first_at.contains_key(&p)
-                            && self.forwarded_first(&ix, p, points.get(&p), e, exp, arg, first)
+                            && Self::forwarded_first(&ix, p, points.get(&p), e, exp, arg, first)
                     }
                     _ => !first_at.contains_key(&p),
                 };
@@ -550,7 +554,6 @@ impl PpRecord {
     /// there or left in its pre-expansion (`e` ran inside it).
     #[allow(clippy::too_many_arguments)]
     fn forwarded_first(
-        &self,
         ix: &FateIndex,
         p: Loc,
         point: Option<&(u32, u32, u32, bool)>,
@@ -559,15 +562,23 @@ impl PpRecord {
         arg: u32,
         first: Option<Loc>,
     ) -> bool {
+        #[cfg(test)]
+        FORWARDED.with(|n| n.set(n.get() + 1));
         let want = match point {
             Some(&(_, _, _, true)) => ix.copies_of(p).first().map(|x| x.0),
             Some(_) => Some(p),
             None => return false,
         };
         let Some(f) = first else { return want.is_none() };
+        // The O(1) context test first: many expansions inside one
+        // argument's pre-expansion each answer with a copy that is not a
+        // collected token.
         want == Some(f)
-            && (self.args(exp).nth(arg as usize).is_some_and(|a| a.toks.contains(&f))
-                || ix.ctx_of(e.0) == Ctx(exp.0, arg))
+            && (ix.ctx_of(e.0) == Ctx(exp.0, arg) || {
+                #[cfg(test)]
+                ARG_LOOKUPS.with(|n| n.set(n.get() + 1));
+                ix.collected(f, exp.0, arg)
+            })
     }
 
     /// Re-queries `Forwarded { exp, arg }`: the entries for `exp` of the
@@ -693,20 +704,15 @@ mod tests {
 
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
     use kiln_lex::{Std, TokKind};
-    use kiln_source::SourceManager;
     use kiln_source::symbol::Interner;
+    use kiln_source::{Loc, SourceManager};
 
-    use super::ANSWERS;
+    use super::{ANSWERS, ARG_LOOKUPS, FORWARDED, PpRecord};
     use crate::{PpOptions, PpRecordScope, Preprocessor};
 
-    /// The answers `check_fates` computes for `n` expansions of `F`, each
-    /// forwarding its argument to its own expansion of `G`; the check is
-    /// clean.
-    fn answers(n: usize) -> usize {
-        let mut src = String::from("#define G(x) x\n#define F(x) G(x)\n");
-        for i in 0..n {
-            let _ = writeln!(src, "int v{i} = F({i});");
-        }
+    /// Preprocesses `src` with a full record and runs `f` on it with the
+    /// received tokens.
+    fn with_record<R>(src: String, f: impl FnOnce(&SourceManager, &PpRecord, &[Loc]) -> R) -> R {
         let sm = SourceManager::new();
         let file = sm.add_virtual("t.cpp", src).unwrap();
         let interner = Interner::new();
@@ -724,13 +730,45 @@ mod tests {
             }
             seen.push(t.span.lo);
         }
-        let rec = pp.record().unwrap();
-        ANSWERS.with(|a| a.set(0));
-        let c = rec.check_fates(&sm, &seen);
-        let k = &c.carried;
-        assert!(k.mismatches.is_empty() && k.forward_dangling == 0 && k.forward_cycles == 0);
-        assert_eq!((k.entries, k.unrecorded), (2 * n, 0), "{k:?}");
-        ANSWERS.with(std::cell::Cell::get)
+        f(&sm, pp.record().unwrap(), &seen)
+    }
+
+    /// The answers `check_fates` computes for `n` expansions of `F`, each
+    /// forwarding its argument to its own expansion of `G`; the check is
+    /// clean.
+    fn answers(n: usize) -> usize {
+        let mut src = String::from("#define G(x) x\n#define F(x) G(x)\n");
+        for i in 0..n {
+            let _ = writeln!(src, "int v{i} = F({i});");
+        }
+        with_record(src, |sm, rec, seen| {
+            ANSWERS.with(|a| a.set(0));
+            let c = rec.check_fates(sm, seen);
+            let k = &c.carried;
+            assert!(k.mismatches.is_empty() && k.forward_dangling == 0 && k.forward_cycles == 0);
+            assert_eq!((k.entries, k.unrecorded), (2 * n, 0), "{k:?}");
+            ANSWERS.with(std::cell::Cell::get)
+        })
+    }
+
+    /// `(forwarded answers checked, collected-token lookups)` of the
+    /// carried check for `n` expansions of `F` inside the pre-expansion of
+    /// one argument of `H`; the check is clean. Runs only the carried
+    /// check (not KM-1's fates walk).
+    fn pre_expanded(n: usize) -> (usize, usize) {
+        let mut src = String::from("#define H(y) y\n#define F(x) x\nH(\n");
+        for i in 0..n {
+            let _ = writeln!(src, "int v{i} = F({i});");
+        }
+        src.push_str(")\n");
+        with_record(src, |sm, rec, seen| {
+            FORWARDED.with(|a| a.set(0));
+            ARG_LOOKUPS.with(|a| a.set(0));
+            let k = rec.check_carried(sm, seen);
+            assert!(k.mismatches.is_empty() && k.forward_dangling == 0 && k.forward_cycles == 0);
+            assert_eq!((k.entries, k.unrecorded), (n + 1, 0), "{k:?}");
+            (FORWARDED.with(std::cell::Cell::get), ARG_LOOKUPS.with(std::cell::Cell::get))
+        })
     }
 
     /// F1 (WP-5024 r2): following `Forwarded` chains looks answers up
@@ -742,5 +780,16 @@ mod tests {
         let (small, big) = (answers(1000), answers(4000));
         assert_eq!(small, 2 * 1000, "one answer per position and expansion");
         assert_eq!(big, 4 * small, "4x the forwards, 4x the work");
+    }
+
+    /// F3 (WP-5024 r3): an answer forwarded into the argument whose
+    /// pre-expansion ran it is settled by the O(1) context test, without
+    /// looking at the argument's collected tokens (scanning them made the
+    /// check quadratic: each of `n` answers scanned an argument of ~5n
+    /// tokens).
+    #[test]
+    fn pre_expanded_forward_check_is_linear() {
+        assert_eq!(pre_expanded(1000), (1000, 0), "one forwarded answer per F, no lookup");
+        assert_eq!(pre_expanded(4000), (4000, 0), "4x the forwards, still no lookup");
     }
 }
