@@ -91,6 +91,8 @@ pub(crate) struct KindStats {
     pub reason_deleg_nttp: u64,
     pub reason_deleg_attempt: u64,
     pub reason_deleg_base: u64,
+    pub reason_deleg_var_init: u64,
+    pub reason_deleg_constexpr_body: u64,
     pub reason_ttp_head: u64,
     pub reason_nttp_type: u64,
     pub reason_reach_short: u64,
@@ -865,6 +867,10 @@ impl CensusReport {
                     "unlinked_nttp" => unlinked_nttp = v.parse().unwrap_or(0),
                     "unlinked_attempt" => attempt.reason_deleg_attempt = v.parse().unwrap_or(0),
                     "unlinked_base" => attempt.reason_deleg_base = v.parse().unwrap_or(0),
+                    "unlinked_var_init" => attempt.reason_deleg_var_init = v.parse().unwrap_or(0),
+                    "unlinked_constexpr_body" => {
+                        attempt.reason_deleg_constexpr_body = v.parse().unwrap_or(0);
+                    }
                     "failed" => attempt.failed = v.parse().unwrap_or(0),
                     "rejected" => attempt.rejected = v.parse().unwrap_or(0),
                     "diverged" => attempt.diverged = v.parse().unwrap_or(0),
@@ -896,6 +902,8 @@ impl CensusReport {
             st.reason_deleg_nttp += unlinked_nttp;
             st.reason_deleg_attempt += attempt.reason_deleg_attempt;
             st.reason_deleg_base += attempt.reason_deleg_base;
+            st.reason_deleg_var_init += attempt.reason_deleg_var_init;
+            st.reason_deleg_constexpr_body += attempt.reason_deleg_constexpr_body;
             st.failed += attempt.failed;
             st.rejected += attempt.rejected;
             st.diverged += attempt.diverged;
@@ -1011,6 +1019,13 @@ impl CensusReport {
             }
             if st.reason_deleg_base != 0 {
                 let _ = write!(out, "  delegation:base-clause {}", st.reason_deleg_base);
+            }
+            if st.reason_deleg_var_init != 0 {
+                let _ = write!(out, "  delegation:var-init {}", st.reason_deleg_var_init);
+            }
+            if st.reason_deleg_constexpr_body != 0 {
+                let _ =
+                    write!(out, "  delegation:constexpr-body {}", st.reason_deleg_constexpr_body);
             }
             out.push('\n');
             let _ = write!(
@@ -1261,6 +1276,8 @@ impl CensusReport {
                         "delegation:nttp" => st.reason_deleg_nttp = v,
                         "delegation:attempt" => st.reason_deleg_attempt = v,
                         "delegation:base-clause" => st.reason_deleg_base = v,
+                        "delegation:var-init" => st.reason_deleg_var_init = v,
+                        "delegation:constexpr-body" => st.reason_deleg_constexpr_body = v,
                         "ttp-head" => st.reason_ttp_head = v,
                         "nttp-type" => st.reason_nttp_type = v,
                         "reach-short" => st.reason_reach_short = v,
@@ -1355,6 +1372,12 @@ impl CensusReport {
                 ("delegation:nttp", got.reason_deleg_nttp, base.reason_deleg_nttp),
                 ("delegation:attempt", got.reason_deleg_attempt, base.reason_deleg_attempt),
                 ("delegation:base-clause", got.reason_deleg_base, base.reason_deleg_base),
+                ("delegation:var-init", got.reason_deleg_var_init, base.reason_deleg_var_init),
+                (
+                    "delegation:constexpr-body",
+                    got.reason_deleg_constexpr_body,
+                    base.reason_deleg_constexpr_body,
+                ),
                 ("diverged", got.diverged, base.diverged),
                 ("ttp-head", got.reason_ttp_head, base.reason_ttp_head),
                 ("nttp-type", got.reason_nttp_type, base.reason_nttp_type),
