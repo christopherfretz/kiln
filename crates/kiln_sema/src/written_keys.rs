@@ -1044,10 +1044,12 @@ pub(crate) struct KeyScopes {
     /// cleared when it ends. Transient.
     trait_init_memo: Vec<TraitInitMemo>,
     /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
-    /// changes: the generation [`TraitInitMemo`] entries are valid for.
-    /// Every mutation goes through [`Sema::insert_extent_miss`],
+    /// changes, or an open extent records its first miss: the generation
+    /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
+    /// sets goes through [`Sema::insert_extent_miss`],
     /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
-    /// [`Sema::miss_sets_replaced`] (module image restore included).
+    /// [`Sema::miss_sets_replaced`] (module image restore included); an
+    /// extent's `missed` is set only in [`Sema::note_extent_miss`].
     /// Transient.
     miss_gen: u32,
     /// The class extents re-opened for late-parsed member declaration
@@ -4549,6 +4551,12 @@ impl Sema<'_, '_> {
                 if let Some(ext) = self.key_scopes.extents.last_mut() {
                     let newly = !ext.missed;
                     ext.missed = true;
+                    if newly {
+                        // An open extent's miss is read like `extent_miss`
+                        // (a class under its own open extent, WP-5055 r4):
+                        // it advances the trait-form memo's generation.
+                        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+                    }
                     newly && self.key_scopes.shadow_alias_replays == 0
                 } else {
                     false
@@ -5653,7 +5661,9 @@ impl Sema<'_, '_> {
     /// nested one is memoized per [`TraitInitReader`], and only when the
     /// miss sets kept one generation throughout it; it is reused while they
     /// still have it. A reuse is the same computation: the same trait on
-    /// the same operands, reading the same `extent_miss` / `exc_spec_miss`,
+    /// the same operands, reading the same `extent_miss` / `exc_spec_miss`
+    /// and the same open extents with the same `missed` flags (the holder
+    /// is the same innermost instance, so no extent opened above it),
     /// so it reads the same classes with the same answers and its charges,
     /// completion links and delegations are those the first evaluation
     /// already gave the same holder instance (a holder's charge is a flag,

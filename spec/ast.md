@@ -13249,7 +13249,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   and reused only while they are still unchanged; the memo is dropped when the outermost evaluation
   ends and is never carried in a PCH or BMI. Every mutation of the two miss sets advances that
   generation: an extent's or member extent's miss, a retired function specialization leaving
-  `extent_miss`, a module image restoring them and a PCH snapshot restore replacing them. A reuse is
+  `extent_miss`, a module image restoring them and a PCH snapshot restore replacing them; so does an
+  open extent's first miss, which a class read under its own open extent reads. A reuse is
   the same evaluation (the same trait and operands over the same miss sets): it gives the same answer,
   and the holder instance already has its charges (a flag), completion links and delegations, as have
   the trait read scopes open around it (those opened under that holder drain to it, the ones below it are the same scopes); only the
