@@ -13579,6 +13579,10 @@ fn base_clause_key_accounts(dump: &str) -> std::collections::BTreeMap<String, St
 /// conformance case `extent-member-constants.cpp` pins the rules' twins at
 /// both compats, checked here as well.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pre/post pair, three controls with clean twins, and the corpus rows"
+)]
 fn wp5072_string_operand_trait_key() {
     let dir = scratch("wp5072-string-operand");
     let head = "\
@@ -13623,11 +13627,10 @@ int use(ref<Str()> d) {{ return a::begin(d); }}
         ("post", "using Str = std::string;\nstruct Meta { int d; };\n".to_owned(), true),
         (
             "meta",
-            format!(
-                "using Str = std::string;\ntemplate <class T> struct MetaT {{\n  \
-                 MetaT(typename Pick<noexcept(W<T>()), Str, Other>::type);\n}};\n\
-                 using Meta = MetaT<X>;\n"
-            ),
+            "using Str = std::string;\ntemplate <class T> struct MetaT {\n  \
+             MetaT(typename Pick<noexcept(W<T>()), Str, Other>::type);\n};\n\
+             using Meta = MetaT<X>;\n"
+                .to_owned(),
             false,
         ),
         (
