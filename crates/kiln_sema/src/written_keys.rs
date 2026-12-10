@@ -4941,8 +4941,8 @@ impl Sema<'_, '_> {
                         && self.template_args_recorded(b, args, paired, pc, depth + 1)
                 }
             }
-            TypeView::DependentName { nns, .. } => {
-                x.is_some_and(|x| self.dependent_member_recorded(b, nns, x, pc, depth + 1))
+            TypeView::DependentName { nns, name, .. } => {
+                x.is_some_and(|x| self.dependent_member_recorded(b, nns, name, x, pc, depth + 1))
             }
             TypeView::Elaborated { nns, named, .. }
                 if nns.is_none_or(|n| self.is_namespace_only_nns(n, 0)) =>
@@ -4997,7 +4997,7 @@ impl Sema<'_, '_> {
 
     /// WP-5061 R3 for a dependent member name `typename Q::n` (qualifier
     /// `nns`) whose substituted type `x` sits at a fixed position: `x`,
-    /// through `Elaborated` sugar, is a member typedef `f` of a class `K`
+    /// through `Elaborated` sugar, is a member typedef `f` named `n` of a class `K`
     /// (not a dependent context) and `Q` names `K` itself
     /// ([`Self::qualifier_names_class`]), so `n` was found directly in the
     /// class the qualifier names, not through a base clause or an alias.
@@ -5005,6 +5005,7 @@ impl Sema<'_, '_> {
         &self,
         b: &std::cell::Cell<u32>,
         nns: NnsId,
+        name: Symbol,
         x: QualType,
         pc: (DeclId, DeclId),
         depth: u32,
@@ -5022,6 +5023,9 @@ impl Sema<'_, '_> {
             || ast.described_template(f).is_some()
             || ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
         {
+            return false;
+        }
+        if ast.decls.get(f).name() != DeclName::ident(name) {
             return false;
         }
         let Some(k) = ast.decls.get(f).ctx() else { return false };
