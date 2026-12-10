@@ -2,7 +2,7 @@
 // change what the run does keep the key diverged (WP-4985, spec/ast.md
 // §18.14.12): comparing a found function modulo redeclaration identity
 // (attempt-redecl-repeat*.cpp) does not hide them. Every `qN<...>(0)` pair
-// below marks its key `diverged`:
+// below marks its key `diverged`, but arity discards q8's new `g`:
 // - q1: a redeclaration adds a default argument, so `g` becomes viable and
 //   the second run fails later, at `fail`;
 // - q2: a function template redeclaration adds a default template argument,
@@ -16,7 +16,7 @@
 //   attempt-redecl-repeat.cpp);
 // - q7: a `constexpr` function defined between the runs makes `I<c(T{})>`
 //   constant;
-// - q8: a using-declaration between the runs brings another `g` candidate;
+// - q8: a using-declaration brings a `g` needing two arguments (WP-4997);
 // - q9: a hidden friend redeclared at namespace scope is found by another
 //   route (`adl-friend` then `adl-ns`);
 // - q10: a second `using m::v;` is another using-shadow, compared by

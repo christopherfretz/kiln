@@ -1903,16 +1903,16 @@ struct SubstTable {
     /// Compact keys-only `PatternNode::ExprRow` storage (`ExprId -> WrittenRefId`,
     /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
     expr_row_nodes: FxHashMap<ExprId, WrittenRefId>,
-    /// Forward O(1) index from each selection place to the `Deduction` and
-    /// `PartialMatch` keys of candidates tried there (§18.14.12, WP-4790).
+    /// Forward O(1) index from each selection place to the keys tried,
+    /// substituted or reused there (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     attempts_by_place: FxHashMap<SelectionPlace, SmallIds<SubstKeyId>>,
-    /// Reverse O(1) index from each `Deduction` or `PartialMatch` key to
-    /// every selection place that tried or reused it (§18.14.12, WP-4790).
+    /// Reverse O(1) index from each key to every selection place that
+    /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
-    /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
-    /// (§18.14.12, WP-4790). Sparse: empty when all keys are placed.
+    /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
+    /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
     /// Carried AST/token head locations for pattern-place nodes
     /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
@@ -2354,7 +2354,8 @@ impl SubstKeyId {
 }
 
 /// A selection place that tried one or more `Deduction` or `PartialMatch`
-/// candidate keys (spec/ast.md §18.14.12, WP-4790).
+/// candidate keys, or substituted or reused another key (spec/ast.md
+/// §18.14.12, WP-4790, WP-4981).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub enum SelectionPlace {
     /// A written-reference entry in the main table (`WrittenRefs::get`).
@@ -2380,8 +2381,8 @@ pub enum SelectionPlace {
     },
 }
 
-/// Why a `Deduction` or `PartialMatch` key carries `PLACE_INCOMPLETE`
-/// (spec/ast.md §18.14.12, WP-4790).
+/// Why a key carries `PLACE_INCOMPLETE` (spec/ast.md §18.14.12, WP-4790;
+/// every kind since WP-4981).
 ///
 /// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
 /// and a difference in it is a real change. Ordered from strongest to weakest
@@ -2411,11 +2412,16 @@ pub enum PlaceIncomplete {
     /// D4 exemption: attempt made while synthesizing deduction guides
     /// (`BuildingDeductionGuides`).
     DeductionGuide = 7,
+    /// A key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) substituted while a class template's
+    /// definition is replayed (a base clause or a member declaration), where
+    /// no row owns it (WP-4981).
+    ClassDefinition = 8,
 }
 
 impl PlaceIncomplete {
     /// All variants in severity order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2424,6 +2430,7 @@ impl PlaceIncomplete {
         Self::UnrecordedSelection,
         Self::ConstEval,
         Self::DeductionGuide,
+        Self::ClassDefinition,
     ];
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
@@ -2438,6 +2445,7 @@ impl PlaceIncomplete {
             5 => Some(Self::UnrecordedSelection),
             6 => Some(Self::ConstEval),
             7 => Some(Self::DeductionGuide),
+            8 => Some(Self::ClassDefinition),
             _ => None,
         }
     }
@@ -2486,6 +2494,7 @@ impl PlaceIncomplete {
             Self::UnrecordedSelection => Some("unrecorded-selection"),
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
+            Self::ClassDefinition => Some("class-definition"),
         }
     }
 }
@@ -2583,6 +2592,16 @@ impl SubstKind {
             SubstKind::VarInit => "var-init",
             SubstKind::ConstexprBody => "constexpr-body",
         }
+    }
+
+    /// Whether a key of this kind is a candidate a selection tries
+    /// (`Deduction`, `PartialMatch`; spec/ast.md §18.14.12). Every kind has
+    /// a place list (WP-4981); only an attempt kind's derives
+    /// `UnrecordedSelection` and is counted by `census-place-incomplete`.
+    #[inline]
+    #[must_use]
+    pub const fn is_selection_attempt(self) -> bool {
+        matches!(self, SubstKind::Deduction | SubstKind::PartialMatch)
     }
 }
 
@@ -4912,6 +4931,11 @@ impl WrittenRefs {
         self.subst.pending.insert(x, (entry, scope));
     }
 
+    /// The keyed half of the pending resolution of `x`, left pending.
+    pub fn subst_pending_of(&self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
+        if self.subst.pending.is_empty() { None } else { self.subst.pending.get(&x).copied() }
+    }
+
     /// Takes the keyed half of the pending resolution of `x`.
     pub fn take_subst_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
@@ -7132,14 +7156,14 @@ impl crate::Ast {
         self.written_refs.token_less(id)
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// The keys tried, substituted or reused at `place`, in O(1)
+    /// (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.written_refs.subst_attempts_at(place)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
     }

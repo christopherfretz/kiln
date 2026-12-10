@@ -277,12 +277,18 @@ fn split_point(src: &str) -> Option<usize> {
 }
 
 /// Whether the corpus file is one this test splits: it compiles, and
-/// has no module, PCH or `#include` lines of its own.
+/// has no module, PCH or `#include` lines of its own. A module unit (a
+/// module-declaration line) is skipped too: a PCH of its prefix cannot
+/// carry a snapshot (`Parser.mods` is not at rest after the module
+/// declaration), so its consumers process the header again.
 fn splittable(src: &str) -> bool {
     !src.contains("//@ expect: compile-fail")
         && !src.contains("//@ module:")
         && !src.contains("//@ pch:")
-        && !src.lines().any(|l| l.trim_start().starts_with("#include"))
+        && !src.lines().any(|l| {
+            let l = l.trim_start();
+            l.starts_with("#include") || l.starts_with("export module ") || l.starts_with("module ")
+        })
 }
 
 #[test]
@@ -12256,6 +12262,335 @@ HPack<double> hk_cold;
         bmi_pack_required,
     );
     assert_eq!(via_image, via_replay);
+}
+
+/// WP-5007: failed SFINAE attempts under a non-dependent `decltype(e)::`
+/// qualifier head (direct deduction, chained `Nested::`, partial specialization
+/// match, alias template, and class template default argument) commit the same
+/// failed keys, rows, delegations, and selection places after PCH restore and
+/// BMI import as after textual include, with zero `spec-miss` or unaccounted
+/// entries under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn non_dependent_decltype_qualifier_failed_attempts_pch_and_bmi_carry() {
+    let dir = scratch("wp5007-non-dep-decltype-carry");
+    let run20 = |args: &[&str]| {
+        let out =
+            kiln_verified(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let decls = "\
+namespace lib {
+struct O {
+  struct Nested { template <class T> struct In { using type = T; }; };
+  template <class T> struct In { using type = T; };
+};
+O mk();
+template <class C> int d(C &&, typename decltype(mk())::template In<typename C::iterator>::type * = nullptr) { return 1; }
+int d(...) { return 2; }
+template <class C> int ch(C &&, typename decltype(mk())::Nested::template In<typename C::iterator>::type * = nullptr) { return 1; }
+int ch(...) { return 2; }
+template <class T, class = void> struct SD { static constexpr int value = 0; };
+template <class T> struct SD<T, typename decltype(mk())::template In<typename T::iterator>::type *> { static constexpr int value = 1; };
+template <class C> using iter_d = typename decltype(mk())::template In<typename C::iterator>::type;
+template <class C> int ad(C &&, iter_d<C> * = nullptr) { return 1; }
+int ad(...) { return 2; }
+template <class C, class = typename decltype(mk())::template In<typename C::iterator>::type> struct WD {};
+template <class C> int wd(C &&, WD<C> * = nullptr) { return 1; }
+int wd(...) { return 2; }
+}
+";
+    let main = "\
+int use_d() { return lib::d(1); }
+int use_ch() { return lib::ch(1); }
+static_assert(lib::SD<int, void *>::value == 0);
+int use_ad() { return lib::ad(1); }
+int use_wd() { return lib::wd(1); }
+";
+    std::fs::write(dir.join("q.h"), format!("\n\n{decls}")).unwrap();
+    std::fs::write(dir.join("q_mod.cppm"), format!("export module q_mod;\nexport {{\n{decls}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("q_text.cpp"), format!("\n{main}")).unwrap();
+    std::fs::write(dir.join("q_imp.cpp"), format!("import q_mod;\n{main}")).unwrap();
+
+    let text =
+        run20(&["-fsyntax-only", "-fkiln-dump-written-refs", "-include", "q.h", "q_text.cpp"]);
+    run20(&["-x", "c++-header", "q.h", "-o", "q.pch"]);
+    let pch = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "q.pch",
+        "q_text.cpp",
+    ]);
+    assert!(pch.stderr.contains("snapshot-timing: note: matches; restoring it"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "PCH must match textual include");
+
+    run20(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "q_mod.cppm",
+        "-o",
+        "q_mod.pcm",
+    ]);
+    let bmi = run20(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=q_mod=q_mod.pcm",
+        "q_imp.cpp",
+    ]);
+
+    let key_lines = |out: &str, file: &str| -> Vec<String> {
+        out.lines().filter(|l| l.starts_with("keys  ")).map(|l| l.replace(file, "<decl>")).collect()
+    };
+    for (label, out) in [("text", &text.stdout), ("pch", &pch.stdout), ("bmi", &bmi.stdout)] {
+        assert!(!out.contains("spec-miss "), "{label}: unexpected spec-miss\n{out}");
+        assert!(!out.contains("unaccounted-"), "{label}: unexpected unaccounted note\n{out}");
+    }
+    let text_keys = key_lines(&text.stdout, "q.h");
+    let bmi_keys = key_lines(&bmi.stdout, "q_mod.cppm");
+    assert!(!text_keys.is_empty(), "expected committed failed keys\n{}", text.stdout);
+    assert_eq!(bmi_keys, text_keys, "BMI keys must match textual include");
+}
+
+/// WP-5011 (`spec/ast.md` §18.3, §18.3.2): explicit-instantiation holder
+/// attribution for functions and variables (definition `template ...;` and
+/// declaration `extern template ...;`, covering qualifier, template-argument,
+/// parameter-type, return-type, and trailing-return-type names) survives both
+/// PCH snapshot restore and BMI import under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests PCH snapshot restore and BMI import parity across compat and key modes"
+)]
+#[test]
+fn wp5011_explicit_inst_holders_carry_through_pch_and_bmi() {
+    const BODY: &str = "\
+namespace legacy {
+struct Ret {};
+struct Arg {};
+struct Tag {};
+struct Alt {};
+struct Val {};
+using GR = int;
+
+template <class T> struct R {
+  static int h;
+  Ret mem(Arg a);
+  template <class U> auto mfn(Arg a, U) -> Ret { return {}; }
+};
+template <class T> int R<T>::h = 0;
+template <class T> Ret R<T>::mem(Arg) { return {}; }
+template <class T> Ret fn(Arg, T) { return {}; }
+template <class T> Val vt{};
+} // namespace legacy
+
+namespace legacy {
+template int R<GR>::h;
+extern template int R<Tag>::h;
+template Val vt<GR>;
+extern template Val vt<Tag>;
+template Ret fn<GR>(Arg a, GR);
+extern template Ret fn<Tag>(Arg a, Tag);
+template Ret fn(Arg a, Alt);
+template Ret R<GR>::mem(Arg a);
+extern template Ret R<Tag>::mem(Arg a);
+template auto R<GR>::mfn<Tag>(Arg a, Tag) -> Ret;
+extern template auto R<Tag>::mfn<GR>(Arg a, GR) -> Ret;
+} // namespace legacy
+
+template int legacy::R<legacy::Alt>::h;
+extern template legacy::Val legacy::vt<legacy::Alt>;
+";
+
+    let run_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    let check_holders = |dump: &str, label: &str| {
+        for (row_needle, enc_needle) in [
+            ("type  'GR' -> legacy::GR@", "in=legacy::R<int>::h@"),
+            ("spec-target  'h' -> legacy::R<int>::h@", "in=legacy::R<int>::h@"),
+            ("type  'Tag' -> legacy::Tag@", "in=legacy::R<legacy::Tag>::h@"),
+            ("type  'Val' -> legacy::Val@", "in=legacy::vt@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::fn<GR>@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::fn<Tag>@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::fn<Alt>@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::R<int>::mem@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::R<legacy::Tag>::mem@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::R<int>::mfn<Tag>@"),
+            ("type  'Ret' -> legacy::Ret@", "in=legacy::R<legacy::Tag>::mfn<GR>@"),
+            ("type  'Alt' -> legacy::Alt@", "in=legacy::R<legacy::Alt>::h@"),
+        ] {
+            assert!(
+                dump.lines().any(|l| l.contains(row_needle) && l.contains(enc_needle)),
+                "{label}: missing row `{row_needle}` with `{enc_needle}`:\n{dump}"
+            );
+        }
+        assert!(
+            !dump.lines().any(|l| l.contains("in=(tu)") || l.contains("in=legacy@")),
+            "{label}: unexpected namespace/TU enclosing on explicit inst row:\n{dump}"
+        );
+    };
+
+    for compat in ["19", "22"] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        for keys in [false, true] {
+            let suffix = format!("c{compat}-k{}", u8::from(keys));
+
+            // 1. PCH snapshot restore parity.
+            let pdir = scratch(&format!("wp5011-pch-{suffix}"));
+            std::fs::write(pdir.join("h.h"), BODY).unwrap();
+            std::fs::write(
+                pdir.join("main_direct.cpp"),
+                "#include \"h.h\"\nint use() { return legacy::R<int>::h; }\n",
+            )
+            .unwrap();
+            std::fs::write(pdir.join("main_pch.cpp"), "int use() { return legacy::R<int>::h; }\n")
+                .unwrap();
+
+            let mut pre_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-x",
+                "c++-header",
+                "-fkiln-written-refs",
+                "-fkiln-decl-extents",
+                "-fkiln-pch-snapshot",
+            ];
+            if keys {
+                pre_args.push("-fkiln-written-ref-keys");
+            }
+            pre_args.extend(["h.h", "-o", "h.pch"]);
+            let pre = run_verified(&pdir, &pre_args);
+            assert_eq!(pre.code, 0, "PCH build ({suffix}) failed:\n{}", pre.stderr);
+
+            let mut direct_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fkiln-decl-extents",
+            ];
+            if keys {
+                direct_args.push("-fkiln-written-ref-keys");
+            }
+            direct_args.push("main_direct.cpp");
+            let direct = run_verified(&pdir, &direct_args);
+            assert_eq!(direct.code, 0, "direct compile ({suffix}) failed:\n{}", direct.stderr);
+
+            let mut pch_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-pch-snapshot=load",
+                "-include-pch",
+                "h.pch",
+                "-fkiln-dump-written-refs",
+                "-fkiln-decl-extents",
+            ];
+            if keys {
+                pch_args.push("-fkiln-written-ref-keys");
+            }
+            pch_args.push("main_pch.cpp");
+            let via_pch = run_verified(&pdir, &pch_args);
+            assert_eq!(via_pch.code, 0, "PCH consumer ({suffix}) failed:\n{}", via_pch.stderr);
+            assert!(
+                via_pch.stderr.contains("snapshot matches; restoring it")
+                    && !via_pch.stderr.contains("the header is replayed"),
+                "PCH consumer ({suffix}) must restore snapshot:\n{}",
+                via_pch.stderr
+            );
+            // Strip the single consumer `use()` line's file-name difference before comparing.
+            let direct_hdr: String = direct
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("h.h:"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let pch_hdr: String = via_pch
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("h.h:"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(pch_hdr, direct_hdr, "PCH vs direct header dump mismatch ({suffix})");
+            check_holders(&pch_hdr, &format!("PCH {suffix}"));
+
+            // 2. BMI carry parity (image mode vs explicit replay under verify).
+            let bdir = scratch(&format!("wp5011-bmi-{suffix}"));
+            std::fs::write(bdir.join("m.cppm"), format!("export module wp5011_m;\n{BODY}"))
+                .unwrap();
+            std::fs::write(bdir.join("main.cpp"), "import wp5011_m;\n").unwrap();
+
+            let mut bmi_pre_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-fkiln-bmi-image",
+                "-fkiln-written-refs",
+                "-fkiln-decl-extents",
+                "--precompile",
+            ];
+            if keys {
+                bmi_pre_args.push("-fkiln-written-ref-keys");
+            }
+            bmi_pre_args.extend(["m.cppm", "-o", "m.pcm"]);
+            let bmi_pre = run_verified(&bdir, &bmi_pre_args);
+            assert_eq!(bmi_pre.code, 0, "BMI precompile ({suffix}) failed:\n{}", bmi_pre.stderr);
+
+            let mut img_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fkiln-decl-extents",
+                "-fmodule-file=wp5011_m=m.pcm",
+            ];
+            if keys {
+                img_args.push("-fkiln-written-ref-keys");
+            }
+            img_args.push("main.cpp");
+            let via_img = run_verified(&bdir, &img_args);
+            assert_eq!(via_img.code, 0, "BMI import ({suffix}) failed:\n{}", via_img.stderr);
+
+            let mut replay_args = vec![
+                "-std=c++20",
+                &compat_flag,
+                "-fno-kiln-bmi-image",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fkiln-decl-extents",
+                "-fmodule-file=wp5011_m=m.pcm",
+            ];
+            if keys {
+                replay_args.push("-fkiln-written-ref-keys");
+            }
+            replay_args.push("main.cpp");
+            let via_replay = run_verified(&bdir, &replay_args);
+            assert_eq!(via_replay.code, 0, "BMI replay ({suffix}) failed:\n{}", via_replay.stderr);
+            assert_eq!(
+                via_img.stdout, via_replay.stdout,
+                "BMI image vs replay parity mismatch ({suffix})"
+            );
+            check_holders(&via_img.stdout, &format!("BMI {suffix}"));
+        }
+    }
 }
 
 /// spec/ast.md §18.14.1, §18.14.11 (WP-4996): libstdc++ `<type_traits>`

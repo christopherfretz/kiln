@@ -805,10 +805,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return false;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return false;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return false;
         }
         if place == SelectionPlace::Subst(key) {
@@ -866,10 +863,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.rejected_attempt_links.push((place, key, owner));
@@ -882,10 +876,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch)
+        if key.index() >= self.subst.keys.len()
             || place == SelectionPlace::Subst(key)
             || !self.is_selection_place_live(place)
         {
@@ -1054,10 +1045,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
@@ -1109,18 +1097,16 @@ impl WrittenRefs {
         self.subst.written_rows_under_declared_performer
     }
 
-    /// Marks `Deduction`/`PartialMatch` key `key` as `PLACE_INCOMPLETE` with
+    /// Marks key `key` (any kind; WP-4981) as `PLACE_INCOMPLETE` with
     /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
-    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
+    /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst
@@ -1141,11 +1127,16 @@ impl WrittenRefs {
     /// `UnrecordedSelection` check (a key whose linked places are all rows
     /// that record no selected function is flagged `UnrecordedSelection`,
     /// whereas linking any outcome-recording row clears `UnrecordedSelection`).
+    /// The derived check is the attempt kinds' (`Deduction`, `PartialMatch`)
+    /// only: another kind's places name where it was substituted, not a
+    /// selection (WP-4981).
     #[inline]
     pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
         let explicit = self.subst.key_place_incomplete.get(&key).copied();
         let places = self.subst_attempt_places(key);
-        if places.is_empty() {
+        if places.is_empty()
+            || !self.subst.keys.get(key.index()).is_some_and(|k| k.kind.is_selection_attempt())
+        {
             return explicit;
         }
         if places.iter().any(|&p| self.place_records_selection(p)) {
@@ -1169,10 +1160,7 @@ impl WrittenRefs {
     /// deterministic serialization.
     pub fn sorted_place_incomplete(&self) -> Vec<(SubstKeyId, PlaceIncomplete)> {
         let mut out = Vec::new();
-        for (idx, k) in self.subst.keys.iter().enumerate() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
+        for idx in 0..self.subst.keys.len() {
             let kid = SubstKeyId::from_index(idx);
             if let Some(reason) = self.subst_place_incomplete(kid) {
                 out.push((kid, reason));
@@ -1278,15 +1266,17 @@ impl WrittenRefs {
         }
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (§18.14.12, WP-4790).
+    /// The keys substituted at `place`, in O(1) (§18.14.12): the
+    /// `Deduction` and `PartialMatch` keys of candidates tried there
+    /// (WP-4790) and the `Alias`, `DefaultArg`, `Satisfaction` and
+    /// `NttpType` keys substituted or reused there (WP-4981).
     #[inline]
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.subst.attempts_by_place.get(&place).map_or(&[], SmallIds::as_slice)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (§18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// of any kind, in O(1) (§18.14.12, WP-4790, WP-4981).
     #[inline]
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
@@ -2502,14 +2492,21 @@ impl WrittenRefs {
         out
     }
 
+    /// `census-place-incomplete <reason> <n>` per reason over the attempt
+    /// kinds (`Deduction`, `PartialMatch`), then (WP-4981)
+    /// `census-subst-place-incomplete <kind> <reason> <n>` per other kind and
+    /// reason, kept apart so the attempt kinds' counts and ratchet stay as
+    /// they were.
     fn dump_place_incomplete_census(&self, out: &mut String) {
         let mut counts = [0u64; PlaceIncomplete::ALL.len()];
+        let mut other = [[0u64; PlaceIncomplete::ALL.len()]; SubstKind::ALL.len()];
         for (id, k) in self.subst_keys() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
             if let Some(reason) = self.subst_place_incomplete(id) {
-                counts[reason as usize] += 1;
+                if k.kind.is_selection_attempt() {
+                    counts[reason as usize] += 1;
+                } else if let Some(i) = SubstKind::ALL.iter().position(|&x| x == k.kind) {
+                    other[i][reason as usize] += 1;
+                }
             }
         }
         for reason in PlaceIncomplete::ALL {
@@ -2517,6 +2514,19 @@ impl WrittenRefs {
             if n != 0 {
                 let label = reason.reason_spelling().unwrap_or("unplaced");
                 let _ = writeln!(out, "census-place-incomplete {label} {n}");
+            }
+        }
+        for (kind, row) in SubstKind::ALL.into_iter().zip(&other) {
+            for reason in PlaceIncomplete::ALL {
+                let n = row[reason as usize];
+                if n != 0 {
+                    let label = reason.reason_spelling().unwrap_or("unplaced");
+                    let _ = writeln!(
+                        out,
+                        "census-subst-place-incomplete {} {label} {n}",
+                        kind.spelling()
+                    );
+                }
             }
         }
     }
@@ -3493,8 +3503,8 @@ mod tests {
         let link = |t: &mut WrittenRefs, place, key, owner| {
             t.link_attempt(place, key, owner, |d| d, |_| None)
         };
-        // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
-        assert!(!link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        // An out-of-range target is ignored; self-link is ignored.
+        assert!(!link(&mut t, w_place0, SubstKeyId::from_index(99), AttemptOwner::Unit));
         assert!(!link(
             &mut t,
             SelectionPlace::Subst(ded_kept),
@@ -3632,6 +3642,17 @@ mod tests {
         let mut places = t.subst_attempt_places(ded_kept_remapped).to_vec();
         places.sort_unstable();
         assert_eq!(places, vec![w_place0, SelectionPlace::Subst(alias), se0]);
+
+        // WP-4981: a key of another kind links too, both ways, and derives
+        // no `UnrecordedSelection` from a row that records no selection.
+        assert!(link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        assert_eq!(t.subst_attempt_places(alias), &[w_place0]);
+        assert!(t.subst_attempts_at(w_place0).contains(&alias));
+        assert_eq!(t.subst_place_incomplete(alias), None);
+        t.note_place_incomplete(alias, PlaceIncomplete::ClassDefinition);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::ClassDefinition));
+        t.note_place_incomplete(alias, PlaceIncomplete::UnsweptSpecReplay);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::UnsweptSpecReplay));
     }
 
     /// WP-4790 §2.3 & Case 19: `WrittenRefs::link_attempt` enforces the home

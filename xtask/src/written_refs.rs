@@ -131,6 +131,10 @@ pub(crate) struct CensusReport {
     /// Counts of `PLACE_INCOMPLETE` keys grouped by reason label
     /// (`unplaced`, `unswept:*`, `unrecorded-selection`, `const-eval`, `deduction-guide`).
     pub place_incomplete_by_reason: BTreeMap<String, u64>,
+    /// Counts of `PLACE_INCOMPLETE` keys of another kind than an attempt
+    /// (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType`; WP-4981), grouped
+    /// by `<kind> <reason>`. Reported by the keys sweep, not ratcheted.
+    pub subst_place_incomplete: BTreeMap<String, u64>,
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
     pub kinds: BTreeMap<String, KindStats>,
@@ -801,6 +805,14 @@ impl CensusReport {
                 && n != 0
             {
                 *self.place_incomplete_by_reason.entry(reason.to_owned()).or_default() += n;
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-subst-place-incomplete ")
+                && let Some((kind_reason, count)) = rest.rsplit_once(' ')
+                && let Ok(n) = count.parse::<u64>()
+                && n != 0
+            {
+                *self.subst_place_incomplete.entry(kind_reason.to_owned()).or_default() += n;
                 continue;
             }
             if let Some(count) = line.strip_prefix("census-written-rows-under-declared-performer ")
@@ -2687,9 +2699,15 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
             "census-place-incomplete unswept:spec-replay 17\n\
              census-place-incomplete unswept:hook 2\n\
              census-place-incomplete unrecorded-selection 729\n\
+             census-subst-place-incomplete alias unswept:spec-replay 5\n\
+             census-subst-place-incomplete default class-definition 3\n\
              census-written-rows-under-declared-performer 58\n",
         );
         assert_eq!(rep.place_incomplete_by_reason.get("unswept:spec-replay"), Some(&17));
+        // Other key kinds (WP-4981) are counted apart, outside the ratchet.
+        assert_eq!(rep.subst_place_incomplete.get("alias unswept:spec-replay"), Some(&5));
+        assert_eq!(rep.subst_place_incomplete.get("default class-definition"), Some(&3));
+        assert_eq!(rep.place_incomplete_by_reason.get("class-definition"), None);
         assert_eq!(rep.place_incomplete_by_reason.get("unswept:hook"), Some(&2));
         assert_eq!(rep.place_incomplete_by_reason.get("unrecorded-selection"), Some(&729));
         assert_eq!(rep.written_rows_under_declared_performer, 58);
