@@ -998,6 +998,7 @@ struct TraitInitMemo {
 
 /// An open trait-form re-evaluation (WP-5059 r3).
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one evaluation")]
 struct TraitInitFrame {
     var: DeclId,
     key: Option<TraitInitKey>,
@@ -5840,10 +5841,10 @@ impl Sema<'_, '_> {
             return false;
         }
         if !outermost {
-            return self.read_trait_initializer(first, init);
+            return self.read_trait_initializer(first, &init);
         }
         let collecting = self.push_attempt_collector();
-        let answer = self.read_trait_initializer(first, init);
+        let answer = self.read_trait_initializer(first, &init);
         if collecting {
             let attempts = self.pop_attempt_collector();
             self.place_trait_init_attempts(attempts);
@@ -5891,7 +5892,7 @@ impl Sema<'_, '_> {
 
     /// One read of trait-form variable `first` in an open outermost
     /// re-evaluation (WP-5059 r3): reused from the memo, or evaluated.
-    fn read_trait_initializer(&mut self, first: DeclId, init: TraitInitializer) -> bool {
+    fn read_trait_initializer(&mut self, first: DeclId, init: &TraitInitializer) -> bool {
         let depth = self.key_scopes.trait_init_frames.len() as u32;
         if self.key_scopes.trait_init_frames.iter().any(|f| f.var == first) {
             self.exhaust_trait_init(true);
@@ -6168,7 +6169,7 @@ impl Sema<'_, '_> {
                         }
                     }
                     ExtentHolder::Extent => {
-                        self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary)
+                        self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
                     }
                     ExtentHolder::Attempt => {
                         let in_default = self.in_deduced_default_attempt();

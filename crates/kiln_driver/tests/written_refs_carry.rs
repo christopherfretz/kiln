@@ -13632,6 +13632,72 @@ static_assert(kf::value && kd::value);
     }
 }
 
+/// The chain of [`wp5059_trait_initializer_chain_is_bounded`] at `depth`:
+/// `bot` is `None` for the clean chain (`Tgt<D>` is `Meta`), else whether
+/// the chain over the bottom `Bot` holding `H<long>` is a DAG (each level
+/// with a `B` twin).
+fn wp5059_chain_source(depth: u32, bot: Option<bool>) -> String {
+    let mut out = String::from(
+        "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <int N> struct A {};
+template <int N> struct B {};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+",
+    );
+    let below = match bot {
+        None => "Meta",
+        Some(dag) => {
+            out.push_str(
+                "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type { Dt<noexcept(W<T>())> d; };
+",
+            );
+            let twin = if dag { format!(" Bot(B<{depth} + 1>);") } else { String::new() };
+            let _ = writeln!(out, "struct Bot {{ Bot(A<{depth} + 1>);{twin} H<long> h; }};");
+            "Bot"
+        }
+    };
+    let guard = if bot == Some(true) {
+        "cv<typename Tgt<N>::type, A<N + 1>> && cv<typename Tgt<N>::type, B<N + 1>>"
+    } else {
+        "cv<typename Tgt<N>::type, A<N + 1>>"
+    };
+    let _ = write!(
+        out,
+        "\
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, {below}>::type; }};
+struct R {{
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(A<N>);
+  R(A<{depth}>);
+"
+    );
+    if bot == Some(true) {
+        let _ = write!(
+            out,
+            "\
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(B<N>);
+  R(B<{depth}>);
+"
+        );
+    }
+    out.push_str("};\n");
+    out
+}
+
 /// WP-5059 r2, r3 (spec/ast.md §18.14.11): a chain of trait-form variables,
 /// each read several times by the trait of the one before it (constructor
 /// templates of `R` guarded by `cv<Tgt<N>::type, A<N + 1>>`, `Tgt<N>` naming
@@ -13648,67 +13714,7 @@ static_assert(kf::value && kd::value);
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
-    // `bot`: `None` for the clean chain (`Tgt<D>` is `Meta`), else the
-    // bottom's member (`H`), and whether each level has a `B` twin (DAG).
-    let shared = |depth: u32, bot: Option<bool>| {
-        let mut out = String::from(
-            "\
-template <bool B, class A, class B2> struct Pick { using type = A; };
-template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
-template <bool B, class T = void> struct EnableIf {};
-template <class T> struct EnableIf<true, T> { using type = T; };
-template <class T, T V> struct IC { static constexpr T value = V; };
-struct Meta {};
-struct Other {};
-template <int N> struct A {};
-template <int N> struct B {};
-template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
-",
-        );
-        let below = match bot {
-            None => "Meta",
-            Some(dag) => {
-                out.push_str(
-                    "\
-template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <bool B> struct Dt {};
-template <> struct Dt<false> { ~Dt() = delete; };
-template <class T>
-struct H : Pick<noexcept(W<T>()), Meta, Other>::type { Dt<noexcept(W<T>())> d; };
-",
-                );
-                let twin = if dag { format!(" Bot(B<{depth} + 1>);") } else { String::new() };
-                out.push_str(&format!("struct Bot {{ Bot(A<{depth} + 1>);{twin} H<long> h; }};\n"));
-                "Bot"
-            }
-        };
-        let guard = if bot == Some(true) {
-            "cv<typename Tgt<N>::type, A<N + 1>> && cv<typename Tgt<N>::type, B<N + 1>>"
-        } else {
-            "cv<typename Tgt<N>::type, A<N + 1>>"
-        };
-        out.push_str(&format!(
-            "\
-struct R;
-template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, {below}>::type; }};
-struct R {{
-  template <int N, typename EnableIf<{guard}, bool>::type = false>
-  R(A<N>);
-  R(A<{depth}>);
-"
-        ));
-        if bot == Some(true) {
-            out.push_str(&format!(
-                "\
-  template <int N, typename EnableIf<{guard}, bool>::type = false>
-  R(B<N>);
-  R(B<{depth}>);
-"
-            ));
-        }
-        out.push_str("};\n");
-        out
-    };
+    let shared = wp5059_chain_source;
     let consumer = "\
 template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
 template <class T> struct Sel {
