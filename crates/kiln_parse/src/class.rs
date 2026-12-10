@@ -824,6 +824,14 @@ impl Parser<'_, '_> {
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
         let prev_ctx = self.s.act_on_start_delayed_class(r);
+        // Default arguments, exception specifications and default member
+        // initializers are parts of the class's declarations: they replay
+        // under its re-opened extent; member bodies do not (spec/ast.md
+        // §18.14.11, WP-5055 addendum A2).
+        let decl_parts = ph != Phase::Body;
+        if decl_parts {
+            self.s.act_on_start_late_member_parts(r);
+        }
         for item in &mut class.items {
             match item {
                 LateItem::Method { f, parts } if ph == Phase::Method => {
@@ -876,6 +884,9 @@ impl Parser<'_, '_> {
                 LateItem::Nested(c) => self.replay_phase(c, ph),
                 _ => {}
             }
+        }
+        if decl_parts {
+            self.s.act_on_finish_late_member_parts(r);
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
         self.s.act_on_finish_delayed_class(r, prev_ctx);

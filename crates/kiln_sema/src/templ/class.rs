@@ -248,7 +248,14 @@ impl Sema<'_, '_> {
         self.deferred_call_refs = saved.deferred_call_refs;
         let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
         self.special.pending_tid_uses.extend(inner);
-        self.classes = self.suspended_classes.pop().unwrap_or_default();
+        let inner =
+            std::mem::replace(&mut self.classes, self.suspended_classes.pop().unwrap_or_default());
+        // A class build the context abandoned ends its declaration extent
+        // (spec/ast.md §18.14.11, WP-5055 addendum A1): the extent stack
+        // stays balanced.
+        for b in inner.into_iter().rev() {
+            self.end_class_extent(b.decl_extent, b.record);
+        }
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;
         self.range_for_outer_depth = saved.outer_depth;
