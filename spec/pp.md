@@ -1102,11 +1102,14 @@ things happened:
   `Provenance::EMPTY`.
 - **Parameter uses** (`param_uses(d, p)`): each body token naming
   parameter `p`, as `Use { tok, kind, in_va_opt }` with kind `Plain`,
-  `Stringized` (operand of `#`, or inside `#__VA_OPT__(...)`) or
-  `PasteOperand` (next to a `##` paste operator). The classifier is
-  `expand.rs`'s, by the same rules as substitution (a parameter directly
-  inside `__VA_OPT__( )` is `Plain`; the `##` before a `__VA_OPT__` pastes
-  its first result token).
+  `Stringized` (operand of `#` — even if also adjacent to `##` — or a
+  non-paste parameter inside `#__VA_OPT__(...)`) or `PasteOperand` (next
+  to a `##` or `%:%:` paste operator, including inside `#__VA_OPT__(...)`,
+  WP-5003). The classifier is `expand.rs`'s, by the same rules as
+  substitution (a parameter directly inside `__VA_OPT__( )` is `Plain`;
+  a non-paste parameter inside `#__VA_OPT__( )` is `Stringized`,
+  substituted pre-expanded before stringizing; the `##` before a
+  `__VA_OPT__` pastes its first result token).
 - **Expansions** (`exps()`, `exp(e)`): one per expansion, the empty ones
   and the builtin ones included. Per expansion: `def`; `name`, the name
   token's location; `end`, the location of the `)` (the name, for an
@@ -1826,8 +1829,10 @@ argument, where each plain use of the parameter copies it and the copy
 is followed in the invocation's stream (no plain use: `Dropped`). A
 collected argument token is followed through each use of its parameter
 in the result, in replacement-list order: `#x` gives `Stringized`, an
-operand of `##` gives the copy, followed, and the plain uses give the
-pre-expansion walk once (a token consumed in the pre-expansion,
+operand of `##` (`PasteOperand`, including inside `#__VA_OPT__( )`,
+WP-5003) gives the unexpanded copy, followed, and the plain uses
+(including non-paste `Stringized` uses inside `#__VA_OPT__( )`) give
+the pre-expansion walk once (a token consumed in the pre-expansion,
 `Invoked`, is reported once however many uses copy the result). A copy
 is found by its parameter token's location and its spelling in the
 source manager's argument entries; nothing is stored per token.
@@ -2363,8 +2368,9 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.embed/record`; fates (WP-4967): `crates/kiln_pp/tests/pp_record_fates.rs`
 (F1 on a mixed unit, per construct and on `<bits/stdc++.h>`, F2 to F6,
 `Unrecorded` on a regrouped invocation and a restored state, structure
-scope) and the goldens under `tests/conformance/cpp.replace/fates` (one
-per KM-1 case).
+scope, and `qualifiers_in_paste_and_forwarding_macros` for WP-5022) and
+the goldens under `tests/conformance/cpp.replace/fates` (one per KM-1
+case).
 
 #### Written ranges (WP-4966)
 
@@ -2394,10 +2400,12 @@ or `Place::Body { def, toks: (first, last) }`.
      a::b::c` gives `a::b::c`).
   2. Failing that, *the file bytes `editable_file_range` gives* (rules
      1-3) for the ends at the innermost level of step 1 that has some:
-     the query calls `SourceManager::editable_range` on each level's
-     ends, the last level first (it moves no further there, as step 1
-     did not). The bytes take in whole invocations, whose results are
-     their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
+     the query maps each level's ends by `editable_range`'s rules 1-5
+     (without its volatile-event refusal so step 2's file-byte checks
+     still distinguish `Directive` for `_Pragma` vs `Made` for
+     `__COUNTER__`), the last level first (it moves no further there, as
+     step 1 did not). The bytes take in whole invocations, whose results
+     are their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
      `#define NS a`; the whole expansion of `TWICE(x) x + x`;
      `{a, USE(__LINE__), b}` whatever `USE` made or dropped, unless it
      used `__COUNTER__` or ran a `_Pragma`, W2). A whole expansion of
@@ -2513,19 +2521,26 @@ record or the restored one: the predefines, the command line and
 declaration images are `NotAFile`, and a prefix whose record was not
 carried is `Unknown`.
 
-**Volatile events.** When a `_Pragma` runs or a `__COUNTER__` is
-expanded while recording (`Full`), the preprocessor keeps every file
-location where it is written or taken in: from its token's location, a
-replacement list steps to its invocation's name, an argument both to
-where it is written and to its parameter's use, until file locations
-(at most 256 steps; the outermost invocation is always kept). A span's
-file bytes take in the event exactly when they hold one of them: the
-bytes take in an invocation by holding its name. For a `_Pragma` the
-first byte of each is a row of the directive bytes; for a `__COUNTER__`
-each is kept in a sorted table. Both are carried by a snapshot (spec/pch.md
-version 295) and by the record's own encoding, so a span taking in an
-event of a restored prefix is `Directive` or `Made` as it is live, never
-`Unknown` or `Ok`; restoring checks the table is sorted file locations.
+**Volatile events.** Whenever a `_Pragma` runs or a `__COUNTER__` is
+expanded, the preprocessor collects every file location where it is
+written or taken in: from its token's location, a replacement list steps
+to its invocation's name, an argument both to where it is written and to
+its parameter's use, deduplicating visited macro locations until file
+locations (at most 4096 unique steps; the outermost invocation is always
+kept). A span's file bytes take in the event exactly when they hold one
+of them: the bytes take in an invocation by holding its name. Every such
+file location is recorded on `SourceManager` (`record_volatile_locs`,
+carried by snapshots, spec/pch.md version 297, WP-4976), so
+`SourceManager::editable_range` and `editable_file_range` also refuse
+non-empty spans taking in a running `_Pragma` or an expanded
+`__COUNTER__` across rules 1–4 even when the preprocessing record is off.
+While recording (`Full`), for a `_Pragma` the first byte of each is also
+a row of the record's directive bytes, and for a `__COUNTER__` each is
+also kept in its sorted `counter_at` table. Both are carried by a
+snapshot (spec/pch.md version 295) and by the record's own encoding, so a
+span taking in an event of a restored prefix is `Directive` or `Made` as
+it is live, never `Unknown` or `Ok`; restoring checks the table is sorted
+file locations.
 
 Cost: one entry lookup per end and move of rule 4, and, when step 1
 gives no place, one `editable_range` per level; per directive read, one
@@ -2558,10 +2573,40 @@ tokens in whole invocations; every `Ok` is checked against `spelled_in`,
 every answer against the record encoded and decoded, and every span of
 the `_Pragma` and `__COUNTER__` sources too; a prefix with both, restored
 from a snapshot, refusing every span as the compile without it does;
-`take_record`), `crates/kiln_driver/src/pch_snapshot.rs`
+`take_record`; `qualifiers_in_paste_and_forwarding_macros`, WP-5022),
+`crates/kiln_driver/src/pch_snapshot.rs`
 (`written_range_volatile_events_survive_real_pch_restore`: the same
 through a real `.pch` against `-include`) and
 `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
+
+**Replacement-list token spans (`PpRecord::body_tokens`, WP-5023).**
+`PpRecord::body_tokens(sm, def, first, last) -> Option<Written>` returns
+the source bytes `[lo, hi)` of body tokens `first..=last` (inclusive,
+0-based indices into `def.def.body`) in macro definition `def`'s
+replacement list, with `place = Place::Body { def, toks: (first, last) }`.
+Unlike `written_range`, it queries the definition directly rather than an
+expansion span, so it accepts any contiguous slice of replacement-list
+tokens—including `#`, `##` (and digraphs `%:` / `%:%:`), parameter
+names, `__VA_OPT__`, and bodies spanning line continuations (`\` +
+newline, including splices inside a token)—without changing any answer of
+`written_range`. It returns `None` when the record is not `PpRecordScope::Full`
+(`Structure` does not record definitions), `def` is out of range,
+`first > last`, `last >= def.def.body.len()` (including empty bodies),
+the record hit `LOC_SPACE_EXHAUSTED`, `def` did not come from a source
+file (`DefSource::File` or `DefSource::ForcedInclude` (`DefSource::is_file`)
+with `spelling_has_current_source`, refusing
+builtins, predefines, `-D`, and buffers without current disk-backed
+source text), or
+the end locations do not span a valid byte range in one file entry.
+Because `MacroDef::body` already preserves every token's file span across
+snapshot serialization, `body_tokens` requires no additional serialized
+state and works identically on definitions restored from a disk-backed
+PCH snapshot, as well as concurrently across
+threads. Tests: `crates/kiln_pp/tests/pp_record_written.rs`
+(`body_tokens_covers_object_function_continuations_ops_bounds_and_non_file`,
+`body_tokens_survives_snapshot_prefix_restore`) and
+`crates/kiln_driver/src/pch_snapshot.rs`
+(`body_tokens_survives_real_pch_restore`).
 
 #### Thread safety (WP-4975)
 

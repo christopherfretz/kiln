@@ -84,6 +84,14 @@ impl DefIx {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// The definition at position `i` of [`PpRecord::defs`].
+    ///
+    /// # Panics
+    /// If `i` does not fit in a `u32`.
+    pub fn from_index(i: usize) -> DefIx {
+        DefIx(u32::try_from(i).expect("a definition index"))
+    }
 }
 
 impl ExpIx {
@@ -1154,9 +1162,10 @@ pub struct Use {
 pub enum ParamUse {
     /// Substituted (pre-expanded).
     Plain,
-    /// Operand of `#` (or inside `#__VA_OPT__( )`).
+    /// Operand of `#`, or a non-paste parameter inside `#__VA_OPT__( )`.
     Stringized,
-    /// Next to a `##` paste operator (substituted unexpanded).
+    /// Next to a `##` paste operator (substituted unexpanded, including inside
+    /// `#__VA_OPT__( )`).
     PasteOperand,
 }
 

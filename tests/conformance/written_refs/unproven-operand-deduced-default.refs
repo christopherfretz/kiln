@@ -68,14 +68,18 @@
 27:33-27:34  nns  'G' -> G@25:61 in=static_assert@27:1
 27:40-27:45  expr  'value' -> IC<bool, false>::value@10:56 q=27:33 in=static_assert@27:1
 keys  key=default:F@24:61<int>#1 rows=2 unaccounted=1
+keys  key=default:F@24:61<int>#1 place=written:nns@26:15
 keys  key=default:F@24:61<int>#1 root[0]=true
 keys  key=default:F@24:61<int>#1 unaccounted-misses=1
 keys  key=default:F@24:61<long>#1 rows=2 unaccounted=1
+keys  key=default:F@24:61<long>#1 place=written:nns@26:33
 keys  key=default:F@24:61<long>#1 root[0]=false
 keys  key=default:F@24:61<long>#1 unaccounted-misses=1
 keys  key=default:G@25:61<No>#1 rows=2 unaccounted=1
+keys  key=default:G@25:61<No>#1 place=written:nns@27:33
 keys  key=default:G@25:61<No>#1 root[0]=false
 keys  key=default:G@25:61<No>#1 unaccounted-misses=1
 keys  key=default:G@25:61<Yes>#1 rows=2 unaccounted=1
+keys  key=default:G@25:61<Yes>#1 place=written:nns@27:15
 keys  key=default:G@25:61<Yes>#1 root[0]=true
 keys  key=default:G@25:61<Yes>#1 unaccounted-misses=1

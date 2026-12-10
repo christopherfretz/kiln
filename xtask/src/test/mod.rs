@@ -894,6 +894,24 @@ fn keys_sweep_ratchet(
         "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
         rep.files, rep.written_rows_under_declared_performer
     );
+    if !rep.subst_place_incomplete.is_empty() {
+        let parts: Vec<String> =
+            rep.subst_place_incomplete.iter().map(|(r, n)| format!("{r} {n}")).collect();
+        let _ = writeln!(
+            text,
+            "written-ref-keys-sweep census: subst-place-incomplete (not ratcheted): {}",
+            parts.join("  ")
+        );
+    }
+    // A non-attempt key kind (`Alias`, `DefaultArg`, `Satisfaction`,
+    // `NttpType`) left `unplaced` is a defect in every run (WP-4981).
+    for (kind_reason, n) in &rep.subst_place_incomplete {
+        if kind_reason.ends_with(" unplaced") {
+            errs.push(format!(
+                "written-ref-keys-sweep: observed {n} `{kind_reason}` key(s) (must be 0)"
+            ));
+        }
+    }
     let is_under_conf =
         opts.paths.is_empty() || opts.paths.iter().all(|p| resolve(p).starts_with(&conf_canon));
     let has_failures = results.iter().any(|r| {

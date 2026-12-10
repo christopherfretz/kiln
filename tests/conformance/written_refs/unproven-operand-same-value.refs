@@ -31,14 +31,18 @@
 20:32-20:33  nns  'A' -> A@18:26 in=static_assert@20:1
 20:41-20:46  expr  'value' -> IC<bool, true>::value@9:56 q=20:32 in=static_assert@20:1
 keys  key=alias:A@18:26<int> rows=0 unaccounted=1
+keys  key=alias:A@18:26<int> place=written:nns@20:15
 keys  key=alias:A@18:26<int> root[0]=IC<bool, noexcept(W<int>())>
 keys  key=alias:A@18:26<int> unaccounted-misses=1
 keys  key=alias:A@18:26<long> rows=0 unaccounted=1
+keys  key=alias:A@18:26<long> place=written:nns@20:32
 keys  key=alias:A@18:26<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=alias:A@18:26<long> unaccounted-misses=1
 keys  key=default:X@17:54<int>#1 rows=0 unaccounted=1
+keys  key=default:X@17:54<int>#1 place=written:nns@19:15
 keys  key=default:X@17:54<int>#1 root[0]=true
 keys  key=default:X@17:54<int>#1 unaccounted-misses=1
 keys  key=default:X@17:54<long>#1 rows=0 unaccounted=1
+keys  key=default:X@17:54<long>#1 place=written:nns@19:32
 keys  key=default:X@17:54<long>#1 root[0]=true
 keys  key=default:X@17:54<long>#1 unaccounted-misses=1

@@ -351,6 +351,7 @@ impl Sema<'_, '_> {
                 self.maybe_mark_would_be_dependent(id, x);
             }
             if let Some(ule) = early_ule {
+                self.written_walk_prov.early_tid_entries.insert(ule, Some(id));
                 let r = *self.ast.written_refs.get(id);
                 // Inside a template body, an early-resolved overloaded
                 // template-id may still retarget to a different template when
@@ -359,10 +360,11 @@ impl Sema<'_, '_> {
                 // (WP-4964).
                 if self.in_template()
                     && has_multi_templates
-                    && self.unqualified_function_name(&r, ent).is_some()
+                    && let Some(name) = self.unqualified_function_name(&r, ent)
                 {
                     self.written_walk_prov.unconfirmed_tid_routes.insert(ule, id);
-                    self.note_function_name_routes(id, ule, None);
+                    let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
+                    self.ast.written_refs.set_routes(id, set);
                 } else {
                     self.note_function_name_routes(id, ule, early_cand);
                 }
@@ -1078,7 +1080,9 @@ impl Sema<'_, '_> {
         let r = *self.ast.written_refs.get(id);
         let unqual = r.qualifier.link() == QualLink::None && r.flags & REF_MEMBER == 0;
         let dependent = r.flags & REF_DEPENDENT != 0;
-        if !unqual && !dependent {
+        let record_pattern =
+            dependent || (self.in_template() && self.ule_has_multiple_function_templates(x));
+        if !unqual && !record_pattern {
             // The selected declaration uses the captured qualified walk.
             // No per-candidate paths are needed at this site.
             return;
@@ -1108,8 +1112,10 @@ impl Sema<'_, '_> {
                 if !seen_keys.insert(key) {
                     continue;
                 }
-                let udir = if dependent {
+                if record_pattern {
                     self.note_pattern_udir_from_index(id, key, d, &mut index);
+                }
+                let udir = if dependent {
                     WrittenUdir::default()
                 } else {
                     self.written_indexed_udir(key, d, &mut index)
@@ -1130,9 +1136,10 @@ impl Sema<'_, '_> {
                             &ord_routes,
                             ROUTES_COMPLETE,
                         );
-                        if dependent {
+                        if record_pattern {
                             self.ast.written_refs.note_pattern_ord_routes(id, key, rs);
-                        } else {
+                        }
+                        if !dependent {
                             routes = Some(rs);
                         }
                     }
@@ -2294,10 +2301,10 @@ impl Sema<'_, '_> {
                 );
             }
 
-            // Selection-place attempt links (§18.14.12, WP-4790): bidirectional
-            // consistency, liveness, kind restriction, and completeness.
+            // Selection-place links (§18.14.12, WP-4790; every key kind since
+            // WP-4981): bidirectional consistency, liveness, and completeness.
             let attempt_places = wr.subst_attempt_places(id);
-            if matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+            {
                 for &place in attempt_places {
                     if !wr.is_selection_place_live(place) {
                         emit_err(
@@ -2359,28 +2366,6 @@ impl Sema<'_, '_> {
                         ),
                     );
                 }
-            } else {
-                if !attempt_places.is_empty() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly has {} linked selection place(s)",
-                            id.index(),
-                            k.kind,
-                            attempt_places.len()
-                        ),
-                    );
-                }
-                if wr.subst_place_incomplete(id).is_some() {
-                    emit_err(
-                        at,
-                        format!(
-                            "non-attempt key {} ({:?}) unexpectedly carries PLACE_INCOMPLETE",
-                            id.index(),
-                            k.kind
-                        ),
-                    );
-                }
             }
 
             let Some(stored) = k.unaccounted() else {
@@ -2389,7 +2374,15 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(
+                        k.kind,
+                        SubstKind::PartialMatch
+                            | SubstKind::BaseClause
+                            | SubstKind::VarInit
+                            | SubstKind::ConstexprBody
+                    )
+                {
                     emit_err(
                         at,
                         format!(
@@ -2720,6 +2713,31 @@ impl Sema<'_, '_> {
         }
         self.verify_partial_match_miss_consistency();
         self.verify_failed_attempt_evidence();
+        self.verify_dropped_attempts();
+    }
+
+    /// WP-4979: a failed function template deduction or partial
+    /// specialization match whose scope buffered evidence and whose key was
+    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// the key whose answer depended on it. One that did neither is lost: no
+    /// key, no miss on an enclosing key, and the unit's keys still claim to be
+    /// complete.
+    fn verify_dropped_attempts(&self) {
+        let Some(dropped) = &self.key_scopes.dropped_attempts else { return };
+        let sm = self.diags.sm();
+        for d in dropped {
+            let name = self.decl_name(d.template);
+            let what = match d.kind {
+                kiln_ast::written_refs::SubstKind::PartialMatch => "partial specialization match",
+                _ => "deduction",
+            };
+            let msg = format!(
+                "failed {what} attempt of '{name}' buffered evidence but committed no key and charged no enclosing key"
+            );
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// WP-4670 PR 5 verifier checks for discarded attempts:
@@ -3332,7 +3350,7 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_routes(id, set);
     }
 
-    fn ule_has_multiple_function_templates(&self, ule: ExprId) -> bool {
+    pub(crate) fn ule_has_multiple_function_templates(&self, ule: ExprId) -> bool {
         if self.ast.exprs.get(ule).kind() != ExprKind::UnresolvedLookupExpr {
             return false;
         }
@@ -3350,6 +3368,60 @@ impl Sema<'_, '_> {
             }
         }
         false
+    }
+
+    /// Whether `expr` (possibly parenthesized and under `&`) is an
+    /// early-resolved function template-id whose original overload set has
+    /// more than one function template and can therefore retarget under
+    /// `[over.over]` (WP-5027).
+    pub(crate) fn is_retargetable_template_id(&self, expr: ExprId) -> bool {
+        self.ovl
+            .template_id_refs
+            .get(&self.addr_operand(expr))
+            .copied()
+            .is_some_and(|u| self.ule_has_multiple_function_templates(u))
+    }
+
+    /// Returns the cached primary `WrittenRefId` for early-resolved template-id
+    /// expression `early` (keyed by its underlying `UnresolvedLookupExpr`),
+    /// checking `early_tid_entries` and `unconfirmed_tid_routes` first and
+    /// falling back to a single `find_entry_with_entity` scan when `search_all`
+    /// is true (WP-5027).
+    pub(crate) fn cached_primary_written_ref_for_early_tid(
+        &mut self,
+        early: ExprId,
+        old: DeclId,
+        search_all: bool,
+    ) -> Option<WrittenRefId> {
+        let lo = self.ast.exprs.get(early).loc();
+        let ule = self.ovl.template_id_refs.get(&early).copied();
+        let cache_key = ule.unwrap_or(early);
+        if let Some(&cached) = self.written_walk_prov.early_tid_entries.get(&cache_key) {
+            match cached {
+                None => return None,
+                Some(id) if id.index() < self.ast.written_refs.len() => {
+                    let r = self.ast.written_refs.get(id);
+                    if r.range.lo == lo || self.ast.written_refs.name_lo(id) == lo {
+                        return Some(id);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(id) =
+            ule.and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
+            && id.index() < self.ast.written_refs.len()
+            && self.ast.written_refs.get(id).entity == Some(old)
+        {
+            self.written_walk_prov.early_tid_entries.insert(cache_key, Some(id));
+            return Some(id);
+        }
+        if search_all {
+            let found = self.ast.written_refs.find_entry_with_entity(lo, old);
+            self.written_walk_prov.early_tid_entries.insert(cache_key, found);
+            return found;
+        }
+        None
     }
 
     fn find_written_name_candidate(
@@ -3403,24 +3475,65 @@ impl Sema<'_, '_> {
     /// fail-closed route set to the proven ordinary routes captured at its
     /// original lookup (WP-4964).
     pub(crate) fn confirm_written_template_id_routes(&mut self, e: ExprId) {
-        if !self.inst.stack.is_empty()
-            || self.written_walk_prov.unconfirmed_tid_routes.is_empty()
-            || !self.records_written_refs()
+        if !self.records_written_refs()
+            || self.ovl.template_id_refs.is_empty()
+            || !self.is_retargetable_template_id(e)
         {
             return;
         }
-        let Some(ule) = self.overload_set_of(e) else { return };
-        let Some(id) = self.written_walk_prov.unconfirmed_tid_routes.remove(&ule) else { return };
-        let r = *self.ast.written_refs.get(id);
-        let Some(entity) = r.entity else { return };
-        if self.unqualified_function_name(&r, entity).is_none() {
+        if let Some(cap) = self.nttp_resolve.capture.last_mut()
+            && cap.capture_repoints
+            && self.inst.stack.len() == cap.inst_depth
+        {
+            cap.confirms.push(e);
             return;
         }
+        if !self.inst.stack.is_empty() {
+            return;
+        }
+        self.confirm_primary_written_template_id_routes(e);
+    }
+
+    /// Confirms the primary entry's routes for an early-resolved template-id
+    /// directly (also used when committing a non-dependent default template
+    /// argument inside an outer instantiation frame, WP-5027).
+    pub(crate) fn confirm_primary_written_template_id_routes(&mut self, e: ExprId) {
+        if !self.records_written_refs() || self.ovl.template_id_refs.is_empty() {
+            return;
+        }
+        let early = self.addr_operand(e);
+        let Some(&ule) = self.ovl.template_id_refs.get(&early) else { return };
+        let id = if let Some(id) = self.written_walk_prov.unconfirmed_tid_routes.remove(&ule) {
+            self.written_walk_prov.early_tid_entries.insert(ule, Some(id));
+            id
+        } else {
+            let Target::Decl(old, _) = self.written_target(early) else { return };
+            let Some(id) = self.cached_primary_written_ref_for_early_tid(early, old, true) else {
+                return;
+            };
+            if self.ast.written_refs.routes_complete(id) {
+                return;
+            }
+            id
+        };
+        let r = *self.ast.written_refs.get(id);
+        if r.flags & REF_DEPENDENT != 0 {
+            return;
+        }
+        let Some(entity) = r.entity else { return };
+        let Some(name) = self.unqualified_function_name(&r, entity) else { return };
         if let Some(c) = self.find_written_name_candidate(ule, entity, true) {
             self.set_written_udir(id, c.udir);
             if let Some(rs) = c.routes {
                 self.ast.written_refs.set_routes(id, rs);
             }
+        } else {
+            let udir_key = self.ast.first(self.ast.strip_shadow(r.found.unwrap_or(entity)));
+            let terminal = self.ast.written_refs.pattern_udir(id, udir_key);
+            self.ast.written_refs.set_using_directive(id, terminal);
+            let key = self.winner_lookup_key(entity);
+            let rs = self.pattern_function_name_routes(id, key, name);
+            self.ast.written_refs.set_routes(id, rs);
         }
     }
 
@@ -3522,28 +3635,42 @@ impl Sema<'_, '_> {
 
     /// True when unqualified member lookup of `entity` (found as `found`) in
     /// the current enclosing class scope(s) cannot be affected by a dependent
-    /// base (`[class.member.lookup]/2`, WP-4789).
+    /// base (`[class.member.lookup]/2`, `[basic.lookup.unqual]`, WP-4789,
+    /// WP-5028).
     fn implicit_member_lookup_final(&self, entity: DeclId, found: Option<DeclId>) -> bool {
         let seen = found.unwrap_or(entity);
-        let mut cur = self.this_class().map(|(_, c)| c).or(Some(self.ctx));
+        let parent = self.ast.semantic_parent(seen);
+        let not_unresolved_using =
+            self.kind_of(self.ast.strip_shadow(entity)) != DeclKind::UnresolvedUsingValue;
+        let mut cur = match self.this_class().map(|(_, c)| c) {
+            Some(tc) if !self.encloses(tc, self.ctx) => Some(tc),
+            _ => Some(self.ctx),
+        };
         for _ in 0..64 {
-            let Some(c) = cur else { break };
+            let Some(c) = cur else { return true };
             if crate::overload::adl::is_class_kind(self.kind_of(c)) {
                 let def = self.ast.definition(c).unwrap_or(c);
                 if !self.member_lookup_final(def, &[entity], &[seen]) {
                     return false;
                 }
-                if self
-                    .ast
-                    .semantic_parent(seen)
-                    .is_some_and(|p| self.ast.first(p) == self.ast.first(def))
+                // Unqualified lookup stops at the first enclosing class whose
+                // lookup (own members or non-dependent bases) finds `seen`.
+                // `member_lookup_final` already ensured `def` either has no
+                // dependent base at all or declares `seen` directly (not via
+                // an unresolved using-declaration), so matching `def` or a
+                // base of `def` cannot bypass any dependent base.
+                if not_unresolved_using
+                    && parent.is_some_and(|p| {
+                        self.ast.first(p) == self.ast.first(def)
+                            || crate::conv::bases::is_derived_from(self, def, p)
+                    })
                 {
                     return true;
                 }
             }
             cur = self.ast.decls.get(c).ctx();
         }
-        true
+        false
     }
 
     /// True when any enclosing class context has a dependent base (used for
@@ -5256,8 +5383,31 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() {
             return;
         }
+        if let Some(cap) = self.nttp_resolve.capture.last_mut()
+            && cap.capture_repoints
+            && self.inst.stack.len() == cap.inst_depth
+        {
+            cap.repoints.push((early, to));
+            return;
+        }
         if !self.inst.stack.is_empty() {
             self.repoint_written_spec(early, to);
+            return;
+        }
+        self.repoint_primary_written_name(early, to, false);
+    }
+
+    /// Re-points a primary `written_refs` entry from `early` to `to` directly
+    /// (also used when committing a non-dependent default template argument
+    /// even inside an outer instantiation frame, WP-5027). When `search_all`
+    /// is true, falls back beyond [`kiln_ast::written_refs::REPOINT_WINDOW`].
+    pub(crate) fn repoint_primary_written_name(
+        &mut self,
+        early: ExprId,
+        to: ExprId,
+        search_all: bool,
+    ) {
+        if !self.records_written_refs() {
             return;
         }
         let (Target::Decl(old, _), Target::Decl(new, found)) =
@@ -5266,35 +5416,78 @@ impl Sema<'_, '_> {
             return;
         };
         let lo = self.ast.exprs.get(early).loc();
-        let Some(id) = self.ast.written_refs.repoint(lo, old, new, found) else {
+        let ule = self.ovl.template_id_refs.get(&early).copied();
+        let cache_key = ule.unwrap_or(early);
+        let id = if let Some(&cached) = self.written_walk_prov.early_tid_entries.get(&cache_key) {
+            match cached {
+                None => return,
+                Some(id) if id.index() < self.ast.written_refs.len() => {
+                    let r = self.ast.written_refs.get(id);
+                    if r.range.lo == lo || self.ast.written_refs.name_lo(id) == lo {
+                        if old != new && r.entity == Some(new) {
+                            return;
+                        }
+                        self.ast.written_refs.repoint_id(id, old, new, found)
+                    } else {
+                        None
+                    }
+                }
+                Some(_) => None,
+            }
+        } else {
+            let found_id = ule
+                .and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
+                .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
+                .or_else(|| self.ast.written_refs.repoint(lo, old, new, found))
+                .or_else(|| {
+                    search_all
+                        .then(|| self.ast.written_refs.find_entry_with_entity(lo, old))
+                        .flatten()
+                        .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
+                });
+            if search_all || found_id.is_some() {
+                self.written_walk_prov.early_tid_entries.insert(cache_key, found_id);
+            }
+            found_id
+        };
+        let Some(id) = id else {
             return;
         };
         let r = *self.ast.written_refs.get(id);
-        let ule = self.ovl.template_id_refs.get(&early).copied();
         if let Some(u) = ule {
             self.written_walk_prov.unconfirmed_tid_routes.remove(&u);
         }
         let same_key = self.winner_lookup_key(old) == self.winner_lookup_key(new);
+        // Unqualified class-member template-ids need no route refresh here
+        // (WP-4974): `old` and `new` come from the same unqualified
+        // `lookup_in_class_unqual` scope, so `note_function_name_routes`
+        // already attached the identical `implicit_member_entry_routes` set
+        // for `(old, old_found)` (same name, class context, and
+        // `semantic_parent` of `found`); class-template pattern members stay
+        // unresolved until instantiation (WP-4971) and dispatch to
+        // `repoint_written_spec` above. A member found in a non-dependent
+        // base of a class template (or through a using-declaration naming
+        // one) is resolved early and reaches this parse-time path too; the
+        // refresh stays redundant there because `old` and `new` come from
+        // the same lookup stop (`implicit_member_lookup_final` gives the
+        // same answer for both).
         if let Some(name) = self.unqualified_function_name(&r, new) {
             if same_key && self.ast.written_refs.routes_complete(id) {
                 return;
             }
             let cand = ule.and_then(|u| self.find_written_name_candidate(u, new, true));
-            self.set_written_udir(id, cand.map(|c| c.udir).unwrap_or_default());
+            let key = self.winner_lookup_key(new);
+            if let Some(c) = cand.as_ref() {
+                self.set_written_udir(id, c.udir);
+            } else {
+                let udir_key = self.ast.first(self.ast.strip_shadow(r.found.unwrap_or(new)));
+                let terminal = self.ast.written_refs.pattern_udir(id, udir_key);
+                self.ast.written_refs.set_using_directive(id, terminal);
+            }
             let set = cand
                 .and_then(|c| c.routes)
-                .unwrap_or_else(|| self.ast.written_refs.intern_routes(&[name], &[], 0));
+                .unwrap_or_else(|| self.pattern_function_name_routes(id, key, name));
             self.ast.written_refs.set_routes(id, set);
-        } else if r.role == RefRole::Expr
-            && r.qualifier.link() == QualLink::None
-            && r.flags & REF_MEMBER == 0
-            && self.is_class_member_fn(new)
-        {
-            let name = self.ast.decls.get(self.winner_lookup_key(new)).name();
-            if name != DeclName::EMPTY {
-                let rs = self.implicit_member_entry_routes(new, r.found, name);
-                self.ast.written_refs.set_routes(id, rs);
-            }
         } else if self.written_namespace_qualifier(id, &r).is_some() && !same_key {
             let udir =
                 ule.and_then(|u| self.qualified_written_udir(&r, u, true)).unwrap_or_default();
