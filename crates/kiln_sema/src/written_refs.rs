@@ -5380,14 +5380,14 @@ impl Sema<'_, '_> {
     /// updates its using-directive provenance and lookup routes from the
     /// original overload walk (WP-4964).
     pub(crate) fn repoint_written_name(&mut self, early: ExprId, to: ExprId) {
-        if !self.records_written_refs() {
-            return;
-        }
         if let Some(cap) = self.nttp_resolve.capture.last_mut()
             && cap.capture_repoints
             && self.inst.stack.len() == cap.inst_depth
         {
             cap.repoints.push((early, to));
+            return;
+        }
+        if !self.records_written_refs() {
             return;
         }
         if !self.inst.stack.is_empty() {

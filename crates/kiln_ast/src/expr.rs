@@ -2485,6 +2485,59 @@ impl ExprArena {
         true
     }
 
+    /// Retargets `DeclRefExpr` `e` to match the resolved `DeclRefExpr` `to`
+    /// (`decl`, `ty`, value category, `deps`, and `found_decl`), keeping `e`'s
+    /// written `qualifier` and `template_args` intact (WP-5027).
+    ///
+    /// # Panics
+    /// If `e` or `to` is not a `DeclRefExpr`.
+    pub fn repoint_decl_ref(&mut self, e: ExprId, to: ExprId) {
+        let src = self.nodes[to.index() as usize];
+        assert!(src.kind == ExprKind::DeclRefExpr, "expected DeclRefExpr, found {:?}", src.kind);
+        let found = self
+            .declref_extras
+            .get(src.b as usize)
+            .filter(|_| src.b != 0)
+            .and_then(|x| x.found_decl);
+        let dst = self.nodes[e.index() as usize];
+        assert!(dst.kind == ExprKind::DeclRefExpr, "expected DeclRefExpr, found {:?}", dst.kind);
+        let b = if dst.b != 0 {
+            if let Some(x) = self.declref_extras.get_mut(dst.b as usize) {
+                x.found_decl = found;
+            }
+            dst.b
+        } else if found.is_some() {
+            self.push_declref_extra(DeclRefExtra {
+                qualifier: None,
+                template_args: None,
+                found_decl: found,
+            })
+        } else {
+            0
+        };
+        let n = &mut self.nodes[e.index() as usize];
+        n.a = src.a;
+        n.b = b;
+        n.ty = src.ty;
+        n.deps = src.deps;
+        n.bits = (n.bits & !0b11) | (src.bits & 0b11);
+    }
+
+    /// Updates the type of a `ParenExpr` or `UnaryOperator` wrapper around a
+    /// retargeted `DeclRefExpr` (WP-5027).
+    ///
+    /// # Panics
+    /// If `e` is not a `ParenExpr` or `UnaryOperator`.
+    pub fn set_wrapper_ty(&mut self, e: ExprId, ty: QualType) {
+        let n = &mut self.nodes[e.index() as usize];
+        assert!(
+            matches!(n.kind, ExprKind::ParenExpr | ExprKind::UnaryOperator),
+            "expected ParenExpr or UnaryOperator, found {:?}",
+            n.kind
+        );
+        n.ty = ty;
+    }
+
     /// Marks the call `e` (`CallExpr` or `CXXOperatorCallExpr`) as calling
     /// a function found only by argument-dependent lookup (clang's
     /// `UsesADL`, dumped `adl`).

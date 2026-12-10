@@ -2978,6 +2978,7 @@ impl Sema<'_, '_> {
                 } else {
                     self.repoint_primary_written_name(early, to, true);
                 }
+                self.repoint_default_decl_ref(p, early, to);
             }
             for e in cap.confirms {
                 let early = self.addr_operand(e);
@@ -2988,6 +2989,101 @@ impl Sema<'_, '_> {
             }
         }
         r
+    }
+
+    /// Updates a non-dependent NTTP default's written `DeclRefExpr` (and any
+    /// enclosing parentheses / `&` wrappers, plus the pattern parameter's
+    /// default when `p` is an instantiated member template parameter or an
+    /// inherited redeclaration) so the AST expression agrees with the
+    /// repointed `written_refs` entry on the specialization selected by
+    /// `[over.over]` (WP-5027).
+    fn repoint_default_decl_ref(&mut self, p: DeclId, early: ExprId, to: ExprId) {
+        use kiln_ast::expr::ExprKind;
+        let early_ref = self.written_target_peeled(self.addr_operand(early));
+        let to_ref = self.written_target_peeled(self.addr_operand(to));
+        if self.ast.exprs.get(early_ref).kind() != ExprKind::DeclRefExpr
+            || self.ast.exprs.get(to_ref).kind() != ExprKind::DeclRefExpr
+        {
+            return;
+        }
+        let old_decl = self.ast.exprs.decl(early_ref);
+        let new_decl = self.ast.exprs.decl(to_ref);
+        if old_decl == new_decl {
+            return;
+        }
+        let lo = self.ast.exprs.get(early_ref).loc();
+        let addr_ty = self.retargeted_addr_ty(to);
+        self.ast.exprs.repoint_decl_ref(early_ref, to_ref);
+        self.repoint_default_wrapper_tys(p, early_ref, addr_ty);
+
+        let mut wp = self.ast.instantiated_from(p).unwrap_or(p);
+        if let Some(&owner) = self.ast.templates.inherited_defaults.get(wp) {
+            wp = owner;
+        }
+        if wp != p
+            && let Some(&def) = self.ast.templates.defaults.get(wp)
+            && let ArgView::Expr { expr: pat_def, .. } = def.view()
+        {
+            let pat_ref = self.written_target_peeled(self.addr_operand(pat_def));
+            if pat_ref != early_ref
+                && self.ast.exprs.get(pat_ref).kind() == ExprKind::DeclRefExpr
+                && self.ast.exprs.get(pat_ref).loc() == lo
+                && self.ast.exprs.decl(pat_ref) == old_decl
+            {
+                self.ast.exprs.repoint_decl_ref(pat_ref, to_ref);
+                self.repoint_default_wrapper_tys(wp, pat_ref, addr_ty);
+            }
+        }
+    }
+
+    fn retargeted_addr_ty(&self, to: ExprId) -> Option<QualType> {
+        use kiln_ast::expr::{ExprKind, UnaryOp};
+        let x = self.ignore_parens(to);
+        if self.ast.exprs.get(x).kind() == ExprKind::UnaryOperator
+            && self.ast.exprs.unary_op(x) == UnaryOp::AddrOf
+        {
+            Some(self.ast.exprs.get(x).ty())
+        } else {
+            None
+        }
+    }
+
+    fn repoint_default_wrapper_tys(
+        &mut self,
+        param: DeclId,
+        target_ref: ExprId,
+        addr_ty: Option<QualType>,
+    ) {
+        use kiln_ast::expr::{ExprKind, UnaryOp};
+        let Some(&def) = self.ast.templates.defaults.get(param) else { return };
+        let ArgView::Expr { expr, .. } = def.view() else { return };
+        if expr == target_ref {
+            return;
+        }
+        let mut chain = Vec::new();
+        let mut cur = expr;
+        while cur != target_ref {
+            let k = self.ast.exprs.get(cur).kind();
+            if k == ExprKind::ParenExpr {
+                chain.push((cur, false));
+                cur = self.ast.exprs.operand(cur);
+            } else if k == ExprKind::UnaryOperator
+                && self.ast.exprs.unary_op(cur) == UnaryOp::AddrOf
+            {
+                chain.push((cur, true));
+                cur = self.ast.exprs.operand(cur);
+            } else {
+                return;
+            }
+        }
+        let mut cur_ty = self.ast.exprs.get(target_ref).ty();
+        for (wrapper, is_addr) in chain.into_iter().rev() {
+            if is_addr {
+                let Some(ty) = addr_ty else { return };
+                cur_ty = ty;
+            }
+            self.ast.exprs.set_wrapper_ty(wrapper, cur_ty);
+        }
     }
 
     /// Owning class, variable and alias templates record definition-time
