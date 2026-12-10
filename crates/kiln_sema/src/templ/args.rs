@@ -2839,13 +2839,19 @@ impl Sema<'_, '_> {
                         ArgView::Expr { expr, .. } => Some(expr),
                         _ => None,
                     };
+                    let mut armed_spec = None;
                     if let Some(expr) = cap_expr {
+                        let orig_p = self.written_default_param(tmpl, p);
+                        armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
                         let inst_depth = self.inst.stack.len();
                         self.nttp_resolve
                             .capture
                             .push(crate::templ::NttpCapture::for_expr(expr, inst_depth, false));
                     }
                     let res = self.check_template_arg(tmpl, depth, p, a, at, prior);
+                    if let Some(u) = armed_spec {
+                        let _ = self.ast.written_refs.take_spec_outcome(u);
+                    }
                     let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
                     if retargetable_default {
                         if let Some(cap) = popped_cap.as_ref()
@@ -2929,7 +2935,10 @@ impl Sema<'_, '_> {
             ArgView::Expr { expr, .. } => Some(expr),
             _ => None,
         };
+        let mut armed_spec = None;
         if let Some(expr) = cap_expr {
+            let orig_p = self.written_default_param(tmpl, p);
+            armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
             let inst_depth = self.inst.stack.len();
             self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(
                 expr,
@@ -2938,6 +2947,9 @@ impl Sema<'_, '_> {
             ));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
+        if let Some(u) = armed_spec {
+            let _ = self.ast.written_refs.take_spec_outcome(u);
+        }
         let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
         if retargetable_default {
             if let Some(cap) = popped_cap.as_ref()

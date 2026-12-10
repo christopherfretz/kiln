@@ -1086,7 +1086,7 @@ impl Sema<'_, '_> {
     /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
     /// context (§18.9.3).
     fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
-        if !self.ast.written_refs.records_pattern_nodes() {
+        if !self.ast.written_refs.records_pattern_nodes() || self.key_scopes.image_builds != 0 {
             return;
         }
         let n = *self.ast.exprs.get(pattern);
@@ -2796,6 +2796,57 @@ impl Sema<'_, '_> {
         if let Some(w) = self.pattern_written_ref_for_early_tid(early, old) {
             self.ast.written_refs.mark_entry_dependent(w);
         }
+    }
+
+    /// Re-arms `spec_pending` for a substituted `UnresolvedLookupExpr` default
+    /// argument of an instantiated member template parameter `p` (whose
+    /// enclosing class template specialization was instantiated in a PCH
+    /// prefix or imported BMI, where transient `spec_pending` is not carried,
+    /// WP-5037). Returns `Some(sub_ule)` when it armed `spec_pending` so the
+    /// caller can clean up any unconsumed entry on failure.
+    pub(crate) fn rearm_carried_member_default_spec(
+        &mut self,
+        tmpl: DeclId,
+        p: DeclId,
+        orig_p: DeclId,
+        expr: ExprId,
+    ) -> Option<ExprId> {
+        if !self.records_written_refs() || orig_p == p {
+            return None;
+        }
+        let sub_ule = self.addr_operand(expr);
+        if self.ast.exprs.get(sub_ule).kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        if self.ast.written_refs.pending_for(sub_ule).is_some()
+            || self.ast.written_refs.pattern_entry(PatternNode::Expr(sub_ule)).is_some()
+            || self.ast.written_refs.is_spec_pending(sub_ule)
+        {
+            return None;
+        }
+        let kiln_ast::types::ArgView::Expr { expr: pat_expr, .. } =
+            self.ast.templates.defaults.get(orig_p)?.view()
+        else {
+            return None;
+        };
+        let pat_ule = self.addr_operand(pat_expr);
+        let w = self.ast.written_refs.pattern_entry(PatternNode::Expr(pat_ule))?;
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return None;
+        }
+        let mut cur = self.ast.decls.get(tmpl).ctx();
+        let mut owner = None;
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            if self.ast.spec_info(c).is_some() {
+                owner = Some(self.ast.first(c));
+                break;
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        let owner = owner?;
+        self.ast.written_refs.defer_spec_outcome(sub_ule, w, PendingSpec::Row(owner, None));
+        Some(sub_ule)
     }
 
     /// Records the specialization and keyed rows for a deferred

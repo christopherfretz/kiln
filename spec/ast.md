@@ -10093,7 +10093,7 @@ tool that reports on a call) finds the entry of its name by location.
   concrete use resolves it (`resolve_pending_written_ref`, falling back to
   carried `PatternNode::Expr`, `pattern_udir`, and `spec_ord_routes` after
   PCH or BMI import; BMI carries `PatternNode::Expr` via `NodeRec::Decl`
-  only for non-dependent `sect = true` NTTP defaults), while a
+  for `sect = true` NTTP defaults, WP-5035, WP-5037), while a
   dependent-parameter default (such
   as `template <class Sig, Sig P = m<int>>`) keeps its primary entry
   `DEPENDENT` with `def=N` (`RouteState::NotInScope`) and converts the
@@ -10101,22 +10101,22 @@ tool that reports on a call) finds the entry of its name by location.
   specialization's `SpecRef`/`SubstRef` row (`note_retargetable_default_resolved`).
   Single-template defaults (`single_f<int>`) still resolve early to
   `DeclRefExpr` with complete routes and no key; plain overload defaults
-  (`plain_h`) are unchanged. Known limit (WP-5037): when an enclosing class
-  template specialization is instantiated inside a PCH prefix and a member
-  template's dependent template-id NTTP default is first used in the
-  consumer, transient `spec_pending` does not cross the PCH boundary, so the
-  consumer's `DefaultArg` key fails closed (`unaccounted=1`) rather than
-  recording a wrong specialization; in BMI declaration-image export, any
-  dependent `sect = true` NTTP default (at namespace scope or in a member
-  template, whether or not an enclosing class template is instantiated) is
-  omitted from `nttp_sect_defaults`, so `ref_nodes` declines the declaration
-  image and the import replays identically. Tests:
+  (`plain_h`) are unchanged. When an enclosing class template specialization
+  is already instantiated inside a PCH prefix or imported BMI and a member
+  template's substituted `UnresolvedLookupExpr` NTTP default is first used in
+  the consumer, `default_template_arg_in` re-arms its specialization target
+  from the pattern parameter's carried `PatternNode::Expr` and enclosing
+  class specialization (`rearm_carried_member_default_spec`, WP-5037), and
+  `maybe_note_expr_spec_miss` suppresses misses during `image_builds != 0`,
+  yielding the same `SpecRef` and `DefaultArg` key rows as `-include` and
+  module replay. Tests:
   `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
   `written_refs_accounting::every_name_expression_joins_its_entry`,
   `wp5035_unused_nttp_default_and_temp_param_13_control`,
   `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`,
   `wp5035_bmi_member_template_ule_defaults_in_instantiated_class`,
-  `wp5035_bmi_dependent_member_default_in_instantiated_class_replays`.
+  `wp5037_bmi_dependent_nttp_defaults_import_from_image`,
+  `wp5037_member_template_nttp_default_pch_and_bmi_carry`.
   `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
   `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
   early template-id use effects (WP-4832, spec/sema-overload.md);
@@ -14213,11 +14213,9 @@ until its first use patches the entry and fills its ordinary routes (using
 carried `spec_ord_routes` and `pattern_udir` after PCH/BMI import), and a
 dependent-parameter default keeps a `DEPENDENT` primary entry with `def=N`
 (`RouteState::NotInScope`) while each concrete specialization's
-`SpecRef`/`SubstRef` row carries complete ordinary routes (with
-pre-instantiated enclosing-class PCH carry and dependent `sect = true` NTTP
-default BMI declaration-image carry tracked as WP-5037; BMI currently
-declines the declaration image for any dependent `sect = true` NTTP default
-and replays). When definition-time
+`SpecRef`/`SubstRef` row carries complete ordinary routes (including across
+PCH and BMI boundaries when the enclosing class specialization was
+instantiated in the prefix or module interface, WP-5037). When definition-time
 routes cannot be proved complete, the set stays fail-closed
 (`Incomplete`): this includes an early-resolved overloaded template-id
 inside a template body whose target type remains dependent and may

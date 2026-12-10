@@ -12742,20 +12742,20 @@ fn wp5035_bmi_member_template_ule_defaults_in_instantiated_class() {
     }
 }
 
-/// `[temp.param]/13`, `[over.over]/1` (WP-5035): any dependent `sect = true`
-/// template-id NTTP default (`= m<X>`) is kept out of `nttp_sect_defaults`
-/// (whether on a member template of an instantiated class specialization, a
-/// namespace-scope template, or a member template of a never-instantiated
-/// class), so BMI declaration-image export declines the image (until WP-5037
-/// carries these cases) and the consumer replays with an identical dump at
+/// `[temp.param]/13`, `[over.over]/1` (WP-5037): dependent `sect = true`
+/// template-id NTTP defaults (`= m<X>`) carry cleanly through BMI declaration
+/// images across all three shapes (member template of an instantiated class
+/// specialization, namespace-scope template, and member template of a
+/// never-instantiated class), importing from the declaration image with dumps
+/// identical to module replay, zero `spec-miss`, and `unaccounted=0` at
 /// compat 19 and 22.
 #[test]
 #[allow(
     clippy::too_many_lines,
     reason = "tests three dependent NTTP default shapes at compat 19/22"
 )]
-fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
-    let dir = scratch("wp5035-bmi-dep-member-default-replay");
+fn wp5037_bmi_dependent_nttp_defaults_import_from_image() {
+    let dir = scratch("wp5037-bmi-dep-nttp-image");
     let bin = kilnpp();
     let run = |args: &[&str]| {
         let o = Command::new(&bin)
@@ -12863,8 +12863,8 @@ fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
                 &pcm,
             ]);
             assert!(
-                build_err.contains("no declaration image"),
-                "case={mod_name} compat={compat} should decline declaration image:\n{build_err}"
+                build_err.contains("with a declaration image of"),
+                "case={mod_name} compat={compat} did not write declaration image:\n{build_err}"
             );
             let (img_out, img_err) = run(&[
                 "-std=c++20",
@@ -12878,8 +12878,8 @@ fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
                 &ui_file,
             ]);
             assert!(
-                !img_err.contains(&format!("imported '{mod_name}' from its declaration image")),
-                "case={mod_name} compat={compat} unexpectedly imported from declaration image:\n{img_err}"
+                img_err.contains(&format!("imported '{mod_name}' from its declaration image")),
+                "case={mod_name} compat={compat} fell back to replay:\n{img_err}"
             );
             let (replay_out, _) = run(&[
                 "-std=c++20",
@@ -12892,7 +12892,7 @@ fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
             ]);
             assert_eq!(
                 img_out, replay_out,
-                "case={mod_name} BMI image-mode vs replay mismatch (compat={compat})"
+                "case={mod_name} BMI image vs replay mismatch (compat={compat})"
             );
             assert!(
                 !img_out.contains("spec-miss"),
@@ -12911,6 +12911,254 @@ fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
                     line.contains("unaccounted=0"),
                     "case={mod_name} non-zero unaccounted ({compat}):\n{line}"
                 );
+            }
+        }
+    }
+}
+
+/// WP-5037: a member template's substituted `UnresolvedLookupExpr` NTTP default
+/// carries its pending `SpecRef` and `DefaultArg` key cleanly through both PCH
+/// snapshots and BMI declaration images when the enclosing class template
+/// specialization is already instantiated inside the PCH or module interface.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests PCH and BMI carry across compat modes")]
+fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
+    let dir = scratch("wp5037-member-nttp-carry");
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    let shared_decls = concat!(
+        "template <typename T> void m(T) {}\n",
+        "template <typename T, typename U> void m(T, U) {}\n",
+        "namespace ua {\n",
+        "  template <typename T> void um(T) {}\n",
+        "  template <typename T, typename U> void um(T, U) {}\n",
+        "}\n",
+        "using namespace ua;\n",
+        "template <class X> struct O {\n",
+        "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+        "  template <void (*P)(X, double) = &m<X>> struct InAddr { static constexpr auto p = P; };\n",
+        "  template <class Sig, Sig P = m<X>> struct InVary { static constexpr auto p = P; };\n",
+        "  template <void (*P)(X, double) = um<X>> static void fn() { P(X{}, 2.0); }\n",
+        "  template <void (*P)(X, double) = m<X>> static constexpr auto var_p = P;\n",
+        "  template <void (*P)(X, double) = m<X>> using Alias = In<P>;\n",
+        "  template <void (*P)(int, double) = m<int>> struct InNonDep { static constexpr auto p = P; };\n",
+        "  static constexpr int touch = 0;\n",
+        "};\n",
+        "template <class X> struct ODep {\n",
+        "  template <typename T> static void sm(T) {}\n",
+        "  template <typename T, typename U> static void sm(T, U) {}\n",
+        "  template <void (*P)(int, double) = sm<int>> struct InDep { static constexpr auto p = P; };\n",
+        "  static constexpr int touch = 0;\n",
+        "};\n",
+        "inline int use_header() { return O<int>::touch + ODep<int>::touch; }\n",
+    );
+    let consumer_body = concat!(
+        "int main() {\n",
+        "  O<int>::In<>::p(1, 2.0);\n",
+        "  O<int>::InAddr<>::p(1, 2.0);\n",
+        "  O<int>::InVary<void(*)(int)>::p(1);\n",
+        "  O<int>::InVary<void(*)(int, double)>::p(1, 2.0);\n",
+        "  O<int>::fn<>();\n",
+        "  O<int>::var_p<>(1, 2.0);\n",
+        "  O<int>::Alias<>::p(1, 2.0);\n",
+        "  O<int>::InNonDep<>::p(1, 2.0);\n",
+        "  O<double>::In<>::p(1.0, 2.0);\n",
+        "  ODep<int>::InDep<>::p(1, 2.0);\n",
+        "  return use_header();\n",
+        "}\n",
+    );
+
+    // 1. PCH: -include vs -include-pch (snapshot restore), keys off & on, compat 19 & 22.
+    std::fs::write(dir.join("h5037.hpp"), format!("#pragma once\n{shared_decls}")).unwrap();
+    std::fs::write(dir.join("u5037.cpp"), consumer_body).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for keys in [false, true] {
+            let pch = format!(
+                "h5037_{}_{}.pch",
+                if compat.ends_with("19") { "19" } else { "22" },
+                if keys { "keys" } else { "refs" }
+            );
+            let mut build = vec![
+                "-std=c++20",
+                compat,
+                "-x",
+                "c++-header",
+                "-fkiln-written-refs",
+                "h5037.hpp",
+                "-o",
+                &pch,
+            ];
+            let mut inc_args = vec![
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h5037.hpp",
+                "u5037.cpp",
+            ];
+            let mut pch_args = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                &pch,
+                "u5037.cpp",
+            ];
+            if keys {
+                build.push("-fkiln-written-ref-keys");
+                inc_args.push("-fkiln-written-ref-keys");
+                pch_args.push("-fkiln-written-ref-keys");
+            }
+            let _ = run(&build);
+            let (inc_out, _) = run(&inc_args);
+            let (pch_out, pch_err) = run(&pch_args);
+            assert!(
+                pch_err.contains("snapshot matches; restoring it"),
+                "compat={compat} keys={keys} did not restore PCH snapshot:\n{pch_err}"
+            );
+            assert_eq!(
+                pch_out, inc_out,
+                "PCH snapshot vs -include dump mismatch (compat={compat} keys={keys})"
+            );
+            assert!(!pch_out.contains("spec-miss"), "unexpected spec-miss in PCH:\n{pch_out}");
+            assert!(
+                pch_out.contains("spec=O<int>@") && pch_out.contains("spec=ODep<int>@"),
+                "expected spec=O<int> and spec=ODep<int> rows in PCH dump:\n{pch_out}"
+            );
+            if keys {
+                assert!(
+                    pch_out.contains("key=default:O<int>::In@")
+                        && pch_out.contains("key=default:O<int>::InAddr@")
+                        && pch_out.contains("key=default:O<int>::InVary@")
+                        && pch_out.contains("<void (*)(int)>#1")
+                        && pch_out.contains("<void (*)(int, double)>#1")
+                        && pch_out.contains("key=default:O<int>::var_p@")
+                        && pch_out.contains("key=default:O<int>::Alias@"),
+                    "missing expected DefaultArg keys in PCH dump:\n{pch_out}"
+                );
+                for line in
+                    pch_out.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+                {
+                    assert!(
+                        line.contains("unaccounted=0"),
+                        "non-zero unaccounted in PCH ({compat}):\n{line}\n{pch_out}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. BMI: declaration image vs module replay, keys off & on, compat 19 & 22.
+    // (`InAddr`'s dependent unary `&` operator is a `PatternNode::Oper` outside
+    // `texprs` and stays on replay; omit it here to exercise declaration-image
+    // import for every template-id NTTP default kind.)
+    let bmi_decls =
+        shared_decls.lines().filter(|l| !l.contains("InAddr")).collect::<Vec<_>>().join("\n");
+    let bmi_consumer =
+        consumer_body.lines().filter(|l| !l.contains("InAddr")).collect::<Vec<_>>().join("\n");
+    std::fs::write(
+        dir.join("m5037.cppm"),
+        format!("export module m5037;\nexport {{\n{bmi_decls}\n}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("ui5037.cpp"), format!("import m5037;\n{bmi_consumer}\n")).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for keys in [false, true] {
+            let pcm = format!(
+                "m5037_{}_{}.pcm",
+                if compat.ends_with("19") { "19" } else { "22" },
+                if keys { "keys" } else { "refs" }
+            );
+            let mod_pcm = format!("-fmodule-file=m5037={pcm}");
+            let mut build = vec![
+                "-std=c++20",
+                compat,
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-fkiln-written-refs",
+                "-x",
+                "c++-module",
+                "m5037.cppm",
+                "-o",
+                &pcm,
+            ];
+            let mut img_args = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                &mod_pcm,
+                "ui5037.cpp",
+            ];
+            let mut replay_args = vec![
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m5037=m5037.cppm",
+                "ui5037.cpp",
+            ];
+            if keys {
+                build.push("-fkiln-written-ref-keys");
+                img_args.push("-fkiln-written-ref-keys");
+                replay_args.push("-fkiln-written-ref-keys");
+            }
+            let _ = run(&build);
+            let (img_out, img_err) = run(&img_args);
+            assert!(
+                img_err.contains("imported 'm5037' from its declaration image"),
+                "compat={compat} keys={keys} fell back to replay:\n{img_err}"
+            );
+            let (replay_out, _) = run(&replay_args);
+            assert_eq!(
+                img_out, replay_out,
+                "BMI image vs replay dump mismatch (compat={compat} keys={keys})"
+            );
+            assert!(!img_out.contains("spec-miss"), "unexpected spec-miss in BMI:\n{img_out}");
+            assert!(
+                img_out.contains("spec=O<int>@") && img_out.contains("spec=ODep<int>@"),
+                "expected spec=O<int> and spec=ODep<int> rows in BMI dump:\n{img_out}"
+            );
+            if keys {
+                assert!(
+                    img_out.contains("key=default:O<int>::In@")
+                        && img_out.contains("key=default:O<int>::InVary@")
+                        && img_out.contains("<void (*)(int)>#1")
+                        && img_out.contains("<void (*)(int, double)>#1")
+                        && img_out.contains("key=default:O<int>::var_p@")
+                        && img_out.contains("key=default:O<int>::Alias@"),
+                    "missing expected DefaultArg keys in BMI dump:\n{img_out}"
+                );
+                for line in
+                    img_out.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+                {
+                    assert!(
+                        line.contains("unaccounted=0"),
+                        "non-zero unaccounted in BMI ({compat}):\n{line}\n{img_out}"
+                    );
+                }
             }
         }
     }
