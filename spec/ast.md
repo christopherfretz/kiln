@@ -13202,16 +13202,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
   `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
   other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
-  The evaluation records the classes it reads (WP-5055): its operands; both types of every implicit
-  conversion it computes (an object argument's type included); the class, the lexical class (a friend)
-  and the return type of every function it considers as a candidate; every class whose completion it
-  requests, whose bases it queries, or whose special members or definition bits it reads (an aggregate's
-  class included); every class whose scope it enters to check a constraint or instantiate a member
-  (enclosing classes included); the class whose converting constructors decide when a non-dependent
-  parameter's conversion is checked; and the associated classes of an argument-dependent lookup, whose
-  friends it reads.
-  References, pointers, arrays, member pointers and function types are looked through, template
-  arguments are not, and dependent types are skipped. At its end each read class that has a definition
+  The evaluation records the classes it reads (WP-5055): its operands (through cv, references and
+  arrays, not through a pointer, member pointer or function type); both types of every conversion whose
+  user-defined conversions it enumerates or whose argument is a braced list (and an object argument's
+  type); the class and the lexical class (a friend) of every function it considers as a candidate;
+  every class whose completion it requests, whose bases it queries, or whose special members or
+  definition bits it reads (an aggregate's class included); every class whose scope it enters to check a
+  constraint or instantiate a member (enclosing classes included); the class whose converting
+  constructors decide when a non-dependent parameter's conversion is checked; the associated classes of
+  an argument-dependent lookup, whose friends it reads; and the class of every temporary or deleted
+  object whose destructor a nothrow answer reads (in a default argument or default member initializer
+  the operation uses included). A pointee, signature or return class is thus read only where a
+  completion is requested, a base is queried or a call is formed. Template arguments are not looked
+  through, and dependent types are skipped. At its end each read class that has a definition
   is linked as a completion of the holder (as a requested completion is) and charges when its subobject
   walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
   data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
@@ -13226,16 +13229,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
   charges; lookups that read no class contents (naming a specialization, attribution hints, route and
   digest bookkeeping) are not audited. Every class is walked, an
-  implicit instantiation included: its own entity extent does not summarize a non-template class or an
-  explicit specialization it is built on, whose completion extent opened after its fields' classes were
-  complete. The walk is memoized per class for the unit, and its answer is a function of the class's
+  implicit instantiation included: its own entity extent does not summarize every class it is built on
+  (a class whose extent opens at its `}`, or one whose late declaration parts miss after the extent read
+  it). The walk is memoized per class for the unit, and its answer is a function of the class's
   subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
   consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
-  (whose misses that extent takes) is not memoized, a missed answer is kept, and a class with a memoized
-  clean answer entering `extent_miss` drops every clean answer. A class no instantiation extent covers (a
-  non-template class, an explicit or member specialization, a local class) completes (destructor and
-  eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness)
-  in a completion extent of its own, so a miss there puts the class in `extent_miss`. A
+  (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read
+  before the miss cannot depend on it) and is not memoized, a missed answer is kept, and a class with a
+  memoized clean answer entering `extent_miss` drops every clean answer. A class no extent of its own
+  covers (a non-template class, an explicit or member specialization, a local class) is accounted like a
+  specialization with no arguments, through its declaration extent (WP-5055): the extent opens at the
+  class's head, before its base clause, and is kept through its completion at `}` (destructor and
+  eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness);
+  the replay of its default arguments, exception specifications and default member initializers
+  re-opens it, its member bodies do not (a body is not a declaration). A class with no parsed head (a
+  closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
+  class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
+  holder below (a nested class charges its enclosing class), so every key that reads the class charges,
+  through the completion link (X3) or the walk, a trait or not. Reads made by a declaration at namespace
+  scope are not covered (a known gap). A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
