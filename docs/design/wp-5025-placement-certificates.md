@@ -49,8 +49,8 @@ changes, minus the lexical cases (`:`/`::` spacing, merging on removal: the toke
 `NoLandingRow`; its own E not `written_range` to the same `site`: `LandingDiffers`. That row runs the same query without
 the certificate step (lookup at `at`'s expansion location; the qualified declaration frame found in token expansion
 order inside that expansion, `decl_order::token_cmp`; a declaration token-before the name in that expansion named like a
-component or the name, or a using-directive there, is `EarlierInExpansion`: lookup there cannot see it); its refusal is
-the landing's verdict, and a different returned path is `LandingDiffers` (one byte edit must suit every landing).
+component or the name, a using-directive or a still-open namespace is `EarlierInExpansion`: lookup cannot see it); its
+refusal is the landing's verdict; a different returned path is `LandingDiffers` (one byte edit must suit every landing).
 **Record.** `Full` needed (else `NoRecord`); `RESTORED`: `Restored`; `TRUNCATED`/`LOC_SPACE_EXHAUSTED`: `Unrecorded`.
 **Cost.** Per query, lazy: `written_range` (O(levels)), one KM-1 walk or KM-4 query for `w`, O(log runs) per
 predecessor, one memoized semantic query per landing. Once per session: `run_prev` (with KM-1's index), the row map

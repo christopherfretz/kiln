@@ -646,3 +646,38 @@ fn operand_accessors_with_several_definitions_stay_admitted() {
         assert_eq!(verdicts(&cert), [Ok(()); 5], "{cert:?}");
     });
 }
+
+/// F2 (r2): a namespace opened earlier in the same expansion and still
+/// open at the name encloses it, but the query finds lexical openings by
+/// file position, at the invocation: refused whatever its name (here
+/// conservatively: `A::f` would still find `::A`). One already closed
+/// there is not.
+#[test]
+fn namespace_opened_earlier_in_the_expansion_refuses_the_lookup() {
+    let src = concat!(
+        "namespace A { void f(); }\n",
+        "#define M namespace B { void use() { f(); } }\n",
+        "namespace A { M }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let [f] = spelled(fe, src.rfind("f(); }").unwrap(), RefRole::Expr)[..] else { panic!() };
+        assert_eq!(
+            requal_admissible(&session, f, a, false),
+            landing(LandingReason::EarlierInExpansion)
+        );
+    });
+    let src = concat!(
+        "namespace A { void f(); }\n",
+        "#define M namespace B { } void use() { f(); }\n",
+        "namespace A { M }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session = session(fe);
+        let a = NsRef::Real(ns(fe.ast, &["A"]));
+        let [f] = spelled(fe, src.rfind("f(); }").unwrap(), RefRole::Expr)[..] else { panic!() };
+        let path = requal_admissible(&session, f, a, false).unwrap();
+        assert_eq!(spell(fe.ast, &path, false), "A::");
+    });
+}

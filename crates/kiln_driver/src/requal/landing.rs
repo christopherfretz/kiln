@@ -493,10 +493,11 @@ fn check_definition(
 /// The lookup of a name received from a macro expansion runs at the
 /// expansion's location, where nothing written in that expansion is
 /// visible yet. Ordered by token inside the expansion, a declaration
-/// before `written` that the lookup could find (named like a component,
-/// a component of `path`, or the name itself) or a using-directive
-/// (or `using enum`) refuses: `EarlierInExpansion`. Later ones are
-/// correctly invisible.
+/// before `written` that the lookup could find (named like one of
+/// `components` or the name itself), a using-directive (or `using enum`),
+/// or a namespace opened there and still open at `written` (lexical
+/// openings are found by file position, at the invocation) refuses:
+/// `EarlierInExpansion`. Later ones are correctly invisible.
 pub(super) fn check_expansion_order(
     session: &RequalSession<'_, '_>,
     written: Loc,
@@ -521,6 +522,10 @@ pub(super) fn check_expansion_order(
         matches!(node.kind(), DeclKind::UsingDirective | DeclKind::UsingEnum)
             || node.name() == name
             || components.iter().any(|&c| node.name() == DeclName::ident(c))
+            || node.kind() == DeclKind::Namespace
+                && ast
+                    .namespace_def(d)
+                    .is_some_and(|ns| ns.rbrace.is_none_or(|r| token_cmp(sm, written, r).is_lt()))
     };
     if decls.iter().any(|&(loc, d)| token_cmp(sm, loc, written).is_lt() && relevant(d)) {
         return Err(RequalReason::Landing(LandingReason::EarlierInExpansion));

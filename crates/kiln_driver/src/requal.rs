@@ -859,13 +859,7 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
-    if original.in_macro {
-        // KM-3: lookup runs at the outermost invocation; what the same
-        // expansion wrote before the name is not visible there.
-        let added = session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default();
-        let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
-        landing::check_expansion_order(session, original.written, &components, original.name)?;
-    }
+    check_in_expansion(session, &original, target)?;
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
@@ -953,6 +947,22 @@ fn check_namespace_spelling_impl(
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
+}
+
+/// KM-3: the lookup of a name received from a macro expansion runs at the
+/// outermost invocation, where what the same expansion wrote before the
+/// name is not visible ([`landing::check_expansion_order`]).
+fn check_in_expansion(
+    session: &RequalSession<'_, '_>,
+    original: &WrittenName,
+    target: NsRef,
+) -> Result<(), RequalReason> {
+    if !original.in_macro {
+        return Ok(());
+    }
+    let added = session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default();
+    let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
+    landing::check_expansion_order(session, original.written, &components, original.name)
 }
 
 /// Checks that `after` matches `expected` (or differs for a namespace function

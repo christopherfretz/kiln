@@ -3577,9 +3577,10 @@ for lookup, plus token expansion order inside that expansion for the
 qualified-declaration frame. Lookup at the invocation's location sees
 nothing written in that expansion, so, in token expansion order, a
 declaration written before the name in the same expansion that is named
-like a written or added component or the name itself, or a
-using-directive or `using enum` there, gives
-`Landing(EarlierInExpansion)`. Declarations after the name are invisible
+like a written or added component or the name itself, a
+using-directive or `using enum` there, or a namespace opened there and
+still open at the name (lexical openings are found by file position,
+at the invocation) gives `Landing(EarlierInExpansion)`. Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
