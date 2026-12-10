@@ -35,7 +35,8 @@ impl Writer<'_, '_, '_> {
         // A default inherited from an earlier declaration is rebuilt by
         // the importer from the redeclared template's ([`Sema::image_inherited_defaults`]).
         let n = ast.decls.get(d);
-        let default = t.defaults.get(d).map(TemplateArg::view);
+        let default_arg = t.defaults.get(d).copied();
+        let default = default_arg.as_ref().map(TemplateArg::view);
         if n.kind() == DeclKind::NonTypeTemplateParm {
             let (expr, profile) = match default {
                 None => (None, false),
@@ -53,8 +54,29 @@ impl Writer<'_, '_, '_> {
             let mut default = NONE;
             let mut sect = false;
             if let Some(e) = expr {
+                let addr_e = self.s.addr_operand(e);
+                let dep = default_arg.is_some_and(|a| {
+                    ast.types.arg_flags(a).intersects(
+                        kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION
+                            | kiln_ast::types::TypeFlags::UNEXPANDED_PACK,
+                    )
+                });
                 match self.texpr(e) {
-                    Ok(i) => (default, sect) = (i, true),
+                    Ok(i) => {
+                        (default, sect) = (i, true);
+                        // Map only non-dependent `sect = true` NTTP defaults so
+                        // `ref_nodes` carries their `PatternNode::Expr` via
+                        // `NodeRec::Decl`. Any dependent NTTP default (at
+                        // namespace scope or in a member template, whether or
+                        // not an enclosing class is instantiated) stays out of
+                        // `nttp_sect_defaults` so `ref_nodes` declines the
+                        // declaration image and import replays (WP-5037 lifts
+                        // this exclusion).
+                        if !dep {
+                            let rec = self.img.decls.len() as u32;
+                            let _ = self.bs.nttp_sect_defaults.insert(addr_e, rec);
+                        }
+                    }
                     Err(_) => {
                         self.bs.roots.push(Root::TemplDefault(self.img.decls.len() as u32, e));
                     }
