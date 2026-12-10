@@ -1,0 +1,148 @@
+11:43-11:44  type  'T' -> T@11:17 in=n::small@11:28
+12:35-12:36  type  'T' -> T@12:17 in=n::pick@12:52
+12:29-12:34  concept  'small' -> n::small@11:28 in=n::pick@12:52
+12:57-12:58  type  'T' -> T@12:17 in=(anonymous)@12:58
+13:39-13:40  type  'T' -> T@13:17 in=(anonymous)@13:40
+14:45-14:46  type  'T' -> T@14:17 in=n::id::type@14:38
+15:45-15:46  type  'T' -> T@15:17 in=n::id_t@15:26
+15:42-15:44  nns  'id' -> n::id@14:27 in=n::id_t@15:26
+15:49-15:53  type  'type' -> (dependent) q=15:42 in=n::id_t@15:26 dep-lookup=type-member
+15:49-15:53  type  'type' -> n::id<char>::type@14:38 spec=n::id_t@15:26
+15:49-15:53  type  'type' -> n::id<long>::type@14:38 spec=n::id_t@15:26
+15:49-15:53  type  'type' -> n::id<short>::type@14:38 spec=n::id_t@15:26
+15:49-15:53  type  'type' -> n::id<char>::type@14:38 key=alias:n::id_t@15:26<char>
+15:49-15:53  type  'type' -> n::id<long>::type@14:38 key=alias:n::id_t@15:26<long>
+15:49-15:53  type  'type' -> n::id<short>::type@14:38 key=alias:n::id_t@15:26<short>
+16:42-16:43  type  'T' -> T@16:17 in=n::box@16:59
+16:39-16:41  nns  'id' -> n::id@14:27 in=n::box@16:59
+16:46-16:50  type  'type' -> (dependent) q=16:39 in=n::box@16:59 dep-lookup=type-member
+16:46-16:50  type  'type' -> n::id<char>::type@14:38 spec=n::box@16:59
+16:46-16:50  type  'type' -> n::id<int>::type@14:38 spec=n::box@16:59
+16:46-16:50  type  'type' -> n::id<short>::type@14:38 spec=n::box@16:59
+16:46-16:50  type  'type' -> n::id<char>::type@14:38 key=default:n::box@16:59<char>#1
+16:46-16:50  type  'type' -> n::id<int>::type@14:38 key=default:n::box@16:59<int>#1
+16:46-16:50  type  'type' -> n::id<short>::type@14:38 key=default:n::box@16:59<short>#1
+16:65-16:66  type  'U' -> U@16:26 in=n::box::p@16:67
+17:32-17:33  type  'T' -> T@17:17 in=n::typed@17:51
+17:29-17:31  nns  'id' -> n::id@14:27 in=n::typed@17:51
+17:36-17:40  type  'type' -> (dependent) q=17:29 in=n::typed@17:51 dep-lookup=type-member
+17:36-17:40  type  'type' -> n::id<char>::type@14:38 spec=n::typed@17:51
+17:36-17:40  type  'type' -> n::id<int>::type@14:38 spec=n::typed@17:51
+17:36-17:40  type  'type' -> n::id<short>::type@14:38 spec=n::typed@17:51
+17:36-17:40  type  'type' -> n::id<char>::type@14:38 key=nttp-type:n::typed@17:51<char>#1
+17:36-17:40  type  'type' -> n::id<int>::type@14:38 key=nttp-type:n::typed@17:51<int>#1
+17:36-17:40  type  'type' -> n::id<short>::type@14:38 key=nttp-type:n::typed@17:51<short>#1
+17:76-17:77  type  'T' -> T@17:17 in=n::typed::v@17:78
+17:82-17:83  expr  'N' -> N@17:41 in=n::typed::v@17:78
+20:3-20:4  nns  'n' -> n@10:11 in=b@20:15 routes=ord(::->n@10:11)
+20:6-20:9  template  'box' -> n::box@16:59 q=20:3 in=b@20:15 routes=qual(n@10:11->n::box@16:59)
+21:3-21:4  nns  'n' -> n@10:11 in=q@21:17 routes=ord(::->n@10:11)
+21:6-21:10  template  'id_t' -> n::id_t@15:26 q=21:3 in=q@21:17 routes=qual(n@10:11->n::id_t@15:26)
+22:3-22:4  nns  'n' -> n@10:11 in=t@22:20 routes=ord(::->n@10:11)
+22:6-22:11  template  'typed' -> n::typed@17:51 q=22:3 in=t@22:20 routes=qual(n@10:11->n::typed@17:51)
+23:10-23:11  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
+23:13-23:17  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:10 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:23-23:24  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
+23:26-23:30  expr  'pick' -> n::pick<int>@12:52 found=n::pick@12:52 q=23:23 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:36-23:37  nns  'n' -> n@10:11 in=use@19:5 routes=ord(::->n@10:11)
+23:39-23:43  expr  'pick' -> n::pick<double>@13:34 found=n::pick@13:34 q=23:36 in=use@19:5 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+23:51-23:52  expr  't' -> t@22:20 in=use@19:5
+23:53-23:54  member  'v' -> n::typed<int, 3>::v@17:78 in=use@19:5
+23:57-23:58  expr  'b' -> b@20:15 in=use@19:5
+23:59-23:60  member  'p' -> n::box<int>::p@16:67 in=use@19:5
+23:67-23:68  expr  'q' -> q@21:17 in=use@19:5
+26:3-26:4  nns  'n' -> n@10:11 in=outer::m@26:13 routes=ord(::->n@10:11)
+26:10-26:11  type  'T' -> T@25:17 in=outer::m@26:13
+26:6-26:9  template  'box' -> n::box@16:59 q=26:3 in=outer::m@26:13 routes=qual(n@10:11->n::box@16:59)
+27:13-27:14  nns  'n' -> n@10:11 in=outer::P@27:9 routes=ord(::->n@10:11)
+27:21-27:22  type  'T' -> T@25:17 in=outer::P@27:9
+27:16-27:20  template  'id_t' -> n::id_t@15:26 q=27:13 in=outer::P@27:9 routes=qual(n@10:11->n::id_t@15:26)
+28:3-28:4  nns  'n' -> n@10:11 in=outer::k@28:18 routes=ord(::->n@10:11)
+28:12-28:13  type  'T' -> T@25:17 in=outer::k@28:18
+28:6-28:11  template  'typed' -> n::typed@17:51 q=28:3 in=outer::k@28:18 routes=qual(n@10:11->n::typed@17:51)
+29:28-29:29  nns  'n' -> n@10:11 in=outer::r@29:24 routes=ord(::->n@10:11)
+29:31-29:35  expr  'pick' -> (dependent) q=29:28 in=outer::r@29:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) def=2
+29:31-29:35  expr  'pick' def=n::pick@12:52
+29:31-29:35  expr  'pick' def=n::pick@13:34
+29:31-29:35  expr  'pick' -> n::pick<char>@12:52 found=n::pick@12:52 spec=outer<char>::r@29:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+29:36-29:37  type  'T' -> T@25:17 in=outer::r@29:24
+32:3-32:4  nns  'n' -> n@10:11 in=m@32:13 routes=ord(::->n@10:11)
+32:10-32:11  type  'T' -> T@31:17 in=m@32:13
+32:6-32:9  template  'box' -> n::box@16:59 q=32:3 in=m@32:13 routes=qual(n@10:11->n::box@16:59)
+33:3-33:4  nns  'n' -> n@10:11 in=p@33:14 routes=ord(::->n@10:11)
+33:11-33:12  type  'T' -> T@31:17 in=p@33:14
+33:6-33:10  template  'id_t' -> n::id_t@15:26 q=33:3 in=p@33:14 routes=qual(n@10:11->n::id_t@15:26)
+34:10-34:11  nns  'n' -> n@10:11 in=body@31:24 routes=ord(::->n@10:11)
+34:13-34:17  expr  'pick' -> (dependent) q=34:10 in=body@31:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) def=2
+34:13-34:17  expr  'pick' def=n::pick@12:52
+34:13-34:17  expr  'pick' def=n::pick@13:34
+34:13-34:17  expr  'pick' -> n::pick<short>@12:52 found=n::pick@12:52 spec=body<short>@31:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)
+34:18-34:19  type  'T' -> T@31:17 in=body@31:24
+34:25-34:26  expr  'm' -> m@32:13 in=body@31:24
+34:27-34:28  member  'p' -> (dependent) in=body@31:24
+34:27-34:28  member  'p' -> n::box<short>::p@16:67 spec=body<short>@31:24
+34:23-34:24  operator  '+' -> (dependent) in=body@31:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+34:23-34:24  operator  '+' -> (builtin) spec=body<short>@31:24 how=builtin routes=none
+34:31-34:32  expr  'p' -> p@33:14 in=body@31:24
+34:29-34:30  operator  '+' -> (dependent) in=body@31:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+34:29-34:30  operator  '+' -> (builtin) spec=body<short>@31:24 how=builtin routes=none
+34:35-34:36  nns  'n' -> n@10:11 in=body@31:24 routes=ord(::->n@10:11)
+34:44-34:45  type  'T' -> T@31:17 in=body@31:24
+34:38-34:43  nns  'typed' -> n::typed@17:51 q=34:35 in=body@31:24 routes=qual(n@10:11->n::typed@17:51)
+34:51-34:52  expr  'v' -> (dependent) q=34:38 in=body@31:24 dep-lookup=type-member
+34:51-34:52  expr  'v' -> n::typed<short, 2>::v@17:78 spec=body<short>@31:24
+34:33-34:34  operator  '+' -> (dependent) in=body@31:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+34:33-34:34  operator  '+' -> (builtin) spec=body<short>@31:24 how=builtin routes=none
+36:1-36:6  template  'outer' -> outer@25:27 in=o@36:13
+37:9-37:13  expr  'body' -> body<short>@31:24 found=body@31:24 in=z@37:5 adl-ns= routes=ord(::->body@31:24)
+37:25-37:30  nns  'outer' -> outer@25:27 in=z@37:5
+37:38-37:39  expr  'r' -> outer<char>::r@29:24 q=37:25 in=z@37:5
+keys  key=alias:n::id_t@15:26<char> rows=1 unaccounted=0
+keys  key=alias:n::id_t@15:26<char> place=unplaced reason=class-definition
+keys  key=alias:n::id_t@15:26<char> root[0]=typename id<char>::type
+keys  key=alias:n::id_t@15:26<long> rows=1 unaccounted=0
+keys  key=alias:n::id_t@15:26<long> place=written:template@21:6
+keys  key=alias:n::id_t@15:26<long> root[0]=typename id<long>::type
+keys  key=alias:n::id_t@15:26<short> rows=1 unaccounted=0
+keys  key=alias:n::id_t@15:26<short> place=unplaced reason=unswept:spec-replay
+keys  key=alias:n::id_t@15:26<short> root[0]=typename id<short>::type
+keys  key=default:n::box@16:59<char>#1 rows=1 unaccounted=0
+keys  key=default:n::box@16:59<char>#1 place=unplaced reason=class-definition
+keys  key=default:n::box@16:59<char>#1 root[0]=typename id<char>::type
+keys  key=default:n::box@16:59<int>#1 rows=1 unaccounted=0
+keys  key=default:n::box@16:59<int>#1 place=written:template@20:6
+keys  key=default:n::box@16:59<int>#1 root[0]=typename id<int>::type
+keys  key=default:n::box@16:59<short>#1 rows=1 unaccounted=0
+keys  key=default:n::box@16:59<short>#1 place=unplaced reason=unswept:spec-replay
+keys  key=default:n::box@16:59<short>#1 root[0]=typename id<short>::type
+keys  key=nttp-type:n::typed@17:51<char>#1 rows=1 unaccounted=0
+keys  key=nttp-type:n::typed@17:51<char>#1 place=unplaced reason=class-definition
+keys  key=nttp-type:n::typed@17:51<char>#1 root[0]=typename id<char>::type
+keys  key=nttp-type:n::typed@17:51<int>#1 rows=1 unaccounted=0
+keys  key=nttp-type:n::typed@17:51<int>#1 place=written:template@22:6
+keys  key=nttp-type:n::typed@17:51<int>#1 root[0]=typename id<int>::type
+keys  key=nttp-type:n::typed@17:51<short>#1 rows=1 unaccounted=0
+keys  key=nttp-type:n::typed@17:51<short>#1 place=unplaced reason=unswept:spec-replay
+keys  key=nttp-type:n::typed@17:51<short>#1 root[0]=typename id<short>::type
+keys  key=sat:n::pick@12:52<char> rows=0 unaccounted=0
+keys  key=sat:n::pick@12:52<char> place=spec:expr@29:31 in=outer<char>::r@29:24
+keys  key=sat:n::pick@12:52<char> root[0]=small<char>
+keys  key=sat:n::pick@12:52<double> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:n::pick@12:52<double> place=written:expr@23:39
+keys  key=sat:n::pick@12:52<double> root[0]=small<double>
+keys  key=sat:n::pick@12:52<int> rows=0 unaccounted=0
+keys  key=sat:n::pick@12:52<int> place=written:expr@23:13
+keys  key=sat:n::pick@12:52<int> place=written:expr@23:26
+keys  key=sat:n::pick@12:52<int> root[0]=small<int>
+keys  key=sat:n::pick@12:52<short> rows=0 unaccounted=0
+keys  key=sat:n::pick@12:52<short> place=spec:expr@34:13 in=body<short>@31:24
+keys  key=sat:n::pick@12:52<short> root[0]=small<short>
+token-less  11:49  builtin-conversion -> (builtin) in=n::small@11:28 how=builtin
+token-less  21:21  builtin-conversion -> (builtin) in=q@21:17 how=builtin
+token-less  23:67  builtin-conversion -> (builtin) in=use@19:5 how=builtin
+token-less  28:15  builtin-conversion -> (builtin) in=outer@25:27 spec=outer<char>@25:27 how=builtin
+token-less  33:18  builtin-conversion -> (builtin) in=p@33:14 spec=body<short>@31:24 how=builtin
+token-less  34:27  builtin-conversion -> (builtin) in=body@31:24 spec=body<short>@31:24 how=builtin
+token-less  34:31  builtin-conversion -> (builtin) in=body@31:24 spec=body<short>@31:24 how=builtin
+token-less  34:47  builtin-conversion -> (builtin) in=body@31:24 spec=body<short>@31:24 how=builtin
+token-less  34:51  builtin-conversion -> (builtin) in=body@31:24 spec=body<short>@31:24 how=builtin

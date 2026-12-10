@@ -1507,7 +1507,8 @@ fn dependent_alias_root_is_stable_after_renaming_a_prior_argument() {
                     .map(str::to_owned)
                     .collect();
             });
-            assert_eq!(lines.len(), 2);
+            // Account and root, plus (WP-4981) its two written places.
+            assert_eq!(lines.len(), 4);
             lines
         };
         assert_eq!(result(SOURCE), result(&renamed));
@@ -17810,6 +17811,99 @@ fn parse_written_refs_checked(
         tu.shadow_failed_repeat_mismatches
     );
     (tu, sm, dump)
+}
+
+/// WP-4997 (spec/ast.md §18.14.12): the arity rule applies where a repeat's
+/// rows are compared with a committed key's outside the `Deduction` repeat.
+/// - Shadow: a failed `Alias` key repeated in `Skip` mode after a new
+///   overload that requires two arguments for a one-argument call. The
+///   verifier's shadow repeat records no mismatch
+///   ([`parse_written_refs_checked`] asserts it).
+/// - Memo: a cached `Post` rejection replayed without re-substituting the
+///   signature (`memo_spec`). The requires-expression default argument keeps
+///   the failed call's row in the key, and the replay's route set adds only a
+///   candidate that requires three arguments, so the key is not diverged; a
+///   new one-parameter candidate still diverges it.
+#[test]
+fn new_overload_discarded_by_arity_in_shadow_and_memo_repeats() {
+    const SHADOW: &str = r"
+namespace pa { struct K {}; struct W {}; struct W2 {}; int g(const W &); }
+template <class T> using G = decltype(g(*(const T *)nullptr));
+template <class T, class = G<T>> constexpr bool q(int) { return true; }
+template <class T> constexpr bool q(...) { return false; }
+template <class T, class = G<T>> constexpr bool r(int) { return true; }
+template <class T> constexpr bool r(...) { return false; }
+bool a = q<pa::K>(0);
+namespace pa { int g(const W2 &, int); }
+bool b = r<pa::K>(0);
+";
+    const MEMO: &str = r"
+namespace m1 {
+struct X {};
+int g(X, X);
+template <class T> struct Wrap {};
+template <class W, class U, bool V = requires { g(U{}); }> int h(W, Wrap<U> &&);
+template <class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<X> &a) { return h<int>(0, static_cast<const Wrap<X> &&>(a)); }
+int g(X, int, int);
+int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b)); }
+}
+namespace m2 {
+struct X {};
+int g(X, X);
+template <class T> struct Wrap {};
+template <class W, class U, bool V = requires { g(U{}); }> int h(W, Wrap<U> &&);
+template <class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<X> &a) { return h<int>(0, static_cast<const Wrap<X> &&>(a)); }
+int g(int);
+int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b)); }
+}
+";
+    let key_line = |dump: &str, prefix: &str| -> String {
+        let mut lines = dump
+            .lines()
+            .filter(|l| l.starts_with(prefix) && l.contains(" rows="))
+            .map(str::to_owned);
+        let line = lines.next().unwrap_or_else(|| panic!("no `{prefix}` key:\n{dump}"));
+        assert!(lines.next().is_none(), "one `{prefix}` key:\n{dump}");
+        line
+    };
+    for clang_compat in [19, 22] {
+        let (_, _, off) = parse_written_refs_checked("shadow.cpp", SHADOW, clang_compat, false);
+        let (_, _, on) = parse_written_refs_checked("shadow.cpp", SHADOW, clang_compat, true);
+        assert_eq!(off, on, "shadow compat {clang_compat}");
+        let alias = key_line(&on, "keys  key=alias:G@3:");
+        assert!(alias.ends_with(" unaccounted=0 failed"), "compat {clang_compat}: {alias}\n{on}");
+        // Both deductions delegate to the alias key: the second is the repeat.
+        for t in ["q", "r"] {
+            assert!(
+                on.lines().any(|l| l.starts_with(&format!("keys  key=deduce:{t}(int)"))
+                    && l.ends_with(" delegation=alias:G@3:26<pa::K>")),
+                "compat {clang_compat}: {t} delegates to G<pa::K>\n{on}"
+            );
+        }
+
+        let (_, _, off) = parse_written_refs_checked("memo.cpp", MEMO, clang_compat, false);
+        let (_, _, on) = parse_written_refs_checked("memo.cpp", MEMO, clang_compat, true);
+        assert_eq!(off, on, "memo compat {clang_compat}");
+        for (ns, diverged) in [("m1", false), ("m2", true)] {
+            let key = key_line(&on, &format!("keys  key=deduce:{ns}::h("));
+            assert!(key.contains("#post/e1 "), "compat {clang_compat}: {key}\n{on}");
+            assert!(key.ends_with(" rejected"), "compat {clang_compat}: {key}\n{on}");
+            assert_eq!(
+                key.contains(" diverged "),
+                diverged,
+                "compat {clang_compat}: {ns} diverged must be {diverged}: {key}\n{on}"
+            );
+            let places = on
+                .lines()
+                .filter(|l| {
+                    l.starts_with(&format!("keys  key=deduce:{ns}::h(")) && l.contains(" place=")
+                })
+                .count();
+            assert_eq!(places, 2, "compat {clang_compat}: {ns} is repeated\n{on}");
+        }
+    }
 }
 
 /// WP-4761 (F8, `[over.ref]/1`, `[temp.deduct.general]/8`): sibling
@@ -34705,6 +34799,167 @@ extern \"C++\" {
             );
         } else {
             assert_eq!(kind, DeclKind::LinkageSpec, "\n{dump}");
+        }
+    }
+}
+
+/// WP-5021 (`spec/ast.md` §18.3): every written name in explicit instantiations
+/// of class-template static data members and member functions expanded from a
+/// single-line macro with typedef-qualified class names (both `template`
+/// definitions and `extern template` declarations, plus direct typedef-qualified
+/// forms) is held by its instantiated member directive declaration (with
+/// parameter types held by their `ParmVar` adopted onto that directive), never
+/// by the enclosing namespace — and `WrittenRefCoverage` cleanly separates both
+/// directives even though they share one macro expansion location.
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks macro-expanded def, macro-expanded extern, and direct typedef-qualified explicit instantiations"
+)]
+#[test]
+fn wp5021_macro_registry_explicit_inst_holders() {
+    use kiln_ast::DeclId;
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
+    use kiln_lex::Std;
+
+    let src = concat!(
+        "namespace legacy { template<class T> class Registry { public: typedef T type; class node { public: node* Next; }; static node* Head; static void add_node(node* N); }; struct GCS {}; typedef Registry<GCS> GCRegistry; struct GCS2 {}; typedef Registry<GCS2> GCRegistry2; }\n",
+        "#define INSTREG(RC) namespace legacy { template<typename T> typename Registry<T>::node *Registry<T>::Head = nullptr; template<typename T> void Registry<T>::add_node(typename Registry<T>::node *N) { Head = N; } template RC::node *Registry<RC::type>::Head; template void Registry<RC::type>::add_node(RC::node*); }\n",
+        "#define EXTERN_INSTREG(RC) namespace legacy { extern template RC::node *Registry<RC::type>::Head; extern template void Registry<RC::type>::add_node(RC::node*); }\n",
+        "using namespace legacy;\n",
+        "INSTREG(GCRegistry)\n",
+        "EXTERN_INSTREG(GCRegistry2)\n",
+        "namespace legacy {\n",
+        "template GCRegistry2::node *GCRegistry2::Head;\n",
+        "template void GCRegistry2::add_node(GCRegistry2::node*);\n",
+        "}\n",
+        "int user() { return Registry<GCS>::Head ? 1 : 0; }\n",
+    );
+
+    for clang_compat in [19, 22] {
+        for written_ref_keys in [false, true] {
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                written_refs: true,
+                written_ref_keys,
+                decl_extents: true,
+                verify_written_refs: true,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                assert!(
+                    !dump.contains("in=legacy@"),
+                    "compat={clang_compat} keys={written_ref_keys}: no row may have namespace legacy as holder:\n{dump}"
+                );
+                let cov = WrittenRefCoverage::build(ast, LocSource::Sm(sm));
+
+                // Collect the 6 explicit-instantiation directives in source order:
+                // (line_of_expansion, name, expected_direct_rows, expected_param_rows).
+                let expected: &[(u32, &str, DeclKind, usize, usize)] = &[
+                    (5, "Head", DeclKind::Var, 6, 0),
+                    (5, "add_node", DeclKind::CXXMethod, 4, 2),
+                    (6, "Head", DeclKind::Var, 6, 0),
+                    (6, "add_node", DeclKind::CXXMethod, 4, 2),
+                    (8, "Head", DeclKind::Var, 4, 0),
+                    (9, "add_node", DeclKind::CXXMethod, 2, 2),
+                ];
+                let mut directives: Vec<(u32, &str, DeclId)> = Vec::new();
+                for &(exp_line, name, want_kind, want_direct, want_param) in expected {
+                    let (target_id, target_row) = refs
+                        .iter()
+                        .find(|(_, r)| {
+                            r.role == RefRole::SpecTarget
+                                && sm.span_text(r.range) == Some(name)
+                                && line_col(sm, sm.expansion_loc(r.range.lo)).0 == exp_line
+                        })
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "compat={clang_compat}: missing spec-target '{name}' at exp line {exp_line}\n{dump}"
+                            )
+                        });
+                    let holder = refs.declared(target_id).unwrap_or_else(|| {
+                        panic!("compat={clang_compat}: missing declared for '{name}' at line {exp_line}\n{dump}")
+                    });
+                    assert_eq!(
+                        ast.decls.get(holder).kind(),
+                        want_kind,
+                        "{name}@{exp_line}\n{dump}"
+                    );
+                    assert!(
+                        ast.decls.get(holder).misc().expl_inst_directive(),
+                        "expected directive redecl for '{name}' at line {exp_line}\n{dump}"
+                    );
+                    assert_eq!(
+                        target_row.enclosing,
+                        Some(holder),
+                        "spec-target '{name}' must be enclosed by its directive\n{dump}"
+                    );
+
+                    // Count all rows enclosed directly by `holder` and by `ParmVar`s adopted onto `holder`.
+                    let mut direct_ids = Vec::new();
+                    let mut param_ids = Vec::new();
+                    for (id, r) in refs.iter() {
+                        let Some(enc) = r.enclosing else { continue };
+                        if enc == holder {
+                            direct_ids.push(id);
+                        } else if ast.decls.get(enc).kind() == DeclKind::ParmVar
+                            && ast.decls.get(enc).ctx() == Some(holder)
+                        {
+                            param_ids.push(id);
+                        }
+                    }
+                    assert_eq!(
+                        direct_ids.len(),
+                        want_direct,
+                        "compat={clang_compat}: direct holder row count for '{name}' at exp line {exp_line}\n{dump}"
+                    );
+                    assert_eq!(
+                        param_ids.len(),
+                        want_param,
+                        "compat={clang_compat}: adopted-param row count for '{name}' at exp line {exp_line}\n{dump}"
+                    );
+
+                    // Verify `WrittenRefCoverage` pins every row of this directive (including adopted params).
+                    let ext = ast.decl_extent(holder).expect("directive extent");
+                    let covered = cov
+                        .rows_covering(ast, LocSource::Sm(sm), holder, ext.full)
+                        .expect("coverage for directive");
+                    for &id in direct_ids.iter().chain(&param_ids) {
+                        assert!(
+                            covered.iter().any(|&(_, cid)| cid == id),
+                            "compat={clang_compat}: coverage missing row {id:?} for '{name}' at exp line {exp_line}\n{dump}"
+                        );
+                    }
+                    directives.push((exp_line, name, holder));
+                }
+
+                // Directives expanded from the same single-line macro must not leak rows into each other.
+                for (i, &(line_a, name_a, holder_a)) in directives.iter().enumerate() {
+                    let ext_a = ast.decl_extent(holder_a).unwrap();
+                    let covered_a =
+                        cov.rows_covering(ast, LocSource::Sm(sm), holder_a, ext_a.full).unwrap();
+                    for (j, &(_, name_b, holder_b)) in directives.iter().enumerate() {
+                        if i == j {
+                            continue;
+                        }
+                        for &(_, cid) in &covered_a {
+                            let enc = refs.get(cid).enclosing.unwrap();
+                            let owner = if ast.decls.get(enc).kind() == DeclKind::ParmVar {
+                                ast.decls.get(enc).ctx().unwrap()
+                            } else {
+                                enc
+                            };
+                            assert_ne!(
+                                owner, holder_b,
+                                "compat={clang_compat}: coverage for '{name_a}'@{line_a} leaked row of '{name_b}'\n{dump}"
+                            );
+                        }
+                    }
+                }
+            });
         }
     }
 }

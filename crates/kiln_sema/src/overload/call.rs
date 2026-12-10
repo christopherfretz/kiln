@@ -305,6 +305,9 @@ impl Sema<'_, '_> {
         // call's resolution made before it is described (WP-3959).
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
+            // The call's argument count, for a repeat of its key scope's
+            // substitution (WP-4997).
+            self.key_scope_note_call_args(named, args.len());
         }
         let collecting = self.push_attempt_collector();
         let r = self

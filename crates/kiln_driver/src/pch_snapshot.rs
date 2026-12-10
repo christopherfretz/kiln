@@ -618,9 +618,12 @@ const DEPENDENT_LOOKUP_POLICY: &str = "type member";
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
-/// The producer's policy for evidence from failed substitution attempts.
+/// The producer's policy for evidence from failed substitution attempts:
+/// `4` (WP-4981) links and `PLACE_INCOMPLETE` flags for keys of every kind,
+/// including `PlaceIncomplete::ClassDefinition`, not only `Deduction` and
+/// `PartialMatch` (the snapshot schema is unchanged).
 const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
-const ATTEMPT_EVIDENCE_POLICY: &str = "3";
+const ATTEMPT_EVIDENCE_POLICY: &str = "4";
 
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";

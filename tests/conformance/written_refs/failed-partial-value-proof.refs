@@ -40,10 +40,14 @@ keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> place=subst:
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[0]=n::X
 keys  key=partial:result@failed-partial-value.cpp:15:34<n::X, void> root[1]=void_t<decltype(pick(n::X{}))>
 keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> rows=1 unaccounted=0
+keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> place=written:concept@failed-partial-value.cpp:25:58
 keys  key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> root[0]=requires (n::X t) { }
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> rows=1 unaccounted=0
+keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> place=written:concept@failed-partial-value.cpp:25:58
 keys  key=sat:FromConstraint@failed-partial-value.cpp:23:27<n::X> root[0]=C<n::X>::selected
 keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> rows=0 unaccounted=0
+keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> place=written:concept@failed-partial-value.cpp:25:15
 keys  key=sat:FromValue@failed-partial-value.cpp:21:27<n::X> root[0]=result
 keys  key=sat:FromValueAgain@failed-partial-value.cpp:22:27<n::X> rows=0 unaccounted=0
+keys  key=sat:FromValueAgain@failed-partial-value.cpp:22:27<n::X> place=written:concept@failed-partial-value.cpp:25:34
 keys  key=sat:FromValueAgain@failed-partial-value.cpp:22:27<n::X> root[0]=result
