@@ -13441,13 +13441,12 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
 /// complete; `post` moves `M` out of `n`, so the `n::M` keys are absent.
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
 /// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
-/// charges at both compats (at compat 22 through the declaration extent of
-/// the non-template `MA`: the special member selection defers the
-/// `in_place_t` templates there, so the `n::M` keys were complete before
-/// WP-5059 too). The mechanism's own
-/// controls are pinned by the conformance case `extent-var-trait-reads.cpp`
-/// at both compats, checked here as well (with a variable whose trait
-/// operand is not its own parameter, which still charges).
+/// charges at both compats (at compat 22 the special member selection
+/// defers the `in_place_t` templates, so the `n::M` keys were complete
+/// before WP-5059 too). The mechanism's own controls are pinned by the
+/// conformance case `extent-var-trait-reads.cpp` at both compats, checked
+/// here as well (with a variable whose trait operand is not its own
+/// parameter, which still charges).
 #[test]
 fn wp5059_var_template_trait_initializer_reads() {
     let dir = scratch("wp5059-var-trait-reads");
