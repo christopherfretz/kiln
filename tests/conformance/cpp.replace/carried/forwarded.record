@@ -33,9 +33,9 @@ fate forwarded.cpp:535 ) invoked forwarded.cpp:530
 fate forwarded.cpp:552 q dropped forwarded.cpp:549/1 a0
 carried forwarded.cpp:438 t0 exp forwarded.cpp:511/1 delivered forwarded.cpp:511/1:a0@b0[0]<forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515 1
 carried forwarded.cpp:438 t0 exp forwarded.cpp:527 delivered forwarded.cpp:527:a0@b0<forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534 1
-carried forwarded.cpp:438 t0 exp forwarded.cpp:530/1 forwarded forwarded.cpp:527 a0
-carried forwarded.cpp:454 t2 exp forwarded.cpp:511 forwarded forwarded.cpp:511/1 a0
-carried forwarded.cpp:454 t2 exp forwarded.cpp:530 forwarded forwarded.cpp:530/1 a0
+carried forwarded.cpp:438 t0 exp forwarded.cpp:530/1 forwarded forwarded.cpp:527 a0 forwarded.cpp:530/1:a0@b0[0]<forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
+carried forwarded.cpp:454 t2 exp forwarded.cpp:511 forwarded forwarded.cpp:511/1 a0 forwarded.cpp:511:a0@b2[0]<forwarded.cpp:515
+carried forwarded.cpp:454 t2 exp forwarded.cpp:530 forwarded forwarded.cpp:530/1 a0 forwarded.cpp:530:a0@b2[0]<forwarded.cpp:534
 carried forwarded.cpp:490 t2 exp forwarded.cpp:549 dropped forwarded.cpp:549/1
 fates-check received 15 written 25 unrecorded 0 mismatches 0
 carried-check entries 6 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

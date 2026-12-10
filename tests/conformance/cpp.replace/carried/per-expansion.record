@@ -22,6 +22,6 @@ carried per-expansion.cpp:308 t0 exp per-expansion.cpp:353/1 delivered per-expan
 carried per-expansion.cpp:308 t0 exp per-expansion.cpp:371 delivered per-expansion.cpp:371:a0@b0<per-expansion.cpp:374:a0@b0[0]<per-expansion.cpp:376 1
 carried per-expansion.cpp:324 t0 exp per-expansion.cpp:339 delivered per-expansion.cpp:339:a0@b0[0]<per-expansion.cpp:341 1
 carried per-expansion.cpp:324 t0 exp per-expansion.cpp:353 invoked per-expansion.cpp:353/1
-carried per-expansion.cpp:324 t0 exp per-expansion.cpp:374 forwarded per-expansion.cpp:371 a0
+carried per-expansion.cpp:324 t0 exp per-expansion.cpp:374 forwarded per-expansion.cpp:371 a0 per-expansion.cpp:374:a0@b0[0]<per-expansion.cpp:376
 fates-check received 15 written 19 unrecorded 0 mismatches 0
 carried-check entries 5 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

@@ -1815,6 +1815,12 @@ replacement-list token every fate carries the expansion of its
 definition it belongs to; the others carry `None`.
 `fates_of_made(sm, made)` gives the fates of a token made at `made` (a
 location `made()` answers for, at its base) the same way.
+`fates_of_copy(sm, copy)` (WP-5024) gives the fates of one copy of a
+written token in an expansion's result (a macro location `origin`
+answers `Arg` or `Body` for, such as a carried `Forwarded`'s `first`),
+walked from that copy in the stream the expansion's result is read in:
+the written token's fates for that copy alone. Empty for another
+location and on a `Structure` record.
 
 The walk follows a token through the streams preprocessing reads: the
 top level (what the client receives), a directive's line, and the
@@ -1875,7 +1881,7 @@ that `#x` makes for `_Pragma(#x)` is not yet found that way:
 
 No fates: a location that is no written token's start, text in a
 skipped group, a definition's operators and parameters, a macro
-location (use `fates_of_made`), a `Structure` record. `Unrecorded`
+location (use `fates_of_made` or `fates_of_copy`), a `Structure` record. `Unrecorded`
 covers a `REGROUPED` invocation's arguments, a definition of source
 `Restored` (restored or imported), the record's gaps `RESTORED`,
 `LOC_SPACE_EXHAUSTED` and `TRUNCATED` (appended to every list), a copy
@@ -1936,7 +1942,10 @@ chain (`a` of `a ## b ## c`; `b` and `c` only as parameters; the `,` of
 another `tok`, a definition never expanded, or a `Structure` record the
 iterator is empty; otherwise it has exactly one entry per expansion of
 `def` (`exps_of`), in expansion order. A parameter used twice, or used
-both pasted and plain, is two positions. `Carried` is:
+both pasted and plain, is two positions. `carried_at(sm, def, tok, exp)
+-> Option<Carried>` is that iterator's entry for `exp` alone, found in
+O(log n) in the expansions of `def` (`None` exactly when the iterator
+has no entry for `exp`). `Carried` is:
 - `Delivered { first, count }`: the client received the position's
   first token at `first` (after rescan), and `count` tokens in all whose
   spelling passes through the position's argument copies, including those
@@ -1952,12 +1961,20 @@ both pasted and plain, is two positions. `Carried` is:
 - `Stringized { made }` / `Pasted { made }`: the made string literal of
   `#x` (also for an empty argument), or the token a `##` (or `#__VA_OPT__`)
   made from it.
-- `Forwarded { exp, arg }`: collected as argument `arg` of the invocation
-  `exp` on rescan, or left in argument `arg` of the invocation `exp` whose
-  argument pre-expansion ran this expansion. The uses of that parameter
-  in `exp`'s definition answer for it (`carried(sm, def(exp), use)` at
-  `exp`), one level at a time; the answer is for the argument's first token,
-  exact for an insertion only when the position's tokens begin it.
+- `Forwarded { exp, arg, first }`: collected as argument `arg` of the
+  invocation `exp` on rescan, or left in argument `arg` of the invocation
+  `exp` whose argument pre-expansion ran this expansion. The uses of that
+  parameter in `exp`'s definition answer for the argument
+  (`carried_at(sm, def(exp), use, exp)`), one level at a time: for its
+  first token, which need not be the position's (`F(x)` defined as
+  `G(1 + x)`: `G`'s answer is for the `1`). `first: Option<Loc>` is the
+  copy of the position's first token in that argument (the `x`'s copy, not
+  the `1`); `fates_of_copy(sm, first)` gives that copy's fates, exact for
+  an insertion in front of the position wherever its tokens sit in the
+  argument. `None` has exactly one meaning: the position contributes no
+  token to the argument. It never means "not recorded" (that is
+  `Unrecorded`); a position that put no token into the expansion's result
+  answers `Empty`, so the present derivation always gives `Some`.
 - `Invoked { exp }`: the first token names, or is the `(`, `,` or `)`
   of, the invocation `exp` (a parameter naming a function-like macro, or
   rescan turning the position's own tokens into one: `RAW(ID(2),)`), or
@@ -1988,8 +2005,14 @@ entry per expansion in order; C2, from the received tokens alone, a
 received token that is a position's first token is exactly that entry's
 `Delivered { first }`, and no other answer has one; C3, `count` is the
 number of received tokens whose spelling chain passes through the
-position's argument entries; and every `Forwarded` chain is re-queried
-until each answer is not `Forwarded`: an invocation or argument out of
+position's argument entries; every `Forwarded`'s `first` is the
+position's first token (the lowest argument entry's copy, or the chain
+operand's instance; `None` exactly when the position has no copy, so a
+`None` beside a copy the argument received is a mismatch) and lies in
+argument `arg` of `exp` (one of its collected tokens, or the expansion
+ran in that argument's pre-expansion); and every `Forwarded` chain is
+re-queried, looking up the answers already computed (linear in the
+answers), until each answer is not `Forwarded`: an invocation or argument out of
 range, a parameter with no use, or a re-query without an entry for the
 invocation counts as `forward_dangling`, a revisit as `forward_cycles`.
 `entries` and `unrecorded` count the answers.
@@ -2007,7 +2030,8 @@ Dump: `-fkiln-dump-pp-record=fates` adds, after the `fate` lines, `carried
 <def-key> t<tok> exp <exp-key> <carried>` for every position of every
 file-source definition that was expanded, where `<carried>` is
 `delivered <loc> <count>`, `empty`, `dropped <exp-key>`, `stringized
-<loc>`, `pasted <loc>`, `forwarded <exp-key> a<i>`, `invoked <exp-key>`,
+<loc>`, `pasted <loc>`, `forwarded <exp-key> a<i> <first>` (`<first>` a
+`<loc>`, or `-` for `None`), `invoked <exp-key>`,
 `directive <exp-key>` or `unrecorded`; and after `fates-check`, `carried-check
 entries <n> unrecorded <n> mismatches <n> forward-dangling <n>
 forward-cycles <n>` with a `carried-mismatch <def-key> t<tok> exp <exp-key>`

@@ -48,7 +48,7 @@ fate nested-stringized.cpp:569 x delivered nested-stringized.cpp:547:a0@b2<neste
 fate nested-stringized.cpp:569 x stringized nested-stringized.cpp:547:str(b4..b5)
 fate nested-stringized.cpp:570 ) invoked nested-stringized.cpp:559
 fate nested-stringized.cpp:570 ) stringized nested-stringized.cpp:547:str(b4..b5)
-carried nested-stringized.cpp:465 t5 exp nested-stringized.cpp:559 forwarded nested-stringized.cpp:547 a0
+carried nested-stringized.cpp:465 t5 exp nested-stringized.cpp:559 forwarded nested-stringized.cpp:547 a0 nested-stringized.cpp:559:a0@b5[0]<nested-stringized.cpp:566
 carried nested-stringized.cpp:510 t2 exp nested-stringized.cpp:547 delivered nested-stringized.cpp:547:a0@b2<nested-stringized.cpp:559:b0 12
 carried nested-stringized.cpp:510 t5 exp nested-stringized.cpp:547 stringized nested-stringized.cpp:547:str(b4..b5)
 fates-check received 39 written 42 unrecorded 0 mismatches 0

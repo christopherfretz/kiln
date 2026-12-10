@@ -273,6 +273,11 @@ impl FateIndex {
             .map(|&(_, e, a)| (e, a))
     }
 
+    /// Whether argument `a` of `e` collected `l` (O(log n)).
+    pub(super) fn collected(&self, l: Loc, e: u32, a: u32) -> bool {
+        self.arg_of.binary_search(&(l, e, a)).is_ok()
+    }
+
     pub(super) fn find(v: &[(Loc, u32)], l: Loc, ok: impl Fn(u32) -> bool) -> Option<u32> {
         let i = v.partition_point(|&(t, _)| t < l);
         v[i..].iter().take_while(|&&(t, _)| t == l).find(|&&(_, e)| ok(e)).map(|&(_, e)| e)
@@ -845,8 +850,9 @@ record_methods! {
     /// others: `None`), and every expansion yields at least one fate. In
     /// preprocessing order; empty for a location that is no written token
     /// (an operator or parameter of a replacement list, text in a skipped
-    /// group, a macro location: see [`Self::fates_of_made`]) and on a
-    /// [`crate::PpRecordScope::Structure`] record.
+    /// group, a macro location: see [`Self::fates_of_made`] and
+    /// [`Self::fates_of_copy`]) and on a [`crate::PpRecordScope::Structure`]
+    /// record.
     ///
     /// Closed world (F1): unless a [`Fate::Unrecorded`] is yielded, the list
     /// is every fate, and every location `l` the client received with
@@ -889,6 +895,31 @@ record_methods! {
             let ctx = m.exp.map_or(DIR, |e| ix.ctx_of(e.0));
             let mut w = Walk { r: self, sm, ix: &ix, out };
             w.walk(made, ctx, 0);
+            out = w.out;
+            self.close(&mut out);
+        }
+        out.into_iter()
+    }
+
+    /// The fates of the copy at `copy` of a written token in the result of
+    /// an expansion (a location [`Self::origin`] answers `Arg` or `Body`
+    /// for: a [`crate::Carried::Forwarded`]'s `first`), as [`Self::fates`]
+    /// gives them for the written token, but for this copy alone. Empty
+    /// for another location and on a
+    /// [`crate::PpRecordScope::Structure`] record.
+    pub fn fates_of_copy(
+        &self,
+        sm: &SourceManager,
+        copy: Loc,
+    ) -> impl ExactSizeIterator<Item = Fate> + '_ {
+        let mut out = Vec::new();
+        if self.is_full()
+            && copy.is_macro()
+            && let Origin::Arg { exp, .. } | Origin::Body { exp, .. } = self.origin(sm, copy)
+        {
+            let ix = self.fate_index(sm);
+            let mut w = Walk { r: self, sm, ix: &ix, out };
+            w.walk(copy, ix.ctx_of(exp.0), 0);
             out = w.out;
             self.close(&mut out);
         }
