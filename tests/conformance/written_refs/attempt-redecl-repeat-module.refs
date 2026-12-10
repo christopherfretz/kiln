@@ -1,0 +1,18 @@
+attempt_redecl_mod.cppm:5:39-5:40  type  'T' -> T@attempt_redecl_mod.cppm:5:17 in=(anonymous)@attempt_redecl_mod.cppm:5:43
+attempt_redecl_mod.cppm:5:37-5:38  template  'O' -> rm::O@attempt_redecl_mod.cppm:4:27 in=(anonymous)@attempt_redecl_mod.cppm:5:43
+attempt_redecl_mod.cppm:7:44-7:50  expr  'toJSON' -> (dependent) in=probe@attempt_redecl_mod.cppm:7:89 def=0+adl
+attempt_redecl_mod.cppm:7:44-7:50  expr  'toJSON' -> (unresolved) key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 how=adl adl-ns=rm@attempt_redecl_mod.cppm:2:18 adl-cls=rm::K@attempt_redecl_mod.cppm:3:8 adl-bring=rm@attempt_redecl_mod.cppm:2:18<-rm::K@attempt_redecl_mod.cppm:3:8 routes=adl-ns(rm@attempt_redecl_mod.cppm:2:18->rm::toJSON@attempt_redecl_mod.cppm:5:24) failed
+attempt_redecl_mod.cppm:7:59-7:60  type  'T' -> T@attempt_redecl_mod.cppm:7:24 in=probe@attempt_redecl_mod.cppm:7:89
+attempt_redecl_mod.cppm:9:36-9:38  nns  'rm' -> rm@attempt_redecl_mod.cppm:2:18 in=in_unit@attempt_redecl_mod.cppm:9:20 routes=ord(::->rm@attempt_redecl_mod.cppm:2:18)
+attempt_redecl_mod.cppm:9:40-9:41  type  'K' -> rm::K@attempt_redecl_mod.cppm:3:8 q=attempt_redecl_mod.cppm:9:36 in=in_unit@attempt_redecl_mod.cppm:9:20 routes=qual(rm@attempt_redecl_mod.cppm:2:18->rm::K@attempt_redecl_mod.cppm:3:8)
+attempt_redecl_mod.cppm:9:30-9:35  expr  'probe' -> probe<rm::K>@attempt_redecl_mod.cppm:8:42 found=probe@attempt_redecl_mod.cppm:8:42 in=in_unit@attempt_redecl_mod.cppm:9:20 adl-ns= routes=ord(::->probe@attempt_redecl_mod.cppm:8:42)
+attempt_redecl_mod.cppm:10:61-10:62  type  'T' -> T@attempt_redecl_mod.cppm:10:39 in=(anonymous)@attempt_redecl_mod.cppm:10:65
+attempt_redecl_mod.cppm:10:59-10:60  template  'O' -> rm::O@attempt_redecl_mod.cppm:4:27 in=(anonymous)@attempt_redecl_mod.cppm:10:65
+attempt_redecl_mod.cppm:10:46-10:52  redecl  'toJSON' -> rm::toJSON@attempt_redecl_mod.cppm:5:24 in=rm::toJSON@attempt_redecl_mod.cppm:10:46
+13:17-13:19  nns  'rm' -> rm@attempt_redecl_mod.cppm:2:18 in=a2@13:6 routes=ord(::->rm@attempt_redecl_mod.cppm:10:18)
+13:21-13:22  type  'K' -> rm::K@attempt_redecl_mod.cppm:3:8 q=13:17 in=a2@13:6 routes=qual(rm@attempt_redecl_mod.cppm:2:18->rm::K@attempt_redecl_mod.cppm:3:8)
+13:11-13:16  expr  'probe' -> probe<rm::K>@attempt_redecl_mod.cppm:8:42 found=probe@attempt_redecl_mod.cppm:8:42 in=a2@13:6 adl-ns= routes=ord(::->probe@attempt_redecl_mod.cppm:8:42)
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_redecl_mod.cppm:7:44
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@13:11
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@attempt_redecl_mod.cppm:9:30

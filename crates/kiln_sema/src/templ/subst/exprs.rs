@@ -1654,6 +1654,19 @@ impl Substituter<'_, '_, '_> {
         {
             let _ = self.sema.ast.templates.expr_begin.insert(r, b);
         }
+        if let Some(&ule) = self.sema.ovl.template_id_refs.get(&e)
+            && !self.sema.is_err_expr(r)
+        {
+            let name = self.sema.ast.unresolved_name(ule);
+            let decls = self.sema.ast.unresolved_decls(ule);
+            let targs = self.sema.ast.templates.expr_targs.get(ule).copied();
+            let adl = self.sema.ast.exprs.get(ule).aux() != 0;
+            let sub_ule = self.rebuild_unresolved_lookup(ule, name, &decls, adl, nns, targs, loc);
+            if let Some(b) = self.sema.ast.templates.expr_begin.get(ule).copied() {
+                let _ = self.sema.ast.templates.expr_begin.insert(sub_ule, b);
+            }
+            let _ = self.sema.ovl.template_id_refs.insert(r, sub_ule);
+        }
         Ok(r)
     }
 
@@ -4294,15 +4307,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 return Ok(e);
             }
-            let nns = match self.sema.ast.templates.expr_nns.get(c).copied() {
-                Some(q) => Some(self.written_qualifier(c, q, n.loc())?),
-                None => None,
-            };
+            let nns = self.subst_expr_qualifier(c, n.loc())?;
             if self.sema.kind_of(d) == DeclKind::FunctionTemplate || targs.is_some() {
-                let r =
-                    self.sema.builder().unresolved_lookup(name, &[d], false, nns, targs, n.loc());
-                self.keep_ule_found(c, r);
-                self.keep_unresolved_found(c, r);
+                let r = self.rebuild_unresolved_lookup(c, name, &[d], false, nns, targs, n.loc());
                 return Ok(r);
             }
             return Ok(self.sema.build_decl_ref_qualified(d, n.loc(), None, nns));
@@ -4326,14 +4333,36 @@ impl Substituter<'_, '_, '_> {
             }
             ds.push(self.find_instantiated_decl(d, n.loc())?);
         }
-        let nns = match self.sema.ast.templates.expr_nns.get(c).copied() {
-            Some(q) => Some(self.written_qualifier(c, q, n.loc())?),
-            None => None,
-        };
-        let r = self.sema.builder().unresolved_lookup(name, &ds, false, nns, targs, n.loc());
+        let nns = self.subst_expr_qualifier(c, n.loc())?;
+        Ok(self.rebuild_unresolved_lookup(c, name, &ds, false, nns, targs, n.loc()))
+    }
+
+    fn subst_expr_qualifier(&mut self, c: ExprId, loc: Loc) -> SubstResult<Option<NnsId>> {
+        match self.sema.ast.templates.expr_nns.get(c).copied() {
+            Some(q) => Ok(Some(self.written_qualifier(c, q, loc)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Rebuilds an `UnresolvedLookupExpr` from pattern node `c`, preserving
+    /// type-dependence when any substituted candidate remains in a dependent
+    /// context and carrying `ule_found` / `unresolved_found` metadata.
+    #[allow(clippy::too_many_arguments, reason = "mirrors unresolved_lookup_in fields")]
+    fn rebuild_unresolved_lookup(
+        &mut self,
+        c: ExprId,
+        name: DeclName,
+        decls: &[DeclId],
+        adl: bool,
+        nns: Option<NnsId>,
+        targs: Option<ArgListId>,
+        loc: Loc,
+    ) -> ExprId {
+        let dep = self.sema.overload_set_is_dependent(decls);
+        let r = self.sema.builder().unresolved_lookup_in(name, decls, adl, nns, targs, dep, loc);
         self.keep_ule_found(c, r);
         self.keep_unresolved_found(c, r);
-        Ok(r)
+        r
     }
 
     /// The qualified name `r` rebuilt from `c` keeps what `c`'s lookup

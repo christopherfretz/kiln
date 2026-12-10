@@ -17,8 +17,8 @@
 22:9-22:10  expr  't' -> t@15:34 in=nested@15:25
 22:8-22:9  operator  '(' -> (dependent) close=22:10 in=nested@15:25 search=operator():per-instantiation(member,conversions)
 22:8-22:9  operator  '(' -> nested(A)::(lambda)::operator()<A>@16:16 found=nested(A)::(lambda)::operator()@16:16 spec=nested<A>@15:25 how=member routes=none search=operator():member+conversions
-24:22-24:23  type  'A' -> A@13:8 in=(tu)
-24:15-24:21  spec-target  'nested' -> nested@15:25 in=(tu)
+24:22-24:23  type  'A' -> A@13:8 in=nested<A>@15:25
+24:15-24:21  spec-target  'nested' -> nested@15:25 in=nested<A>@15:25
 24:25-24:26  type  'A' -> A@13:8 in=(anonymous)@24:26
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> rows=1 unaccounted=?
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> place=unplaced reason=unswept:hook

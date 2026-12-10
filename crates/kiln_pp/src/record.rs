@@ -15,7 +15,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use kiln_lex::{Interner, Symbol};
 use kiln_source::fx::FxHashMap;
@@ -58,12 +59,17 @@ macro_rules! record_methods {
 }
 
 mod carry;
+mod fates;
+mod lazy;
 mod shadow;
 mod stage3;
+mod written;
 pub use carry::RecordCarry;
+pub use fates::{Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
+pub use written::{NoWritten, Place, Written};
 
 /// A definition's index in [`PpRecord::defs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Snap)]
@@ -217,7 +223,7 @@ pub enum DefEnd {
 #[derive(Debug, Snap)]
 pub struct Definition {
     /// The definition.
-    pub def: Rc<MacroDef>,
+    pub def: Arc<MacroDef>,
     /// Where it came from.
     pub source: DefSource,
     /// Transitive provenance: direct provenance of `source` unioned with the
@@ -1148,9 +1154,10 @@ pub struct Use {
 pub enum ParamUse {
     /// Substituted (pre-expanded).
     Plain,
-    /// Operand of `#` (or inside `#__VA_OPT__( )`).
+    /// Operand of `#`, or a non-paste parameter inside `#__VA_OPT__( )`.
     Stringized,
-    /// Next to a `##` paste operator (substituted unexpanded).
+    /// Next to a `##` paste operator (substituted unexpanded, including inside
+    /// `#__VA_OPT__( )`).
     PasteOperand,
 }
 
@@ -1204,7 +1211,7 @@ impl RecordFlags {
 #[derive(Debug, Snap)]
 pub struct PpRecord {
     #[snap(skip)]
-    read_count: std::cell::Cell<u64>,
+    read_count: AtomicU64,
     scope: PpRecordScope,
     defs: Vec<Definition>,
     exps: Vec<Expansion>,
@@ -1215,7 +1222,7 @@ pub struct PpRecord {
     /// `EntryKind << 28 | ExpIx` (`IX_MASK`: none); sorted by base.
     entries: Vec<(Loc, u32)>,
     undefs: Vec<Undef>,
-    /// `Rc::as_ptr` of every recorded definition (the record keeps each
+    /// `Arc::as_ptr` of every recorded definition (the record keeps each
     /// alive, so an address is never reused while it is a key), and of
     /// every alias. Rebuilt after a snapshot restore.
     #[snap(skip)]
@@ -1224,14 +1231,14 @@ pub struct PpRecord {
     /// (they went through the preprocessor-state record, spec/modules.md
     /// §11.13 "Header units"), each with the definition recorded in the
     /// unit: kept alive here, keyed in `by_ptr`.
-    aliases: Vec<(Rc<MacroDef>, DefIx)>,
+    aliases: Vec<(Arc<MacroDef>, DefIx)>,
     /// The imports whose unit was built from a declaration image.
     images: Vec<ImageUnit>,
     /// The last declaration image that lists each file. Rebuilt from
     /// `images` after snapshot restore.
     #[snap(skip)]
     image_by_file: BTreeMap<FileId, usize>,
-    flags: std::cell::Cell<RecordFlags>,
+    flags: SharedFlags,
     /// Parameter locations of the `#define` being read.
     #[snap(skip)]
     pub(crate) pending_params: Vec<Loc>,
@@ -1262,15 +1269,67 @@ pub struct PpRecord {
     /// not carried by a snapshot.
     #[snap(skip)]
     shadow: Option<Box<RecShadow>>,
+    /// What became of each written token ([`PpRecord::fates`]): the
+    /// delivered runs, invocation punctuation, `__VA_OPT__` outcomes and
+    /// directive lines, with their index; not carried by a snapshot.
+    #[snap(skip)]
+    fates: fates::FateLog,
+    /// Every file location where a `__COUNTER__` that was expanded is
+    /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
+    /// sorted, without repeats; carried by a snapshot (a span of the
+    /// restored prefix taking one in is `Made`, as it is live).
+    counter_at: Vec<Loc>,
+    /// The bytes of every directive read (`Full` scope): from the start
+    /// of its line through its line terminator, and every skipped group;
+    /// and the first byte of every file location where a `_Pragma` that
+    /// ran is written or taken in; `(lo, hi)` file locations, in reading
+    /// order, touching rows joined.
+    dir_bytes: Vec<(Loc, Loc)>,
+    /// The tables of [`PpRecord::written_range`], built on first use; not
+    /// carried by a snapshot.
+    #[snap(skip)]
+    written: lazy::LazyIndex<(usize, usize), written::NameIndex>,
 }
+
+/// [`RecordFlags`] that the preprocessor may set through a shared
+/// reference ([`PpRecord::set_plain_flag`]) while queries read them from
+/// any thread. `Relaxed`: the flags are set only by the thread recording,
+/// and a reader on another thread sees the record only after it was
+/// handed over (a happens-before edge).
+#[derive(Debug, Default, Snap)]
+struct SharedFlags(AtomicU8);
+
+impl SharedFlags {
+    #[inline]
+    fn get(&self) -> RecordFlags {
+        RecordFlags(self.0.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    fn set(&mut self, f: RecordFlags) {
+        *self.0.get_mut() = f.0;
+    }
+
+    /// Sets the bits of `f` too.
+    fn insert(&self, f: RecordFlags) {
+        self.0.fetch_or(f.0, Ordering::Relaxed);
+    }
+}
+
+// A tooling client reads the record (and the source manager it is read
+// with) from worker threads (spec/pp.md "Thread safety").
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<PpRecord>();
+};
 
 /// A conditional's kind and outcome bits.
 const fn cond_bits(kind: CondKind, outcome: CondOutcome) -> (u32, u32) {
     ((kind as u32) << 28, (outcome as u32) << 28)
 }
 
-fn ptr(d: &Rc<MacroDef>) -> usize {
-    Rc::as_ptr(d) as usize
+fn ptr(d: &Arc<MacroDef>) -> usize {
+    Arc::as_ptr(d) as usize
 }
 
 impl PpRecord {
@@ -1279,18 +1338,22 @@ impl PpRecord {
     /// the count alone. The counter is local to this record and saturates
     /// at `u64::MAX`.
     pub fn audit_reads(&self) -> u64 {
-        self.read_count.get()
+        self.read_count.load(Ordering::Relaxed)
     }
 
+    /// `Relaxed`: a statistic, read by no query; each call counts once,
+    /// whatever the threads.
     fn count_read(&self) {
-        self.read_count.set(self.read_count.get().saturating_add(1));
+        let _ = self
+            .read_count
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
     }
 }
 
 record_methods! {
     pub(crate) fn new(va_opt: Symbol, scope: PpRecordScope) -> PpRecord {
         PpRecord {
-            read_count: std::cell::Cell::new(0),
+            read_count: AtomicU64::new(0),
             scope,
             defs: Vec::new(),
             exps: Vec::new(),
@@ -1303,7 +1366,7 @@ record_methods! {
             aliases: Vec::new(),
             images: Vec::new(),
             image_by_file: BTreeMap::new(),
-            flags: std::cell::Cell::new(RecordFlags::empty()),
+            flags: SharedFlags::default(),
             pending_params: Vec::new(),
             pending_end: Loc::INVALID,
             predef_tail: None,
@@ -1319,6 +1382,10 @@ record_methods! {
             main_file: None,
             s3: stage3::Stage3::default(),
             shadow: None,
+            fates: fates::FateLog::default(),
+            counter_at: Vec::new(),
+            dir_bytes: Vec::new(),
+            written: lazy::LazyIndex::default(),
         }
     }
 
@@ -1377,6 +1444,7 @@ record_methods! {
             }
         };
         let (k, o) = cond_bits(kind, outcome);
+        self.s3.cond_index_reset();
         self.conds.push(Conditional { hash, cond, end, opener: opener | k, next: IX_MASK | o });
         c
     }
@@ -1567,7 +1635,7 @@ record_methods! {
                 | RecordFlags::SHADOW_INCOMPLETE.0)
                 == 0
         );
-        self.flags.set(RecordFlags(self.flags.get().0 | f.0));
+        self.flags.insert(f);
     }
 
     /// Sets `f`; dropped reads or locations make a shadow record
@@ -1606,8 +1674,8 @@ record_methods! {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn define(
         &mut self,
-        def: &Rc<MacroDef>,
-        old: Option<&Rc<MacroDef>>,
+        def: &Arc<MacroDef>,
+        old: Option<&Arc<MacroDef>>,
         source: DefSource,
         hash: Loc,
         end: Loc,
@@ -1632,7 +1700,7 @@ record_methods! {
 
     fn push_def(
         &mut self,
-        def: &Rc<MacroDef>,
+        def: &Arc<MacroDef>,
         source: DefSource,
         provenance: Provenance,
         hash: Loc,
@@ -1648,7 +1716,7 @@ record_methods! {
             self.params.extend(std::iter::repeat_n(Loc::INVALID, n));
         }
         self.defs.push(Definition {
-            def: Rc::clone(def),
+            def: Arc::clone(def),
             source,
             provenance,
             hash,
@@ -1662,7 +1730,7 @@ record_methods! {
 
     /// The index of `def`, registering a definition the record did not see
     /// made (a builtin, or one restored or imported).
-    pub(crate) fn lookup(&mut self, def: &Rc<MacroDef>) -> DefIx {
+    pub(crate) fn lookup(&mut self, def: &Arc<MacroDef>) -> DefIx {
         debug_assert!(self.is_full(), "lookup called on a Structure record");
         if let Some(&d) = self.by_ptr.get(&ptr(def)) {
             return d;
@@ -1678,7 +1746,7 @@ record_methods! {
     }
 
     /// Is `def` recorded?
-    pub(crate) fn knows(&self, def: &Rc<MacroDef>) -> bool {
+    pub(crate) fn knows(&self, def: &Arc<MacroDef>) -> bool {
         self.by_ptr.contains_key(&ptr(def))
     }
 
@@ -1690,7 +1758,7 @@ record_methods! {
         hash: Loc,
         name_loc: Loc,
         source: DefSource,
-        old: Option<&Rc<MacroDef>>,
+        old: Option<&Arc<MacroDef>>,
         base_prov: Provenance,
         enclosing_cond: u32,
         interner: &Interner,
@@ -1740,8 +1808,8 @@ record_methods! {
         &mut self,
         at: Loc,
         name: Symbol,
-        restored: Option<&Rc<MacroDef>>,
-        current: Option<&Rc<MacroDef>>,
+        restored: Option<&Arc<MacroDef>>,
+        current: Option<&Arc<MacroDef>>,
         base_prov: Provenance,
         enclosing_cond: u32,
         interner: &Interner,
@@ -1772,7 +1840,7 @@ record_methods! {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn expansion(
         &mut self,
-        def: &Rc<MacroDef>,
+        def: &Arc<MacroDef>,
         name: Loc,
         end: Loc,
         parent: u32,
@@ -1789,6 +1857,7 @@ record_methods! {
         }
         let d = self.lookup(def);
         let parent = if parent == NONE { IX_MASK } else { parent & IX_MASK };
+        self.written.reset();
         self.exps.push(Expansion {
             def: d,
             name,
@@ -2252,7 +2321,7 @@ record_methods! {
                 .iter()
                 .map(|r| size_of::<(u32, Box<str>)>() + r.1.len())
                 .sum::<usize>()
-            + self.aliases.capacity() * size_of::<(Rc<MacroDef>, DefIx)>()
+            + self.aliases.capacity() * size_of::<(Arc<MacroDef>, DefIx)>()
             + self
                 .images
                 .iter()
@@ -2264,11 +2333,15 @@ record_methods! {
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
+            + self.fates.bytes()
+            + self.counter_at.capacity() * size_of::<Loc>()
+            + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
+            + self.written.built().map_or(0, written::NameIndex::bytes)
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
             });
         for d in &self.defs {
-            if Rc::strong_count(&d.def) == 1 {
+            if Arc::strong_count(&d.def) == 1 {
                 let m = &d.def;
                 n += size_of::<MacroDef>()
                     + m.body.len() * size_of::<crate::tok::PpTok>()

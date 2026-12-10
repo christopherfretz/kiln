@@ -54,6 +54,24 @@ struct OrdinaryUdirPath {
     dirs: Vec<DeclId>,
 }
 
+/// Where a name is recorded: the range the parser read it at
+/// (`written`), the range its entry gets (`range`, mapped into one
+/// location space) and whether that is exact (spec/ast.md §18.2.1). A
+/// name the parser records only later (a declarator-id, recorded once
+/// its declaration is made, after its parameters and body) is measured
+/// with [`Sema::measure_written_name`] when the parser finishes it,
+/// while its tokens are still the newest the window holds (WP-4973).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeasuredName {
+    /// The name's tokens as the parser read them, first to last.
+    pub written: Span,
+    /// The entry's range.
+    pub range: Span,
+    /// The range is the name's text; otherwise it is the name's first
+    /// token and the entry is [`REF_INEXACT`].
+    pub exact: bool,
+}
+
 /// How many consumed tokens [`RecentTokens`] keeps: more than the
 /// tokens of any operator-function-id and of a usual conversion-type-id
 /// (a longer name is not checked).
@@ -163,9 +181,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the expression or member name written at `range`, which
-    /// built `e` (`None`: nothing was built), with qualifier `q`; `member`
-    /// when it was written after `.` or `->`.
+    /// Records the expression or member name the parser read at
+    /// `at.written` (measured when it finished the name,
+    /// [`Sema::measure_written_name`]), which built `e` (`None`: nothing
+    /// was built), with qualifier `q`; `member` when it was written after
+    /// `.` or `->`.
     #[allow(
         clippy::too_many_lines,
         reason = "records written name reference and drains stashed attempts"
@@ -173,7 +193,7 @@ impl Sema<'_, '_> {
     pub fn note_written_name(
         &mut self,
         e: Option<ExprId>,
-        range: Span,
+        at: MeasuredName,
         role: RefRole,
         q: RefQualifier,
         member: bool,
@@ -181,6 +201,7 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return None;
         }
+        let range = at.written;
         let target = e.map_or(Target::Unresolved, |e| self.written_target(e));
         // A variable template-id with dependent arguments (`n::v<T>`):
         // lookup resolved the template name, and a variable template is
@@ -255,29 +276,8 @@ impl Sema<'_, '_> {
         } else {
             flags
         };
-        let id = self.push_written_ref_row(range, entity, found, role, q, flags)?;
-        self.note_qualified_expr_routes(id, e, entity.is_some() || pending.is_some());
-        if let Some(x) = pending
-            && self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr
-        {
-            self.note_specifier_member_routes(id, q, Some(self.ast.unresolved_name(x)));
-        }
-        if entity.is_some() {
-            let r = *self.ast.written_refs.get(id);
-            let udir = e.and_then(|x| self.take_qualified_written_udir(&r, x));
-            self.fill_written_provenance_with_udir(id, udir);
-        }
-        if let Some(x) = pending {
-            self.ast.written_refs.defer(id, x);
-            self.note_overload_walk(id, x);
-        } else if let Some(x) = e
-            && entity.is_some()
-        {
-            if flags & REF_DEPENDENT == 0 {
-                self.maybe_mark_would_be_dependent(id, x);
-            }
-            self.note_function_name_routes(id, x, None);
-        }
+        let id = self.push_written_ref_row(at, entity, found, role, q, flags)?;
+        self.finish_written_name_row(id, e, peeled_expr, entity, pending, q, flags);
         self.note_written_name_pattern_node(
             id,
             target,
@@ -297,6 +297,79 @@ impl Sema<'_, '_> {
             }
         }
         Some(id)
+    }
+
+    /// Attaches lookup provenance, using-directive paths, overload walks, and
+    /// route sets to newly pushed written-reference entry `id` (WP-4964).
+    #[allow(clippy::too_many_arguments, reason = "forwards note_written_name row fields")]
+    fn finish_written_name_row(
+        &mut self,
+        id: WrittenRefId,
+        e: Option<ExprId>,
+        peeled_expr: Option<ExprId>,
+        entity: Option<DeclId>,
+        pending: Option<ExprId>,
+        q: RefQualifier,
+        flags: u8,
+    ) {
+        let early_ule = if pending.is_none() && entity.is_some() {
+            peeled_expr.and_then(|x| self.ovl.template_id_refs.get(&x).copied())
+        } else {
+            None
+        };
+        let has_multi_templates =
+            early_ule.is_some_and(|u| self.ule_has_multiple_function_templates(u));
+        self.note_qualified_expr_routes(id, early_ule.or(e), entity.is_some() || pending.is_some());
+        if let Some(x) = pending
+            && self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr
+        {
+            self.note_specifier_member_routes(id, q, Some(self.ast.unresolved_name(x)));
+        }
+        if let Some(ule) = early_ule {
+            self.note_overload_walk(id, ule);
+        }
+        let mut early_cand = None;
+        if let Some(ent) = entity {
+            let r = *self.ast.written_refs.get(id);
+            early_cand = early_ule
+                .and_then(|u| self.find_written_name_candidate(u, ent, has_multi_templates));
+            let udir = early_cand
+                .map(|c| c.udir)
+                .or_else(|| {
+                    early_ule.and_then(|u| self.qualified_written_udir(&r, u, has_multi_templates))
+                })
+                .or_else(|| e.and_then(|x| self.take_qualified_written_udir(&r, x)));
+            self.fill_written_provenance_with_udir(id, udir);
+        }
+        if let Some(x) = pending {
+            self.ast.written_refs.defer(id, x);
+            self.note_overload_walk(id, x);
+        } else if let Some(x) = e
+            && let Some(ent) = entity
+        {
+            if flags & REF_DEPENDENT == 0 {
+                self.maybe_mark_would_be_dependent(id, x);
+            }
+            if let Some(ule) = early_ule {
+                let r = *self.ast.written_refs.get(id);
+                // Inside a template body, an early-resolved overloaded
+                // template-id may still retarget to a different template when
+                // its target type is dependent; stay fail-closed until a
+                // non-dependent use confirms or retargets it at parse time
+                // (WP-4964).
+                if self.in_template()
+                    && has_multi_templates
+                    && self.unqualified_function_name(&r, ent).is_some()
+                {
+                    self.written_walk_prov.unconfirmed_tid_routes.insert(ule, id);
+                    self.note_function_name_routes(id, ule, None);
+                } else {
+                    self.note_function_name_routes(id, ule, early_cand);
+                }
+            } else {
+                self.note_function_name_routes(id, x, None);
+            }
+        }
     }
 
     fn note_template_name_place(
@@ -390,7 +463,7 @@ impl Sema<'_, '_> {
         &mut self,
         e: Option<ExprId>,
         member_id: WrittenRefId,
-        range: Span,
+        at: MeasuredName,
         q: RefQualifier,
         tilde: Loc,
     ) {
@@ -436,7 +509,7 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
         let Some(type_id) =
-            self.push_written_ref(range, entity, found, RefRole::Type, type_q, type_flags)
+            self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags)
         else {
             return;
         };
@@ -1466,12 +1539,30 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return None;
         }
+        let at = self.measure_written_name(range);
+        self.note_written_decl_name_at(at, entity, role, q, dependent)
+    }
+
+    /// [`note_written_decl_name`](Self::note_written_decl_name) for a
+    /// name measured when the parser finished it
+    /// ([`Sema::measure_written_name`], WP-4973).
+    pub fn note_written_decl_name_at(
+        &mut self,
+        at: MeasuredName,
+        entity: Option<DeclId>,
+        role: RefRole,
+        q: RefQualifier,
+        dependent: bool,
+    ) -> Option<WrittenRefId> {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return None;
+        }
         let flags = match entity {
             _ if dependent => REF_DEPENDENT,
             Some(_) => 0,
             None => REF_UNRESOLVED,
         };
-        self.push_written_ref(range, entity, None, role, q, flags)
+        self.push_written_ref_at(at, entity, None, role, q, flags)
     }
 
     /// The dependent entry `id` names the dependent type `t` written at
@@ -1583,8 +1674,10 @@ impl Sema<'_, '_> {
         refs.note_pattern_node(PatternNode::Decl(fd), id);
     }
 
-    /// Records the name of the using-declarator at `range` that declared
-    /// `d` (spec/ast.md §18.4): one entry whose entity is the first
+    /// Records the name of the using-declarator the parser read at
+    /// `at.written` (measured before the attributes after it,
+    /// [`Sema::measure_written_name`]) that declared `d` (spec/ast.md
+    /// §18.4): one entry whose entity is the first
     /// declaration it introduced (an inherited constructor for `using
     /// B::B;`), or, when it introduced none (all were introduced before),
     /// the first that qualified lookup of `name` in `qual` finds; a
@@ -1592,7 +1685,7 @@ impl Sema<'_, '_> {
     /// using-declaration is the declaration.
     pub fn note_written_using_declarator(
         &mut self,
-        range: Span,
+        at: MeasuredName,
         d: Option<DeclId>,
         qual: Option<DeclId>,
         name: DeclName,
@@ -1615,7 +1708,7 @@ impl Sema<'_, '_> {
             }
             None => (None, qual.is_some_and(|c| self.is_dependent_ctx(c))),
         };
-        let id = self.note_written_decl_name(range, entity, RefRole::UsingDecl, q, dependent);
+        let id = self.note_written_decl_name_at(at, entity, RefRole::UsingDecl, q, dependent);
         // The class template's instantiation redoes the declarator
         // (stage 4, spec/ast.md §18.9.4).
         if let (true, Some(id), Some(d)) = (dependent, id, d) {
@@ -2274,7 +2367,9 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(k.kind, SubstKind::PartialMatch | SubstKind::BaseClause)
+                {
                     emit_err(
                         at,
                         format!(
@@ -3242,16 +3337,54 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_routes(id, set);
     }
 
+    fn ule_has_multiple_function_templates(&self, ule: ExprId) -> bool {
+        if self.ast.exprs.get(ule).kind() != ExprKind::UnresolvedLookupExpr {
+            return false;
+        }
+        let mut first_key: Option<DeclId> = None;
+        for d in self.ast.unresolved_decls(ule) {
+            let target = self.ast.strip_shadow(d);
+            if self.kind_of(target) != DeclKind::FunctionTemplate {
+                continue;
+            }
+            let key = self.ast.first(target);
+            match first_key {
+                None => first_key = Some(key),
+                Some(prev) if prev != key => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    }
+
+    fn find_written_name_candidate(
+        &mut self,
+        x: ExprId,
+        entity: DeclId,
+        keep: bool,
+    ) -> Option<WrittenNameCandidate> {
+        let key = self.winner_lookup_key(entity);
+        if keep {
+            self.written_walk_prov.name_candidates.get(&x)?.iter().copied().find(|c| c.decl == key)
+        } else {
+            self.written_walk_prov.name_candidates.remove(&x)?.into_iter().find(|c| c.decl == key)
+        }
+    }
+
     fn take_written_name_candidate(
         &mut self,
         x: ExprId,
         entity: DeclId,
     ) -> Option<WrittenNameCandidate> {
-        let key = self.winner_lookup_key(entity);
-        self.written_walk_prov.name_candidates.remove(&x)?.into_iter().find(|c| c.decl == key)
+        self.find_written_name_candidate(x, entity, false)
     }
 
-    fn take_qualified_written_udir(&mut self, r: &WrittenRef, x: ExprId) -> Option<WrittenUdir> {
+    fn qualified_written_udir(
+        &mut self,
+        r: &WrittenRef,
+        x: ExprId,
+        keep: bool,
+    ) -> Option<WrittenUdir> {
         if r.qualifier.link() == QualLink::None {
             return None;
         }
@@ -3259,7 +3392,41 @@ impl Sema<'_, '_> {
         let p = self.written_walk_prov.exprs.remove(&x)?;
         let key = self.winner_lookup_key(entity);
         let name = self.ast.decls.get(key).name();
-        Some(self.written_udir_from_walk(key, r.found.unwrap_or(entity), name, &p))
+        let udir = self.written_udir_from_walk(key, r.found.unwrap_or(entity), name, &p);
+        if keep {
+            self.written_walk_prov.exprs.insert(x, p);
+        }
+        Some(udir)
+    }
+
+    fn take_qualified_written_udir(&mut self, r: &WrittenRef, x: ExprId) -> Option<WrittenUdir> {
+        self.qualified_written_udir(r, x, false)
+    }
+
+    /// Confirms an early-resolved overloaded template-id inside a template body
+    /// once a non-dependent use fixes its target at parse time, promoting its
+    /// fail-closed route set to the proven ordinary routes captured at its
+    /// original lookup (WP-4964).
+    pub(crate) fn confirm_written_template_id_routes(&mut self, e: ExprId) {
+        if !self.inst.stack.is_empty()
+            || self.written_walk_prov.unconfirmed_tid_routes.is_empty()
+            || !self.records_written_refs()
+        {
+            return;
+        }
+        let Some(ule) = self.overload_set_of(e) else { return };
+        let Some(id) = self.written_walk_prov.unconfirmed_tid_routes.remove(&ule) else { return };
+        let r = *self.ast.written_refs.get(id);
+        let Some(entity) = r.entity else { return };
+        if self.unqualified_function_name(&r, entity).is_none() {
+            return;
+        }
+        if let Some(c) = self.find_written_name_candidate(ule, entity, true) {
+            self.set_written_udir(id, c.udir);
+            if let Some(rs) = c.routes {
+                self.ast.written_refs.set_routes(id, rs);
+            }
+        }
     }
 
     fn finish_written_name_lookup(&mut self, id: WrittenRefId, x: ExprId) {
@@ -5087,9 +5254,15 @@ impl Sema<'_, '_> {
     /// (possibly under parentheses or `&`): a function template-id
     /// re-resolved against its target ([over.over]/1,
     /// [`Self::retarget_template_id`]). Its entry follows, so it names
-    /// what the expression names (the join, spec/ast.md §18.11.1).
+    /// what the expression names (the join, spec/ast.md §18.11.1), and
+    /// updates its using-directive provenance and lookup routes from the
+    /// original overload walk (WP-4964).
     pub(crate) fn repoint_written_name(&mut self, early: ExprId, to: ExprId) {
-        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+        if !self.records_written_refs() {
+            return;
+        }
+        if !self.inst.stack.is_empty() {
+            self.repoint_written_spec(early, to);
             return;
         }
         let (Target::Decl(old, _), Target::Decl(new, found)) =
@@ -5098,12 +5271,54 @@ impl Sema<'_, '_> {
             return;
         };
         let lo = self.ast.exprs.get(early).loc();
-        if let Some(id) = self.ast.written_refs.repoint(lo, old, new, found)
-            && self.winner_lookup_key(old) != self.winner_lookup_key(new)
-            && let Some(name) = self.unqualified_function_name(self.ast.written_refs.get(id), new)
-        {
-            let set = self.ast.written_refs.intern_routes(&[name], &[], 0);
+        let Some(id) = self.ast.written_refs.repoint(lo, old, new, found) else {
+            return;
+        };
+        let r = *self.ast.written_refs.get(id);
+        let ule = self.ovl.template_id_refs.get(&early).copied();
+        if let Some(u) = ule {
+            self.written_walk_prov.unconfirmed_tid_routes.remove(&u);
+        }
+        let same_key = self.winner_lookup_key(old) == self.winner_lookup_key(new);
+        if let Some(name) = self.unqualified_function_name(&r, new) {
+            if same_key && self.ast.written_refs.routes_complete(id) {
+                return;
+            }
+            let cand = ule.and_then(|u| self.find_written_name_candidate(u, new, true));
+            self.set_written_udir(id, cand.map(|c| c.udir).unwrap_or_default());
+            let set = cand
+                .and_then(|c| c.routes)
+                .unwrap_or_else(|| self.ast.written_refs.intern_routes(&[name], &[], 0));
             self.ast.written_refs.set_routes(id, set);
+        } else if r.role == RefRole::Expr
+            && r.qualifier.link() == QualLink::None
+            && r.flags & REF_MEMBER == 0
+            && self.is_class_member_fn(new)
+        {
+            let name = self.ast.decls.get(self.winner_lookup_key(new)).name();
+            if name != DeclName::EMPTY {
+                let rs = self.implicit_member_entry_routes(new, r.found, name);
+                self.ast.written_refs.set_routes(id, rs);
+            }
+        } else if self.written_namespace_qualifier(id, &r).is_some() && !same_key {
+            let udir =
+                ule.and_then(|u| self.qualified_written_udir(&r, u, true)).unwrap_or_default();
+            self.set_written_udir(id, udir);
+            let key = self.qualified_route_key(new);
+            let covered = self.ast.written_refs.routes_complete(id)
+                && self
+                    .ast
+                    .written_refs
+                    .routes(id)
+                    .iter()
+                    .any(|rt| self.qualified_route_key(rt.found) == key);
+            if !covered {
+                let name = self.ast.decls.get(self.winner_lookup_key(new)).name();
+                let names: Vec<DeclName> =
+                    (name != DeclName::EMPTY).then_some(name).into_iter().collect();
+                let set = self.ast.written_refs.intern_routes(&names, &[], 0);
+                self.ast.written_refs.set_routes(id, set);
+            }
         }
     }
 
@@ -5314,7 +5529,23 @@ impl Sema<'_, '_> {
         qualifier: RefQualifier,
         flags: u8,
     ) -> Option<WrittenRefId> {
-        let id = self.push_written_ref_row(range, entity, found, role, qualifier, flags)?;
+        let at = self.measure_written_name(range);
+        self.push_written_ref_at(at, entity, found, role, qualifier, flags)
+    }
+
+    /// [`push_written_ref`](Self::push_written_ref) for a name measured
+    /// already ([`Sema::measure_written_name`]).
+    pub(crate) fn push_written_ref_at(
+        &mut self,
+        at: MeasuredName,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        role: RefRole,
+        qualifier: RefQualifier,
+        flags: u8,
+    ) -> Option<WrittenRefId> {
+        let range = at.written;
+        let id = self.push_written_ref_row(at, entity, found, role, qualifier, flags)?;
         let ns = self.written_namespace_qualifier(id, self.ast.written_refs.get(id));
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
         if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
@@ -5340,7 +5571,7 @@ impl Sema<'_, '_> {
 
     fn push_written_ref_row(
         &mut self,
-        range: Span,
+        at: MeasuredName,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         role: RefRole,
@@ -5348,9 +5579,8 @@ impl Sema<'_, '_> {
         flags: u8,
     ) -> Option<WrittenRefId> {
         let enclosing = Some(self.written_holder_ctx());
-        let written = range;
+        let MeasuredName { written, range, exact } = at;
         let written_lo = written.lo;
-        let (range, exact) = self.written_range(range);
         let flags = if exact { flags } else { flags | REF_INEXACT };
         let extra_flags = if flags & REF_DEPENDENT != 0
             && entity.is_none()
@@ -5431,6 +5661,18 @@ impl Sema<'_, '_> {
     /// the range is the name's first token, flagged [`REF_INEXACT`]:
     /// still a valid range, and never one that takes in text of other
     /// tokens.
+    ///
+    /// Measured when the name is recorded, or earlier, when the parser
+    /// finishes a name it records only later (a declarator-id, WP-4973):
+    /// then a long parameter list, attribute, trailing return type,
+    /// requires-clause, exception specification or body after the name
+    /// leaves its entry exact.
+    pub fn measure_written_name(&self, range: Span) -> MeasuredName {
+        let (mapped, exact) = self.written_range(range);
+        MeasuredName { written: range, range: mapped, exact }
+    }
+
+    /// [`Self::measure_written_name`]'s range and exactness.
     fn written_range(&self, range: Span) -> (Span, bool) {
         let sm = self.diags.sm();
         let ring = &self.recent_toks;

@@ -196,6 +196,7 @@
 122:38-122:42  nns  'Cond' -> soundness::Cond@118:44 in=soundness::BaseTrait@122:26
 122:64-122:68  base  'type' -> (dependent) q=122:38 in=soundness::BaseTrait@122:26 dep-lookup=type-member
 122:64-122:68  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 spec=soundness::BaseTrait<soundness::N::X>@122:26
+122:64-122:68  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 key=base-clause:soundness::BaseTrait@122:26<soundness::N::X>
 123:36-123:37  base  'T' -> T@123:16 in=soundness::Wrapper@123:26
 124:58-124:59  type  'T' -> T@124:16 in=soundness::ViaWrapper@124:27
 124:48-124:57  template  'BaseTrait' -> soundness::BaseTrait@122:26 in=soundness::ViaWrapper@124:27
@@ -212,6 +213,7 @@
 125:55-125:59  nns  'Cond' -> soundness::Cond@118:44 in=soundness::SiblingImpure@125:26
 125:81-125:85  base  'type' -> (dependent) q=125:55 in=soundness::SiblingImpure@125:26 dep-lookup=type-member
 125:81-125:85  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 spec=soundness::SiblingImpure<soundness::N::X>@125:26
+125:81-125:85  base  'type' -> soundness::Cond<false, soundness::Yes, soundness::No>::type@118:57 key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X>
 127:39-127:40  type  'T' -> T@127:16 in=soundness::MatchSibling@127:26
 127:65-127:66  type  'T' -> T@127:16 in=soundness::MatchSibling@127:26
 127:51-127:64  nns  'SiblingImpure' -> soundness::SiblingImpure@125:26 in=soundness::MatchSibling@127:26
@@ -399,6 +401,28 @@ keys  key=alias:legacy::enable_if_t@78:40<true, void> root[0]=typename enable_if
 keys  key=alias:traits::remove_cv_t@38:25<const int> rows=1 unaccounted=0
 keys  key=alias:traits::remove_cv_t@38:25<const int> place=unplaced reason=class-definition
 keys  key=alias:traits::remove_cv_t@38:25<const int> root[0]=typename remove_cv<const int>::type
+keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> rows=1 unaccounted=0
+keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> place=unplaced reason=class-definition
+keys  key=base-clause:soundness::BaseTrait@122:26<soundness::N::X> root[0]=Cond<HasBar<soundness::N::X>, Yes, No>::type
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> rows=1 unaccounted=0
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> place=unplaced reason=class-definition
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[0]=PureBase<soundness::N::X>
+keys  key=base-clause:soundness::SiblingImpure@125:26<soundness::N::X> root[1]=Cond<HasBar<soundness::N::X>, Yes, No>::type
+keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> rows=0 unaccounted=0
+keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned char, unsigned short, unsigned int>...> root[0]=list<unsigned short, unsigned int>
+keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> rows=0 unaccounted=0
+keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned int>...> root[0]=list<>
+keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> rows=0 unaccounted=0
+keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> place=unplaced reason=class-definition
+keys  key=base-clause:traits::list@49:27<pack<unsigned short, unsigned int>...> root[0]=list<unsigned int>
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> place=unplaced reason=class-definition
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false> root[0]=pick<4UL, list<unsigned short, unsigned int>>
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> rows=0 unaccounted=0
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> place=unplaced reason=class-definition
+keys  key=base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false> root[0]=pick<4UL, list<unsigned int>>
 keys  key=default:UseCond@89:53<int>#1 rows=1 unaccounted=0
 keys  key=default:UseCond@89:53<int>#1 place=written:nns@90:15
 keys  key=default:UseCond@89:53<int>#1 root[0]=1
@@ -439,10 +463,10 @@ keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsig
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 place=written:nns@61:25
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>>#2 root[0]=false
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 rows=2 unaccounted=0
-keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 place=unplaced reason=class-definition
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 place=subst:base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>, false>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned int>...>>#2 root[0]=true
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 rows=2 unaccounted=0
-keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 place=unplaced reason=class-definition
+keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 place=subst:base-clause:traits::pick@53:68<4UL, traits::list<pack<unsigned char, unsigned short, unsigned int>...>, false>
 keys  key=default:traits::pick@53:68<4UL, traits::list<pack<unsigned short, unsigned int>...>>#2 root[0]=false
 keys  key=default:traits::selector@47:8<const int>#1 rows=1 unaccounted=0
 keys  key=default:traits::selector@47:8<const int>#1 place=written:nns@60:26
@@ -460,12 +484,11 @@ keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> rows=1 unaccounted=
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> place=subst:default:legacy::BitWidth@83:20<legacy::Flags>#1
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[0]=legacy::Flags
 keys  key=partial:legacy::is_mask@80:26<legacy::Flags, void> root[1]=legacy::enable_if_t<(sizeof (Flags::last) >= 0)>
-keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> rows=1 unaccounted=1
+keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> rows=1 unaccounted=0
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=written:nns@155:15
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[0]=soundness::N::X
 keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> root[1]=typename SiblingImpure<soundness::N::X>::X
-keys  key=partial:soundness::MatchSibling@127:26<soundness::N::X, void> unaccounted-misses=1
 keys  key=partial:traits::is_const@30:26<void *const> rows=0 unaccounted=0
 keys  key=partial:traits::is_const@30:26<void *const> place=subst:default:traits::match_cv@45:8<void *const, void *>#2
 keys  key=partial:traits::is_const@30:26<void *const> root[0]=void *const
@@ -538,12 +561,13 @@ keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> root[0]=is_size4
 keys  key=sat:soundness::DtorBox<soundness::Box<soundness::N::X>>::~DtorBox@116:36<soundness::Box<soundness::N::X>> unaccounted-misses=1
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:soundness::HasBar@112:27<soundness::N::X> place=subst:base-clause:soundness::BaseTrait@122:26<soundness::N::X>
+keys  key=sat:soundness::HasBar@112:27<soundness::N::X> place=subst:base-clause:soundness::SiblingImpure@125:26<soundness::N::X>
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:soundness::HasBar@112:27<soundness::N::X> root[0]=requires (soundness::N::X t) { }
-keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> place=written:concept@154:16
 keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> root[0]=Wrapper<BaseTrait<soundness::N::X>>::value
-keys  key=sat:soundness::ViaWrapper@124:27<soundness::N::X> unaccounted-misses=1
 token-less  66:58  builtin-conversion -> (builtin) in=is_size4@66:34 how=builtin
 token-less  67:58  builtin-conversion -> (builtin) in=is_size8@67:34 how=builtin
 token-less  70:39  builtin-conversion -> (builtin) in=static_assert@70:1 how=builtin

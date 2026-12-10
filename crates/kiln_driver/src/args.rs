@@ -963,6 +963,11 @@ pub struct Args {
     /// `-fkiln-dump-pp-record=source-order`: the dump, with each
     /// condition's reads in source order ([`kiln_pp::DumpOptions`]).
     pub dump_pp_record_source_order: bool,
+    /// `-fkiln-dump-pp-record=fates`: with `-E`, the dump followed by the
+    /// fates of each written argument and replacement-list token and the
+    /// closed-world check of the tokens received
+    /// ([`kiln_pp::PpRecord::dump_fates`]).
+    pub dump_pp_record_fates: bool,
     /// `-fkiln-pp-shadow-volatile=<prefix>` (repeatable): shadow
     /// preprocessing (`PpOptions::shadow`, spec/pp.md "Shadow
     /// preprocessing"), a file being volatile when its name, without a
@@ -2611,6 +2616,10 @@ impl Args {
             "-fkiln-dump-pp-record=source-order" => {
                 self.dump_pp_record = true;
                 self.dump_pp_record_source_order = true;
+            }
+            "-fkiln-dump-pp-record=fates" => {
+                self.dump_pp_record = true;
+                self.dump_pp_record_fates = true;
             }
             "-fkiln-cfg-stats" => self.cfg_stats = true,
             "-fkiln-memory-report" => self.memory_report = true,

@@ -1,0 +1,55 @@
+21:7-21:8  type  'X' -> m1::X@20:8 in=(anonymous)@21:8
+21:10-21:11  type  'X' -> m1::X@20:8 in=(anonymous)@21:11
+23:49-23:50  expr  'g' -> (dependent) in=m1::h@23:64 def=1+adl
+23:49-23:50  expr  'g' def=m1::g@21:5
+23:49-23:50  expr  'g' -> (unresolved) key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 adl-ns=m1@19:11 adl-cls=m1::X@20:8 adl-bring=m1@19:11<-m1::X@20:8 routes=ord(m1@19:11->m1::g@21:5),adl-ns(m1@19:11->m1::g@21:5) rejected
+23:51-23:52  type  'U' -> U@23:26 in=m1::h@23:64
+23:66-23:67  type  'W' -> W@23:17 in=(anonymous)@23:67
+23:74-23:75  type  'U' -> U@23:26 in=(anonymous)@23:79
+23:69-23:73  template  'Wrap' -> m1::Wrap@22:27 in=(anonymous)@23:79
+24:35-24:36  type  'W' -> W@24:17 in=(anonymous)@24:36
+24:49-24:50  type  'U' -> U@24:26 in=(anonymous)@24:53
+24:44-24:48  template  'Wrap' -> m1::Wrap@22:27 in=(anonymous)@24:53
+25:21-25:22  type  'X' -> m1::X@20:8 in=a@25:25
+25:16-25:20  template  'Wrap' -> m1::Wrap@22:27 in=a@25:25
+25:37-25:38  expr  'h' -> m1::h<int, X>@24:33 found=m1::h@24:33 in=m1::use1@25:5 how=both adl-ns=m1@19:11 adl-cls=m1::Wrap@22:27,m1::X@20:8 adl-bring=m1@19:11<-m1::Wrap@22:27,m1::X@20:8 routes=ord(m1@19:11->m1::h@24:33),adl-ns(m1@19:11->m1::h@24:33)
+25:70-25:71  type  'X' -> m1::X@20:8 in=m1::use1@25:5
+25:65-25:69  template  'Wrap' -> m1::Wrap@22:27 in=m1::use1@25:5
+25:77-25:78  expr  'a' -> a@25:25 in=m1::use1@25:5
+26:7-26:8  type  'X' -> m1::X@20:8 in=(anonymous)@26:8
+27:21-27:22  type  'X' -> m1::X@20:8 in=b@27:25
+27:16-27:20  template  'Wrap' -> m1::Wrap@22:27 in=b@27:25
+27:37-27:38  expr  'h' -> m1::h<int, X>@24:33 found=m1::h@24:33 in=m1::use2@27:5 how=both adl-ns=m1@19:11 adl-cls=m1::Wrap@22:27,m1::X@20:8 adl-bring=m1@19:11<-m1::Wrap@22:27,m1::X@20:8 routes=ord(m1@19:11->m1::h@24:33),adl-ns(m1@19:11->m1::h@24:33)
+27:70-27:71  type  'X' -> m1::X@20:8 in=m1::use2@27:5
+27:65-27:69  template  'Wrap' -> m1::Wrap@22:27 in=m1::use2@27:5
+27:77-27:78  expr  'b' -> b@27:25 in=m1::use2@27:5
+32:7-32:8  type  'X' -> m2::X@31:8 in=(anonymous)@32:8
+32:10-32:11  type  'X' -> m2::X@31:8 in=(anonymous)@32:11
+34:49-34:50  expr  'g' -> (dependent) in=m2::h@34:64 def=1+adl
+34:49-34:50  expr  'g' def=m2::g@32:5
+34:49-34:50  expr  'g' -> (unresolved) key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 adl-ns=m2@30:11 adl-cls=m2::X@31:8 adl-bring=m2@30:11<-m2::X@31:8 routes=ord(m2@30:11->m2::g@32:5),adl-ns(m2@30:11->m2::g@32:5) rejected
+34:51-34:52  type  'U' -> U@34:26 in=m2::h@34:64
+34:66-34:67  type  'W' -> W@34:17 in=(anonymous)@34:67
+34:74-34:75  type  'U' -> U@34:26 in=(anonymous)@34:79
+34:69-34:73  template  'Wrap' -> m2::Wrap@33:27 in=(anonymous)@34:79
+35:35-35:36  type  'W' -> W@35:17 in=(anonymous)@35:36
+35:49-35:50  type  'U' -> U@35:26 in=(anonymous)@35:53
+35:44-35:48  template  'Wrap' -> m2::Wrap@33:27 in=(anonymous)@35:53
+36:21-36:22  type  'X' -> m2::X@31:8 in=a@36:25
+36:16-36:20  template  'Wrap' -> m2::Wrap@33:27 in=a@36:25
+36:37-36:38  expr  'h' -> m2::h<int, X>@35:33 found=m2::h@35:33 in=m2::use1@36:5 how=both adl-ns=m2@30:11 adl-cls=m2::Wrap@33:27,m2::X@31:8 adl-bring=m2@30:11<-m2::Wrap@33:27,m2::X@31:8 routes=ord(m2@30:11->m2::h@35:33),adl-ns(m2@30:11->m2::h@35:33)
+36:70-36:71  type  'X' -> m2::X@31:8 in=m2::use1@36:5
+36:65-36:69  template  'Wrap' -> m2::Wrap@33:27 in=m2::use1@36:5
+36:77-36:78  expr  'a' -> a@36:25 in=m2::use1@36:5
+38:21-38:22  type  'X' -> m2::X@31:8 in=b@38:25
+38:16-38:20  template  'Wrap' -> m2::Wrap@33:27 in=b@38:25
+38:37-38:38  expr  'h' -> m2::h<int, X>@35:33 found=m2::h@35:33 in=m2::use2@38:5 how=both adl-ns=m2@30:11 adl-cls=m2::Wrap@33:27,m2::X@31:8 adl-bring=m2@30:11<-m2::Wrap@33:27,m2::X@31:8 routes=ord(m2@30:11->m2::h@35:33),adl-ns(m2@30:11->m2::h@35:33)
+38:70-38:71  type  'X' -> m2::X@31:8 in=m2::use2@38:5
+38:65-38:69  template  'Wrap' -> m2::Wrap@33:27 in=m2::use2@38:5
+38:77-38:78  expr  'b' -> b@38:25 in=m2::use2@38:5
+keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 rows=1 unaccounted=0 rejected
+keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 place=written:expr@25:37
+keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 place=written:expr@27:37
+keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 rows=1 unaccounted=1 diverged rejected
+keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 place=written:expr@36:37
+keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 place=written:expr@38:37

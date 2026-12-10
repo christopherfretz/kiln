@@ -29,13 +29,13 @@ use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
-    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
-    SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE,
+    RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
+use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, Span};
@@ -52,6 +52,7 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
             | SubstKind::PartialMatch
             | SubstKind::DefaultArg
             | SubstKind::NttpType
+            | SubstKind::BaseClause
     )
 }
 
@@ -116,7 +117,7 @@ const PURITY_STEP_LIMIT: u32 = 4096;
 #[derive(Debug, Default)]
 struct PurityCache {
     partials_count: usize,
-    base_class: FxHashMap<DeclId, bool>,
+    pattern_base_impure: FxHashMap<DeclId, bool>,
     dep_type: FxHashMap<QualType, bool>,
     class_template: FxHashMap<DeclId, bool>,
     template_member: FxHashMap<(DeclId, Symbol), bool>,
@@ -126,7 +127,7 @@ impl PurityCache {
     fn sync(&mut self, partials_count: usize) {
         if self.partials_count != partials_count {
             self.partials_count = partials_count;
-            self.base_class.clear();
+            self.pattern_base_impure.clear();
             self.dep_type.clear();
             self.class_template.clear();
             self.template_member.clear();
@@ -139,7 +140,6 @@ impl PurityCache {
 struct PurityWalk {
     steps: u32,
     tainted: bool,
-    active_classes: FxHashSet<DeclId>,
     active_dep_types: FxHashSet<QualType>,
     active_class_templates: FxHashSet<DeclId>,
     active_template_members: FxHashSet<(DeclId, Symbol)>,
@@ -271,6 +271,7 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    call_args_len: usize,
     misses: u16,
 }
 
@@ -417,6 +418,11 @@ pub(crate) struct KeyScope {
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Overload-set expressions deferred under this scope (for probe rollback).
     pub(crate) pending_exprs: Vec<ExprId>,
+    /// The argument count of each unqualified call resolved under this scope
+    /// whose callee is a keyed row's entry, as `(entry, count)` (WP-4997):
+    /// what [`Sema::repeat_rows_equal`] reads to discard a newly visible
+    /// candidate by arity. A discarded pack probe truncates it with the rows.
+    call_args: Vec<(WrittenRefId, u32)>,
     /// In `Skip` mode, the first failed child substitution observed during this
     /// run so repeat checks can match `FailReason::CHILD` and its target edge.
     skip_failed_child: Option<SubstDelegation>,
@@ -820,6 +826,7 @@ fn deduction_delegations_cover(
 }
 
 fn rows_cover_written_binding(
+    ast: &Ast,
     rows: &[SubstRef],
     entry: WrittenRefId,
     entity: Option<DeclId>,
@@ -828,10 +835,238 @@ fn rows_cover_written_binding(
 ) -> bool {
     rows.iter().any(|row| {
         row.entry == entry
-            && row.entity == entity
-            && row.found == found
+            && same_opt_fn_modulo_redecl(ast, row.entity, entity)
+            && same_opt_fn_modulo_redecl(ast, row.found, found)
             && (row.flags & SPEC_BUILTIN != 0) == builtin
     })
+}
+
+/// Whether `a` and `b` name the same function or function template and
+/// differ at most in which of its redeclarations lookup or overload
+/// resolution reached, with nothing between the two that can change a
+/// substitution (spec/ast.md §18.14.12, WP-4985). A repeat of a committed
+/// identity made after a redeclaration names the declaration visible at
+/// that point; the two compare equal only when [`redecl_states_agree`]:
+/// what the earlier and the later declaration each carry, merged along the
+/// chain up to it, is the same. A using-shadow and every other kind of
+/// declaration compare by identity.
+fn same_fn_modulo_redecl(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    if a == b {
+        return true;
+    }
+    let is_fn = |d: DeclId| {
+        let kind = ast.decls.get(d).kind();
+        kind.is_function() || kind == DeclKind::FunctionTemplate
+    };
+    if !is_fn(a) || !is_fn(b) || ast.first(a) != ast.first(b) {
+        return false;
+    }
+    let (early, late) = if ast.self_and_prev(b).any(|r| r == a) {
+        (a, b)
+    } else if ast.self_and_prev(a).any(|r| r == b) {
+        (b, a)
+    } else {
+        return false;
+    };
+    redecl_states_agree(ast, early, late)
+}
+
+/// Whether the later redeclaration `late` of a function or function
+/// template carries the same substitution-relevant state as the earlier
+/// `early`. The recorded failure reason cannot vouch for it (one reason can
+/// be recorded for runs that failed for different causes), so the
+/// declarations must. What a redeclaration can add, and how each is
+/// compared:
+/// - default arguments ([dcl.fct.default]/4, merged into each
+///   redeclaration): compared parameter by parameter, as the default each
+///   declaration's parameter carries (or awaits), so a default that
+///   changes arity or viability is a difference;
+/// - default template arguments ([temp.param]/12, inherited): compared by
+///   the parameter that owns each visible default;
+/// - a definition, when a call needs it: a deduced return type
+///   ([dcl.spec.auto.general]/11), a `constexpr` or `consteval` function
+///   ([expr.const]/5.3), an explicitly defaulted function (its
+///   `constexpr`ness and exception specification come from the
+///   definition); compared by whether each declaration sees one;
+/// - attributes (an added `unavailable`, `enable_if`, `diagnose_if` or
+///   `deprecated` can change a use): any attribute on a redeclaration
+///   after `early` up to `late` is a difference;
+/// - `noexcept`, `= delete`, `constexpr`, `consteval`, `explicit`, a
+///   requires-clause and the return type (other than a placeholder) cannot
+///   change: a redeclaration must repeat them or may not give them
+///   ([except.spec]/4, [dcl.fct.def.delete]/4, [dcl.constexpr]/1,
+///   [temp.over.link], [dcl.fct]/1); a redeclaration that differs is
+///   ill-formed, not a repeat to compare.
+///
+/// A plain declaration, or a definition of any other function, agrees.
+fn redecl_states_agree(ast: &Ast, early: DeclId, late: DeclId) -> bool {
+    let function_of = |d: DeclId| {
+        if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+            ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d)
+        } else {
+            d
+        }
+    };
+    let (fe, fl) = (function_of(early), function_of(late));
+    let params = |f: DeclId| -> Vec<DeclId> {
+        ast.decls
+            .function(f)
+            .map(|x| ast.lists.iter::<DeclId>(x.params).collect())
+            .unwrap_or_default()
+    };
+    let default_of = |p: DeclId| {
+        ast.decls
+            .param(p)
+            .map(|x| (x.default_arg, x.flags & kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING != 0))
+    };
+    let (pe, pl) = (params(fe), params(fl));
+    if pe.len() != pl.len() || pe.iter().zip(&pl).any(|(&x, &y)| default_of(x) != default_of(y)) {
+        return false;
+    }
+    let template_params = |t: DeclId| -> Vec<DeclId> {
+        ast.template_info(t)
+            .map(|i| ast.lists.iter::<DeclId>(ast.templates.param_list(i.params).params).collect())
+            .unwrap_or_default()
+    };
+    let default_owner = |p: DeclId| {
+        if ast.templates.defaults.contains(p) {
+            Some(p)
+        } else {
+            ast.templates.inherited_defaults.get(p).copied()
+        }
+    };
+    let (te, tl) = (template_params(early), template_params(late));
+    if te.len() != tl.len()
+        || te.iter().zip(&tl).any(|(&x, &y)| default_owner(x) != default_owner(y))
+    {
+        return false;
+    }
+    let between = || ast.self_and_prev(late).take_while(|&r| r != early);
+    if between().any(|r| {
+        ast.attrs.of_decl(r) != ListId::EMPTY || ast.attrs.of_decl(function_of(r)) != ListId::EMPTY
+    }) {
+        return false;
+    }
+    let needs_definition = ast.self_and_prev(fl).any(|r| {
+        let ty_undeduced = ast
+            .decls
+            .get(r)
+            .ty()
+            .is_some_and(|t| ast.types.flags(t.ty()).intersects(TypeFlags::UNDEDUCED));
+        ast.decls.function(r).is_some_and(|x| {
+            ty_undeduced
+                || x.spec.return_deduced()
+                || x.spec.constexpr_kind() != ConstexprKind::None
+                || x.spec.defaulted() != kiln_ast::decl::Defaulted::No
+        })
+    });
+    if needs_definition {
+        let definition = ast.definition(fl);
+        let sees_definition = |f: DeclId| ast.self_and_prev(f).any(|r| Some(r) == definition);
+        if sees_definition(fe) != sees_definition(fl) {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_opt_fn_modulo_redecl(ast: &Ast, a: Option<DeclId>, b: Option<DeclId>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same_fn_modulo_redecl(ast, a, b),
+        _ => a == b,
+    }
+}
+
+/// Whether two interned route records hold the same looked-up names, flags
+/// and routes, a route's `found` compared by [`same_fn_modulo_redecl`] and
+/// its kind exactly. The routes are a set (§18.12.3: a redeclaration can
+/// move a candidate in the newest-first order), so they match as multisets.
+fn routes_equal_modulo_fn_redecl(ast: &Ast, a: Option<RouteSetId>, b: Option<RouteSetId>) -> bool {
+    let (Some(x), Some(y)) = (a, b) else { return a == b };
+    if x == y {
+        return true;
+    }
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() != ry.len()
+    {
+        return false;
+    }
+    let mut used = vec![false; ry.len()];
+    rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    })
+}
+
+/// Whether the complete route record `repeat` is the complete route record
+/// `committed` plus routes whose `found` each satisfy `discarded` (WP-4997,
+/// spec/ast.md §18.14.12): the same looked-up names and flags, and every
+/// committed route matched by a distinct repeat route of the same kind
+/// whose `found` is the same function modulo redeclaration identity. That
+/// match is an equivalence, so matching greedily finds a full one whenever
+/// one exists. A record without [`ROUTES_COMPLETE`] does not list every
+/// candidate and never matches here.
+fn routes_extend_by_discarded(
+    ast: &Ast,
+    committed: Option<RouteSetId>,
+    repeat: Option<RouteSetId>,
+    discarded: impl Fn(DeclId) -> bool,
+) -> bool {
+    let (Some(x), Some(y)) = (committed, repeat) else { return false };
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.route_flags_of(x) & ROUTES_COMPLETE == 0
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() >= ry.len()
+    {
+        return false;
+    }
+    let mut used = vec![false; ry.len()];
+    let all_matched = rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    });
+    all_matched && ry.iter().zip(&used).all(|(s, &u)| u || discarded(s.found))
+}
+
+/// Whether keyed rows `a` and `b` agree on every field but `routes`, naming
+/// a found function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`]).
+fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
+    entry == b.entry
+        && adl == b.adl
+        && udir == b.udir
+        && naming_class == b.naming_class
+        && flags == b.flags
+        && how == b.how
+        && same_opt_fn_modulo_redecl(ast, entity, b.entity)
+        && same_opt_fn_modulo_redecl(ast, found, b.found)
+}
+
+/// Whether keyed rows `a` and `b` agree on every field, naming a found
+/// function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
+fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    a == b
+        || (subst_row_equal_but_routes(ast, a, b)
+            && routes_equal_modulo_fn_redecl(ast, a.routes, b.routes))
+}
+
+/// The argument count of every call recorded in `call_args` whose callee is
+/// `entry`, when there is at least one and they agree (WP-4997).
+fn call_arg_count(call_args: &[(WrittenRefId, u32)], entry: WrittenRefId) -> Option<u32> {
+    let mut counts = call_args.iter().filter(|&&(w, _)| w == entry).map(|&(_, n)| n);
+    let n = counts.next()?;
+    counts.all(|m| m == n).then_some(n)
 }
 
 /// Whether a shadow `Skip` repeat's buffered delegations are consistent with
@@ -1118,6 +1353,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -1191,6 +1427,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -3134,8 +3371,11 @@ impl Sema<'_, '_> {
             let same_explicit =
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
-                let rows_covered =
-                    s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
+                let committed = self.ast.written_refs.subst_rows(existing);
+                let rows_covered = s
+                    .rows
+                    .iter()
+                    .all(|r| committed.iter().any(|c| self.repeat_row_equal(c, r, &s.call_args)));
                 let delegs_covered = s
                     .delegations
                     .iter()
@@ -3199,6 +3439,15 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
         {
+            // A row naming another redeclaration of the same found function
+            // or function template is the same row (WP-4985), and so is one
+            // whose routes add only candidates its call discards by arity
+            // (WP-4997).
+            let rows_differ = !self.repeat_rows_equal(
+                self.ast.written_refs.subst_rows(existing),
+                &s.rows,
+                &s.call_args,
+            );
             let refs = &mut self.ast.written_refs;
             let prev = *refs.subst_key(existing);
             let same_failure = match (failure, refs.subst_fail(existing)) {
@@ -3228,7 +3477,7 @@ impl Sema<'_, '_> {
                 || s.poisoned
                 || self.inst.fatal
                 || self.diags.error_count() != s.errors
-                || refs.subst_rows(existing) != s.rows.as_slice()
+                || rows_differ
                 || refs.subst_delegations(existing) != s.delegations.as_slice()
                 || !same_failure;
             if differs {
@@ -3345,16 +3594,25 @@ impl Sema<'_, '_> {
     }
 
     /// Resolving a name records its binding. Getting the result used by
-    /// this constraint can still require a separate substitution.
-    fn binding_may_need_other_lookup(
+    /// this constraint can still require a separate substitution. Pure
+    /// base-specifier chains need no extra evidence; non-pure dependent
+    /// base-clauses delegate to their committed `BaseClause` key(s) in `delegs`,
+    /// failing closed (`true` = charge miss) when any non-pure base lacks a
+    /// committed account or when the entity has an impure dependent initializer
+    /// (WP-4696, WP-4986).
+    fn binding_needs_miss_or_base_delegations(
         &self,
         entity: DeclId,
         naming_class: Option<DeclId>,
         cache: &mut PurityCache,
+        delegs: &mut Vec<SubstDelegation>,
     ) -> bool {
-        self.has_dependent_initializer(entity)
-            || naming_class
-                .is_some_and(|class| self.lookup_may_need_dependent_base(class, entity, cache))
+        if self.has_dependent_initializer(entity) {
+            return true;
+        }
+        naming_class.is_some_and(|class| {
+            self.collect_base_clause_delegations(class, entity, cache, delegs).is_err()
+        })
     }
 
     fn binding_uses_incomplete_partial(
@@ -3470,17 +3728,29 @@ impl Sema<'_, '_> {
         }
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         let missed = self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
                 && self.ast.first(row.spec) == template
                 && row.entity.is_some_and(|d| {
-                    self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                    self.binding_needs_miss_or_base_delegations(
+                        d,
+                        row.naming_class,
+                        &mut cache,
+                        &mut delegs,
+                    ) || self.binding_uses_incomplete_partial(d, row.naming_class)
                 })
         });
         self.key_scopes.purity_cache = cache;
         if missed {
             self.key_scopes.scopes[index].misses = 1;
+        } else {
+            let scope = &mut self.key_scopes.scopes[index];
+            for d in delegs {
+                if !scope.delegations.contains(&d) {
+                    scope.delegations.push(d);
+                }
+            }
         }
     }
 
@@ -4210,93 +4480,176 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Canonical `(template, args)` identity for a `SubstKind::BaseClause` key
+    /// of concrete class instantiation `spec` (primary/partial class template
+    /// specialization, member class template specialization, or depth-0 member
+    /// class of a class template specialization; WP-4986).
+    pub(crate) fn base_clause_key_identity(&self, spec: DeclId) -> Option<(DeclId, ArgListId)> {
+        let ast = &self.ast;
+        if ast.decls.get(spec).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        if let Some((_, info)) = ast.spec_info(spec) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return None;
+            }
+            let args = ast.types.canonical_args(info.args);
+            if ast.types.arg_list_flags(args).intersects(dep) {
+                return None;
+            }
+            return Some((ast.first(info.template), args));
+        }
+        let pat = ast.instantiated_from(spec).filter(|&p| p != spec)?;
+        let parent = ast.decls.get(spec).ctx()?;
+        if self.kind_of(parent) != DeclKind::CXXRecord {
+            return None;
+        }
+        let (_, pinfo) = ast.spec_info(parent)?;
+        if pinfo.kind == SpecKind::ExplicitSpecialization
+            || ast.instantiated_from(pinfo.template).is_some()
+        {
+            return None;
+        }
+        let args = ast.types.canonical_args(pinfo.args);
+        if ast.types.arg_list_flags(args).intersects(dep) {
+            return None;
+        }
+        Some((ast.first(pat), args))
+    }
+
+    /// Whether pattern class definition `def` has at least one base-specifier
+    /// that is not provably pure (and therefore warrants a `BaseClause` key
+    /// when instantiated; WP-4986).
+    pub(crate) fn def_has_non_pure_dependent_base(&mut self, def: DeclId) -> bool {
+        if !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
+        cache.sync(self.ast.templates.partial_count());
+        let mut walk = PurityWalk::default();
+        let impure = self.pattern_has_non_pure_base(def, &mut cache, &mut walk) || walk.tainted;
+        self.key_scopes.purity_cache = cache;
+        impure
+    }
+
+    fn pattern_has_non_pure_base(
+        &self,
+        pat_def: DeclId,
+        cache: &mut PurityCache,
+        walk: &mut PurityWalk,
+    ) -> bool {
+        if let Some(&cached) = cache.pattern_base_impure.get(&pat_def) {
+            return cached;
+        }
+        let ast = &self.ast;
+        if !ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let saved_tainted = walk.tainted;
+        walk.tainted = false;
+        if !ast.decls.record(pat_def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
+            walk.tainted = true;
+        }
+        let impure = ast.decls.bases(pat_def, &ast.lists).any(|base| {
+            base.pack_expansion
+                || (self.is_dependent_type(base.ty)
+                    && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
+        });
+        let sub_tainted = walk.tainted;
+        walk.tainted |= saved_tainted;
+        if !sub_tainted {
+            cache.pattern_base_impure.insert(pat_def, impure);
+        }
+        impure
+    }
+
     /// The inherited declaration is known now, but its selection can
-    /// depend on a base-specifier substituted outside the key.
-    fn lookup_may_need_dependent_base(
+    /// depend on a base-specifier substituted outside the key. Pure base
+    /// chains need no delegation; non-pure dependent bases delegate to their
+    /// committed `BaseClause` keys in `out`, or return `Err(())` to fail closed.
+    fn collect_base_clause_delegations(
         &self,
         class: DeclId,
         entity: DeclId,
         cache: &mut PurityCache,
-    ) -> bool {
-        let Some(owner) = self.decl_class_owner(entity) else { return false };
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let Some(owner) = self.decl_class_owner(entity) else { return Ok(()) };
         if self.ast.first(class) == self.ast.first(owner) {
-            return false;
+            return Ok(());
         }
         let mut walk = PurityWalk::default();
-        self.class_bases_may_need_other_lookup(class, 0, cache, &mut walk)
+        let mut visited = FxHashSet::default();
+        self.walk_base_clause_delegations(class, 0, cache, &mut walk, &mut visited, out)
     }
 
-    fn class_bases_may_need_other_lookup(
+    fn walk_base_clause_delegations(
         &self,
         class: DeclId,
         depth: u32,
         cache: &mut PurityCache,
         walk: &mut PurityWalk,
-    ) -> bool {
-        if let Some(&cached) = cache.base_class.get(&class) {
-            return cached;
+        visited: &mut FxHashSet<DeclId>,
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        let ast = &self.ast;
+        if !visited.insert(ast.first(class)) {
+            return Ok(());
         }
         if depth > 32 || !walk.tick() {
-            walk.tainted = true;
-            return true;
+            return Err(());
         }
-        let ast = &self.ast;
         let Some(def) = ast.definition(class) else {
-            walk.tainted = true;
-            return false;
+            return Ok(());
         };
-        if !walk.active_classes.insert(class) {
-            walk.tainted = true;
-            return true;
-        }
-        let saved_tainted = walk.tainted;
-        walk.tainted = false;
         if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
-            walk.tainted = true;
+            return Err(());
         }
-        let needs_lookup = (|| {
-            let mut cur = class;
-            loop {
-                if let Some(pat_def) = ast.definition(cur)
-                    && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
-                {
-                    if !ast
-                        .decls
-                        .record(pat_def)
-                        .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
-                    {
-                        walk.tainted = true;
-                    }
-                    for base in ast.decls.bases(pat_def, &ast.lists) {
-                        if base.pack_expansion
-                            || (self.is_dependent_type(base.ty)
-                                && !self.dependent_base_type_is_pure(base.ty, 0, cache, walk))
-                        {
-                            return true;
-                        }
-                    }
-                }
-                let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+        if depth > 0 && self.accepted_partial_has_miss(class) {
+            return Err(());
+        }
+        let mut needs_key = false;
+        let mut cur = class;
+        loop {
+            if let Some(pat_def) = ast.definition(cur)
+                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+            {
+                let saved_tainted = walk.tainted;
+                walk.tainted = false;
+                let impure = self.pattern_has_non_pure_base(pat_def, cache, walk);
+                let tainted = walk.tainted;
+                walk.tainted |= saved_tainted;
+                if impure || tainted {
+                    needs_key = true;
                     break;
-                };
-                cur = pattern;
-            }
-            for base in ast.decls.bases(def, &ast.lists) {
-                if let Some(base_rec) = ast.types.as_record(base.ty)
-                    && self.class_bases_may_need_other_lookup(base_rec, depth + 1, cache, walk)
-                {
-                    return true;
                 }
             }
-            false
-        })();
-        walk.active_classes.remove(&class);
-        let sub_tainted = walk.tainted;
-        walk.tainted |= saved_tainted;
-        if !sub_tainted {
-            cache.base_class.insert(class, needs_lookup);
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            cur = pattern;
         }
-        needs_lookup
+        if needs_key {
+            let Some((template, args)) = self.base_clause_key_identity(class) else {
+                return Err(());
+            };
+            let Some(key_id) =
+                ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+            else {
+                return Err(());
+            };
+            if ast.written_refs.subst_key(key_id).unaccounted().is_none() {
+                return Err(());
+            }
+            out.push(SubstDelegation { kind: SubstKind::BaseClause, template, args, extra: 0 });
+        }
+        for base in ast.decls.bases(def, &ast.lists) {
+            if let Some(base_rec) = ast.types.as_record(base.ty) {
+                self.walk_base_clause_delegations(base_rec, depth + 1, cache, walk, visited, out)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether substituting a dependent base-specifier type cannot depend on
@@ -4845,7 +5198,7 @@ impl Sema<'_, '_> {
             return;
         }
         let refs = &self.ast.written_refs;
-        let rows_differ = refs.subst_rows(existing) != s.rows.as_slice();
+        let rows_differ = !self.repeat_rows_equal(refs.subst_rows(existing), &s.rows, &s.call_args);
         let delegations_differ = !shadow_repeat_delegations_consistent(
             refs.subst_delegations(existing),
             s.delegations.as_slice(),
@@ -4875,19 +5228,21 @@ impl Sema<'_, '_> {
         if let Some(existing) =
             self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
         {
-            let refs = &mut self.ast.written_refs;
-            let previous = *refs.subst_key(existing);
+            let committed = self.ast.written_refs.subst_rows(existing);
             let binding_differs = s.rows.iter().any(|r| {
                 let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
                 concrete
                     && !rows_cover_written_binding(
-                        refs.subst_rows(existing),
+                        &self.ast,
+                        committed,
                         r.entry,
                         r.entity,
                         r.found,
                         r.flags & SPEC_BUILTIN != 0,
                     )
             });
+            let refs = &mut self.ast.written_refs;
+            let previous = *refs.subst_key(existing);
             if previous.outcome != SubstOutcome::Failed
                 || binding_differs
                 || (previous.unaccounted() == Some(0)
@@ -5123,14 +5478,27 @@ impl Sema<'_, '_> {
         s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
+        let mut delegs = Vec::new();
         for row in &s.rows {
-            if row.entity.is_some_and(|d| {
-                self.binding_may_need_other_lookup(d, row.naming_class, &mut cache)
-            }) {
-                s.misses = s.misses.saturating_add(1);
+            if let Some(d) = row.entity {
+                let before = delegs.len();
+                if self.binding_needs_miss_or_base_delegations(
+                    d,
+                    row.naming_class,
+                    &mut cache,
+                    &mut delegs,
+                ) {
+                    delegs.truncate(before);
+                    s.misses = s.misses.saturating_add(1);
+                }
             }
         }
         self.key_scopes.purity_cache = cache;
+        for d in delegs {
+            if !s.delegations.contains(&d) {
+                s.delegations.push(d);
+            }
+        }
         if s.misses == 0
             && s.rows.iter().any(|row| {
                 row.entity
@@ -5166,6 +5534,7 @@ impl Sema<'_, '_> {
             let concrete = r.entity.is_some() || r.flags & SPEC_BUILTIN != 0;
             concrete
                 && !rows_cover_written_binding(
+                    &self.ast,
                     previous,
                     r.entry,
                     r.entity,
@@ -5209,15 +5578,16 @@ impl Sema<'_, '_> {
         // arguments. Match Skip-mode coverage against the first run's key.
         for &event in &s.events {
             if let ScopeEvent::Twin(id, kind) = event {
-                let row = refs.spec(id);
+                let row = *self.ast.written_refs.spec(id);
                 if !rows_cover_written_binding(
-                    refs.subst_rows(existing),
+                    &self.ast,
+                    self.ast.written_refs.subst_rows(existing),
                     row.entry,
                     row.entity,
                     row.found,
                     row.flags & SPEC_BUILTIN != 0,
                 ) {
-                    refs.update_spec(id, |r| r.unkeyed |= kind.bit());
+                    self.ast.written_refs.update_spec(id, |r| r.unkeyed |= kind.bit());
                 }
             }
         }
@@ -5639,6 +6009,93 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The unqualified call of the overload set `x`, whose keyed row is
+    /// pending in a recording scope, has `nargs` arguments (WP-4997).
+    pub(crate) fn key_scope_note_call_args(&mut self, x: ExprId, nargs: usize) {
+        let Some((w, scope)) = self.ast.written_refs.subst_pending_of(x) else { return };
+        if self.key_scopes.recording(scope).is_some() {
+            let call = (w, u32::try_from(nargs).unwrap_or(u32::MAX));
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            if !s.call_args.contains(&call) {
+                s.call_args.push(call);
+            }
+        }
+    }
+
+    /// Whether a call with `nargs` arguments discards the candidate `found`
+    /// (a using-shadow's target) by arity alone, before deduction or any
+    /// conversion (WP-4997, spec/ast.md §18.14.12): a non-member function
+    /// or function template every redeclaration of which, as known now,
+    /// either requires more than `nargs` arguments ([dcl.fct.default]; a
+    /// function parameter pack requires none) or, with no function
+    /// parameter pack and no ellipsis, has fewer than `nargs` parameters
+    /// ([over.match.viable]/2, [temp.deduct.call]/1). Reading every
+    /// redeclaration counts a default argument any of them adds, including
+    /// one a redeclaration after a using-declaration makes visible through
+    /// it ([dcl.fct.default]/9). Anything else is never discarded.
+    fn arity_discards_candidate(&self, found: DeclId, nargs: u32) -> bool {
+        let target = self.ast.strip_shadow(found);
+        let template = match self.kind_of(target) {
+            DeclKind::FunctionTemplate => true,
+            k if k.is_function() => false,
+            _ => return false,
+        };
+        let function = |d: DeclId| if template { self.templated_function(d) } else { Some(d) };
+        if function(target).is_none_or(|f| self.is_member_or_builtin_fn(f)) {
+            return false;
+        }
+        let n = nargs as usize;
+        let mut types = Vec::new();
+        self.ast.redecls_of(target).all(|d| {
+            let Some(f) = function(d) else { return false };
+            let Some(fd) = self.ast.decls.function(f) else { return false };
+            let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
+            if self.ast.types.proto(ty).is_none() {
+                return false;
+            }
+            let variadic = self.fn_param_types(f, &mut types);
+            let params = self.ast.lists.len(fd.params);
+            let pack = types.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some())
+                || self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
+                    self.ast
+                        .decls
+                        .param(p)
+                        .is_none_or(|x| x.flags & kiln_ast::decl::ParamData::PACK != 0)
+                });
+            self.fn_min_args(f) > n || (!variadic && !pack && params.max(types.len()) < n)
+        })
+    }
+
+    /// Whether a repeat's row `r` is the committed row `c` (WP-4985), or
+    /// differs from it only in routes that add candidates the row's call
+    /// discards by arity ([`Self::arity_discards_candidate`]), with the
+    /// call's argument count from `call_args` (WP-4997).
+    fn repeat_row_equal(
+        &self,
+        c: &SubstRef,
+        r: &SubstRef,
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        subst_row_equal_modulo_fn_redecl(&self.ast, c, r)
+            || (subst_row_equal_but_routes(&self.ast, c, r)
+                && call_arg_count(call_args, r.entry).is_some_and(|n| {
+                    routes_extend_by_discarded(&self.ast, c.routes, r.routes, |d| {
+                        self.arity_discards_candidate(d, n)
+                    })
+                }))
+    }
+
+    /// [`Self::repeat_row_equal`] over two row runs, in order.
+    fn repeat_rows_equal(
+        &self,
+        committed: &[SubstRef],
+        repeat: &[SubstRef],
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        committed.len() == repeat.len()
+            && committed.iter().zip(repeat).all(|(c, r)| self.repeat_row_equal(c, r, call_args))
+    }
+
     /// Records that overload set `x` for entry `w` was deferred under `scope`.
     pub(crate) fn key_scope_note_deferred(&mut self, scope: ScopeRef, w: WrittenRefId, x: ExprId) {
         if self.key_scopes.recording(scope).is_some() {
@@ -5728,6 +6185,7 @@ impl Sema<'_, '_> {
             events_len: s.events.len(),
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
+            call_args_len: s.call_args.len(),
             misses: s.misses,
         }
     }
@@ -5904,6 +6362,7 @@ impl Sema<'_, '_> {
         s.concrete_dedup_hits = m.concrete_dedup_hits;
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
+        s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
@@ -6455,6 +6914,7 @@ impl Sema<'_, '_> {
             return;
         };
         if !rows_cover_written_binding(
+            &self.ast,
             self.ast.written_refs.subst_rows(existing),
             entry,
             entity,
@@ -6856,7 +7316,7 @@ impl Sema<'_, '_> {
         // ordinary row is restored from the conversion check.
         if self.key_scope_records(owner)
             && !s.shadow_failed
-            && rows_cover_written_binding(&s.rows, entry, entity, found, builtin)
+            && rows_cover_written_binding(&self.ast, &s.rows, entry, entity, found, builtin)
         {
             return true;
         }
@@ -6864,7 +7324,7 @@ impl Sema<'_, '_> {
         let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
             return false;
         };
-        rows_cover_written_binding(t.subst_rows(key), entry, entity, found, builtin)
+        rows_cover_written_binding(&self.ast, t.subst_rows(key), entry, entity, found, builtin)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]

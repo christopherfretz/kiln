@@ -2943,7 +2943,10 @@ fn key_extra_ok(
                 !extra.step.has_index() || usize::from(extra.index) < params.len()
             })
         }
-        SubstKind::Alias | SubstKind::PartialMatch | SubstKind::Satisfaction => extra == 0,
+        SubstKind::Alias
+        | SubstKind::PartialMatch
+        | SubstKind::Satisfaction
+        | SubstKind::BaseClause => extra == 0,
     }
 }
 
