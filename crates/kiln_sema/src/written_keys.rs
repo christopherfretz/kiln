@@ -1045,6 +1045,9 @@ pub(crate) struct KeyScopes {
     trait_init_memo: Vec<TraitInitMemo>,
     /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
     /// changes: the generation [`TraitInitMemo`] entries are valid for.
+    /// Every mutation goes through [`Sema::insert_extent_miss`],
+    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
+    /// [`Sema::miss_sets_replaced`] (module image restore included).
     /// Transient.
     miss_gen: u32,
     /// The class extents re-opened for late-parsed member declaration
@@ -4675,6 +4678,25 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`,
+    /// the one way in (lazy exception-specification extents, module
+    /// images): advances the miss-set generation the trait-form memo is
+    /// valid for (WP-5059 r2).
+    pub(crate) fn insert_exc_spec_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.exc_spec_miss.insert(target);
+        if new {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+        new
+    }
+
+    /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
+    /// replaced as a whole (a PCH snapshot restore, which also requires the
+    /// transient memo to be empty).
+    pub(crate) fn miss_sets_replaced(&mut self) {
+        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+    }
+
     /// Removes `target` from `TemplState::extent_miss` (a retired function
     /// specialization). A memoized class leaving the set clears the M2
     /// memo (WP-5033 r3); only functions leave it today.
@@ -5290,13 +5312,7 @@ impl Sema<'_, '_> {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             let _ = match fact {
                 MemberFact::Declaration => self.insert_extent_miss(target),
-                MemberFact::ExceptionSpec => {
-                    let new = self.templ.exc_spec_miss.insert(target);
-                    if new {
-                        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
-                    }
-                    new
-                }
+                MemberFact::ExceptionSpec => self.insert_exc_spec_miss(target),
             };
             if me.observed {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
