@@ -396,11 +396,23 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 /// template specializations whose substituted signature evaluated an
 /// operand no written-reference key row records.
-/// Version 301 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+/// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
+/// flag skipped in snapshots that changes only the schema hash.
+/// Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity
+/// set with `CallerEvent::Inst` links to nested or reused instantiations.
+/// Version 303 (WP-5037) carries `member_default_spec_owners` (the exact
+/// `written_spec_row()` owner of each deferred member-template NTTP default)
+/// in written references.
+/// Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
 /// `TemplState::extent_miss` for general entity-extent summary carry.
-/// Version 302 (WP-5033) adds `TemplState::exc_spec_miss`, the functions
+/// Version 305 (WP-5034) adds `PpRecord::arg_pos`, an argument-position
+/// index skipped in snapshots that changes only the schema hash.
+/// Version 306 (WP-5043) carries `PpRecord::fates` (the fate logs: runs,
+/// puncts, `__VA_OPT__` outcomes, directive lines) and
+/// `PpRecord::restored_why`: a carried `Full` record is complete.
+/// Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions
 /// whose computed exception specification read an unproved part.
-pub(crate) const FORMAT_VERSION: u32 = 302;
+pub(crate) const FORMAT_VERSION: u32 = 307;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -3021,9 +3033,9 @@ int g = a + b;
         let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
         assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
         let rec = pp.record().expect("recording is on");
-        // A carried `Full` record is `RESTORED` (WP-5024: the prefix's fate
-        // logs are not carried); its tables are all there.
-        assert_eq!(rec.gaps(), kiln_pp::RecordFlags::RESTORED);
+        // A carried `Full` record is complete (WP-5043: the prefix's fate
+        // logs are carried too).
+        assert_eq!(rec.gaps(), kiln_pp::RecordFlags::empty());
         let restored = query(&sm, rec);
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);
@@ -3179,3 +3191,7 @@ int g = a + b;
         query_body_tokens(&sm, &interner, pp.record().expect("recording"), cases)
     }
 }
+
+#[cfg(test)]
+#[path = "pch_record_carry_tests.rs"]
+mod record_carry_tests;

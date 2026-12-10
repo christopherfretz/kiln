@@ -1590,6 +1590,51 @@ impl Sema<'_, '_> {
         };
         let fty = self.ast.types.function(ret, &params, FuncInfo::new(), ExcSpec::None);
         let mut spec = FnSpec::new().with_inline(true).with_defaulted(Defaulted::Implicit);
+        let loc = self.ast.decls.get(d).loc();
+        let h = DeclHead::new(d, name, loc)
+            .flags(DeclFlags::IMPLICIT)
+            .access(kiln_ast::decl::Access::Public);
+        // An implicit member is in a dependent context exactly when its
+        // class is ([temp.dep]/1): the first use of a non-template class
+        // may sit in a template definition (`S x;` in a function template
+        // body declares `S::~S()`), and that must not make every later
+        // `v.~S()` instantiation-dependent.
+        let dep = self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX);
+        let saved = self.ast.templates.dependent_depth;
+        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
+        let f = self.builder().append_implicit_member(h, kind, fty, spec);
+        if !dep {
+            let fp = self.fp_pragma_state();
+            let _ = self.special.fp_at_decl.insert(f, fp);
+        }
+        let ps: Vec<DeclId> = params
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let i = u16::try_from(i).unwrap_or(u16::MAX);
+                self.builder().param(f, DeclName::EMPTY, loc, t, i, 0)
+            })
+            .collect();
+        self.ast.templates.dependent_depth = saved;
+        if !ps.is_empty() {
+            let _ = self.builder().set_params(f, &ps);
+        }
+        let t = self.with_exc_spec(fty, ExcSpec::Deferred(f));
+        self.ast.decls.set_ty(f, t);
+
+        // Push `DeclaringSpecialMember` (`SynthKind::Declaring`) before any
+        // member/base overload resolution (`defaulted_is_constexpr`,
+        // `selected_all_trivial`, override checks, `should_delete`) so that a
+        // lazy implicit declaration triggered from an unrelated template
+        // instantiation establishes its own synthesis home rather than
+        // attributing selections to the caller's instantiation (WP-5031).
+        let inst_depth = self.inst.stack.len();
+        self.synth.push(super::define::SynthContext {
+            member: f,
+            kind: super::define::SynthKind::Declaring(k),
+            loc,
+            inst_depth,
+        });
         let const_arg = k == K::CopyCtor
             && bits.contains(DefinitionBits::IMPLICIT_COPY_CTOR_CONST_PARAM)
             || k == K::CopyAssign
@@ -1599,10 +1644,6 @@ impl Sema<'_, '_> {
         }
         let trivial = match k.needs_ovl_bit() {
             Some(n) if k != K::Dtor && bits.contains(n) => {
-                let const_arg = k == K::CopyCtor
-                    && bits.contains(DefinitionBits::IMPLICIT_COPY_CTOR_CONST_PARAM)
-                    || k == K::CopyAssign
-                        && bits.contains(DefinitionBits::IMPLICIT_COPY_ASSIGN_CONST_PARAM);
                 let t = self.selected_all_trivial(d, k, const_arg);
                 // The class's trivial bit now follows its declared member
                 // (clang `addedMember` / `addedEligibleSpecialMember`), so a
@@ -1650,35 +1691,7 @@ impl Sema<'_, '_> {
         if !overridden.is_empty() {
             spec = spec.with_virtual(true);
         }
-        let loc = self.ast.decls.get(d).loc();
-        let h = DeclHead::new(d, name, loc)
-            .flags(DeclFlags::IMPLICIT)
-            .access(kiln_ast::decl::Access::Public);
-        // An implicit member is in a dependent context exactly when its
-        // class is ([temp.dep]/1): the first use of a non-template class
-        // may sit in a template definition (`S x;` in a function template
-        // body declares `S::~S()`), and that must not make every later
-        // `v.~S()` instantiation-dependent.
-        let dep = self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX);
-        let saved = self.ast.templates.dependent_depth;
-        self.ast.templates.dependent_depth = if dep { saved.max(1) } else { 0 };
-        let f = self.builder().append_implicit_member(h, kind, fty, spec);
-        if !dep {
-            let fp = self.fp_pragma_state();
-            let _ = self.special.fp_at_decl.insert(f, fp);
-        }
-        let ps: Vec<DeclId> = params
-            .iter()
-            .enumerate()
-            .map(|(i, &t)| {
-                let i = u16::try_from(i).unwrap_or(u16::MAX);
-                self.builder().param(f, DeclName::EMPTY, loc, t, i, 0)
-            })
-            .collect();
-        self.ast.templates.dependent_depth = saved;
-        if !ps.is_empty() {
-            let _ = self.builder().set_params(f, &ps);
-        }
+        self.ast.decls.respecify_function(f, spec);
         let _ = self.builder().set_overrides(f, &overridden);
         self.check_implicit_overrider(f, k, fty, loc, &overridden);
         // [namespace.udecl]/14: the implicit copy or move assignment
@@ -1704,8 +1717,6 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let t = self.with_exc_spec(fty, ExcSpec::Deferred(f));
-        self.ast.decls.set_ty(f, t);
         if self.should_delete(f, k) {
             self.ast.decls.mark_function(f, FnSpec::new().with_deleted(true));
             // An assignment operator has no `DEFAULTED_*_DELETED` bit: it
@@ -1720,6 +1731,10 @@ impl Sema<'_, '_> {
                 _ => *self.special.deleted_implicit.entry(d).or_default() |= k.bit(),
             }
         }
+        if self.synth_noted.get() == self.synth.len() {
+            self.synth_noted.set(0);
+        }
+        self.synth.pop();
         f
     }
 

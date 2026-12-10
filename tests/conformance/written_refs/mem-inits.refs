@@ -10,7 +10,7 @@
 27:16-27:20  base  'Root' -> lib::Root@9:8 found=Root@18:12 in=Bases@27:8
 27:22-27:25  nns  'lib' -> lib@8:11 in=Bases@27:8 routes=ord(::->lib@8:11)
 27:27-27:31  base  'Wrap' -> lib::Wrap@12:27 q=27:22 in=Bases@27:8 routes=qual(lib@8:11->lib::Wrap@12:27)
-29:18-29:22  mem-init  'Root' -> lib::Root@9:8 in=Bases::Bases@29:3 how=injected
+29:18-29:22  mem-init  'Root' -> lib::Root@9:8 found=lib::Root@9:8 in=Bases::Bases@29:3 how=injected
 29:23-29:24  expr  'v' -> v@29:13 in=Bases::Bases@29:3
 29:27-29:30  nns  'lib' -> lib@8:11 in=Bases::Bases@29:3 routes=ord(::->lib@8:11)
 29:32-29:36  mem-init  'Wrap' -> lib::Wrap@12:27 q=29:27 in=Bases::Bases@29:3 routes=qual(lib@8:11->lib::Wrap@12:27)
@@ -19,7 +19,7 @@
 29:48-29:49  expr  'v' -> v@29:13 in=Bases::Bases@29:3
 30:13-30:16  nns  'lib' -> lib@8:11 in=Bases::Bases@30:3 routes=ord(::->lib@8:11)
 30:18-30:27  mem-init  'RootAlias' -> lib::RootAlias@15:14 q=30:13 in=Bases::Bases@30:3 routes=qual(lib@8:11->lib::RootAlias@15:14)
-30:32-30:36  mem-init  'Wrap' -> lib::Wrap@12:27 in=Bases::Bases@30:3 how=injected
+30:32-30:36  mem-init  'Wrap' -> lib::Wrap@12:27 found=lib::Wrap@12:27 in=Bases::Bases@30:3 how=injected
 30:41-30:42  mem-init  'k' -> Bases::k@28:7 in=Bases::Bases@30:3
 33:37-33:38  base  'T' -> T@33:17 in=Derived@33:27
 33:40-33:43  nns  'lib' -> lib@8:11 in=Derived@33:27 routes=ord(::->lib@8:11)

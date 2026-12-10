@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 245  unswept:spec-replay 5
 written-rows-under-declared-performer=6
-extent-charges: a=5 b=143 c=80 d=44 e=13 f=0 g=351 h=83
+extent-charges: a=5 b=143 c=80 d=44 e=13 f=0 g=364 h=83
 kind=alias keys=595 complete=569 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
   unaccounted by role:   operator 1
   unaccounted by reason: silent 1  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
