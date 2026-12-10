@@ -651,6 +651,7 @@ tests/conformance/written_refs/subst-account-delegations.cpp unrecorded-selectio
 tests/conformance/written_refs/subst-account-empty-pack-order.cpp unrecorded-selection=4
 tests/conformance/written_refs/subst-account-member-partial.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-account-surface.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-member-delegated-default.cpp unrecorded-selection=1
@@ -691,6 +692,8 @@ tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp unrecorded-selection=1
 tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2

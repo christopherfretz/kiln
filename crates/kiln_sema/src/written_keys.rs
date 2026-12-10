@@ -54,6 +54,8 @@ fn accounts_for_dependent_values(kind: SubstKind) -> bool {
             | SubstKind::DefaultArg
             | SubstKind::NttpType
             | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody
     )
 }
 
@@ -298,6 +300,7 @@ struct DeducedDefaultAttempt {
     caller: KeyScopeMark,
     depth: usize,
     missed: bool,
+    delegations: Vec<SubstDelegation>,
 }
 
 /// Evidence carried with a cached atomic constraint answer.
@@ -585,6 +588,9 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// Active on-demand `constexpr` function body instantiations triggered by
+    /// constant evaluation (`oven_bridge.rs`, WP-4996).
+    pub(crate) constexpr_eval_instantiations: u32,
     /// Building an alias root for tooling. Nested aliases can read their
     /// ordinary cache entries but skip writes without lookup records.
     pub(crate) replaying_alias_root: bool,
@@ -1122,6 +1128,10 @@ pub(crate) struct RowKeys {
     pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
+/// Written address-probe parameter specification: `(S_first, sites)` where each
+/// site is `(arg_j, own_param_idx, member_name)` (WP-4996 design §5).
+type AddrProbeSpec = (DeclId, Vec<(usize, usize, DeclName)>);
+
 impl Sema<'_, '_> {
     fn written_key_pattern_region(&self, decl: DeclId, kind: SubstKind) -> Option<DeclId> {
         let written = WrittenRefs::subst_written_decl(&self.ast, decl);
@@ -1615,6 +1625,10 @@ impl Sema<'_, '_> {
 
     /// Closes an attempt-capable key scope and also reports whether a complete
     /// account justifies omitting a withheld key from its caller's delegations.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "closes attempt-capable key scopes, forwards withheld VarInit/ConstexprBody attempt edges, and finishes attempt links"
+    )]
     pub(crate) fn close_attempt_key_with_omission(
         &mut self,
         id: KeyScopeId,
@@ -1690,6 +1704,19 @@ impl Sema<'_, '_> {
         {
             self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
+        if key.is_none()
+            && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
+            && !s.delegations.is_empty()
+            && let Some(caller) = self.deduction_caller_mark()
+        {
+            let enclosing = KeyScopeId(caller.index);
+            let delegs = std::mem::take(&mut s.delegations);
+            for d in delegs {
+                if matches!(d.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+                    self.key_scope_delegate_to(enclosing, d.kind, d.template, d.args, d.extra);
+                }
+            }
+        }
         let owner_key = key.or(s.existing_key).or_else(|| {
             matches!(close, CloseKind::Completed(_) | CloseKind::Failed { .. })
                 .then(|| self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra))
@@ -1760,6 +1787,26 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// True when `raw_key_scope` (`frame.key_scope`, 1-based) owns a
+    /// `SelectionHome::Key`. `VarInit` and `ConstexprBody` run inside an
+    /// entity frame whose expressions and declarations already attach their
+    /// selection attempts to `SelectionHome::Entity`, so they do not intercept
+    /// selection places or create home boundaries (WP-4996).
+    #[inline]
+    fn selection_home_key_scope(&self, raw_key_scope: u32) -> u32 {
+        if raw_key_scope != 0
+            && self
+                .key_scopes
+                .scopes
+                .get((raw_key_scope - 1) as usize)
+                .is_some_and(|s| !matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody))
+        {
+            raw_key_scope
+        } else {
+            0
+        }
+    }
+
     /// Snapshot of the home-determining stacks (R1–R3, I5).
     #[inline]
     pub(crate) fn home_stamp(&self) -> HomeStamp {
@@ -1767,7 +1814,12 @@ impl Sema<'_, '_> {
             frames: self.inst.stack.frames.len(),
             synth: self.synth.len(),
             const_eval: self.key_scopes.const_eval_stamps.len(),
-            top_frame_key_scope: self.inst.stack.frames.last().map_or(0, |f| f.key_scope),
+            top_frame_key_scope: self
+                .inst
+                .stack
+                .frames
+                .last()
+                .map_or(0, |f| self.selection_home_key_scope(f.key_scope)),
             spec_key: self.ast.written_refs.spec_key(),
             rebuild: self.in_written_current_instantiation_rebuild(),
         }
@@ -1787,15 +1839,18 @@ impl Sema<'_, '_> {
             || self.key_scopes.const_eval_stamps.len() != stamp.const_eval
             || self.inst.stack.frames.len() < stamp.frames
             || (stamp.frames > 0
-                && self.inst.stack.frames[stamp.frames - 1].key_scope != stamp.top_frame_key_scope)
+                && self
+                    .selection_home_key_scope(self.inst.stack.frames[stamp.frames - 1].key_scope)
+                    != stamp.top_frame_key_scope)
             || self.ast.written_refs.spec_key() != stamp.spec_key
             || self.in_written_current_instantiation_rebuild() != stamp.rebuild
         {
             return true;
         }
         for f in &self.inst.stack.frames[stamp.frames..] {
-            if f.key_scope != 0 {
-                let id = KeyScopeId(f.key_scope - 1);
+            let ks = self.selection_home_key_scope(f.key_scope);
+            if ks != 0 {
+                let id = KeyScopeId(ks - 1);
                 if self.key_scope_records(id)
                     || self
                         .key_scopes
@@ -1886,8 +1941,9 @@ impl Sema<'_, '_> {
                 let (_, s) = over.expect("checked");
                 return SelectionHome::Entity { entity: self.ast.first(s), synth_class: None };
             }
-            if f.key_scope != 0 {
-                let id = KeyScopeId(f.key_scope - 1);
+            let ks = self.selection_home_key_scope(f.key_scope);
+            if ks != 0 {
+                let id = KeyScopeId(ks - 1);
                 let matches_sat =
                     sat_of.is_none_or(|e| f.kind.is_satisfaction_check() && f.entity == e);
                 let def_ok = fn_default_of.is_none_or(|ft| {
@@ -3630,33 +3686,50 @@ impl Sema<'_, '_> {
         cache: &mut PurityCache,
         delegs: &mut Vec<SubstDelegation>,
     ) -> bool {
-        if self.has_dependent_initializer(entity) {
+        if self.collect_binding_partial_delegations(entity, naming_class, delegs).is_err() {
             return true;
+        }
+        if self.has_dependent_initializer(entity) {
+            let Some(deleg) = self.collect_var_init_delegation(entity) else {
+                return true;
+            };
+            delegs.push(deleg);
         }
         naming_class.is_some_and(|class| {
             self.collect_base_clause_delegations(class, entity, cache, delegs).is_err()
         })
     }
 
-    fn binding_uses_incomplete_partial(
+    fn collect_binding_partial_delegations(
         &self,
         entity: DeclId,
         naming_class: Option<DeclId>,
-    ) -> bool {
-        self.accepted_partial_has_miss(entity)
-            || self
-                .decl_class_owner(entity)
-                .is_some_and(|owner| self.accepted_partial_has_miss(owner))
-            || naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
+        self.collect_accepted_partial_delegation(entity, out)?;
+        if let Some(owner) = self.decl_class_owner(entity) {
+            self.collect_accepted_partial_delegation(owner, out)?;
+        }
+        if let Some(class) = naming_class {
+            self.collect_accepted_partial_delegation(class, out)?;
+        }
+        Ok(())
     }
 
     /// Reads the account of the exact selected partial, including when the
-    /// specialization was formed before the caller started recording.
-    fn accepted_partial_has_miss(&self, spec: DeclId) -> bool {
+    /// specialization was formed before the caller started recording. Fails
+    /// closed (`Err(())`) when the key is missing, uncounted, or has misses;
+    /// delegates to the `PartialMatch` key when it carried lookup rows or
+    /// delegations so warm callers preserve the dependency chain.
+    fn collect_accepted_partial_delegation(
+        &self,
+        spec: DeclId,
+        out: &mut Vec<SubstDelegation>,
+    ) -> Result<(), ()> {
         let ast = &self.ast;
-        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        let Some((_, info)) = ast.spec_info(spec) else { return Ok(()) };
         if info.from_args.is_none() {
-            return false;
+            return Ok(());
         }
         let from = ast.first(info.from);
         let template = ast.first(info.template);
@@ -3675,16 +3748,30 @@ impl Sema<'_, '_> {
                 (ast.first(pattern) == from).then_some(partial)
             })
         };
+        let Some(partial) = matched else {
+            return Err(());
+        };
+        let args = ast.types.canonical_args(info.args);
         let refs = &ast.written_refs;
-        let key = matched.and_then(|partial| {
-            refs.subst_key_of(
-                SubstKind::PartialMatch,
-                partial,
-                ast.types.canonical_args(info.args),
-                0,
-            )
-        });
-        key.is_none_or(|key| refs.subst_misses(key) != 0)
+        let Some(key) = refs.subst_key_of(SubstKind::PartialMatch, partial, args, 0) else {
+            return Err(());
+        };
+        if refs.subst_key(key).unaccounted().is_none() || refs.subst_misses(key) != 0 {
+            return Err(());
+        }
+        if !refs.subst_rows(key).is_empty() || !refs.subst_delegations(key).is_empty() {
+            out.push(SubstDelegation {
+                kind: SubstKind::PartialMatch,
+                template: partial,
+                args,
+                extra: 0,
+            });
+        }
+        Ok(())
+    }
+
+    fn accepted_partial_has_miss(&self, spec: DeclId) -> bool {
+        self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
 
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
@@ -3698,6 +3785,7 @@ impl Sema<'_, '_> {
             caller,
             depth: self.inst.stack.len(),
             missed: false,
+            delegations: Vec::new(),
         });
         true
     }
@@ -3706,12 +3794,21 @@ impl Sema<'_, '_> {
         if active
             && let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
             && accepted
-            && attempt.missed
             && self.key_scope_records(KeyScopeId(attempt.caller.index))
         {
             let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
-            if caller.serial == attempt.caller.serial && caller.misses == 0 {
-                caller.misses = 1;
+            if caller.serial == attempt.caller.serial {
+                if attempt.missed {
+                    if caller.misses == 0 {
+                        caller.misses = 1;
+                    }
+                } else {
+                    for d in attempt.delegations {
+                        if !caller.delegations.contains(&d) {
+                            caller.delegations.push(d);
+                        }
+                    }
+                }
             }
         }
     }
@@ -3761,7 +3858,7 @@ impl Sema<'_, '_> {
                         row.naming_class,
                         &mut cache,
                         &mut delegs,
-                    ) || self.binding_uses_incomplete_partial(d, row.naming_class)
+                    )
                 })
         });
         self.key_scopes.purity_cache = cache;
@@ -3820,8 +3917,28 @@ impl Sema<'_, '_> {
                 if let Some(index) = owner {
                     self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
                 } else {
-                    self.note_deduced_default_miss();
-                    break;
+                    let linked = match self.ast.exprs.get(e).kind() {
+                        ExprKind::CallExpr
+                        | ExprKind::CXXMemberCallExpr
+                        | ExprKind::CXXOperatorCallExpr => self
+                            .callee_decl(e)
+                            .and_then(|f| self.collect_constexpr_body_delegation(f)),
+                        ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                            self.collect_var_init_delegation(self.ast.exprs.decl(e))
+                        }
+                        _ => None,
+                    };
+                    if let Some(d) = linked
+                        && self.in_deduced_default_attempt()
+                        && let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut()
+                    {
+                        if !attempt.delegations.contains(&d) {
+                            attempt.delegations.push(d);
+                        }
+                    } else {
+                        self.note_deduced_default_miss();
+                        break;
+                    }
                 }
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
@@ -3862,6 +3979,16 @@ impl Sema<'_, '_> {
             {
                 return;
             }
+        }
+        if let Some(delegation) = self.collect_var_init_delegation(var) {
+            self.key_scope_delegate_to(
+                owner,
+                delegation.kind,
+                delegation.template,
+                delegation.args,
+                delegation.extra,
+            );
+            return;
         }
         self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
     }
@@ -3981,7 +4108,7 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(info) = self.ast.template_info(template) else { return false };
         let params = self.ast.templates.param_list(info.params).params;
-        self.is_pure_dependent_value_expr(source, Some(concrete), Some((params, key_args)), 0)
+        self.is_pure_dependent_value_expr(source, Some(concrete), Some((params, key_args)), 0, None)
     }
 
     fn strip_pure_value_wrappers(&self, mut e: ExprId, allow_dependent: bool) -> ExprId {
@@ -4131,12 +4258,17 @@ impl Sema<'_, '_> {
     /// Whether evaluating `source` (substituted to `concrete`) cannot perform
     /// dependent lookup, call a dependent constexpr function, or instantiate a
     /// template record to determine layout.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches all pure dependent value expression kinds plus closed R1/R2 proof rules"
+    )]
     fn is_pure_dependent_value_expr(
         &self,
         source: ExprId,
         concrete: Option<ExprId>,
         own_params: Option<(ListId, ArgListId)>,
         depth: u32,
+        closed: Option<usize>,
     ) -> bool {
         if depth > 32 {
             return false;
@@ -4163,9 +4295,13 @@ impl Sema<'_, '_> {
                         )
                     })
             }
-            ExprKind::UnaryExprOrTypeTraitExpr => {
-                concrete.is_some_and(|c| self.is_pure_size_or_align_trait(source, c, own_params))
-            }
+            ExprKind::UnaryExprOrTypeTraitExpr => concrete.is_some_and(|c| {
+                self.is_pure_size_or_align_trait(source, c, own_params)
+                    || closed.is_some_and(|ks| self.is_closed_r1_sizeof_probe(source, c, ks))
+            }),
+            ExprKind::CXXNoexceptExpr => concrete
+                .zip(closed)
+                .is_some_and(|(c, ks)| self.is_closed_r2_noexcept_functor_call(source, c, ks)),
             ExprKind::TypeTraitExpr => {
                 concrete.is_some_and(|c| self.is_pure_builtin_type_trait(source, c, own_params))
             }
@@ -4184,6 +4320,7 @@ impl Sema<'_, '_> {
                         Some(c_op),
                         own_params,
                         depth + 1,
+                        closed,
                     )
             }
             ExprKind::BinaryOperator => {
@@ -4199,8 +4336,20 @@ impl Sema<'_, '_> {
                 let [cl, cr] = ex.operands(c);
                 self.operator_operand_cannot_use_overload(cl)
                     && self.operator_operand_cannot_use_overload(cr)
-                    && self.is_pure_dependent_value_expr(sl, Some(cl), own_params, depth + 1)
-                    && self.is_pure_dependent_value_expr(sr, Some(cr), own_params, depth + 1)
+                    && self.is_pure_dependent_value_expr(
+                        sl,
+                        Some(cl),
+                        own_params,
+                        depth + 1,
+                        closed,
+                    )
+                    && self.is_pure_dependent_value_expr(
+                        sr,
+                        Some(cr),
+                        own_params,
+                        depth + 1,
+                        closed,
+                    )
             }
             ExprKind::ConditionalOperator => {
                 let Some(c) = concrete else { return false };
@@ -4218,13 +4367,15 @@ impl Sema<'_, '_> {
                                 Some(ce),
                                 own_params,
                                 depth + 1,
+                                closed,
                             )
                     })
             }
             ExprKind::CStyleCastExpr
             | ExprKind::CXXStaticCastExpr
-            | ExprKind::CXXFunctionalCastExpr => concrete
-                .is_some_and(|c| self.is_pure_explicit_cast_expr(source, c, sk, own_params, depth)),
+            | ExprKind::CXXFunctionalCastExpr => concrete.is_some_and(|c| {
+                self.is_pure_explicit_cast_expr(source, c, sk, own_params, depth, closed)
+            }),
             _ => false,
         }
     }
@@ -4236,6 +4387,7 @@ impl Sema<'_, '_> {
         kind: ExprKind,
         own_params: Option<(ListId, ArgListId)>,
         depth: u32,
+        closed: Option<usize>,
     ) -> bool {
         let ex = &self.ast.exprs;
         if ex.get(concrete).kind() != kind || !is_safe_builtin_cast(ex.cast_kind(concrete), false) {
@@ -4249,6 +4401,7 @@ impl Sema<'_, '_> {
                 Some(ex.operand(concrete)),
                 own_params,
                 depth + 1,
+                closed,
             )
     }
 
@@ -4261,6 +4414,9 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let d = ex.decl(source);
+        if self.kind_of(d) == DeclKind::ParmVar {
+            return false;
+        }
         if self.kind_of(d) == DeclKind::NonTypeTemplateParm {
             if self.is_pack_decl(d) {
                 return false;
@@ -4503,6 +4659,1912 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Whether a dependent variable initializer `init` (substituted to
+    /// `concrete`) is provably pure and therefore needs no `VarInit` key
+    /// (WP-4996).
+    pub(crate) fn is_pure_var_init(&self, init: ExprId, concrete: Option<ExprId>) -> bool {
+        self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
+    }
+
+    /// Canonical `(template, args)` identity for a `SubstKind::VarInit` key of
+    /// concrete variable template specialization or static data member `var`
+    /// (WP-4996). `pattern` supplies the pattern declaration when called before
+    /// the caller records `instantiated_from(var)` (e.g. inside `var_decl`).
+    pub(crate) fn var_init_key_identity_with_pattern(
+        &self,
+        var: DeclId,
+        pattern: Option<DeclId>,
+    ) -> Option<(DeclId, ArgListId)> {
+        let ast = &self.ast;
+        if ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        if let Some((_, info)) = ast.spec_info(var) {
+            if info.kind == SpecKind::ExplicitSpecialization
+                || info.from_args.is_some()
+                || ast
+                    .instantiated_from(info.template)
+                    .is_some_and(|p| ast.first(p) != ast.first(info.template))
+                || !ast.templates.partials_of(ast.first(info.template)).is_empty()
+            {
+                return None;
+            }
+            let args = ast.types.canonical_args(info.args);
+            if ast.types.arg_list_flags(args).intersects(dep) {
+                return None;
+            }
+            return Some((ast.first(info.template), args));
+        }
+        let pat = pattern.or_else(|| ast.instantiated_from(var)).filter(|&p| p != var)?;
+        let parent = ast.decls.get(var).ctx()?;
+        if self.kind_of(parent) != DeclKind::CXXRecord
+            || self.accepted_partial_has_miss(parent)
+            || ast
+                .spec_info(parent)
+                .is_some_and(|(_, pinfo)| ast.instantiated_from(pinfo.template).is_some())
+        {
+            return None;
+        }
+        let (_, args) = self.base_clause_key_identity(parent)?;
+        Some((ast.first(pat), args))
+    }
+
+    pub(crate) fn var_init_key_identity(&self, var: DeclId) -> Option<(DeclId, ArgListId)> {
+        self.var_init_key_identity_with_pattern(var, None)
+    }
+
+    /// Canonical `(template, args)` identity for a `SubstKind::ConstexprBody`
+    /// key of concrete `constexpr`/`consteval` non-constructor function `f`
+    /// (WP-4996).
+    pub(crate) fn constexpr_body_key_identity(&self, f: DeclId) -> Option<(DeclId, ArgListId)> {
+        let ast = &self.ast;
+        if ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(f) == DeclKind::CXXConstructor
+            || !ast
+                .decls
+                .function(f)
+                .is_some_and(|fd| fd.spec.constexpr_kind() != ConstexprKind::None)
+        {
+            return None;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        if let Some((_, info)) = ast.spec_info(f) {
+            if info.kind == SpecKind::ExplicitSpecialization
+                || ast
+                    .instantiated_from(info.template)
+                    .is_some_and(|p| ast.first(p) != ast.first(info.template))
+            {
+                return None;
+            }
+            let args = ast.types.canonical_args(info.args);
+            if ast.types.arg_list_flags(args).intersects(dep) {
+                return None;
+            }
+            return Some((ast.first(info.template), args));
+        }
+        let pat = ast.instantiated_from(f).filter(|&p| p != f)?;
+        let parent = ast.decls.get(f).ctx()?;
+        if self.kind_of(parent) != DeclKind::CXXRecord
+            || self.accepted_partial_has_miss(parent)
+            || ast
+                .spec_info(parent)
+                .is_some_and(|(_, pinfo)| ast.instantiated_from(pinfo.template).is_some())
+        {
+            return None;
+        }
+        let (_, args) = self.base_clause_key_identity(parent)?;
+        Some((ast.first(pat), args))
+    }
+
+    /// Delegation to a committed `SubstKind::VarInit` key for `entity`, when
+    /// one exists with a numeric account (WP-4996).
+    fn collect_var_init_delegation(&self, entity: DeclId) -> Option<SubstDelegation> {
+        let (template, args) = self.var_init_key_identity(entity)?;
+        let key_id = self.ast.written_refs.subst_key_of(SubstKind::VarInit, template, args, 0)?;
+        self.ast.written_refs.subst_key(key_id).unaccounted().is_some().then_some(SubstDelegation {
+            kind: SubstKind::VarInit,
+            template,
+            args,
+            extra: 0,
+        })
+    }
+
+    /// Delegation to a committed `SubstKind::ConstexprBody` key for `f`, when
+    /// one exists with a numeric account (WP-4996).
+    fn collect_constexpr_body_delegation(&self, f: DeclId) -> Option<SubstDelegation> {
+        let (template, args) = self.constexpr_body_key_identity(f)?;
+        let key_id =
+            self.ast.written_refs.subst_key_of(SubstKind::ConstexprBody, template, args, 0)?;
+        self.ast.written_refs.subst_key(key_id).unaccounted().is_some().then_some(SubstDelegation {
+            kind: SubstKind::ConstexprBody,
+            template,
+            args,
+            extra: 0,
+        })
+    }
+
+    /// Closes a `SubstKind::VarInit` key scope using default-deny proof rules
+    /// (docs/design/wp-4996-keys-default-deny.md, spec/ast.md §18.14.11):
+    /// unless the paired pattern/concrete initializer is provably built from
+    /// pure forms plus closed rule R1, charges one miss so the key withholds.
+    pub(crate) fn close_var_init_scope(
+        &mut self,
+        scope: KeyScopeId,
+        var: DeclId,
+        init: ExprId,
+        concrete: ExprId,
+    ) {
+        if !self.key_scope_records(scope) {
+            return;
+        }
+        let ks = scope.0 as usize;
+        if let Some(ctx) = self.ast.decls.get(var).ctx() {
+            self.key_scopes.scopes[ks].home_ctx = ctx;
+        }
+        if !self.is_pure_dependent_value_expr(init, Some(concrete), None, 0, Some(ks)) {
+            self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+        }
+    }
+
+    /// Closes a `SubstKind::ConstexprBody` key scope using default-deny proof
+    /// rules (docs/design/wp-4996-keys-default-deny.md, spec/ast.md §18.14.11):
+    /// both pattern and concrete bodies must be a single `return <expr>;`
+    /// statement whose operand passes the closed walk (pure forms + R2);
+    /// otherwise charges one miss so the key withholds.
+    pub(crate) fn close_constexpr_body_scope(
+        &mut self,
+        scope: KeyScopeId,
+        pat_body: kiln_ast::StmtId,
+        conc_body: kiln_ast::StmtId,
+    ) {
+        if !self.key_scope_records(scope) {
+            return;
+        }
+        let ks = scope.0 as usize;
+        let ok = self
+            .single_return_operand(pat_body)
+            .zip(self.single_return_operand(conc_body))
+            .is_some_and(|(pat_ret, conc_ret)| {
+                self.is_pure_dependent_value_expr(pat_ret, Some(conc_ret), None, 0, Some(ks))
+            });
+        if !ok {
+            self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
+        }
+    }
+
+    fn single_return_operand(&self, body: kiln_ast::StmtId) -> Option<ExprId> {
+        use kiln_ast::stmt::StmtKind;
+        let st = &self.ast.stmts;
+        if st.get(body).kind() != StmtKind::CompoundStmt {
+            return None;
+        }
+        let mut it = self.ast.lists.iter::<kiln_ast::StmtId>(st.compound_body(body));
+        let only = it.next()?;
+        if it.next().is_some() || st.get(only).kind() != StmtKind::ReturnStmt {
+            return None;
+        }
+        st.return_value(only)
+    }
+
+    fn strip_parens_only(&self, mut e: ExprId) -> ExprId {
+        let ex = &self.ast.exprs;
+        for _ in 0..64 {
+            if ex.get(e).kind() == ExprKind::ParenExpr {
+                e = ex.operand(e);
+            } else {
+                break;
+            }
+        }
+        e
+    }
+
+    fn scope_has_row_entity(&self, ks: usize, entity: DeclId) -> bool {
+        let want = self.ast.first(entity);
+        self.key_scopes.scopes[ks]
+            .rows
+            .iter()
+            .any(|r| r.entity.is_some_and(|e| self.ast.first(e) == want))
+    }
+
+    /// Walks `instantiated_from` from `d` to its written declaration
+    /// (WP-4996 design §5), returning `(written, steps)` or `None` if the
+    /// chain exceeds 8 steps.
+    fn follow_written_chain(&self, mut d: DeclId) -> Option<(DeclId, usize)> {
+        let mut steps = 0usize;
+        loop {
+            let Some(next) = self.ast.instantiated_from(d).filter(|&p| p != d) else {
+                return Some((d, steps));
+            };
+            steps += 1;
+            if steps > 8 {
+                return None;
+            }
+            d = next;
+        }
+    }
+
+    /// The written declaration `(Option<written_tmpl>, written_fn)` of a
+    /// candidate member `cand` in an instantiated class specialization
+    /// (WP-4996 design §2, §3, §5). Returns `None` if `cand` is neither a
+    /// `FunctionTemplate` nor a `CXXMethod` or its `instantiated_from` chain
+    /// cannot be followed within 8 steps.
+    fn written_candidate_decl(&self, cand: DeclId) -> Option<(Option<DeclId>, DeclId)> {
+        let ast = &self.ast;
+        match self.kind_of(cand) {
+            DeclKind::FunctionTemplate => {
+                let (wt, wt_steps) = self.follow_written_chain(cand)?;
+                if wt_steps == 0 || self.kind_of(wt) != DeclKind::FunctionTemplate {
+                    return None;
+                }
+                let wt_pat = ast.template_info(wt)?.pattern?;
+                let (wp, _) = self.follow_written_chain(wt_pat)?;
+                if self.kind_of(wp) != DeclKind::CXXMethod {
+                    return None;
+                }
+                Some((Some(wt), wp))
+            }
+            DeclKind::CXXMethod => {
+                let (wp, wp_steps) = self.follow_written_chain(cand)?;
+                if wp_steps == 0 || self.kind_of(wp) != DeclKind::CXXMethod {
+                    return None;
+                }
+                Some((None, wp))
+            }
+            _ => None,
+        }
+    }
+
+    /// True if `ty` contains any placeholder type (`auto`, `decltype(auto)`,
+    /// deduced class template specialization, or `TypeFlags::UNDEDUCED`).
+    fn type_has_placeholder(&self, ty: QualType, depth: u32) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        let types = &self.ast.types;
+        if types.flags(ty.ty()).intersects(TypeFlags::UNDEDUCED) {
+            return true;
+        }
+        match types.view(ty.ty()) {
+            TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. } => true,
+            TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::Paren(inner)
+            | TypeView::PackExpansion { pattern: inner, .. }
+            | TypeView::ExtQual { base: inner, .. }
+            | TypeView::Typedef { underlying: inner, .. }
+            | TypeView::Using { underlying: inner, .. }
+            | TypeView::Elaborated { named: inner, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => {
+                self.type_has_placeholder(inner, depth + 1)
+            }
+            TypeView::Function(proto) => {
+                self.type_has_placeholder(proto.ret(), depth + 1)
+                    || types.params(&proto).iter().any(|&p| self.type_has_placeholder(p, depth + 1))
+            }
+            TypeView::TemplateSpecialization { underlying: Some(u), .. } => {
+                self.type_has_placeholder(u, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// Closed grammar: whether `nns` contains only `Global`, `Namespace`, and
+    /// `NamespaceAlias` components.
+    fn is_namespace_only_nns(&self, nns: NnsId, depth: u32) -> bool {
+        use kiln_ast::types::Nns;
+        if depth > 32 {
+            return false;
+        }
+        match self.ast.types.nns_view(nns) {
+            Nns::Global => true,
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                prefix.is_none_or(|p| self.is_namespace_only_nns(p, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `ty`, after stripping sugar, `Paren`, and alias template-ids,
+    /// is a `Pointer` to a `Function` type.
+    fn is_pointer_to_function_through_sugar(&self, mut ty: QualType) -> bool {
+        let types = &self.ast.types;
+        for _ in 0..32 {
+            match types.view(ty.ty()) {
+                TypeView::Paren(inner)
+                | TypeView::ExtQual { base: inner, .. }
+                | TypeView::Typedef { underlying: inner, .. }
+                | TypeView::Using { underlying: inner, .. }
+                | TypeView::Elaborated { named: inner, .. }
+                | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => ty = inner,
+                TypeView::TemplateSpecialization { alias: true, underlying: Some(u), .. } => {
+                    ty = u;
+                }
+                TypeView::Pointer(mut pointee) => {
+                    for _ in 0..32 {
+                        match types.view(pointee.ty()) {
+                            TypeView::Paren(inner)
+                            | TypeView::ExtQual { base: inner, .. }
+                            | TypeView::Typedef { underlying: inner, .. }
+                            | TypeView::Using { underlying: inner, .. }
+                            | TypeView::Elaborated { named: inner, .. }
+                            | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => {
+                                pointee = inner;
+                            }
+                            TypeView::TemplateSpecialization {
+                                alias: true,
+                                underlying: Some(u),
+                                ..
+                            } => pointee = u,
+                            TypeView::Function(_) => return true,
+                            _ => return false,
+                        }
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Closed check that default template argument `def` is not
+    /// instantiation-dependent (WP-4996 design §5).
+    fn default_arg_is_non_dependent(&self, def: TemplateArg, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let dep = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        match def.view() {
+            ArgView::Type(t) => {
+                !self.is_instantiation_dependent_type(t)
+                    && !self.is_dependent_type(t)
+                    && !self.type_has_placeholder(t, 0)
+            }
+            ArgView::Value { ty, .. } => {
+                !self.is_instantiation_dependent_type(ty) && !self.is_dependent_type(ty)
+            }
+            ArgView::Expr { expr, profile } => {
+                profile.is_none_or(|p| !self.ast.types.profile_flags(p).intersects(dep))
+                    && self.ast.exprs.get(expr).deps() == kiln_ast::expr::ExprDeps::NONE
+            }
+            ArgView::Pack(l) => self
+                .ast
+                .types
+                .args(l)
+                .iter()
+                .all(|&a| self.default_arg_is_non_dependent(a, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// True if `p` is a `NonTypeTemplateParm` whose declared type is neither
+    /// dependent nor a class type.
+    fn nttp_has_non_dependent_non_class_type(&self, p: DeclId) -> bool {
+        if self.kind_of(p) != DeclKind::NonTypeTemplateParm {
+            return false;
+        }
+        let Some(pty) = self.ast.decls.get(p).ty() else { return false };
+        !self.is_dependent_type(pty)
+            && !self.is_instantiation_dependent_type(pty)
+            && !self.type_has_placeholder(pty, 0)
+            && self.ast.types.as_record(self.ast.types.canonical(pty)).is_none()
+    }
+
+    /// Closed grammar `inert_type` (WP-4996 design §5): whether written type
+    /// `ty` cannot hide constant evaluation or dependent lookup outside the
+    /// key's extent. `own` is the candidate's own template parameter set (empty
+    /// outside a candidate signature) and `in_qual` is set once inside an NNS.
+    fn inert_type(
+        &self,
+        ty: QualType,
+        own: (&[DeclId], Option<u16>),
+        in_qual: bool,
+        depth: u32,
+    ) -> bool {
+        use kiln_ast::types::ExcSpec;
+        let ast = &self.ast;
+        if depth > 32
+            || matches!(ast.types.view(ty.ty()), TypeView::Invalid)
+            || ast.types.flags(ty.ty()).contains(TypeFlags::CONTAINS_ERROR)
+        {
+            return false;
+        }
+        match ast.types.view(ty.ty()) {
+            TypeView::Builtin(_) | TypeView::BitInt { .. } => true,
+            TypeView::Record(_) | TypeView::Enum(_) => !self.is_instantiation_dependent_type(ty),
+            TypeView::TemplateTypeParm(d) => {
+                if in_qual
+                    && (own.0.iter().any(|&p| ast.first(p) == ast.first(d))
+                        || ast.template_parm(d).is_some_and(|tp| own.1 == Some(tp.depth)))
+                {
+                    return false;
+                }
+                true
+            }
+            TypeView::CanonTemplateTypeParm { depth: d, .. } => {
+                !(in_qual && own.1.map(u32::from) == Some(d))
+            }
+            TypeView::Pointer(inner)
+            | TypeView::LValueRef(inner)
+            | TypeView::RValueRef(inner)
+            | TypeView::Paren(inner)
+            | TypeView::PackExpansion { pattern: inner, .. } => {
+                self.inert_type(inner, own, in_qual, depth + 1)
+            }
+            TypeView::ExtQual { base, .. } => self.inert_type(base, own, in_qual, depth + 1),
+            TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {
+                self.inert_type(underlying, own, in_qual, depth + 1)
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                nns.is_none_or(|n| self.inert_nns(n, own, depth + 1))
+                    && self.inert_type(named, own, in_qual, depth + 1)
+            }
+            TypeView::SubstTemplateTypeParm { replacement, .. } => {
+                self.inert_type(replacement, own, in_qual, depth + 1)
+            }
+            TypeView::TemplateSpecialization { name, args, underlying, alias } => {
+                self.inert_template_id(name, args, own, in_qual, depth + 1)
+                    && (!alias
+                        || underlying.is_some_and(|u| self.inert_type(u, own, in_qual, depth + 1)))
+            }
+            TypeView::DependentName { nns, .. } => self.inert_nns(nns, own, depth + 1),
+            TypeView::Function(proto) => {
+                matches!(
+                    ast.types.exc_spec(&proto),
+                    ExcSpec::None
+                        | ExcSpec::BasicNoexcept
+                        | ExcSpec::Nothrow
+                        | ExcSpec::DynamicNone
+                        | ExcSpec::NothrowAttr
+                ) && self.inert_type(proto.ret(), own, in_qual, depth + 1)
+                    && ast
+                        .types
+                        .params(&proto)
+                        .iter()
+                        .all(|&p| self.inert_type(p, own, in_qual, depth + 1))
+            }
+            TypeView::ConstantArray(a) => {
+                !self.is_instantiation_dependent_type(ty)
+                    && self.inert_type(a.elem, own, in_qual, depth + 1)
+            }
+            TypeView::IncompleteArray(inner)
+            | TypeView::Complex(inner)
+            | TypeView::Atomic(inner)
+            | TypeView::Vector { elem: inner, .. } => {
+                !self.is_instantiation_dependent_type(ty)
+                    && self.inert_type(inner, own, in_qual, depth + 1)
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                !self.is_instantiation_dependent_type(ty)
+                    && self.inert_type(pointee, own, in_qual, depth + 1)
+                    && self.inert_type(QualType::unqual(class), own, in_qual, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// Resolves `name` under the closed grammar of `inert_template_id` and
+    /// validates the referenced template's head, defaults, and alias pattern.
+    fn inert_template_name_decl(
+        &self,
+        name: kiln_ast::TemplateNameId,
+        own: (&[DeclId], Option<u16>),
+        depth: u32,
+    ) -> Option<DeclId> {
+        use kiln_ast::types::TemplateName;
+        if depth > 32 {
+            return None;
+        }
+        match self.ast.types.template_name_view(name) {
+            TemplateName::Template(d) => {
+                let kind = self.kind_of(d);
+                if !matches!(kind, DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+                    || !self.pure_template_head(d)
+                {
+                    return None;
+                }
+                let info = self.ast.template_info(d)?;
+                let pl = self.ast.templates.param_list(info.params);
+                for p in self.ast.lists.iter::<DeclId>(pl.params) {
+                    if let Some(def) = self.template_default(p)
+                        && !self.default_arg_is_non_dependent(def, depth + 1)
+                    {
+                        return None;
+                    }
+                }
+                if kind == DeclKind::TypeAliasTemplate
+                    && !info
+                        .pattern
+                        .and_then(|pat| self.ast.decls.get(pat).ty())
+                        .is_some_and(|u| self.inert_type(u, (&[], None), false, depth + 1))
+                {
+                    return None;
+                }
+                Some(d)
+            }
+            TemplateName::Qualified { nns, underlying, .. } => {
+                if !self.inert_nns(nns, own, depth + 1) {
+                    return None;
+                }
+                self.inert_template_name_decl(underlying, own, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// Closed grammar `inert_template_id` (WP-4996 design §5): checks the
+    /// template name and matches each argument to its parameter by position.
+    fn inert_template_id(
+        &self,
+        name: kiln_ast::TemplateNameId,
+        args: ArgListId,
+        own: (&[DeclId], Option<u16>),
+        in_qual: bool,
+        depth: u32,
+    ) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let Some(d) = self.inert_template_name_decl(name, own, depth) else { return false };
+        let Some(info) = self.ast.template_info(d) else { return false };
+        let pl = self.ast.templates.param_list(info.params);
+        let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(pl.params).collect();
+        let arg_slice = self.ast.types.args(args);
+        for (idx, &arg) in arg_slice.iter().enumerate() {
+            let param = if idx < params.len() {
+                params[idx]
+            } else if let Some(&last) = params.last()
+                && self.is_pack_decl(last)
+            {
+                last
+            } else {
+                return false;
+            };
+            if !self.inert_template_arg_for_param(arg, param, own, in_qual, depth + 1) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn inert_template_arg_for_param(
+        &self,
+        arg: TemplateArg,
+        param: DeclId,
+        own: (&[DeclId], Option<u16>),
+        in_qual: bool,
+        depth: u32,
+    ) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        match arg.view() {
+            ArgView::Type(t) => {
+                self.kind_of(param) == DeclKind::TemplateTypeParm
+                    && self.inert_type(t, own, in_qual, depth + 1)
+            }
+            ArgView::Pack(list) => {
+                self.is_pack_decl(param)
+                    && self.ast.types.args(list).iter().all(|&a| {
+                        self.inert_template_arg_for_param(a, param, own, in_qual, depth + 1)
+                    })
+            }
+            ArgView::Expr { expr, .. } => {
+                self.nttp_has_non_dependent_non_class_type(param) && self.inert_value_expr(expr)
+            }
+            ArgView::Profile(pr) => {
+                self.nttp_has_non_dependent_non_class_type(param)
+                    && self
+                        .ast
+                        .types
+                        .profile_expr(pr)
+                        .is_some_and(|expr| self.inert_value_expr(expr))
+            }
+            ArgView::Value { ty, .. } => {
+                self.kind_of(param) == DeclKind::NonTypeTemplateParm
+                    && !self.is_dependent_type(ty)
+                    && !self.is_instantiation_dependent_type(ty)
+            }
+            _ => false,
+        }
+    }
+
+    /// Closed grammar `inert_nns` (WP-4996 design §5): sets `in_qual = true`
+    /// for every `Type` component.
+    fn inert_nns(&self, nns: NnsId, own: (&[DeclId], Option<u16>), depth: u32) -> bool {
+        use kiln_ast::types::Nns;
+        if depth > 32 {
+            return false;
+        }
+        match self.ast.types.nns_view(nns) {
+            Nns::Global => true,
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => {
+                prefix.is_none_or(|p| self.inert_nns(p, own, depth + 1))
+            }
+            Nns::Type { prefix, ty, .. } => {
+                prefix.is_none_or(|p| self.inert_nns(p, own, depth + 1))
+                    && self.inert_type(ty, own, true, depth + 1)
+            }
+            Nns::Identifier { prefix, .. } => {
+                prefix.is_some_and(|p| self.inert_nns(p, own, depth + 1))
+            }
+            Nns::Splice(_) => false,
+        }
+    }
+
+    /// Closed grammar `inert_value_expr` (WP-4996 design §5): literals and
+    /// non-pack non-type template parameters of non-dependent non-class type
+    /// only. No value reads, no address-of, no casts or operators.
+    fn inert_value_expr(&self, expr: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let e = self.strip_parens_only(expr);
+        match ex.get(e).kind() {
+            ExprKind::IntegerLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CharacterLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CXXNullPtrLiteralExpr => true,
+            ExprKind::DeclRefExpr => {
+                let d = ex.decl(e);
+                !self.is_pack_decl(d) && self.nttp_has_non_dependent_non_class_type(d)
+            }
+            _ => false,
+        }
+    }
+
+    /// Matches `&P::id` where `P` is a non-pack type parameter in `own` (at
+    /// parameter index `own_p_idx`) and `P::id` has no template arguments,
+    /// returning `(own_p_idx, id)`.
+    fn match_own_addr_arg(
+        &self,
+        expr: ExprId,
+        own: (&[DeclId], Option<u16>),
+    ) -> Option<(usize, DeclName)> {
+        use kiln_ast::types::Nns;
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let e = self.strip_parens_only(expr);
+        if ex.get(e).kind() != ExprKind::UnaryOperator || ex.unary_op(e) != UnaryOp::AddrOf {
+            return None;
+        }
+        let inner = self.strip_parens_only(ex.operand(e));
+        if ex.get(inner).kind() != ExprKind::DependentScopeDeclRefExpr
+            || ast.templates.expr_targs.get(inner).is_some()
+        {
+            return None;
+        }
+        let q = NnsId::from_raw(ex.get(inner).a())?;
+        let Nns::Type { prefix: None, ty, .. } = ast.types.nns_view(q) else { return None };
+        let own_p_idx = match ast.types.view(ty.ty()) {
+            TypeView::TemplateTypeParm(p_decl) => {
+                if self.is_pack_decl(p_decl) {
+                    return None;
+                }
+                own.0.iter().position(|&p| ast.first(p) == ast.first(p_decl))?
+            }
+            TypeView::CanonTemplateTypeParm { depth, index, pack: false } => {
+                if own.1.map(u32::from) != Some(depth) {
+                    return None;
+                }
+                let idx = index as usize;
+                let &p = own.0.get(idx)?;
+                if self.is_pack_decl(p) {
+                    return None;
+                }
+                idx
+            }
+            _ => return None,
+        };
+        Some((own_p_idx, ast.dependent_scope_ref_name(inner)))
+    }
+
+    /// Written recognizer `address_probe_param(W, i)` (WP-4996 design §5):
+    /// returns `(S_first, sites)` where each site is `(arg_j, own_p_idx,
+    /// member_name)` when parameter `i`'s written type `pty` matches the
+    /// closed address-probe grammar.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "recognizes the closed written address-probe parameter grammar and its parameter-type rules"
+    )]
+    fn address_probe_param(
+        &self,
+        mut pty: QualType,
+        own: (&[DeclId], Option<u16>),
+    ) -> Option<AddrProbeSpec> {
+        let ast = &self.ast;
+        // Strip Paren and ExtQual only (no refs, no typedef/using sugar).
+        for _ in 0..32 {
+            match ast.types.view(pty.ty()) {
+                TypeView::Paren(inner) | TypeView::ExtQual { base: inner, .. } => pty = inner,
+                _ => break,
+            }
+        }
+        let TypeView::Pointer(mut pointee) = ast.types.view(pty.ty()) else { return None };
+        for _ in 0..32 {
+            match ast.types.view(pointee.ty()) {
+                TypeView::Paren(inner) | TypeView::ExtQual { base: inner, .. } => pointee = inner,
+                _ => break,
+            }
+        }
+        if let TypeView::Elaborated { nns, named, .. } = ast.types.view(pointee.ty()) {
+            if let Some(n) = nns
+                && !self.is_namespace_only_nns(n, 0)
+            {
+                return None;
+            }
+            pointee = named;
+            for _ in 0..32 {
+                match ast.types.view(pointee.ty()) {
+                    TypeView::Paren(inner) | TypeView::ExtQual { base: inner, .. } => {
+                        pointee = inner;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        let TypeView::TemplateSpecialization { name, args, alias: false, .. } =
+            ast.types.view(pointee.ty())
+        else {
+            return None;
+        };
+        let s_tmpl = self.inert_template_name_decl(name, own, 0)?;
+        if self.kind_of(s_tmpl) != DeclKind::ClassTemplate {
+            return None;
+        }
+        let s_info = ast.template_info(s_tmpl)?;
+        let s_pl = ast.templates.param_list(s_info.params);
+        let s_params: Vec<DeclId> = ast.lists.iter::<DeclId>(s_pl.params).collect();
+        let s_depth = s_params.first().and_then(|&p| ast.template_parm(p)).map(|tp| tp.depth);
+        let arg_slice = ast.types.args(args);
+        let mut sites = Vec::new();
+        for (j, &arg) in arg_slice.iter().enumerate() {
+            let sp = if j < s_params.len() {
+                s_params[j]
+            } else if let Some(&last) = s_params.last()
+                && self.is_pack_decl(last)
+            {
+                last
+            } else {
+                return None;
+            };
+            let maybe_expr = match arg.view() {
+                ArgView::Expr { expr, .. } => Some(expr),
+                ArgView::Profile(pr) => ast.types.profile_expr(pr),
+                _ => None,
+            };
+            if j < s_params.len()
+                && self.kind_of(sp) == DeclKind::NonTypeTemplateParm
+                && !self.is_pack_decl(sp)
+                && let Some(expr) = maybe_expr
+                && let Some((own_p_idx, target_name)) = self.match_own_addr_arg(expr, own)
+            {
+                let mut sp_ty = ast.decls.get(sp).ty()?;
+                for _ in 0..32 {
+                    match ast.types.view(sp_ty.ty()) {
+                        TypeView::Paren(inner) | TypeView::ExtQual { base: inner, .. } => {
+                            sp_ty = inner;
+                        }
+                        _ => break,
+                    }
+                }
+                let ok_param_ty = if !self.is_dependent_type(sp_ty)
+                    && !self.is_instantiation_dependent_type(sp_ty)
+                {
+                    self.is_pointer_to_function_through_sugar(sp_ty)
+                } else {
+                    let type_param_idx = match ast.types.view(sp_ty.ty()) {
+                        TypeView::TemplateTypeParm(tp) => {
+                            s_params[..j].iter().position(|&p| ast.first(p) == ast.first(tp))
+                        }
+                        TypeView::CanonTemplateTypeParm { depth, index, pack: false } => {
+                            (s_depth.map(u32::from) == Some(depth) && (index as usize) < j)
+                                .then_some(index as usize)
+                        }
+                        _ => None,
+                    };
+                    type_param_idx.is_some_and(|k| {
+                        matches!(
+                            arg_slice.get(k).map(TemplateArg::view),
+                            Some(ArgView::Type(ak_ty))
+                                if self.inert_type(ak_ty, own, false, 1)
+                                    && self.is_pointer_to_function_through_sugar(ak_ty)
+                        )
+                    })
+                };
+                if !ok_param_ty {
+                    return None;
+                }
+                sites.push((j, own_p_idx, target_name));
+            } else if !self.inert_template_arg_for_param(arg, sp, own, false, 1) {
+                return None;
+            }
+        }
+        if sites.is_empty() {
+            return None;
+        }
+        Some((ast.first(s_tmpl), sites))
+    }
+
+    /// Closed grammar `signature_is_inert(W)` (WP-4996 design §5): inspects
+    /// the written declaration of candidate `cand` and returns its recorded
+    /// address-probe parameters `(param_idx, s_template, Vec<(arg_j, own_p_idx, member_name)>)`
+    /// on success.
+    fn signature_is_inert(&self, cand: DeclId) -> Option<Vec<(usize, AddrProbeSpec)>> {
+        use kiln_ast::types::ExcSpec;
+        let ast = &self.ast;
+        let (written_tmpl, pat) = self.written_candidate_decl(cand)?;
+        let mut own_decls = Vec::new();
+        let mut own_depth = None;
+        if let Some(wt) = written_tmpl {
+            let tinfo = ast.template_info(wt)?;
+            let plist = ast.templates.param_list(tinfo.params);
+            if plist.requires.is_some() || ast.templates.trailing_requires.contains(pat) {
+                return None;
+            }
+            for p in ast.lists.iter::<DeclId>(plist.params) {
+                if self.kind_of(p) != DeclKind::TemplateTypeParm
+                    || self.template_default(p).is_some()
+                    || ast.template_parm(p).is_some_and(|tp| tp.constraint.is_some())
+                {
+                    return None;
+                }
+                if own_depth.is_none() {
+                    own_depth = ast.template_parm(p).map(|tp| tp.depth);
+                }
+                own_decls.push(p);
+            }
+        } else if ast.templates.trailing_requires.contains(pat) {
+            return None;
+        }
+        if self.kind_of(pat) != DeclKind::CXXMethod || !self.is_static_method(pat) {
+            return None;
+        }
+        let fdecl = ast.decls.function(pat)?;
+        let param_decls: Vec<DeclId> = ast.lists.iter::<DeclId>(fdecl.params).collect();
+        let fty = ast.decls.get(pat).ty()?;
+        let proto = ast.types.proto(fty)?;
+        if param_decls.len() != ast.types.params(proto).len() {
+            return None;
+        }
+        if !matches!(
+            ast.types.exc_spec(proto),
+            ExcSpec::None
+                | ExcSpec::BasicNoexcept
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+        ) {
+            return None;
+        }
+        let own = (own_decls.as_slice(), own_depth);
+        if self.type_has_placeholder(proto.ret(), 0) || !self.inert_type(proto.ret(), own, false, 0)
+        {
+            return None;
+        }
+        let mut addr_probes = Vec::new();
+        for (i, &p_decl) in param_decls.iter().enumerate() {
+            if self.is_pack_decl(p_decl)
+                || ast.decls.param(p_decl).is_some_and(|pd| pd.default_arg.is_some())
+            {
+                return None;
+            }
+            let pty = ast
+                .decls
+                .param(p_decl)
+                .and_then(|pd| pd.original_ty)
+                .or_else(|| ast.decls.get(p_decl).ty())?;
+            if matches!(ast.types.view(pty.ty()), TypeView::PackExpansion { .. }) {
+                return None;
+            }
+            // Shapes (i) and (ii) both require `inert_type` on the whole
+            // written parameter type before stripping sugar (catches alias
+            // template-ids whose canonical underlying type is non-dependent).
+            if self.inert_type(pty, own, false, 0) {
+                let stripped = self.strip_ref_and_sugar_for_inert(pty);
+                if !self.is_instantiation_dependent_type(pty) && !self.type_has_placeholder(pty, 0)
+                {
+                    if ast.types.as_record(ast.types.canonical(stripped)).is_some() {
+                        return None;
+                    }
+                    continue;
+                }
+                if matches!(ast.types.view(stripped.ty()), TypeView::Pointer(_)) {
+                    continue;
+                }
+                return None;
+            }
+            // Shape (iii): address-probe parameter.
+            let spec = self.address_probe_param(pty, own)?;
+            addr_probes.push((i, spec));
+        }
+        Some(addr_probes)
+    }
+
+    fn strip_ref_and_sugar_for_inert(&self, mut ty: QualType) -> QualType {
+        let types = &self.ast.types;
+        for _ in 0..32 {
+            match types.view(ty.ty()) {
+                TypeView::LValueRef(inner)
+                | TypeView::RValueRef(inner)
+                | TypeView::Paren(inner)
+                | TypeView::ExtQual { base: inner, .. }
+                | TypeView::Elaborated { named: inner, .. }
+                | TypeView::Typedef { underlying: inner, .. }
+                | TypeView::Using { underlying: inner, .. }
+                | TypeView::SubstTemplateTypeParm { replacement: inner, .. } => ty = inner,
+                TypeView::TemplateSpecialization { alias: true, underlying: Some(u), .. } => {
+                    ty = u;
+                }
+                _ => break,
+            }
+        }
+        ty
+    }
+
+    /// Closed predicate `addr_target_is_fixed(f, K)` (WP-4996 design §5):
+    /// `f` is a direct member of `K`, and every member of `K` with `f`'s name
+    /// is a plain non-template member function with no trailing requires-clause
+    /// (on itself or its pattern chain), no placeholder in its written return
+    /// type, and `exc_spec_is_fixed`.
+    fn addr_target_is_fixed(&self, f: DeclId, k: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some(k_def) = ast.definition(k) else { return false };
+        if ast.decls.get(f).ctx().is_none_or(|c| ast.first(c) != ast.first(k_def)) {
+            return false;
+        }
+        let target_name = ast.decls.get(f).name();
+        let mut saw_f = false;
+        for mem in ast.members(k_def) {
+            if ast.decls.get(mem).name() != target_name {
+                continue;
+            }
+            if ast.first(mem) == ast.first(f) {
+                saw_f = true;
+            }
+            if self.kind_of(mem) != DeclKind::CXXMethod
+                || ast.spec_info(mem).is_some()
+                || ast.described_template(mem).is_some()
+            {
+                return false;
+            }
+            let check_fn_decl = |d: DeclId| -> bool {
+                for r in ast.redecls_of(d) {
+                    if ast.templates.trailing_requires.contains(r) {
+                        return false;
+                    }
+                    let Some(ty) = ast.decls.get(r).ty() else { return false };
+                    let Some(proto) = ast.types.proto(ty) else { return false };
+                    if self.type_has_placeholder(proto.ret(), 0) {
+                        return false;
+                    }
+                }
+                true
+            };
+            if !check_fn_decl(mem) {
+                return false;
+            }
+            let mut cur = mem;
+            for step in 0..=32 {
+                let Some(next) = ast.instantiated_from(cur).filter(|&p| p != cur) else { break };
+                if step == 32 || !check_fn_decl(next) {
+                    return false;
+                }
+                cur = next;
+            }
+            if !self.exc_spec_is_fixed(mem) {
+                return false;
+            }
+        }
+        saw_f
+    }
+
+    /// Positional read `addr_sites_proved(F)` (WP-4996 design §5): reads each
+    /// address argument directly from the canonical concrete type of `F`'s
+    /// address-probe parameter and checks `addr_target_is_fixed(f, K)`.
+    fn addr_sites_proved(&self, f: DeclId, probes: &[(usize, AddrProbeSpec)]) -> bool {
+        use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
+        let ast = &self.ast;
+        let Some((_, f_spec)) = ast.spec_info(f) else { return false };
+        let f_args = ast.types.args(ast.types.canonical_args(f_spec.args));
+        let Some(fty) = ast.decls.get(f).ty() else { return false };
+        let Some(fproto) = ast.types.proto(fty) else { return false };
+        let fparams = ast.types.params(fproto);
+        for (param_idx, (s_tmpl, sites)) in probes {
+            let Some(&pty) = fparams.get(*param_idx) else { return false };
+            let canon_pty = ast.types.canonical(pty);
+            let TypeView::Pointer(pointee) = ast.types.view(canon_pty.ty()) else { return false };
+            let TypeView::Record(d) = ast.types.view(ast.types.canonical(pointee).ty()) else {
+                return false;
+            };
+            let Some((_, d_spec)) = ast.spec_info(d) else { return false };
+            if ast.first(d_spec.template) != *s_tmpl {
+                return false;
+            }
+            let d_args = ast.types.args(ast.types.canonical_args(d_spec.args));
+            for &(arg_j, own_p_idx, _) in sites {
+                let Some(a_j) = d_args.get(arg_j) else { return false };
+                let ArgView::Value { value, .. } = a_j.view() else { return false };
+                let ConstValue::Scalar(Scalar::Pointer {
+                    base: PtrBase::Function(target_fn),
+                    offset: 0,
+                    ..
+                }) = ast.consts.get(value)
+                else {
+                    return false;
+                };
+                let Some(k_arg) = f_args.get(own_p_idx) else { return false };
+                let ArgView::Type(k_ty) = k_arg.view() else { return false };
+                let Some(k_rec) = ast.types.as_record(ast.types.canonical(k_ty)) else {
+                    return false;
+                };
+                if !self.addr_target_is_fixed(target_fn, k_rec) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Closed predicate `failed_candidate_proved(ks, cand)` (WP-4996 design §5)
+    /// for a non-selected candidate carrying an address-probe parameter.
+    fn failed_candidate_proved(
+        &self,
+        ks: usize,
+        cand_first: DeclId,
+        probes: &[(usize, AddrProbeSpec)],
+    ) -> bool {
+        let ast = &self.ast;
+        let is_type_like = |d: DeclId| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplate
+                    | DeclKind::ClassTemplatePartialSpecialization
+                    | DeclKind::Enum
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::TypeAliasTemplate
+            )
+        };
+        let mut found_deleg = false;
+        for d in &self.key_scopes.scopes[ks].delegations {
+            if d.kind != SubstKind::Deduction || ast.first(d.template) != cand_first {
+                continue;
+            }
+            let Some(kid) = ast.written_refs.subst_key_of(d.kind, d.template, d.args, d.extra)
+            else {
+                return false;
+            };
+            let key = ast.written_refs.subst_key(kid);
+            if key.unaccounted() != Some(0)
+                || !matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+            {
+                return false;
+            }
+            let key_args = ast.types.args(ast.types.canonical_args(d.args));
+            let mut k_recs = Vec::new();
+            for (_, (_, sites)) in probes {
+                for &(_, own_p_idx, target_name) in sites {
+                    let Some(k_arg) = key_args.get(own_p_idx) else { return false };
+                    let ArgView::Type(k_ty) = k_arg.view() else { return false };
+                    let Some(k_rec) = ast.types.as_record(ast.types.canonical(k_ty)) else {
+                        return false;
+                    };
+                    if let Some(k_def) = ast.definition(k_rec) {
+                        for mem in ast.members(k_def) {
+                            if ast.decls.get(mem).name() == target_name
+                                && !self.addr_target_is_fixed(mem, k_rec)
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                    if !k_recs.contains(&k_rec) {
+                        k_recs.push(k_rec);
+                    }
+                }
+            }
+            if k_recs.is_empty() {
+                return false;
+            }
+            let check_decl = |decl: DeclId| -> bool {
+                if is_type_like(decl) {
+                    return true;
+                }
+                self.kind_of(decl) == DeclKind::CXXMethod
+                    && k_recs.iter().any(|&k| self.addr_target_is_fixed(decl, k))
+            };
+            for row in ast.written_refs.subst_rows(kid) {
+                if let Some(ent) = row.entity
+                    && !check_decl(ent)
+                {
+                    return false;
+                }
+                if let Some(fnd) = row.found
+                    && !check_decl(fnd)
+                {
+                    return false;
+                }
+                if let Some(rs) = row.routes {
+                    for r in ast.written_refs.routes_of(rs) {
+                        if !check_decl(r.found) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            found_deleg = true;
+        }
+        found_deleg
+    }
+
+    /// Default-deny predicate `exc_spec_is_fixed` (WP-4996 design §5).
+    fn exc_spec_is_fixed(&self, f: DeclId) -> bool {
+        use kiln_ast::decl::Defaulted;
+        use kiln_ast::types::{ExcSpec, NoexceptValue};
+        let ast = &self.ast;
+        let kind = self.kind_of(f);
+        if !kind.is_function()
+            || matches!(kind, DeclKind::CXXConstructor | DeclKind::CXXDestructor)
+            || ast.decls.get(f).has(DeclFlags::IMPLICIT)
+            || !ast.decls.function(f).is_some_and(|fd| fd.spec.defaulted() == Defaulted::No)
+        {
+            return false;
+        }
+        let Some(fty) = ast.decls.get(f).ty() else { return false };
+        let Some(fproto) = ast.types.proto(fty) else { return false };
+        if matches!(
+            ast.types.exc_spec(fproto),
+            ExcSpec::Deferred(_) | ExcSpec::DependentNoexcept(_)
+        ) {
+            return false;
+        }
+        let check_decl = |d: DeclId, templated: bool| -> bool {
+            for r in ast.redecls_of(d) {
+                if ast.decls.get(r).has(DeclFlags::IMPLICIT)
+                    || ast.decls.function(r).is_some_and(|fd| fd.spec.defaulted() != Defaulted::No)
+                {
+                    return false;
+                }
+                let Some(ty) = ast.decls.get(r).ty() else { return false };
+                let Some(proto) = ast.types.proto(ty) else { return false };
+                let is_t = templated
+                    || ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX)
+                    || ast.described_template(r).is_some();
+                let ok = match ast.types.exc_spec(proto) {
+                    ExcSpec::None
+                    | ExcSpec::Nothrow
+                    | ExcSpec::DynamicNone
+                    | ExcSpec::NothrowAttr
+                    | ExcSpec::BasicNoexcept => true,
+                    ExcSpec::NoexceptExpr { value, .. } if !is_t => {
+                        !matches!(value, NoexceptValue::Dependent(_))
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            true
+        };
+        if !check_decl(f, false) {
+            return false;
+        }
+        let mut chain_start = Vec::new();
+        if let Some((_, info)) = ast.spec_info(f)
+            && let Some(pat) = ast.template_info(info.template).and_then(|t| t.pattern)
+        {
+            chain_start.push(pat);
+        }
+        if let Some(pat) = ast.instantiated_from(f).filter(|&p| p != f) {
+            chain_start.push(pat);
+        }
+        for start in chain_start {
+            let mut cur = start;
+            for step in 0..=32 {
+                if step == 32 {
+                    return false;
+                }
+                if !check_decl(cur, true) {
+                    return false;
+                }
+                match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                    Some(next) => cur = next,
+                    None => break,
+                }
+            }
+        }
+        true
+    }
+
+    /// Default-deny predicate for non-templated records (WP-4996 design §5).
+    fn non_templated_record(&self, rec: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some(def) = ast.definition(rec) else { return false };
+        let mut cur = Some(def);
+        for step in 0..=32 {
+            let Some(c) = cur else { return false };
+            if step == 32 {
+                return false;
+            }
+            let node = ast.decls.get(c);
+            let kind = node.kind();
+            if kind == DeclKind::TranslationUnit {
+                return true;
+            }
+            if node.has(DeclFlags::DEPENDENT_CTX)
+                || ast.instantiated_from(c).is_some_and(|p| ast.first(p) != ast.first(c))
+                || kind.is_function()
+                || ast.decls.record(c).is_some_and(|r| r.defn.contains(DefinitionBits::LAMBDA))
+                || ast
+                    .spec_info(c)
+                    .is_some_and(|(_, info)| info.kind != SpecKind::ExplicitSpecialization)
+            {
+                return false;
+            }
+            cur = node.ctx();
+        }
+        false
+    }
+
+    /// Rule R1 (`sizeof(test<...>(literal))`) for `VarInit` keys (WP-4996 design §3).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "checks all six R1 default-deny proof conditions sequentially"
+    )]
+    fn is_closed_r1_sizeof_probe(&self, source: ExprId, concrete: ExprId, ks: usize) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        if ex.trait_kind(source) != TraitKind::SizeOf
+            || ex.get(concrete).kind() != ExprKind::UnaryExprOrTypeTraitExpr
+            || ex.trait_kind(concrete) != TraitKind::SizeOf
+            || ex.trait_type_arg(source).is_some()
+            || ex.trait_type_arg(concrete).is_some()
+        {
+            return false;
+        }
+        let Some(&pat_child) = ex.children(source, &ast.lists).first() else { return false };
+        let Some(&conc_child) = ex.children(concrete, &ast.lists).first() else { return false };
+        let pat_call = self.strip_parens_only(pat_child);
+        let conc_call = self.strip_parens_only(conc_child);
+        if ex.get(pat_call).kind() != ExprKind::CallExpr
+            || ex.get(conc_call).kind() != ExprKind::CallExpr
+        {
+            return false;
+        }
+        let scope = &self.key_scopes.scopes[ks];
+        if scope.kind != SubstKind::VarInit {
+            return false;
+        }
+        let owner_class = scope.home_ctx;
+        if self.kind_of(owner_class) != DeclKind::CXXRecord {
+            return false;
+        }
+        let Some(owner_def) = ast.definition(owner_class) else { return false };
+
+        // R1.1: direct DeclRefExpr callee to static non-template member function M
+        // or implicit instantiation (not explicit specialization) of static member
+        // function template M of owner_class, recorded in a row of this scope,
+        // with pattern callee unqualified or naming owner_class.
+        let conc_callee = self.strip_fn_ptr_decay(ex.callee(conc_call));
+        if ex.get(conc_callee).kind() != ExprKind::DeclRefExpr {
+            return false;
+        }
+        let f = ex.decl(conc_callee);
+        if self.kind_of(f) != DeclKind::CXXMethod || !self.is_static_method(f) {
+            return false;
+        }
+        let m_decl = match ast.spec_info(f) {
+            Some((_, info)) => {
+                if info.kind != SpecKind::ImplicitInstantiation
+                    || self.kind_of(info.template) != DeclKind::FunctionTemplate
+                {
+                    return false;
+                }
+                info.template
+            }
+            None => f,
+        };
+        if ast.decls.get(m_decl).ctx().is_none_or(|c| ast.first(c) != ast.first(owner_class)) {
+            return false;
+        }
+        let want_f = ast.first(f);
+        let Some(call_row) = self.key_scopes.scopes[ks]
+            .rows
+            .iter()
+            .find(|r| r.entity.is_some_and(|e| ast.first(e) == want_f))
+            .copied()
+        else {
+            return false;
+        };
+        if call_row.adl.is_some() || call_row.udir.is_some() {
+            return false;
+        }
+        let pat_callee = self.strip_parens_only(ex.callee(pat_call));
+        let (pat_nns, pat_targs) = match ex.get(pat_callee).kind() {
+            ExprKind::UnresolvedLookupExpr => (
+                ast.templates.expr_nns.get(pat_callee).copied(),
+                ast.templates.expr_targs.get(pat_callee).copied(),
+            ),
+            ExprKind::DependentScopeDeclRefExpr => (
+                NnsId::from_raw(ex.get(pat_callee).a()),
+                ast.templates.expr_targs.get(pat_callee).copied(),
+            ),
+            ExprKind::DeclRefExpr => {
+                let extra = ex.decl_ref_extra(pat_callee);
+                (extra.and_then(|x| x.qualifier), extra.and_then(|x| x.template_args))
+            }
+            _ => return false,
+        };
+        if let Some(nns) = pat_nns
+            && !self.nns_names_class_or_pattern(nns, owner_class)
+        {
+            return false;
+        }
+
+        // R1.2: candidate set = every member of owner_class with M's name; each
+        // written declaration passes signature_is_inert.
+        let target_name = ast.decls.get(m_decl).name();
+        let mut seen_cands = FxHashSet::default();
+        let mut cand_probes = Vec::new();
+        for mem in ast.members(owner_def) {
+            if ast.decls.get(mem).name() != target_name {
+                continue;
+            }
+            let first = ast.first(mem);
+            if !seen_cands.insert(first) {
+                continue;
+            }
+            let Some(probes) = self.signature_is_inert(mem) else { return false };
+            cand_probes.push((first, first == ast.first(m_decl), probes));
+        }
+        if cand_probes.is_empty() {
+            return false;
+        }
+        if let Some(rs) = call_row.routes {
+            let routes = ast.written_refs.routes_of(rs);
+            if !routes.is_empty() {
+                let mut route_cands = FxHashSet::default();
+                for r in routes {
+                    let rf = ast.first(r.found);
+                    if !seen_cands.contains(&rf) {
+                        return false;
+                    }
+                    route_cands.insert(rf);
+                }
+                if route_cands.len() != seen_cands.len() {
+                    return false;
+                }
+            }
+        }
+        if ex.get(pat_callee).kind() == ExprKind::UnresolvedLookupExpr {
+            let pat_owner = ast
+                .spec_info(owner_class)
+                .and_then(|(_, i)| ast.template_info(i.template).and_then(|t| t.pattern))
+                .or_else(|| ast.instantiated_from(owner_class));
+            for d in ast.unresolved_decls(pat_callee) {
+                if ast.decls.get(d).name() != target_name {
+                    return false;
+                }
+                if !matches!(self.kind_of(d), DeclKind::FunctionTemplate | DeclKind::CXXMethod) {
+                    return false;
+                }
+                if let Some(po) = pat_owner
+                    && ast.decls.get(d).ctx().is_none_or(|c| ast.first(c) != ast.first(po))
+                {
+                    return false;
+                }
+            }
+        }
+
+        // R1.3: every explicit template argument written on pattern callee is an inert type.
+        if let Some(targs) = pat_targs {
+            for a in ast.types.args(targs) {
+                match a.view() {
+                    ArgView::Type(t) if self.inert_type(t, (&[], None), false, 0) => {}
+                    _ => return false,
+                }
+            }
+        }
+
+        // R1.4: concrete arguments are scalar literals under parens/safe casts
+        // and at most one static_cast to an inert scalar type; no CXXDefaultArgExpr.
+        let Some(fty) = ast.decls.get(f).ty() else { return false };
+        let Some(fproto) = ast.types.proto(fty) else { return false };
+        let conc_args: Vec<ExprId> = ast.lists.iter::<ExprId>(ex.call_args(conc_call)).collect();
+        let pat_args: Vec<ExprId> = ast.lists.iter::<ExprId>(ex.call_args(pat_call)).collect();
+        if conc_args.len() != pat_args.len() {
+            return false;
+        }
+        let nparams = fproto.num_params() as usize;
+        if fproto.variadic() {
+            if conc_args.len() < nparams {
+                return false;
+            }
+        } else if conc_args.len() != nparams {
+            return false;
+        }
+        for (&pa, &ca) in pat_args.iter().zip(&conc_args) {
+            if !self.is_r1_literal_arg(pa, ca, false, 0) {
+                return false;
+            }
+        }
+
+        // R1.5: concrete parameter types (reference-stripped) are not records;
+        // call canonical type is not a reference and has fixed layout.
+        for &pty in ast.types.params(fproto) {
+            let non_ref = ast.types.canonical(self.strip_ref_and_sugar_for_inert(pty));
+            if ast.types.as_record(non_ref).is_some() {
+                return false;
+            }
+        }
+        let call_canon = ast.types.canonical(ex.get(conc_call).ty());
+        if matches!(
+            ast.types.view(call_canon.ty()),
+            TypeView::LValueRef(_) | TypeView::RValueRef(_)
+        ) || !self.type_has_fixed_layout(call_canon, &mut FxHashSet::default(), 0)
+        {
+            return false;
+        }
+
+        // R1.6: positional proof for every address-probe parameter on selected
+        // and non-selected candidates.
+        for (cand_first, is_selected, probes) in &cand_probes {
+            if probes.is_empty() {
+                continue;
+            }
+            let ok = if *is_selected {
+                self.addr_sites_proved(f, probes)
+            } else {
+                self.failed_candidate_proved(ks, *cand_first, probes)
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn strip_fn_ptr_decay(&self, mut e: ExprId) -> ExprId {
+        let ex = &self.ast.exprs;
+        for _ in 0..32 {
+            match ex.get(e).kind() {
+                ExprKind::ParenExpr => e = ex.operand(e),
+                ExprKind::ImplicitCastExpr
+                    if ex.cast_kind(e) == CastKind::FunctionToPointerDecay =>
+                {
+                    e = ex.operand(e);
+                }
+                _ => break,
+            }
+        }
+        e
+    }
+
+    fn nns_names_class_or_pattern(&self, nns: NnsId, owner_class: DeclId) -> bool {
+        use kiln_ast::types::Nns;
+        let ast = &self.ast;
+        let Nns::Type { prefix, ty, .. } = ast.types.nns_view(nns) else { return false };
+        if let Some(p) = prefix
+            && !self.inert_nns(p, (&[], None), 0)
+        {
+            return false;
+        }
+        let owner_first = ast.first(owner_class);
+        let owner_pat = ast
+            .spec_info(owner_class)
+            .and_then(|(_, i)| ast.template_info(i.template).and_then(|t| t.pattern))
+            .or_else(|| ast.instantiated_from(owner_class))
+            .map(|p| ast.first(p));
+        let matches_rec = |d: DeclId| {
+            let f = ast.first(d);
+            f == owner_first || owner_pat == Some(f)
+        };
+        match ast.types.view(ast.types.canonical(ty).ty()) {
+            TypeView::Record(d) => matches_rec(d),
+            TypeView::InjectedClassName { pattern, .. } => matches_rec(pattern),
+            _ => match ast.types.view(ty.ty()) {
+                TypeView::InjectedClassName { pattern, .. } => matches_rec(pattern),
+                TypeView::TemplateSpecialization { name, .. } => {
+                    ast.types.template_decl(name).is_some_and(|td| {
+                        ast.spec_info(owner_class)
+                            .is_some_and(|(_, i)| ast.first(i.template) == ast.first(td))
+                    })
+                }
+                _ => false,
+            },
+        }
+    }
+
+    fn is_r1_literal_arg(
+        &self,
+        pat: ExprId,
+        conc: ExprId,
+        used_static_cast: bool,
+        depth: u32,
+    ) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let ex = &self.ast.exprs;
+        let pat = self.strip_parens_only(pat);
+        let conc = self.strip_parens_only(conc);
+        if ex.get(pat).kind() == ExprKind::ImplicitCastExpr {
+            return is_safe_builtin_cast(ex.cast_kind(pat), true)
+                && self.is_r1_literal_arg(ex.operand(pat), conc, used_static_cast, depth + 1);
+        }
+        match ex.get(conc).kind() {
+            ExprKind::IntegerLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CharacterLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CXXNullPtrLiteralExpr => {
+                matches!(
+                    ex.get(pat).kind(),
+                    ExprKind::IntegerLiteral
+                        | ExprKind::CXXBoolLiteralExpr
+                        | ExprKind::CharacterLiteral
+                        | ExprKind::FloatingLiteral
+                        | ExprKind::CXXNullPtrLiteralExpr
+                ) && self.is_r2_scalar_arg_type(ex.get(conc).ty())
+            }
+            ExprKind::ImplicitCastExpr => {
+                is_safe_builtin_cast(ex.cast_kind(conc), false)
+                    && self.is_r1_literal_arg(pat, ex.operand(conc), used_static_cast, depth + 1)
+            }
+            ExprKind::CXXStaticCastExpr => {
+                if used_static_cast
+                    || ex.get(pat).kind() != ExprKind::CXXStaticCastExpr
+                    || !is_safe_builtin_cast(ex.cast_kind(conc), false)
+                    || !self.is_r2_scalar_arg_type(ex.get(conc).ty())
+                {
+                    return false;
+                }
+                let pat_ty = ex.cast_written_type(pat).unwrap_or_else(|| ex.get(pat).ty());
+                self.inert_type(pat_ty, (&[], None), false, 0)
+                    && self.is_r1_literal_arg(ex.operand(pat), ex.operand(conc), true, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// Rule R2 (`noexcept(declval<Fn>()(declval<Args>()...))`) for
+    /// `ConstexprBody` keys (WP-4996 design §4).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "checks all five R2 default-deny proof conditions sequentially"
+    )]
+    fn is_closed_r2_noexcept_functor_call(
+        &self,
+        source: ExprId,
+        concrete: ExprId,
+        ks: usize,
+    ) -> bool {
+        use kiln_ast::names::{DeclNameView, OverloadedOperator};
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        if ex.get(concrete).kind() != ExprKind::CXXNoexceptExpr {
+            return false;
+        }
+        let pat_call = self.strip_parens_only(ex.noexcept_operand(source));
+        let conc_call = self.strip_parens_only(ex.noexcept_operand(concrete));
+
+        // R2.1: concrete CXXOperatorCallExpr for operator(), pattern CallExpr
+        // whose callee is the object expression; selected function f is a
+        // non-template, non-static member function in a row of ks.
+        if ex.get(conc_call).kind() != ExprKind::CXXOperatorCallExpr
+            || ex.operator_call_op(conc_call) != OverloadedOperator::Call
+        {
+            return false;
+        }
+        let mut all_conc = ast.lists.iter::<ExprId>(ex.call_args(conc_call));
+        let Some(conc_obj) = all_conc.next() else { return false };
+        let conc_args: Vec<ExprId> = all_conc.collect();
+        let Some(f) = self.callee_decl(conc_call) else { return false };
+        if self.kind_of(f) != DeclKind::CXXMethod
+            || self.is_static_method(f)
+            || ast.spec_info(f).is_some()
+            || ast.described_template(f).is_some()
+            || ast.names.view(ast.decls.get(f).name())
+                != DeclNameView::Operator(OverloadedOperator::Call)
+            || !self.scope_has_row_entity(ks, f)
+        {
+            return false;
+        }
+        if ex.get(pat_call).kind() != ExprKind::CallExpr {
+            return false;
+        }
+        let pat_obj = ex.callee(pat_call);
+        let pat_args: Vec<ExprId> = ast.lists.iter::<ExprId>(ex.call_args(pat_call)).collect();
+
+        // R2.2: object expression is declval-shaped (under parens / NoOp qual cast only);
+        // its cv/ref-stripped type is non-templated record R declaring >=1 operator(), all plain.
+        let mut inner_obj = conc_obj;
+        for _ in 0..32 {
+            match ex.get(inner_obj).kind() {
+                ExprKind::ParenExpr => inner_obj = ex.operand(inner_obj),
+                ExprKind::ImplicitCastExpr if ex.cast_kind(inner_obj) == CastKind::NoOp => {
+                    inner_obj = ex.operand(inner_obj);
+                }
+                _ => break,
+            }
+        }
+        if !self.is_declval_shaped(pat_obj, inner_obj) {
+            return false;
+        }
+        let obj_ty =
+            ast.types.canonical(self.strip_ref_and_sugar_for_inert(ex.get(inner_obj).ty()));
+        let Some(rec) = ast.types.as_record(obj_ty) else { return false };
+        if !self.non_templated_record(rec) {
+            return false;
+        }
+        let Some(rec_def) = ast.definition(rec) else { return false };
+        if ast.decls.get(f).ctx().is_none_or(|c| ast.first(c) != ast.first(rec_def)) {
+            return false;
+        }
+        let mut saw_call_op = false;
+        for mem in ast.members(rec_def) {
+            if ast.names.view(ast.decls.get(mem).name())
+                != DeclNameView::Operator(OverloadedOperator::Call)
+            {
+                continue;
+            }
+            if self.kind_of(mem) != DeclKind::CXXMethod
+                || self.is_static_method(mem)
+                || ast.spec_info(mem).is_some()
+                || ast.described_template(mem).is_some()
+            {
+                return false;
+            }
+            saw_call_op = true;
+        }
+        if !saw_call_op {
+            return false;
+        }
+
+        // R2.3: every other argument is declval-shaped or literal under safe builtin implicit
+        // casts only, with arithmetic / nullptr_t / pointer-to-arithmetic-or-void type.
+        let Some(fty) = ast.decls.get(f).ty() else { return false };
+        let Some(fproto) = ast.types.proto(fty) else { return false };
+        if fproto.variadic() || conc_args.len() != fproto.num_params() as usize {
+            return false;
+        }
+        let Some(paired) = self.pair_r2_pattern_args(&pat_args, &conc_args) else {
+            return false;
+        };
+        for (pa, ca) in paired {
+            if !self.is_r2_argument(pa, ca) {
+                return false;
+            }
+        }
+
+        // R2.4: call's own type is a non-class type or a reference (no temporary destructor).
+        let call_ty = ast.types.canonical(ex.get(conc_call).ty());
+        if !matches!(ast.types.view(call_ty.ty()), TypeView::LValueRef(_) | TypeView::RValueRef(_))
+        {
+            let mut t = call_ty;
+            while let TypeView::ConstantArray(a) = ast.types.view(ast.types.canonical(t).ty()) {
+                t = a.elem;
+            }
+            if ast.types.as_record(t).is_some() {
+                return false;
+            }
+        }
+
+        // R2.5: exc_spec_is_fixed holds for f (declval callees checked inside is_declval_shaped).
+        self.exc_spec_is_fixed(f)
+    }
+
+    fn pair_r2_pattern_args(
+        &self,
+        pat_args: &[ExprId],
+        conc_args: &[ExprId],
+    ) -> Option<Vec<(ExprId, ExprId)>> {
+        let ex = &self.ast.exprs;
+        let pack_pos: Vec<usize> = pat_args
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &p)| {
+                (ex.get(self.strip_parens_only(p)).kind() == ExprKind::PackExpansionExpr)
+                    .then_some(i)
+            })
+            .collect();
+        match pack_pos.as_slice() {
+            [] => {
+                if pat_args.len() != conc_args.len() {
+                    return None;
+                }
+                Some(pat_args.iter().copied().zip(conc_args.iter().copied()).collect())
+            }
+            &[idx] => {
+                let prefix = idx;
+                let suffix = pat_args.len() - idx - 1;
+                if conc_args.len() < prefix + suffix {
+                    return None;
+                }
+                let pack_pat = ex.operand(self.strip_parens_only(pat_args[idx]));
+                let mut out = Vec::with_capacity(conc_args.len());
+                for i in 0..prefix {
+                    out.push((pat_args[i], conc_args[i]));
+                }
+                for &ca in &conc_args[prefix..conc_args.len() - suffix] {
+                    out.push((pack_pat, ca));
+                }
+                for i in 0..suffix {
+                    out.push((pat_args[idx + 1 + i], conc_args[conc_args.len() - suffix + i]));
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_r2_scalar_arg_type(&self, ty: QualType) -> bool {
+        use kiln_ast::types::BuiltinType;
+        let types = &self.ast.types;
+        let stripped = types.canonical(self.strip_ref_and_sugar_for_inert(ty));
+        if types.is_arithmetic(stripped) {
+            return true;
+        }
+        match types.view(stripped.ty()) {
+            TypeView::Builtin(BuiltinType::NullPtr) => true,
+            TypeView::Pointer(pt) => {
+                let pc = types.canonical(pt);
+                types.is_arithmetic(pc)
+                    || matches!(types.view(pc.ty()), TypeView::Builtin(BuiltinType::Void))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_r2_argument(&self, pat: ExprId, conc: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        let mut cur = conc;
+        for step in 0..=32 {
+            if step == 32 || !self.is_r2_scalar_arg_type(ex.get(cur).ty()) {
+                return false;
+            }
+            match ex.get(cur).kind() {
+                ExprKind::ParenExpr => cur = ex.operand(cur),
+                ExprKind::ImplicitCastExpr => {
+                    if !is_safe_builtin_cast(ex.cast_kind(cur), false) {
+                        return false;
+                    }
+                    cur = ex.operand(cur);
+                }
+                ExprKind::IntegerLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CharacterLiteral
+                | ExprKind::FloatingLiteral
+                | ExprKind::CXXNullPtrLiteralExpr => {
+                    return matches!(
+                        ex.get(self.strip_parens_only(pat)).kind(),
+                        ExprKind::IntegerLiteral
+                            | ExprKind::CXXBoolLiteralExpr
+                            | ExprKind::CharacterLiteral
+                            | ExprKind::FloatingLiteral
+                            | ExprKind::CXXNullPtrLiteralExpr
+                    );
+                }
+                ExprKind::CallExpr => return self.is_declval_shaped(pat, cur),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Declval-shaped call predicate (WP-4996 design §4): zero-arg direct call
+    /// to an implicit instantiation `g` of a single namespace-scope function
+    /// template `G` (verified across every lookup result in the pattern's
+    /// `UnresolvedLookupExpr`), zero parameters and no ellipsis, one inert
+    /// type argument `X` whose call type and value category equal `X&&` after
+    /// reference collapsing, with `exc_spec_is_fixed(g)`.
+    fn is_declval_shaped(&self, pat: ExprId, conc: ExprId) -> bool {
+        use kiln_ast::expr::ValueCategory;
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let pat = self.strip_parens_only(pat);
+        let conc = self.strip_parens_only(conc);
+        if ex.get(pat).kind() != ExprKind::CallExpr
+            || ex.get(conc).kind() != ExprKind::CallExpr
+            || ast.lists.iter::<ExprId>(ex.call_args(pat)).next().is_some()
+            || ast.lists.iter::<ExprId>(ex.call_args(conc)).next().is_some()
+        {
+            return false;
+        }
+        let conc_callee = self.strip_fn_ptr_decay(ex.callee(conc));
+        if ex.get(conc_callee).kind() != ExprKind::DeclRefExpr {
+            return false;
+        }
+        let g = ex.decl(conc_callee);
+        let Some((_, info)) = ast.spec_info(g) else { return false };
+        if info.kind != SpecKind::ImplicitInstantiation
+            || self.kind_of(info.template) != DeclKind::FunctionTemplate
+        {
+            return false;
+        }
+        let g_tmpl = ast.first(info.template);
+        let Some(tmpl_ctx) = ast.decls.get(info.template).ctx() else { return false };
+        if !matches!(
+            self.kind_of(tmpl_ctx),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        ) {
+            return false;
+        }
+        let Some(g_ty) = ast.decls.get(g).ty() else { return false };
+        let Some(g_proto) = ast.types.proto(g_ty) else { return false };
+        if g_proto.num_params() != 0 || g_proto.variadic() {
+            return false;
+        }
+        let conc_targs = ast.types.args(info.args);
+        if conc_targs.len() != 1 {
+            return false;
+        }
+        let ArgView::Type(x_ty) = conc_targs[0].view() else { return false };
+        let pat_callee = self.strip_parens_only(ex.callee(pat));
+        let pat_targs = match ex.get(pat_callee).kind() {
+            ExprKind::UnresolvedLookupExpr => {
+                if let Some(q) = ast.templates.expr_nns.get(pat_callee).copied()
+                    && !self.is_namespace_only_nns(q, 0)
+                {
+                    return false;
+                }
+                let mut saw_any = false;
+                for d in ast.unresolved_decls(pat_callee) {
+                    if self.kind_of(d) != DeclKind::FunctionTemplate || ast.first(d) != g_tmpl {
+                        return false;
+                    }
+                    saw_any = true;
+                }
+                if !saw_any {
+                    return false;
+                }
+                ast.templates.expr_targs.get(pat_callee).copied()
+            }
+            ExprKind::DeclRefExpr => {
+                let d = ex.decl(pat_callee);
+                let matches_g = ast.first(d) == ast.first(g)
+                    || ast.spec_info(d).is_some_and(|(_, i)| ast.first(i.template) == g_tmpl);
+                if !matches_g {
+                    return false;
+                }
+                let extra = ex.decl_ref_extra(pat_callee);
+                if let Some(q) = extra.and_then(|x| x.qualifier)
+                    && !self.is_namespace_only_nns(q, 0)
+                {
+                    return false;
+                }
+                extra.and_then(|x| x.template_args)
+            }
+            _ => return false,
+        };
+        let Some(pat_targs) = pat_targs else { return false };
+        let pat_targs = ast.types.args(pat_targs);
+        if pat_targs.len() != 1 {
+            return false;
+        }
+        let ArgView::Type(pat_x) = pat_targs[0].view() else { return false };
+        if !self.inert_type(pat_x, (&[], None), false, 0) {
+            return false;
+        }
+        let x_canon = ast.types.canonical(x_ty);
+        let (want_ty, want_vc) = match ast.types.view(x_canon.ty()) {
+            TypeView::LValueRef(inner) => (ast.types.canonical(inner), ValueCategory::LValue),
+            TypeView::RValueRef(inner) => (ast.types.canonical(inner), ValueCategory::XValue),
+            _ => (x_canon, ValueCategory::XValue),
+        };
+        let node = ex.get(conc);
+        ast.types.canonical(node.ty()) == want_ty
+            && node.value_category() == want_vc
+            && self.exc_spec_is_fixed(g)
+    }
+
     /// Canonical `(template, args)` identity for a `SubstKind::BaseClause` key
     /// of concrete class instantiation `spec` (primary/partial class template
     /// specialization, member class template specialization, or depth-0 member
@@ -4629,8 +6691,8 @@ impl Sema<'_, '_> {
         if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
             return Err(());
         }
-        if depth > 0 && self.accepted_partial_has_miss(class) {
-            return Err(());
+        if depth > 0 {
+            self.collect_accepted_partial_delegation(class, out)?;
         }
         let mut needs_key = false;
         let mut cur = class;
@@ -4827,7 +6889,7 @@ impl Sema<'_, '_> {
             ArgView::Value { .. } => true,
             ArgView::Expr { expr, .. } => {
                 !self.expr_is_value_dependent(expr)
-                    || self.is_pure_dependent_value_expr(expr, None, None, depth + 1)
+                    || self.is_pure_dependent_value_expr(expr, None, None, depth + 1, None)
             }
             ArgView::Pack(inner) => self
                 .ast
@@ -5112,7 +7174,7 @@ impl Sema<'_, '_> {
             if self.ast.redecls_of(pattern).any(|d| {
                 decls.var(d).and_then(|v| v.init).is_some_and(|init| {
                     self.expr_is_value_dependent(init)
-                        && !self.is_pure_dependent_value_expr(init, concrete, None, 0)
+                        && !self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
                 }) || self.has_dependent_enumerator_value(d)
             }) {
                 return true;
@@ -5446,6 +7508,10 @@ impl Sema<'_, '_> {
                         })
                 });
                 omit_parent_edge = withheld && account.unaccounted == 0 && !drops_unmirrored_bound;
+            } else if matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
+                && account.unaccounted != 0
+            {
+                withheld = true;
             }
             if !withheld && !shadow_replay {
                 key = self.commit_recorded_key(s, outcome, &account, None);
@@ -5498,10 +7564,36 @@ impl Sema<'_, '_> {
                 _ => None,
             })
             .collect();
-        s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
+        let mut delegs = Vec::new();
+        for expr in evaluated {
+            if matches!(
+                self.ast.exprs.get(expr).kind(),
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr
+            ) {
+                let d = self.ast.exprs.decl(expr);
+                if s.rows.iter().any(|r| r.entity == Some(d)) {
+                    continue;
+                }
+            }
+            let linked = match self.ast.exprs.get(expr).kind() {
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => {
+                    self.callee_decl(expr).and_then(|f| self.collect_constexpr_body_delegation(f))
+                }
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    self.collect_var_init_delegation(self.ast.exprs.decl(expr))
+                }
+                _ => None,
+            };
+            if let Some(d) = linked {
+                delegs.push(d);
+            } else {
+                s.misses = s.misses.saturating_add(1);
+            }
+        }
         let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
         cache.sync(self.ast.templates.partial_count());
-        let mut delegs = Vec::new();
         for row in &s.rows {
             if let Some(d) = row.entity {
                 let before = delegs.len();
@@ -5521,14 +7613,6 @@ impl Sema<'_, '_> {
             if !s.delegations.contains(&d) {
                 s.delegations.push(d);
             }
-        }
-        if s.misses == 0
-            && s.rows.iter().any(|row| {
-                row.entity
-                    .is_some_and(|d| self.binding_uses_incomplete_partial(d, row.naming_class))
-            })
-        {
-            s.misses = 1;
         }
     }
 
@@ -6286,8 +8370,8 @@ impl Sema<'_, '_> {
 
     /// The rejected deduction's evidence cannot commit with its own key.
     /// Charge its caller once unless another miss already reached that key.
-    /// A `BaseClause` caller passes the miss on to its own caller
-    /// ([`Self::base_clause_caller_mark`]).
+    /// A `BaseClause`, `VarInit` or `ConstexprBody` caller passes the miss
+    /// on to its own caller ([`Self::nested_key_caller_mark`]).
     pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
         let Some(mark) = mark else { return };
         let id = KeyScopeId(mark.index);
@@ -6296,23 +8380,25 @@ impl Sema<'_, '_> {
             if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
                 scope.misses = scope.misses.saturating_add(1);
                 self.capture_inst_caller_event(id, CallerEvent::Miss);
-                if let Some(outer) = self.base_clause_caller_mark(id) {
+                if let Some(outer) = self.nested_key_caller_mark(id) {
                     self.note_rejected_deduction_miss(Some(outer));
                 }
             }
         }
     }
 
-    /// For a `BaseClause` scope `id`, the key that receives the attempt events
-    /// of its base-clause substitution as well (§18.9.3, WP-4987): the caller
-    /// [`Self::deduction_caller_mark`] finds when `id` is not open, the key
-    /// whose substitution required the class. The base-clause key records the
-    /// events too, but the caller's answer depends on them all the same, so it
-    /// receives them as it did before base-clause keys existed; a reuse of the
-    /// class then gives its caller the same events. `None` for other kinds.
-    fn base_clause_caller_mark(&self, id: KeyScopeId) -> Option<KeyScopeMark> {
+    /// For a `BaseClause`, `VarInit` or `ConstexprBody` scope `id`, the key
+    /// that receives the attempt events of its substitution as well (§18.9.3,
+    /// WP-4987): the caller [`Self::deduction_caller_mark`] finds when `id` is
+    /// not open, the key whose substitution required the class, variable
+    /// initializer or constexpr body. The inner key records the events too,
+    /// but the caller's answer depends on them all the same, so it receives
+    /// them as it did before those keys existed (WP-4986, WP-4996); a reuse of
+    /// the entity then gives its caller the same events. `None` for other kinds.
+    fn nested_key_caller_mark(&self, id: KeyScopeId) -> Option<KeyScopeMark> {
         let s = self.key_scopes.scopes.get(id.0 as usize)?;
-        if s.kind != SubstKind::BaseClause {
+        if !matches!(s.kind, SubstKind::BaseClause | SubstKind::VarInit | SubstKind::ConstexprBody)
+        {
             return None;
         }
         let (index, _) =
@@ -6347,7 +8433,7 @@ impl Sema<'_, '_> {
         let Some(mark) = mark else { return };
         let id = KeyScopeId(mark.index);
         if self.give_attempt_edge(mark, kind, template, args, extra)
-            && let Some(outer) = self.base_clause_caller_mark(id)
+            && let Some(outer) = self.nested_key_caller_mark(id)
         {
             self.note_attempt_edge(Some(outer), kind, template, args, extra);
         }
@@ -6452,7 +8538,7 @@ impl Sema<'_, '_> {
                 }
             }
             // A base-clause key's caller receives them too, once.
-            let Some(outer) = self.base_clause_caller_mark(caller) else { break };
+            let Some(outer) = self.nested_key_caller_mark(caller) else { break };
             mark = outer;
         }
     }

@@ -3193,7 +3193,9 @@ impl Sema<'_, '_> {
             // `MarkFunctionReferenced`); if its pattern is not defined
             // yet, it is retried at end of TU (and stays undefined for
             // constant evaluation, spec/sema-templates.md §4.11).
+            self.key_scopes.constexpr_eval_instantiations += 1;
             self.instantiate_function_definition(f, loc);
+            self.key_scopes.constexpr_eval_instantiations -= 1;
             if self.ast.definition(f).is_none() {
                 self.queue_or_defer_instantiation(f, loc);
             }
@@ -3366,7 +3368,39 @@ impl Substituter<'_, '_, '_> {
             // as the parser's would be (spec/sema-class.md §4.9).
             inits_failed = sub.ctor_initializer(f, pdef);
         }
+        let constexpr_body_key_scope = if sub.sema.key_scopes.constexpr_eval_instantiations != 0
+            && sub.sema.ast.written_refs.subst_keys_on()
+            && sub.sema.inst.stack.frames.last().is_some_and(|fr| {
+                fr.key_scope == 0 && fr.entity == f && fr.kind == FrameKind::MemberFunction
+            })
+            && sub
+                .sema
+                .ast
+                .written_refs
+                .has_subst_region_for(pdef, kiln_ast::written_refs::SubstKind::ConstexprBody)
+            && sub.sema.body_may_need_dependent_lookup(body)
+            && let Some((template, args)) = sub.sema.constexpr_body_key_identity(f)
+        {
+            sub.sema.key_scope_open_with_region(
+                kiln_ast::written_refs::SubstKind::ConstexprBody,
+                template,
+                pdef,
+                args,
+                0,
+                None,
+            )
+        } else {
+            None
+        };
         let b = sub.body(body);
+        if let Some(ks) = constexpr_body_key_scope {
+            sub.sema.close_constexpr_body_scope(ks, body, b);
+            sub.sema.key_scope_close_as(
+                ks,
+                true,
+                kiln_ast::written_refs::SubstOutcome::Substituted,
+            );
+        }
         let discarded = std::mem::take(&mut sub.discarded);
         sub.sema.mark_template_arg_uses(pdef, &discarded);
         // After the body: a deduced return type is known

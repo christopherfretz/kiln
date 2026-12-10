@@ -388,10 +388,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// locations where a `_Pragma` ran or a `__COUNTER__` expanded) so
 /// `SourceManager::editable_range` and `editable_file_range` refuse spans
 /// taking them in across PCH snapshot restores too.
-/// Version 298 (WP-4987) carries `subst_inst_caller_events` (the attempt
+/// Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys and
+/// `RegionPart::{VarInit, ConstexprBody}` spans.
+/// Version 299 (WP-4987) carries `subst_inst_caller_events` (the attempt
 /// events each instantiation gave its caller, by entity and reach) in
 /// written references.
-pub(crate) const FORMAT_VERSION: u32 = 298;
+pub(crate) const FORMAT_VERSION: u32 = 299;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -579,7 +581,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "13";
+const SATISFACTION_KEY_POLICY: &str = "14";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
@@ -3016,5 +3018,155 @@ int g = a + b;
         let restored = query(&sm, rec);
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// spec/pp.md "Written ranges" (WP-5023): `PpRecord::body_tokens` on
+    /// macros defined in a real `.pch` prefix agrees byte-for-byte with an
+    /// equivalent `-include` compile.
+    fn query_body_tokens(
+        sm: &SourceManager,
+        interner: &kiln_lex::Interner,
+        rec: &kiln_pp::PpRecord,
+        cases: &[(&str, u32, u32, &str)],
+    ) -> Vec<(bool, u32, u32, u32, u32)> {
+        use kiln_pp::{DefIx, Place};
+        cases
+            .iter()
+            .map(|&(name, first, last, want)| {
+                let def = rec
+                    .defs()
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, d)| interner.as_str(d.def.name()) == name)
+                    .map_or_else(|| panic!("missing macro {name}"), |(i, _)| DefIx::from_index(i));
+                let w = rec.body_tokens(sm, def, first, last).expect("body_tokens");
+                assert_eq!(w.place, Place::Body { def, toks: (first, last) });
+                assert_eq!(&sm.text(w.file)[w.lo as usize..w.hi as usize], want);
+                (sm.file_name(w.file).ends_with("h.h"), w.lo, w.hi, first, last)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn body_tokens_survives_real_pch_restore() {
+        use super::Capture;
+        use crate::SharedWriter;
+
+        let d = std::env::temp_dir()
+            .join(format!("kiln-wp5023-pch-body-tokens-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let header = concat!(
+            "#define H_OBJ lib::val\n",
+            "#define H_CONT(x) lib::\\\n",
+            "  X86::x\n",
+            "#define H_PASTE(e) lib::FEATURE_##e\n",
+            "#define H_STR(x) #x\n",
+        );
+        let source = "namespace lib { constexpr int val = 1; constexpr int FEATURE_AVX = 3; namespace X86 { constexpr int FEATURE_AVX = 2; } }\nint a = H_OBJ;\nint b = H_CONT(FEATURE_AVX);\nint c = H_PASTE(AVX);\nconst char *s = H_STR(ok);\n";
+        let (h_path, pch_path, use_path) = (d.join("h.h"), d.join("h.pch"), d.join("use.cpp"));
+        std::fs::write(&h_path, header).unwrap();
+        std::fs::write(&use_path, source).unwrap();
+        let (h_s, pch_s, use_s) = (
+            h_path.to_str().unwrap().to_owned(),
+            pch_path.to_str().unwrap().to_owned(),
+            use_path.to_str().unwrap().to_owned(),
+        );
+        let cases = [
+            ("H_OBJ", 0u32, 2u32, "lib::val"),
+            ("H_CONT", 0, 4, "lib::\\\n  X86::x"),
+            ("H_PASTE", 0, 2, "lib::FEATURE_"),
+            ("H_PASTE", 0, 4, "lib::FEATURE_##e"),
+            ("H_STR", 0, 1, "#x"),
+        ];
+
+        let fo = crate::front_end::FrontEndOptions {
+            pp_record: true,
+            pch_probe: false,
+            ..Default::default()
+        };
+        let cl: Vec<String> =
+            ["-std=c++20", "-fsyntax-only", "-include", &h_s, &use_s].map(String::from).into();
+        let live = crate::front_end::run_front_end("kiln++", &cl, fo, |fe| {
+            query_body_tokens(fe.sm, fe.interner, fe.pp.record().expect("recording is on"), &cases)
+        })
+        .unwrap();
+        assert_eq!(live.errors, 0);
+        let live = live.value.unwrap();
+
+        let prod_err = Capture::default();
+        let prod_rc = crate::run_as(
+            "kiln++",
+            &["-std=c++20", "-fkiln-pp-record", "-x", "c++-header", &h_s, "-o", &pch_s]
+                .map(String::from),
+            crate::Io {
+                stdout: Box::new(Capture::default()),
+                stderr: SharedWriter::new(prod_err.clone()),
+                stdin: Box::new(std::io::empty()),
+            },
+        );
+        assert_eq!(prod_rc, 0, "{}", prod_err.text());
+
+        let restored = restore_pch_body_tokens(&pch_s, &use_s, &cases);
+        assert_eq!(restored, live);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn restore_pch_body_tokens(
+        pch_s: &str,
+        use_s: &str,
+        cases: &[(&str, u32, u32, &str)],
+    ) -> Vec<(bool, u32, u32, u32, u32)> {
+        use super::{Capture, open};
+        use crate::SharedWriter;
+
+        let args = crate::args::Args::parse_as(
+            "kiln++",
+            &["-std=c++20", "-fkiln-pp-record", "-fsyntax-only", "-include-pch", pch_s, use_s]
+                .map(String::from),
+        );
+        let drv_sm = SourceManager::new();
+        let diag_opts = crate::diag_options(&args);
+        let err_cap = Capture::default();
+        let drv = crate::make_engine(&drv_sm, &diag_opts, SharedWriter::new(err_cap.clone()), None);
+        let tc = crate::toolchain_of(&args, &drv);
+        let std = crate::input_std(&args, crate::args::Lang::Cxx).unwrap();
+        let in_refs: Vec<&crate::args::Input> = args.inputs.iter().collect();
+        let args = crate::pch::consumer(
+            &args,
+            &tc,
+            &in_refs,
+            &diag_opts,
+            &SharedWriter::new(err_cap.clone()),
+        )
+        .expect("pch consumer")
+        .expect("pch args");
+        let snap = args.pch.snapshot_use.as_ref().expect("snapshot must match consumer flags");
+        let (sm, interner, mut restore) = open(snap).expect("open snapshot");
+        let mut engine =
+            crate::make_engine(&sm, &diag_opts, SharedWriter::new(err_cap.clone()), None);
+        engine.snap_restore(&mut restore.reader).expect("restore diag engine");
+        let sjob = crate::syntax_cmd::SyntaxJob(crate::pp_cmd::Job {
+            args: &args,
+            toolchain: &tc,
+            std,
+            path: use_s,
+            stdin_text: None,
+            diag_opts: &diag_opts,
+            stderr: SharedWriter::new(err_cap.clone()),
+            asm: false,
+        });
+        let inputs = sjob.0.pp_inputs(&sm, &engine).expect("pp inputs");
+        let target = sjob.target(&engine).expect("target");
+        let (sema, pp, _deps, popts) = sjob
+            .0
+            .restore_front(&sm, &engine, &interner, inputs, &mut restore, &target, || {
+                sjob.parse_options()
+            })
+            .expect("restore_front");
+        let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
+        query_body_tokens(&sm, &interner, pp.record().expect("recording"), cases)
     }
 }
