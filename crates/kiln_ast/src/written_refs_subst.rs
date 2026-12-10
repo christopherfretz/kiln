@@ -217,6 +217,18 @@ impl WrittenRefs {
         self.subst.regions.insert(decl, (start, len));
     }
 
+    /// Appends `span` to `decl`'s recorded region spans without overwriting
+    /// existing spans (e.g. `BaseClause` on a partial specialization that
+    /// already carries `Args` and `Constraint` spans; WP-4986).
+    pub fn append_subst_region(&mut self, decl: DeclId, span: RegionSpan) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let mut spans = self.subst_region_spans(decl).to_vec();
+        spans.push(span);
+        self.set_subst_region(decl, &spans);
+    }
+
     /// Removes any recorded region spans for `decl`, withholding its region
     /// (no account).
     pub fn clear_subst_region(&mut self, decl: DeclId) {
@@ -555,7 +567,11 @@ impl WrittenRefs {
                     if self.has_subst_region_for(first, d.kind) { first } else { return false }
                 }
             }
-            SubstKind::PartialMatch | SubstKind::Deduction => return false,
+            SubstKind::PartialMatch
+            | SubstKind::Deduction
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => return false,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -790,10 +806,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return false;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return false;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return false;
         }
         if place == SelectionPlace::Subst(key) {
@@ -851,10 +864,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.rejected_attempt_links.push((place, key, owner));
@@ -867,10 +877,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch)
+        if key.index() >= self.subst.keys.len()
             || place == SelectionPlace::Subst(key)
             || !self.is_selection_place_live(place)
         {
@@ -1039,10 +1046,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
@@ -1097,54 +1101,9 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let key = (entity, reach);
-        let events = self.subst.inst_caller_events.entry(key).or_default();
-        if let CallerEvent::Edge(d) = event {
-            const LINEAR_LIMIT: usize = 16;
-            if let Some(seen) = self.subst.inst_caller_edges.get_mut(&key) {
-                if !seen.insert(d) {
-                    return;
-                }
-            } else if events.len() >= LINEAR_LIMIT {
-                let mut seen: kiln_source::fx::FxHashSet<SubstDelegation> = events
-                    .iter()
-                    .filter_map(|e| match *e {
-                        CallerEvent::Edge(ed) => Some(ed),
-                        CallerEvent::Miss => None,
-                    })
-                    .collect();
-                let fresh = seen.insert(d);
-                self.subst.inst_caller_edges.insert(key, seen);
-                if !fresh {
-                    return;
-                }
-            } else if events.contains(&event) {
-                return;
-            }
-        }
-        events.push(event);
-    }
-
-    /// Appends a slice of already-deduplicated caller events (from another
-    /// `inst_caller_events` entry) to `(entity, reach)` (§18.9.3, WP-4999).
-    /// When the destination is empty, bulk-copies without hashing; otherwise
-    /// deduplicates each edge through [`Self::note_inst_caller_event`].
-    pub fn note_inst_caller_events_bulk(
-        &mut self,
-        entity: DeclId,
-        reach: InstReach,
-        events: &[CallerEvent],
-    ) {
-        if !self.subst_keys_on() || events.is_empty() {
-            return;
-        }
-        let dst = self.subst.inst_caller_events.entry((entity, reach)).or_default();
-        if dst.is_empty() {
-            dst.extend_from_slice(events);
-            return;
-        }
-        for &event in events {
-            self.note_inst_caller_event(entity, reach, event);
+        let events = self.subst.inst_caller_events.entry((entity, reach)).or_default();
+        if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
+            events.push(event);
         }
     }
 
@@ -1174,18 +1133,16 @@ impl WrittenRefs {
         self.subst.written_rows_under_declared_performer
     }
 
-    /// Marks `Deduction`/`PartialMatch` key `key` as `PLACE_INCOMPLETE` with
+    /// Marks key `key` (any kind; WP-4981) as `PLACE_INCOMPLETE` with
     /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
-    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
+    /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst
@@ -1206,11 +1163,16 @@ impl WrittenRefs {
     /// `UnrecordedSelection` check (a key whose linked places are all rows
     /// that record no selected function is flagged `UnrecordedSelection`,
     /// whereas linking any outcome-recording row clears `UnrecordedSelection`).
+    /// The derived check is the attempt kinds' (`Deduction`, `PartialMatch`)
+    /// only: another kind's places name where it was substituted, not a
+    /// selection (WP-4981).
     #[inline]
     pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
         let explicit = self.subst.key_place_incomplete.get(&key).copied();
         let places = self.subst_attempt_places(key);
-        if places.is_empty() {
+        if places.is_empty()
+            || !self.subst.keys.get(key.index()).is_some_and(|k| k.kind.is_selection_attempt())
+        {
             return explicit;
         }
         if places.iter().any(|&p| self.place_records_selection(p)) {
@@ -1234,10 +1196,7 @@ impl WrittenRefs {
     /// deterministic serialization.
     pub fn sorted_place_incomplete(&self) -> Vec<(SubstKeyId, PlaceIncomplete)> {
         let mut out = Vec::new();
-        for (idx, k) in self.subst.keys.iter().enumerate() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
+        for idx in 0..self.subst.keys.len() {
             let kid = SubstKeyId::from_index(idx);
             if let Some(reason) = self.subst_place_incomplete(kid) {
                 out.push((kid, reason));
@@ -1343,15 +1302,17 @@ impl WrittenRefs {
         }
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (§18.14.12, WP-4790).
+    /// The keys substituted at `place`, in O(1) (§18.14.12): the
+    /// `Deduction` and `PartialMatch` keys of candidates tried there
+    /// (WP-4790) and the `Alias`, `DefaultArg`, `Satisfaction` and
+    /// `NttpType` keys substituted or reused there (WP-4981).
     #[inline]
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.subst.attempts_by_place.get(&place).map_or(&[], SmallIds::as_slice)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (§18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// of any kind, in O(1) (§18.14.12, WP-4790, WP-4981).
     #[inline]
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
@@ -1419,9 +1380,6 @@ impl WrittenRefs {
                         CallerEvent::Miss => true,
                     })
             });
-            if !t.inst_caller_edges.is_empty() {
-                t.inst_caller_edges.retain(|k, _| t.inst_caller_events.contains_key(k));
-            }
         }
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
@@ -1810,22 +1768,9 @@ impl WrittenRefs {
         let t = &self.subst.inst_caller_events;
         let slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
         let event = size_of::<CallerEvent>() as u64;
-        let (live, res) =
-            t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
-                (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
-            });
-        let e = &self.subst.inst_caller_edges;
-        if e.is_empty() {
-            return (live, res);
-        }
-        let eslot = (size_of::<((DeclId, InstReach), kiln_source::fx::FxHashSet<SubstDelegation>)>()
-            as u64)
-            * 2;
-        let dslot = (size_of::<SubstDelegation>() as u64) * 2;
-        e.values().fold(
-            (live + e.len() as u64 * eslot, res + e.capacity() as u64 * eslot),
-            |(l, r), s| (l + s.len() as u64 * dslot, r + s.capacity() as u64 * dslot),
-        )
+        t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
+            (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
+        })
     }
 
     /// The memory rows `written_refs.subst.regions` (count: region spans) and
@@ -2474,6 +2419,9 @@ impl WrittenRefs {
             let mut unlinked_default = 0usize;
             let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
+            let mut unlinked_base = 0usize;
+            let mut unlinked_var_init = 0usize;
+            let mut unlinked_constexpr_body = 0usize;
             let mut committed_no_account_delegs = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
@@ -2489,6 +2437,9 @@ impl WrittenRefs {
                         SubstKind::DefaultArg => unlinked_default += 1,
                         SubstKind::NttpType => unlinked_nttp += 1,
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
+                        SubstKind::BaseClause => unlinked_base += 1,
+                        SubstKind::VarInit => unlinked_var_init += 1,
+                        SubstKind::ConstexprBody => unlinked_constexpr_body += 1,
                     }
                 }
             }
@@ -2541,7 +2492,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base} unlinked_var_init={unlinked_var_init} unlinked_constexpr_body={unlinked_constexpr_body}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -2602,14 +2553,21 @@ impl WrittenRefs {
         out
     }
 
+    /// `census-place-incomplete <reason> <n>` per reason over the attempt
+    /// kinds (`Deduction`, `PartialMatch`), then (WP-4981)
+    /// `census-subst-place-incomplete <kind> <reason> <n>` per other kind and
+    /// reason, kept apart so the attempt kinds' counts and ratchet stay as
+    /// they were.
     fn dump_place_incomplete_census(&self, out: &mut String) {
         let mut counts = [0u64; PlaceIncomplete::ALL.len()];
+        let mut other = [[0u64; PlaceIncomplete::ALL.len()]; SubstKind::ALL.len()];
         for (id, k) in self.subst_keys() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
             if let Some(reason) = self.subst_place_incomplete(id) {
-                counts[reason as usize] += 1;
+                if k.kind.is_selection_attempt() {
+                    counts[reason as usize] += 1;
+                } else if let Some(i) = SubstKind::ALL.iter().position(|&x| x == k.kind) {
+                    other[i][reason as usize] += 1;
+                }
             }
         }
         for reason in PlaceIncomplete::ALL {
@@ -2617,6 +2575,19 @@ impl WrittenRefs {
             if n != 0 {
                 let label = reason.reason_spelling().unwrap_or("unplaced");
                 let _ = writeln!(out, "census-place-incomplete {label} {n}");
+            }
+        }
+        for (kind, row) in SubstKind::ALL.into_iter().zip(&other) {
+            for reason in PlaceIncomplete::ALL {
+                let n = row[reason as usize];
+                if n != 0 {
+                    let label = reason.reason_spelling().unwrap_or("unplaced");
+                    let _ = writeln!(
+                        out,
+                        "census-subst-place-incomplete {} {label} {n}",
+                        kind.spelling()
+                    );
+                }
             }
         }
     }
@@ -3465,10 +3436,20 @@ mod tests {
             (7, RegionPart::ParamType),
             (8, RegionPart::Noexcept),
             (9, RegionPart::Explicit),
+            (10, RegionPart::BaseClause),
+            (11, RegionPart::VarInit),
+            (12, RegionPart::ConstexprBody),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(10), None);
+        assert_eq!(RegionPart::from_u8(13), None);
+        assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
+        assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
+        assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::VarInit.belongs_to(SubstKind::VarInit));
+        assert!(!RegionPart::VarInit.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::ConstexprBody.belongs_to(SubstKind::ConstexprBody));
+        assert!(!RegionPart::ConstexprBody.belongs_to(SubstKind::VarInit));
         for part in [
             RegionPart::ReturnType,
             RegionPart::ParamType,
@@ -3624,8 +3605,8 @@ mod tests {
         let link = |t: &mut WrittenRefs, place, key, owner| {
             t.link_attempt(place, key, owner, |d| d, |_| None)
         };
-        // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
-        assert!(!link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        // An out-of-range target is ignored; self-link is ignored.
+        assert!(!link(&mut t, w_place0, SubstKeyId::from_index(99), AttemptOwner::Unit));
         assert!(!link(
             &mut t,
             SelectionPlace::Subst(ded_kept),
@@ -3763,6 +3744,17 @@ mod tests {
         let mut places = t.subst_attempt_places(ded_kept_remapped).to_vec();
         places.sort_unstable();
         assert_eq!(places, vec![w_place0, SelectionPlace::Subst(alias), se0]);
+
+        // WP-4981: a key of another kind links too, both ways, and derives
+        // no `UnrecordedSelection` from a row that records no selection.
+        assert!(link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        assert_eq!(t.subst_attempt_places(alias), &[w_place0]);
+        assert!(t.subst_attempts_at(w_place0).contains(&alias));
+        assert_eq!(t.subst_place_incomplete(alias), None);
+        t.note_place_incomplete(alias, PlaceIncomplete::ClassDefinition);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::ClassDefinition));
+        t.note_place_incomplete(alias, PlaceIncomplete::UnsweptSpecReplay);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::UnsweptSpecReplay));
     }
 
     /// WP-4790 §2.3 & Case 19: `WrittenRefs::link_attempt` enforces the home

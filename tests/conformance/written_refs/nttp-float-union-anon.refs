@@ -39,36 +39,36 @@
 30:31-30:35  expr  'sink' -> sink<float>@29:25 found=sink@29:25 spec=ei<1e0f>@30:24 adl-ns= routes=ord(::->sink@29:25)
 30:31-30:35  expr  'sink' -> sink<long double>@29:25 found=sink@29:25 spec=ei<1e0L>@30:24 adl-ns= routes=ord(::->sink@29:25)
 30:36-30:37  expr  'V' -> V@30:16 in=ei@30:24
-31:15-31:17  spec-target  'ei' -> ei@30:24 in=(tu)
-32:15-32:17  spec-target  'ei' -> ei@30:24 in=(tu)
-33:15-33:17  spec-target  'ei' -> ei@30:24 in=(tu)
-34:15-34:17  spec-target  'ei' -> ei@30:24 in=(tu)
-35:15-35:17  spec-target  'ei' -> ei@30:24 in=(tu)
-36:15-36:17  spec-target  'ei' -> ei@30:24 in=(tu)
-37:15-37:17  spec-target  'ei' -> ei@30:24 in=(tu)
-38:18-38:31  expr  '__builtin_inf' -> __builtin_inf@38:18 in=(tu) how=builtin routes=none
-38:15-38:17  spec-target  'ei' -> ei@30:24 in=(tu)
-39:18-39:32  expr  '__builtin_inff' -> __builtin_inff@39:18 in=(tu) how=builtin routes=none
-39:15-39:17  spec-target  'ei' -> ei@30:24 in=(tu)
-40:18-40:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=(tu) how=builtin routes=none
-40:15-40:17  spec-target  'ei' -> ei@30:24 in=(tu)
-41:18-41:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=(tu) how=builtin routes=none
-41:15-41:17  spec-target  'ei' -> ei@30:24 in=(tu)
-42:18-42:19  type  'F' -> F@8:8 in=(tu)
-42:15-42:17  spec-target  'ei' -> ei@30:24 in=(tu)
-43:18-43:19  type  'F' -> F@8:8 in=(tu)
-43:15-43:17  spec-target  'ei' -> ei@30:24 in=(tu)
-44:18-44:19  type  'U' -> U@9:7 in=(tu)
-44:15-44:17  spec-target  'ei' -> ei@30:24 in=(tu)
-45:18-45:19  type  'U' -> U@9:7 in=(tu)
-45:15-45:17  spec-target  'ei' -> ei@30:24 in=(tu)
-46:18-46:19  type  'U' -> U@9:7 in=(tu)
-46:15-46:17  spec-target  'ei' -> ei@30:24 in=(tu)
-47:18-47:19  type  'U' -> U@9:7 in=(tu)
-47:15-47:17  spec-target  'ei' -> ei@30:24 in=(tu)
-48:18-48:20  type  'U2' -> U2@19:7 in=(tu)
-48:15-48:17  spec-target  'ei' -> ei@30:24 in=(tu)
-49:18-49:20  type  'U2' -> U2@19:7 in=(tu)
-49:15-49:17  spec-target  'ei' -> ei@30:24 in=(tu)
-50:18-50:20  type  'U2' -> U2@19:7 in=(tu)
-50:15-50:17  spec-target  'ei' -> ei@30:24 in=(tu)
+31:15-31:17  spec-target  'ei' -> ei@30:24 in=ei<1e0>@30:24
+32:15-32:17  spec-target  'ei' -> ei@30:24 in=ei<1.0000000000000002e0>@30:24
+33:15-33:17  spec-target  'ei' -> ei@30:24 in=ei<1e0f>@30:24
+34:15-34:17  spec-target  'ei' -> ei@30:24 in=ei<1.0000001e0f>@30:24
+35:15-35:17  spec-target  'ei' -> ei@30:24 in=ei<1e0L>@30:24
+36:15-36:17  spec-target  'ei' -> ei@30:24 in=ei<0e0>@30:24
+37:15-37:17  spec-target  'ei' -> ei@30:24 in=ei<-0e0>@30:24
+38:18-38:31  expr  '__builtin_inf' -> __builtin_inf@38:18 in=ei<inf>@30:24 how=builtin routes=none
+38:15-38:17  spec-target  'ei' -> ei@30:24 in=ei<inf>@30:24
+39:18-39:32  expr  '__builtin_inff' -> __builtin_inff@39:18 in=ei<(float)inf>@30:24 how=builtin routes=none
+39:15-39:17  spec-target  'ei' -> ei@30:24 in=ei<(float)inf>@30:24
+40:18-40:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=ei<nan>@30:24 how=builtin routes=none
+40:15-40:17  spec-target  'ei' -> ei@30:24 in=ei<nan>@30:24
+41:18-41:31  expr  '__builtin_nan' -> __builtin_nan@40:18 in=ei<nan(0x1)>@30:24 how=builtin routes=none
+41:15-41:17  spec-target  'ei' -> ei@30:24 in=ei<nan(0x1)>@30:24
+42:18-42:19  type  'F' -> F@8:8 in=ei<F{1e-1}>@30:24
+42:15-42:17  spec-target  'ei' -> ei@30:24 in=ei<F{1e-1}>@30:24
+43:18-43:19  type  'F' -> F@8:8 in=ei<F{1.0000000000000002e-1}>@30:24
+43:15-43:17  spec-target  'ei' -> ei@30:24 in=ei<F{1.0000000000000002e-1}>@30:24
+44:18-44:19  type  'U' -> U@9:7 in=ei<U{.<anon 0> = {1, 0}}>@30:24
+44:15-44:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 0> = {1, 0}}>@30:24
+45:18-45:19  type  'U' -> U@9:7 in=ei<U{.<anon 1> = {1, 0}}>@30:24
+45:15-45:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 1> = {1, 0}}>@30:24
+46:18-46:19  type  'U' -> U@9:7 in=ei<U{.<anon 2> = {1, 0}}>@30:24
+46:15-46:17  spec-target  'ei' -> ei@30:24 in=ei<U{.<anon 2> = {1, 0}}>@30:24
+47:18-47:19  type  'U' -> U@9:7 in=ei<U{.named = 1}>@30:24
+47:15-47:17  spec-target  'ei' -> ei@30:24 in=ei<U{.named = 1}>@30:24
+48:18-48:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24
+48:15-48:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.<anon 0> = {.<anon 0> = {1}}}>@30:24
+49:18-49:20  type  'U2' -> U2@19:7 in=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24
+49:15-49:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.<anon 0> = {.<anon 1> = {1}}}>@30:24
+50:18-50:20  type  'U2' -> U2@19:7 in=ei<U2{.z = 1}>@30:24
+50:15-50:17  spec-target  'ei' -> ei@30:24 in=ei<U2{.z = 1}>@30:24

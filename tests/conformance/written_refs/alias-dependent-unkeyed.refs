@@ -31,6 +31,9 @@
 41:14-41:19  type  'Fixed' -> Fixed@10:8 in=W::second@41:21
 41:3-41:10  template  'Waiting' -> Waiting@38:34 in=W::second@41:21
 keys  key=alias:A@17:34<type-parameter-0-0, Fixed> rows=1 unaccounted=0
+keys  key=alias:A@17:34<type-parameter-0-0, Fixed> place=written:template@19:3
+keys  key=alias:A@17:34<type-parameter-0-0, Fixed> place=written:template@20:35
 keys  key=alias:A@17:34<type-parameter-0-0, Fixed> root[0]=long
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> rows=1 unaccounted=0
+keys  key=alias:Select@33:7<false, type-parameter-0-0, int> place=written:template@34:31
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> root[0]=long

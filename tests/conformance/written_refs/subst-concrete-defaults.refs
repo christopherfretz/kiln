@@ -90,18 +90,26 @@
 36:25-36:36  type  'NonConstant' -> NonConstant@30:8 in=static_assert@36:1
 36:16-36:24  expr  'HasValue' -> HasValue@33:48 found=HasValue@33:48 in=static_assert@36:1
 keys  key=default:Alias@21:57<n1::A>#1 rows=2 unaccounted=0
+keys  key=default:Alias@21:57<n1::A>#1 place=written:template@22:1
 keys  key=default:Alias@21:57<n1::A>#1 root[0]=decltype(f(mk<n1::A>()))
 keys  key=default:DD@12:58<n1::A>#1 rows=2 unaccounted=0
+keys  key=default:DD@12:58<n1::A>#1 place=written:template@13:1
+keys  key=default:DD@12:58<n1::A>#1 place=written:template@16:1
 keys  key=default:DD@12:58<n1::A>#1 root[0]=decltype(f(mk<n1::A>()))
 keys  key=default:DD@12:58<n1::D>#1 rows=2 unaccounted=0
+keys  key=default:DD@12:58<n1::D>#1 place=written:template@14:1
 keys  key=default:DD@12:58<n1::D>#1 root[0]=decltype(f(mk<n1::D>()))
 keys  key=default:DD@12:58<n2::C>#1 rows=2 unaccounted=0
+keys  key=default:DD@12:58<n2::C>#1 place=written:template@15:1
 keys  key=default:DD@12:58<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=default:Value@31:44<Constant>#1 rows=1 unaccounted=0
+keys  key=default:Value@31:44<Constant>#1 place=subst:partial:HasValue@34:34<Constant, void>
 keys  key=default:Value@31:44<Constant>#1 root[0]=2
 keys  key=default:Value@31:44<NonConstant>#1 rows=1 unaccounted=0 failed
 keys  key=default:Value@31:44<NonConstant>#1 fail=sema_expr_not_cce
+keys  key=default:Value@31:44<NonConstant>#1 place=subst:partial:HasValue@34:34<NonConstant, void>
 keys  key=default:Variable@19:65<n2::C>#1 rows=2 unaccounted=0
+keys  key=default:Variable@19:65<n2::C>#1 place=written:expr@20:15
 keys  key=default:Variable@19:65<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=partial:HasValue@34:34<Constant, void> rows=0 unaccounted=0
 keys  key=partial:HasValue@34:34<Constant, void> place=written:expr@35:15

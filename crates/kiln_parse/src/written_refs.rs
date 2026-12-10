@@ -8,6 +8,7 @@
 use kiln_ast::decl::{DeclKind, FriendTarget};
 use kiln_ast::written_refs::{RefMark, RefQualifier, RefRole, WrittenRefId};
 use kiln_ast::{DeclId, QualType};
+use kiln_sema::MeasuredName;
 use kiln_sema::declspec::{Declarator, SpecialName};
 use kiln_source::{Loc, Span};
 
@@ -15,11 +16,15 @@ use crate::parser::{PExpr, Parser};
 
 impl Parser<'_, '_> {
     /// The name being parsed began at `lo` and ended at the last token
-    /// consumed, after qualifier `q`.
+    /// consumed, after qualifier `q`. It is measured now, while its
+    /// tokens are the newest consumed: the entry is made once the
+    /// expression is built, after a template argument list that may be
+    /// long (`d::operator^<T>`, spec/ast.md §18.2.1, WP-4973).
     #[inline]
     pub(crate) fn note_wname(&mut self, lo: Loc, q: RefQualifier) {
         if self.s.records_written_refs() {
-            self.wname = Some((Span::new(lo, self.prev_end()), q, Loc::INVALID));
+            let at = self.s.measure_written_name(Span::new(lo, self.prev_end()));
+            self.wname = Some((at, q, Loc::INVALID));
         }
     }
 
@@ -27,7 +32,8 @@ impl Parser<'_, '_> {
     /// whose `~` is at `tilde` and class name at `lo` (spec/ast.md §18.11.2).
     pub(crate) fn note_wname_dtor(&mut self, tilde: Loc, lo: Loc, q: RefQualifier) {
         if self.s.records_written_refs() {
-            self.wname = Some((Span::new(lo, self.prev_end()), q, tilde));
+            let at = self.s.measure_written_name(Span::new(lo, self.prev_end()));
+            self.wname = Some((at, q, tilde));
         }
     }
 
@@ -73,13 +79,13 @@ impl Parser<'_, '_> {
         let role = self.wname_role.take().unwrap_or(role);
         let attempts = std::mem::replace(&mut self.wname_attempts, outer_attempts);
         let mut recorded = None;
-        if let Some((range, q, tilde)) = self.wname.take()
-            && let Some(id) = self.s.note_written_name(r, range, role, q, member)
+        if let Some((at, q, tilde)) = self.wname.take()
+            && let Some(id) = self.s.note_written_name(r, at, role, q, member)
         {
-            recorded = Some((id, range.lo));
+            recorded = Some((id, at.written.lo));
             if tilde.is_valid() {
                 self.s.ast.written_refs.set_tilde(id, tilde);
-                self.s.note_written_dtor_type(r, id, range, q, tilde);
+                self.s.note_written_dtor_type(r, id, at, q, tilde);
             }
         }
         if !attempts.is_empty() {
@@ -229,6 +235,15 @@ impl Parser<'_, '_> {
                 None => return None,
             },
         };
+        // A name of more than one token (an operator-function-id,
+        // literal-operator-id or conversion-function-id) as measured when
+        // the parser finished it, before the parameters and body
+        // (spec/ast.md §18.2.1, WP-4973); one token is measured from its
+        // text, wherever the window is.
+        let range = match d.id_written {
+            Some(w) if w.written == range => w,
+            _ => self.s.measure_written_name(range),
+        };
         // The `~` of a destructor's declarator-id (§18.11.2).
         let tilde = match d.special {
             Some((SpecialName::Destructor(_), l)) if d.dtor_name.is_valid() => Some(l),
@@ -239,7 +254,7 @@ impl Parser<'_, '_> {
         // An explicit instantiation declares nothing; sema says what it
         // named ([temp.explicit]/3).
         if let Some(t) = self.s.ast.written_refs.take_inst_target(d.name_loc()).or(instantiation) {
-            let id = self.s.note_written_decl_name(
+            let id = self.s.note_written_decl_name_at(
                 range,
                 Some(t),
                 RefRole::SpecTarget,
@@ -250,16 +265,16 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_declared(id, declared);
             }
             self.note_decl_tilde(id, tilde);
-            return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
+            return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.written.lo));
         }
         let Some(decl) = decl else {
             // A qualified declarator-id that named nothing (diagnosed).
             if qualified && !d.dropped {
                 let dep = d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
                 let id =
-                    self.s.note_written_decl_name(range, None, RefRole::Redecl, d.id_link, dep);
+                    self.s.note_written_decl_name_at(range, None, RefRole::Redecl, d.id_link, dep);
                 self.note_decl_tilde(id, tilde);
-                return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
+                return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.written.lo));
             }
             return None;
         };
@@ -268,7 +283,8 @@ impl Parser<'_, '_> {
             match self.friend_declarator_target(decl, d, range, tilde) {
                 Ok(t) => t,
                 Err(id) => {
-                    return id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo));
+                    return id
+                        .map(|id| kiln_sema::performer::TypeHead::written(id, range.written.lo));
                 }
             }
         } else {
@@ -286,12 +302,12 @@ impl Parser<'_, '_> {
             return None;
         };
         let dep = entity.is_none() && d.qualifier.is_some_and(|q| self.s.is_dependent_ctx(q));
-        let id = self.s.note_written_decl_name(range, entity, role, d.id_link, dep);
+        let id = self.s.note_written_decl_name_at(range, entity, role, d.id_link, dep);
         if let Some(id) = id {
             self.s.ast.written_refs.set_declared(id, decl);
         }
         self.note_decl_tilde(id, tilde);
-        id.map(|id| kiln_sema::performer::TypeHead::written(id, range.lo))
+        id.map(|id| kiln_sema::performer::TypeHead::written(id, range.written.lo))
     }
 
     /// The declaration the declarator-id of friend `decl` (declarator
@@ -302,7 +318,7 @@ impl Parser<'_, '_> {
         &mut self,
         decl: DeclId,
         d: &Declarator,
-        range: Span,
+        range: MeasuredName,
         tilde: Option<Loc>,
     ) -> Result<DeclId, Option<WrittenRefId>> {
         let qualified = d.id_link != RefQualifier::NONE;
@@ -326,7 +342,8 @@ impl Parser<'_, '_> {
                 FriendTarget::Type { .. } => return Err(None),
             }
         };
-        let id = self.s.note_written_decl_name(range, entity, RefRole::Elaborated, d.id_link, dep);
+        let id =
+            self.s.note_written_decl_name_at(range, entity, RefRole::Elaborated, d.id_link, dep);
         if let Some(id) = id {
             self.s.ast.written_refs.set_declared(id, decl);
         }

@@ -248,10 +248,6 @@ pub struct InstFrame {
     /// The key scope the frame owns or borrows, as its index + 1
     /// (0: none; spec/ast.md §18.14.3).
     pub(crate) key_scope: u32,
-    /// Monotonic frame serial assigned by [`InstantiationStack::push`]
-    /// (WP-4999): uniquely identifies this open frame instance for O(1)
-    /// keyless caller-event live-delivery checks.
-    pub(crate) serial: u64,
     /// Local declarations instantiated so far while this frame's function
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
     /// before the body is attached to the declaration; WP-3953).
@@ -287,7 +283,6 @@ impl InstFrame {
             child_ns: 0,
             trace: None,
             key_scope: 0,
-            serial: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -613,8 +608,6 @@ impl Sema<'_, '_> {
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
         crate::designator::note_designator_expansion(kind);
-        self.key_scopes.next_frame_serial = self.key_scopes.next_frame_serial.wrapping_add(1);
-        let serial = self.key_scopes.next_frame_serial;
         self.inst.stack.push(InstFrame {
             kind,
             entity,
@@ -627,7 +620,6 @@ impl Sema<'_, '_> {
             start_nodes,
             child_ns: 0,
             key_scope: 0,
-            serial,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
@@ -653,23 +645,6 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
-        if !self.key_scopes.keyless_inst_replayed.is_empty() {
-            self.key_scopes.keyless_inst_replayed.remove(&f.serial);
-        }
-        if !self.key_scopes.keyless_inst_intervals.is_empty() {
-            self.key_scopes.keyless_inst_intervals.remove(&f.serial);
-        }
-        if self.ast.written_refs.subst_keys_on() {
-            self.key_scopes.next_frame_serial = self.key_scopes.next_frame_serial.wrapping_add(1);
-            let exit_serial = self.key_scopes.next_frame_serial;
-            if let Some(reach) = crate::written_keys::inst_reach_of(f.kind) {
-                let key = (self.ast.first(f.entity), reach);
-                if !self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty() {
-                    let depth = self.inst.stack.len();
-                    self.note_completed_inst_interval(key, f.serial, exit_serial, depth);
-                }
-            }
-        }
         self.check_dangling_expr_attempts_on_home_exit();
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)
             && !self.inst.anon_window.open_windows.is_empty()
@@ -1078,7 +1053,6 @@ mod tests {
             child_ns: 0,
             trace: None,
             key_scope: 0,
-            serial: 0,
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),

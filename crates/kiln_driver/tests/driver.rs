@@ -2446,6 +2446,53 @@ fn fixits_in_macro_expansions_like_clang() {
     }
 }
 
+/// [expr.log.and], [cpp.predefined] (WP-4976): diagnostic fix-its map with
+/// `editable_range_raw` (skipping rule 6's volatile refusal), so
+/// `-Wconstant-logical-operand` still attaches its removal fix-it and snippet
+/// on `x && __COUNTER__` and `x && NEXT` as clang 19 and 22 do.
+const COUNTER_FIXIT_SOURCE: &str = r"#define NEXT __COUNTER__
+int f(int x) {
+  (void)__COUNTER__;
+  (void)__COUNTER__;
+  return x && __COUNTER__;
+}
+int g(int x) {
+  return x && NEXT;
+}
+";
+
+const COUNTER_FIXIT_GOLDEN: &str = r"<stdin>:5:12: warning: use of logical '&&' with constant operand [-Wconstant-logical-operand]
+    5 |   return x && __COUNTER__;
+      |            ^  ~~~~~~~~~~~
+<stdin>:5:12: note: use '&' for a bitwise operation
+    5 |   return x && __COUNTER__;
+      |            ^~
+      |            &
+<stdin>:5:12: note: remove constant to silence this warning
+    5 |   return x && __COUNTER__;
+      |            ^~~~~~~~~~~~~~
+<stdin>:8:12: warning: use of logical '&&' with constant operand [-Wconstant-logical-operand]
+    8 |   return x && NEXT;
+      |            ^  ~~~~
+<stdin>:8:12: note: use '&' for a bitwise operation
+    8 |   return x && NEXT;
+      |            ^~
+      |            &
+<stdin>:8:12: note: remove constant to silence this warning
+    8 |   return x && NEXT;
+      |            ^~~~~~~
+2 warnings generated.
+";
+
+#[test]
+fn fixits_over_counter_like_clang() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args = ["-std=c++26", "-fsyntax-only", compat, "-"];
+        let o = kiln(&args, COUNTER_FIXIT_SOURCE);
+        assert_eq!((o.code, o.stderr.as_str()), (0, COUNTER_FIXIT_GOLDEN), "{compat}");
+    }
+}
+
 /// [basic.indet]: the uninitialized-use warnings' fix-its (clang
 /// `SuggestInitializationFixit` and the sometimes-uninitialized branch
 /// notes, WP-862): ` = 0`, ` = nullptr`, ` = 0.0`, ` = false`, ` = '\0'`

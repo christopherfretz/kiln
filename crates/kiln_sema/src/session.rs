@@ -786,7 +786,6 @@ impl Sema<'_, '_> {
                     child_ns: 0,
                     trace: None,
                     key_scope: 0,
-                    serial: 0,
                     subst_locals: Vec::new(),
                     availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),

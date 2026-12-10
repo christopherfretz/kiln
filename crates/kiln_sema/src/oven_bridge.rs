@@ -707,7 +707,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 return None;
             }
         }
+        self.key_scopes.constexpr_eval_instantiations += 1;
         self.lend_oven(oven, |s| s.instantiate_function_definition(f, poi));
+        self.key_scopes.constexpr_eval_instantiations -= 1;
         self.defined_body(f)
     }
 

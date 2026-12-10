@@ -2858,13 +2858,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_place_attempts = (t.keys_on || t.place_attempts.is_empty())
         && t.place_attempts.windows(2).all(|w| w[0] < w[1])
         && t.place_attempts.iter().all(|&(tag, place, extra, key)| {
-            let Some(k) = t.keys.get(key as usize) else {
-                return false;
-            };
-            let kind_ok = matches!(
-                SubstKind::from_u8(k.kind),
-                Some(SubstKind::Deduction | SubstKind::PartialMatch)
-            );
+            let kind_ok = (key as usize) < t.keys.len();
             let place_ok = match tag {
                 0 => place < ne && extra == 0,
                 1 => place < ns && extra == 0,
@@ -2877,14 +2871,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         });
     let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
         && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
-        && t.place_incomplete.iter().all(|&(key, _)| {
-            t.keys.get(key as usize).is_some_and(|k| {
-                matches!(
-                    SubstKind::from_u8(k.kind),
-                    Some(SubstKind::Deduction | SubstKind::PartialMatch)
-                )
-            })
-        });
+        && t.place_incomplete.iter().all(|&(key, _)| (key as usize) < t.keys.len());
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -3044,7 +3031,12 @@ fn key_extra_ok(
                 !extra.step.has_index() || usize::from(extra.index) < params.len()
             })
         }
-        SubstKind::Alias | SubstKind::PartialMatch | SubstKind::Satisfaction => extra == 0,
+        SubstKind::Alias
+        | SubstKind::PartialMatch
+        | SubstKind::Satisfaction
+        | SubstKind::BaseClause
+        | SubstKind::VarInit
+        | SubstKind::ConstexprBody => extra == 0,
     }
 }
 
@@ -5196,7 +5188,7 @@ mod tests {
             ("group declaration past the records", |t| t.groups[0][1] = 1000),
             ("a shared entry without its group", |t| t.groups[0][0] = 1),
             // Substitution keys (spec/ast.md §18.14, WP-3540).
-            ("unknown key kind", |t| t.keys[0].kind = 9),
+            ("unknown key kind", |t| t.keys[0].kind = 99),
             ("unknown key outcome", |t| t.keys[0].outcome = 99),
             ("unsatisfied outside a satisfaction key", |t| t.keys[0].outcome = 2),
             ("key template past the records", |t| t.keys[0].template = 1000),
@@ -5724,7 +5716,7 @@ mod tests {
             how: RefLookup::Builtin as u8,
             flags: 0,
         });
-        // keys[0] = Alias (non-attempt), keys[1] = DefaultArg (non-attempt),
+        // keys[0] = Alias, keys[1] = DefaultArg,
         // keys[2] = PartialMatch, keys[3] = Deduction (Failed), keys[4] = Deduction (Rejected).
         table(&mut img).place_attempts = vec![
             (0, 0, 0, 2), // Written(0) -> PartialMatch(2)
@@ -5778,9 +5770,12 @@ mod tests {
         table(&mut bad).place_attempts = vec![(0, 0, 0, 99)];
         check_bad("key out of range", bad);
 
-        let mut bad = img.clone();
-        table(&mut bad).place_attempts = vec![(0, 0, 0, 1)];
-        check_bad("non-attempt target key (Alias)", bad);
+        // Every key kind has a place list (WP-4981): a link to the
+        // `DefaultArg` key and a flag on the `Alias` key round-trip.
+        let mut other = img.clone();
+        table(&mut other).place_attempts.insert(0, (0, 0, 0, 1));
+        table(&mut other).place_incomplete.insert(0, (0, PlaceIncomplete::UnsweptSpecReplay as u8));
+        assert_eq!(decode(&encode(&other)), Ok(other.clone()));
 
         let mut bad = img.clone();
         table(&mut bad).place_attempts = vec![(3, 3, 0, 3)];
@@ -5791,8 +5786,8 @@ mod tests {
         check_bad("unsorted place_incomplete", bad);
 
         let mut bad = img.clone();
-        table(&mut bad).place_incomplete = vec![(1, PlaceIncomplete::Unplaced as u8)];
-        check_bad("place_incomplete non-attempt key", bad);
+        table(&mut bad).place_incomplete = vec![(99, PlaceIncomplete::Unplaced as u8)];
+        check_bad("place_incomplete key out of range", bad);
 
         // Unknown reason byte is accepted by decode and fails closed to `Unplaced` at load time.
         let mut unknown = img.clone();

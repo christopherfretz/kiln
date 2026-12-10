@@ -77,7 +77,7 @@
 90:40-90:41  type  'T' -> T@90:16 in=value@90:42
 90:58-90:63  expr  'value' -> value@90:42 in=identity@90:31
 91:1-91:6  type  'IntFn' -> IntFn@9:7 in=explicit_id@91:7
-91:22-91:30  expr  'identity' -> identity<int>@90:31 found=identity@90:31 in=explicit_id@91:7 routes=incomplete
+91:22-91:30  expr  'identity' -> identity<int>@90:31 found=identity@90:31 in=explicit_id@91:7 routes=ord(::->identity@90:31)
 93:69-93:70  type  'T' -> T@93:16 in=dependent_id@93:35
 93:60-93:68  expr  'identity' -> (dependent) in=dependent_id@93:35 def=1
 93:60-93:68  expr  'identity' def=identity@90:31
