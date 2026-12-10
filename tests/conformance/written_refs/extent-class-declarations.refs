@@ -610,9 +610,10 @@ keys  key=alias:A58@164:26<Hold> root[0]=IC<int, v58<Hold>.v>
 keys  key=alias:A58b@165:26<Hold> rows=1 unaccounted=0
 keys  key=alias:A58b@165:26<Hold> place=written:template@167:12
 keys  key=alias:A58b@165:26<Hold> root[0]=IC<int, v58b<Hold>.v>
-keys  key=alias:AdlG@146:26<Tg> rows=1 unaccounted=0
+keys  key=alias:AdlG@146:26<Tg> rows=1 unaccounted=1
 keys  key=alias:AdlG@146:26<Tg> place=written:template@147:12
 keys  key=alias:AdlG@146:26<Tg> root[0]=decltype(adl_g(Tg{}))
+keys  key=alias:AdlG@146:26<Tg> unaccounted-misses=1
 keys  key=alias:AdlH@177:26<HF> rows=1 unaccounted=1
 keys  key=alias:AdlH@177:26<HF> place=written:template@189:12
 keys  key=alias:AdlH@177:26<HF> root[0]=decltype(adl_h(HF{}))
@@ -634,9 +635,10 @@ keys  key=alias:Base@43:35<Meta, BC> unaccounted-misses=1
 keys  key=alias:Base@43:35<Meta, BCC> rows=0 unaccounted=0
 keys  key=alias:Base@43:35<Meta, BCC> place=written:template@115:13
 keys  key=alias:Base@43:35<Meta, BCC> root[0]=IC<bool, __is_base_of(Meta, BCC)>
-keys  key=alias:Call@152:26<lam::(lambda #1)> rows=1 unaccounted=0
+keys  key=alias:Call@152:26<lam::(lambda #1)> rows=1 unaccounted=1
 keys  key=alias:Call@152:26<lam::(lambda #1)> place=written:template@153:12
 keys  key=alias:Call@152:26<lam::(lambda #1)> root[0]=decltype((*((lambda) *)0)())
+keys  key=alias:Call@152:26<lam::(lambda #1)> unaccounted-misses=1
 keys  key=alias:Conv@40:35<DC, Meta> rows=0 unaccounted=1
 keys  key=alias:Conv@40:35<DC, Meta> place=written:template@181:12
 keys  key=alias:Conv@40:35<DC, Meta> root[0]=IC<bool, __is_convertible(DC, Meta)>
@@ -775,9 +777,10 @@ keys  key=alias:MemT@45:26<Out::In> unaccounted-misses=1
 keys  key=alias:MemT@45:26<OutC::InC> rows=1 unaccounted=0
 keys  key=alias:MemT@45:26<OutC::InC> place=written:template@119:13
 keys  key=alias:MemT@45:26<OutC::InC> root[0]=typename OutC::InC::type
-keys  key=alias:NG@253:26<int> rows=0 unaccounted=0
+keys  key=alias:NG@253:26<int> rows=0 unaccounted=1
 keys  key=alias:NG@253:26<int> place=written:template@254:13
 keys  key=alias:NG@253:26<int> root[0]=TrB<long>::type
+keys  key=alias:NG@253:26<int> unaccounted-misses=1
 keys  key=alias:NtDef@42:26<LE> rows=0 unaccounted=1
 keys  key=alias:NtDef@42:26<LE> place=written:template@91:12
 keys  key=alias:NtDef@42:26<LE> root[0]=IC<bool, __is_nothrow_constructible(LE)>
@@ -805,9 +808,10 @@ keys  key=alias:Ret@44:26<DR> unaccounted-misses=1
 keys  key=alias:Ret@44:26<DRC> rows=1 unaccounted=0
 keys  key=alias:Ret@44:26<DRC> place=written:template@210:13
 keys  key=alias:Ret@44:26<DRC> root[0]=decltype(((DRC *)0)->f())
-keys  key=alias:Ret@44:26<DS> rows=1 unaccounted=0
+keys  key=alias:Ret@44:26<DS> rows=1 unaccounted=1
 keys  key=alias:Ret@44:26<DS> place=written:template@252:13
 keys  key=alias:Ret@44:26<DS> root[0]=decltype(((DS *)0)->f())
+keys  key=alias:Ret@44:26<DS> unaccounted-misses=1
 keys  key=alias:Ret@44:26<DTA> rows=1 unaccounted=1
 keys  key=alias:Ret@44:26<DTA> place=written:template@187:12
 keys  key=alias:Ret@44:26<DTA> root[0]=decltype(((DTA *)0)->f())
@@ -839,9 +843,10 @@ keys  key=alias:Ret@44:26<Sib2> unaccounted-misses=1
 keys  key=alias:Ret@44:26<Sib2C> rows=1 unaccounted=0
 keys  key=alias:Ret@44:26<Sib2C> place=written:template@123:13
 keys  key=alias:Ret@44:26<Sib2C> root[0]=decltype(((Sib2C *)0)->f())
-keys  key=alias:Ret@44:26<UG> rows=1 unaccounted=0
+keys  key=alias:Ret@44:26<UG> rows=1 unaccounted=1
 keys  key=alias:Ret@44:26<UG> place=written:template@150:12
 keys  key=alias:Ret@44:26<UG> root[0]=decltype(((UG *)0)->f())
+keys  key=alias:Ret@44:26<UG> unaccounted-misses=1
 keys  key=alias:Ret@44:26<lc()::L> rows=1 unaccounted=1
 keys  key=alias:Ret@44:26<lc()::L> place=written:template@84:12
 keys  key=alias:Ret@44:26<lc()::L> root[0]=decltype(((L *)0)->f())

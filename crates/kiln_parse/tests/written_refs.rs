@@ -37055,21 +37055,23 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
     "alias:TC<LB>",
     "alias:Ret<LC>",
 ];
-/// Known gaps: complete while the value flips (namespace-scope
-/// declarations, the lambda's key apart; a constructor choice that is a
-/// base query, WP-5058).
-const WP5055_DECL_GAPS: [&str; 4] =
-    ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
-/// r3 known gaps: an out-of-line placeholder member and a namespace-scope
-/// alias template (namespace-scope declarations); a class template's
-/// non-dependent member alias template and member typedef (read at the
-/// template's definition); a member alias template of an implicit
-/// instantiation (its class's bit is class-wide and not linked).
-const WP5055_DECL_GAPS_R3: [&str; 5] =
-    ["alias:Ret<DS>", "alias:NG<int>", "alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
+/// Known gaps: complete while the value flips (a constructor choice that is
+/// a base query, WP-5058).
+const WP5055_DECL_GAPS: [&str; 2] = ["alias:A58<Hold>", "alias:A58b<Hold>"];
+/// r3 known gaps: a class template's non-dependent member alias template
+/// and member typedef (read at the template's definition); a member alias
+/// template of an implicit instantiation (its class's bit is class-wide and
+/// not linked).
+const WP5055_DECL_GAPS_R3: [&str; 3] = ["alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
+/// Former gaps of the class file, namespace-scope declarations (WP-5062,
+/// spec/ast.md §18.14.11): a function found by ADL, an alias read as a
+/// member's return type, an out-of-line placeholder member and an alias
+/// template's pattern charge (and the namespace-scope lambda's key).
+const WP5062_NS_IN_CLASS_FILE: [&str; 4] =
+    ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:Ret<DS>", "alias:NG<int>"];
 
-/// The account of the key over the namespace-scope lambda's closure type
-/// (a known gap), whose label spells the closure.
+/// The account of the key over the namespace-scope lambda's closure type,
+/// whose label spells the closure.
 fn wp5055_lambda_gap(accounts: &std::collections::BTreeMap<String, Option<u16>>) -> Option<u16> {
     let mut it = accounts.iter().filter(|(k, _)| k.starts_with("alias:Call<"));
     let (_, a) = it.next()?;
@@ -37093,8 +37095,11 @@ fn wp5055_class_declaration_extents_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
-        for label in
-            WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+        for label in WP5055_DECL_CHARGED
+            .iter()
+            .chain(&WP5055_DECL_CHARGED_R3)
+            .chain(&WP5055_DECL_CHARGED_F3)
+            .chain(&WP5062_NS_IN_CLASS_FILE)
         {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
@@ -37107,7 +37112,7 @@ fn wp5055_class_declaration_extents_charge() {
         {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
-        assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "compat {compat}:\n{dump}");
+        assert_eq!(wp5055_lambda_gap(&accounts), Some(1), "compat {compat}:\n{dump}");
     }
 }
 
@@ -37169,7 +37174,11 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
-            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+            for label in flips
+                .iter()
+                .chain(&WP5055_DECL_CHARGED_R3)
+                .chain(&WP5055_DECL_CHARGED_F3)
+                .chain(&WP5062_NS_IN_CLASS_FILE)
             {
                 assert_eq!(
                     accounts.get(*label),
@@ -37188,7 +37197,7 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "sizeof({size}) compat {compat}");
+            assert_eq!(wp5055_lambda_gap(&accounts), Some(1), "sizeof({size}) compat {compat}");
         }
     }
 }
@@ -37339,6 +37348,251 @@ using u6 = Ctor<T6, Src2>;
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{close:?} {clang_compat}:\n{dump}");
             assert_eq!(account("T6C").as_deref(), Some("0"), "{close:?} {clang_compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5062 (spec/ast.md §18.14.11): the keys of
+/// `extent-namespace-declarations.cpp` that read a namespace-scope
+/// declaration whose extent missed (a function found by ADL or through a
+/// using-declaration, a function template's return type, a deduced return
+/// type, a deduction guide, an out-of-line placeholder member, a constexpr
+/// body, a parameter deciding viability, an alias, a typedef, an alias
+/// template's pattern, a variable's type, value or deduced type, a variable
+/// template, an explicit specialization, an out-of-line static data member,
+/// an enumerator, a concept, an exception specification).
+const WP5062_NS_CHARGED: [&str; 22] = [
+    "alias:AdlG<Tg>",
+    "alias:AdlN<Tn>",
+    "alias:FT<int>",
+    "alias:FD<int>",
+    "alias:DGT<int>",
+    "alias:Ret<DS>",
+    "alias:CF<int>",
+    "partial:HasPQ<Tq, void>",
+    "alias:Ret<UG>",
+    "alias:Ret<UG2>",
+    "alias:Ret<UG3>",
+    "alias:NG<int>",
+    "alias:DV<int>",
+    "alias:VB<int>",
+    "alias:Ret<UU>",
+    "alias:VT<int>",
+    "alias:VS<int>",
+    "alias:SMV<int>",
+    "alias:EN<int>",
+    "alias:CN<int>",
+    "sat:Cn<int>",
+    "alias:NF<int>",
+];
+/// Their clean twins, the bodies a written return type keeps out, the clean
+/// declarator of a declaration whose other declarator reads, and a variable
+/// whose initializer alone reads and whose value no constant expression
+/// reads.
+const WP5062_NS_COMPLETE: [&str; 12] = [
+    "alias:AdlGC<TgC>",
+    "alias:FTC<int>",
+    "alias:Ret<DSC>",
+    "alias:Ret<DSW>",
+    "alias:FW<Meta>",
+    "alias:Ret<UGC>",
+    "alias:NGC<int>",
+    "alias:DVC<int>",
+    "alias:VBC<int>",
+    "alias:Ret<UV>",
+    "alias:Ret<UV2>",
+    "alias:Ret<UI>",
+];
+/// The namespace-scope lambdas' keys, by variable: written and deduced
+/// return types charge, their clean twin and a body under a written return
+/// type do not.
+const WP5062_NS_LAMBDAS: [(&str, &str); 4] =
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0")];
+
+/// The account of the `Call` key over the closure of namespace-scope
+/// variable `var`'s lambda, read from the dump (the closure's label).
+fn wp5062_lambda_account(dump: &str, var: &str) -> Option<String> {
+    dump.lines()
+        .find(|l| {
+            l.starts_with("keys  key=alias:Call@")
+                && l.contains(&format!("<{var}::(lambda #1)> rows="))
+        })
+        .and_then(|l| l.rsplit_once(" unaccounted="))
+        .map(|(_, a)| a.split_whitespace().next().unwrap_or_default().to_owned())
+}
+
+/// WP-5062 (spec/ast.md §18.14.11): a namespace-scope declaration has an
+/// extent of its own, consulted where a key names what it declares, where a
+/// key substitutes a template it declares and where a specialization of
+/// such a template is declared; a lambda's closure has one from its
+/// introducer. At both compat levels, under the verifier.
+#[test]
+fn wp5062_namespace_declaration_extents_charge() {
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-namespace-declarations.cpp");
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-namespace-declarations.cpp", src, compat);
+        for label in WP5062_NS_CHARGED {
+            assert_eq!(
+                accounts.get(label),
+                Some(&Some(1)),
+                "{label} compat {compat}: {:?}\n{dump}",
+                accounts.keys().collect::<Vec<_>>()
+            );
+        }
+        for label in WP5062_NS_COMPLETE {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+        for (var, account) in WP5062_NS_LAMBDAS {
+            assert_eq!(
+                wp5062_lambda_account(&dump, var).as_deref(),
+                Some(account),
+                "{var} compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-5062 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
+/// over `sizeof(long)`, every charged row of
+/// `extent-namespace-declarations.cpp` flips its value (clang 19's and
+/// 22's, checked by the static assertions) and charges both ways; the clean
+/// rows keep their values and stay complete.
+#[test]
+fn wp5062_namespace_declaration_extents_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-namespace-declarations.cpp");
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(__is_same(k1, Meta) == {yes} && __is_same(k2, Meta) == {yes});
+static_assert(__is_same(k3, Meta) == {yes} && __is_same(k4, Meta) == {yes});
+static_assert(__is_same(k5, DG<Meta>) == {yes} && __is_same(k6, Meta) == {yes});
+static_assert(k7::value == {yes} && k8::value == {yes} && __is_same(k9, Meta) == {yes});
+static_assert(__is_same(k10, Meta) == {yes} && __is_same(k11, Meta) == {yes});
+static_assert(__is_same(k12, Meta) == {yes} && __is_same(k13, Meta) == {yes});
+static_assert(__is_same(k14, Meta) == {yes} && __is_same(k15, Meta &) == {yes});
+static_assert(k16::value == {yes} && __is_same(k17, Meta) == {yes} && k18::value == {yes});
+static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes});
+static_assert(k25::value == {yes} && k26::value == {yes});
+static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
+static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
+static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
+static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
+static_assert(__is_same(c22, int) && __is_same(c23, int));
+"
+            );
+            let (accounts, dump) = key_accounts("ns_decl_flip.cpp", &twin, compat);
+            for label in WP5062_NS_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5062_NS_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (var, account) in WP5062_NS_LAMBDAS {
+                assert_eq!(
+                    wp5062_lambda_account(&dump, var).as_deref(),
+                    Some(account),
+                    "{var} sizeof({size}) compat {compat}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5062: every exit of a namespace-scope declaration's parse ends its
+/// extent, and a lambda's closure extent ends on every path, so the extent
+/// stack stays balanced: an initializer, a declarator or a function body
+/// cut short, a body that does not close, a lambda left open in an
+/// initializer or in a deduced body, a failed deduction. The verifier
+/// reports no extent open at the end of the unit and the keys that follow
+/// keep their accounts.
+#[test]
+fn wp5062_ill_formed_namespace_declaration_keeps_the_extent_stack_balanced() {
+    let head = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Src2 {};
+template <class T> struct Tr { using type = typename Pick<noexcept(W<T>()), Src2, int>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Src2, int>::type; };
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+";
+    let tail = "\
+struct T6C { T6C(TrC<long>::type); };
+using c6 = Ctor<T6C, Src2>;
+struct T6 { T6(Tr<long>::type); };
+using u6 = Ctor<T6, Src2>;
+";
+    let decls = [
+        "int x = ;\n",
+        "Tr<long>::type x = (Tr<long>::type{};\n",
+        "Tr<long>::type f(int = );\n",
+        "int f() { return sizeof(Tr<long>::type) }\n",
+        "auto f() { return Tr<long>::type{}; return 1.0; }\n",
+        "auto f() { return f(); }\n",
+        "inline auto l = [] { return Tr<long>::type{} };\n",
+        "inline auto l = []() -> Tr<long>::type { return {} };\n",
+        "inline auto l = [] { return [] { return Tr<long>::type{}; ; };\n",
+        "inline auto l = [](int a = [] { return 1 }()) { return a; };\n",
+        "template <class U> using A = Tr<long>::type + 1;\n",
+        "enum E { e = sizeof(Tr<long>::type) +  };\n",
+        "namespace n { Tr<long>::type g(int = ); }\n",
+        "extern \"C\" { Tr<long>::type h(int = ); }\n",
+    ];
+    for decl in decls {
+        let src = format!("{head}{decl}{tail}");
+        for compat in [19, 22] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                std: kiln_lex::Std::Cxx20,
+                ..ParseOptions::default()
+            };
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("bad.cpp", src.clone()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            drop(engine);
+            let diags = sink.take();
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(!diags.is_empty(), "{decl:?} compat {compat}: ill-formed");
+            let verify: Vec<_> = diags
+                .iter()
+                .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+                .collect();
+            assert!(verify.is_empty(), "{decl:?} compat {compat}: {verify:?}\n{dump}");
+            let account = |ty: &str| {
+                dump.lines()
+                    .find(|l| {
+                        l.starts_with("keys  key=alias:Ctor@")
+                            && l.contains(&format!("{ty}, Src2> rows="))
+                    })
+                    .and_then(|l| l.rsplit_once(" unaccounted="))
+                    .map(|(_, a)| a.to_owned())
+            };
+            assert_eq!(account("T6").as_deref(), Some("1"), "{decl:?} {compat}:\n{dump}");
+            assert_eq!(account("T6C").as_deref(), Some("0"), "{decl:?} {compat}:\n{dump}");
         }
     }
 }

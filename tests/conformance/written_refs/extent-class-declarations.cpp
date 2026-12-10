@@ -13,8 +13,10 @@
 // link). The same shapes over clean classes stay complete. Section 4 adds
 // placeholder-return member bodies and member alias templates, section 5
 // derived-to-base tests (the base side alone reads no definition). Known gaps
-// (`unaccounted=0` while the value flips) end sections 3 and 4: namespace
-// scope, base-query initializations, a class template's definition.
+// (`unaccounted=0` while the value flips) end sections 3 and 4: base-query
+// initializations, a class template's definition. The namespace-scope rows
+// of sections 3 and 4 (`g1`-`g3`, `gq1`, `gq2`) charge through their
+// declarations' extents (extent-namespace-declarations.cpp).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-declarations.refs
@@ -136,11 +138,12 @@ using cp3 = TC<LNC>;
 struct LB { void f() { (void)sizeof(Tr<long>::type); } };
 using cp4 = TC<LB>;
 
-// 3. Known gaps (`unaccounted=0` while the value flips): a namespace-scope
-//    function found by ADL, a namespace-scope alias used as a member's
-//    return type, a namespace-scope lambda's return type, and two
-//    initializations whose constructor choice is a base query of a missed
-//    class (a conversion function's pointer result, a cast).
+// 3. A namespace-scope function found by ADL, a namespace-scope alias used
+//    as a member's return type and a namespace-scope lambda's return type
+//    charge (their declarations' extents). Known gaps (`unaccounted=0` while
+//    the value flips): two initializations whose constructor choice is a
+//    base query of a missed class (a conversion function's pointer result,
+//    a cast).
 struct Tg {};
 TrB<long>::type adl_g(Tg);
 template <class T> using AdlG = decltype(adl_g(T{}));
@@ -241,12 +244,12 @@ struct DLm {
   }
 };
 using cq14 = Ret<DLm>;
-// Known gaps (`unaccounted=0` while the value flips): an out-of-line
-// definition of a placeholder member and a namespace-scope alias template
-// (namespace-scope declarations); a class template's non-dependent member
-// alias template and member typedef (read at the template's definition, in
-// no extent); a member alias template of an implicit instantiation (its
-// class's bit is not linked: it is class-wide).
+// An out-of-line definition of a placeholder member and a namespace-scope
+// alias template charge (their declarations' extents). Known gaps
+// (`unaccounted=0` while the value flips): a class template's non-dependent
+// member alias template and member typedef (read at the template's
+// definition, in no extent); a member alias template of an implicit
+// instantiation (its class's bit is not linked: it is class-wide).
 struct DS { auto f() const; };
 auto DS::f() const { return TrB<long>::type{}; }
 using gq1 = Ret<DS>;
