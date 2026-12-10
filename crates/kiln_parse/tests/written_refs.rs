@@ -8671,9 +8671,10 @@ fn explicit_args_template_id_value_routes_complete() {
     }
     assert!(saw_subst, "expected keyed SubstRef row for HasRetarget<int>");
 
-    // WP-4970: unqualified overloaded member function templates retargeted by
-    // `[over.over]` (member-retarget branch of `repoint_written_name`):
-    // non-template class gets complete empty routes (`routes=none`), while the
+    // WP-4970 / WP-4974: unqualified overloaded member function templates
+    // retargeted by `[over.over]` (`repoint_written_name` preserves the
+    // `implicit_member_entry_routes` recorded at early resolution): non-template
+    // class gets complete empty routes (`routes=none`), while the
     // dependent-base variant stays fail-closed `Incomplete`.
     for line in [245u32, 246] {
         let id = expr_on(line, "m");
