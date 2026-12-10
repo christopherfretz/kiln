@@ -3,16 +3,16 @@
 // ([expr.prim.id.dtor]/2, [expr.ref]/2, [over.ref]/1,
 // [temp.spec.partial.match]/2, spec/ast.md §18.14.12, WP-5030):
 //
-// - A late `~Q`, `.T::~Q`, or `.~C<int>` on a non-class object (`int`) reads no
-//   object class and records an `(unresolved)` row for `Q`/`C`, committing a
-//   complete Failed key (`unaccounted=0`); on an incomplete class (`Inc`) it
-//   records `naming=Inc`.
-// - `->~X` or `->~Q` on a class object commits a Failed key that records every
-//   selected `operator->` call when the chain finishes on a pointer or scalar
-//   (`ArrowToYPtr`, `Arrow2HopPtr`, `ArrowToInt`, `ArrowPriv`, complete) and
-//   charges (`unaccounted > 0`, fail-closed on unrecorded `operator '->'`)
-//   whenever `operator->` lookup fails in a class (`Z`, `ArrowToY`,
-//   `Arrow2HopBad`, `ArrowDel`, `ArrowCirc`, `Inc`).
+// - A late `~Q`, `.T::~Q`, or `.~C<int>` on a non-class object (`int`, `En`,
+//   `int *`, `int[2]`) reads no object class and records an `(unresolved)` row
+//   for `Q`/`C`, committing a complete Failed key (`unaccounted=0`); on an
+//   incomplete class (`Inc`) it records `naming=Inc`.
+// - `->~X`, `->~Q`, or `->~C<int>` on a class object commits a Failed key that
+//   records every selected `operator->` call when the chain finishes on a
+//   pointer or scalar (`ArrowToYPtr`, `Arrow2HopPtr`, `ArrowToInt`,
+//   `ArrowPriv`, `PInt`, complete) and charges (`unaccounted > 0`, fail-closed
+//   on unrecorded `operator '->'`) whenever `operator->` lookup fails in a
+//   class (`Z`, `ArrowToY`, `Arrow2HopBad`, `ArrowDel`, `ArrowCirc`, `Inc`).
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: pseudo-dtor-late-and-arrow-attempt.refs
@@ -33,15 +33,21 @@ struct Arrow2HopBad { ArrowToY operator->(); };
 struct ArrowPriv { private: X *operator->(); };
 struct ArrowDel { X *operator->() = delete; };
 struct ArrowCirc { ArrowCirc operator->(); };
+struct PInt { int *operator->(); };
+enum En { e0 };
 struct Inc;
 
-// (1a) Late unqualified `~Q`: complete Failed key on scalar (`int`),
-// `naming=Z` on class without `Q`, `naming=Inc` on incomplete class.
+// (1a) Late unqualified `~Q`: complete Failed key on non-class objects (`int`,
+// `En`, `int *`, `int[2]`), `naming=Z` on class without `Q`, `naming=Inc` on
+// incomplete class.
 template <class T, class = void> struct L { static constexpr bool v = false; };
 template <class T> struct L<T, void_t<decltype(dv<T &>().~Q())>> { static constexpr bool v = true; };
 static_assert(L<W>::v, "");
 static_assert(!L<Z>::v, "");
 static_assert(!L<int>::v, "");
+static_assert(!L<En>::v, "");
+static_assert(!L<int *>::v, "");
+static_assert(!L<int[2]>::v, "");
 static_assert(!L<Inc>::v, "");
 
 // (1b) Late `.T::~Q`: complete Failed key on scalar (`int`).
@@ -76,12 +82,19 @@ static_assert(!E<ArrowCirc>::v, "");
 static_assert(!E<Inc>::v, "");
 static_assert(!E<int>::v, "");
 
-// (2b) Combined `->~Q`: charged on `Z` and `int`.
+// (2b) Combined `->~Q`: complete Failed key when `operator->` chain ends on a
+// non-class pointer (`PInt`); charged on `W`, `Z`, and `int`.
 template <class T, class = void> struct EL { static constexpr bool v = false; };
 template <class T> struct EL<T, void_t<decltype(dv<T &>()->~Q())>> { static constexpr bool v = true; };
+static_assert(!EL<PInt>::v, "");
 static_assert(!EL<W>::v, "");
 static_assert(!EL<Z>::v, "");
 static_assert(!EL<int>::v, "");
+
+// (2c) Combined late template-id `->~C<int>`: complete Failed key on `PInt`.
+template <class T, class = void> struct EC { static constexpr bool v = false; };
+template <class T> struct EC<T, void_t<decltype(dv<T &>()->~C<int>())>> { static constexpr bool v = true; };
+static_assert(!EC<PInt>::v, "");
 
 // (3) Function template deduction for both forms.
 template <class T> auto fl(int) -> decltype(dv<T &>().~Q(), 1) { return 1; }

@@ -640,7 +640,7 @@ tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selectio
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
-tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=24
+tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=29
 tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=23
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
