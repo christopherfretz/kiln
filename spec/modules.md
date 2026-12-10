@@ -4899,6 +4899,53 @@ pragma, a class template and default arguments is imported from its
 image, and its IR is the replay's and, mangling aside, the non-module
 build's); `states_round_trip`, `bad_states_are_rejected` (kiln_sema).
 
+**Forms carried by WP-5040 (default arguments of instantiated
+members).** A function record's default arguments are expressions the
+reader attaches only once the bodies are built (`set_default_arg`
+after `image_bodies`), but a class specialization the unit
+instantiated (`G<int>`, by naming `G<int>::touch`) is instantiated
+again with its `Spec` record, before them. Its member functions'
+declarations defer their defaults ([temp.inst]/12,
+`defer_default_args`), and found none on the pattern: the importer's
+`G<int>::g()` was "too few arguments", where replay and clang accept.
+Every kind of member declared with the class lost them: static and
+non-static members, constructors (and the deduction guides made from
+them while the image is read), operators, member templates, members
+defined out of line (the default is on the in-class declaration),
+members of a nested class the image completes, members of a base
+specialization, and defaults depending on the arguments, holding a
+lambda or naming an overload set's specialization (`= m<X>`, whose
+`spec=G<int>::g` row the importer's written-reference dump then lacked).
+Function template specializations named by `Spec` records were already
+repaired after the bodies (`image_spec_defaults_and_messages`,
+WP-1350).
+
+The reader now notes each parameter whose record has a default as
+pending (`TexprState::pending_defaults`, `protoparams.rs`) until the
+default-argument pass attaches it. `defer_default_args` treats a
+pending pattern parameter as one with a default, as it does one the
+parser has not reached: the instantiated parameter is
+`DEFAULT_ARG_PENDING` with a lazy default naming the pattern's
+parameter, and the importer's call instantiates it, as replay's does.
+No format change: the image carried the defaults already.
+
+Still not carried (each a census reason, unchanged): a carried body's
+use of such a default (`G<int>::g()` in an inline function, a
+variable's `G<int> gv;` with a defaulted constructor parameter): "a
+local declaration the image does not carry (a specialization's
+parameter)"; a member of a nested class of a specialization named by a
+carried body; an explicitly specialized member (`template <> int
+G<long>::g(int)`). A class template partial specialization with member
+functions falls back as "an internal image inconsistency", default
+arguments or not (pre-existing, found here).
+
+Tests: `image_member_defaults` (kiln_driver: per member kind, at
+`-fclang-compat=19` and `22`, the image import is accepted and its
+written-reference dump, with and without substitution keys, is
+replay's; an image made without the table is accepted). Corpus:
+`written_refs/spec-member-default-module-{image,replay}.cpp` (one
+golden), `temp.inst/spec-member-defaults-module{,-image}-run.cpp`.
+
 **Declaration extents (WP-2090, WP-2091).** When the module unit is
 compiled with the declaration-extent table on (`-fkiln-decl-extents`,
 spec/ast.md §19), the last section but two, `extents`, carries the rows
@@ -5079,7 +5126,26 @@ non-inline function body) map to `None` while preserving `loc`, and
 uncarried declarations map to `NONE`. On import, live rows
 repopulate the pattern/enclosing-specialization deduplication index so a
 selection already resolved in a template pattern is not recorded again
-per specialization. A declaration is a word as in a body: a record,
+per specialization. The importer makes some of the unit's
+specializations again while it builds the image, before it appends
+these rows (a static data member's or variable template's initializer,
+a function template specialization's default argument: `static
+constexpr int touch = sizeof(X);` for `G<int>::touch`); a row such an
+instantiation recorded that a row appended later shadows (the
+pattern's, or an enclosing specialization's: the `size_t` to `int`
+conversion has one row, of the pattern) is dropped once the rows are
+appended (`drop_shadowed_token_less`, WP-5042), as replay, which
+records the pattern's rows first, never records it; the importer's
+`spec=G<int>::touch` row was extra. The default arguments that pass
+instantiates are read in a reader frame of their specialization
+(spec/ast.md §4.3.3: with `-fkiln-decl-extents` a `sizeof(X)` default's
+layout answer had no frame, an internal error in a debug build). Tests:
+`image_spec_conversions` (kiln_driver: static data members, variable
+templates, a base specialization, an explicit instantiation, default
+arguments, and integral, boolean, enumeration, pointer and
+floating-integral conversions, at `-fclang-compat=19` and `22`, with
+and without keys); corpus `written_refs/spec-conversion-module-{image,replay}.cpp`
+(one golden). A declaration is a word as in a body: a record,
 `LEX_TU` or `PARAM | g` (a parameter of a function record by its
 global index). Entries are in the unit's recording order; a qualifier
 names an earlier entry (`NONE - 1`: `::`; `NONE - 2`: a `decltype(...)::`

@@ -36400,6 +36400,513 @@ static_assert(u_plain<int>::value);
     }
 }
 
+/// WP-4999 (`spec/ast.md` §18.9.3, §18.14.12): keyless first instantiations
+/// (such as `static_assert` or function-body references with no active
+/// recording key scope) capture instantiation caller events identically to
+/// keyed first instantiations, so substitution keys are order-independent
+/// across class definitions, variable template initializers, constexpr
+/// function bodies, and nested keyless reuses (both compat 19 and 22, with
+/// `verify_written_refs: true`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "order-independence matrix across reaches, nesting, rollback, and keys-off"
+)]
+fn wp4999_keyless_first_instantiation_order_independent_keys() {
+    let prelude = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class B> struct and_ : decltype(and_fn<B>(0)) {};
+template<class B> constexpr bool and_v = and_<B>::value;
+template<class T> struct is_int : bool_c<false> {};
+template<class B> struct wrap { static constexpr bool value = and_<B>::value; };
+struct check {
+  template<class U> static constexpr bool ok() { return and_<is_int<U>>::value; }
+};
+struct node;
+";
+
+    let key_lines = |src: &str, clang_compat: u32| -> Vec<String> {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let mut out = Vec::new();
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            assert!(
+                !dump.contains(" diverged"),
+                "compat={clang_compat}: unexpected divergence\n{dump}"
+            );
+            for line in dump.lines() {
+                if !line.starts_with("keys ") {
+                    continue;
+                }
+                // Normalize written place line numbers because Program B inserts
+                // a `static_assert` / keyless declaration line before `a` and `b`.
+                let normalized = if let Some((head, _)) = line.split_once(" place=written:") {
+                    format!("{head} place=written:<loc>")
+                } else {
+                    line.to_owned()
+                };
+                out.push(normalized);
+            }
+        });
+        out
+    };
+
+    let pairs: &[(&str, &str, &str)] = &[
+        (
+            "class_def",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+static_assert(!and_<is_int<const char *&>>::value, \"\");
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+        ),
+        (
+            "var_init",
+            "struct opt {
+  opt(int*);
+  template<class U> typename enable_if<and_v<is_int<U*>>, opt&>::type operator=(U*);
+};
+void a(opt& r, int* v) { r = v; }
+void b(opt& r, int* v) { r = v; }
+",
+            "struct opt {
+  opt(int*);
+  template<class U> typename enable_if<and_v<is_int<U*>>, opt&>::type operator=(U*);
+};
+static_assert(!and_v<is_int<int*>>, \"\");
+void a(opt& r, int* v) { r = v; }
+void b(opt& r, int* v) { r = v; }
+",
+        ),
+        (
+            "fn_body",
+            "struct pr {
+  template<class U, typename enable_if<check::ok<U>(), bool>::type = true> pr(U&&);
+  pr(node*);
+};
+void a(node* n) { pr p(n); }
+void b(node* n) { pr p(n); }
+",
+            "struct pr {
+  template<class U, typename enable_if<check::ok<U>(), bool>::type = true> pr(U&&);
+  pr(node*);
+};
+static_assert(!check::ok<node*&>(), \"\");
+void a(node* n) { pr p(n); }
+void b(node* n) { pr p(n); }
+",
+        ),
+        (
+            "nested_keyless_reuse",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<wrap<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<wrap<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+static_assert(!and_<is_int<const char*&>>::value, \"\");
+static_assert(!wrap<is_int<const char*&>>::value, \"\");
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+        ),
+        (
+            "ns_constexpr_var_init",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+constexpr bool cv = !and_<is_int<const char *&>>::value;
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+        ),
+        (
+            "explicit_inst_def",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+template struct and_<is_int<const char *&>>;
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+        ),
+        (
+            "fn_body_keyless_and_disambig_rollback",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+            "struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt&>::type operator=(U&&);
+};
+bool warm() {
+  int x = 0;
+  (void)(int(x) + 1);
+  return and_<is_int<const char*&>>::value;
+}
+void a(opt& r, const char* v) { r = v; }
+void b(opt& r, const char* v) { r = v; }
+",
+        ),
+    ];
+
+    for clang_compat in [19, 22] {
+        for &(name, body_a, body_b) in pairs {
+            let src_a = format!("{prelude}{body_a}");
+            let src_b = format!("{prelude}{body_b}");
+            let keys_a = key_lines(&src_a, clang_compat);
+            let keys_b = key_lines(&src_b, clang_compat);
+            assert!(
+                keys_b.iter().any(|l| {
+                    l.contains(" delegation=deduce:and_fn(int)") && l.contains("#signature/e1")
+                }),
+                "{name} compat={clang_compat}: expected delegation to and_fn(int)#signature/e1\n{keys_b:#?}"
+            );
+            // An explicit instantiation definition (`template struct and_<...>`)
+            // gives the specialization its own declaration location in
+            // `place=spec:... in=and_<...>@<loc>`; normalize only that `@<loc>`
+            // suffix so every key, row count, failure, and delegation is still
+            // compared byte-identically.
+            let norm_expl = |lines: &[String]| -> Vec<String> {
+                lines
+                    .iter()
+                    .map(|l| {
+                        if name == "explicit_inst_def"
+                            && let Some((head, _)) = l.split_once(" in=and_<")
+                        {
+                            format!("{head} in=and_<<loc>")
+                        } else {
+                            l.clone()
+                        }
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                norm_expl(&keys_a),
+                norm_expl(&keys_b),
+                "{name} compat={clang_compat}: Program A and Program B keys must match"
+            );
+        }
+    }
+
+    // Partial specialization reuse inside a keyless wrapper: `opt::operator=`
+    // still receives the unselected `PartialMatch` delegation.
+    let partial_base = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class T> struct is_int : bool_c<false> {};
+template<class T, class = void> struct trait { static constexpr bool value = false; };
+template<class T> struct trait<T, typename enable_if<is_int<T>::value>::type> { static constexpr bool value = true; };
+template<class T> struct trait_wrap { static constexpr bool value = trait<T>::value; };
+struct opt {
+  opt(const char*);
+  template<class U> typename enable_if<trait_wrap<U>::value, opt&>::type operator=(U&&);
+};
+";
+    let partial_a = format!(
+        "{partial_base}void a(opt& r, const char* v) {{ r = v; }}\nvoid b(opt& r, const char* v) {{ r = v; }}\n"
+    );
+    let partial_b = format!(
+        "{partial_base}static_assert(!trait<const char*&>::value, \"\");\nstatic_assert(!trait_wrap<const char*&>::value, \"\");\nvoid a(opt& r, const char* v) {{ r = v; }}\nvoid b(opt& r, const char* v) {{ r = v; }}\n"
+    );
+    for clang_compat in [19, 22] {
+        let opt_only = |src: &str| -> Vec<String> {
+            key_lines(src, clang_compat)
+                .into_iter()
+                .filter(|l| l.starts_with("keys  key=deduce:opt::operator="))
+                .collect()
+        };
+        let a = opt_only(&partial_a);
+        let b = opt_only(&partial_b);
+        assert!(
+            b.iter().any(|l| l.contains(" delegation=partial:trait@")),
+            "compat={clang_compat}: expected partial delegation\n{b:#?}"
+        );
+        assert_eq!(a, b, "compat={clang_compat}: partial reuse keys must match");
+    }
+
+    // SFINAE repeat whose own substitution changes still diverges even after a
+    // keyless first instantiation of `and_<is_int<Tag>>`.
+    let neg_src = format!(
+        "{prelude}struct Tag {{}};
+static_assert(!and_<is_int<Tag>>::value, \"\");
+template<class T> auto probe(T t) -> decltype(and_<is_int<T>>::value, first_fn(t), second_fn(t), 0);
+long probe(...);
+long before = probe(Tag{{}});
+int first_fn(Tag);
+long after = probe(Tag{{}});
+"
+    );
+    let opts_neg = ParseOptions {
+        std: kiln_lex::Std::Cxx17,
+        written_refs: true,
+        written_ref_keys: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        clang_compat: 19,
+        ..ParseOptions::default()
+    };
+    with_ast_options(&neg_src, &opts_neg, 0, |ast, sm| {
+        let dump = ast.written_refs.dump(ast, sm, None);
+        assert!(
+            dump.lines()
+                .any(|l| l.starts_with("keys  key=deduce:probe(") && l.contains(" diverged")),
+            "expected probe to remain diverged:\n{dump}"
+        );
+        assert!(
+            dump.lines().any(|l| {
+                l.starts_with("keys  key=deduce:probe(")
+                    && l.contains(" delegation=deduce:and_fn(int)")
+            }),
+            "expected probe to receive delegation from keyless and_:\n{dump}"
+        );
+    });
+
+    // Keys-off: zero caller events recorded and zero substitution memory allocated.
+    let src_b = format!("{prelude}{}", pairs[0].2);
+    let opts_off = ParseOptions {
+        std: kiln_lex::Std::Cxx17,
+        written_refs: true,
+        written_ref_keys: false,
+        decl_extents: true,
+        clang_compat: 19,
+        ..ParseOptions::default()
+    };
+    with_ast_options(&src_b, &opts_off, 0, |ast, _| {
+        assert!(!ast.written_refs.has_inst_caller_events(), "keys off must capture nothing");
+        assert_eq!(ast.written_refs.subst_mem(), (0, 0), "keys off must allocate nothing");
+    });
+}
+
+/// WP-4999 (`spec/ast.md` §18.9.3): a deep recursive keyless instantiation
+/// chain (`N=400`) where every level runs a failed SFINAE deduction must stay
+/// fast (no superlinear replay / edge-dedup blow-up) and carry
+/// all 400 delegations cleanly to a subsequent deduction that reuses `R<400>`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers deep chain, fan chain, and direct keyed equivalence"
+)]
+fn wp4999_deep_keyless_instantiation_chain_perf() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let src = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+static_assert(!R<400>::v, \"\");
+struct opt {
+  opt(int);
+  template<class U>
+  typename enable_if<R<400 + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+};
+void use(opt& r) { r = 0; }
+";
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx17,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                clang_compat: 19,
+                ..ParseOptions::default()
+            };
+            let start = std::time::Instant::now();
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                let elapsed = start.elapsed();
+                assert!(
+                    elapsed < std::time::Duration::from_secs(10),
+                    "N=400 keyless recursion took {elapsed:?} (expected < 10s)"
+                );
+                let dump = ast.written_refs.dump(ast, sm, None);
+                assert!(!dump.contains(" diverged"), "unexpected divergence");
+                let delegs = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=deduce:opt::operator=")
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    })
+                    .count();
+                assert_eq!(
+                    delegs, 400,
+                    "opt::operator= must receive all 400 delegations from R<400>"
+                );
+                let total_events: usize = ast
+                    .written_refs
+                    .sorted_inst_caller_events()
+                    .iter()
+                    .map(|(_, evs)| evs.len())
+                    .sum();
+                assert!(
+                    total_events <= 3 * 400,
+                    "deep chain stored {total_events} caller events (expected <= {})",
+                    3 * 400
+                );
+            });
+
+            // Fan shape (`S<N>` reuses `R<N>` then recurses to `S<N-1>`):
+            // per-instantiation links keep stored caller events linear while
+            // preserving all 400 delegations on `S<400>` identically to direct
+            // keyed `S<400>`.
+            let fan_src = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+static_assert(!S<400>::v, \"\");
+struct opt {
+  opt(int);
+  template<class U>
+  typename enable_if<S<400 + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+};
+void use(opt& r) { r = 0; }
+";
+            let direct_src = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+struct opt {
+  opt(int);
+  template<class U>
+  typename enable_if<S<400 + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+};
+void use(opt& r) { r = 0; }
+";
+            let fan_start = std::time::Instant::now();
+            let mut fan_delegs = Vec::new();
+            with_ast_options(fan_src, &opts, 0, |ast, sm| {
+                let elapsed = fan_start.elapsed();
+                assert!(
+                    elapsed < std::time::Duration::from_secs(10),
+                    "N=400 fan keyless recursion took {elapsed:?} (expected < 10s)"
+                );
+                let dump = ast.written_refs.dump(ast, sm, None);
+                assert!(!dump.contains(" diverged"), "unexpected divergence in fan");
+                fan_delegs = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=deduce:opt::operator=")
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                let total_events: usize = ast
+                    .written_refs
+                    .sorted_inst_caller_events()
+                    .iter()
+                    .map(|(_, evs)| evs.len())
+                    .sum();
+                // `fan_src` instantiates both `R<1..=400>` and `S<1..=400>` (n = 800
+                // specializations, plus their static data member initializers); linear
+                // link storage stays <= 3 * 800 (vs >160,000 under flat copying).
+                assert!(
+                    total_events <= 3 * 800,
+                    "fan chain stored {total_events} caller events (expected <= {})",
+                    3 * 800
+                );
+            });
+            assert_eq!(
+                fan_delegs.len(),
+                400,
+                "opt::operator= must receive all 400 delegations from S<400>"
+            );
+            let mut direct_delegs = Vec::new();
+            with_ast_options(direct_src, &opts, 0, |ast, sm| {
+                let dump = ast.written_refs.dump(ast, sm, None);
+                assert!(!dump.contains(" diverged"), "unexpected divergence in direct");
+                direct_delegs = dump
+                    .lines()
+                    .filter(|l| {
+                        l.starts_with("keys  key=deduce:opt::operator=")
+                            && l.contains(" delegation=deduce:and_fn(int)")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+            });
+            assert_eq!(
+                fan_delegs, direct_delegs,
+                "fan keyless S<400> delegations must match direct keyed S<400> byte-for-byte"
+            );
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}
+
 /// `[temp.arg.nontype]/2`, `[over.over]/1`, `[temp.param]/13` (WP-5027):
 /// function template-ids used as non-type template arguments (explicit with or
 /// without `&`, reference/pack NTTPs, non-dependent defaults on namespace and

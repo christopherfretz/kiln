@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 301)
+u32 FORMAT_VERSION                      little-endian (now 303)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -408,6 +408,15 @@ in a key's region that finds one formed charges the key as the first did.
 Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient flag
 set while a non-type template parameter's default argument is parsed; it is
 skipped in snapshots and changes only the schema hash.
+
+Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity set
+with `CallerEvent::Inst` links to nested or reused instantiations
+(spec/ast.md §18.9.3).
+
+Version 303 (WP-5037) carries `member_default_spec_owners` in
+`WrittenRefsSection` (`(param, owner)` pairs recording the exact
+`written_spec_row()` owner of each deferred member-template NTTP default;
+spec/ast.md §18.11.1, §18.16).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

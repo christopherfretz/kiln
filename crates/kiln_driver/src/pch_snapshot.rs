@@ -398,7 +398,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// operand no written-reference key row records.
 /// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
 /// flag skipped in snapshots that changes only the schema hash.
-pub(crate) const FORMAT_VERSION: u32 = 301;
+/// Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity
+/// set with `CallerEvent::Inst` links to nested or reused instantiations.
+/// Version 303 (WP-5037) carries `member_default_spec_owners` (the exact
+/// `written_spec_row()` owner of each deferred member-template NTTP default)
+/// in written references.
+pub(crate) const FORMAT_VERSION: u32 = 303;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
