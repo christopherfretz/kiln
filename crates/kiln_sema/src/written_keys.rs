@@ -5031,17 +5031,28 @@ impl Sema<'_, '_> {
     /// X3 for a member alias template (spec/ast.md §18.14.11, WP-5055 r3
     /// F7): the alias `tmpl`'s aliased type is one of its class's
     /// declarations, read by every substitution of the alias, so the alias
-    /// key consults the class's bit: a non-template class's declaration
-    /// extent, or a specialization's instantiation extent. A class still
-    /// under an open extent of its own reads as missed iff that extent has
-    /// already missed (A4). A non-dependent read of a class template's
-    /// definition is in no extent (a known gap, as at namespace scope).
+    /// key consults the bit of a class accounted through its declaration
+    /// extent (a non-template class, an explicit specialization). A class
+    /// still under an open extent of its own reads as missed iff that
+    /// extent has already missed (A4). A member alias template of an
+    /// instantiated class is not linked (a known gap: its class's bit is
+    /// class-wide), nor is a non-dependent read of a class template's
+    /// definition, which is in no extent.
     pub(crate) fn link_member_alias_class(&mut self, tmpl: DeclId) {
         if !self.extent_events_recorded() {
             return;
         }
         let Some(ctx) = self.ast.decls.get(tmpl).ctx() else { return };
-        if !matches!(self.kind_of(ctx), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+        let declared = match self.ast.spec_info(ctx) {
+            Some((_, i)) => i.kind == SpecKind::ExplicitSpecialization,
+            None => self.ast.instantiated_from(ctx).is_none(),
+        };
+        if !declared
+            || !matches!(
+                self.kind_of(ctx),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+            || self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
         {
             return;
         }

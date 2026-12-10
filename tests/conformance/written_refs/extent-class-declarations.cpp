@@ -171,7 +171,7 @@ using g5 = A58b<Hold>;
 //    member function template) decides the member's declared type: it
 //    replays under the class's re-opened extent, in a nested and a local
 //    class too. The key of a member alias template consults its class's
-//    bit, a non-template class's or a specialization's.
+//    bit: a non-template class's or an explicit specialization's.
 template <class T> using RetG = decltype(((T *)0)->g(0));
 template <class T> using AdlH = decltype(adl_h(T{}));
 template <class T> using MAT = typename T::template mty<int>;
@@ -198,8 +198,9 @@ using q8 = Ret<decltype(ld())>;
 struct MA { template <class U> using mty = TrB<long>::type; };
 using q9 = MA::mty<int>;
 using q10 = MAT<MA>;
-template <class T> struct MD { template <class U> using mdty = typename TrB<T>::type; };
-using q11 = MD<long>::mdty<int>;
+template <class T> struct XS;
+template <> struct XS<int> { template <class U> using xty = TrB<long>::type; };
+using q11 = XS<int>::xty<int>;
 // Complete: the clean twins, and a replayed body of a member whose return
 // type is written (`Meta`, `-> Meta`, a lambda's deduction inside it).
 struct DCC { operator auto() const { return TrBC<long>::type{}; } };
@@ -224,8 +225,9 @@ using cq8 = Ret<decltype(ldc())>;
 struct MAC { template <class U> using mtyc = TrBC<long>::type; };
 using cq9 = MAC::mtyc<int>;
 using cq10 = MATC<MAC>;
-template <class T> struct MDC { template <class U> using mdtyc = typename TrBC<T>::type; };
-using cq11 = MDC<long>::mdtyc<int>;
+template <class T> struct XSC;
+template <> struct XSC<int> { template <class U> using xtyc = TrBC<long>::type; };
+using cq11 = XSC<int>::xtyc<int>;
 struct DN { Meta f() const { (void)TrB<long>::type{}; return {}; } };
 using cq12 = Ret<DN>;
 struct DTN { auto f() const -> Meta { (void)TrB<long>::type{}; return {}; } };
@@ -240,9 +242,10 @@ struct DLm {
 using cq14 = Ret<DLm>;
 // Known gaps (`unaccounted=0` while the value flips): an out-of-line
 // definition of a placeholder member and a namespace-scope alias template
-// (namespace-scope declarations), and a class template's non-dependent
-// member alias template and member typedef (read at the template's
-// definition, in no extent).
+// (namespace-scope declarations); a class template's non-dependent member
+// alias template and member typedef (read at the template's definition, in
+// no extent); a member alias template of an implicit instantiation (its
+// class's bit is not linked: it is class-wide).
 struct DS { auto f() const; };
 auto DS::f() const { return TrB<long>::type{}; }
 using gq1 = Ret<DS>;
@@ -252,3 +255,5 @@ template <class T> struct MTq { template <class U> using mtq = TrB<long>::type; 
 using gq3 = MTq<int>::mtq<int>;
 template <class T> struct MX { using type = TrB<long>::type; };
 using gq4 = MemT<MX<int>>;
+template <class T> struct MD { template <class U> using mdty = typename TrB<T>::type; };
+using gq5 = MD<long>::mdty<int>;

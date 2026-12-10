@@ -36988,7 +36988,7 @@ const WP5055_DECL_CHARGED_R3: [&str; 11] = [
     "alias:Ret<LD>",
     "alias:mty<int>",
     "alias:MAT<MA>",
-    "alias:mdty<int>",
+    "alias:xty<int>",
 ];
 const WP5055_DECL_COMPLETE_R3: [&str; 14] = [
     "alias:Conv<DCC, Meta>",
@@ -37001,7 +37001,7 @@ const WP5055_DECL_COMPLETE_R3: [&str; 14] = [
     "alias:Ret<LDC>",
     "alias:mtyc<int>",
     "alias:MATC<MAC>",
-    "alias:mdtyc<int>",
+    "alias:xtyc<int>",
     "alias:Ret<DN>",
     "alias:Ret<DTN>",
     "alias:Ret<DLm>",
@@ -37035,9 +37035,10 @@ const WP5055_DECL_GAPS: [&str; 4] =
 /// r3 known gaps: an out-of-line placeholder member and a namespace-scope
 /// alias template (namespace-scope declarations); a class template's
 /// non-dependent member alias template and member typedef (read at the
-/// template's definition).
-const WP5055_DECL_GAPS_R3: [&str; 4] =
-    ["alias:Ret<DS>", "alias:NG<int>", "alias:mtq<int>", "alias:MemT<MX<int>>"];
+/// template's definition); a member alias template of an implicit
+/// instantiation (its class's bit is class-wide and not linked).
+const WP5055_DECL_GAPS_R3: [&str; 5] =
+    ["alias:Ret<DS>", "alias:NG<int>", "alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
 
 /// The account of the key over the namespace-scope lambda's closure type
 /// (a known gap), whose label spells the closure.
@@ -37126,6 +37127,7 @@ static_assert(__is_same(cq8, Meta) && __is_same(cq9, Meta) && __is_same(cq10, Me
 static_assert(__is_same(cq11, Meta) && __is_same(cq12, Meta) && __is_same(cq13, Meta));
 static_assert(__is_same(gq1, Meta) == {yes} && __is_same(gq2, Meta) == {yes});
 static_assert(__is_same(gq3, Meta) == {yes} && __is_same(gq4, Meta) == {yes});
+static_assert(__is_same(gq5, Meta) == {yes});
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);

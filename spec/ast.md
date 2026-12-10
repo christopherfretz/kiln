@@ -13253,11 +13253,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
   through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
   template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
-  charges when the class (a non-template class or a specialization) is in `extent_miss`, or, under the
-  class's own open extent, when that extent has already missed. Reads made by a declaration at
-  namespace scope (an out-of-line definition of a placeholder member included) and non-dependent reads
-  in a template's definition (a class template's non-dependent member alias template or typedef) are in
-  no extent and not covered (known gaps). A
+  charges when the class, one accounted through its declaration extent (a non-template class, an
+  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
+  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
+  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
+  definition (a class template's non-dependent member alias template or typedef), which are in no
+  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
+  linked. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
