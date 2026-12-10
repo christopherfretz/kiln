@@ -1903,16 +1903,21 @@ struct SubstTable {
     /// Compact keys-only `PatternNode::ExprRow` storage (`ExprId -> WrittenRefId`,
     /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
     expr_row_nodes: FxHashMap<ExprId, WrittenRefId>,
-    /// Forward O(1) index from each selection place to the `Deduction` and
-    /// `PartialMatch` keys of candidates tried there (§18.14.12, WP-4790).
+    /// Forward O(1) index from each selection place to the keys tried,
+    /// substituted or reused there (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     attempts_by_place: FxHashMap<SelectionPlace, SmallIds<SubstKeyId>>,
-    /// Reverse O(1) index from each `Deduction` or `PartialMatch` key to
-    /// every selection place that tried or reused it (§18.14.12, WP-4790).
+    /// Reverse O(1) index from each key to every selection place that
+    /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
-    /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
-    /// (§18.14.12, WP-4790). Sparse: empty when all keys are placed.
+    /// The attempt events an instantiation gave the key of the substitution
+    /// that required it, by instantiated entity (first declaration) and the
+    /// point a reuse reaches them, in the order given (§18.9.3, WP-4987): a
+    /// reuse gives its own caller the same events. Empty when keys are off.
+    inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+    /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
+    /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
     /// Carried AST/token head locations for pattern-place nodes
     /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
@@ -2354,7 +2359,8 @@ impl SubstKeyId {
 }
 
 /// A selection place that tried one or more `Deduction` or `PartialMatch`
-/// candidate keys (spec/ast.md §18.14.12, WP-4790).
+/// candidate keys, or substituted or reused another key (spec/ast.md
+/// §18.14.12, WP-4790, WP-4981).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub enum SelectionPlace {
     /// A written-reference entry in the main table (`WrittenRefs::get`).
@@ -2380,8 +2386,8 @@ pub enum SelectionPlace {
     },
 }
 
-/// Why a `Deduction` or `PartialMatch` key carries `PLACE_INCOMPLETE`
-/// (spec/ast.md §18.14.12, WP-4790).
+/// Why a key carries `PLACE_INCOMPLETE` (spec/ast.md §18.14.12, WP-4790;
+/// every kind since WP-4981).
 ///
 /// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
 /// and a difference in it is a real change. Ordered from strongest to weakest
@@ -2411,11 +2417,16 @@ pub enum PlaceIncomplete {
     /// D4 exemption: attempt made while synthesizing deduction guides
     /// (`BuildingDeductionGuides`).
     DeductionGuide = 7,
+    /// A key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) substituted while a class template's
+    /// definition is replayed (a base clause or a member declaration), where
+    /// no row owns it (WP-4981).
+    ClassDefinition = 8,
 }
 
 impl PlaceIncomplete {
     /// All variants in severity order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2424,6 +2435,7 @@ impl PlaceIncomplete {
         Self::UnrecordedSelection,
         Self::ConstEval,
         Self::DeductionGuide,
+        Self::ClassDefinition,
     ];
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
@@ -2438,6 +2450,7 @@ impl PlaceIncomplete {
             5 => Some(Self::UnrecordedSelection),
             6 => Some(Self::ConstEval),
             7 => Some(Self::DeductionGuide),
+            8 => Some(Self::ClassDefinition),
             _ => None,
         }
     }
@@ -2486,6 +2499,7 @@ impl PlaceIncomplete {
             Self::UnrecordedSelection => Some("unrecorded-selection"),
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
+            Self::ClassDefinition => Some("class-definition"),
         }
     }
 }
@@ -2543,11 +2557,17 @@ pub enum SubstKind {
     /// A class template specialization's or member class's base-clause was
     /// substituted ([class.derived], [temp.inst]/3; WP-4986).
     BaseClause = 7,
+    /// A static data member's or variable template specialization's dependent
+    /// initializer was substituted ([temp.inst]/4, WP-4996).
+    VarInit = 8,
+    /// A dependent `constexpr`/`consteval` function body was instantiated for
+    /// constant evaluation (WP-4996).
+    ConstexprBody = 9,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 7] = [
+    pub const ALL: [SubstKind; 9] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
@@ -2555,6 +2575,8 @@ impl SubstKind {
         SubstKind::Deduction,
         SubstKind::NttpType,
         SubstKind::BaseClause,
+        SubstKind::VarInit,
+        SubstKind::ConstexprBody,
     ];
 
     /// The kind of discriminant `b`.
@@ -2572,7 +2594,19 @@ impl SubstKind {
             SubstKind::Deduction => "deduce",
             SubstKind::NttpType => "nttp-type",
             SubstKind::BaseClause => "base-clause",
+            SubstKind::VarInit => "var-init",
+            SubstKind::ConstexprBody => "constexpr-body",
         }
+    }
+
+    /// Whether a key of this kind is a candidate a selection tries
+    /// (`Deduction`, `PartialMatch`; spec/ast.md §18.14.12). Every kind has
+    /// a place list (WP-4981); only an attempt kind's derives
+    /// `UnrecordedSelection` and is counted by `census-place-incomplete`.
+    #[inline]
+    #[must_use]
+    pub const fn is_selection_attempt(self) -> bool {
+        matches!(self, SubstKind::Deduction | SubstKind::PartialMatch)
     }
 }
 
@@ -2611,7 +2645,13 @@ impl SubstOutcome {
         match self {
             Self::Substituted => true,
             Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
-            Self::Failed => !matches!(kind, SubstKind::Satisfaction | SubstKind::BaseClause),
+            Self::Failed => !matches!(
+                kind,
+                SubstKind::Satisfaction
+                    | SubstKind::BaseClause
+                    | SubstKind::VarInit
+                    | SubstKind::ConstexprBody
+            ),
             Self::Rejected => matches!(kind, SubstKind::Deduction),
         }
     }
@@ -2823,6 +2863,10 @@ pub enum RegionPart {
     Explicit = 9,
     /// A class template pattern's base-clause (`: B1, B2`; WP-4986).
     BaseClause = 10,
+    /// A dependent static data member's or variable template's initializer (WP-4996).
+    VarInit = 11,
+    /// A dependent `constexpr`/`consteval` function's body (WP-4996).
+    ConstexprBody = 12,
 }
 
 impl RegionPart {
@@ -2840,6 +2884,8 @@ impl RegionPart {
             8 => Some(RegionPart::Noexcept),
             9 => Some(RegionPart::Explicit),
             10 => Some(RegionPart::BaseClause),
+            11 => Some(RegionPart::VarInit),
+            12 => Some(RegionPart::ConstexprBody),
             _ => None,
         }
     }
@@ -2866,6 +2912,8 @@ impl RegionPart {
             ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
             SubstKind::BaseClause => matches!(self, RegionPart::BaseClause),
+            SubstKind::VarInit => matches!(self, RegionPart::VarInit),
+            SubstKind::ConstexprBody => matches!(self, RegionPart::ConstexprBody),
         }
     }
 }
@@ -2921,6 +2969,38 @@ impl SubstDelegation {
             None
         }
     }
+}
+
+/// Where a reuse of an instantiated entity reaches the caller events of its
+/// instantiation (spec/ast.md §18.9.3, §18.14.12, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum InstReach {
+    /// A class (or member class) or variable template specialization's
+    /// definition or declaration: reached by completion linking.
+    Definition,
+    /// A variable template specialization's or static data member's
+    /// initializer: reached when its definition is required again.
+    Initializer,
+    /// A function template specialization's or member function's
+    /// definition: reached when it is required again.
+    Body,
+}
+
+impl InstReach {
+    /// The reach with byte `b` (`reach as u8`), as an image carries it.
+    pub fn from_u8(b: u8) -> Option<Self> {
+        [Self::Definition, Self::Initializer, Self::Body].get(usize::from(b)).copied()
+    }
+}
+
+/// An attempt event a caller key received from a nested instantiation
+/// (spec/ast.md §18.9.3, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum CallerEvent {
+    /// A delegation to a committed attempt key.
+    Edge(SubstDelegation),
+    /// One miss for an attempt that reached a lookup without committing.
+    Miss,
 }
 
 /// Explicit record naming a region entry of a member partial specialization
@@ -4029,6 +4109,52 @@ impl WrittenRefs {
         Some(WrittenRefId::from_index(i))
     }
 
+    /// Re-points known entry `id` when its current entity is `old`.
+    pub fn repoint_id(
+        &mut self,
+        id: WrittenRefId,
+        old: DeclId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<WrittenRefId> {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
+            return None;
+        }
+        r.entity = Some(entity);
+        r.found = found.filter(|&f| f != entity);
+        Some(id)
+    }
+
+    /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
+    /// used when an early-resolved function template-id becomes the default of a
+    /// dependent-typed non-type template parameter and may retarget per instantiation
+    /// (WP-5027).
+    pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
+        if let Some(r) = self.entries.get_mut(id.index()) {
+            r.flags |= REF_DEPENDENT;
+            r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
+        }
+    }
+
+    /// Finds the newest entry whose name begins at `lo` and names `entity`,
+    /// searching the trailing [`REPOINT_WINDOW`] first and falling back to
+    /// earlier entries (e.g. a template default argument declared far earlier
+    /// or carried in a PCH prefix).
+    pub fn find_entry_with_entity(&self, lo: Loc, entity: DeclId) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        let matches = |i: usize| {
+            self.entries[i].entity == Some(entity)
+                && (self.entries[i].range.lo == lo
+                    || self.name_lo(WrittenRefId::from_index(i)) == lo)
+        };
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| matches(i))
+            .or_else(|| (0..from).rev().find(|&i| matches(i)))
+            .map(WrittenRefId::from_index)
+    }
+
     /// The most recent entry whose range starts at `lo` within the trailing
     /// window (`REPOINT_WINDOW`), used for direct unqualified calls (WP-3885).
     pub fn last_entry_at(&self, lo: Loc) -> Option<WrittenRefId> {
@@ -4886,6 +5012,11 @@ impl WrittenRefs {
     /// overload resolution inside key scope `scope` (§18.14.3).
     pub fn defer_subst(&mut self, x: ExprId, entry: WrittenRefId, scope: ScopeRef) {
         self.subst.pending.insert(x, (entry, scope));
+    }
+
+    /// The keyed half of the pending resolution of `x`, left pending.
+    pub fn subst_pending_of(&self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
+        if self.subst.pending.is_empty() { None } else { self.subst.pending.get(&x).copied() }
     }
 
     /// Takes the keyed half of the pending resolution of `x`.
@@ -7108,14 +7239,14 @@ impl crate::Ast {
         self.written_refs.token_less(id)
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// The keys tried, substituted or reused at `place`, in O(1)
+    /// (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.written_refs.subst_attempts_at(place)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
     }

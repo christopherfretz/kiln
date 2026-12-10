@@ -463,7 +463,8 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
-    /// (missing, policy 0, 1, or 2) replay even with `-fno-validate-pch`.
+    /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
+    /// `-fno-validate-pch`.
     #[test]
     fn old_attempt_evidence_policy_replays() {
         let d = scratch("old-attempt-evidence");
@@ -486,12 +487,15 @@ static_assert(alignof(typename [: saved :]) == 16);
             with_identity_component(&pch, "written-reference attempt evidence", Some("1"));
         let policy2 =
             with_identity_component(&pch, "written-reference attempt evidence", Some("2"));
+        let policy3 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("3"));
         for (bytes, why) in [
             (&pch, USED),
             (&missing, "not used: written-reference attempt evidence differs"),
             (&policy0, "not used: written-reference attempt evidence differs"),
             (&policy1, "not used: written-reference attempt evidence differs"),
             (&policy2, "not used: written-reference attempt evidence differs"),
+            (&policy3, "not used: written-reference attempt evidence differs"),
         ] {
             std::fs::write(d.join("h.pch"), bytes).unwrap();
             let o = ok(
@@ -688,8 +692,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("13"));
-        let old_versions = [None, Some("11"), Some("12")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
+        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [

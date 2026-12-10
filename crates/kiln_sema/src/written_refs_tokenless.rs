@@ -1867,7 +1867,7 @@ impl Sema<'_, '_> {
         mut attempts: crate::written_keys::AttemptBuf,
     ) {
         use crate::performer::Performer;
-        if attempts.is_empty() {
+        if attempts.is_empty() || self.shed_non_attempt_keys(&mut attempts) {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -1981,7 +1981,7 @@ impl Sema<'_, '_> {
         mut attempts: crate::written_keys::AttemptBuf,
     ) {
         use crate::performer::Performer;
-        if attempts.is_empty() {
+        if attempts.is_empty() || self.shed_non_attempt_keys(&mut attempts) {
             self.recycle_attempt_vec(attempts);
             return;
         }
