@@ -13541,3 +13541,118 @@ static_assert(__is_same(c1, Meta) && __is_same(cb3, Meta) && __is_same(cm2, Meta
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
+
+/// WP-5068 r2 (spec/ast.md §18.14.11): a member typedef of an instantiation
+/// whose own extent missed is in `extent_miss`, which a PCH and a module
+/// interface carry, so a member alias template of a nested class (a class
+/// and a class template) instantiated only by the consumer, after the
+/// prefix instantiated the enclosing class, charges when it names the
+/// typedef. So does a member alias template whose lookup finds a name in a
+/// base its class's base-specifier chose through a missed specialization:
+/// the module image carries the member's bit by its class and pattern
+/// member, and the consumer's own member that looks into the class's base
+/// set reads the class's `BaseClause` key. A sibling that names only a clean typedef and the clean twins stay
+/// complete. The consumer gives the accounts of one file and of `-include`.
+#[test]
+fn wp5068_member_typedef_and_base_set_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5068-typedef-carry");
+    let shared = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+struct Meta {};
+struct Other {};
+template <bool B> struct Dt {};
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Other; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+template <class T> struct N1 {
+  using bad = Dt<noexcept(W<T>())>;
+  using fine = int;
+  struct In {
+    template <class U> using rd = Pick<sizeof(U) == 1, bad, int>;
+    template <class U> using ok = Pick<sizeof(U) == 1, fine, int>;
+  };
+  template <class V> struct InT { template <class U> using rd = Pick<sizeof(U) == 1, bad, int>; };
+};
+template <class T> struct NC {
+  using bad = Dt<__is_same(T, long)>;
+  struct In { template <class U> using rd = Pick<sizeof(U) == 1, bad, int>; };
+};
+struct MB { using type = Meta; };
+struct OB { using type = Other; };
+template <class T> struct S5 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S5::type, int>;
+};
+template <class T> struct SC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename SC5::type, int>;
+};
+template <class T> struct UseS5 { template <class U> using rd = Pick<sizeof(U) == 1, typename S5<T>::type, int>; };
+using pre1 = N1<long>::bad;
+using pre2 = NC<long>::bad;
+using pre3 = S5<long>::type;
+using pre4 = SC5<long>::type;
+";
+    let consumer = "\
+using n1 = N1<long>::In::rd<char>;
+using n2 = N1<long>::In::ok<char>;
+using n3 = N1<long>::InT<int>::rd<char>;
+using nc = NC<long>::In::rd<char>;
+using s5 = S5<long>::rd<char>;
+using sc5 = SC5<long>::rd<char>;
+using u5 = UseS5<long>::rd<char>;
+static_assert(__is_same(n1::type, Dt<false>) && __is_same(n2::type, int));
+static_assert(__is_same(n3::type, Dt<false>) && __is_same(nc::type, Dt<true>));
+static_assert(__is_same(s5::type, Meta) && __is_same(sc5::type, Meta));
+static_assert(__is_same(u5::type, Meta));
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("N1<long>::In::rd<char>", "0 unaccounted=1"),
+        ("N1<long>::InT<int>::rd<char>", "0 unaccounted=1"),
+        ("S5<long>::rd<char>", "1 unaccounted=1"),
+        ("UseS5<long>::rd<char>", "1 unaccounted=1"),
+        ("N1<long>::In::ok<char>", "0 unaccounted=0"),
+        ("NC<long>::In::rd<char>", "0 unaccounted=0"),
+        ("SC5<long>::rd<char>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}

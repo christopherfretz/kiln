@@ -37265,9 +37265,11 @@ fn wp5068_alias_accounts(dump: &str) -> std::collections::BTreeMap<String, Strin
 /// non-dependent reads (a member alias template, a typedef, a static member,
 /// a member function, a field, a conversion function, a base class, an
 /// enumerator, a static member's value, a nested class, a member class
-/// template, a partial specialization's members) and a member class template
-/// of a non-template class.
-const WP5068_MEMBERS_CHARGED: [&str; 32] = [
+/// template, a partial specialization's members), a member class template
+/// of a non-template class, and a member that looks a name up in its class
+/// and finds it in a base a missed base-specifier choice selected (directly,
+/// through a base's choice, through a member typedef).
+const WP5068_MEMBERS_CHARGED: [&str; 38] = [
     "A1<long>::mty<int>",
     "MAT<A1<long>>",
     "A3<long>::bad<int>",
@@ -37300,12 +37302,20 @@ const WP5068_MEMBERS_CHARGED: [&str; 32] = [
     "InT<MT>",
     "MemT<MT::In<int>>",
     "MemTy<MT2::In<int>>",
+    "S5<long>::rd<char>",
+    "S6<long>::rd<char>",
+    "S7<long>::rd<char>",
+    "S11<long>::rd<char>",
+    "S12<long>::rd<char>",
+    "S8<long>::inh<char>",
 ];
 /// WP-5068: keys that stay complete: a member alias template that names only
 /// a clean sibling (at the instantiation and at the definition), one that
 /// names none, a member class template whose enclosing class's sibling
-/// misses, and the clean twins.
-const WP5068_MEMBERS_COMPLETE: [&str; 13] = [
+/// misses, a lookup that stays in a class whose base choice missed, a sibling
+/// that does not look into the base, a non-dependent and a pure dependent
+/// base, and the clean twins.
+const WP5068_MEMBERS_COMPLETE: [&str; 21] = [
     "O1<long>::ok<char>",
     "O2<int>::ok<char>",
     "O3<int>::ok<char>",
@@ -37319,6 +37329,14 @@ const WP5068_MEMBERS_COMPLETE: [&str; 13] = [
     "CB15<int>::rd<char>",
     "MemT<MTC::In<int>>",
     "MemTy<MT2C::In<int>>",
+    "S8<long>::rd<char>",
+    "S8<long>::ok<char>",
+    "S9<long>::rd<char>",
+    "S10<long>::rd<char>",
+    "SC5<long>::rd<char>",
+    "SC6<long>::rd<char>",
+    "SC7<long>::rd<char>",
+    "SC11<long>::rd<char>",
 ];
 
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
@@ -37360,6 +37378,12 @@ static_assert(__is_same(o3::type, char) && __is_same(o4, int));
 static_assert(__is_same(c1, Meta) && __is_same(c4::type, Meta) && __is_same(cb1, Meta));
 static_assert(__is_same(cb3, Meta) && cb7::value && __is_same(cb15::type, Meta));
 static_assert(__is_same(cm2, Meta) && __is_same(cm3, Meta));
+static_assert(__is_same(s5::type, {exp}) && s6::type::value == {e} && __is_same(s7, {exp}));
+static_assert(__is_same(s11::type, {exp}) && __is_same(s12::type, {exp}) && __is_same(s8c, {exp}));
+static_assert(__is_same(s8::type, int) && __is_same(s8b::type, char));
+static_assert(__is_same(s9::type, Meta) && __is_same(s10::type, Meta));
+static_assert(__is_same(sc5::type, Meta) && sc6::type::value == 1 && __is_same(sc7, Meta));
+static_assert(__is_same(sc11::type, Meta));
 "
             );
             let (_, dump) = key_accounts("class_template_members_flip.cpp", &twin, compat);

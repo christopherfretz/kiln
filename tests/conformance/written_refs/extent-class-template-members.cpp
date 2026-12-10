@@ -17,6 +17,11 @@
 //   the miss. A member class template of a non-template class is such a
 //   pattern: `MT::In<int>` charges, while a miss of a sibling of `In` in
 //   `MT` does not reach it.
+// - A member whose instantiation looks a name up in a class and finds it in
+//   the class's base set reads the class's dependent base-specifier choices
+//   (and those of its bases): a choice that read a missed specialization
+//   charges it (section 4). A lookup that stays in the class, a
+//   non-dependent or pure base and a fully keyed choice charge nothing.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-members.refs
@@ -195,3 +200,70 @@ struct MTC { template <class U> struct In { using type = TrBC<long>::type; }; };
 using cm2 = MemT<MTC::In<int>>;
 struct MT2C { template <class U> struct In { TrBC<long>::type m; }; };
 using cm3 = MemTy<MT2C::In<int>>;
+
+// 4. Base set: a member that looks a name up in its class and finds it in a
+//    base chosen by a base-specifier that read a missed specialization (a
+//    type, a static member's value, a member alias template; through a base
+//    whose own base-specifier missed; a member typedef read by a later
+//    sibling), and, complete, the clean twins (a fully keyed choice), a
+//    lookup that stays in the class, a sibling that does not look into the
+//    base, a non-dependent base and a pure dependent one.
+struct MB { using type = Meta; static constexpr int v = 1; template <class U> using t = Meta; };
+struct OB { using type = Other; static constexpr int v = 2; template <class U> using t = Other; };
+template <class T> struct S5 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S5::type, int>;
+};
+using s5 = S5<long>::rd<char>;
+template <class T> struct S6 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, IC<int, S6::v>, int>;
+};
+using s6 = S6<long>::rd<char>;
+template <class T> struct S7 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = typename S7::template t<U>;
+};
+using s7 = S7<long>::rd<char>;
+template <class T> struct Mid : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct S11 : Mid<T> {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S11::type, int>;
+};
+using s11 = S11<long>::rd<char>;
+template <class T> struct S12 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  using mine = typename S12::type;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+using s12 = S12<long>::rd<char>;
+template <class T> struct S8 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  using own = int;
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S8::own, int>;
+  template <class U> using ok = Pick<sizeof(U) == 1, U, int>;
+  template <class U> using inh = typename S8::type;
+};
+using s8 = S8<long>::rd<char>;
+using s8b = S8<long>::ok<char>;
+using s8c = S8<long>::inh<char>;
+template <class T> struct S9 : MB {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S9::type, int>;
+};
+using s9 = S9<long>::rd<char>;
+template <class T> struct Id : MB {};
+template <class T> struct S10 : Id<T> {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S10::type, int>;
+};
+using s10 = S10<long>::rd<char>;
+template <class T> struct SC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename SC5::type, int>;
+};
+using sc5 = SC5<long>::rd<char>;
+template <class T> struct SC6 : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, IC<int, SC6::v>, int>;
+};
+using sc6 = SC6<long>::rd<char>;
+template <class T> struct SC7 : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = typename SC7::template t<U>;
+};
+using sc7 = SC7<long>::rd<char>;
+template <class T> struct MidC : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {};
+template <class T> struct SC11 : MidC<T> {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename SC11::type, int>;
+};
+using sc11 = SC11<long>::rd<char>;
