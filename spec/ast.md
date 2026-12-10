@@ -3503,7 +3503,8 @@ associated namespaces and uses through the old namespace path.
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation
-gives `InsideMacroInvocation`. Between the first and last token of the
+gives `InsideMacroInvocation` unless a placement certificate admits it
+(below). Between the first and last token of the
 written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
@@ -3513,6 +3514,64 @@ The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
+
+**Placement certificates (KM-3).** A name received from a macro
+expansion is edited where its bytes are written: in argument text or in
+a replacement list. `placement_certificate(session, row, replaced,
+target, rooted)` covers it for `respell_admissible`, `requal_admissible`
+and the unrooted forms of `respell_member_declarator_admissible` and
+`respell_namespace_declarator_admissible`; rooted and parenthesized
+declarator forms keep `InsideMacroInvocation`. A name that starts or
+ends in file text, such as `OWNER::get` with `OWNER` an object-like
+macro, keeps the file-text refusals. The edit extent runs from
+the insertion point, or the replaced leading `::`, through the first kept
+component. It must be one written run (`PpRecord::written_range`). A run
+that straddles argument and body text gives `InsideMacroInvocation`. Made
+text gives `Landing(Pasted)`, and a directive gives `Landing(Directive)`.
+Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
+`Full` (`Landing(NoRecord)`) and not restored from a PCH
+(`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
+`Landing(Unrecorded)`.
+
+The site is checked once. The run's file instance must be the unique live
+one. Comments and line splices in its bytes give `TriviaInExtent`. When
+the root changes, the written neighbour must not glue. A body token's
+neighbour is the previous replacement-list token. A parameter use before
+it is checked at each landing instead. A component that is an active
+macro at the site gives `QualifierIsMacro`.
+
+The landings are the KM-1 fates of the run's first written token: every
+copy, through every forward and pre-expansion. A `##` chain's plain first
+operand, which KM-1 leaves empty, uses KM-4 `carried`, with each
+`Forwarded` answer followed through the forwarded argument's uses. Each
+landing that is not delivered as a token refuses by name: `Stringized`,
+`Pasted`, `Dropped`, `Invoked`, `Directive`, `Unrecorded`, `Empty` or
+`ForwardUnended`.
+
+A delivered landing's predecessor comes from the delivery log, never the
+file. Inside a delivered run the predecessor is the site's own neighbour.
+At the start of a run it is the previous run's last token. That token can
+be a body token before a parameter use, the previous argument's last
+token, or, first in a body, the token before the outermost invocation.
+After `::`, `.`, `->`, `~` or `template`, `QualifierGlues` is always
+given, so an argument declarator-id after a body `::` is refused there.
+When the root changes, the adding table applies, without the lexical
+cases. For example, an identifier before an inserted `::` glues.
+`QualifierIsMacro` uses the landing's expansion location, where rescan
+ran.
+
+Each landing's own row must start at the landing (`Landing(NoLandingRow)`
+otherwise). Its own edit extent must be the same written run
+(`Landing(LandingDiffers)` otherwise). The row re-runs the full query,
+memoized. The query's positions are the outermost invocation's location
+for lookup, plus token expansion order inside that expansion for the
+qualified-declaration frame. Every landing must return the same path
+(`Landing(LandingDiffers)`). The row is admitted only if every landing is
+certified; the first refused landing, in landing order, is the answer.
+
+The certificate is lazy and memoized per site, edit and target, so the
+rows of one written site share it. File-text rows never build one.
+Editing a replacement-list token before a parameter use is out of scope.
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. The site uses
