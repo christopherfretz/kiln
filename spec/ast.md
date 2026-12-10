@@ -10101,15 +10101,18 @@ tool that reports on a call) finds the entry of its name by location.
   Single-template defaults (`single_f<int>`) still resolve early to
   `DeclRefExpr` with complete routes and no key; plain overload defaults
   (`plain_h`) are unchanged. Known limit (WP-5037): when an enclosing class
-  template specialization is instantiated inside a PCH prefix and a member
-  template's dependent template-id NTTP default is first used in the
-  consumer, transient `spec_pending` does not cross the PCH boundary, so the
-  consumer's `DefaultArg` key fails closed (`unaccounted=1`) rather than
-  recording a wrong specialization. Tests:
+  template specialization is instantiated inside a PCH prefix and BMI image
+  (WP-5037) and a member template's dependent template-id NTTP default is
+  first used in the consumer, transient `spec_pending` does not cross the
+  boundary; PCH fails closed (`unaccounted=1`) rather than recording a wrong
+  specialization, and BMI declaration-image export declines the image so the
+  import replays identically. Tests:
   `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
   `written_refs_accounting::every_name_expression_joins_its_entry`,
   `wp5035_unused_nttp_default_and_temp_param_13_control`,
-  `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`.
+  `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`,
+  `wp5035_bmi_member_template_ule_defaults_in_instantiated_class`,
+  `wp5035_bmi_dependent_member_default_in_instantiated_class_replays`.
   `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
   `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
   early template-id use effects (WP-4832, spec/sema-overload.md);
@@ -14207,8 +14210,8 @@ carried `spec_ord_routes` and `pattern_udir` after PCH/BMI import), and a
 dependent-parameter default keeps a `DEPENDENT` primary entry with `def=N`
 (`RouteState::NotInScope`) while each concrete specialization's
 `SpecRef`/`SubstRef` row carries complete ordinary routes (with the
-pre-instantiated enclosing-class PCH-prefix member-template limit tracked
-as WP-5037). When definition-time
+pre-instantiated enclosing-class member-template limit in a PCH prefix and
+BMI image (WP-5037), where BMI declines the declaration image and replays). When definition-time
 routes cannot be proved complete, the set stays fail-closed
 (`Incomplete`): this includes an early-resolved overloaded template-id
 inside a template body whose target type remains dependent and may
