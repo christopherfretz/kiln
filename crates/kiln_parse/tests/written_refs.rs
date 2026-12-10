@@ -34549,3 +34549,101 @@ static_assert(__is_same(ReadDeepClean<int>, int));
         assert_eq!(clean_aliases, 201);
     });
 }
+
+/// WP-5026 (D2, spec/ast.md §18.14.11):
+/// - An entity whose completion evaluates an unkeyed member declaration
+///   (`Unkeyed<int>`) sets its extent summary bit and charges readers
+///   (`ReadUnkeyed<int>`).
+/// - An entity whose only completion evaluation is held by a key of that
+///   entity (`KeyedBase<int>` via `BaseClause`) does not set its extent
+///   summary bit: `base-clause:KeyedBase<int>` holds `unaccounted=1` while
+///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) stays
+///   complete (`unaccounted=0`), and a pure builtin trait (`__is_same`) on
+///   a clean fixed class stays complete (`unaccounted=0`).
+/// - A non-pure builtin type trait (`__is_constructible`) charges
+///   (`unaccounted=1`) on every fixed class (unkeyed, keyed-base, clean
+///   template, and non-template) because `unevaluated_operand_is_proven`
+///   covers only pure structural/qualifier traits.
+#[test]
+fn wp5026_extent_d2_keyed_vs_unkeyed_and_non_pure_builtin_trait() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+
+template <class T> struct Unkeyed {
+  using tag = IC<bool, noexcept(W<T>())>;
+  Unkeyed(int);
+};
+template <class T> struct KeyedBase : IC<bool, noexcept(W<T>())> {
+  KeyedBase(int);
+};
+template <class T> struct CleanBox {
+  T x;
+  CleanBox(T);
+};
+struct Plain { Plain(int); };
+
+template <class T, class A> using TraitAlias = IC<bool, __is_constructible(T, A)>;
+template <class T, class U> using PureAlias = IC<bool, __is_same(T, U)>;
+template <class T> using ReadUnkeyed = typename Unkeyed<T>::tag;
+template <class T, bool V = KeyedBase<T>::value> struct DefReadKeyedBase {
+  static constexpr bool v = V;
+};
+
+using a_trait = TraitAlias<Unkeyed<int>, int>;
+using b1_trait = TraitAlias<KeyedBase<int>, int>;
+using b2_trait = TraitAlias<CleanBox<int>, int>;
+using b3_trait = TraitAlias<Plain, int>;
+using b2_pure = PureAlias<CleanBox<int>, CleanBox<int>>;
+using a_read = ReadUnkeyed<int>;
+constexpr bool b1_read = DefReadKeyedBase<int>::v;
+";
+    for compat in [19, 22] {
+        let (tu, _, dump) = parse_written_refs_checked("d2_trait_probe.cpp", src, compat, true);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let mut trait_aliases = 0usize;
+        let mut pure_aliases = 0usize;
+        let mut read_unkeyed = 0usize;
+        let mut keyed_base = 0usize;
+        let mut def_read_keyed_base = 0usize;
+        for (_, key) in refs.subst_keys() {
+            let name = ast
+                .decls
+                .get(key.template)
+                .name()
+                .as_ident()
+                .map_or("", |n| ast.symbols().as_str(n));
+            match (key.kind, name) {
+                (SubstKind::Alias, "TraitAlias") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    trait_aliases += 1;
+                }
+                (SubstKind::Alias, "PureAlias") => {
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    pure_aliases += 1;
+                }
+                (SubstKind::Alias, "ReadUnkeyed") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    read_unkeyed += 1;
+                }
+                (SubstKind::BaseClause, "KeyedBase") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    keyed_base += 1;
+                }
+                (SubstKind::DefaultArg, "DefReadKeyedBase") => {
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    def_read_keyed_base += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(trait_aliases, 4, "compat {compat}:\n{dump}");
+        assert_eq!(pure_aliases, 1, "compat {compat}:\n{dump}");
+        assert_eq!(read_unkeyed, 1, "compat {compat}:\n{dump}");
+        assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");
+        assert_eq!(def_read_keyed_base, 1, "compat {compat}:\n{dump}");
+    }
+}
