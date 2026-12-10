@@ -120,8 +120,7 @@ fn apply_second(
         SecondStep::Identity => e,
         SecondStep::VectorSplat => {
             let x = s.prepare_vector_splat(to, e);
-            let u = s.ast.types.unqualified(to);
-            super::raw_cast(s, CastKind::VectorSplat, x, u, ValueCategory::PRValue, None)
+            super::raw_cast(s, CastKind::VectorSplat, x, to, ValueCategory::PRValue, None)
         }
         SecondStep::VectorConversion => {
             let u = s.ast.types.unqualified(to);

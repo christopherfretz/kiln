@@ -3484,9 +3484,16 @@ instantiation unless stated.
   (the primary template's or the partial specialization's) only once it
   is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
   instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
-  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
-  implicit instantiation that makes an otherwise available
-  specialization deprecated or unavailable is diagnosed at its point of
+  use of an unavailable class; likewise a member class or member class
+  template pattern instantiated with its enclosing class template
+  carries only `deprecated`/`unavailable` onto its forward declaration
+  (`member_class_decl_attrs`, clang `VisitCXXRecordDecl`), leaving
+  `availability`, `alignas`, and other class attributes for body
+  instantiation (`class_body_attrs`, WP-4982). Under clang 22
+  (`-fclang-compat=22`) an implicit class template instantiation that
+  makes an otherwise available specialization deprecated or unavailable
+  (from `availability`, a partial specialization, or an out-of-line
+  member class template definition) is diagnosed at its point of
   instantiation (`diagnose_instantiated_availability`), which clang 19
   does not do. The attribute is carried by PCH (format 246) and the
   declaration image (`Op::Avail`, IMAGE_VERSION 137).
@@ -4922,20 +4929,38 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, a template-id
-    naming a class template specialization (`class_template_type`, at
-    the template-name, on parse and on substitution, the latter with
-    instantiation notes), and at clang compat 22 only a dependent member
-    type `typename T::X` substituted to a deprecated or unavailable
-    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
-    warn on `typename T::X`). A non-dependent `typename NNS::id`
+    elaborated-type-specifier that refers to a class (including friend
+    class tags `act_on_friend_tag` / `act_on_local_friend_tag`, except
+    explicit instantiation tag lookups `[extern] template struct N::S;`,
+    WP-4982), a template-id naming a class template specialization
+    (`class_template_type` and `act_on_class_template_id_tag` for
+    `TagForm::Reference`, at the template-name, on parse and on
+    substitution, the latter with instantiation notes; WP-4982), and at
+    clang compat 22 only a dependent member type `typename T::X` or
+    implicit-typename `T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, excluding elaborated
+    `struct`/`class`/`union`/`enum T::X`, WP-4835, WP-4982; clang 19
+    does not warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
     `CheckTypenameType`). The deprecation is the decl's own attribute
-    (on any redeclaration), else an undeclared specialization's
-    pattern's (an explicit or partial specialization has its own class-head
-    attributes); a typedef/alias looks through to its class or enum and
+    (on any redeclaration; instantiated member class declarations and
+    member class template patterns copy `deprecated`/`unavailable` from
+    their pattern declarations via `member_class_decl_attrs`, an
+    undeclared class template specialization copies `deprecated`/`unavailable`
+    from its primary template's redeclaration chain on template-id use via
+    `inherit_primary_avail_attrs` — matching clang's `CheckTemplateIdType`
+    `InstantiateAttrsForDecl`, dropped by `drop_inherited_avail_attrs` if
+    later declared as an explicit specialization — and instantiations from
+    the primary template likewise preserve primary-template
+    `deprecated`/`unavailable` ahead of `class_body_attrs`, while an
+    explicit instantiation matching a non-deprecated partial specialization
+    does not acquire the primary's attributes unless an earlier undeclared
+    template-id use copied them; WP-4982),
+    else an undeclared specialization's pattern's (an explicit
+    specialization has its own class-head attributes); a typedef/alias
+    looks through to its class or enum and
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
     A class specialization is named with its written arguments plus
@@ -4955,8 +4980,10 @@ instantiation unless stated.
     availability diagnostics are discarded), friend type declarations, and
     friend class template declarations remain in the befriending class; an
     injected-class-name use carries no availability diagnostic of its own
-    (for an elaborated-type-specifier `TagUse::Reference`, under
-    `-fclang-compat < 22` only; clang 22 diagnoses the class itself).
+    (for a non-friend elaborated-type-specifier `TagUse::Reference`, under
+    `-fclang-compat < 22` only; clang 22 diagnoses the class itself, while
+    friend class tags `TagUse::Friend` suppress injected-class-names under
+    both clang 19 and clang 22, WP-4982).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
@@ -10363,11 +10390,18 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   `check_immediate_invocation`; the instantiated call is the immediate
   invocation (WP-533,
   `expr.const/consteval-qualified-dependent-call-{run,neg}.cpp`).
-  The Oven also rejects a constant result (or a subobject of one) that
-  is a pointer, reference or member pointer to an immediate function:
+  The Oven also rejects a constant result (or a subobject of one, including
+  a member pointer inside an aggregate, base, array, or active union member)
+  that is a pointer, reference or member pointer to an immediate function:
   `pointer|reference to a consteval declaration is not a constant
-  expression` at the invocation's callee, then `declared here`
-  ([expr.const]/22; WP-137).
+  expression` at the invocation's callee or argument, then `declared here`
+  ([expr.const]/22; WP-137, WP-4872). Before querying `escalated()`,
+  `check_not_immediate` instantiates an uninstantiated immediate-escalating
+  specialization via `SemaBridge::ensure_body` (so non-dependent NTTPs and
+  `constexpr` initializers inside template definitions observe escalation),
+  reference NTTPs rewrite the note from `pointer` to `reference`, and
+  `invalid_immediate_template_arg` rechecks the defining-class member-pointer
+  fast path and cached `ArgView::Value` template arguments.
 - **Escalation** (P2564, [expr.const]/18-20). Immediate-escalating:
   a lambda call operator, a defaulted special member, a `constexpr`
   function instantiated from a templated entity, and a `constexpr`

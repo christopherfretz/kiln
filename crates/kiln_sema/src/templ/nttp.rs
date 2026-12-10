@@ -462,11 +462,12 @@ impl Sema<'_, '_> {
             let rej = self.last_eval_rejected();
             self.note_expr_eval_rejected(e, rej);
         }
-        // The Oven reports the address of an automatic variable as a
-        // pointer: here it is the reference's referent.
+        // The Oven reports the address of an automatic variable or a consteval
+        // declaration as a pointer: here it is the reference's referent.
         let r = r.map_err(|mut f| {
             if let Some(n) = f.notes.first_mut()
-                && n.msg.starts_with("pointer to '")
+                && (n.msg.starts_with("pointer to '")
+                    || n.msg.starts_with("pointer to a consteval declaration"))
             {
                 n.msg.replace_range(.."pointer".len(), "reference");
             }

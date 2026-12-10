@@ -3932,6 +3932,7 @@ impl Sema<'_, '_> {
                 if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
                     if self.in_template() {
                         self.exc_spec_needed(d, at);
+                        self.defer_template_def_id_use(ule, operand, d, at, true);
                     } else {
                         self.defer_template_id_use(ule, operand, d, at, true);
                     }
