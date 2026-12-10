@@ -14197,7 +14197,10 @@ impl Sema<'_, '_> {
         let bits = self.virtual_class_bits(r, bits);
         // Special members (spec/sema-class.md §4.1, §4.2, §4.4), after
         // selecting the destructor among prospective ones (sema-class.md §4.7.1)
-        // and the eligible other special members (§4.7.2).
+        // and the eligible other special members (§4.7.2). A class no
+        // instantiation extent is open for reads them in a completion
+        // extent of its own (spec/ast.md §18.14.11, WP-5033 r2).
+        let completion = self.begin_completion_extent(r);
         self.select_destructor(r);
         self.select_eligible_special_members(r);
         let bits = self.special_member_bits(r, bits);
@@ -14227,6 +14230,7 @@ impl Sema<'_, '_> {
         self.check_alignas_underalignment(r, &own);
         self.hide_inherited_ctors(r);
         self.check_pending_defaulted(r);
+        self.end_completion_extent(completion, r);
         self.act_on_complete_virtual(r);
         self.note_pattern_member_spec_defined(r);
         self.note_template_spec_defined(r);

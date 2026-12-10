@@ -36372,3 +36372,194 @@ using b5 = Ctor0b<HasDM<int>>;
         }
     }
 }
+
+/// WP-5033 r2 (spec/ast.md §18.14.11): the M2 operand walk is transitive
+/// through every class no implicit instantiation extent summarizes, and
+/// unproved past its cap. A trait over a non-template class whose missed
+/// class sits deeper than the cap (16) charges, at and around the cap; an
+/// explicit specialization (as a field and as a base), a member-class
+/// explicit specialization and non-template classes over them are walked
+/// like non-template classes and charge; clean ones stay complete.
+#[test]
+fn wp5033_operand_walk_charges_past_cap_and_explicit_specializations() {
+    use std::fmt::Write as _;
+    let mut src = String::from(
+        "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> using Empty = IC<bool, __is_empty(T)>;
+template <class T> using Ctor0 = IC<bool, __is_constructible(T)>;
+template <class T> using Sz = IC<unsigned long, sizeof(T)>;
+template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
+template <class T> using EmptyQ = IC<bool, __is_empty(T)>;
+template <class T> using EmptyQ2 = IC<bool, __is_empty(T)>;
+template <class T> struct Box { T t; };
+template <> struct Box<char> { UnkA<long> u; };
+template <> struct Box<short> : UnkA<short> {};
+template <> struct Box<long> { int x; };
+template <class T> struct Out { struct In { T t; }; };
+template <> struct Out<char>::In { UnkA<long> u; };
+template <> struct Out<long>::In { int x; };
+struct NB { UnkA<long> u; };
+struct NB2 : Box<char> {};
+struct NF { Box<char> b; };
+struct NQ { Out<char>::In i; };
+struct NClean : Box<long> { Out<long>::In i; };
+using b1 = Empty<Box<char>>;
+using b2 = Empty<Box<short>>;
+using b3 = Ctor0<Box<char>>;
+using b4 = Empty<Box<long>>;
+using b5 = Empty<Box<int>>;
+using q1 = EmptyQ<Out<char>::In>;
+using q2 = EmptyQ2<Out<long>::In>;
+using q3 = Empty<NB2>;
+using q4 = Ctor0<NF>;
+using q5 = TC<NQ>;
+using q6 = Empty<NClean>;
+using n1 = Empty<NB>;
+using s1 = Sz<Box<char>>;
+struct S0 { UnkA<int> u; };
+struct C0 { int x; };
+",
+    );
+    for i in 1..=18 {
+        let _ = writeln!(src, "struct S{i} {{ S{} s; }};", i - 1);
+        let _ = writeln!(src, "struct C{i} {{ C{} c; }};", i - 1);
+    }
+    for i in 14..=18 {
+        let _ = writeln!(src, "using a{i} = Empty<S{i}>;");
+    }
+    src.push_str("using t18 = TC<S18>;\nusing s17 = Sz<S17>;\n");
+    src.push_str("using c10 = Empty<C10>;\nusing c18 = Empty<C18>;\n");
+    let charged = [
+        "alias:Empty<Box<char>>",
+        "alias:Empty<Box<short>>",
+        "alias:Ctor0<Box<char>>",
+        // `Out<char>::In` (labels print the member class unqualified).
+        "alias:EmptyQ<In>",
+        "alias:Empty<NB2>",
+        "alias:Ctor0<NF>",
+        "alias:TC<NQ>",
+        "alias:Empty<NB>",
+        "alias:Sz<Box<char>>",
+        // The miss at depth 15 (S14), 16 (S15, the cap), past it (S16-S18).
+        "alias:Empty<S14>",
+        "alias:Empty<S15>",
+        "alias:Empty<S16>",
+        "alias:Empty<S17>",
+        "alias:Empty<S18>",
+        "alias:TC<S18>",
+        "alias:Sz<S17>",
+        // A clean chain past the cap is unproved too (F1: fail-closed).
+        "alias:Empty<C18>",
+    ];
+    let complete = [
+        "alias:Empty<Box<long>>",
+        "alias:Empty<Box<int>>",
+        "alias:EmptyQ2<In>",
+        "alias:Empty<NClean>",
+        "alias:Empty<C10>",
+    ];
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("operand_walk.cpp", &src, compat);
+        for label in charged {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in complete {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5033 r2 (spec/ast.md §18.14.11, "reuse charges as the first formation
+/// did"): a class-property trait's account does not depend on which
+/// implicit members unrelated code declared before. `__is_trivial` and
+/// `__is_literal_type` over a non-template class whose implicit default
+/// constructor (declared by `make()`, reading a missed member of its
+/// subobject) is not read by the answer stay complete with and without
+/// `make()`; the class's completion extent (a defaulted copy constructor
+/// that selects through an unkeyed deduction) charges in both; a trivial
+/// implicit default constructor read by `__builtin_is_implicit_lifetime`
+/// charges in both.
+#[test]
+fn wp5033_class_property_account_ignores_declared_members() {
+    let prelude = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct DM { template <class U = T, bool B = noexcept(W<U>())> DM(); };
+template <class T> struct HasDM { DM<T> d; };
+template <class T> struct TD {
+  TD() = default;
+  template <class U = T, bool B = noexcept(W<U>())> TD();
+};
+template <class T> struct CT {
+  CT();
+  CT(const CT &);
+  template <class U = T, bool B = noexcept(W<U>())> CT(CT &);
+};
+template <class T> using Ctor0 = IC<bool, __is_constructible(T)>;
+template <class T> using Triv = IC<bool, __is_trivial(T)>;
+template <class T> using Lit = IC<bool, __is_literal_type(T)>;
+template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
+template <class T> using Empty = IC<bool, __is_empty(T)>;
+template <class T> using IL = IC<bool, __builtin_is_implicit_lifetime(T)>;
+struct OF { HasDM<int> h; };
+struct OT { TD<int> t; };
+struct EC { CT<int> c; EC(EC &) = default; EC(); };
+struct EW { EC e; };
+struct NC { NC() = default; NC(const NC &) = delete; };
+class IL1 { NC n; public: int x; };
+";
+    let uses = "\
+using o1 = Triv<OF>;
+using o4 = Lit<OF>;
+using t1 = Triv<OT>;
+using t2 = TC<OT>;
+using e1 = TC<EC>;
+using e2 = Empty<EC>;
+using e3 = Empty<EW>;
+using i1 = IL<IL1>;
+";
+    let want = [
+        ("alias:Triv<OF>", 0),
+        ("alias:Lit<OF>", 0),
+        ("alias:TC<OT>", 0),
+        ("alias:TC<EC>", 1),
+        ("alias:Empty<EC>", 1),
+        ("alias:Empty<EW>", 1),
+        ("alias:IL<IL1>", 1),
+    ];
+    for compat in [19, 22] {
+        for m1 in ["", "using m1 = Ctor0<HasDM<int>>;\n"] {
+            for make in [
+                "",
+                "OF make() { return OF(); }\nOT make2() { return OT(); }\n\
+                 IL1 make3() { return IL1(); }\n",
+            ] {
+                let src = format!("{prelude}{m1}{make}{uses}");
+                let (accounts, dump) = key_accounts("declared_members.cpp", &src, compat);
+                // Under clang 19 rules the template constructor of `TD`
+                // is deduced when `OT()` is declared, which misses: the
+                // trait declares it on first use, or probes it once
+                // `make2()` did (the same account).
+                let triv_ot = u16::from(compat == 19);
+                assert_eq!(
+                    accounts.get("alias:Triv<OT>"),
+                    Some(&Some(triv_ot)),
+                    "m1={m1:?} make={make:?} compat {compat}:\n{dump}"
+                );
+                for (label, n) in want {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(n)),
+                        "{label} m1={m1:?} make={make:?} compat {compat}:\n{dump}"
+                    );
+                }
+                if !m1.is_empty() {
+                    assert_eq!(accounts.get("alias:Ctor0<HasDM<int>>"), Some(&Some(1)), "{dump}");
+                }
+            }
+        }
+    }
+}

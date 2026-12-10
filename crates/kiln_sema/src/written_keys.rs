@@ -4503,8 +4503,10 @@ impl Sema<'_, '_> {
 
     /// M2 (WP-5033): the completion of the class trait operand `q` names
     /// (references, cv and arrays peeled) is read; a missed specialization
-    /// completion charges (X3). A non-template class reads the completions
-    /// of its bases and its fields' classes, completed at its definition.
+    /// completion charges (X3). A class no implicit instantiation extent
+    /// summarizes (a non-template class, an explicit or member
+    /// specialization) reads its own completion extent and, transitively,
+    /// the completions of its bases and its fields' classes.
     pub(crate) fn probe_trait_operand(&mut self, q: QualType) {
         if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
             return;
@@ -4515,30 +4517,81 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// M2 for a T1 trait (WP-5033): the operand class's implicitly
-    /// declared members (whose eligibility, triviality and deletedness a
-    /// class-property trait reads) pass the M3 probe.
-    pub(crate) fn probe_trait_class_members(&mut self, q: QualType) {
+    /// M3 for a T1 trait (WP-5033 r2): the implicit special member `k` of
+    /// class `r` is read by the trait, which declares it when it is not yet
+    /// declared (its lazy member extent then charges); one declared before
+    /// passes the M3 probe, so the account does not depend on who declared
+    /// it first.
+    pub(crate) fn probe_implicit_special(&mut self, r: DeclId, k: crate::class::SpecialKind) {
         if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
             return;
         }
-        let ast = &self.ast;
-        let mut ty = ast.types.canonical(q);
-        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
-            ty = ast.types.canonical(t);
+        let d = self.class_def(r);
+        let found = match k {
+            crate::class::SpecialKind::Dtor => self.ast.destructor(d),
+            _ => self.ast.constructors(d).iter().find(|&m| {
+                self.ast.decls.get(m).has(DeclFlags::IMPLICIT) && self.special_kind_of(m) == Some(k)
+            }),
+        };
+        if let Some(m) = found.filter(|&m| self.ast.decls.get(m).has(DeclFlags::IMPLICIT)) {
+            self.probe_member_extent(m);
         }
-        while let Some(e) = ast.types.element(ty) {
-            ty = ast.types.canonical(e);
-        }
-        let Some(def) = ast.types.as_record(ty).and_then(|r| ast.definition(r)) else { return };
-        let missed = ast.members(def).any(|m| {
-            self.kind_of(m).is_function()
-                && ast.decls.get(m).has(DeclFlags::IMPLICIT)
-                && self.templ.extent_miss.contains(&ast.first(m))
-        });
-        if missed {
+    }
+
+    /// A T1 trait reads a lazily formed member fact it does not form
+    /// (WP-5033 r2: the deletedness of a trivial implicit default
+    /// constructor read by `__builtin_is_implicit_lifetime`): whether it is
+    /// already formed depends on unrelated uses, so the read charges
+    /// whatever the order (fail-closed).
+    pub(crate) fn note_unformed_member_read(&mut self) {
+        if self.extent_events_recorded() {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
+    }
+
+    /// Begins the completion extent of class `r` at its `}` (WP-5033 r2): a
+    /// class no instantiation extent is open for (a non-template class, an
+    /// explicit or member specialization, a local class) records what its
+    /// completion reads (destructor and eligible member selection, the
+    /// implicit members declared at `}`, the defaulted members' deletedness)
+    /// as a lazy member extent of its own, so a miss there puts the class in
+    /// `extent_miss`, where the M2 walk of every trait over it, or over a
+    /// class built on it, finds it.
+    pub(crate) fn begin_completion_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
+        if !self.extent_events_possible() || self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let first = self.ast.first(r);
+        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
+            return None;
+        }
+        Some(self.begin_member_extent(r, true))
+    }
+
+    /// Ends a completion extent begun by [`Self::begin_completion_extent`].
+    pub(crate) fn end_completion_extent(&mut self, me: Option<MemberExtent>, r: DeclId) {
+        if let Some(me) = me {
+            self.end_member_extent(me, Some(r), MemberFact::Declaration);
+        }
+    }
+
+    /// Whether substitution keys are recorded at all (an extent can open).
+    fn extent_events_possible(&self) -> bool {
+        self.records_written_refs() && self.ast.written_refs.subst_keys_on()
+    }
+
+    /// Whether class `first` (a first declaration) is an implicit
+    /// instantiation, whose own entity extent summarizes every read of its
+    /// completion: a class template specialization or a member class of
+    /// one (spec/ast.md §18.14.11, WP-5033 r2). An explicit or member
+    /// specialization, an explicit instantiation and a local class are
+    /// read like a non-template class.
+    fn completion_summarized_by_extent(&self, first: DeclId) -> bool {
+        let ast = &self.ast;
+        ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+            || ast
+                .member_spec_info(first)
+                .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation)
     }
 
     fn class_reads_missed_completion(
@@ -4547,9 +4600,6 @@ impl Sema<'_, '_> {
         seen: &mut FxHashSet<DeclId>,
         depth: u32,
     ) -> bool {
-        if depth > 16 {
-            return false;
-        }
         let ast = &self.ast;
         let mut ty = ast.types.canonical(q);
         if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
@@ -4563,13 +4613,18 @@ impl Sema<'_, '_> {
         if !seen.insert(first) {
             return false;
         }
+        if depth > 16 {
+            // Past the walk's cap the class is unproved: it charges, as
+            // `type_has_fixed_layout` does (WP-5033 r2 F1).
+            return true;
+        }
         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
             return false;
         }
         if self.templ.extent_miss.contains(&first) {
             return true;
         }
-        if ast.spec_info(first).is_some() || ast.instantiated_from(first).is_some() {
+        if self.completion_summarized_by_extent(first) {
             // Its own extent summarized its bases and fields.
             return false;
         }

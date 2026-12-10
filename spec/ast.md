@@ -13196,11 +13196,21 @@ Over-reporting is acceptable; under-reporting is a defect.
   since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
   `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
   other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
-  The evaluation charges when an operand class, or transitively a non-template base or field class of
-  it, is in `extent_miss`; a specialization's own completion is linked as for any other read, so a reader
+  The evaluation charges when an operand class, or transitively a base or field class of it, is in
+  `extent_miss`. Only an implicit instantiation (a class template specialization or a member class of
+  one) is summarized by its own entity extent and ends the walk; a non-template class, an explicit or
+  member specialization, an explicit instantiation and a local class are walked through, and a class
+  reached past depth 16 charges (unproved, as for `sizeof`). Such a class's completion (destructor and
+  eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness)
+  runs in a completion extent of its own, so a miss there puts the class in `extent_miss`. A
+  specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
-  that charge). Member facts formed lazily after completion are extents of their own: the declaration of
-  an implicit member or inheriting constructor and an out-of-line defaulted comparison's deletedness
+  that charge). The account never depends on which implicit members unrelated code declared before: a
+  class-property trait reads a lazily declared member only where it declares it when absent (the trivial
+  default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
+  would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
+  constructor's deletedness) charges in every order. Member facts formed lazily after completion are
+  extents of their own: the declaration of an implicit member or inheriting constructor and an out-of-line defaulted comparison's deletedness
   record a miss in `extent_miss`; an implicit or defaulted member's computed exception specification
   records it in `exc_spec_miss` (carried in PCH snapshots and module declaration images like
   `extent_miss`). Every overload candidate, selected destructor and cached inheriting constructor is

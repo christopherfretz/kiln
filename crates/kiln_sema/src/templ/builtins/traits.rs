@@ -183,19 +183,14 @@ impl Sema<'_, '_> {
             return self.recover(ty, &[], loc);
         };
         // M2 (spec/ast.md §18.14.11, WP-5033): the operand classes'
-        // completions and lazily declared members are read; then M1 stamps
-        // the node with the holder that received every event.
+        // completions are read; a lazily formed member is charged where the
+        // evaluation forms or reads it (M3), never by whether it happened
+        // to be declared before. Then M1 stamps the node with the holder
+        // that received every event.
         let reads_extents = crate::written_keys::trait_reads_extents(t);
         if reads_extents {
             for &q in &tys {
                 self.probe_trait_operand(q);
-            }
-            if crate::written_keys::trait_family(t)
-                == crate::written_keys::TraitFamily::ClassProperty
-            {
-                for &q in &tys {
-                    self.probe_trait_class_members(q);
-                }
             }
         }
         let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
