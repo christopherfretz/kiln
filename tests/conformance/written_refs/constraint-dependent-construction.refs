@@ -166,7 +166,7 @@ keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 u
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> place=subst:sat:Init@constraint-dependent-construction.h:37:27<N::X>
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
-keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=1 unsatisfied
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> place=subst:sat:Nest@constraint-dependent-construction.h:41:27<N::X>
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
-keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=2
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=1
