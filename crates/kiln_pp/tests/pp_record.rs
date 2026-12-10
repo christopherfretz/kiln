@@ -315,6 +315,13 @@ fn spelled_in_leaves_restored_definitions_outside() {
         assert_eq!(rec.def(rec.exp(exp).def).source, DefSource::Restored);
         assert_eq!(rec.spelled_in(&sm, loc), SpelledIn::Outside);
     }
+    // Both named causes: the state came without rows, and its definitions
+    // were met unseen (WP-5043).
+    let rec = consumer.record().unwrap();
+    let why = RestoredWhy::STATE_RECORD.bits() | RestoredWhy::UNSEEN_DEFINITION.bits();
+    assert_eq!((rec.gaps(), rec.restored_why().bits()), (RecordFlags::RESTORED, why));
+    let last = "record incomplete: restored (state-record, unseen-definition)\n";
+    assert!(rec.dump(&sm, &interner, &[]).ends_with(last));
     assert_eq!(engine.error_count(), 0);
 }
 

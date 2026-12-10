@@ -936,7 +936,8 @@ record_methods! {
     /// [`Fate::Unrecorded`] are counted, not checked. Under a record
     /// carried with a PCH snapshot, a delivery in one of the prefix's runs
     /// counts as received (when the PCH was built; `received` holds this
-    /// run's tokens only).
+    /// run's tokens only). A delivery whose `spelled_in` is not a written
+    /// place is not checked, as such a received token is not.
     pub fn check_fates(&self, sm: &SourceManager, received: &[Loc]) -> FateCheck {
         let mut by_at: Vec<(Loc, Loc)> = received
             .iter()
@@ -976,10 +977,19 @@ record_methods! {
                 check.unrecorded += 1;
                 continue;
             }
+            // A delivery whose written place `received` would not hold
+            // (`spelled_in` not `File`, `Arg` or `Body`: e.g. prefix text
+            // a restored source manager cannot verify) is not checked.
+            let placed = |l: Loc| {
+                matches!(
+                    self.spelled_in(sm, l),
+                    SpelledIn::File(_) | SpelledIn::Arg(_) | SpelledIn::Body(..)
+                )
+            };
             let mut got: Vec<Loc> = fates
                 .iter()
                 .filter_map(|x| match x.1 {
-                    Fate::Delivered { at } => Some(at),
+                    Fate::Delivered { at } if placed(at) => Some(at),
                     _ => None,
                 })
                 .collect();
