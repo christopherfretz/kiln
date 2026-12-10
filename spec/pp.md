@@ -2766,8 +2766,9 @@ lazily from several at once. The contract:
   any set of queries, `bytes()` is the same whatever the threads that made
   them.
 - **Lazy indexes.** The tables a query builds on first use (the
-  written-range tables, the `cond_at` index, the index of `reads`) are
-  each a `OnceLock`. The first query builds the index inside
+  written-range tables, the argument-position index of `origin`, the
+  `cond_at` index, the index of `reads`) are each a `OnceLock`. The first
+  query builds the index inside
   `get_or_init`, which publishes exactly one build. A query racing it
   waits for that build and reads it, and nothing else runs while it
   waits: no client code, and no other index. Recording drops an index

@@ -636,9 +636,17 @@ pub(super) fn is_paren(sm: &SourceManager, l: Loc) -> bool {
         .is_some_and(|(f, o)| matches!(sm.text(f).as_bytes().get(o as usize), Some(b'(' | b')')))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Steps taken by [`Walk::walk`] on this thread (for scaling tests).
+    pub(super) static FATES_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Walk<'_> {
     /// The fates of the token at `l`, read in stream `ctx`.
     fn walk(&mut self, l: Loc, ctx: Ctx, depth: u32) {
+        #[cfg(test)]
+        FATES_WALK_STEPS.with(|n| n.set(n.get() + 1));
         if depth > MAX_DEPTH || !l.is_valid() {
             self.out.push(Fate::Unrecorded);
             return;
