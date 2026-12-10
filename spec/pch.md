@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 300)
+u32 FORMAT_VERSION                      little-endian (now 301)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -404,6 +404,10 @@ Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 template specializations whose substituted signature evaluated an operand
 no written-reference key row records (spec/ast.md §18.14.11); a deduction
 in a key's region that finds one formed charges the key as the first did.
+
+Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient flag
+set while a non-type template parameter's default argument is parsed; it is
+skipped in snapshots and changes only the schema hash.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
