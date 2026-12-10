@@ -3256,6 +3256,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                     let mut linked = 0;
                     let mut missed = 0;
                     let mut pure = 0;
+                    let mut trait_closed = 0;
                     for (id, key) in
                         refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction)
                     {
@@ -3282,7 +3283,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             }
                             "Call" | "AnotherCall" | "Combine" | "ProjectedClass"
                             | "ProjectedVar" | "ProjectedDefault" | "ReadIsB" | "ReqIsB"
-                            | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
+                            | "ProjectedPure" | "Unrelated" | "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
                                 if name == "LocalDestructible"
@@ -3304,10 +3305,18 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                                 assert!(refs.subst_delegations(id).is_empty());
                                 pure += 1;
                             }
+                            // WP-5033 (§18.14.11): `impure<T>` reads
+                            // `__is_constructible(T)` of a non-template
+                            // class, proved under its own VarInit key.
+                            "Impure" => {
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                trait_closed += 1;
+                            }
                             _ => {}
                         }
                     }
-                    assert_eq!((linked, missed, pure), (2, 13, 1));
+                    assert_eq!((linked, missed, pure, trait_closed), (2, 12, 1, 1));
                 });
             }
         }
@@ -15885,12 +15894,10 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                 ("DecltypeMember", 0),
                 ("DecltypeOp", 0),
             ];
-            // WP-5018 (§18.14.11, default-deny): `__is_empty`, `__is_final`,
-            // `__is_constructible` and `__is_trivially_copyable` are not pure
-            // type traits, so each base-clause key charges one miss. Their
-            // callers still delegate with no miss of their own. WP-5033
-            // (charge non-structural traits only through the class extents
-            // they read) is the precision follow-up that can close them again.
+            // WP-5033 (§18.14.11): `__is_empty`, `__is_final`,
+            // `__is_constructible` and `__is_trivially_copyable` of a
+            // non-template class are proved by their holder, so each
+            // base-clause key closes (WP-5018 charged them one miss).
             let mut expected_trait_bases =
                 [("EmptyBase", 0usize), ("FinalBase", 0), ("CtorBase", 0), ("TrivBase", 0)];
             let mut impure_adl_base = 0usize;
@@ -15933,12 +15940,12 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                     {
                         assert_eq!(
                             key.unaccounted(),
-                            Some(1),
+                            Some(0),
                             "BaseClause {name:?} compat {compat}:\n{dump}"
                         );
                         assert_eq!(
                             refs.subst_misses(id),
-                            1,
+                            0,
                             "BaseClause {name:?} compat {compat}:\n{dump}"
                         );
                         *count += 1;
@@ -34303,16 +34310,12 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                 !dump.contains("spec-miss "),
                 "compat={clang_compat}: unexpected spec-miss\n{dump}"
             );
-            // WP-5018 (§18.14.11, default-deny): `__is_constructible` is not a
-            // pure type trait, so each `is_constructible_impl` Alias key charges
-            // one miss; every other key stays complete. WP-5033 (charge
-            // non-structural traits only through the class extents they read)
-            // is the precision follow-up.
+            // WP-5033 (§18.14.11): `__is_constructible` over these
+            // non-template classes is proved by its holder, so every key,
+            // `is_constructible_impl` included, is complete (WP-5018 charged
+            // the trait aliases one miss).
             assert!(
-                dump.lines().filter(|l| l.contains("unaccounted-")).all(|l| {
-                    l.starts_with("keys  key=alias:is_constructible_impl@")
-                        && l.ends_with(" unaccounted-misses=1")
-                }),
+                !dump.lines().any(|l| l.contains("unaccounted-")),
                 "compat={clang_compat}: unexpected unaccounted note\n{dump}"
             );
             let decl_name = |d| {
@@ -34324,17 +34327,15 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                     .unwrap_or_default()
             };
             for (id, k) in refs.subst_keys() {
-                let trait_alias =
-                    k.kind == SubstKind::Alias && decl_name(k.template) == "is_constructible_impl";
                 assert_eq!(
                     k.unaccounted(),
-                    Some(u16::from(trait_alias)),
+                    Some(0),
                     "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
                     k.unaccounted()
                 );
                 assert_eq!(
                     refs.subst_misses(id),
-                    u16::from(trait_alias),
+                    0,
                     "compat={clang_compat}: key {id:?} misses\n{dump}"
                 );
             }

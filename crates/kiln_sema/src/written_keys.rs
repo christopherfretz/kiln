@@ -5288,10 +5288,13 @@ impl Sema<'_, '_> {
                             owner_kind,
                             Some(SubstKind::VarInit | SubstKind::ConstexprBody)
                         );
+                    // WP-5033 M1: a T1 / T2 trait evaluated under this
+                    // holder already charged it what it read.
+                    let trait_proved = self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
+                        && self.trait_evaluated_under(e, holder);
                     if !deferred_to_closing_proof
+                        && !trait_proved
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
-                        && !(self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
-                            && self.trait_evaluated_under(e, holder))
                     {
                         charge = Some(ExtentChargeEvent::Unevaluated);
                     }

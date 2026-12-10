@@ -1523,7 +1523,6 @@ impl Sema<'_, '_> {
     /// `DeclareImplicit*`): public, inline, `Defaulted::Implicit`,
     /// `constexpr` per §4.6, trivial per the class bits, deleted per
     /// [`Sema::should_delete`], and the deferred exception specification.
-    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
     pub(crate) fn declare_implicit(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
         // A lazy member extent (spec/ast.md §18.14.11, WP-5033 M3): what the
         // declaration reads (its deletedness and triviality selections)
@@ -1535,6 +1534,7 @@ impl Sema<'_, '_> {
         f
     }
 
+    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
     fn declare_implicit_inner(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
         use SpecialKind as K;
         let d = self.class_def(r);

@@ -5765,6 +5765,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one validation case per carried set, extent_miss and exc_spec_miss included"
+    )]
     fn place_attempts_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         table(&mut img).token_less.push(TokenLessRec {
