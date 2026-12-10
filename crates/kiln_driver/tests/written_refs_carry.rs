@@ -13659,7 +13659,7 @@ int use(ref<Str()> d) {{ return a::begin(d); }}
                 // The clean twin: the same declarations without the noexcept.
                 let clean = ctl
                     .replace(noexw, "int")
-                    .replace("Pick<noexcept(W<T>()), Str, Other>::type", "Str");
+                    .replace("typename Pick<noexcept(W<T>()), Str, Other>::type", "Str");
                 std::fs::write(dir.join(format!("{name}_{t}_clean.cpp")), clean).unwrap();
             }
         } else {
@@ -13720,9 +13720,9 @@ int use(ref<Str()> d) {{ return a::begin(d); }}
             ("Conv<StrR<char, Al<char>>, Meta>".to_owned(), "0 unaccounted=0"),
         ];
         for t in ["int", "long"] {
-            for b in ["B1<T>", "B2<T>", "B3<T, AlN<T>>", "B4<T, TrN<T>>", "B5<T>", "B6<T>", "B7<T>"]
+            for b in ["B1<X>", "B2<X>", "B3<X, AlN<X>>", "B4<X, TrN<X>>", "B5<X>", "B6<X>", "B7<X>"]
             {
-                want.push((format!("Conv<{}, Meta>", b.replace('T', t)), "0 unaccounted=1"));
+                want.push((format!("Conv<{}, Meta>", b.replace('X', t)), "0 unaccounted=1"));
             }
             // C: the alias key holds the noexcept; the class reading its
             // typedef through `npos` is complete exactly as a direct read.
