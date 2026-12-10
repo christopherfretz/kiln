@@ -1,0 +1,22 @@
+tok "a b" stringized.cpp:364:str(b0..b1)
+tok "" stringized.cpp:391:str(b0..b1)
+tok "c" stringized.cpp:414:str(b1..b4)
+def stringized.cpp:297 STR(x) file dir stringized.cpp:289..stringized.cpp:306 = # x
+param stringized.cpp:297 0 x stringized.cpp:301 uses b1:str
+def stringized.cpp:315 SV(...) file dir stringized.cpp:307..stringized.cpp:347 = # __VA_OPT__ ( __VA_ARGS__ )
+param stringized.cpp:315 0 __VA_ARGS__ stringized.cpp:318 uses b3:str/va-opt
+exp stringized.cpp:364 STR def stringized.cpp:297 end stringized.cpp:372 args a0=stringized.cpp:368..stringized.cpp:372/2
+exp stringized.cpp:391 STR def stringized.cpp:297 end stringized.cpp:395 args a0=stringized.cpp:395..stringized.cpp:395/0
+exp stringized.cpp:414 SV def stringized.cpp:315 end stringized.cpp:418 args a0=stringized.cpp:417..stringized.cpp:418/1
+made stringized.cpp:364:str(b0..b1) "a b" arg 0
+made stringized.cpp:391:str(b0..b1) "" arg 0
+made stringized.cpp:414:str(b1..b4) "c" va-opt stringized.cpp:414:a0@b3[0]<stringized.cpp:417
+record complete
+fate stringized.cpp:368 a stringized stringized.cpp:364:str(b0..b1)
+fate stringized.cpp:371 b stringized stringized.cpp:364:str(b0..b1)
+fate stringized.cpp:417 c stringized stringized.cpp:414:str(b1..b4)
+carried stringized.cpp:297 t1 exp stringized.cpp:364 stringized stringized.cpp:364:str(b0..b1)
+carried stringized.cpp:297 t1 exp stringized.cpp:391 stringized stringized.cpp:391:str(b0..b1)
+carried stringized.cpp:315 t3 exp stringized.cpp:414 stringized stringized.cpp:414:str(b1..b4)
+fates-check received 18 written 21 unrecorded 0 mismatches 0
+carried-check entries 3 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

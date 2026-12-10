@@ -1845,7 +1845,21 @@ Where the code differs from (or details) the design above:
     template-id not followed by `(`; template instantiation calls it again
     for an uncalled template-id once its arguments and enclosing class are
     substituted (`auto *p = &f<T>;`, [over.over]/3, [temp.arg.explicit]/4;
-    WP-276). Under [temp.dep.expr]/3 and [over.over]/1, /3 (WP-4971),
+    WP-276). Under [temp.param]/13 and [over.over]/1 (WP-5035),
+    `resolve_single_template_id` also leaves a multi-template function
+    template-id (`ule_has_multiple_function_templates`) unresolved as its
+    written `UnresolvedLookupExpr` while parsing a non-type template parameter
+    default argument (`TemplateState::nttp_default_parse`, set in
+    `parse_non_type_param`) or substituting a member template's parameter
+    defaults (`TemplateState::member_head_default`), keeping
+    `TemplateTables::defaults`, `-fdump-ast`, PCH, and BMI independent of use
+    order and written-reference flags; each use converts the stored
+    `UnresolvedLookupExpr` against its target parameter type under
+    `[over.over]/1`, while single-template defaults (`single_f<int>`) still
+    resolve early as before (tests:
+    `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
+    `wp5035_unused_nttp_default_and_temp_param_13_control`,
+    `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`). Under [temp.dep.expr]/3 and [over.over]/1, /3 (WP-4971),
     `resolve_single_template_id` leaves a type-dependent
     `UnresolvedLookupExpr` (`QualType::DEPENDENT`, e.g. `m<int>` or
     `&D::m<int>` naming member function templates of a class template

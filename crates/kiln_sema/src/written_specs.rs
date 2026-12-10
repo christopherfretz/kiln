@@ -2799,37 +2799,32 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Updates the specialization and keyed rows recorded for early-resolved
-    /// template-id `early` when [`Self::retarget_template_id`] resolves it
-    /// against its target type to `to` during instantiation (WP-4964).
-    pub(crate) fn repoint_written_spec(&mut self, early: ExprId, to: ExprId) {
-        let early_peeled = self.written_target_peeled(early);
-        let Some((w, mut p, naming_class)) =
-            self.written_walk_prov.spec_repoints.remove(&early_peeled)
-        else {
+    /// Finds the pattern `WrittenRefId` for an early-resolved template-id
+    /// expression `early` (with early target `old`), using the O(1) cache in
+    /// `written_walk_prov.early_tid_entries` before scanning `entries`.
+    fn pattern_written_ref_for_early_tid(
+        &mut self,
+        early: ExprId,
+        old: DeclId,
+    ) -> Option<WrittenRefId> {
+        let id = self.cached_primary_written_ref_for_early_tid(early, old, true)?;
+        (self.ast.written_refs.get(id).entity == Some(old)).then_some(id)
+    }
+
+    fn apply_pattern_udir_to_push(&mut self, w: WrittenRefId, target: DeclId, p: &mut WrittenPush) {
+        let udir_key = self.ast.first(self.ast.strip_shadow(target));
+        let Some(ud) = self.ast.written_refs.pattern_udir(w, udir_key) else {
             return;
         };
-        let to_operand = self.addr_operand(to);
-        let Target::Decl(new, found) = self.written_target(to_operand) else {
-            return;
-        };
-        let r = *self.ast.written_refs.get(w);
-        let new_found = found.filter(|&f| f != new);
-        let new_routes = self.spec_routes_for_entity(w, &r, Some(new), new_found, naming_class);
-        let udir_key = self.ast.first(self.ast.strip_shadow(new_found.unwrap_or(new)));
-        let new_udir = self.ast.written_refs.pattern_udir(w, udir_key);
         if let Some(old_id) = p.spec
             && old_id.index() < self.ast.written_refs.spec_len_raw()
         {
             let new_id = self.ast.written_refs.update_spec(old_id, |row| {
-                row.entity = Some(new);
-                row.found = new_found;
-                row.routes = new_routes;
                 if matches!(
                     row.how,
                     RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
                 ) {
-                    row.udir = new_udir;
+                    row.udir = Some(ud);
                 }
             });
             self.rekey_scope_twin(old_id, new_id);
@@ -2838,17 +2833,185 @@ impl Sema<'_, '_> {
         }
         if let Some((k, i)) = p.key {
             let _ = self.key_scope_update(k, i, |row| {
-                row.entity = Some(new);
-                row.found = new_found;
-                row.routes = new_routes;
                 if matches!(
                     row.how,
                     RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
                 ) {
-                    row.udir = new_udir;
+                    row.udir = Some(ud);
                 }
             });
         }
+    }
+
+    /// Marks the pattern `WrittenRef` entry of an early-resolved function
+    /// template-id default argument `expr` as `REF_DEPENDENT` when attached to
+    /// a dependent-typed non-type template parameter, so its per-instantiation
+    /// `SubstRef` rows satisfy PCH/BMI key invariants (WP-5027).
+    pub(crate) fn mark_retargetable_default_dependent(&mut self, expr: ExprId) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let early = self.addr_operand(expr);
+        let Target::Decl(old, _) = self.written_target(early) else {
+            return;
+        };
+        if let Some(w) = self.pattern_written_ref_for_early_tid(early, old) {
+            self.ast.written_refs.mark_entry_dependent(w);
+        }
+    }
+
+    /// Records the specialization and keyed rows for a deferred
+    /// `UnresolvedLookupExpr` multi-template function template-id default
+    /// argument (`ule`) whose parameter type is dependent once `[over.over]`
+    /// resolves it to `(d, found)` for a concrete specialization (WP-5035).
+    pub(crate) fn note_retargetable_default_resolved(
+        &mut self,
+        ule: ExprId,
+        d: DeclId,
+        found: Option<DeclId>,
+        naming: Option<DeclId>,
+    ) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(ule)) else {
+            return;
+        };
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(ule)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = naming.or_else(|| {
+            self.ast.templates.expr_nns.get(ule).copied().and_then(|n| self.written_nns_class(n))
+        });
+        let found = found.filter(|&f| f != d);
+        let mut p = self.push_written_spec(w, keys, Some(d), found, naming_class);
+        self.apply_pattern_udir_to_push(w, found.unwrap_or(d), &mut p);
+    }
+
+    /// Records the specialization and keyed rows for a non-dependent
+    /// early-resolved template-id default argument (`expr`) whose parameter
+    /// type is dependent when `[over.over]` kept the early specialization
+    /// without retargeting (WP-5027).
+    pub(crate) fn note_retargetable_default_spec(&mut self, expr: ExprId) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let early = self.addr_operand(expr);
+        let Target::Decl(old, found) = self.written_target(early) else {
+            return;
+        };
+        let Some(w) = self.pattern_written_ref_for_early_tid(early, old) else {
+            return;
+        };
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(early)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = self
+            .ast
+            .exprs
+            .decl_ref_extra(early)
+            .and_then(|x| x.qualifier)
+            .and_then(|n| self.written_nns_class(n));
+        let old_found = found.filter(|&f| f != old);
+        let mut p = self.push_written_spec(w, keys, Some(old), old_found, naming_class);
+        self.apply_pattern_udir_to_push(w, old_found.unwrap_or(old), &mut p);
+    }
+
+    /// Updates the specialization and keyed rows recorded for early-resolved
+    /// template-id `early` when [`Self::retarget_template_id`] resolves it
+    /// against its target type to `to` during instantiation (WP-4964, WP-5027).
+    pub(crate) fn repoint_written_spec(&mut self, early: ExprId, to: ExprId) {
+        let early_peeled = self.written_target_peeled(early);
+        let to_operand = self.addr_operand(to);
+        let Target::Decl(new, found) = self.written_target(to_operand) else {
+            return;
+        };
+        let new_found = found.filter(|&f| f != new);
+        if let Some((w, mut p, naming_class)) =
+            self.written_walk_prov.spec_repoints.remove(&early_peeled)
+        {
+            let r = *self.ast.written_refs.get(w);
+            let new_routes = self.spec_routes_for_entity(w, &r, Some(new), new_found, naming_class);
+            let udir_key = self.ast.first(self.ast.strip_shadow(new_found.unwrap_or(new)));
+            let new_udir = self.ast.written_refs.pattern_udir(w, udir_key);
+            if let Some(old_id) = p.spec
+                && old_id.index() < self.ast.written_refs.spec_len_raw()
+            {
+                let new_id = self.ast.written_refs.update_spec(old_id, |row| {
+                    row.entity = Some(new);
+                    row.found = new_found;
+                    row.routes = new_routes;
+                    if matches!(
+                        row.how,
+                        RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                    ) {
+                        row.udir = new_udir;
+                    }
+                });
+                self.rekey_scope_twin(old_id, new_id);
+                self.capture_written_memo_row(new_id);
+                p.spec = Some(new_id);
+            }
+            if let Some((k, i)) = p.key {
+                let _ = self.key_scope_update(k, i, |row| {
+                    row.entity = Some(new);
+                    row.found = new_found;
+                    row.routes = new_routes;
+                    if matches!(
+                        row.how,
+                        RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                    ) {
+                        row.udir = new_udir;
+                    }
+                });
+            }
+            let to_peeled = self.written_target_peeled(to_operand);
+            if self.ovl.template_id_refs.contains_key(&to_peeled) {
+                self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));
+            }
+            return;
+        }
+        // A shared non-dependent early-resolved template-id inside a template
+        // body retargeted by a dependent target type (e.g. a dependent NTTP
+        // argument or variable initializer) has no prior `spec_repoints` row;
+        // record the specialization / keyed row now when it differs (WP-5027).
+        let Target::Decl(old, _) = self.written_target(early) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        let Some(w) = self.pattern_written_ref_for_early_tid(early, old) else {
+            return;
+        };
+        if let Some(cap) = self.nttp_resolve.capture.last_mut()
+            && self.inst.stack.len() == cap.inst_depth
+        {
+            cap.retargeted_spec = true;
+        }
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(early)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = self
+            .ast
+            .exprs
+            .decl_ref_extra(early)
+            .and_then(|x| x.qualifier)
+            .and_then(|n| self.written_nns_class(n));
+        let mut p = self.push_written_spec(w, keys, Some(new), new_found, naming_class);
+        self.apply_pattern_udir_to_push(w, new_found.unwrap_or(new), &mut p);
         let to_peeled = self.written_target_peeled(to_operand);
         if self.ovl.template_id_refs.contains_key(&to_peeled) {
             self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));

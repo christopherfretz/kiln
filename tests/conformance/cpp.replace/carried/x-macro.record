@@ -1,0 +1,94 @@
+tok red x-macro.cpp:425/1:a0@b0[0]<x-macro.cpp:425:b2
+tok , x-macro.cpp:425/1:b1
+tok green x-macro.cpp:425/2:a0@b0[0]<x-macro.cpp:425:b6
+tok , x-macro.cpp:425/2:b1
+tok "red" x-macro.cpp:465/1:str(b0..b1)
+tok , x-macro.cpp:465/1:b2
+tok "green" x-macro.cpp:465/2:str(b0..b1)
+tok , x-macro.cpp:465/2:b2
+tok int x-macro.cpp:481/1:b0
+tok get_red x-macro.cpp:481/1:paste(b1..b3)
+tok ( x-macro.cpp:481/1:b4
+tok ) x-macro.cpp:481/1:b5
+tok ; x-macro.cpp:481/1:b6
+tok int x-macro.cpp:481/2:b0
+tok get_green x-macro.cpp:481/2:paste(b1..b3)
+tok ( x-macro.cpp:481/2:b4
+tok ) x-macro.cpp:481/2:b5
+tok ; x-macro.cpp:481/2:b6
+def x-macro.cpp:315 COLORS(X) file dir x-macro.cpp:307..x-macro.cpp:340 = X ( red ) X ( green )
+param x-macro.cpp:315 0 X x-macro.cpp:322 uses b0:plain b4:plain
+def x-macro.cpp:349 ENUM(n) file dir x-macro.cpp:341..x-macro.cpp:359 = n ,
+param x-macro.cpp:349 0 n x-macro.cpp:354 uses b0:plain
+def x-macro.cpp:368 NAME(n) file dir x-macro.cpp:360..x-macro.cpp:379 = # n ,
+param x-macro.cpp:368 0 n x-macro.cpp:373 uses b1:str
+def x-macro.cpp:388 GET(n) file dir x-macro.cpp:380..x-macro.cpp:411 = int get_ ## n ( ) ;
+param x-macro.cpp:388 0 n x-macro.cpp:392 uses b3:paste
+exp x-macro.cpp:425 COLORS def x-macro.cpp:315 end x-macro.cpp:436 args a0=x-macro.cpp:432..x-macro.cpp:436/1
+exp x-macro.cpp:425/1 ENUM def x-macro.cpp:349 name x-macro.cpp:425:a0@b0[0]<x-macro.cpp:432 parent x-macro.cpp:425 end x-macro.cpp:425:b3 args a0=x-macro.cpp:425:b2..x-macro.cpp:425:b3/1
+exp x-macro.cpp:425/2 ENUM def x-macro.cpp:349 name x-macro.cpp:425:a0@b4[0]<x-macro.cpp:432 parent x-macro.cpp:425 end x-macro.cpp:425:b7 args a0=x-macro.cpp:425:b6..x-macro.cpp:425:b7/1
+exp x-macro.cpp:465 COLORS def x-macro.cpp:315 end x-macro.cpp:476 args a0=x-macro.cpp:472..x-macro.cpp:476/1
+exp x-macro.cpp:465/1 NAME def x-macro.cpp:368 name x-macro.cpp:465:a0@b0[0]<x-macro.cpp:472 parent x-macro.cpp:465 end x-macro.cpp:465:b3 args a0=x-macro.cpp:465:b2..x-macro.cpp:465:b3/1
+exp x-macro.cpp:465/2 NAME def x-macro.cpp:368 name x-macro.cpp:465:a0@b4[0]<x-macro.cpp:472 parent x-macro.cpp:465 end x-macro.cpp:465:b7 args a0=x-macro.cpp:465:b6..x-macro.cpp:465:b7/1
+exp x-macro.cpp:481 COLORS def x-macro.cpp:315 end x-macro.cpp:491 args a0=x-macro.cpp:488..x-macro.cpp:491/1
+exp x-macro.cpp:481/1 GET def x-macro.cpp:388 name x-macro.cpp:481:a0@b0[0]<x-macro.cpp:488 parent x-macro.cpp:481 end x-macro.cpp:481:b3 args a0=x-macro.cpp:481:b2..x-macro.cpp:481:b3/1
+exp x-macro.cpp:481/2 GET def x-macro.cpp:388 name x-macro.cpp:481:a0@b4[0]<x-macro.cpp:488 parent x-macro.cpp:481 end x-macro.cpp:481:b7 args a0=x-macro.cpp:481:b6..x-macro.cpp:481:b7/1
+made x-macro.cpp:465/1:str(b0..b1) "red" arg 0
+made x-macro.cpp:465/2:str(b0..b1) "green" arg 0
+made x-macro.cpp:481/1:paste(b1..b3) get_red = x-macro.cpp:481/1:b1 ## x-macro.cpp:481/1:a0@b3[0]<x-macro.cpp:481:b2
+made x-macro.cpp:481/2:paste(b1..b3) get_green = x-macro.cpp:481/2:b1 ## x-macro.cpp:481/2:a0@b3[0]<x-macro.cpp:481:b6
+record complete
+fate x-macro.cpp:326 ( exp x-macro.cpp:425 invoked x-macro.cpp:425/1
+fate x-macro.cpp:326 ( exp x-macro.cpp:465 invoked x-macro.cpp:465/1
+fate x-macro.cpp:326 ( exp x-macro.cpp:481 invoked x-macro.cpp:481/1
+fate x-macro.cpp:327 red exp x-macro.cpp:425 delivered x-macro.cpp:425/1:a0@b0[0]<x-macro.cpp:425:b2
+fate x-macro.cpp:327 red exp x-macro.cpp:465 stringized x-macro.cpp:465/1:str(b0..b1)
+fate x-macro.cpp:327 red exp x-macro.cpp:481 pasted x-macro.cpp:481/1:paste(b1..b3)
+fate x-macro.cpp:330 ) exp x-macro.cpp:425 invoked x-macro.cpp:425/1
+fate x-macro.cpp:330 ) exp x-macro.cpp:465 invoked x-macro.cpp:465/1
+fate x-macro.cpp:330 ) exp x-macro.cpp:481 invoked x-macro.cpp:481/1
+fate x-macro.cpp:333 ( exp x-macro.cpp:425 invoked x-macro.cpp:425/2
+fate x-macro.cpp:333 ( exp x-macro.cpp:465 invoked x-macro.cpp:465/2
+fate x-macro.cpp:333 ( exp x-macro.cpp:481 invoked x-macro.cpp:481/2
+fate x-macro.cpp:334 green exp x-macro.cpp:425 delivered x-macro.cpp:425/2:a0@b0[0]<x-macro.cpp:425:b6
+fate x-macro.cpp:334 green exp x-macro.cpp:465 stringized x-macro.cpp:465/2:str(b0..b1)
+fate x-macro.cpp:334 green exp x-macro.cpp:481 pasted x-macro.cpp:481/2:paste(b1..b3)
+fate x-macro.cpp:339 ) exp x-macro.cpp:425 invoked x-macro.cpp:425/2
+fate x-macro.cpp:339 ) exp x-macro.cpp:465 invoked x-macro.cpp:465/2
+fate x-macro.cpp:339 ) exp x-macro.cpp:481 invoked x-macro.cpp:481/2
+fate x-macro.cpp:358 , exp x-macro.cpp:425/1 delivered x-macro.cpp:425/1:b1
+fate x-macro.cpp:358 , exp x-macro.cpp:425/2 delivered x-macro.cpp:425/2:b1
+fate x-macro.cpp:378 , exp x-macro.cpp:465/1 delivered x-macro.cpp:465/1:b2
+fate x-macro.cpp:378 , exp x-macro.cpp:465/2 delivered x-macro.cpp:465/2:b2
+fate x-macro.cpp:395 int exp x-macro.cpp:481/1 delivered x-macro.cpp:481/1:b0
+fate x-macro.cpp:395 int exp x-macro.cpp:481/2 delivered x-macro.cpp:481/2:b0
+fate x-macro.cpp:399 get_ exp x-macro.cpp:481/1 pasted x-macro.cpp:481/1:paste(b1..b3)
+fate x-macro.cpp:399 get_ exp x-macro.cpp:481/2 pasted x-macro.cpp:481/2:paste(b1..b3)
+fate x-macro.cpp:408 ( exp x-macro.cpp:481/1 delivered x-macro.cpp:481/1:b4
+fate x-macro.cpp:408 ( exp x-macro.cpp:481/2 delivered x-macro.cpp:481/2:b4
+fate x-macro.cpp:409 ) exp x-macro.cpp:481/1 delivered x-macro.cpp:481/1:b5
+fate x-macro.cpp:409 ) exp x-macro.cpp:481/2 delivered x-macro.cpp:481/2:b5
+fate x-macro.cpp:410 ; exp x-macro.cpp:481/1 delivered x-macro.cpp:481/1:b6
+fate x-macro.cpp:410 ; exp x-macro.cpp:481/2 delivered x-macro.cpp:481/2:b6
+fate x-macro.cpp:432 ENUM invoked x-macro.cpp:425/1
+fate x-macro.cpp:432 ENUM invoked x-macro.cpp:425/2
+fate x-macro.cpp:472 NAME invoked x-macro.cpp:465/1
+fate x-macro.cpp:472 NAME invoked x-macro.cpp:465/2
+fate x-macro.cpp:488 GET invoked x-macro.cpp:481/1
+fate x-macro.cpp:488 GET invoked x-macro.cpp:481/2
+carried x-macro.cpp:315 t0 exp x-macro.cpp:425 invoked x-macro.cpp:425/1
+carried x-macro.cpp:315 t0 exp x-macro.cpp:465 invoked x-macro.cpp:465/1
+carried x-macro.cpp:315 t0 exp x-macro.cpp:481 invoked x-macro.cpp:481/1
+carried x-macro.cpp:315 t4 exp x-macro.cpp:425 invoked x-macro.cpp:425/2
+carried x-macro.cpp:315 t4 exp x-macro.cpp:465 invoked x-macro.cpp:465/2
+carried x-macro.cpp:315 t4 exp x-macro.cpp:481 invoked x-macro.cpp:481/2
+carried x-macro.cpp:349 t0 exp x-macro.cpp:425/1 delivered x-macro.cpp:425/1:a0@b0[0]<x-macro.cpp:425:b2 1
+carried x-macro.cpp:349 t0 exp x-macro.cpp:425/2 delivered x-macro.cpp:425/2:a0@b0[0]<x-macro.cpp:425:b6 1
+carried x-macro.cpp:368 t1 exp x-macro.cpp:465/1 stringized x-macro.cpp:465/1:str(b0..b1)
+carried x-macro.cpp:368 t1 exp x-macro.cpp:465/2 stringized x-macro.cpp:465/2:str(b0..b1)
+carried x-macro.cpp:388 t1 exp x-macro.cpp:481/1 pasted x-macro.cpp:481/1:paste(b1..b3)
+carried x-macro.cpp:388 t1 exp x-macro.cpp:481/2 pasted x-macro.cpp:481/2:paste(b1..b3)
+carried x-macro.cpp:388 t3 exp x-macro.cpp:481/1 pasted x-macro.cpp:481/1:paste(b1..b3)
+carried x-macro.cpp:388 t3 exp x-macro.cpp:481/2 pasted x-macro.cpp:481/2:paste(b1..b3)
+fates-check received 29 written 31 unrecorded 0 mismatches 0
+carried-check entries 14 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

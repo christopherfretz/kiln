@@ -2215,7 +2215,8 @@ fn requal_diff_own_signature_macro_matrix() {
     }
 
     // Macro-refusal controls: (1) declarator inside a macro invocation refuses
-    // `InsideMacroInvocation`; (2) active macro naming qualifier component `P`
+    // `InsideMacroInvocation` in the rooted forms (the unrooted form is
+    // certified by its landing, KM-3); (2) active macro naming qualifier component `P`
     // refuses `QualifierIsMacro`.
     for (ctrl_name, ctrl_src, expect_reason) in [
         (
@@ -2280,8 +2281,19 @@ fn requal_diff_own_signature_macro_matrix() {
                 MemberDeclaratorForm::ParenthesizedRooted,
                 MemberDeclaratorForm::TrailingReturn,
             ] {
-                let err = respell_namespace_declarator_admissible(&session, f_id, 2, inner_ns, form)
-                    .expect_err(&format!("{ctrl_name} {form:?} must refuse"));
+                let res = respell_namespace_declarator_admissible(&session, f_id, 2, inner_ns, form);
+                // KM-3: the unrooted edit of a name written in the
+                // object-like body lands once and is certified (WP-5025).
+                if expect_reason == RequalReason::InsideMacroInvocation
+                    && form == MemberDeclaratorForm::Unrooted
+                {
+                    let edit = res.unwrap_or_else(|e| panic!("{ctrl_name} {form:?}: {e:?}"));
+                    let prefix: Vec<_> =
+                        edit.namespace_prefix.iter().map(|&s| ast.symbols().as_str(s)).collect();
+                    assert_eq!(prefix, ["P", "N"], "{ctrl_name} {form:?}");
+                    continue;
+                }
+                let err = res.expect_err(&format!("{ctrl_name} {form:?} must refuse"));
                 match expect_reason {
                     RequalReason::InsideMacroInvocation => {
                         assert_eq!(err, RequalReason::InsideMacroInvocation, "{ctrl_name} {form:?}");
