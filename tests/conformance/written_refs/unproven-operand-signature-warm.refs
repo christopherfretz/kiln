@@ -204,12 +204,15 @@
 54:38-54:40  nns  'AC' -> AC@53:26 in=static_assert@54:1
 54:47-54:52  expr  'value' -> IC<unsigned int, 4>::value@10:56 q=54:38 in=static_assert@54:1
 keys  key=alias:A@42:26<int> rows=2 unaccounted=1
+keys  key=alias:A@42:26<int> place=written:nns@47:15
 keys  key=alias:A@42:26<int> root[0]=IC<bool, decltype(f(int{}))::value>
 keys  key=alias:A@42:26<int> unaccounted-misses=1
 keys  key=alias:A@42:26<long> rows=2 unaccounted=1
+keys  key=alias:A@42:26<long> place=written:nns@47:33
 keys  key=alias:A@42:26<long> root[0]=IC<bool, decltype(f(long{}))::value>
 keys  key=alias:A@42:26<long> unaccounted-misses=1
 keys  key=alias:AC@53:26<int> rows=2 unaccounted=0
+keys  key=alias:AC@53:26<int> place=written:nns@54:38
 keys  key=alias:AC@53:26<int> root[0]=IC<unsigned int, decltype(c(int{}))::value>
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=20:63
@@ -217,36 +220,47 @@ keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-para
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 place=spec:expr@46:41 in=C@46:28
 keys  key=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@28:21
 keys  key=default:Cf@52:65<int>#1 rows=2 unaccounted=0
+keys  key=default:Cf@52:65<int>#1 place=written:nns@54:15
 keys  key=default:Cf@52:65<int>#1 root[0]=4
 keys  key=default:E@35:61<int>#1 rows=2 unaccounted=1
+keys  key=default:E@35:61<int>#1 place=written:nns@39:15
 keys  key=default:E@35:61<int>#1 root[0]=true
 keys  key=default:E@35:61<int>#1 unaccounted-misses=1
 keys  key=default:E@35:61<long>#1 rows=2 unaccounted=1
+keys  key=default:E@35:61<long>#1 place=written:nns@39:33
 keys  key=default:E@35:61<long>#1 root[0]=false
 keys  key=default:E@35:61<long>#1 unaccounted-misses=1
 keys  key=default:F@32:61<int>#1 rows=2 unaccounted=1
+keys  key=default:F@32:61<int>#1 place=written:nns@36:15
 keys  key=default:F@32:61<int>#1 root[0]=true
 keys  key=default:F@32:61<int>#1 unaccounted-misses=1
 keys  key=default:F@32:61<long>#1 rows=2 unaccounted=1
+keys  key=default:F@32:61<long>#1 place=written:nns@36:33
 keys  key=default:F@32:61<long>#1 root[0]=false
 keys  key=default:F@32:61<long>#1 unaccounted-misses=1
 keys  key=default:G@33:61<int>#1 rows=2 unaccounted=1
+keys  key=default:G@33:61<int>#1 place=written:nns@37:15
 keys  key=default:G@33:61<int>#1 root[0]=true
 keys  key=default:G@33:61<int>#1 unaccounted-misses=1
 keys  key=default:G@33:61<long>#1 rows=2 unaccounted=1
+keys  key=default:G@33:61<long>#1 place=written:nns@37:33
 keys  key=default:G@33:61<long>#1 root[0]=false
 keys  key=default:G@33:61<long>#1 unaccounted-misses=1
 keys  key=default:R@34:60<int>#1 rows=2 unaccounted=1
+keys  key=default:R@34:60<int>#1 place=written:nns@38:15
 keys  key=default:R@34:60<int>#1 root[0]=1
 keys  key=default:R@34:60<int>#1 unaccounted-misses=1
 keys  key=default:R@34:60<long>#1 rows=2 unaccounted=1
 keys  key=default:R@34:60<long>#1 delegation=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=default:R@34:60<long>#1 place=written:nns@38:37
 keys  key=default:R@34:60<long>#1 root[0]=2
 keys  key=default:R@34:60<long>#1 unaccounted-misses=1
 keys  key=nttp-type:N@43:69<int>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@43:69<int>#1 place=written:nns@48:15
 keys  key=nttp-type:N@43:69<int>#1 root[0]=IC<bool, decltype(g(int{}))::value>
 keys  key=nttp-type:N@43:69<int>#1 unaccounted-misses=1
 keys  key=nttp-type:N@43:69<long>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@43:69<long>#1 place=written:nns@48:33
 keys  key=nttp-type:N@43:69<long>#1 root[0]=IC<bool, decltype(g(long{}))::value>
 keys  key=nttp-type:N@43:69<long>#1 unaccounted-misses=1
 keys  key=partial:EI@12:27<true, IC<int, 1>> rows=0 unaccounted=0
@@ -254,10 +268,12 @@ keys  key=partial:EI@12:27<true, IC<int, 1>> place=spec:expr@34:37 in=R@34:60
 keys  key=partial:EI@12:27<true, IC<int, 1>> root[0]=true
 keys  key=partial:EI@12:27<true, IC<int, 1>> root[1]=IC<int, 1>
 keys  key=sat:C@46:28<int> rows=3 unaccounted=1
+keys  key=sat:C@46:28<int> place=written:concept@49:15
 keys  key=sat:C@46:28<int> root[0]=decltype(r(int{}))::value == 1
 keys  key=sat:C@46:28<int> unaccounted-misses=1
 keys  key=sat:C@46:28<long> rows=3 unaccounted=1 unsatisfied
 keys  key=sat:C@46:28<long> delegation=deduce:r(type-parameter-0-0) -> typename EI<(bool)noexcept(W<type-parameter-0-0>()), IC<int, 1>>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=sat:C@46:28<long> place=written:concept@49:26
 keys  key=sat:C@46:28<long> root[0]=decltype(r(long{}))::value == 1
 keys  key=sat:C@46:28<long> unaccounted-misses=1
 token-less  22:33  builtin-conversion -> (builtin) in=c@22:44 spec=c<int>@22:44 how=builtin
