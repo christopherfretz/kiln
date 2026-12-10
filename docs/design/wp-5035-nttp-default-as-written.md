@@ -103,6 +103,11 @@ Two variants of rewriting the stored default were considered and rejected:
   `Sema::finish_written_name_lookup` handle carried `PatternNode::Expr` and
   `pattern_udir` / `spec_ord_routes` so PCH and BMI imports resolve the same
   entry with identical provenance and routes.
+- `bmi_image/templ.rs` and `bmi_image/refs.rs` keep NTTP defaults in
+  `img.texprs` (`sect = true`) so specializations instantiated inside a module
+  interface never lose member-template defaults, while `ref_nodes` carries
+  `PatternNode::Expr` for `sect = true` NTTP defaults via `NodeRec::Decl`
+  pointing to the `NonTypeTemplateParm` record.
 - `Sema::note_retargetable_default_resolved` records per-specialization and
   keyed rows for dependent-parameter deferred defaults (`Vary`, `VaryU`,
   `kd_dep`) without mutating the primary entry or `TemplateTables::defaults`.

@@ -12626,3 +12626,118 @@ void use() {
         );
     }
 }
+
+/// `[temp.param]/13`, `[over.over]/1` (WP-5035): member templates of a class
+/// template whose specialization is already instantiated inside a module
+/// interface keep their `UnresolvedLookupExpr` NTTP defaults (`= m<int>`,
+/// `= &m<int>`, and plain overload `= h`, on both member class templates and
+/// static member function templates) across BMI declaration-image import,
+/// with written refs both off and on, matching non-image replay.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests image vs replay with refs off and on at compat 19/22"
+)]
+fn wp5035_bmi_member_template_ule_defaults_in_instantiated_class() {
+    let dir = scratch("wp5035-bmi-instantiated-member-default");
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    std::fs::write(
+        dir.join("mo.cppm"),
+        concat!(
+            "export module mo;\n",
+            "export template <typename T> void m(T) {}\n",
+            "export template <typename T, typename U> void m(T, U) {}\n",
+            "export void h(int) {}\n",
+            "export void h(double) {}\n",
+            "export template <class X> struct O {\n",
+            "  template <void (*P)(int, double) = m<int>> struct In { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int) = m<int>> struct InKeep { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int) = h> struct InPlain { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int, double) = &m<int>> static void f() { P(1, 2.0); }\n",
+            "  static constexpr int touch = 0;\n",
+            "};\n",
+            "export inline int module_use() { return O<int>::touch; }\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ui.cpp"),
+        concat!(
+            "import mo;\n",
+            "int main() {\n",
+            "  O<int>::In<>::p(1, 2.0);\n",
+            "  O<int>::InKeep<>::p(1);\n",
+            "  O<int>::InPlain<>::p(1);\n",
+            "  O<int>::f<>();\n",
+            "  O<double>::In<>::p(1, 2.0);\n",
+            "  O<double>::f<>();\n",
+            "  return module_use();\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for refs_on in [false, true] {
+            let pcm = format!(
+                "mo_{}_{}.pcm",
+                if compat.ends_with("19") { "19" } else { "22" },
+                if refs_on { "refs" } else { "norefs" }
+            );
+            let mod_pcm = format!("-fmodule-file=mo={pcm}");
+            let mut build = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "mo.cppm",
+                "-o",
+                &pcm,
+            ];
+            if refs_on {
+                build.push("-fkiln-written-ref-keys");
+            }
+            let _ = run(&build);
+
+            let mut img_args = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                &mod_pcm,
+                "ui.cpp",
+            ];
+            let mut replay_args =
+                vec!["-std=c++20", compat, "-fsyntax-only", "-fmodule-file=mo=mo.cppm", "ui.cpp"];
+            if refs_on {
+                img_args.extend(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]);
+                replay_args.extend(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]);
+            }
+            let (img_out, img_err) = run(&img_args);
+            assert!(
+                img_err.contains("imported 'mo' from its declaration image"),
+                "compat={compat} refs_on={refs_on} fell back to replay:\n{img_err}"
+            );
+            let (replay_out, _) = run(&replay_args);
+            if refs_on {
+                assert_eq!(img_out, replay_out, "BMI image vs replay mismatch (compat={compat})");
+            }
+        }
+    }
+}

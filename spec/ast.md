@@ -10080,10 +10080,36 @@ tool that reports on a call) finds the entry of its name by location.
   entry re-pointed to the specialization the target deduces
   (`WrittenRefs::repoint`, which looks back over the last 4,096
   entries, with `WrittenRefs::find_entry_with_entity` falling back across
-  the table for default template arguments declared earlier or carried in
-  a PCH prefix; before WP-2326 the entry kept the early one, and WP-5027
-  extends this through `ExplicitArgSubstitution`, `DefaultArgChecking`,
-  and dependent NTTP default arguments).
+  the table for earlier entries; before WP-2326 the entry kept the early
+  one, and WP-5027 extends this through explicit NTTP arguments under
+  `ExplicitArgSubstitution`). For multi-template function template-ids in
+  non-type template parameter default arguments ([temp.param]/13,
+  [over.over]/1; WP-5035), `TemplateTables::defaults` is never mutated and
+  keeps the written `UnresolvedLookupExpr` (matching Clang and plain
+  overload defaults so `-fdump-ast`, PCH, and BMI stay independent of use
+  order and written-reference flags): an unused non-dependent default keeps
+  a `DEPENDENT` entry (`entity = None`, `RouteState::NotInScope`) with its
+  candidate definition set (`def=N`) and lookup provenance until its first
+  concrete use resolves it (`resolve_pending_written_ref`, falling back to
+  carried `PatternNode::Expr`, `pattern_udir`, and `spec_ord_routes` after
+  PCH or BMI import; BMI carries `PatternNode::Expr` for `sect = true` NTTP
+  defaults via `NodeRec::Decl`), while a dependent-parameter default (such
+  as `template <class Sig, Sig P = m<int>>`) keeps its primary entry
+  `DEPENDENT` with `def=N` (`RouteState::NotInScope`) and converts the
+  stored `UnresolvedLookupExpr` per specialization to record each
+  specialization's `SpecRef`/`SubstRef` row (`note_retargetable_default_resolved`).
+  Single-template defaults (`single_f<int>`) still resolve early to
+  `DeclRefExpr` with complete routes and no key; plain overload defaults
+  (`plain_h`) are unchanged. Known limit (WP-5037): when an enclosing class
+  template specialization is instantiated inside a PCH prefix and a member
+  template's dependent template-id NTTP default is first used in the
+  consumer, transient `spec_pending` does not cross the PCH boundary, so the
+  consumer's `DefaultArg` key fails closed (`unaccounted=1`) rather than
+  recording a wrong specialization. Tests:
+  `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
+  `written_refs_accounting::every_name_expression_joins_its_entry`,
+  `wp5035_unused_nttp_default_and_temp_param_13_control`,
+  `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`.
   `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
   `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
   early template-id use effects (WP-4832, spec/sema-overload.md);
@@ -14165,16 +14191,24 @@ function receives the same ordinary routes as a call selecting that
 function, including using-shadows and each proven using-directive path.
 Non-call names do not perform argument-dependent lookup. Overload sets
 preserve ordinary routes by candidate at the point of lookup. A function
-template specialization uses its primary template's lookup key. An
-explicit-argument function template-id used as a value (`&f<int>`,
-function-to-pointer decay, reference binding, NTTP—explicit, pack, or
-default argument—`static_cast`,
-`auto` deduction, operator template-id) carries its original lookup's
-provenance through early single-specialization resolution and through
-`[over.over]` retargeting (both at parse time and on `SpecRef`/`SubstRef`
-rows during template instantiation, WP-4964, WP-5027; tests:
-`tests/conformance/written_refs/template-id-value-routes.cpp`,
-`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). When definition-time
+template specialization uses its primary template's lookup key. An explicit-argument function template-id used as a value (`&f<int>`,
+function-to-pointer decay, reference binding, explicit or pack NTTP
+argument, `static_cast`, `auto` deduction, operator template-id) carries
+its original lookup's provenance through early single-specialization
+resolution and through `[over.over]/1` retargeting (both at parse time and
+on `SpecRef`/`SubstRef` rows during template instantiation, WP-4964,
+WP-5027; tests: `tests/conformance/written_refs/template-id-value-routes.cpp`,
+`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). Multi-template
+function template-ids in NTTP default arguments stay `UnresolvedLookupExpr`
+([temp.param]/13, [over.over]/1; WP-5035): a non-dependent default's entry
+remains `DEPENDENT` with its definition set (`def=N`, `RouteState::NotInScope`)
+until its first use patches the entry and fills its ordinary routes (using
+carried `spec_ord_routes` and `pattern_udir` after PCH/BMI import), and a
+dependent-parameter default keeps a `DEPENDENT` primary entry with `def=N`
+(`RouteState::NotInScope`) while each concrete specialization's
+`SpecRef`/`SubstRef` row carries complete ordinary routes (with the
+pre-instantiated enclosing-class PCH-prefix member-template limit tracked
+as WP-5037). When definition-time
 routes cannot be proved complete, the set stays fail-closed
 (`Incomplete`): this includes an early-resolved overloaded template-id
 inside a template body whose target type remains dependent and may
