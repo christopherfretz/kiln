@@ -4659,10 +4659,19 @@ impl Sema<'_, '_> {
         let target = r.found.filter(|&f| !self.is_injected_found(f)).unwrap_or(entity);
         let key = self.ast.first(self.ast.strip_shadow(target));
         let class = self.written_class_of(key);
+        // An elaborated class name (`friend class TO;`, `friend class
+        // TO<K, int>;`) is looked up through the class scopes too, and
+        // finds an injected-class-name there ([dcl.type.elab]/4,
+        // [class.pre]/2; WP-5069 r2).
         let may_inject = class.is_some()
             && matches!(
                 r.role,
-                RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base | RefRole::MemInit
+                RefRole::Type
+                    | RefRole::Template
+                    | RefRole::Nns
+                    | RefRole::Base
+                    | RefRole::MemInit
+                    | RefRole::Elaborated
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
         let qual_ns = self.written_namespace_qualifier(id, r);

@@ -38,31 +38,58 @@
 67:20-67:22  nns  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=X::k@67:7 how=injected
 67:24-67:25  expr  'f' -> legacy::TO<X<int>, int>::f@13:14 q=67:20 in=X::k@67:7
 69:1-69:2  template  'X' -> X@65:27 in=xi@69:8
-75:34-75:35  type  'T' -> T@75:17 in=Y@75:27
-75:31-75:33  base  'TO' -> legacy::TO@11:35 in=Y@75:27 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-76:12-76:13  nns  'Y' -> Y@75:27 in=Y::t@76:19 how=injected
-76:15-76:17  type  'TO' -> (dependent) q=76:12 in=Y::t@76:19 dep-lookup=type-member
-78:15-78:16  type  'S' -> S@78:8 in=S@78:8 how=injected
-78:12-78:14  base  'TO' -> legacy::TO@11:35 in=S@78:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-80:3-80:5  type  'TO' -> S::TO@79:9 in=S::v@80:6
-81:3-81:4  type  'S' -> S@78:8 in=S::self@81:6 how=injected
-83:15-83:16  type  'I' -> I@83:8 in=I@83:8 how=injected
-83:12-83:14  base  'TO' -> legacy::TO@11:35 in=I@83:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-84:9-84:11  nns  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=I::I@84:13 how=injected
-84:13-84:15  using-decl  'TO' -> legacy::TO<I, int>::TO@16:3 q=84:9 in=I::I@84:13
-86:1-86:2  type  'I' -> I@83:8 in=ii@86:3
-91:15-91:16  type  'E' -> E@91:8 in=E@91:8 how=injected
-91:12-91:14  base  'TO' -> legacy::TO@11:35 in=E@91:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-91:27-91:28  type  'E' -> E@91:8 in=E@91:8 how=injected
-91:24-91:26  base  'TO' -> legacy::TO@11:35 in=E@91:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-92:6-92:7  type  'E' -> E@91:8 in=E::e@92:16 how=injected
-92:3-92:5  template  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=E::e@92:16 how=injected
-96:4-96:5  type  'C' -> C@31:7 in=r@96:15
-96:1-96:3  template  'TO' -> legacy::TO@11:35 in=r@96:15 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
-97:1-97:7  nns  'legacy' -> legacy@10:11 in=r2@97:21 routes=ord(::->legacy@10:11)
-97:12-97:13  type  'D' -> D@58:8 in=r2@97:21
-97:9-97:11  template  'TO' -> legacy::TO@11:35 q=97:1 in=r2@97:21 routes=qual(legacy@10:11->legacy::TO@11:35)
-99:21-99:22  nns  'C' -> C@31:7 in=main@99:5
-99:24-99:25  expr  'f' -> legacy::TO<C, short>::f@13:14 found=C::f@35:13 q=99:21 in=main@99:5
+77:15-77:16  type  'K' -> K@77:8 in=K@77:8 how=injected
+77:12-77:14  base  'TO' -> legacy::TO@11:35 in=K@77:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+78:16-78:18  elaborated  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=K@77:8 how=injected
+79:19-79:20  type  'K' -> K@77:8 in=K@77:8 how=injected
+79:16-79:18  elaborated  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=K@77:8 how=injected
+80:16-80:18  elaborated  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=K@77:8 how=injected
+81:16-81:17  nns  'K' -> K@77:8 in=K@77:8 how=injected
+81:19-81:21  elaborated  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 q=81:16 in=K@77:8 how=injected
+82:20-82:21  type  'K' -> K@77:8 in=K@77:8 how=injected
+82:17-82:19  nns  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=K@77:8 how=injected
+82:31-82:33  elaborated  'In' -> legacy::TO<K, short>::In@18:10 q=82:17 in=K@77:8
+83:9-83:11  type  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=K::km@83:13 how=injected
+84:16-84:17  elaborated  'K' -> K@77:8 in=K@77:8 how=injected
+86:12-86:13  base  'B' -> legacy::B@20:8 in=M@86:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::B@20:8)
+87:16-87:17  elaborated  'B' -> legacy::B@20:8 found=legacy::B@20:8 in=M@86:8 how=injected
+88:17-88:18  nns  'M' -> M@86:8 in=M@86:8 how=injected
+88:20-88:21  elaborated  'B' -> legacy::B@20:8 found=legacy::B@20:8 q=88:17 in=M@86:8 how=injected
+89:10-89:11  type  'B' -> legacy::B@20:8 found=legacy::B@20:8 in=M::mb@89:13 how=injected
+91:34-91:35  template  'Z' -> Z@91:27 in=Z@91:27 how=injected
+91:31-91:33  base  'TO' -> legacy::TO@11:35 in=Z@91:27 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+92:16-92:18  elaborated  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=Z@91:27 how=injected
+94:1-94:2  template  'Z' -> Z@91:27 in=zi@94:8
+100:34-100:35  type  'T' -> T@100:17 in=Y@100:27
+100:31-100:33  base  'TO' -> legacy::TO@11:35 in=Y@100:27 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+101:12-101:13  nns  'Y' -> Y@100:27 in=Y::t@101:19 how=injected
+101:15-101:17  type  'TO' -> (dependent) q=101:12 in=Y::t@101:19 dep-lookup=type-member
+102:19-102:20  type  'T' -> T@100:17 in=Y@100:27
+102:16-102:18  elaborated  'TO' -> legacy::TO@11:35 in=Y@100:27 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+104:15-104:16  type  'S' -> S@104:8 in=S@104:8 how=injected
+104:12-104:14  base  'TO' -> legacy::TO@11:35 in=S@104:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+106:3-106:5  type  'TO' -> S::TO@105:9 in=S::v@106:6
+107:3-107:4  type  'S' -> S@104:8 in=S::self@107:6 how=injected
+109:15-109:16  type  'I' -> I@109:8 in=I@109:8 how=injected
+109:12-109:14  base  'TO' -> legacy::TO@11:35 in=I@109:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+110:9-110:11  nns  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=I::I@110:13 how=injected
+110:13-110:15  using-decl  'TO' -> legacy::TO<I, int>::TO@16:3 q=110:9 in=I::I@110:13
+112:1-112:2  type  'I' -> I@109:8 in=ii@112:3
+117:15-117:16  type  'E' -> E@117:8 in=E@117:8 how=injected
+117:12-117:14  base  'TO' -> legacy::TO@11:35 in=E@117:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+117:27-117:28  type  'E' -> E@117:8 in=E@117:8 how=injected
+117:24-117:26  base  'TO' -> legacy::TO@11:35 in=E@117:8 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+118:6-118:7  type  'E' -> E@117:8 in=E::e@118:16 how=injected
+118:3-118:5  template  'TO' -> legacy::TO@11:35 found=legacy::TO@11:35 in=E::e@118:16 how=injected
+122:4-122:5  type  'C' -> C@31:7 in=r@122:15
+122:1-122:3  template  'TO' -> legacy::TO@11:35 in=r@122:15 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+123:1-123:7  nns  'legacy' -> legacy@10:11 in=r2@123:21 routes=ord(::->legacy@10:11)
+123:12-123:13  type  'D' -> D@58:8 in=r2@123:21
+123:9-123:11  template  'TO' -> legacy::TO@11:35 q=123:1 in=r2@123:21 routes=qual(legacy@10:11->legacy::TO@11:35)
+124:10-124:11  type  'K' -> K@77:8 in=r3@124:21
+124:7-124:9  template  'TO' -> legacy::TO@11:35 in=r3@124:21 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
+125:8-125:9  type  'B' -> legacy::B@20:8 in=r4@125:11 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::B@20:8)
+127:21-127:22  nns  'C' -> C@31:7 in=main@127:5
+127:24-127:25  expr  'f' -> legacy::TO<C, short>::f@13:14 found=C::f@35:13 q=127:21 in=main@127:5
 token-less  44:17  builtin-conversion -> (builtin) in=C::g@41:7 how=builtin
 token-less  44:20  builtin-conversion -> (builtin) in=C::g@41:7 how=builtin

@@ -38142,9 +38142,12 @@ void use(X<int> h) {
 /// template name (`TO<int, int>`, entity the template); with two base
 /// specializations of one template ([temp.local]/4), the first base. A
 /// class's own injected-class-name and a namespace-scope use record none.
+/// Class-key friends (`friend class TO;`, `friend class TO<int, int>;`,
+/// `friend class B;`) find it the same way ([dcl.type.elab]/4; WP-5069 r2).
 #[test]
 fn base_injected_class_name_records_the_base_as_found() {
     use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::RefLookup;
     let src = "\
 namespace legacy {
 template <class D, class T> struct TO { static int f() { return 0; } };
@@ -38161,6 +38164,8 @@ struct D : B { B *b; };
 struct E : TO<E, int>, TO<E, short> { TO<E, long> *e; };
 struct S : TO<S, int> { S *own; };
 TO<C, short> *r;
+struct K : TO<K, int> { friend class TO; friend class TO<int, int>; };
+struct M : B { friend class B; };
 ";
     for compat in [19, 22] {
         with_keys_in_compat(src, compat, |ast, sm| {
@@ -38195,6 +38200,20 @@ TO<C, short> *r;
                 assert!(r.entity.is_some(), "resolved at {at:?}");
                 assert_eq!(r.found, None, "no found at {at:?}");
             }
+            let k_base = base((16, 8), 0);
+            let friend = t.get(entry_at(t, sm, (16, 38)));
+            assert_eq!(friend.entity.map(first), Some(k_base), "friend class TO");
+            assert_eq!(friend.found.map(first), Some(k_base), "friend class TO found");
+            assert_eq!(friend.how, RefLookup::Injected);
+            let other = t.get(entry_at(t, sm, (16, 55)));
+            assert_eq!(other.entity, Some(tmpl), "friend class TO<int, int> names the template");
+            assert_eq!(other.found.map(first), Some(k_base), "friend class TO<int, int> found");
+            assert_eq!(other.how, RefLookup::Injected);
+            let m = t.get(entry_at(t, sm, (17, 29)));
+            let m_base = base((17, 8), 0);
+            assert_eq!(m.entity.map(first), Some(m_base), "friend class B");
+            assert_eq!(m.found.map(first), Some(m_base), "friend class B found");
+            assert_eq!(m.how, RefLookup::Injected);
         });
     }
 }

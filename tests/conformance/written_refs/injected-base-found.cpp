@@ -68,12 +68,38 @@ template <class T> struct X : TO<X<int>, int> {
 };
 X<int> xi;
 
+// Class-key friends and other elaborated uses: lookup of `TO` in `friend
+// class TO;` searches the class scopes only ([dcl.type.elab]/4) and finds
+// the base's injected-class-name ([class.pre]/2), a type-name there
+// ([temp.local]/1), so `::legacy::TO` would name the template. With a
+// template argument list, the same injected-class-name is the template's
+// name. A class's own name is `how=injected` with no `found`.
+struct K : TO<K, short> {
+  friend class TO;
+  friend class TO<K, short>;
+  friend class TO<int, int>;
+  friend class K::TO;
+  friend struct TO<K, short>::In;
+  class TO *km;
+  friend class K;
+};
+struct M : B {
+  friend class B;
+  friend struct M::B;
+  struct B *mb;
+};
+template <class T> struct Z : TO<Z<int>, short> {
+  friend class TO;
+};
+Z<int> zi;
+
 // Unchanged: a dependent base is not searched ([temp.dep.type]/6), a
 // member named like the base hides its injected-class-name, a class's own
 // injected-class-name records no `found`, and the second `TO` of an
 // inheriting constructor's using-declarator names the constructors.
 template <class T> struct Y : TO<T, int> {
   typename Y::TO *t;
+  friend class TO<T, int>;
 };
 struct S : TO<S, int> {
   using TO = int;
@@ -95,5 +121,7 @@ struct E : TO<E, int>, TO<E, short> {
 // Namespace-scope uses of the template: unchanged.
 TO<C, short> *r;
 legacy::TO<D, int> *r2;
+class TO<K, short> *r3;
+struct B *r4;
 
 int main() { return C::f(); }
