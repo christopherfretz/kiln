@@ -1,6 +1,6 @@
 30:16-30:20  base  'Base' -> Base@25:8 in=Plain@30:8
 36:10-36:11  type  'U' -> U@35:19 in=u@36:12
-33:13-33:17  mem-init  'Base' -> Base@25:8 in=Plain::Plain@33:3 how=injected
+33:13-33:17  mem-init  'Base' -> Base@25:8 found=Base@25:8 in=Plain::Plain@33:3 how=injected
 33:21-33:22  mem-init  'm' -> Plain::m@31:7 in=Plain::Plain@33:3
 34:26-34:27  member  'm' -> Plain::m@31:7 in=Plain::f@34:7
 34:30-34:31  expr  'm' -> Plain::m@31:7 in=Plain::f@34:7
@@ -18,7 +18,7 @@
 36:54-36:55  operator  '+' -> (builtin) spec=Plain::mt<int>@36:7 how=builtin routes=none
 46:18-46:22  base  'Base' -> Base@25:8 in=Derived@46:8
 50:21-50:27  expr  'ds_own' -> Derived::ds_own@48:24 in=Derived::dt@51:7 would-be-dep
-49:15-49:19  mem-init  'Base' -> Base@25:8 in=Derived::Derived<T>@49:3 how=injected
+49:15-49:19  mem-init  'Base' -> Base@25:8 found=Base@25:8 in=Derived::Derived<T>@49:3 how=injected
 49:23-49:29  mem-init  'dm_own' -> Derived::dm_own@47:7 in=Derived::Derived<T>@49:3 would-be-dep
 49:30-49:36  expr  'ds_own' -> Derived::ds_own@48:24 in=Derived::Derived<T>@49:3 would-be-dep
 51:21-51:22  expr  'K' -> K@50:17 in=Derived::dt@51:7
@@ -48,7 +48,7 @@
 63:49-63:51  expr  'bs' -> Base::bs@27:24 q=63:37 in=Derived::f@61:7 would-be-dep
 63:35-63:36  operator  '+' -> (dependent) in=Derived::f@61:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 63:35-63:36  operator  '+' -> (builtin) spec=Derived<int>::f@61:7 how=builtin routes=none
-64:12-64:16  nns  'Base' -> Base@25:8 in=Derived::f@61:7 how=injected
+64:12-64:16  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::f@61:7 how=injected
 64:18-64:20  expr  'bs' -> Base::bs@27:24 q=64:12 in=Derived::f@61:7
 64:10-64:11  operator  '+' -> (dependent) in=Derived::f@61:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 64:10-64:11  operator  '+' -> (builtin) spec=Derived<int>::f@61:7 how=builtin routes=none

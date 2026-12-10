@@ -14448,3 +14448,115 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
         }
     }
 }
+
+/// spec/ast.md §18.2, §18.10 (WP-5069): `found` of a name class-scope lookup
+/// found as a base specialization's injected-class-name (`friend TO;`,
+/// `using TO::f;`, `TO *p;`) is carried by a PCH snapshot of the prefix that
+/// recorded it (the dump through the PCH equals the one with `-include`), and
+/// a class in the main file deriving from a specialization of the prefix's
+/// template records it too.
+#[test]
+fn base_injected_class_name_found_round_trips_through_pch() {
+    let dir = scratch("injected-found-pch");
+    let hdr = "\
+namespace legacy {\n\
+template <class D, class T> class TO { protected: static int f() { return 0; } };\n\
+}\n\
+using namespace legacy;\n\
+class C final : protected TO<C, short> {\n\
+  friend TO;\n\
+ public:\n\
+  using TO::f;\n\
+  TO *p;\n\
+};\n";
+    let main = "struct K : TO<K, int> { TO *k; };\nint main() { return C::f(); }\n";
+    std::fs::write(dir.join("h.h"), hdr).unwrap();
+    std::fs::write(dir.join("u.cpp"), main).unwrap();
+    let pre = kiln(
+        &dir,
+        &["-std=c++17", "-fkiln-written-refs", "-x", "c++-header", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pre.code, 0, "{}", pre.stderr);
+    let dump = |extra: &[&str]| {
+        let mut args = vec!["-std=c++17", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        args.extend_from_slice(extra);
+        args.push("u.cpp");
+        let out = kiln(&dir, &args);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let via_pch = dump(&["-include-pch", "h.pch"]);
+    assert!(
+        via_pch.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        via_pch.stderr
+    );
+    let direct = dump(&["-include", "h.h"]);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH dump parity");
+    for row in [
+        "h.h:6:8-6:10  elaborated  'TO' -> legacy::TO@h.h:2:35 found=legacy::TO@h.h:2:35",
+        "h.h:8:7-8:9  nns  'TO' -> legacy::TO@h.h:2:35 found=legacy::TO@h.h:2:35",
+        "h.h:9:1-9:3  type  'TO' -> legacy::TO@h.h:2:35 found=legacy::TO@h.h:2:35",
+        "1:25-1:27  type  'TO' -> legacy::TO@h.h:2:35 found=legacy::TO@h.h:2:35",
+    ] {
+        assert!(via_pch.stdout.contains(row), "{row}\n{}", via_pch.stdout);
+    }
+}
+
+/// spec/ast.md §18.2, §18.10 (WP-5069): the same `found` survives a module
+/// declaration image (`-fkiln-bmi-image`): the module unit's rows keep it in
+/// the importer's dump, and an importer's class deriving from a
+/// specialization of the imported template records it. (No `friend TO;`
+/// here: a friend naming a class template specialization leaves a module
+/// without a declaration image, before and after this change.)
+#[test]
+fn base_injected_class_name_found_round_trips_through_module_image() {
+    let dir = scratch("injected-found-bmi");
+    let mod_src = "\
+export module inj;\n\
+export namespace legacy {\n\
+template <class D, class T> class TO { public: static int f() { return 0; } };\n\
+struct C : TO<C, short> { using TO::f; TO *p; };\n\
+}\n";
+    let imp_src =
+        "import inj;\nstruct K : legacy::TO<K, int> { TO *k; };\nint g() { return K::TO::f(); }\n";
+    std::fs::write(dir.join("inj.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("imp.cpp"), imp_src).unwrap();
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "inj.cppm",
+            "-o",
+            "inj.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=inj=inj.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("imported 'inj' from its declaration image"), "{}", used.stderr);
+    for row in [
+        "inj.cppm:4:33-4:35  nns  'TO' -> legacy::TO@inj.cppm:3:35 found=legacy::TO@inj.cppm:3:35",
+        "inj.cppm:4:40-4:42  type  'TO' -> legacy::TO@inj.cppm:3:35 found=legacy::TO@inj.cppm:3:35",
+        "2:33-2:35  type  'TO' -> legacy::TO@inj.cppm:3:35 found=legacy::TO@inj.cppm:3:35",
+        "3:21-3:23  nns  'TO' -> legacy::TO@inj.cppm:3:35 found=legacy::TO@inj.cppm:3:35",
+    ] {
+        assert!(used.stdout.contains(row), "{row}\n{}", used.stdout);
+    }
+}
