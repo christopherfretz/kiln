@@ -92,3 +92,7 @@ charge, so they are not repeated here:
 
 The conformance test `written_refs/extent-var-init-reads.cpp` pins them. Its
 known-gap rows are the F-shapes above.
+
+## Index
+
+- [`module-member-typedef/`](module-member-typedef/README.md): a module-instantiated member typedef trips the verifier in an image importer.
