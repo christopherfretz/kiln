@@ -15,8 +15,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use kiln_lex::{Interner, Symbol};
 use kiln_source::fx::FxHashMap;
@@ -1300,33 +1300,66 @@ pub struct PpRecord {
     #[snap(skip)]
     written: lazy::LazyIndex<(usize, usize), written::NameIndex>,
     /// Argument token position index for [`PpRecord::origin`], built on the
-    /// first binary-search miss on a long argument; not carried by a snapshot.
+    /// first binary-search miss on a long argument and extended incrementally
+    /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
-    arg_pos: lazy::LazyIndex<(usize, usize), ArgPosIndex>,
+    arg_pos: OnceLock<ArgPosIndex>,
 }
 
 /// Arguments with at most this many tokens scan linearly on a binary-search
 /// miss instead of building [`ArgPosIndex`].
 const SMALL_ARG_SCAN: usize = 8;
 
-/// Index of argument token positions for [`PpRecord::origin`]: marks which
-/// arguments are sorted by `Loc` (so a binary-search miss is O(1) `None`),
-/// and stores `(arg_row, tok, pos)` sorted for any unsorted long argument
-/// (so a miss is O(log n) and returns the first matching position).
+/// Incremental index of argument token positions for [`PpRecord::origin`]:
+/// marks which arguments are sorted by `Loc` (so a binary-search miss is O(1)
+/// `None`), and stores a per-row sorted `(tok, pos)` table for any unsorted
+/// long argument (so a miss is O(log n) and returns the first matching
+/// position). Because argument rows are append-only, once built the index
+/// extends in O(new argument length) per `arg()` without discarding prior rows.
 #[derive(Debug, Default)]
 struct ArgPosIndex {
-    /// One bit per [`ArgRow`] (`1` iff its `toks` slice is `<= SMALL_ARG_SCAN`
-    /// or sorted by `Loc`).
+    /// Number of [`ArgRow`]s indexed (`0..indexed`).
+    indexed: usize,
+    /// One bit per indexed [`ArgRow`] (`1` iff its `toks` slice is
+    /// `<= SMALL_ARG_SCAN` or sorted by `Loc`).
     sorted: Vec<u64>,
-    /// `(arg_row, tok, pos)` for unsorted arguments with more than
-    /// [`SMALL_ARG_SCAN`] tokens, sorted by `(arg_row, tok, pos)`.
-    unsorted: Vec<(u32, Loc, u32)>,
+    /// `(arg_row, sorted (tok, pos) pairs)` for unsorted arguments with more
+    /// than [`SMALL_ARG_SCAN`] tokens, in ascending `arg_row` order.
+    unsorted: Vec<(u32, Vec<(Loc, u32)>)>,
 }
 
 impl ArgPosIndex {
     fn bytes(&self) -> usize {
         self.sorted.capacity() * size_of::<u64>()
-            + self.unsorted.capacity() * size_of::<(u32, Loc, u32)>()
+            + self.unsorted.capacity() * size_of::<(u32, Vec<(Loc, u32)>)>()
+            + self
+                .unsorted
+                .iter()
+                .map(|(_, v)| v.capacity() * size_of::<(Loc, u32)>())
+                .sum::<usize>()
+    }
+
+    fn push_row(&mut self, row: usize, slice: &[Loc]) {
+        debug_assert_eq!(row, self.indexed);
+        #[cfg(test)]
+        ORIGIN_ARG_WORK.with(|n| n.set(n.get() + slice.len().max(1)));
+        let word = row / 64;
+        if word >= self.sorted.len() {
+            self.sorted.resize(word + 1, 0);
+        }
+        if slice.len() <= SMALL_ARG_SCAN || slice.windows(2).all(|w| w[0] <= w[1]) {
+            self.sorted[word] |= 1u64 << (row % 64);
+        } else if let Ok(r) = u32::try_from(row) {
+            let mut pairs: Vec<(Loc, u32)> = slice
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, &tok)| u32::try_from(pos).ok().map(|p| (tok, p)))
+                .collect();
+            pairs.sort_unstable();
+            pairs.shrink_to_fit();
+            self.unsorted.push((r, pairs));
+        }
+        self.indexed = row + 1;
     }
 
     fn is_sorted(&self, row: usize) -> bool {
@@ -1334,8 +1367,10 @@ impl ArgPosIndex {
     }
 
     fn find_unsorted(&self, row: u32, tok: Loc) -> Option<u32> {
-        let i = self.unsorted.partition_point(|&(r, t, _)| (r, t) < (row, tok));
-        self.unsorted.get(i).filter(|&&(r, t, _)| r == row && t == tok).map(|&(_, _, pos)| pos)
+        let idx = self.unsorted.binary_search_by_key(&row, |&(r, _)| r).ok()?;
+        let pairs = &self.unsorted[idx].1;
+        let i = pairs.partition_point(|&(t, _)| t < tok);
+        pairs.get(i).filter(|&&(t, _)| t == tok).map(|&(_, pos)| pos)
     }
 }
 
@@ -1441,7 +1476,7 @@ record_methods! {
             counter_at: Vec::new(),
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
-            arg_pos: lazy::LazyIndex::default(),
+            arg_pos: OnceLock::new(),
         }
     }
 
@@ -1939,9 +1974,13 @@ record_methods! {
             return;
         }
         let tok_start = u32::try_from(self.arg_toks.len()).unwrap_or(u32::MAX);
-        self.arg_pos.reset();
         self.arg_toks.extend(toks);
+        let row = self.args.len();
         self.args.push(ArgRow { tok_start, hi });
+        if let Some(ix) = self.arg_pos.get_mut() {
+            let slice = &self.arg_toks[tok_start as usize..];
+            ix.push_row(row, slice);
+        }
     }
 
     /// A Macro entry with base `base` was made for expansion `e`.
@@ -2400,7 +2439,7 @@ record_methods! {
             + self.counter_at.capacity() * size_of::<Loc>()
             + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
             + self.written.built().map_or(0, written::NameIndex::bytes)
-            + self.arg_pos.built().map_or(0, ArgPosIndex::bytes)
+            + self.arg_pos.get().map_or(0, ArgPosIndex::bytes)
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
             });
@@ -2611,27 +2650,19 @@ record_methods! {
             ORIGIN_ARG_WORK.with(|n| n.set(n.get() + toks.len()));
             return toks.iter().position(|&t| t == from).and_then(|i| u32::try_from(i).ok());
         }
-        let ix = self.arg_pos.get((self.args.len(), self.arg_toks.len()), || {
-            let mut sorted = vec![0u64; self.args.len().div_ceil(64)];
-            let mut unsorted = Vec::new();
+        let ix = self.arg_pos.get_or_init(|| {
+            let mut ix = ArgPosIndex {
+                indexed: 0,
+                sorted: vec![0u64; self.args.len().div_ceil(64)],
+                unsorted: Vec::new(),
+            };
             for row in 0..self.args.len() {
-                let slice = self.arg_at(row).toks;
-                #[cfg(test)]
-                ORIGIN_ARG_WORK.with(|n| n.set(n.get() + slice.len().max(1)));
-                if slice.len() <= SMALL_ARG_SCAN || slice.windows(2).all(|w| w[0] <= w[1]) {
-                    sorted[row / 64] |= 1u64 << (row % 64);
-                } else if let Ok(r) = u32::try_from(row) {
-                    for (pos, &tok) in slice.iter().enumerate() {
-                        if let Ok(p) = u32::try_from(pos) {
-                            unsorted.push((r, tok, p));
-                        }
-                    }
-                }
+                ix.push_row(row, self.arg_at(row).toks);
             }
-            unsorted.sort_unstable();
-            unsorted.shrink_to_fit();
-            ArgPosIndex { sorted, unsorted }
+            ix.unsorted.shrink_to_fit();
+            ix
         });
+        debug_assert_eq!(ix.indexed, self.args.len());
         if ix.is_sorted(row_ix) {
             return None;
         }
@@ -3746,10 +3777,65 @@ mod tests {
         );
     }
 
-    /// WP-5034: querying `origin()` while recording builds `arg_pos`, and
-    /// subsequent `arg()` calls reset it so later expansions stay accurate.
+    /// WP-5034: querying `origin()` per token while recording (`Preprocessor::record()`
+    /// between tokens) extends `arg_pos` incrementally as new arguments append
+    /// instead of discarding and rebuilding it, keeping work strictly linear
+    /// (~2x per doubling across n = 1000 / 2000 / 4000).
     #[test]
-    fn origin_arg_index_resets_while_recording() {
+    fn origin_live_recording_scales_linearly() {
+        use super::{ORIGIN_ARG_WORK, Origin};
+        use crate::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Std, TokKind};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::fmt::Write as _;
+
+        let measure = |n: usize| -> usize {
+            let mut src = String::from("#define H(y) y\n#define F(x) x\n");
+            for i in 1..=n {
+                let _ = writeln!(src, "H(int v{i} = F({i}) + 1 + 2;)");
+            }
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("t.cpp", src).unwrap();
+            let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx26);
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+            pp.enter_main_file(file);
+            ORIGIN_ARG_WORK.with(|c| c.set(0));
+            let mut args = 0usize;
+            let mut indexed = 0usize;
+            loop {
+                let t = pp.next();
+                if t.kind == TokKind::Eof {
+                    break;
+                }
+                if let Origin::Arg { index, .. } = pp.record().unwrap().origin(&sm, t.span.lo) {
+                    args += 1;
+                    if index.is_some() {
+                        indexed += 1;
+                    }
+                }
+            }
+            assert_eq!(args, 9 * n);
+            assert_eq!(indexed, 8 * n);
+            ORIGIN_ARG_WORK.with(std::cell::Cell::get)
+        };
+
+        let w1000 = measure(1000);
+        let w2000 = measure(2000);
+        let w4000 = measure(4000);
+        assert!(w1000 > 0);
+        assert_eq!(w2000, w1000 * 2, "live recording work must double: {w1000} -> {w2000}");
+        assert_eq!(w4000, w2000 * 2, "live recording work must double: {w2000} -> {w4000}");
+    }
+
+    /// WP-5034: querying `origin()` while recording extends `arg_pos`
+    /// incrementally across both sorted and unsorted subsequent expansions.
+    #[test]
+    fn origin_arg_index_extends_while_recording() {
         use super::Origin;
         use crate::{PpOptions, PpRecordScope, Preprocessor};
         use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -3757,13 +3843,14 @@ mod tests {
         use kiln_source::{SourceManager, symbol::Interner};
         use std::fmt::Write as _;
 
-        let mut src = String::from("#define H(y) y\n#define F(x) x\n");
+        let mut src = String::from("#define H(y) y\n#define F(x) x\n#define REV(a, b) H(b a)\n");
         for batch in 0..2 {
             src.push_str("H(\n");
             for i in 1..=12 {
                 let _ = writeln!(src, "int v{batch}_{i} = F({i});");
             }
             src.push_str(")\n");
+            src.push_str("REV(int p1 = F(1); int p2 = F(2);, int q1 = F(3); int q2 = F(4);)\n");
         }
         let sm = SourceManager::new();
         let file = sm.add_virtual("t.cpp", src).unwrap();
@@ -3781,7 +3868,11 @@ mod tests {
                 break;
             }
             let rec = pp.record().unwrap();
-            if let Origin::Arg { exp, arg, from, index, .. } = rec.origin(&sm, t.span.lo) {
+            let mut cur = t.span.lo;
+            for _ in 0..8 {
+                let Origin::Arg { exp, arg, from, index, .. } = rec.origin(&sm, cur) else {
+                    break;
+                };
                 let want = rec
                     .args(exp)
                     .nth(arg as usize)
@@ -3789,8 +3880,9 @@ mod tests {
                     .and_then(|i| u32::try_from(i).ok());
                 assert_eq!(index, want);
                 checked += 1;
+                cur = from;
             }
         }
-        assert_eq!(checked, 2 * 12 * 5);
+        assert!(checked > 2 * 12 * 5);
     }
 }

@@ -90,7 +90,7 @@ record_methods! {
         self.counter_at = Vec::new();
         self.dir_bytes = Vec::new();
         self.written.reset();
-        self.arg_pos.reset();
+        self.arg_pos.take();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its

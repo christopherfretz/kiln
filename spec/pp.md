@@ -2773,11 +2773,15 @@ lazily from several at once. The contract:
   waits for that build and reads it, and nothing else runs while it
   waits: no client code, and no other index. Recording drops an index
   whenever it grows the tables the index was built from (rows added, the
-  last directive row extended), so a query made while recording
-  (`Preprocessor::record()` between tokens) builds an index of the tables
-  as they are at that point. A debug assertion catches an index used
-  with tables that grew since it was built; a release build then builds
-  one for that query alone, so the answer is never stale.
+  last directive row extended), except that `origin`'s argument-position
+  index is append-only: once built during live recording, `arg()` extends
+  it in place with each new argument row in O(new argument length)
+  instead of discarding and rebuilding it. A query made while recording
+  (`Preprocessor::record()` between tokens) therefore sees an index of
+  the tables as they are at that point without quadratic rebuilds. A
+  debug assertion catches an index used with tables that grew since it
+  was built; a release build then builds one for that query alone, so the
+  answer is never stale.
 - **No interior mutability besides these.** The record's `RecordFlags`
   are an atomic byte and its read counter an atomic `u64`. A
   definition's preprocessor state (disabled while it expands, used, may
@@ -2791,8 +2795,10 @@ lazily from several at once. The contract:
 Cost on the single-threaded path: the work per token is the same. Each
 macro name the preprocessor meets still clones its definition's pointer,
 now an `Arc` (an atomic increment and decrement where an `Rc`'s were
-plain), and recording drops an index (one load) per expansion and per
-directive. `bytes()` is unchanged: an `Arc`'s counts take the room of an
+plain), recording drops an index (one load) per expansion and per
+directive, and `arg()` checks whether `origin`'s argument-position index
+is already built (one load, no work unless live queries built it, in
+which case it appends only the new row). `bytes()` is unchanged: an `Arc`'s counts take the room of an
 `Rc`'s. On `bench/pp/headers.cpp` (`-E`, 15 interleaved runs of each
 build), the median of the paired time ratios is 1.005 wall and 1.004
 user time without the record, and 1.009 wall and 1.021 user time with
