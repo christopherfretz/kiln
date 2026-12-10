@@ -304,6 +304,7 @@ struct WalkStep {
 /// An open trait read scope (spec/ast.md §18.14.11, WP-5055 §3.2): where
 /// its reads start in `KeyScopes::class_reads`, the holder it drains to,
 /// and whether the debug-only audit is armed for it.
+#[derive(Clone, Copy)]
 pub(crate) struct TraitReads {
     mark: usize,
     holder: HolderStamp,
