@@ -2956,7 +2956,12 @@ fn key_extra_ok(
                 !extra.step.has_index() || usize::from(extra.index) < params.len()
             })
         }
-        SubstKind::Alias | SubstKind::PartialMatch | SubstKind::Satisfaction => extra == 0,
+        SubstKind::Alias
+        | SubstKind::PartialMatch
+        | SubstKind::Satisfaction
+        | SubstKind::BaseClause
+        | SubstKind::VarInit
+        | SubstKind::ConstexprBody => extra == 0,
     }
 }
 
@@ -5037,7 +5042,7 @@ mod tests {
             ("group declaration past the records", |t| t.groups[0][1] = 1000),
             ("a shared entry without its group", |t| t.groups[0][0] = 1),
             // Substitution keys (spec/ast.md §18.14, WP-3540).
-            ("unknown key kind", |t| t.keys[0].kind = 9),
+            ("unknown key kind", |t| t.keys[0].kind = 99),
             ("unknown key outcome", |t| t.keys[0].outcome = 99),
             ("unsatisfied outside a satisfaction key", |t| t.keys[0].outcome = 2),
             ("key template past the records", |t| t.keys[0].template = 1000),

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 296)
+u32 FORMAT_VERSION                      little-endian (now 298)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -385,7 +385,16 @@ query tables (`written`) are not written (`#[snap(skip)]`). WP-4975 makes
 `MacroDef`'s flags and `PpRecord::flags` atomics and shares definitions
 as `Arc`s.
 
-Version 296 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+Version 296 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+`RegionPart::BaseClause` spans in `WrittenRefsSection` (spec/ast.md §18.14)
+and bumps `SATISFACTION_KEY_POLICY` to `"13"`.
+
+Version 297 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
+`WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
+to `"14"`.
+
+Version 298 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 template specializations whose substituted signature evaluated an operand
 no written-reference key row records (spec/ast.md §18.14.11); a deduction
 in a key's region that finds one formed charges the key as the first did.

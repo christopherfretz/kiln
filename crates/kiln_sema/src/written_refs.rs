@@ -2389,7 +2389,15 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(
+                        k.kind,
+                        SubstKind::PartialMatch
+                            | SubstKind::BaseClause
+                            | SubstKind::VarInit
+                            | SubstKind::ConstexprBody
+                    )
+                {
                     emit_err(
                         at,
                         format!(
@@ -2720,6 +2728,31 @@ impl Sema<'_, '_> {
         }
         self.verify_partial_match_miss_consistency();
         self.verify_failed_attempt_evidence();
+        self.verify_dropped_attempts();
+    }
+
+    /// WP-4979: a failed function template deduction or partial
+    /// specialization match whose scope buffered evidence and whose key was
+    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// the key whose answer depended on it. One that did neither is lost: no
+    /// key, no miss on an enclosing key, and the unit's keys still claim to be
+    /// complete.
+    fn verify_dropped_attempts(&self) {
+        let Some(dropped) = &self.key_scopes.dropped_attempts else { return };
+        let sm = self.diags.sm();
+        for d in dropped {
+            let name = self.decl_name(d.template);
+            let what = match d.kind {
+                kiln_ast::written_refs::SubstKind::PartialMatch => "partial specialization match",
+                _ => "deduction",
+            };
+            let msg = format!(
+                "failed {what} attempt of '{name}' buffered evidence but committed no key and charged no enclosing key"
+            );
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// WP-4670 PR 5 verifier checks for discarded attempts:

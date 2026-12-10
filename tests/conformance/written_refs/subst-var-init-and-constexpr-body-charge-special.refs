@@ -1,0 +1,400 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@12:8
+13:20-13:21  type  'T' -> T@11:17 in=IC::value@13:22
+13:30-13:31  expr  'v' -> v@11:22 in=IC::value@13:22
+17:1-17:2  type  'T' -> T@16:17 in=declval@17:5
+35:48-35:49  type  'A' -> A@31:17 in=Outer::Inner::v@35:27
+35:40-35:47  expr  'declval' -> (dependent) in=Outer::Inner::v@35:27 def=1+adl
+35:40-35:47  expr  'declval' def=declval@17:5
+35:40-35:47  expr  'declval' -> declval<NtFn>@17:5 found=declval@17:5 spec=Outer<NtFn>::Inner<int>::v@35:27 adl-ns= routes=ord(::->declval@17:5)
+35:40-35:47  expr  'declval' -> declval<ThrowFn>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::Inner<int>::v@35:27 adl-ns= routes=ord(::->declval@17:5)
+35:61-35:62  type  'U' -> U@33:19 in=Outer::Inner::v@35:27
+35:53-35:60  expr  'declval' -> (dependent) in=Outer::Inner::v@35:27 def=1+adl
+35:53-35:60  expr  'declval' def=declval@17:5
+35:53-35:60  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<NtFn>::Inner<int>::v@35:27 adl-ns= routes=ord(::->declval@17:5)
+35:53-35:60  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::Inner<int>::v@35:27 adl-ns= routes=ord(::->declval@17:5)
+35:52-35:53  operator  '(' -> (dependent) close=35:65 in=Outer::Inner::v@35:27 search=operator():per-instantiation(member,conversions)
+35:52-35:53  operator  '(' -> NtFn::operator()@23:8 spec=Outer<NtFn>::Inner<int>::v@35:27 how=member routes=none search=operator():member+conversions
+35:52-35:53  operator  '(' -> ThrowFn::operator()@26:8 spec=Outer<ThrowFn>::Inner<int>::v@35:27 how=member routes=none search=operator():member+conversions
+45:48-45:49  type  'A' -> A@31:17 in=Outer::var@45:25
+45:40-45:47  expr  'declval' -> (dependent) in=Outer::var@45:25 def=1+adl
+45:40-45:47  expr  'declval' def=declval@17:5
+45:40-45:47  expr  'declval' -> declval<NtFn>@17:5 found=declval@17:5 spec=Outer<NtFn>::var<int>@45:25 adl-ns= routes=ord(::->declval@17:5)
+45:40-45:47  expr  'declval' -> declval<ThrowFn>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::var<int>@45:25 adl-ns= routes=ord(::->declval@17:5)
+45:61-45:62  type  'U' -> U@44:19 in=Outer::var@45:25
+45:53-45:60  expr  'declval' -> (dependent) in=Outer::var@45:25 def=1+adl
+45:53-45:60  expr  'declval' def=declval@17:5
+45:53-45:60  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<NtFn>::var<int>@45:25 adl-ns= routes=ord(::->declval@17:5)
+45:53-45:60  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::var<int>@45:25 adl-ns= routes=ord(::->declval@17:5)
+45:52-45:53  operator  '(' -> (dependent) close=45:65 in=Outer::var@45:25 search=operator():per-instantiation(member,conversions)
+45:52-45:53  operator  '(' -> NtFn::operator()@23:8 spec=Outer<NtFn>::var<int>@45:25 how=member routes=none search=operator():member+conversions
+45:52-45:53  operator  '(' -> ThrowFn::operator()@26:8 spec=Outer<ThrowFn>::var<int>@45:25 how=member routes=none search=operator():member+conversions
+36:57-36:58  type  'A' -> A@31:17 in=Outer::Inner::f@36:27
+36:49-36:56  expr  'declval' -> (dependent) in=Outer::Inner::f@36:27 def=1+adl
+36:49-36:56  expr  'declval' def=declval@17:5
+36:49-36:56  expr  'declval' -> declval<NtFn>@17:5 found=declval@17:5 spec=Outer<NtFn>::Inner<int>::f@36:27 adl-ns= routes=ord(::->declval@17:5)
+36:49-36:56  expr  'declval' -> declval<ThrowFn>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::Inner<int>::f@36:27 adl-ns= routes=ord(::->declval@17:5)
+36:70-36:71  type  'U' -> U@33:19 in=Outer::Inner::f@36:27
+36:62-36:69  expr  'declval' -> (dependent) in=Outer::Inner::f@36:27 def=1+adl
+36:62-36:69  expr  'declval' def=declval@17:5
+36:62-36:69  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<NtFn>::Inner<int>::f@36:27 adl-ns= routes=ord(::->declval@17:5)
+36:62-36:69  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::Inner<int>::f@36:27 adl-ns= routes=ord(::->declval@17:5)
+36:61-36:62  operator  '(' -> (dependent) close=36:74 in=Outer::Inner::f@36:27 search=operator():per-instantiation(member,conversions)
+36:61-36:62  operator  '(' -> NtFn::operator()@23:8 spec=Outer<NtFn>::Inner<int>::f@36:27 how=member routes=none search=operator():member+conversions
+36:61-36:62  operator  '(' -> ThrowFn::operator()@26:8 spec=Outer<ThrowFn>::Inner<int>::f@36:27 how=member routes=none search=operator():member+conversions
+41:29-41:30  type  'A' -> A@31:17 in=Outer::fn@40:25
+41:21-41:28  expr  'declval' -> (dependent) in=Outer::fn@40:25 def=1+adl
+41:21-41:28  expr  'declval' def=declval@17:5
+41:21-41:28  expr  'declval' -> declval<NtFn>@17:5 found=declval@17:5 spec=Outer<NtFn>::fn<int>@40:25 adl-ns= routes=ord(::->declval@17:5)
+41:21-41:28  expr  'declval' -> declval<ThrowFn>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::fn<int>@40:25 adl-ns= routes=ord(::->declval@17:5)
+41:42-41:43  type  'U' -> U@39:19 in=Outer::fn@40:25
+41:34-41:41  expr  'declval' -> (dependent) in=Outer::fn@40:25 def=1+adl
+41:34-41:41  expr  'declval' def=declval@17:5
+41:34-41:41  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<NtFn>::fn<int>@40:25 adl-ns= routes=ord(::->declval@17:5)
+41:34-41:41  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=Outer<ThrowFn>::fn<int>@40:25 adl-ns= routes=ord(::->declval@17:5)
+41:33-41:34  operator  '(' -> (dependent) close=41:46 in=Outer::fn@40:25 search=operator():per-instantiation(member,conversions)
+41:33-41:34  operator  '(' -> NtFn::operator()@23:8 spec=Outer<NtFn>::fn<int>@40:25 how=member routes=none search=operator():member+conversions
+41:33-41:34  operator  '(' -> ThrowFn::operator()@26:8 spec=Outer<ThrowFn>::fn<int>@40:25 how=member routes=none search=operator():member+conversions
+49:38-49:39  type  'A' -> A@48:17 in=use_nested_v@49:8
+49:32-49:37  nns  'Outer' -> Outer@32:8 in=use_nested_v@49:8
+49:51-49:56  nns  'Inner' -> (dependent) q=49:32 in=use_nested_v@49:8 dep-lookup=type-member
+49:51-49:56  nns  'Inner' -> Outer<NtFn>::Inner@34:10 spec=use_nested_v<NtFn>@49:8
+49:51-49:56  nns  'Inner' -> Outer<ThrowFn>::Inner@34:10 spec=use_nested_v<ThrowFn>@49:8
+49:51-49:56  nns  'Inner' -> Outer<NtFn>::Inner@34:10 key=base-clause:use_nested_v@49:8<NtFn>
+49:51-49:56  nns  'Inner' -> Outer<ThrowFn>::Inner@34:10 key=base-clause:use_nested_v@49:8<ThrowFn>
+49:63-49:64  expr  'v' -> (dependent) q=49:51 in=use_nested_v@49:8 dep-lookup=type-member
+49:63-49:64  expr  'v' -> Outer<NtFn>::Inner<int>::v@35:27 spec=use_nested_v<NtFn>@49:8
+49:63-49:64  expr  'v' -> Outer<ThrowFn>::Inner<int>::v@35:27 spec=use_nested_v<ThrowFn>@49:8
+49:63-49:64  expr  'v' -> Outer<NtFn>::Inner<int>::v@35:27 key=base-clause:use_nested_v@49:8<NtFn>
+49:63-49:64  expr  'v' -> Outer<ThrowFn>::Inner<int>::v@35:27 key=base-clause:use_nested_v@49:8<ThrowFn>
+49:23-49:25  base  'IC' -> IC@12:8 in=use_nested_v@49:8
+51:38-51:39  type  'A' -> A@50:17 in=use_nested_f@51:8
+51:32-51:37  nns  'Outer' -> Outer@32:8 in=use_nested_f@51:8
+51:51-51:56  nns  'Inner' -> (dependent) q=51:32 in=use_nested_f@51:8 dep-lookup=type-member
+51:51-51:56  nns  'Inner' -> Outer<NtFn>::Inner@34:10 spec=use_nested_f<NtFn>@51:8
+51:51-51:56  nns  'Inner' -> Outer<ThrowFn>::Inner@34:10 spec=use_nested_f<ThrowFn>@51:8
+51:51-51:56  nns  'Inner' -> Outer<NtFn>::Inner@34:10 key=base-clause:use_nested_f@51:8<NtFn>
+51:51-51:56  nns  'Inner' -> Outer<ThrowFn>::Inner@34:10 key=base-clause:use_nested_f@51:8<ThrowFn>
+51:63-51:64  expr  'f' -> (dependent) q=51:51 in=use_nested_f@51:8 dep-lookup=type-member
+51:63-51:64  expr  'f' -> Outer<NtFn>::Inner<int>::f@36:27 spec=use_nested_f<NtFn>@51:8
+51:63-51:64  expr  'f' -> Outer<ThrowFn>::Inner<int>::f@36:27 spec=use_nested_f<ThrowFn>@51:8
+51:63-51:64  expr  'f' -> Outer<NtFn>::Inner<int>::f@36:27 key=base-clause:use_nested_f@51:8<NtFn>
+51:63-51:64  expr  'f' -> Outer<ThrowFn>::Inner<int>::f@36:27 key=base-clause:use_nested_f@51:8<ThrowFn>
+51:23-51:25  base  'IC' -> IC@12:8 in=use_nested_f@51:8
+53:36-53:37  type  'A' -> A@52:17 in=use_mem_fn@53:8
+53:30-53:35  nns  'Outer' -> Outer@32:8 in=use_mem_fn@53:8
+53:49-53:51  expr  'fn' -> (dependent) q=53:30 in=use_mem_fn@53:8 dep-lookup=type-member
+53:49-53:51  expr  'fn' -> Outer<NtFn>::fn<int>@40:25 found=Outer<NtFn>::fn@40:25 spec=use_mem_fn<NtFn>@53:8
+53:49-53:51  expr  'fn' -> Outer<ThrowFn>::fn<int>@40:25 found=Outer<ThrowFn>::fn@40:25 spec=use_mem_fn<ThrowFn>@53:8
+53:49-53:51  expr  'fn' -> Outer<NtFn>::fn<int>@40:25 found=Outer<NtFn>::fn@40:25 key=base-clause:use_mem_fn@53:8<NtFn>
+53:49-53:51  expr  'fn' -> Outer<ThrowFn>::fn<int>@40:25 found=Outer<ThrowFn>::fn@40:25 key=base-clause:use_mem_fn@53:8<ThrowFn>
+53:21-53:23  base  'IC' -> IC@12:8 in=use_mem_fn@53:8
+55:37-55:38  type  'A' -> A@54:17 in=use_mem_var@55:8
+55:31-55:36  nns  'Outer' -> Outer@32:8 in=use_mem_var@55:8
+55:50-55:53  expr  'var' -> (dependent) q=55:31 in=use_mem_var@55:8 dep-lookup=type-member
+55:50-55:53  expr  'var' -> Outer<NtFn>::var@45:25 found=Outer<NtFn>::var@45:25 spec=use_mem_var<NtFn>@55:8
+55:50-55:53  expr  'var' -> Outer<ThrowFn>::var@45:25 found=Outer<ThrowFn>::var@45:25 spec=use_mem_var<ThrowFn>@55:8
+55:50-55:53  expr  'var' -> Outer<NtFn>::var@45:25 found=Outer<NtFn>::var@45:25 key=base-clause:use_mem_var@55:8<NtFn>
+55:50-55:53  expr  'var' -> Outer<ThrowFn>::var@45:25 found=Outer<ThrowFn>::var@45:25 key=base-clause:use_mem_var@55:8<ThrowFn>
+55:22-55:24  base  'IC' -> IC@12:8 in=use_mem_var@55:8
+57:28-57:32  type  'NtFn' -> NtFn@22:8 in=static_assert@57:1
+57:15-57:27  nns  'use_nested_v' -> use_nested_v@49:8 in=static_assert@57:1
+57:35-57:40  expr  'value' -> IC<bool, true>::value@13:22 q=57:15 in=static_assert@57:1
+58:29-58:36  type  'ThrowFn' -> ThrowFn@25:8 in=static_assert@58:1
+58:16-58:28  nns  'use_nested_v' -> use_nested_v@49:8 in=static_assert@58:1
+58:39-58:44  expr  'value' -> IC<bool, false>::value@13:22 q=58:16 in=static_assert@58:1
+59:28-59:32  type  'NtFn' -> NtFn@22:8 in=static_assert@59:1
+59:15-59:27  nns  'use_nested_f' -> use_nested_f@51:8 in=static_assert@59:1
+59:35-59:40  expr  'value' -> IC<bool, true>::value@13:22 q=59:15 in=static_assert@59:1
+60:29-60:36  type  'ThrowFn' -> ThrowFn@25:8 in=static_assert@60:1
+60:16-60:28  nns  'use_nested_f' -> use_nested_f@51:8 in=static_assert@60:1
+60:39-60:44  expr  'value' -> IC<bool, false>::value@13:22 q=60:16 in=static_assert@60:1
+61:26-61:30  type  'NtFn' -> NtFn@22:8 in=static_assert@61:1
+61:15-61:25  nns  'use_mem_fn' -> use_mem_fn@53:8 in=static_assert@61:1
+61:33-61:38  expr  'value' -> IC<bool, true>::value@13:22 q=61:15 in=static_assert@61:1
+62:27-62:34  type  'ThrowFn' -> ThrowFn@25:8 in=static_assert@62:1
+62:16-62:26  nns  'use_mem_fn' -> use_mem_fn@53:8 in=static_assert@62:1
+62:37-62:42  expr  'value' -> IC<bool, false>::value@13:22 q=62:16 in=static_assert@62:1
+63:27-63:31  type  'NtFn' -> NtFn@22:8 in=static_assert@63:1
+63:15-63:26  nns  'use_mem_var' -> use_mem_var@55:8 in=static_assert@63:1
+63:34-63:39  expr  'value' -> IC<bool, true>::value@13:22 q=63:15 in=static_assert@63:1
+64:28-64:35  type  'ThrowFn' -> ThrowFn@25:8 in=static_assert@64:1
+64:16-64:27  nns  'use_mem_var' -> use_mem_var@55:8 in=static_assert@64:1
+64:38-64:43  expr  'value' -> IC<bool, false>::value@13:22 q=64:16 in=static_assert@64:1
+70:13-70:22  type  'InnerMove' -> InnerMove@68:8 in=(anonymous)@70:25 how=injected
+70:45-70:50  expr  'probe' -> (dependent) in=InnerMove::InnerMove<T>@70:3 def=2+adl
+70:45-70:50  expr  'probe' def=probe@19:6
+70:45-70:50  expr  'probe' def=probe@20:6
+70:45-70:50  expr  'probe' -> probe@19:6 spec=InnerMove<int>::InnerMove@70:3 adl-ns= routes=ord(::->probe@19:6)
+70:45-70:50  expr  'probe' -> probe@20:6 spec=InnerMove<long>::InnerMove@70:3 adl-ns= routes=ord(::->probe@20:6)
+70:59-70:60  type  'T' -> T@67:17 in=InnerMove::InnerMove<T>@70:3
+70:51-70:58  expr  'declval' -> (dependent) in=InnerMove::InnerMove<T>@70:3 def=1+adl
+70:51-70:58  expr  'declval' def=declval@17:5
+70:51-70:58  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=InnerMove<int>::InnerMove@70:3 adl-ns= routes=ord(::->declval@17:5)
+70:51-70:58  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=InnerMove<long>::InnerMove@70:3 adl-ns= routes=ord(::->declval@17:5)
+74:13-74:14  type  'T' -> T@72:17 in=WrapMove::m@74:16
+74:3-74:12  template  'InnerMove' -> InnerMove@68:8 in=WrapMove::m@74:16
+78:28-78:29  type  'T' -> T@76:17 in=nt_move@77:16
+78:19-78:27  template  'WrapMove' -> WrapMove@73:8 in=nt_move@77:16
+78:48-78:49  type  'T' -> T@76:17 in=nt_move@77:16
+78:39-78:47  template  'WrapMove' -> WrapMove@73:8 in=nt_move@77:16
+78:31-78:38  expr  'declval' -> (dependent) in=nt_move@77:16 def=1+adl
+78:31-78:38  expr  'declval' def=declval@17:5
+78:31-78:38  expr  'declval' -> declval<WrapMove<int>>@17:5 found=declval@17:5 spec=nt_move<int>@77:16 adl-ns= routes=ord(::->declval@17:5)
+78:31-78:38  expr  'declval' -> declval<WrapMove<long>>@17:5 found=declval@17:5 spec=nt_move<long>@77:16 adl-ns= routes=ord(::->declval@17:5)
+81:36-81:37  type  'T' -> T@80:17 in=use_move@81:8
+81:28-81:35  expr  'nt_move' -> (dependent) in=use_move@81:8 def=1+adl
+81:28-81:35  expr  'nt_move' def=nt_move@77:16
+81:28-81:35  expr  'nt_move' -> nt_move<int>@77:16 found=nt_move@77:16 spec=use_move<int>@81:8 adl-ns= routes=ord(::->nt_move@77:16)
+81:28-81:35  expr  'nt_move' -> nt_move<long>@77:16 found=nt_move@77:16 spec=use_move<long>@81:8 adl-ns= routes=ord(::->nt_move@77:16)
+81:28-81:35  expr  'nt_move' -> nt_move<int>@77:16 found=nt_move@77:16 key=base-clause:use_move@81:8<int> adl-ns= routes=ord(::->nt_move@77:16)
+81:28-81:35  expr  'nt_move' -> nt_move<long>@77:16 found=nt_move@77:16 key=base-clause:use_move@81:8<long> adl-ns= routes=ord(::->nt_move@77:16)
+81:19-81:21  base  'IC' -> IC@12:8 in=use_move@81:8
+82:15-82:23  nns  'use_move' -> use_move@81:8 in=static_assert@82:1
+82:30-82:35  expr  'value' -> IC<bool, true>::value@13:22 q=82:15 in=static_assert@82:1
+83:16-83:24  nns  'use_move' -> use_move@81:8 in=static_assert@83:1
+83:32-83:37  expr  'value' -> IC<bool, false>::value@13:22 q=83:16 in=static_assert@83:1
+88:34-88:39  expr  'probe' -> (dependent) in=InnerDtor::~InnerDtor<T>@88:3 def=2+adl
+88:34-88:39  expr  'probe' def=probe@19:6
+88:34-88:39  expr  'probe' def=probe@20:6
+88:34-88:39  expr  'probe' -> probe@19:6 spec=InnerDtor<int>::~InnerDtor@88:3 adl-ns= routes=ord(::->probe@19:6)
+88:34-88:39  expr  'probe' -> probe@20:6 spec=InnerDtor<long>::~InnerDtor@88:3 adl-ns= routes=ord(::->probe@20:6)
+88:48-88:49  type  'T' -> T@85:17 in=InnerDtor::~InnerDtor<T>@88:3
+88:40-88:47  expr  'declval' -> (dependent) in=InnerDtor::~InnerDtor<T>@88:3 def=1+adl
+88:40-88:47  expr  'declval' def=declval@17:5
+88:40-88:47  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=InnerDtor<int>::~InnerDtor@88:3 adl-ns= routes=ord(::->declval@17:5)
+88:40-88:47  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=InnerDtor<long>::~InnerDtor@88:3 adl-ns= routes=ord(::->declval@17:5)
+92:13-92:14  type  'T' -> T@90:17 in=WrapDtor::m@92:16
+92:3-92:12  template  'InnerDtor' -> InnerDtor@86:8 in=WrapDtor::m@92:16
+96:28-96:29  type  'T' -> T@94:17 in=nt_dtor@95:16
+96:19-96:27  template  'WrapDtor' -> WrapDtor@91:8 in=nt_dtor@95:16
+99:36-99:37  type  'T' -> T@98:17 in=use_dtor@99:8
+99:28-99:35  expr  'nt_dtor' -> (dependent) in=use_dtor@99:8 def=1+adl
+99:28-99:35  expr  'nt_dtor' def=nt_dtor@95:16
+99:28-99:35  expr  'nt_dtor' -> nt_dtor<int>@95:16 found=nt_dtor@95:16 spec=use_dtor<int>@99:8 adl-ns= routes=ord(::->nt_dtor@95:16)
+99:28-99:35  expr  'nt_dtor' -> nt_dtor<long>@95:16 found=nt_dtor@95:16 spec=use_dtor<long>@99:8 adl-ns= routes=ord(::->nt_dtor@95:16)
+99:28-99:35  expr  'nt_dtor' -> nt_dtor<int>@95:16 found=nt_dtor@95:16 key=base-clause:use_dtor@99:8<int> adl-ns= routes=ord(::->nt_dtor@95:16)
+99:28-99:35  expr  'nt_dtor' -> nt_dtor<long>@95:16 found=nt_dtor@95:16 key=base-clause:use_dtor@99:8<long> adl-ns= routes=ord(::->nt_dtor@95:16)
+99:19-99:21  base  'IC' -> IC@12:8 in=use_dtor@99:8
+100:15-100:23  nns  'use_dtor' -> use_dtor@99:8 in=static_assert@100:1
+100:30-100:35  expr  'value' -> IC<bool, true>::value@13:22 q=100:15 in=static_assert@100:1
+101:16-101:24  nns  'use_dtor' -> use_dtor@99:8 in=static_assert@101:1
+101:32-101:37  expr  'value' -> IC<bool, false>::value@13:22 q=101:16 in=static_assert@101:1
+107:23-107:24  type  'T' -> T@105:17 in=TmplDefCtor::TmplDefCtor<T>@108:3
+108:35-108:40  expr  'probe' -> (dependent) in=TmplDefCtor::TmplDefCtor<T>@108:3 def=2+adl
+108:35-108:40  expr  'probe' def=probe@19:6
+108:35-108:40  expr  'probe' def=probe@20:6
+108:35-108:40  expr  'probe' -> probe@19:6 spec=TmplDefCtor<int>::TmplDefCtor<int>@108:3 adl-ns= routes=ord(::->probe@19:6)
+108:35-108:40  expr  'probe' -> probe@20:6 spec=TmplDefCtor<long>::TmplDefCtor<long>@108:3 adl-ns= routes=ord(::->probe@20:6)
+108:49-108:50  type  'U' -> U@107:19 in=TmplDefCtor::TmplDefCtor<T>@108:3
+108:41-108:48  expr  'declval' -> (dependent) in=TmplDefCtor::TmplDefCtor<T>@108:3 def=1+adl
+108:41-108:48  expr  'declval' def=declval@17:5
+108:41-108:48  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=TmplDefCtor<int>::TmplDefCtor<int>@108:3 adl-ns= routes=ord(::->declval@17:5)
+108:41-108:48  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=TmplDefCtor<long>::TmplDefCtor<long>@108:3 adl-ns= routes=ord(::->declval@17:5)
+112:15-112:16  type  'T' -> T@110:17 in=WrapDefCtor::m@112:18
+112:3-112:14  template  'TmplDefCtor' -> TmplDefCtor@106:8 in=WrapDefCtor::m@112:18
+116:31-116:32  type  'T' -> T@114:17 in=nt_tmpl_def@115:16
+116:19-116:30  template  'WrapDefCtor' -> WrapDefCtor@111:8 in=nt_tmpl_def@115:16
+119:44-119:45  type  'T' -> T@118:17 in=use_tmpl_def@119:8
+119:32-119:43  expr  'nt_tmpl_def' -> (dependent) in=use_tmpl_def@119:8 def=1+adl
+119:32-119:43  expr  'nt_tmpl_def' def=nt_tmpl_def@115:16
+119:32-119:43  expr  'nt_tmpl_def' -> nt_tmpl_def<int>@115:16 found=nt_tmpl_def@115:16 spec=use_tmpl_def<int>@119:8 adl-ns= routes=ord(::->nt_tmpl_def@115:16)
+119:32-119:43  expr  'nt_tmpl_def' -> nt_tmpl_def<long>@115:16 found=nt_tmpl_def@115:16 spec=use_tmpl_def<long>@119:8 adl-ns= routes=ord(::->nt_tmpl_def@115:16)
+119:32-119:43  expr  'nt_tmpl_def' -> nt_tmpl_def<int>@115:16 found=nt_tmpl_def@115:16 key=base-clause:use_tmpl_def@119:8<int> adl-ns= routes=ord(::->nt_tmpl_def@115:16)
+119:32-119:43  expr  'nt_tmpl_def' -> nt_tmpl_def<long>@115:16 found=nt_tmpl_def@115:16 key=base-clause:use_tmpl_def@119:8<long> adl-ns= routes=ord(::->nt_tmpl_def@115:16)
+119:23-119:25  base  'IC' -> IC@12:8 in=use_tmpl_def@119:8
+120:15-120:27  nns  'use_tmpl_def' -> use_tmpl_def@119:8 in=static_assert@120:1
+120:34-120:39  expr  'value' -> IC<bool, true>::value@13:22 q=120:15 in=static_assert@120:1
+121:16-121:28  nns  'use_tmpl_def' -> use_tmpl_def@119:8 in=static_assert@121:1
+121:36-121:41  expr  'value' -> IC<bool, false>::value@13:22 q=121:16 in=static_assert@121:1
+126:17-126:24  type  'FwdCtor' -> FwdCtor@124:8 in=(anonymous)@126:26 how=injected
+128:11-128:12  type  'U' -> U@127:19 in=(anonymous)@128:14
+128:34-128:39  expr  'probe' -> (dependent) in=FwdCtor::FwdCtor<T>@128:3 def=2+adl
+128:34-128:39  expr  'probe' def=probe@19:6
+128:34-128:39  expr  'probe' def=probe@20:6
+128:34-128:39  expr  'probe' -> probe@19:6 spec=FwdCtor<int>::FwdCtor<FwdCtor<int>>@128:3 adl-ns= routes=ord(::->probe@19:6)
+128:34-128:39  expr  'probe' -> probe@20:6 spec=FwdCtor<long>::FwdCtor<FwdCtor<long>>@128:3 adl-ns= routes=ord(::->probe@20:6)
+128:48-128:49  type  'T' -> T@123:17 in=FwdCtor::FwdCtor<T>@128:3
+128:40-128:47  expr  'declval' -> (dependent) in=FwdCtor::FwdCtor<T>@128:3 def=1+adl
+128:40-128:47  expr  'declval' def=declval@17:5
+128:40-128:47  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=FwdCtor<int>::FwdCtor<FwdCtor<int>>@128:3 adl-ns= routes=ord(::->declval@17:5)
+128:40-128:47  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=FwdCtor<long>::FwdCtor<FwdCtor<long>>@128:3 adl-ns= routes=ord(::->declval@17:5)
+132:11-132:12  type  'T' -> T@130:17 in=WrapFwd::m@132:14
+132:3-132:10  template  'FwdCtor' -> FwdCtor@124:8 in=WrapFwd::m@132:14
+134:11-134:18  type  'WrapFwd' -> WrapFwd@131:8 in=(anonymous)@134:20 how=injected
+138:27-138:28  type  'T' -> T@136:17 in=nt_fwd@137:16
+138:19-138:26  template  'WrapFwd' -> WrapFwd@131:8 in=nt_fwd@137:16
+138:46-138:47  type  'T' -> T@136:17 in=nt_fwd@137:16
+138:38-138:45  template  'WrapFwd' -> WrapFwd@131:8 in=nt_fwd@137:16
+138:30-138:37  expr  'declval' -> (dependent) in=nt_fwd@137:16 def=1+adl
+138:30-138:37  expr  'declval' def=declval@17:5
+138:30-138:37  expr  'declval' -> declval<WrapFwd<int> &>@17:5 found=declval@17:5 spec=nt_fwd<int>@137:16 adl-ns= routes=ord(::->declval@17:5)
+138:30-138:37  expr  'declval' -> declval<WrapFwd<long> &>@17:5 found=declval@17:5 spec=nt_fwd<long>@137:16 adl-ns= routes=ord(::->declval@17:5)
+141:34-141:35  type  'T' -> T@140:17 in=use_fwd@141:8
+141:27-141:33  expr  'nt_fwd' -> (dependent) in=use_fwd@141:8 def=1+adl
+141:27-141:33  expr  'nt_fwd' def=nt_fwd@137:16
+141:27-141:33  expr  'nt_fwd' -> nt_fwd<int>@137:16 found=nt_fwd@137:16 spec=use_fwd<int>@141:8 adl-ns= routes=ord(::->nt_fwd@137:16)
+141:27-141:33  expr  'nt_fwd' -> nt_fwd<long>@137:16 found=nt_fwd@137:16 spec=use_fwd<long>@141:8 adl-ns= routes=ord(::->nt_fwd@137:16)
+141:27-141:33  expr  'nt_fwd' -> nt_fwd<int>@137:16 found=nt_fwd@137:16 key=base-clause:use_fwd@141:8<int> adl-ns= routes=ord(::->nt_fwd@137:16)
+141:27-141:33  expr  'nt_fwd' -> nt_fwd<long>@137:16 found=nt_fwd@137:16 key=base-clause:use_fwd@141:8<long> adl-ns= routes=ord(::->nt_fwd@137:16)
+141:18-141:20  base  'IC' -> IC@12:8 in=use_fwd@141:8
+142:15-142:22  nns  'use_fwd' -> use_fwd@141:8 in=static_assert@142:1
+142:29-142:34  expr  'value' -> IC<bool, true>::value@13:22 q=142:15 in=static_assert@142:1
+143:16-143:23  nns  'use_fwd' -> use_fwd@141:8 in=static_assert@143:1
+143:31-143:36  expr  'value' -> IC<bool, false>::value@13:22 q=143:16 in=static_assert@143:1
+147:3-147:13  type  'TmplAssign' -> TmplAssign@146:8 in=TmplAssign::operator=@147:15 how=injected
+147:25-147:35  type  'TmplAssign' -> TmplAssign@146:8 in=(anonymous)@147:38 how=injected
+149:3-149:13  type  'TmplAssign' -> TmplAssign@146:8 in=TmplAssign::operator=@149:15 how=injected
+149:25-149:26  type  'U' -> U@148:19 in=(anonymous)@149:29
+149:49-149:54  expr  'probe' -> (dependent) in=TmplAssign::operator=@149:15 def=2+adl
+149:49-149:54  expr  'probe' def=probe@19:6
+149:49-149:54  expr  'probe' def=probe@20:6
+149:63-149:64  type  'T' -> T@145:17 in=TmplAssign::operator=@149:15
+149:55-149:62  expr  'declval' -> (dependent) in=TmplAssign::operator=@149:15 def=1+adl
+149:55-149:62  expr  'declval' def=declval@17:5
+153:14-153:15  type  'T' -> T@151:17 in=WrapAssign::m@153:17
+153:3-153:13  template  'TmplAssign' -> TmplAssign@146:8 in=WrapAssign::m@153:17
+157:38-157:39  type  'T' -> T@155:17 in=nt_assign@156:16
+157:27-157:37  template  'WrapAssign' -> WrapAssign@152:8 in=nt_assign@156:16
+157:19-157:26  expr  'declval' -> (dependent) in=nt_assign@156:16 def=1+adl
+157:19-157:26  expr  'declval' def=declval@17:5
+157:19-157:26  expr  'declval' -> declval<WrapAssign<int> &>@17:5 found=declval@17:5 spec=nt_assign<int>@156:16 adl-ns= routes=ord(::->declval@17:5)
+157:67-157:68  type  'T' -> T@155:17 in=nt_assign@156:16
+157:56-157:66  template  'WrapAssign' -> WrapAssign@152:8 in=nt_assign@156:16
+157:48-157:55  expr  'declval' -> (dependent) in=nt_assign@156:16 def=1+adl
+157:48-157:55  expr  'declval' def=declval@17:5
+157:48-157:55  expr  'declval' -> declval<WrapAssign<int>>@17:5 found=declval@17:5 spec=nt_assign<int>@156:16 adl-ns= routes=ord(::->declval@17:5)
+157:46-157:47  operator  '=' -> (dependent) in=nt_assign@156:16 search=operator=:per-instantiation(member)
+157:46-157:47  operator  '=' -> WrapAssign<int>::operator=@152:8 spec=nt_assign<int>@156:16 how=member routes=none search=operator=:member
+160:40-160:41  type  'T' -> T@159:17 in=use_assign@160:8
+160:30-160:39  expr  'nt_assign' -> (dependent) in=use_assign@160:8 def=1+adl
+160:30-160:39  expr  'nt_assign' def=nt_assign@156:16
+160:30-160:39  expr  'nt_assign' -> nt_assign<int>@156:16 found=nt_assign@156:16 spec=use_assign<int>@160:8 adl-ns= routes=ord(::->nt_assign@156:16)
+160:30-160:39  expr  'nt_assign' -> nt_assign<int>@156:16 found=nt_assign@156:16 key=base-clause:use_assign@160:8<int> adl-ns= routes=ord(::->nt_assign@156:16)
+160:21-160:23  base  'IC' -> IC@12:8 in=use_assign@160:8
+161:15-161:25  nns  'use_assign' -> use_assign@160:8 in=static_assert@161:1
+161:32-161:37  expr  'value' -> IC<bool, true>::value@13:22 q=161:15 in=static_assert@161:1
+166:32-166:37  expr  'probe' -> (dependent) in=DelUser::~DelUser<T>@166:3 def=2+adl
+166:32-166:37  expr  'probe' def=probe@19:6
+166:32-166:37  expr  'probe' def=probe@20:6
+166:32-166:37  expr  'probe' -> probe@19:6 spec=DelUser<int>::~DelUser@166:3 adl-ns= routes=ord(::->probe@19:6)
+166:32-166:37  expr  'probe' -> probe@20:6 spec=DelUser<long>::~DelUser@166:3 adl-ns= routes=ord(::->probe@20:6)
+166:46-166:47  type  'T' -> T@164:17 in=DelUser::~DelUser<T>@166:3
+166:38-166:45  expr  'declval' -> (dependent) in=DelUser::~DelUser<T>@166:3 def=1+adl
+166:38-166:45  expr  'declval' def=declval@17:5
+166:38-166:45  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=DelUser<int>::~DelUser@166:3 adl-ns= routes=ord(::->declval@17:5)
+166:38-166:45  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=DelUser<long>::~DelUser@166:3 adl-ns= routes=ord(::->declval@17:5)
+170:42-170:43  type  'T' -> T@168:17 in=nt_del_user@169:16
+170:34-170:41  template  'DelUser' -> DelUser@165:8 in=nt_del_user@169:16
+170:26-170:33  expr  'declval' -> (dependent) in=nt_del_user@169:16 def=1+adl
+170:26-170:33  expr  'declval' def=declval@17:5
+170:26-170:33  expr  'declval' -> declval<DelUser<int> *>@17:5 found=declval@17:5 spec=nt_del_user<int>@169:16 adl-ns= routes=ord(::->declval@17:5)
+170:26-170:33  expr  'declval' -> declval<DelUser<long> *>@17:5 found=declval@17:5 spec=nt_del_user<long>@169:16 adl-ns= routes=ord(::->declval@17:5)
+170:19-170:25  operator  'delete' -> (dependent) in=nt_del_user@169:16
+170:19-170:25  operator  'delete' -> operator delete@? spec=nt_del_user<int>@169:16 how=qualified
+170:19-170:25  operator  'delete' -> operator delete@? spec=nt_del_user<long>@169:16 how=qualified
+173:44-173:45  type  'T' -> T@172:17 in=use_del_user@173:8
+173:32-173:43  expr  'nt_del_user' -> (dependent) in=use_del_user@173:8 def=1+adl
+173:32-173:43  expr  'nt_del_user' def=nt_del_user@169:16
+173:32-173:43  expr  'nt_del_user' -> nt_del_user<int>@169:16 found=nt_del_user@169:16 spec=use_del_user<int>@173:8 adl-ns= routes=ord(::->nt_del_user@169:16)
+173:32-173:43  expr  'nt_del_user' -> nt_del_user<long>@169:16 found=nt_del_user@169:16 spec=use_del_user<long>@173:8 adl-ns= routes=ord(::->nt_del_user@169:16)
+173:32-173:43  expr  'nt_del_user' -> nt_del_user<int>@169:16 found=nt_del_user@169:16 key=base-clause:use_del_user@173:8<int> adl-ns= routes=ord(::->nt_del_user@169:16)
+173:32-173:43  expr  'nt_del_user' -> nt_del_user<long>@169:16 found=nt_del_user@169:16 key=base-clause:use_del_user@173:8<long> adl-ns= routes=ord(::->nt_del_user@169:16)
+173:23-173:25  base  'IC' -> IC@12:8 in=use_del_user@173:8
+174:15-174:27  nns  'use_del_user' -> use_del_user@173:8 in=static_assert@174:1
+174:34-174:39  expr  'value' -> IC<bool, true>::value@13:22 q=174:15 in=static_assert@174:1
+175:16-175:28  nns  'use_del_user' -> use_del_user@173:8 in=static_assert@175:1
+175:36-175:41  expr  'value' -> IC<bool, false>::value@13:22 q=175:16 in=static_assert@175:1
+179:13-179:14  type  'T' -> T@177:17 in=DelImpl::m@179:16
+179:3-179:12  template  'InnerDtor' -> InnerDtor@86:8 in=DelImpl::m@179:16
+183:42-183:43  type  'T' -> T@181:17 in=nt_del_impl@182:16
+183:34-183:41  template  'DelImpl' -> DelImpl@178:8 in=nt_del_impl@182:16
+183:26-183:33  expr  'declval' -> (dependent) in=nt_del_impl@182:16 def=1+adl
+183:26-183:33  expr  'declval' def=declval@17:5
+183:26-183:33  expr  'declval' -> declval<DelImpl<int> *>@17:5 found=declval@17:5 spec=nt_del_impl<int>@182:16 adl-ns= routes=ord(::->declval@17:5)
+183:26-183:33  expr  'declval' -> declval<DelImpl<long> *>@17:5 found=declval@17:5 spec=nt_del_impl<long>@182:16 adl-ns= routes=ord(::->declval@17:5)
+183:19-183:25  operator  'delete' -> (dependent) in=nt_del_impl@182:16
+183:19-183:25  operator  'delete' -> operator delete@? spec=nt_del_impl<int>@182:16 how=qualified
+183:19-183:25  operator  'delete' -> operator delete@? spec=nt_del_impl<long>@182:16 how=qualified
+186:44-186:45  type  'T' -> T@185:17 in=use_del_impl@186:8
+186:32-186:43  expr  'nt_del_impl' -> (dependent) in=use_del_impl@186:8 def=1+adl
+186:32-186:43  expr  'nt_del_impl' def=nt_del_impl@182:16
+186:32-186:43  expr  'nt_del_impl' -> nt_del_impl<int>@182:16 found=nt_del_impl@182:16 spec=use_del_impl<int>@186:8 adl-ns= routes=ord(::->nt_del_impl@182:16)
+186:32-186:43  expr  'nt_del_impl' -> nt_del_impl<long>@182:16 found=nt_del_impl@182:16 spec=use_del_impl<long>@186:8 adl-ns= routes=ord(::->nt_del_impl@182:16)
+186:32-186:43  expr  'nt_del_impl' -> nt_del_impl<int>@182:16 found=nt_del_impl@182:16 key=base-clause:use_del_impl@186:8<int> adl-ns= routes=ord(::->nt_del_impl@182:16)
+186:32-186:43  expr  'nt_del_impl' -> nt_del_impl<long>@182:16 found=nt_del_impl@182:16 key=base-clause:use_del_impl@186:8<long> adl-ns= routes=ord(::->nt_del_impl@182:16)
+186:23-186:25  base  'IC' -> IC@12:8 in=use_del_impl@186:8
+187:15-187:27  nns  'use_del_impl' -> use_del_impl@186:8 in=static_assert@187:1
+187:34-187:39  expr  'value' -> IC<bool, true>::value@13:22 q=187:15 in=static_assert@187:1
+188:16-188:28  nns  'use_del_impl' -> use_del_impl@186:8 in=static_assert@188:1
+188:36-188:41  expr  'value' -> IC<bool, false>::value@13:22 q=188:16 in=static_assert@188:1
+keys  key=base-clause:use_assign@160:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_assign@160:8<int> root[0]=IC<bool, nt_assign<int>()>
+keys  key=base-clause:use_assign@160:8<int> unaccounted-misses=1
+keys  key=base-clause:use_del_impl@186:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_del_impl@186:8<int> root[0]=IC<bool, nt_del_impl<int>()>
+keys  key=base-clause:use_del_impl@186:8<int> unaccounted-misses=1
+keys  key=base-clause:use_del_impl@186:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_del_impl@186:8<long> root[0]=IC<bool, nt_del_impl<long>()>
+keys  key=base-clause:use_del_impl@186:8<long> unaccounted-misses=1
+keys  key=base-clause:use_del_user@173:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_del_user@173:8<int> root[0]=IC<bool, nt_del_user<int>()>
+keys  key=base-clause:use_del_user@173:8<int> unaccounted-misses=1
+keys  key=base-clause:use_del_user@173:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_del_user@173:8<long> root[0]=IC<bool, nt_del_user<long>()>
+keys  key=base-clause:use_del_user@173:8<long> unaccounted-misses=1
+keys  key=base-clause:use_dtor@99:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_dtor@99:8<int> root[0]=IC<bool, nt_dtor<int>()>
+keys  key=base-clause:use_dtor@99:8<int> unaccounted-misses=1
+keys  key=base-clause:use_dtor@99:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_dtor@99:8<long> root[0]=IC<bool, nt_dtor<long>()>
+keys  key=base-clause:use_dtor@99:8<long> unaccounted-misses=1
+keys  key=base-clause:use_fwd@141:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_fwd@141:8<int> root[0]=IC<bool, nt_fwd<int>()>
+keys  key=base-clause:use_fwd@141:8<int> unaccounted-misses=1
+keys  key=base-clause:use_fwd@141:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_fwd@141:8<long> root[0]=IC<bool, nt_fwd<long>()>
+keys  key=base-clause:use_fwd@141:8<long> unaccounted-misses=1
+keys  key=base-clause:use_mem_fn@53:8<NtFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_fn@53:8<NtFn> root[0]=IC<bool, Outer<NtFn>::fn<int>()>
+keys  key=base-clause:use_mem_fn@53:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_fn@53:8<ThrowFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_fn@53:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::fn<int>()>
+keys  key=base-clause:use_mem_fn@53:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_var@55:8<NtFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_var@55:8<NtFn> root[0]=IC<bool, Outer<NtFn>::var>
+keys  key=base-clause:use_mem_var@55:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_mem_var@55:8<ThrowFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_var@55:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::var>
+keys  key=base-clause:use_mem_var@55:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_move@81:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_move@81:8<int> root[0]=IC<bool, nt_move<int>()>
+keys  key=base-clause:use_move@81:8<int> unaccounted-misses=1
+keys  key=base-clause:use_move@81:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_move@81:8<long> root[0]=IC<bool, nt_move<long>()>
+keys  key=base-clause:use_move@81:8<long> unaccounted-misses=1
+keys  key=base-clause:use_nested_f@51:8<NtFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_v@49:8<NtFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<NtFn> unaccounted-misses=1
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> unaccounted-misses=1
+keys  key=base-clause:use_tmpl_def@119:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_tmpl_def@119:8<int> root[0]=IC<bool, nt_tmpl_def<int>()>
+keys  key=base-clause:use_tmpl_def@119:8<int> unaccounted-misses=1
+keys  key=base-clause:use_tmpl_def@119:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_tmpl_def@119:8<long> root[0]=IC<bool, nt_tmpl_def<long>()>
+keys  key=base-clause:use_tmpl_def@119:8<long> unaccounted-misses=1
+token-less  170:19  operator-delete -> operator delete@? in=nt_del_user@169:16 spec=nt_del_user<int>@169:16 how=qualified
+token-less  170:19  operator-delete -> operator delete@? in=nt_del_user@169:16 spec=nt_del_user<long>@169:16 how=qualified
+token-less  170:19  destructor -> DelUser<int>::~DelUser@166:3 in=nt_del_user@169:16 spec=nt_del_user<int>@169:16 how=member
+token-less  170:19  destructor -> DelUser<long>::~DelUser@166:3 in=nt_del_user@169:16 spec=nt_del_user<long>@169:16 how=member
+token-less  183:19  operator-delete -> operator delete@? in=nt_del_impl@182:16 spec=nt_del_impl<int>@182:16 how=qualified
+token-less  183:19  operator-delete -> operator delete@? in=nt_del_impl@182:16 spec=nt_del_impl<long>@182:16 how=qualified
+token-less  183:19  destructor -> DelImpl<int>::~DelImpl@178:8 in=nt_del_impl@182:16 spec=nt_del_impl<int>@182:16 how=member
+token-less  183:19  destructor -> DelImpl<long>::~DelImpl@178:8 in=nt_del_impl@182:16 spec=nt_del_impl<long>@182:16 how=member

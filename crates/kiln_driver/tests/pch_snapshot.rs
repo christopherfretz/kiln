@@ -672,9 +672,9 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
-    /// WP-4696, WP-4712: an older satisfaction-key policy can carry misses
-    /// that policy 12 exempts (pure dependent values and bases) even when
-    /// the layout and schema match.
+    /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
+    /// misses that policy 13 accounts for (pure dependent values and bases,
+    /// `BaseClause` substitution keys) even when the layout and schema match.
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
@@ -688,8 +688,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("12"));
-        let old_versions = [None, Some("11")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
+        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [

@@ -199,7 +199,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
 /// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
-pub(crate) const IMAGE_VERSION: u32 = 188;
+/// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+/// `RegionPart::BaseClause` region spans for dependent class base-clauses.
+/// Version 190 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+/// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
+pub(crate) const IMAGE_VERSION: u32 = 190;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
