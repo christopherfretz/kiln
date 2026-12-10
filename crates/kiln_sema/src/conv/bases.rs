@@ -6,7 +6,7 @@
 //! base list (the `ListId` entries of `RecordData::bases`): the same
 //! numbering `DeclArena::bases` iterates in.
 
-use kiln_ast::decl::DefinitionBits;
+use kiln_ast::decl::{DeclFlags, DefinitionBits};
 use kiln_ast::{DeclId, ListId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
@@ -271,11 +271,25 @@ impl Sema<'_, '_> {
         if same_class(self, d, b) {
             return false;
         }
-        // G5 (spec/ast.md §18.14.11, WP-5055): both definitions are read
-        // (an invalid class is derived from nothing and has no bases).
+        // G5 (spec/ast.md §18.14.11, WP-5055): `d`'s definition is read,
+        // and with it, through the subobject walk of the read set, the
+        // definitions of all its bases. `b` is read only where the answer
+        // can depend on its own state: when it is invalid (derived from
+        // nothing) or not complete at the query. Otherwise only its
+        // identity is compared: if `b` is not among `d`'s bases the answer
+        // is false whatever `b`'s definition, and if it is, `d`'s walk
+        // already reads `b`'s definition (r3 F3). Probing that state is not
+        // a read of its own, so it is not audited.
         self.note_class_read(d);
-        self.note_class_read(b);
-        if self.is_invalid_class(derived) || self.is_invalid_class(base) {
+        let b_def = self.ast.definition_unaudited(b);
+        let b_invalid = b_def.is_some_and(|x| self.ast.decls.get(x).has(DeclFlags::INVALID));
+        let b_complete = b_def
+            .and_then(|x| self.ast.decls.record(x))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        if b_invalid || !b_complete {
+            self.note_class_read(b);
+        }
+        if self.is_invalid_class(derived) || b_invalid {
             return false;
         }
         let _ = self.require_complete_silent(derived, loc);

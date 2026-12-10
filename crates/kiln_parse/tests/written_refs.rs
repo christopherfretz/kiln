@@ -37006,6 +37006,34 @@ const WP5055_DECL_COMPLETE_R3: [&str; 14] = [
     "alias:Ret<DTN>",
     "alias:Ret<DLm>",
 ];
+/// r3 F3: derived-to-base tests. A missed class among the derived class's
+/// bases (direct, indirect, through an instantiation's base), a base class
+/// being defined whose extent has missed, and a derived class being defined
+/// or instantiated charge.
+const WP5055_DECL_CHARGED_F3: [&str; 6] = [
+    "alias:Conv<DP *, TrB<long> *>",
+    "alias:Conv<DP2 *, TrB<long> *>",
+    "alias:Conv<DT<DP> *, TrB<long> *>",
+    "alias:Conv<DI<DP> *, TrB<long> *>",
+    "alias:Conv<Meta *, BD *>",
+    "alias:Conv<DD *, Meta *>",
+];
+/// r3 F3: a missed class on the base side alone (not among the derived
+/// class's bases, so the answer is fixed), the clean twins, and a base class
+/// being defined whose extent misses after the query stay complete.
+const WP5055_DECL_COMPLETE_F3: [&str; 11] = [
+    "alias:Conv<Meta *, TrB<long> *>",
+    "alias:Conv<Other *, S5 *>",
+    "alias:Conv<Meta *, const BC *>",
+    "alias:Conv<DPC *, TrBC<long> *>",
+    "alias:Conv<DP2C *, TrBC<long> *>",
+    "alias:Conv<DT<DPC> *, TrBC<long> *>",
+    "alias:Conv<DIC<DPC> *, TrBC<long> *>",
+    "alias:Conv<Meta *, BDC *>",
+    "alias:Conv<Meta *, BDL *>",
+    "alias:Conv<DDC *, Meta *>",
+    "alias:Conv<Meta *, TrBC<long> *>",
+];
 const WP5055_DECL_COMPLETE: [&str; 19] = [
     "alias:Ctor<T6C, Src2>",
     "alias:Conv<S5C, Meta>",
@@ -37057,19 +37085,23 @@ fn wp5055_lambda_gap(accounts: &std::collections::BTreeMap<String, Option<u16>>)
 /// classes and an inline member body stay complete; the known gaps read
 /// `unaccounted=0`. At both compat levels, under the verifier and the
 /// read-set audit. r3: the inline body of a member with a placeholder
-/// return type replays under the class's extent (F6) and a member alias
-/// template's key consults its class (F7).
+/// return type replays under the class's extent (F6), a member alias
+/// template's key consults its class (F7), and a derived-to-base test reads
+/// its base class only when that is invalid or incomplete (F3).
 #[test]
 fn wp5055_class_declaration_extents_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
-        for label in WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3) {
+        for label in
+            WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+        {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
         for label in WP5055_DECL_COMPLETE
             .iter()
             .chain(&WP5055_DECL_COMPLETE_R3)
+            .chain(&WP5055_DECL_COMPLETE_F3)
             .chain(&WP5055_DECL_GAPS)
             .chain(&WP5055_DECL_GAPS_R3)
         {
@@ -37083,10 +37115,11 @@ fn wp5055_class_declaration_extents_charge() {
 /// `sizeof(int)` and over `sizeof(long)`, the converting-constructor
 /// parameter (`T6`, and `T7<long>`), the conversion result (`S5`), the field
 /// (`S8`), the member return type read by a non-trait key (`Ret<S5b>`), the
-/// static member and the nested class forms, and the r3 placeholder-body and
-/// member-alias-template forms flip their values (clang 19's and 22's,
-/// checked by the static assertions) and charge both ways; so do the known
-/// gaps' values, which stay complete.
+/// static member and the nested class forms, and the r3 placeholder-body,
+/// member-alias-template and derived-to-base forms flip their values (clang
+/// 19's and 22's, checked by the static assertions) and charge both ways; so
+/// do the known gaps' values, which stay complete. A missed class on the base
+/// side of a derivation test alone keeps its value and stays complete.
 #[test]
 fn wp5055_class_declaration_extents_value_flip_twins() {
     use std::fmt::Write as _;
@@ -37128,17 +37161,27 @@ static_assert(__is_same(cq11, Meta) && __is_same(cq12, Meta) && __is_same(cq13, 
 static_assert(__is_same(gq1, Meta) == {yes} && __is_same(gq2, Meta) == {yes});
 static_assert(__is_same(gq3, Meta) == {yes} && __is_same(gq4, Meta) == {yes});
 static_assert(__is_same(gq5, Meta) == {yes});
+static_assert(!h1::value && !h2::value && !h3::value);
+static_assert(h4::value == {yes} && h5::value == {yes} && h6::value == {yes});
+static_assert(h7::value == {yes} && DD::k2::value == {yes} && !BD::k1::value);
+static_assert(!ch1::value && ch4::value && ch5::value && ch6::value && ch7::value);
+static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
-            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3) {
+            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+            {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(1)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5055_DECL_GAPS.iter().chain(&WP5055_DECL_GAPS_R3) {
+            for label in WP5055_DECL_GAPS
+                .iter()
+                .chain(&WP5055_DECL_GAPS_R3)
+                .chain(&WP5055_DECL_COMPLETE_F3[..3])
+            {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
