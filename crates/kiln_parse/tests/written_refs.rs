@@ -36783,3 +36783,111 @@ static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::val
         assert_eq!((accepted_edges, failed_edges), (1, 1), "compat {compat}:\n{dump}");
     }
 }
+
+/// The keys of `extent-trait-reads.cpp` a trait's read set charges, and
+/// those it leaves complete (WP-5055).
+const WP5055_CHARGED: [&str; 11] = [
+    "alias:Conv<Src, Meta>",
+    "alias:Ctor<Meta, Src>",
+    "alias:NtConv<Src, Meta>",
+    "alias:Ctor<T2, Src2>",
+    "alias:Asg<T4 &, Src2>",
+    "alias:Conv<S6, Meta *>",
+    "alias:Ctor<Agg, Src>",
+    "alias:Inv<R (*)(P), Src2>",
+    "alias:EqTriv<X<Tag<long>>>",
+    "alias:Ctor<T10, S10>",
+    "alias:Conv<S11, Meta>",
+];
+const WP5055_COMPLETE: [&str; 15] = [
+    "alias:Conv<SrcC, Meta>",
+    "alias:Ctor<Meta, SrcC>",
+    "alias:NtConv<SrcC, Meta>",
+    "alias:Ctor<T2C, Src2>",
+    "alias:Asg<T4C &, Src2>",
+    "alias:Conv<S6C, Meta *>",
+    "alias:Ctor<Agg, SrcC>",
+    "alias:Inv<RC (*)(PC), Src2>",
+    "alias:EqTriv<X<TagC<long>>>",
+    "alias:Ctor<T10C, S10C>",
+    "alias:Conv<S11C, Meta>",
+    "alias:Conv<Meta, Meta>",
+    "alias:Conv<const char *, Str>",
+    "alias:Ctor<Q, Box<H<long>> *>",
+    "alias:Conv<S15, Meta>",
+];
+
+/// WP-5055 (spec/ast.md §18.14.11): a builtin trait records the classes
+/// its evaluation reads and charges when one of them misses. A conversion
+/// function's result class, a converting constructor's and an `operator=`'s
+/// parameter class, a pointee of a derived-to-base conversion, a paren
+/// aggregate's element, a function pointer's parameter and return classes,
+/// an ADL `operator==` friend's class, a deduced conversion's result and two
+/// ambiguous conversions' results (a `false` answer) each charge; the same
+/// shapes over clean classes, a conversion to the same class, a pointer to a
+/// never instantiated specialization and a read class whose partial
+/// selection is keyed stay complete, at both compat levels, under the
+/// verifier and the read-set audit.
+#[test]
+fn wp5055_trait_read_sets_charge_what_overload_resolution_reads() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-trait-reads.cpp");
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-trait-reads.cpp", src, compat);
+        for label in WP5055_CHARGED {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in WP5055_COMPLETE {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+        // The keyed partial selection of the read class `PS<long *>` is
+        // linked as a completion of the trait's key.
+        assert!(
+            dump.lines().any(|l| l.starts_with("keys  key=partial:PS@")
+                && l.contains(" place=tokenless:type-query@")
+                && l.contains(" in=Conv@")),
+            "compat {compat}:\n{dump}"
+        );
+    }
+}
+
+/// WP-5055 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
+/// over `sizeof(long)` every charged shape's answer flips (the values are
+/// clang 19's and 22's, GCC 16's for `__is_invocable`, checked by the
+/// static assertions) while the rows stay the same, and its key charges
+/// both ways; the clean controls answer the same and stay complete.
+#[test]
+fn wp5055_trait_read_sets_value_flip_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-trait-reads.cpp");
+    for compat in [19, 22] {
+        for (size, yes, eq) in [("int", "false", "true"), ("long", "true", "false")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(&format!(
+                "\
+static_assert(a1::value == {yes} && a2::value == {yes} && a3::value == {yes});
+static_assert(a4::value == {yes} && a5::value == {yes} && a6::value == {yes});
+static_assert(a7::value == {yes} && a8::value == {yes} && a10::value == {yes});
+static_assert(a9::value == {eq} && !a11::value);
+static_assert(c1::value && c2::value && c3::value && c4::value && c5::value && c6::value);
+static_assert(c7::value && c8::value && c9::value && c10::value && !c11::value);
+static_assert(c12::value && c13::value && c14::value && c15::value);
+"
+            ));
+            let (accounts, dump) = key_accounts("trait_reads_flip.cpp", &twin, compat);
+            for label in WP5055_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5055_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
