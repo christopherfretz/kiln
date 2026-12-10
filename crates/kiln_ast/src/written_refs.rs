@@ -4306,6 +4306,14 @@ impl WrittenRefs {
         self.entries[id.index()].how = how;
     }
 
+    /// Records that lookup found entry `id`'s name as the injected-class-name
+    /// of base class `base` (§18.2 `found`, WP-5069): kiln has no
+    /// declaration for an injected-class-name apart from its class, so
+    /// `found` is the class, also when it is the entity.
+    pub fn set_injected_found(&mut self, id: WrittenRefId, base: DeclId) {
+        self.entries[id.index()].found = Some(base);
+    }
+
     /// Sets (or clears) the using-directive entry `id` was found through
     /// (§18.7.3).
     pub fn set_using_directive(&mut self, id: WrittenRefId, udir: Option<DeclId>) {
