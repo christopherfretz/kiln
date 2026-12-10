@@ -15194,6 +15194,10 @@ specializations.
   substitution keys, with dependent-base fail-closed coverage in
   `wp4789_successful_implicit_this_member_calls_carry_routes`,
   `wp4789_implicit_this_member_calls_dependent_bases_fail_closed`,
+  `wp5028_nested_and_local_class_own_base_stops_walk` (stopping the enclosing-class
+  walk at the first class whose non-dependent lookup supplies the name, while
+  staying fail-closed when the inner class does not supply it or has its own
+  dependent base; conformance golden `nested-class-member-routes.cpp`),
   `invariant_p_covers_successful_implicit_this_member_calls`, and PCH/BMI
   carriage in `wp4789_implicit_this_spec_routes_round_trip_through_pch` and
   `wp4789_implicit_this_spec_routes_round_trip_through_bmi`);

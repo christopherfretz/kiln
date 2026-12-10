@@ -113,10 +113,20 @@ fn dumps(d: &Path) -> (Out, Out) {
     (snap, plain)
 }
 
+/// The dump the PCH consumer gives where the `-include` compile gives
+/// `plain`: a carried `Full` record is `RESTORED` (WP-5024: the prefix's
+/// fate logs are not carried), so only the last line differs.
+fn carried_full(plain: &str) -> String {
+    if let Some(body) = plain.strip_suffix("record complete\n") {
+        return format!("{body}record incomplete: restored\n");
+    }
+    plain.replacen("\nrecord incomplete:", "\nrecord incomplete: restored", 1)
+}
+
 /// A PCH built recording carries the header's record: the consumer's
 /// record is the record of the same compile with `-include h.h`, entry
-/// for entry, and complete. Built with `-fkiln-dump-pp-record` it is the
-/// same.
+/// for entry, except that it is `RESTORED` where that compile is complete
+/// (WP-5024). Built with `-fkiln-dump-pp-record` it is the same.
 #[test]
 fn pch_snapshot_carries_the_record() {
     let d = tree("on", &[("h.h", H), ("t.cpp", MAIN)]);
@@ -128,8 +138,11 @@ fn pch_snapshot_carries_the_record() {
         assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
         let (snap, plain) = dumps(&d);
         assert!(!snap.stderr.contains("preprocessing record"), "{}", snap.stderr);
-        assert_eq!(snap.stdout, plain.stdout, "{flag}");
-        assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+        assert_eq!(snap.stdout, carried_full(&plain.stdout), "{flag}");
+        // Stage-4 contract change (WP-5024): the PCH side is `RESTORED` (the
+        // prefix's fate logs are not carried) where `-include` is complete.
+        assert!(snap.stdout.ends_with("\nrecord incomplete: restored\n"), "{}", snap.stdout);
+        assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
         // The header's rows are there: its conditionals, its push/pop,
         // the main file's expansion of its macro and the skipped include.
         for line in [
@@ -493,8 +506,8 @@ int use_v = sub_v + pre_bytes[0];
     );
     assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
     let plain = ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "t.cpp"]);
-    assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert_eq!(snap.stdout, carried_full(&plain.stdout));
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     for needle in ["expanded SUB_HDR pre.h:", "expanded PICK pre.h:", "expanded LIM pre.h:"] {
         assert!(snap.stdout.contains(needle), "missing `{needle}`:\n{}", snap.stdout);
     }
@@ -606,8 +619,8 @@ int val = M;
     assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
     let plain =
         ok(&d, &["-DA=1", "-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "t.cpp"]);
-    assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert_eq!(snap.stdout, carried_full(&plain.stdout));
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     // Consumer pops match prefix pushes (`push pre.h:...`), `XCAT` reads carry `A`,
     // overflow carries `incomplete`, and `#line` rows + reads are present (no skipped `#line`).
     for needle in [
@@ -753,8 +766,8 @@ int use_it() { return b_fn() + emb[0]; }
             "t.cpp",
         ],
     );
-    assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert_eq!(snap.stdout, carried_full(&plain.stdout));
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     assert!(snap.stdout.contains("embedded file b.h"), "{}", snap.stdout);
     assert!(
         snap.stdout.contains("include \"only_skipped.h\" header-name")
@@ -1031,7 +1044,7 @@ int x = IMAC_M;
     assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
     let plain =
         ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "main.cpp"]);
-    assert_eq!(snap.stdout, plain.stdout);
+    assert_eq!(snap.stdout, carried_full(&plain.stdout));
     assert!(snap.stdout.contains("DEP_G forced-include prov cmdline,predefine"), "{}", snap.stdout);
     assert!(snap.stdout.contains("FROM_SUB forced-include prov cmdline"), "{}", snap.stdout);
     assert!(snap.stdout.contains("skipped-def pre.h:"), "{}", snap.stdout);
@@ -1160,7 +1173,7 @@ int b = 1;
             "main.cpp",
         ],
     );
-    assert_eq!(snap.stdout, plain.stdout);
+    assert_eq!(snap.stdout, carried_full(&plain.stdout));
 
     // MED-4: SkippedOnce (`#pragma once`) and SkippedGuard in consumer inherit `prov cmdline` from PCH.
     assert!(snap.stdout.contains("skipped-once file once.h prov cmdline"), "{}", snap.stdout);
@@ -1256,8 +1269,11 @@ fn wp4075_pch_and_dump_preserve_macro_once_locations() {
                 "main.cpp",
             ],
         );
-        assert_eq!(snap.stdout, plain.stdout, "{scope_flag}");
-        assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+        // A carried `Structure` record stays complete (fates are `Full` only).
+        let full = scope_flag.ends_with("=full");
+        let dump = if full { carried_full(&plain.stdout) } else { plain.stdout.clone() };
+        assert_eq!(snap.stdout, dump, "{scope_flag}");
+        assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
         let once_lines: Vec<_> = snap.stdout.lines().filter(|l| l.starts_with("once ")).collect();
         assert_eq!(once_lines, want);
     }

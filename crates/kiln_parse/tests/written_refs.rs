@@ -22311,6 +22311,97 @@ template struct DFail<Empty>;
     }
 }
 
+/// spec/ast.md §18.16.1 (WP-5028): `implicit_member_lookup_final` stops at the
+/// first enclosing class whose own lookup (including its non-dependent bases)
+/// supplies the name (`[class.member.lookup]/2`, `[basic.lookup.unqual]`).
+/// Nested and local classes inheriting from a non-dependent base inside an
+/// outer class template with a dependent base carry `Complete` empty routes
+/// (`routes=none`), while inner classes that do not supply the name or that
+/// have their own dependent base stay fail-closed (`RouteState::Incomplete`).
+#[test]
+fn wp5028_nested_and_local_class_own_base_stops_walk() {
+    use kiln_ast::written_refs::RouteState;
+
+    const SRC: &str = "\
+struct Base1 {
+  template <typename U> static void bm(U) {}
+  template <typename U, typename V> static void bm(U, V) {}
+};
+struct Mid : Base1 {};
+template <typename B> struct O : B {
+  struct I : Base1 { void g() { void (*p)(int, double) = bm<int>; (void)p; } };
+};
+template <typename B> struct L : Base1, B {
+  void g() {
+    struct Loc : Base1 {
+      void h() { void (*p)(int, double) = bm<int>; (void)p; }
+      void (*mp)(int, double) = bm<int>;
+    };
+  }
+};
+template <typename B> struct Trans : Base1, B {
+  struct I : Mid { void g() { void (*p)(int, double) = bm<int>; (void)p; } };
+};
+template <typename B> struct CtrlOuter : Base1, B {
+  struct I { void g() { void (*p)(int, double) = bm<int>; (void)p; } };
+  void f() { struct Loc { void h() { void (*p)(int, double) = bm<int>; (void)p; } }; }
+};
+template <typename B> struct CtrlInnerDep : B {
+  struct I : Base1, B { void g() { void (*p)(int, double) = bm<int>; (void)p; } };
+  void f() { struct Loc : Base1, B { void h() { void (*p)(int, double) = bm<int>; (void)p; } }; }
+};
+template <typename B> struct CtrlDepMid : Base1, B {
+  struct DepMid : Base1 {};
+  struct I : DepMid { void g() { void (*p)(int, double) = bm<int>; (void)p; } };
+};
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            for (line, col, label) in [
+                (7, 58, "O::I::g"),
+                (12, 43, "L::g::Loc::h"),
+                (13, 33, "L::g::Loc::mp"),
+                (18, 56, "Trans::I::g"),
+            ] {
+                let id = entry_at(refs, sm, (line, col));
+                assert_eq!(
+                    refs.route_state(id),
+                    RouteState::Complete,
+                    "compat={clang_compat} {label} ({line}:{col}) should be Complete"
+                );
+                assert!(
+                    refs.routes(id).is_empty(),
+                    "compat={clang_compat} {label} ({line}:{col}) routes should be empty"
+                );
+            }
+            for (line, col, label) in [
+                (21, 50, "CtrlOuter::I::g"),
+                (22, 63, "CtrlOuter::Loc::h"),
+                (25, 61, "CtrlInnerDep::I::g"),
+                (26, 74, "CtrlInnerDep::Loc::h"),
+                (30, 59, "CtrlDepMid::I::g"),
+            ] {
+                let id = entry_at(refs, sm, (line, col));
+                assert_eq!(
+                    refs.route_state(id),
+                    RouteState::Incomplete,
+                    "compat={clang_compat} {label} ({line}:{col}) must stay Incomplete"
+                );
+            }
+        });
+    }
+}
+
 fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 

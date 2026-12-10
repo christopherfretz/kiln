@@ -3533,28 +3533,42 @@ impl Sema<'_, '_> {
 
     /// True when unqualified member lookup of `entity` (found as `found`) in
     /// the current enclosing class scope(s) cannot be affected by a dependent
-    /// base (`[class.member.lookup]/2`, WP-4789).
+    /// base (`[class.member.lookup]/2`, `[basic.lookup.unqual]`, WP-4789,
+    /// WP-5028).
     fn implicit_member_lookup_final(&self, entity: DeclId, found: Option<DeclId>) -> bool {
         let seen = found.unwrap_or(entity);
-        let mut cur = self.this_class().map(|(_, c)| c).or(Some(self.ctx));
+        let parent = self.ast.semantic_parent(seen);
+        let not_unresolved_using =
+            self.kind_of(self.ast.strip_shadow(entity)) != DeclKind::UnresolvedUsingValue;
+        let mut cur = match self.this_class().map(|(_, c)| c) {
+            Some(tc) if !self.encloses(tc, self.ctx) => Some(tc),
+            _ => Some(self.ctx),
+        };
         for _ in 0..64 {
-            let Some(c) = cur else { break };
+            let Some(c) = cur else { return true };
             if crate::overload::adl::is_class_kind(self.kind_of(c)) {
                 let def = self.ast.definition(c).unwrap_or(c);
                 if !self.member_lookup_final(def, &[entity], &[seen]) {
                     return false;
                 }
-                if self
-                    .ast
-                    .semantic_parent(seen)
-                    .is_some_and(|p| self.ast.first(p) == self.ast.first(def))
+                // Unqualified lookup stops at the first enclosing class whose
+                // lookup (own members or non-dependent bases) finds `seen`.
+                // `member_lookup_final` already ensured `def` either has no
+                // dependent base at all or declares `seen` directly (not via
+                // an unresolved using-declaration), so matching `def` or a
+                // base of `def` cannot bypass any dependent base.
+                if not_unresolved_using
+                    && parent.is_some_and(|p| {
+                        self.ast.first(p) == self.ast.first(def)
+                            || crate::conv::bases::is_derived_from(self, def, p)
+                    })
                 {
                     return true;
                 }
             }
             cur = self.ast.decls.get(c).ctx();
         }
-        true
+        false
     }
 
     /// True when any enclosing class context has a dependent base (used for
