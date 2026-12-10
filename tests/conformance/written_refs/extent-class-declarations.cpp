@@ -12,7 +12,8 @@
 // reads the class charges, a trait (its read set) or not (the completion
 // link). The same shapes over clean classes stay complete. Section 4 adds
 // placeholder-return member bodies and member alias templates, section 5
-// derived-to-base tests (the base side alone reads no definition). Known gaps
+// derived-to-base tests (the base side alone reads no definition), section 6
+// re-opened extents of a class that has already missed. Known gaps
 // (`unaccounted=0` while the value flips) end sections 3 and 4: namespace
 // scope and base-query initializations.
 //@ std: c++20
@@ -305,3 +306,67 @@ struct BDL {
 struct DDC : TrBC<long>::type {
   using k2c = Conv<DDC *, Meta *>;
 };
+
+// 6. Re-opened extents keep an earlier miss (r4). The replay of a default
+//    argument, a default member initializer, an exception specification and
+//    a placeholder member's body re-opens the class's extent after its
+//    member declarations: a class already in `extent_miss` reads as missed
+//    under it, by a trait (its read set) and by a completion link. A key
+//    formed in such a body and reused at namespace scope, or formed at
+//    namespace scope and reused in another class's body, keeps the charge.
+struct S9 { operator TrB<long>::type() const; void g(bool = Conv<S9, Meta>::value) const; };
+struct S10 { operator TrB<long>::type() const; bool b = Conv<S10, Other>::value; };
+struct S11 { operator TrB<long>::type() const; void h() noexcept(Conv<S11, Meta>::value); };
+struct S7 {
+  operator TrB<long>::type() const;
+  static constexpr auto k() { using c = Conv<S7, Meta>; return c::value; }
+};
+struct SW {
+  operator TrB<long>::type() const;
+  static constexpr bool k() { using c = Conv<SW, Meta>; return c::value; }
+};
+struct S6 {
+  TrB<long>::type f() const;
+  static constexpr auto k() { using r = Ret<S6>; return __is_same(r, Meta); }
+};
+struct Q5 {
+  auto f() const { return TrB<long>::type{}; }
+  static constexpr auto k() { using r = Ret<Q5>; return __is_same(r, Meta); }
+};
+struct Q6 {
+  auto f() const { return TrB<long>::type{}; }
+  static constexpr auto k() { using r = Ret<Q6>; return __is_same(r, Meta); }
+};
+using z1 = Ret<Q6>;
+struct Q7 { auto f() const { return TrB<long>::type{}; } };
+using z2 = Ret<Q7>;
+struct U7 { static constexpr auto k() { using r = Ret<Q7>; return __is_same(r, Meta); } };
+// Complete: the clean twins.
+struct S12c { operator Meta() const; void g(bool = Conv<S12c, Meta>::value) const; };
+struct S9C { operator TrBC<long>::type() const; void g(bool = Conv<S9C, Meta>::value) const; };
+struct S10C { operator TrBC<long>::type() const; bool b = Conv<S10C, Other>::value; };
+struct S11C { operator TrBC<long>::type() const; void h() noexcept(Conv<S11C, Meta>::value); };
+struct S7C {
+  operator TrBC<long>::type() const;
+  static constexpr auto k() { using c = Conv<S7C, Meta>; return c::value; }
+};
+struct SWC {
+  operator TrBC<long>::type() const;
+  static constexpr bool k() { using c = Conv<SWC, Meta>; return c::value; }
+};
+struct S6C {
+  TrBC<long>::type f() const;
+  static constexpr auto k() { using r = Ret<S6C>; return __is_same(r, Meta); }
+};
+struct Q5C {
+  auto f() const { return TrBC<long>::type{}; }
+  static constexpr auto k() { using r = Ret<Q5C>; return __is_same(r, Meta); }
+};
+struct Q6C {
+  auto f() const { return TrBC<long>::type{}; }
+  static constexpr auto k() { using r = Ret<Q6C>; return __is_same(r, Meta); }
+};
+using cz1 = Ret<Q6C>;
+struct Q7C { auto f() const { return TrBC<long>::type{}; } };
+using cz2 = Ret<Q7C>;
+struct U7C { static constexpr auto k() { using r = Ret<Q7C>; return __is_same(r, Meta); } };
