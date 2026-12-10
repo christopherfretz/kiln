@@ -86,6 +86,9 @@ tests/conformance/dcl.attr.annotation/lambda-call-operator-members.cpp unswept:s
 tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/dcl.attr.annotation/templates.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.deprecated/dependent-template-id.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.deprecated/explicit-inst-partial-spec-deprecated.cpp unrecorded-selection=9
+tests/conformance/dcl.attr.deprecated/member-class-and-friend-tag.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.deprecated/member-class-partial-and-typename-clang22.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-declarator-positions.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-selection=2
