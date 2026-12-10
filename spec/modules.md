@@ -5200,6 +5200,7 @@ payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*
            inst_caller_events:n (entity:u32 reach:u8 events:n (0xFF:u8 | kind:u8 template:u32 args extra:u32)*)*  since WP-4987 (IMAGE_VERSION 192)
            extent_miss:n decl:u32*                              since WP-5026 (IMAGE_VERSION 193)
            exc_spec_miss:n decl:u32*                            since WP-5033 (IMAGE_VERSION 194)
+           member_extent_miss:n (class:u32 pattern:u32)*        since IMAGE_VERSION 195
 path :=    0:u8 | 1:u8 directive:u32 | 2:u8 chain:u32
 ```
 

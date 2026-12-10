@@ -13273,16 +13273,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   `bad<U>`) puts the members it declares in `extent_miss`. Each member an instantiation declares is
   also a member extent: the substitution of the class's arguments into it, its pattern being in
   `extent_miss`, and a sibling member it names (through the instantiation's lookup of an instantiated
-  declaration) whose own extent missed charge it; a member alias template, a member typedef or any
-  member of a dependent context so charged enters `extent_miss`, any other member is remembered for the
-  unit. The class's extent takes every member's miss as before. The aliased type of a member alias
-  template is one of its class's declarations: the alias's key consults the alias template's own bit,
-  and links the class (X3) when it opens, so it charges when the alias template is in `extent_miss`,
-  when the class, one accounted through its declaration extent (a non-template class, an explicit
-  specialization), is, or, under the class's own open extent, when that extent has already missed. An
-  implicit instantiation's class-wide bit is not linked: a member alias template that reads none of the
-  missed members stays complete (a libstdc++ `chrono::duration` or `basic_string` helper alias). Not
-  covered (known gaps): reads made by a declaration at namespace scope (an out-of-line definition of a
+  declaration) whose own extent missed charge it, and so does a name it looks up in a class and finds
+  in that class's base set: the lookup reads which bases the class has, so it reads the class's
+  dependent base-specifier choices and those of the classes in its base set, and a choice whose
+  `BaseClause` key has an unaccounted miss (or an impure base-clause with no committed key, a key a
+  module image left out included) charges the member (`S5<long>::rd<char>` naming `typename
+  S5::type`, `S5::v` or `S5::template t<U>` inherited from a base its base-clause chose through a
+  missed specialization). A lookup that stays in the class, or one into a class whose bases are
+  non-dependent or pure, reads no choice, and so does a reader of the class's completion alone (D2
+  below). A member alias template, a member typedef or any member of a dependent context so charged
+  enters `extent_miss`, which a PCH and a module image carry (an instantiated member with no
+  declaration word of its own as its class and the pattern member it was instantiated from,
+  `member_extent_miss`, marked again when the importer builds the class), so a member of a nested
+  class instantiated later, in this unit or in one that imports it, that names the typedef charges;
+  any other member (a static data member, a function, an enumerator, a field, a member class) is
+  remembered for the unit only, its miss being also the class's, which is carried. The class's extent
+  takes every member's miss as before. The aliased type of a member alias template is one of its
+  class's declarations: the alias's key consults the alias template's own bit, and links the class
+  (X3) when it opens, so it charges when the alias template is in `extent_miss`, when the class, one
+  accounted through its declaration extent (a non-template class, an explicit specialization), is,
+  or, under the class's own open extent, when that extent has already missed. An implicit
+  instantiation's class-wide bit is not linked: a member alias template that reads none of the missed
+  members stays complete (a libstdc++ `chrono::duration` or `basic_string` helper alias). Not covered
+  (known gaps): reads made by a declaration at namespace scope (an out-of-line definition of a
   placeholder member and a namespace-scope alias template's definition included), whose bit, when
   recorded, composes as a member alias template's own does. A
   specialization's own completion is linked as for any other read, so a reader
