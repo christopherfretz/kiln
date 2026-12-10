@@ -37276,7 +37276,7 @@ const WP5068_MEMBERS_COMPLETE: [&str; 13] = [
     "Conv<CB7<int>, Meta>",
     "CB15<int>::rd<char>",
     "MemT<MTC::In<int>>",
-    "MemT<MT2C::In<int>>",
+    "MemTy<MT2C::In<int>>",
 ];
 
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are

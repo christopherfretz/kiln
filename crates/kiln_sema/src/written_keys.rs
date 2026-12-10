@@ -888,6 +888,19 @@ impl KeyScope {
     }
 }
 
+/// A per-member extent of a member-declaration of a class in a dependent
+/// context ([`Sema::act_on_start_member_declaration`]).
+#[derive(Clone, Copy, Debug)]
+struct PatternMemberExtent {
+    me: MemberExtent,
+    /// The class.
+    class: DeclId,
+    /// Its last member before the declaration.
+    last: Option<DeclId>,
+    /// The written-name table's length then.
+    names: usize,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -990,11 +1003,9 @@ pub(crate) struct KeyScopes {
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
     /// The per-member extents open for the member-declarations of a class
-    /// in a dependent context (spec/ast.md §18.14.11): the extent, the
-    /// class, its last member before the declaration and the written-name
-    /// table's length then. Innermost last.
+    /// in a dependent context (spec/ast.md §18.14.11), innermost last.
     /// Transient.
-    pattern_member_extents: Vec<Option<(MemberExtent, DeclId, Option<DeclId>, usize)>>,
+    pattern_member_extents: Vec<Option<PatternMemberExtent>>,
     /// `extents.len()` at the open of each per-member extent, innermost
     /// last: a sibling named while one is innermost is read by that
     /// member ([`Sema::note_sibling_named`]). Transient.
@@ -5192,14 +5203,16 @@ impl Sema<'_, '_> {
             let names = self.ast.written_refs.len();
             let me = self.begin_member_extent(c, true);
             self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
-            (me, c, last, names)
+            PatternMemberExtent { me, class: c, last, names }
         });
         self.key_scopes.pattern_member_extents.push(entry);
     }
 
     /// Ends [`Self::act_on_start_member_declaration`]'s extent.
     pub fn act_on_finish_member_declaration(&mut self) {
-        let Some(Some((me, c, last, names))) = self.key_scopes.pattern_member_extents.pop() else {
+        let Some(Some(PatternMemberExtent { me, class: c, last, names })) =
+            self.key_scopes.pattern_member_extents.pop()
+        else {
             return;
         };
         // A member of a dependent context the declaration names (a
@@ -5208,7 +5221,7 @@ impl Sema<'_, '_> {
         // the template's definition, so no instantiation substitutes it.
         // A class is read only through its completion (X3).
         if self.key_scopes.extents.last().is_some_and(|e| !e.missed) {
-            let named = self.ast.written_refs.iter_from(names).any(|(_, r)| {
+            let reads_miss = self.ast.written_refs.iter_from(names).any(|(_, r)| {
                 r.entity.is_some_and(|d| {
                     let d = self.ast.first(d);
                     self.templ.extent_miss.contains(&d)
@@ -5216,7 +5229,7 @@ impl Sema<'_, '_> {
                         && !matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplate)
                 })
             });
-            if named {
+            if reads_miss {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
         }
