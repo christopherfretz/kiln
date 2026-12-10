@@ -64,12 +64,23 @@ pub enum Carried {
     /// It became part of argument `arg` of invocation `exp`: collected
     /// there on rescan, or (the expansion ran inside that argument's
     /// pre-expansion) left in its pre-expanded tokens. The uses of that
-    /// parameter in `exp`'s definition answer for it, one level at a time.
+    /// parameter in `exp`'s definition answer for the argument, one level
+    /// at a time ([`PpRecord::carried_at`]); [`PpRecord::fates_of_copy`]
+    /// of `first` answers for the position's own token, wherever it sits
+    /// in the argument.
     Forwarded {
         /// The invocation.
         exp: ExpIx,
         /// The argument's index.
         arg: u32,
+        /// The copy of the position's first token in that argument (not
+        /// necessarily the argument's first token: `G(1 + x)`). `None`
+        /// has exactly one meaning: the position contributes no token to
+        /// the argument. It never means "not recorded", which is
+        /// [`Carried::Unrecorded`]. (A position that put no token into
+        /// the expansion's result answers [`Carried::Empty`], so the
+        /// present derivation always gives `Some`.)
+        first: Option<Loc>,
     },
     /// It was the name, the `(`, a `,` or the `)` of invocation `exp` on
     /// rescan, or an operand of builtin `exp`.
@@ -131,48 +142,69 @@ fn positions(def: &MacroDef, classes: &[u8], va_opt: kiln_lex::Symbol) -> Vec<u3
 /// Gap flags under which no entry is exact.
 const NO_COPIES: u8 = RecordFlags::LOC_SPACE_EXHAUSTED.0 | RecordFlags::TRUNCATED.0;
 
+/// A position of a definition, with what each expansion's answer needs.
+struct Position<'r> {
+    def: &'r MacroDef,
+    tok: u32,
+    /// `(parameter index, use kind)` of a parameter use.
+    param: Option<(u32, ParamUse)>,
+    class: u8,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Answers computed on this thread ([`PpRecord::answer`]): the work
+    /// the scaling test counts.
+    static ANSWERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl PpRecord {
-    /// [`Self::carried`].
-    fn carried_vec(&self, sm: &SourceManager, d: DefIx, tok: u32) -> Vec<(ExpIx, Carried)> {
-        let Some(row) = self.defs.get(d.index()).filter(|_| self.is_full()) else {
-            return Vec::new();
-        };
+    /// `tok` of `d` when it is a position of a full record.
+    fn position(&self, d: DefIx, tok: u32) -> Option<Position<'_>> {
+        let row = self.defs.get(d.index()).filter(|_| self.is_full())?;
         let def = &row.def;
         let classes = body_classes(def, self.va_opt);
-        if positions(def, &classes, self.va_opt).binary_search(&tok).is_err() {
-            return Vec::new();
-        }
-        let ix = self.fate_index(sm);
-        let uses = if def.function_like {
+        positions(def, &classes, self.va_opt).binary_search(&tok).ok()?;
+        let param = if def.function_like {
             crate::expand::param_uses(def, self.va_opt)
+                .into_iter()
+                .find(|(_, u)| u.tok == tok)
+                .map(|(a, u)| (a, u.kind))
         } else {
-            Vec::new()
+            None
         };
-        let param = uses.iter().find(|(_, u)| u.tok == tok).copied();
-        let class = classes[tok as usize];
-        let no_copies = self.gaps().0 & NO_COPIES != 0;
-        let mut out = Vec::with_capacity(ix.exps_of(d.0).len());
-        for &e in ix.exps_of(d.0) {
-            let exp = ExpIx(e);
-            let x = &self.exps[e as usize];
-            let flags = self.flags(exp);
-            let c = if no_copies
-                || !x.entry.is_valid()
-                || (param.is_some() && flags.contains(ExpFlags::REGROUPED))
-                || !matches!(self.row(x.entry), Some((EntryKind::Body, _)))
-            {
-                Carried::Unrecorded
-            } else if let Some(c) = self.dropped(&ix, exp, class) {
-                c
-            } else if let Some((a, u)) = param {
-                self.param_carried(sm, &ix, exp, def, tok, a, u.kind)
-            } else {
-                let inst = x.entry.with_offset(def.rel[tok as usize].0);
-                self.step(sm, &ix, exp, inst, None)
-            };
-            out.push((exp, c));
+        Some(Position { def, tok, param, class: classes[tok as usize] })
+    }
+
+    /// [`Self::carried`].
+    fn carried_vec(&self, sm: &SourceManager, d: DefIx, tok: u32) -> Vec<(ExpIx, Carried)> {
+        let Some(p) = self.position(d, tok) else {
+            return Vec::new();
+        };
+        let ix = self.fate_index(sm);
+        ix.exps_of(d.0).iter().map(|&e| (ExpIx(e), self.answer(sm, &ix, &p, ExpIx(e)))).collect()
+    }
+
+    /// The answer of position `p` for `exp`, an expansion of its
+    /// definition.
+    fn answer(&self, sm: &SourceManager, ix: &FateIndex, p: &Position<'_>, exp: ExpIx) -> Carried {
+        #[cfg(test)]
+        ANSWERS.with(|n| n.set(n.get() + 1));
+        let x = &self.exps[exp.index()];
+        if self.gaps().0 & NO_COPIES != 0
+            || !x.entry.is_valid()
+            || (p.param.is_some() && self.flags(exp).contains(ExpFlags::REGROUPED))
+            || !matches!(self.row(x.entry), Some((EntryKind::Body, _)))
+        {
+            Carried::Unrecorded
+        } else if let Some(c) = self.dropped(ix, exp, p.class) {
+            c
+        } else if let Some((a, kind)) = p.param {
+            self.param_carried(sm, ix, exp, p.def, p.tok, a, kind)
+        } else {
+            let inst = x.entry.with_offset(p.def.rel[p.tok as usize].0);
+            self.step(sm, ix, exp, inst, None)
         }
-        out
     }
 
     /// The position is not in `e`'s result: inside a `__VA_OPT__` not
@@ -244,7 +276,7 @@ impl PpRecord {
     ) -> Carried {
         let ctx = ix.ctx_of(e.0);
         if let Some((x, a)) = ix.collector(l, ctx) {
-            return self.forward(x, a, false);
+            return self.forward(x, a, false, l);
         }
         match ix.operand(l) {
             Some((made, OpKind::Pasted)) => return Carried::Pasted { made },
@@ -278,14 +310,15 @@ impl PpRecord {
                     _ => e,
                 },
             },
-            Ctx(h, a) => self.forward(h, a, true),
+            Ctx(h, a) => self.forward(h, a, true, l),
         }
     }
 
     /// Tokens went into argument `a` of `x` (`pre`: its pre-expanded
-    /// tokens, which only plain uses substitute): [`Carried::Forwarded`],
-    /// or [`Carried::Dropped`] when no use of that parameter takes them.
-    fn forward(&self, x: u32, a: u32, pre: bool) -> Carried {
+    /// tokens, which only plain uses substitute), the first at `first`:
+    /// [`Carried::Forwarded`], or [`Carried::Dropped`] when no use of that
+    /// parameter takes them.
+    fn forward(&self, x: u32, a: u32, pre: bool, first: Loc) -> Carried {
         let exp = ExpIx(x);
         if self.flags(exp).contains(ExpFlags::REGROUPED) {
             return Carried::Unrecorded;
@@ -302,7 +335,11 @@ impl PpRecord {
             }
             any = true;
         }
-        if any { Carried::Forwarded { exp, arg: a } } else { Carried::Dropped { exp } }
+        if any {
+            Carried::Forwarded { exp, arg: a, first: Some(first) }
+        } else {
+            Carried::Dropped { exp }
+        }
     }
 }
 
@@ -340,6 +377,25 @@ record_methods! {
         tok: u32,
     ) -> impl ExactSizeIterator<Item = (ExpIx, Carried)> + '_ {
         self.carried_vec(sm, def, tok).into_iter()
+    }
+
+    /// [`Self::carried`]'s entry for expansion `exp` alone, in
+    /// O(log n) in the expansions of `def` (following a
+    /// [`Carried::Forwarded`] one level: `carried_at(sm, def(exp), use,
+    /// exp)` for each use of its parameter). `None` when [`Self::carried`]
+    /// has no entry for `exp`: `tok` is no position, `exp` no expansion of
+    /// `def`, or the record is a [`crate::PpRecordScope::Structure`] one.
+    pub fn carried_at(
+        &self,
+        sm: &SourceManager,
+        def: DefIx,
+        tok: u32,
+        exp: ExpIx,
+    ) -> Option<Carried> {
+        let p = self.position(def, tok)?;
+        let ix = self.fate_index(sm);
+        ix.exps_of(def.0).binary_search(&exp.0).ok()?;
+        Some(self.answer(sm, &ix, &p, exp))
     }
 
     /// The body indices [`Self::carried`] answers for in `def`: parameter
@@ -458,6 +514,10 @@ impl PpRecord {
                     Carried::Delivered { first, count } => {
                         first_at.get(&p) == Some(&first) && count_at.get(&p).copied() == Some(count)
                     }
+                    Carried::Forwarded { exp, arg, first } => {
+                        !first_at.contains_key(&p)
+                            && self.forwarded_first(&ix, p, points.get(&p), e, exp, arg, first)
+                    }
                     _ => !first_at.contains_key(&p),
                 };
                 if !ok {
@@ -467,11 +527,13 @@ impl PpRecord {
         }
         // Forward chains: every `Forwarded` re-queried through the uses of
         // its parameter ends in other answers, with no cycle.
+        // Each re-query looks the answer up in `all` (O(log n)), each
+        // `(exp, arg)` is followed once.
         let mut state: HashMap<(u32, u32), u8> = HashMap::new();
         for got in all.values() {
             for &(_, carried) in got {
-                if let Carried::Forwarded { exp, arg } = carried {
-                    self.follow(sm, exp, arg, &mut state, &mut c, 0);
+                if let Carried::Forwarded { exp, arg, .. } = carried {
+                    self.follow(&all, exp, arg, &mut state, &mut c, 0);
                 }
             }
         }
@@ -480,12 +542,41 @@ impl PpRecord {
         c
     }
 
+    /// A [`Carried::Forwarded`] answer `first` of `e` at point `p` (`point`:
+    /// its `points` row) names the position's first token: the lowest
+    /// argument entry's base of a parameter use (`None` exactly when it has
+    /// none: a `None` beside a copy is a mismatch), or a chain operand's
+    /// instance; and that token is in argument `arg` of `exp`, collected
+    /// there or left in its pre-expansion (`e` ran inside it).
+    #[allow(clippy::too_many_arguments)]
+    fn forwarded_first(
+        &self,
+        ix: &FateIndex,
+        p: Loc,
+        point: Option<&(u32, u32, u32, bool)>,
+        e: ExpIx,
+        exp: ExpIx,
+        arg: u32,
+        first: Option<Loc>,
+    ) -> bool {
+        let want = match point {
+            Some(&(_, _, _, true)) => ix.copies_of(p).first().map(|x| x.0),
+            Some(_) => Some(p),
+            None => return false,
+        };
+        let Some(f) = first else { return want.is_none() };
+        want == Some(f)
+            && (self.args(exp).nth(arg as usize).is_some_and(|a| a.toks.contains(&f))
+                || ix.ctx_of(e.0) == Ctx(exp.0, arg))
+    }
+
     /// Re-queries `Forwarded { exp, arg }`: the entries for `exp` of the
-    /// uses of parameter `arg` in its definition. `state`: 1 while being
+    /// uses of parameter `arg` in its definition, looked up in `all` (every
+    /// position's answers, in expansion order). `state`: 1 while being
     /// followed, 2 when done (by `(exp, arg)`).
     fn follow(
         &self,
-        sm: &SourceManager,
+        all: &HashMap<(u32, u32), Vec<(ExpIx, Carried)>>,
         exp: ExpIx,
         arg: u32,
         state: &mut HashMap<(u32, u32), u8>,
@@ -520,12 +611,13 @@ impl PpRecord {
             c.forward_dangling += 1;
         }
         for tok in uses {
-            match self.carried_vec(sm, d, tok).into_iter().find(|g| g.0 == exp) {
-                None => c.forward_dangling += 1,
-                Some((_, Carried::Forwarded { exp: e2, arg: a2 })) => {
-                    self.follow(sm, e2, a2, state, c, depth + 1);
+            let got = all.get(&(d.0, tok)).map_or(&[][..], Vec::as_slice);
+            match got.binary_search_by_key(&exp.0, |g| g.0.0).map(|i| got[i].1) {
+                Err(_) => c.forward_dangling += 1,
+                Ok(Carried::Forwarded { exp: e2, arg: a2, .. }) => {
+                    self.follow(all, e2, a2, state, c, depth + 1);
                 }
-                Some(_) => {}
+                Ok(_) => {}
             }
         }
         state.insert((exp.0, arg), 2);
@@ -540,8 +632,9 @@ impl Dumper<'_, '_> {
             Carried::Dropped { exp } => format!("dropped {}", self.exp_keys[exp.index()]),
             Carried::Stringized { made } => format!("stringized {}", self.loc(made)),
             Carried::Pasted { made } => format!("pasted {}", self.loc(made)),
-            Carried::Forwarded { exp, arg } => {
-                format!("forwarded {} a{arg}", self.exp_keys[exp.index()])
+            Carried::Forwarded { exp, arg, first } => {
+                let first = first.map_or_else(|| "-".to_string(), |l| self.loc(l));
+                format!("forwarded {} a{arg} {first}", self.exp_keys[exp.index()])
             }
             Carried::Invoked { exp } => format!("invoked {}", self.exp_keys[exp.index()]),
             Carried::Directive { exp } => format!("directive {}", self.exp_keys[exp.index()]),
@@ -591,5 +684,63 @@ impl Dumper<'_, '_> {
                 self.exp_keys[e.index()]
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_lex::{Std, TokKind};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use super::ANSWERS;
+    use crate::{PpOptions, PpRecordScope, Preprocessor};
+
+    /// The answers `check_fates` computes for `n` expansions of `F`, each
+    /// forwarding its argument to its own expansion of `G`; the check is
+    /// clean.
+    fn answers(n: usize) -> usize {
+        let mut src = String::from("#define G(x) x\n#define F(x) G(x)\n");
+        for i in 0..n {
+            let _ = writeln!(src, "int v{i} = F({i});");
+        }
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src).unwrap();
+        let interner = Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(file);
+        let mut seen = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            seen.push(t.span.lo);
+        }
+        let rec = pp.record().unwrap();
+        ANSWERS.with(|a| a.set(0));
+        let c = rec.check_fates(&sm, &seen);
+        let k = &c.carried;
+        assert!(k.mismatches.is_empty() && k.forward_dangling == 0 && k.forward_cycles == 0);
+        assert_eq!((k.entries, k.unrecorded), (2 * n, 0), "{k:?}");
+        ANSWERS.with(std::cell::Cell::get)
+    }
+
+    /// F1 (WP-5024 r2): following `Forwarded` chains looks answers up
+    /// instead of recomputing every expansion's: the work is linear in the
+    /// expansions (it was quadratic: each of `n` forwards recomputed `n`
+    /// answers of `G`).
+    #[test]
+    fn forward_chain_check_is_linear() {
+        let (small, big) = (answers(1000), answers(4000));
+        assert_eq!(small, 2 * 1000, "one answer per position and expansion");
+        assert_eq!(big, 4 * small, "4x the forwards, 4x the work");
     }
 }

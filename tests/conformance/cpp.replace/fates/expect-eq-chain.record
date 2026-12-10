@@ -73,12 +73,12 @@ fate expect-eq-chain.cpp:940 v2 stringized expect-eq-chain.cpp:926/1:str(b7..b8)
 fate expect-eq-chain.cpp:940 v2 delivered expect-eq-chain.cpp:926/2:a0@b7[8]<expect-eq-chain.cpp:926/1:a2@b12[0]<expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940
 carried expect-eq-chain.cpp:604 t7 exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:a0@b7[0]<expect-eq-chain.cpp:926/1:a0@b2[0]<expect-eq-chain.cpp:926:b2 10
 carried expect-eq-chain.cpp:604 t12 exp expect-eq-chain.cpp:926/2 delivered expect-eq-chain.cpp:926/2:a1@b12[0]<expect-eq-chain.cpp:926/1:b15 3
-carried expect-eq-chain.cpp:723 t2 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0
+carried expect-eq-chain.cpp:723 t2 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0 expect-eq-chain.cpp:926/1:a0@b2[0]<expect-eq-chain.cpp:926:b2
 carried expect-eq-chain.cpp:723 t5 exp expect-eq-chain.cpp:926/1 stringized expect-eq-chain.cpp:926/1:str(b4..b5)
 carried expect-eq-chain.cpp:723 t8 exp expect-eq-chain.cpp:926/1 stringized expect-eq-chain.cpp:926/1:str(b7..b8)
-carried expect-eq-chain.cpp:723 t10 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0
-carried expect-eq-chain.cpp:723 t12 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0
-carried expect-eq-chain.cpp:834 t4 exp expect-eq-chain.cpp:926 forwarded expect-eq-chain.cpp:926/1 a1
-carried expect-eq-chain.cpp:834 t6 exp expect-eq-chain.cpp:926 forwarded expect-eq-chain.cpp:926/1 a2
+carried expect-eq-chain.cpp:723 t10 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0 expect-eq-chain.cpp:926/1:a1@b10[0]<expect-eq-chain.cpp:926:a0@b4[0]<expect-eq-chain.cpp:936
+carried expect-eq-chain.cpp:723 t12 exp expect-eq-chain.cpp:926/1 forwarded expect-eq-chain.cpp:926/2 a0 expect-eq-chain.cpp:926/1:a2@b12[0]<expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940
+carried expect-eq-chain.cpp:834 t4 exp expect-eq-chain.cpp:926 forwarded expect-eq-chain.cpp:926/1 a1 expect-eq-chain.cpp:926:a0@b4[0]<expect-eq-chain.cpp:936
+carried expect-eq-chain.cpp:834 t6 exp expect-eq-chain.cpp:926 forwarded expect-eq-chain.cpp:926/1 a2 expect-eq-chain.cpp:926:a1@b6[0]<expect-eq-chain.cpp:940
 fates-check received 79 written 88 unrecorded 0 mismatches 0
 carried-check entries 9 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

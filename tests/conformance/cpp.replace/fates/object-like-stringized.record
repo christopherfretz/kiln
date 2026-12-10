@@ -27,6 +27,6 @@ fate object-like-stringized.cpp:481 ( exp object-like-stringized.cpp:514 invoked
 fate object-like-stringized.cpp:483 ) exp object-like-stringized.cpp:514 invoked object-like-stringized.cpp:514/1
 fate object-like-stringized.cpp:519 NAME invoked object-like-stringized.cpp:519
 carried object-like-stringized.cpp:452 t1 exp object-like-stringized.cpp:514/1 stringized object-like-stringized.cpp:514/1:str(b0..b1)
-carried object-like-stringized.cpp:470 t2 exp object-like-stringized.cpp:514 forwarded object-like-stringized.cpp:514/1 a0
+carried object-like-stringized.cpp:470 t2 exp object-like-stringized.cpp:514 forwarded object-like-stringized.cpp:514/1 a0 object-like-stringized.cpp:514:a0@b2<object-like-stringized.cpp:519:b0
 fates-check received 30 written 34 unrecorded 0 mismatches 0
 carried-check entries 2 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

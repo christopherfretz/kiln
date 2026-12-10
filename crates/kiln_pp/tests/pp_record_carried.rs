@@ -10,8 +10,8 @@ use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::{
-    Carried, DefIx, ExpIx, MemoryResolver, PpOptions, PpRecord, PpRecordScope, Preprocessor,
-    RecordCarry, RecordFlags,
+    Carried, DefIx, ExpIx, Fate, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope,
+    Preprocessor, RecordCarry, RecordFlags,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -57,7 +57,10 @@ impl Run<'_> {
             Carried::Dropped { exp } => format!("dropped {}", name(exp)),
             Carried::Stringized { .. } => "stringized".into(),
             Carried::Pasted { .. } => "pasted".into(),
-            Carried::Forwarded { exp, arg } => format!("forwarded {} a{arg}", name(exp)),
+            Carried::Forwarded { exp, arg, first } => {
+                let first = first.map_or_else(|| "-".to_owned(), |l| self.text(l));
+                format!("forwarded {} a{arg} {first}", name(exp))
+            }
             Carried::Invoked { exp } => format!("invoked {}", name(exp)),
             Carried::Directive { exp } => format!("directive {}", name(exp)),
             Carried::Unrecorded => "unrecorded".into(),
@@ -192,14 +195,60 @@ fn forwarded() {
 #define FI(x) IGN(x)\nFWD(k) ID(P(a)) FI(q)\n";
     with(src, |r| {
         r.check("forwarded");
-        assert_eq!(r.kinds("FWD", 2), ["forwarded ID a0"]);
-        assert_eq!(r.kinds("P", 1), ["forwarded ID a0"]);
+        assert_eq!(r.kinds("FWD", 2), ["forwarded ID a0 k"]);
+        assert_eq!(r.kinds("P", 1), ["forwarded ID a0 a"]);
         assert_eq!(r.kinds("FI", 2), ["dropped IGN"]);
         // One level at a time: `FWD`'s `ID` answers for the copy of `k`.
         let Carried::Forwarded { exp, .. } = r.carried("FWD", 2)[0].1 else { unreachable!() };
         let id = r.carried("ID", 0);
         let inner = id.iter().find(|x| x.0 == exp).expect("ID's entry");
         assert_eq!(r.show(inner.1), "delivered k 1");
+        // `carried_at` answers the same entry alone, and nothing for an
+        // expansion of another definition or a token that is no position.
+        assert_eq!(r.rec.carried_at(r.sm, r.def("ID"), 0, exp), Some(inner.1));
+        let fwd = r.carried("FWD", 2)[0].0;
+        assert_eq!(r.rec.carried_at(r.sm, r.def("ID"), 0, fwd), None);
+        assert_eq!(r.rec.carried_at(r.sm, r.def("FWD"), 0, fwd), None);
+    });
+}
+
+/// F2 (WP-5024 r2): forwarded mid-argument, `F(x)` -> `G(1 + x)`. The
+/// forwarded argument's own answer is its first token, the `1`; `first`
+/// is the copy of `x`'s token in that argument, and its fates are where an
+/// insertion in front of `x` goes: before the `a` the client received.
+#[test]
+fn forwarded_mid_argument() {
+    let src = "#define G(y) (y)\n#define F(x) G(1 + x)\nint a = 2;\nint v = F(a);\n";
+    with(src, |r| {
+        r.check("mid-argument");
+        assert_eq!(r.kinds("F", 4), ["forwarded G a0 a"]);
+        let (f, c) = r.carried("F", 4)[0];
+        let Carried::Forwarded { exp, arg: 0, first: Some(first) } = c else { panic!("{c:?}") };
+        // `first` is the copy of `x`'s token made for `F`, collected as
+        // `G`'s argument's third token (not the `1`).
+        assert!(first.is_macro());
+        assert_eq!(r.text(first), "a");
+        let Origin::Arg { exp: of, use_tok: 4, .. } = r.rec.origin(r.sm, first) else {
+            panic!("{:?}", r.rec.origin(r.sm, first))
+        };
+        assert_eq!(of, f);
+        let arg = r.rec.args(exp).next().expect("G's argument");
+        assert_eq!(arg.toks.iter().position(|&t| t == first), Some(2));
+        // Re-querying `G`'s `y` answers for the argument: its first token.
+        let Some(Carried::Delivered { first: one, count: 3 }) =
+            r.rec.carried_at(r.sm, r.def("G"), 1, exp)
+        else {
+            panic!("{:?}", r.rec.carried_at(r.sm, r.def("G"), 1, exp))
+        };
+        assert_eq!(r.text(one), "1");
+        // `first`'s fates: delivered as the received `a`, after `1 +`.
+        let fates: Vec<Fate> = r.rec.fates_of_copy(r.sm, first).collect();
+        let [Fate::Delivered { at }] = fates[..] else { panic!("{fates:?}") };
+        assert_eq!(r.text(at), "a");
+        let i = r.seen.iter().position(|&l| l == at).expect("received");
+        assert_eq!(r.seen.get(i - 2), Some(&one));
+        // Not a copy: a file location, a made token.
+        assert_eq!(r.rec.fates_of_copy(r.sm, r.seen[0]).len(), 0);
     });
 }
 
@@ -211,7 +260,7 @@ fn invoked() {
     with(src, |r| {
         r.check("invoked");
         assert_eq!(r.kinds("APPLY", 0), ["invoked ID"]);
-        assert_eq!(r.kinds("APPLY", 2), ["forwarded ID a0"]);
+        assert_eq!(r.kinds("APPLY", 2), ["forwarded ID a0 1"]);
     });
 }
 
@@ -275,7 +324,7 @@ fn per_expansion() {
     let src = "#define ID(x) x\n#define T(x) x\nT(a) T(ID)(1) ID(T(b))\n";
     with(src, |r| {
         r.check("per expansion");
-        assert_eq!(r.kinds("T", 0), ["delivered a 1", "invoked ID", "forwarded ID a0"]);
+        assert_eq!(r.kinds("T", 0), ["delivered a 1", "invoked ID", "forwarded ID a0 b"]);
     });
 }
 

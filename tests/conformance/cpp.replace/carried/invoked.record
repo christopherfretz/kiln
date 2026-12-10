@@ -34,7 +34,7 @@ carried invoked.cpp:470 t0 exp invoked.cpp:536/1 delivered invoked.cpp:536/1:a0@
 carried invoked.cpp:470 t0 exp invoked.cpp:558/1 delivered invoked.cpp:558/1:a0@b0[0]<invoked.cpp:558:a0@b0[2]<invoked.cpp:565 1
 carried invoked.cpp:470 t0 exp invoked.cpp:579/1 delivered invoked.cpp:579/1:a0@b0[0]<invoked.cpp:579:a0@b0[3]<invoked.cpp:588 1
 carried invoked.cpp:486 t0 exp invoked.cpp:536 invoked invoked.cpp:536/1
-carried invoked.cpp:486 t2 exp invoked.cpp:536 forwarded invoked.cpp:536/1 a0
+carried invoked.cpp:486 t2 exp invoked.cpp:536 forwarded invoked.cpp:536/1 a0 invoked.cpp:536:a1@b2[0]<invoked.cpp:546
 carried invoked.cpp:511 t0 exp invoked.cpp:558 invoked invoked.cpp:558/1
 carried invoked.cpp:511 t0 exp invoked.cpp:579 delivered invoked.cpp:579:a0@b0[0]<invoked.cpp:583 2
 carried invoked.cpp:511 t2 exp invoked.cpp:558 empty
