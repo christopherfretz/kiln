@@ -1,0 +1,128 @@
+// A variable's initialization records the classes it reads (WP-5058,
+// spec/ast.md §18.14.11), as a builtin trait's evaluation does: overload
+// resolution and conversions read class definitions the built expression
+// does not name (`X(Meta *)` is chosen over `X(Other *)` by a base query of
+// `D6`). The initializer of a variable that is not local to a function
+// runs under a read scope where it is written and where it is
+// instantiated; when the subobject walk of a class it read misses, the
+// variable enters `extent_miss`, and every read of its value charges (for
+// a specialization, its pattern's bit stands for the non-dependent parts
+// resolved once at the pattern). So the two variable template shapes
+// (a conversion function's pointer result, a cast), a static data member
+// of a class template (written and instantiated), a partial
+// specialization, an `int` variable template, a trait in the initializer,
+// a namespace-scope variable, a static data member of a non-template class
+// and a variable template reading one of those charge; the same shapes
+// over a clean class, a sibling variable and a pointer's size stay
+// complete. Known gaps (`unaccounted=0` while the value flips): the
+// non-dependent parts of other template definition parts (a function
+// template's body, a default argument, a default member initializer, an
+// enumerator) and a non-template constexpr function or constructor body.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-var-init-reads.refs
+
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+// `TrB<long>` reads an unkeyed `noexcept` (`extent_miss`), `TrBC` is clean.
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+struct D6 : TrB<long>::type {};
+struct D6C : TrBC<long>::type {};
+struct S { constexpr operator D6 *() const { return nullptr; } };
+struct SC { constexpr operator D6C *() const { return nullptr; } };
+struct X {
+  int v;
+  constexpr X(Meta *) : v(1) {}
+  constexpr X(Other *) : v(2) {}
+};
+struct Hold { using Tgt = X; };
+
+// 1. Charged (`unaccounted=1`).
+template <class T> constexpr T v1 = X(S{}).v;
+template <class T> using A1 = IC<T, v1<T>>;
+using a1 = A1<int>;
+template <class T> constexpr typename T::Tgt v2{(D6 *)nullptr};
+template <class T> using A2 = IC<int, v2<T>.v>;
+using a2 = A2<Hold>;
+template <class T> struct C3 { static constexpr int k = X(S{}).v; };
+template <class T> using A3 = IC<int, C3<T>::k>;
+using a3 = A3<int>;
+template <class T> struct C4 { static constexpr typename T::Tgt k{(D6 *)nullptr}; };
+template <class T> using A4 = IC<int, C4<T>::k.v>;
+using a4 = A4<Hold>;
+template <class T> constexpr int v5 = 0;
+template <class T> constexpr int v5<T *> = X(S{}).v;
+template <class T> using A5 = IC<int, v5<T *>>;
+using a5 = A5<int>;
+template <class T> constexpr int v6 = X(S{}).v;
+template <class T> using A6 = IC<int, v6<T>>;
+using a6 = A6<int>;
+template <class T> constexpr bool v7 = __is_convertible(D6 *, Meta *);
+template <class T> using A7 = IC<bool, v7<T>>;
+using a7 = A7<int>;
+constexpr int n8 = X(S{}).v;
+template <class T> using A8 = IC<int, n8 + 0 * sizeof(T)>;
+using a8 = A8<int>;
+struct Q9 { static constexpr int k = X(S{}).v; };
+template <class T> using A9 = IC<int, Q9::k + 0 * sizeof(T)>;
+using a9 = A9<int>;
+template <class T> constexpr T v10 = n8;
+template <class T> using A10 = IC<T, v10<T>>;
+using a10 = A10<int>;
+
+// 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`, a
+//    sibling variable that reads no missed class, and a pointer's size (a
+//    pointee is not read).
+template <class T> constexpr T cv1 = X(SC{}).v;
+template <class T> using CA1 = IC<T, cv1<T>>;
+using ca1 = CA1<int>;
+template <class T> constexpr typename T::Tgt cv2{(D6C *)nullptr};
+template <class T> using CA2 = IC<int, cv2<T>.v>;
+using ca2 = CA2<Hold>;
+template <class T> struct CC3 { static constexpr int k = X(SC{}).v; };
+template <class T> using CA3 = IC<int, CC3<T>::k>;
+using ca3 = CA3<int>;
+constexpr int cn8 = X(SC{}).v;
+template <class T> using CA8 = IC<int, cn8 + 0 * sizeof(T)>;
+using ca8 = CA8<int>;
+struct CQ9 { static constexpr int k = X(SC{}).v; };
+template <class T> using CA9 = IC<int, CQ9::k + 0 * sizeof(T)>;
+using ca9 = CA9<int>;
+template <class T> constexpr T cs = X((Meta *)nullptr).v;
+template <class T> using CS = IC<T, cs<T>>;
+using cs1 = CS<int>;
+template <class T> constexpr int cp = sizeof(D6 *);
+template <class T> using CP = IC<int, cp<T>>;
+using cp1 = CP<int>;
+
+// 3. Known gaps (`unaccounted=0` while the value flips).
+template <class T> constexpr int f11() { return X(S{}).v; }
+template <class T> using G11 = IC<int, f11<T>()>;
+using g11 = G11<int>;
+template <class T> constexpr int f12(T, int x = X(S{}).v) { return x; }
+template <class T> using G12 = IC<int, f12(T{})>;
+using g12 = G12<int>;
+template <class T> struct Q13 { int m = X(S{}).v; };
+template <class T> using G13 = IC<int, Q13<T>{}.m>;
+using g13 = G13<int>;
+template <class T> struct E14 { enum { v = X(S{}).v }; };
+template <class T> using G14 = IC<int, E14<T>::v>;
+using g14 = G14<int>;
+constexpr int fx() { return X(S{}).v; }
+template <class T> constexpr T v15 = fx();
+template <class T> using G15 = IC<T, v15<T>>;
+using g15 = G15<int>;
+struct X2 {
+  int v;
+  constexpr X2(int) : v(X(S{}).v) {}
+};
+template <class T> constexpr T v16 = X2(0).v;
+template <class T> using G16 = IC<T, v16<T>>;
+using g16 = G16<int>;
+template <class T> using G17 = IC<int, fx() + 0 * sizeof(T)>;
+using g17 = G17<int>;

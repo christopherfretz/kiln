@@ -237,8 +237,6 @@
 184:36-184:40  expr  'test' def=HasBoundaryTypedef::test@183:17
 184:36-184:40  expr  'test' -> HasBoundaryTypedef<int>::test@182:15 spec=HasBoundaryTypedef<int>@181:8 routes=none
 184:36-184:40  expr  'test' -> HasBoundaryTypedef<long>::test@183:17 spec=HasBoundaryTypedef<long>@181:8 routes=none
-184:36-184:40  expr  'test' -> HasBoundaryTypedef<int>::test@182:15 key=var-init:HasBoundaryTypedef::value@184:21<int> routes=none
-184:36-184:40  expr  'test' -> HasBoundaryTypedef<long>::test@183:17 key=var-init:HasBoundaryTypedef::value@184:21<long> routes=none
 187:57-187:58  type  'T' -> T@186:17 in=UseBoundaryTypedef@187:8
 187:38-187:56  nns  'HasBoundaryTypedef' -> HasBoundaryTypedef@181:8 in=UseBoundaryTypedef@187:8
 187:61-187:66  expr  'value' -> (dependent) q=187:38 in=UseBoundaryTypedef@187:8 dep-lookup=type-member
@@ -341,10 +339,6 @@ keys  key=partial:remove_ref@53:8<char *const &> root[0]=char *const &
 keys  key=partial:remove_ref@53:8<const int &> rows=0 unaccounted=0
 keys  key=partial:remove_ref@53:8<const int &> place=subst:alias:decay_t@65:7<const int &>
 keys  key=partial:remove_ref@53:8<const int &> root[0]=const int &
-keys  key=var-init:HasBoundaryTypedef::value@184:21<int> rows=1 unaccounted=0
-keys  key=var-init:HasBoundaryTypedef::value@184:21<int> place=unplaced reason=class-definition
-keys  key=var-init:HasBoundaryTypedef::value@184:21<long> rows=1 unaccounted=0
-keys  key=var-init:HasBoundaryTypedef::value@184:21<long> place=unplaced reason=class-definition
 keys  key=var-init:HasMultiProvider::value@95:21<char *const &> rows=1 unaccounted=0
 keys  key=var-init:HasMultiProvider::value@95:21<char *const &> place=unplaced reason=class-definition
 keys  key=var-init:HasMultiProvider::value@95:21<const int &> rows=1 unaccounted=0

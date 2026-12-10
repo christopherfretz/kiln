@@ -35601,9 +35601,12 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
         });
     }
 
-    // Additional positive controls and the P2 boundary pin (member typedef of
-    // another class named through class parameters only): all complete with
-    // linked VarInit / ConstexprBody delegations at both compat 19 and 22.
+    // Additional positive controls, complete with linked VarInit /
+    // ConstexprBody delegations at both compat 19 and 22, and the P2
+    // boundary pin (member typedef of another class named through class
+    // parameters only): its VarInit key withholds (WP-5058: the initializer
+    // considers `test`, whose class's extent has already missed), so its
+    // charged BaseClause readers link no delegation.
     let controls_src = include_str!(
         "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp"
     );
@@ -35625,11 +35628,12 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                             Some(expected),
                             "controls-and-boundary compat {compat} {name:?}:\n{dump}"
                         );
-                        assert!(
+                        assert_eq!(
                             refs.subst_delegations(id).iter().any(|&d| {
                                 matches!(d.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                                     && refs.is_delegation_linked(ast, d)
                             }),
+                            name != Some("UseBoundaryTypedef"),
                             "controls-and-boundary compat {compat} {name:?} must link VarInit/ConstexprBody:\n{dump}"
                         );
                         use_ok += 1;
@@ -35654,7 +35658,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                 "controls + boundary BaseClause keys (compat {compat}):\n{dump}"
             );
             assert_eq!(
-                var_init_ok, 7,
+                var_init_ok, 5,
                 "controls + boundary VarInit keys (compat {compat}):\n{dump}"
             );
             assert_eq!(
@@ -37056,10 +37060,11 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
     "alias:Ret<LC>",
 ];
 /// Known gaps: complete while the value flips (namespace-scope
-/// declarations, the lambda's key apart; a constructor choice that is a
-/// base query, WP-5058).
-const WP5055_DECL_GAPS: [&str; 4] =
-    ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
+/// declarations, the lambda's key apart).
+const WP5055_DECL_GAPS: [&str; 2] = ["alias:AdlG<Tg>", "alias:Ret<UG>"];
+/// Former known gaps a variable initialization's read set charges
+/// (WP-5058): a constructor choice that is a base query.
+const WP5058_DECL_CHARGED: [&str; 2] = ["alias:A58<Hold>", "alias:A58b<Hold>"];
 /// r3 known gaps: an out-of-line placeholder member and a namespace-scope
 /// alias template (namespace-scope declarations); a class template's
 /// non-dependent member alias template and member typedef (read at the
@@ -37093,8 +37098,11 @@ fn wp5055_class_declaration_extents_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
-        for label in
-            WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+        for label in WP5055_DECL_CHARGED
+            .iter()
+            .chain(&WP5055_DECL_CHARGED_R3)
+            .chain(&WP5055_DECL_CHARGED_F3)
+            .chain(&WP5058_DECL_CHARGED)
         {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
@@ -37117,9 +37125,10 @@ fn wp5055_class_declaration_extents_charge() {
 /// (`S8`), the member return type read by a non-trait key (`Ret<S5b>`), the
 /// static member and the nested class forms, and the r3 placeholder-body,
 /// member-alias-template and derived-to-base forms flip their values (clang
-/// 19's and 22's, checked by the static assertions) and charge both ways; so
-/// do the known gaps' values, which stay complete. A missed class on the base
-/// side of a derivation test alone keeps its value and stays complete.
+/// 19's and 22's, checked by the static assertions) and charge both ways, as
+/// do the two base-query initializations (WP-5058); so do the known gaps'
+/// values, which stay complete. A missed class on the base side of a
+/// derivation test alone keeps its value and stays complete.
 #[test]
 fn wp5055_class_declaration_extents_value_flip_twins() {
     use std::fmt::Write as _;
@@ -37169,7 +37178,11 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
-            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+            for label in flips
+                .iter()
+                .chain(&WP5055_DECL_CHARGED_R3)
+                .chain(&WP5055_DECL_CHARGED_F3)
+                .chain(&WP5058_DECL_CHARGED)
             {
                 assert_eq!(
                     accounts.get(*label),
@@ -37189,6 +37202,108 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
                 );
             }
             assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "sizeof({size}) compat {compat}");
+        }
+    }
+}
+
+/// The keys of `extent-var-init-reads.cpp` (WP-5058): those a variable
+/// initialization's read set charges, the clean controls, and the known
+/// gaps (other template definition parts and non-template function
+/// bodies, complete while the value flips).
+const WP5058_VAR_CHARGED: [&str; 10] = [
+    "alias:A1<int>",
+    "alias:A2<Hold>",
+    "alias:A3<int>",
+    "alias:A4<Hold>",
+    "alias:A5<int>",
+    "alias:A6<int>",
+    "alias:A7<int>",
+    "alias:A8<int>",
+    "alias:A9<int>",
+    "alias:A10<int>",
+];
+const WP5058_VAR_COMPLETE: [&str; 7] = [
+    "alias:CA1<int>",
+    "alias:CA2<Hold>",
+    "alias:CA3<int>",
+    "alias:CA8<int>",
+    "alias:CA9<int>",
+    "alias:CS<int>",
+    "alias:CP<int>",
+];
+const WP5058_VAR_GAPS: [&str; 7] = [
+    "alias:G11<int>",
+    "alias:G12<int>",
+    "alias:G13<int>",
+    "alias:G14<int>",
+    "alias:G15<int>",
+    "alias:G16<int>",
+    "alias:G17<int>",
+];
+
+/// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
+/// classes it reads where it is written and where it is instantiated, so a
+/// constructor choice made by a base query of a missed class (a conversion
+/// function's pointer result, a cast) charges every key reading the value:
+/// variable templates, static data members of class templates (written and
+/// instantiated), a partial specialization, a trait in the initializer, a
+/// namespace-scope variable and a static data member of a non-template
+/// class. The clean twins stay complete; the known gaps read
+/// `unaccounted=0`. At both compat levels, under the verifier.
+#[test]
+fn wp5058_var_init_read_sets_charge() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-var-init-reads.cpp", src, compat);
+        for label in WP5058_VAR_CHARGED {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5058_VAR_GAPS) {
+            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
+/// over `sizeof(long)`, every charged shape flips its value (clang 19's and
+/// 22's, checked by the static assertions) and charges both ways; the clean
+/// twins keep theirs and stay complete; the known gaps flip and stay
+/// complete.
+#[test]
+fn wp5058_var_init_read_sets_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(a1::value == {v} && a2::value == {v} && a3::value == {v} && a4::value == {v});
+static_assert(a5::value == {v} && a6::value == {v} && a7::value == ({v} == 1));
+static_assert(a8::value == {v} && a9::value == {v} && a10::value == {v});
+static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
+static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *));
+static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
+static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_flip.cpp", &twin, compat);
+            for label in WP5058_VAR_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5058_VAR_GAPS) {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
         }
     }
 }

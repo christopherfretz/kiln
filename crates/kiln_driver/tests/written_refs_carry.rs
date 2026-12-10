@@ -13429,3 +13429,112 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
+
+/// WP-5058 (spec/ast.md §18.14.11): a variable whose initialization read a
+/// missed class is in `extent_miss`, which a PCH and a module interface
+/// carry, so a consumer whose keys read its value gives the same accounts as
+/// one file: a variable template's pattern (its written initializer's
+/// constructor choice is a base query of the missed `D6`), a specialization
+/// instantiated in the prefix (a cast), a namespace-scope variable and a
+/// static data member of a non-template class charge; the clean twins stay
+/// complete.
+#[test]
+fn wp5058_var_init_read_sets_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5058-var-init-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+struct D6 : TrB<long>::type {};
+struct D6C : TrBC<long>::type {};
+struct S { constexpr operator D6 *() const { return nullptr; } };
+struct SC { constexpr operator D6C *() const { return nullptr; } };
+struct X {
+  int v;
+  constexpr X(Meta *) : v(1) {}
+  constexpr X(Other *) : v(2) {}
+};
+struct Hold { using Tgt = X; };
+template <class T> constexpr T v1 = X(S{}).v;
+template <class T> constexpr typename T::Tgt v2{(D6 *)nullptr};
+constexpr int pre = v2<Hold>.v;
+constexpr int n8 = X(S{}).v;
+struct Q9 { static constexpr int k = X(S{}).v; };
+template <class T> constexpr T cv1 = X(SC{}).v;
+template <class T> constexpr typename T::Tgt cv2{(D6C *)nullptr};
+constexpr int cpre = cv2<Hold>.v;
+constexpr int cn8 = X(SC{}).v;
+";
+    let consumer = "\
+template <class T> using A1 = IC<T, v1<T>>;
+template <class T> using A2 = IC<int, v2<T>.v>;
+template <class T> using A8 = IC<int, n8 + 0 * sizeof(T)>;
+template <class T> using A9 = IC<int, Q9::k + 0 * sizeof(T)>;
+template <class T> using CA1 = IC<T, cv1<T>>;
+template <class T> using CA2 = IC<int, cv2<T>.v>;
+template <class T> using CA8 = IC<int, cn8 + 0 * sizeof(T)>;
+using a1 = A1<int>;
+using a2 = A2<Hold>;
+using a8 = A8<int>;
+using a9 = A9<int>;
+using ca1 = CA1<int>;
+using ca2 = CA2<Hold>;
+using ca8 = CA8<int>;
+static_assert(a1::value == 2 && a2::value == 2 && a8::value == 2 && a9::value == 2);
+static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 && cpre == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("A1<int>", "0 unaccounted=1"),
+        ("A2<Hold>", "1 unaccounted=1"),
+        ("A8<int>", "0 unaccounted=1"),
+        ("A9<int>", "0 unaccounted=1"),
+        ("CA1<int>", "0 unaccounted=0"),
+        ("CA2<Hold>", "1 unaccounted=0"),
+        ("CA8<int>", "0 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}

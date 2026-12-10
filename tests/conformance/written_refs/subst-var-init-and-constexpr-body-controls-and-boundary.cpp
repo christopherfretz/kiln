@@ -171,8 +171,8 @@ static_assert(UseSingleG<int>::value);
 static_assert(UseSingleG<long>::value);
 
 // --- 3. P2 boundary pin ---
-// Member typedef of another class named through class parameters only:
-// complete by P2 (that class's own declaration at the base's bar).
+// Member typedef of another class named through class parameters only. The
+// `VarInit` key withholds (WP-5058): `test`'s class has a missed extent.
 template <class T>
 struct BoundaryProv {
   using sel = typename CondT<noexcept(WrapCtor<T>()), int, long>::type;
