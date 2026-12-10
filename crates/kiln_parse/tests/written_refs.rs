@@ -37446,14 +37446,15 @@ const WP5062_NS_COMPLETE: [&str; 13] = [
     "alias:Ret<UV2>",
     "alias:Ret<UI>",
 ];
-/// The namespace-scope lambdas' keys, by variable: written and deduced
-/// return types charge, their clean twin and a body under a written return
-/// type do not.
-const WP5062_NS_LAMBDAS: [(&str, &str); 4] =
-    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0")];
+/// The lambdas' keys, by enclosing variable or function: written and
+/// deduced return types charge, their clean twins and a body under a
+/// written return type do not; a lambda in a function body is the same.
+const WP5062_NS_LAMBDAS: [(&str, &str); 6] =
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0"), ("blk()", "1"), ("blkc()", "0")];
 
-/// The account of the `Call` key over the closure of namespace-scope
-/// variable `var`'s lambda, read from the dump (the closure's label).
+/// The account of the `Call` key over the closure of the lambda in
+/// namespace-scope variable or function `var`, read from the dump (the
+/// closure's label).
 fn wp5062_lambda_account(dump: &str, var: &str) -> Option<String> {
     dump.lines()
         .find(|l| {
@@ -37522,12 +37523,12 @@ static_assert(__is_same(k12, Meta) == {yes} && __is_same(k13, Meta) == {yes});
 static_assert(__is_same(k14, Meta) == {yes} && __is_same(k15, Meta &) == {yes});
 static_assert(k16::value == {yes} && __is_same(k17, Meta) == {yes} && k18::value == {yes});
 static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes});
-static_assert(k25::value == {yes} && k26::value == {yes}});
+static_assert(k25::value == {yes} && k26::value == {yes} && __is_same(k27, Meta) == {yes});
 static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
 static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
 static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
-static_assert(__is_same(c22, int) && __is_same(c23, int)));
+static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
 "
             );
             let (accounts, dump) = key_accounts("ns_decl_flip.cpp", &twin, compat);

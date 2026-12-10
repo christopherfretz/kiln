@@ -50,10 +50,14 @@
 36:51-36:52  operator  '(' -> (lambda)::operator()@113:20 spec=Call@36:26 how=member routes=none search=operator():member+conversions
 36:51-36:52  operator  '(' -> (lambda)::operator()@115:20 spec=Call@36:26 how=member routes=none search=operator():member+conversions
 36:51-36:52  operator  '(' -> (lambda)::operator()@117:20 spec=Call@36:26 how=member routes=none search=operator():member+conversions
+36:51-36:52  operator  '(' -> blk()::(lambda)::operator()@179:28 spec=Call@36:26 how=member routes=none search=operator():member+conversions
+36:51-36:52  operator  '(' -> blkc()::(lambda)::operator()@181:29 spec=Call@36:26 how=member routes=none search=operator():member+conversions
 36:51-36:52  operator  '(' -> (lambda)::operator()@111:19 key=alias:Call@36:26<lam::(lambda #1)> how=member routes=none
 36:51-36:52  operator  '(' -> (lambda)::operator()@113:20 key=alias:Call@36:26<lamc::(lambda #1)> how=member routes=none
 36:51-36:52  operator  '(' -> (lambda)::operator()@115:20 key=alias:Call@36:26<lamd::(lambda #1)> how=member routes=none
 36:51-36:52  operator  '(' -> (lambda)::operator()@117:20 key=alias:Call@36:26<lamw::(lambda #1)> how=member routes=none
+36:51-36:52  operator  '(' -> blk()::(lambda)::operator()@179:28 key=alias:Call@36:26<blk()::(lambda #1)> how=member routes=none
+36:51-36:52  operator  '(' -> blkc()::(lambda)::operator()@181:29 key=alias:Call@36:26<blkc()::(lambda #1)> how=member routes=none
 42:1-42:4  nns  'TrB' -> TrB@33:27 in=adl_g@42:17
 42:12-42:16  type  'type' -> TrB<long>::type@33:39 q=42:1 in=adl_g@42:17
 42:23-42:25  type  'Tg' -> Tg@41:8 in=(anonymous)@42:25
@@ -301,6 +305,14 @@
 175:52-175:53  type  'T' -> T@175:17 in=NF@175:26
 175:31-175:33  template  'IC' -> IC@26:32 in=NF@175:26
 176:13-176:15  template  'NF' -> NF@175:26 in=k26@176:7
+179:40-179:43  nns  'TrB' -> TrB@33:27 in=blk()::(lambda)::operator()@179:28
+179:51-179:55  type  'type' -> TrB<long>::type@33:39 q=179:40 in=blk()::(lambda)::operator()@179:28
+180:27-180:30  expr  'blk' -> blk@179:13 in=k27@180:7 adl-ns= routes=ord(::->blk@179:13)
+180:13-180:17  template  'Call' -> Call@36:26 in=k27@180:7
+181:41-181:45  nns  'TrBC' -> TrBC@34:27 in=blkc()::(lambda)::operator()@181:29
+181:53-181:57  type  'type' -> TrBC<long>::type@34:40 q=181:41 in=blkc()::(lambda)::operator()@181:29
+182:27-182:31  expr  'blkc' -> blkc@181:13 in=c27@182:7 adl-ns= routes=ord(::->blkc@181:13)
+182:13-182:17  template  'Call' -> Call@36:26 in=c27@182:7
 keys  key=alias:AdlG@43:26<Tg> rows=1 unaccounted=1
 keys  key=alias:AdlG@43:26<Tg> place=written:template@44:12
 keys  key=alias:AdlG@43:26<Tg> root[0]=decltype(adl_g(Tg{}))
@@ -319,6 +331,13 @@ keys  key=alias:CN@172:26<int> rows=0 unaccounted=1
 keys  key=alias:CN@172:26<int> place=written:template@173:13
 keys  key=alias:CN@172:26<int> root[0]=IC<bool, Cn<int>>
 keys  key=alias:CN@172:26<int> unaccounted-misses=1
+keys  key=alias:Call@36:26<blk()::(lambda #1)> rows=1 unaccounted=1
+keys  key=alias:Call@36:26<blk()::(lambda #1)> place=written:template@180:13
+keys  key=alias:Call@36:26<blk()::(lambda #1)> root[0]=decltype((*((lambda) *)0)())
+keys  key=alias:Call@36:26<blk()::(lambda #1)> unaccounted-misses=1
+keys  key=alias:Call@36:26<blkc()::(lambda #1)> rows=1 unaccounted=0
+keys  key=alias:Call@36:26<blkc()::(lambda #1)> place=written:template@182:13
+keys  key=alias:Call@36:26<blkc()::(lambda #1)> root[0]=decltype((*((lambda) *)0)())
 keys  key=alias:Call@36:26<lam::(lambda #1)> rows=1 unaccounted=1
 keys  key=alias:Call@36:26<lam::(lambda #1)> place=written:template@112:13
 keys  key=alias:Call@36:26<lam::(lambda #1)> root[0]=decltype((*((lambda) *)0)())

@@ -174,3 +174,9 @@ using k25 = CN<int>;
 void nf(int) noexcept(noexcept(W<long>()));
 template <class T> using NF = IC<bool, noexcept(nf(T{}))>;
 using k26 = NF<int>;
+
+// A lambda in a function body: its closure's extent is the same.
+inline auto blk() { return [] { return TrB<long>::type{}; }; }
+using k27 = Call<decltype(blk())>;
+inline auto blkc() { return [] { return TrBC<long>::type{}; }; }
+using c27 = Call<decltype(blkc())>;

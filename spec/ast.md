@@ -13286,7 +13286,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration extent reads its template's bit. A closure type's extent opens at the lambda's introducer
   and is kept through its lambda-declarator and, for a deduced return type, its body, so a key that
   calls the closure charges through the completion link when its return type read a missed
-  specialization; a body under a written return type is not the closure's declaration. The bits are
+  specialization; a body under a written return type is not the closure's declaration. A lambda in a
+  function body is the same, so a trait over its closure charges too. The bits are
   carried by `extent_miss`, so the accounts do not depend on order, PCH or module images. An overload set
   with a missed member charges every call that considers it (its signature is read for viability).
   Not covered (known gaps): non-dependent reads in a template's definition (a class template's
