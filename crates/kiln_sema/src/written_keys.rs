@@ -8920,19 +8920,10 @@ impl Sema<'_, '_> {
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                 && s.has_miss();
+            self.charge_key_values(s, !pre_withheld);
             if pre_withheld {
                 withheld = true;
-                // Not materialized (the key is withheld either way), but the
-                // value accounting's delegations are still forwarded to the
-                // caller at close, as when the account was computed.
-                self.add_dependent_value_misses(s);
             } else {
-                self.materialize_scope_inst_events(s);
-                if accounts_for_dependent_values(s.kind) {
-                    self.add_dependent_value_misses(s);
-                } else if charges_constant_evaluation(s.kind) {
-                    self.add_constexpr_lookup_misses(s);
-                }
                 let account = self.compute_key_account(s, pending_left, AccountPrefix::Full);
                 if s.dependent_args {
                     let unsettled = s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0);
@@ -9067,6 +9058,21 @@ impl Sema<'_, '_> {
 
     /// Counts the dependent value lookups a completed run reached
     /// (constant evaluation, initializers, incomplete partials).
+    /// Gives a completed recorded scope `s` its queued instantiations (when
+    /// `materialize`) and its value accounting's delegations and misses. A
+    /// pre-withheld scope is not materialized (its key is withheld either
+    /// way), but its value delegations are still forwarded at close (WP-5039).
+    fn charge_key_values(&mut self, s: &mut KeyScope, materialize: bool) {
+        if materialize {
+            self.materialize_scope_inst_events(s);
+        }
+        if accounts_for_dependent_values(s.kind) {
+            self.add_dependent_value_misses(s);
+        } else if charges_constant_evaluation(s.kind) {
+            self.add_constexpr_lookup_misses(s);
+        }
+    }
+
     fn add_dependent_value_misses(&mut self, s: &mut KeyScope) {
         let evaluated: FxHashSet<_> = s
             .events
