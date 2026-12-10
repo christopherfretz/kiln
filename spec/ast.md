@@ -12789,7 +12789,14 @@ Over-reporting is acceptable; under-reporting is a defect.
     current value, consistent with the base model's coverage of
     non-templated entities);
   - non-value-dependent variable and enumerator references whose own
-    initializers are recursively pure (no dependent initializer);
+    initializers are recursively pure (no dependent initializer). An
+    enumerator of a member enumeration gets the same proof as a static
+    data member: its written value against its instantiated value's
+    initializer; an implicit value (the previous one plus one) after a
+    dependent one stays dependent (WP-5072). The proof of each named
+    variable or enumerator is decided once per outermost query (an entity
+    met again while it is being decided reads as dependent), so a DAG of
+    named constants costs its size, not its paths;
   - `sizeof...` (`SizeOfPackExpr`, outside variable-template
     own-initializer checks) substituting to `SizeOfPackExpr` or
     `IntegerLiteral`;
@@ -12820,7 +12827,20 @@ Over-reporting is acceptable; under-reporting is a defect.
     IntegralToFloating, FloatingToIntegral, FloatingToBoolean,
     FloatingCast, NullToPointer, NullToMemberPointer, PointerToBoolean,
     ToVoid}` (`CastKind::Dependent` is stripped only on the source
-    pattern, never accepted on the concrete expression); and
+    pattern, never accepted on the concrete expression). A pure type
+    (a cast's target, a `sizeof`/`alignof` operand, a pure trait's
+    operand) is a non-dependent type, a non-pack type parameter, or
+    (WP-5072) a typedef or alias-declaration member of a class, written
+    without a nested-name-specifier (in a template, a member of the current
+    instantiation), whose substituted canonical type is builtin
+    (`static_cast<size_type>(-1)`): substitution finds that member's
+    instantiation in its class without a lookup, so it is a member
+    declaration instantiated with its class (P2 below), whose own
+    evaluations that class's extent and keys hold, and a builtin type has
+    no conversion or layout to instantiate. A dependent name
+    (`typename X<T>::type`), a member using-declaration, an alias
+    template, a local typedef and a class or enumeration result stay
+    impure; and
   - builtin `UnaryOperator` (excluding `co_await`), `BinaryOperator`
     (excluding `<=>`), and `ConditionalOperator` with matching source and
     concrete operator, recursively pure operands, and every concrete

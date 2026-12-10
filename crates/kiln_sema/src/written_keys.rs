@@ -1000,6 +1000,15 @@ pub(crate) struct KeyScopes {
     /// being evaluated again for a reader (WP-5059): a read of one of them
     /// inside its own evaluation charges instead of recursing. Transient.
     trait_init_reevals: Vec<DeclId>,
+    /// The answers of [`Sema::has_dependent_initializer`] within its
+    /// outermost call, whose purity proof recurses through the variables
+    /// and enumerators an initializer names (WP-5072): each is decided once
+    /// per query, so a DAG of named constants costs its size, not its
+    /// paths. An entity met again while it is being decided reads as
+    /// dependent. Cleared when the outermost call returns. Transient.
+    dep_init_memo: std::cell::RefCell<FxHashMap<DeclId, bool>>,
+    /// The nesting depth of [`Sema::has_dependent_initializer`] calls.
+    dep_init_depth: std::cell::Cell<u32>,
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
@@ -6485,7 +6494,45 @@ impl Sema<'_, '_> {
                     ast.types.view(src_ty.ty()),
                     TypeView::CanonTemplateTypeParm { pack: false, .. }
                 )
+                || self.is_member_typedef_of_builtin(src_ty, conc_ty)
         }
+    }
+
+    /// Whether written type `src_ty` names a typedef member of a class
+    /// (spelled without a nested-name-specifier, so in a template it is a
+    /// member of the current instantiation, [temp.dep.type]/1) and its
+    /// concrete type `conc_ty` is a builtin type (WP-5072). Substitution
+    /// finds the member's instantiation in its class without a lookup, so
+    /// the type is a member declaration instantiated with that class (P2,
+    /// spec/ast.md §18.14.11), whose own evaluations its entity extent and
+    /// keys hold; a builtin type has no conversion or layout to instantiate.
+    /// A dependent name (`typename X<T>::type`), a member using-declaration,
+    /// an alias template, a local typedef and any class or enumeration
+    /// result stay unproved.
+    fn is_member_typedef_of_builtin(&self, src_ty: QualType, conc_ty: QualType) -> bool {
+        let ast = &self.ast;
+        let mut ty = src_ty;
+        for _ in 0..8 {
+            match ast.types.view(ty.ty()) {
+                TypeView::Paren(inner) | TypeView::Elaborated { nns: None, named: inner, .. } => {
+                    ty = inner;
+                }
+                TypeView::Typedef { decl, .. } => {
+                    return matches!(self.kind_of(decl), DeclKind::Typedef | DeclKind::TypeAlias)
+                        && ast
+                            .decls
+                            .get(decl)
+                            .ctx()
+                            .is_some_and(|c| self.kind_of(c) == DeclKind::CXXRecord)
+                        && matches!(
+                            ast.types.view(ast.types.canonical(conc_ty).ty()),
+                            TypeView::Builtin(_)
+                        );
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Whether evaluating `source` (substituted to `concrete`) cannot perform
@@ -9413,6 +9460,25 @@ impl Sema<'_, '_> {
     /// substitution. Inspect the source initializer because its dependence
     /// may be gone from the instantiated expression.
     fn has_dependent_initializer(&self, entity: DeclId) -> bool {
+        let ks = &self.key_scopes;
+        if let Some(&known) = ks.dep_init_memo.borrow().get(&entity) {
+            return known;
+        }
+        let depth = ks.dep_init_depth.get();
+        let _ = ks.dep_init_memo.borrow_mut().insert(entity, true);
+        ks.dep_init_depth.set(depth + 1);
+        let dependent = self.decide_dependent_initializer(entity);
+        ks.dep_init_depth.set(depth);
+        if depth == 0 {
+            ks.dep_init_memo.borrow_mut().clear();
+        } else {
+            let _ = ks.dep_init_memo.borrow_mut().insert(entity, dependent);
+        }
+        dependent
+    }
+
+    /// [`Self::has_dependent_initializer`] without its per-query memo.
+    fn decide_dependent_initializer(&self, entity: DeclId) -> bool {
         let decls = &self.ast.decls;
         if decls.var(entity).is_none() && decls.enumerator(entity).is_none() {
             return false;
@@ -9420,14 +9486,18 @@ impl Sema<'_, '_> {
         if self.dependent_object_init_unproved(entity, 0) {
             return true;
         }
-        let concrete = self.ast.redecls_of(entity).find_map(|d| decls.var(d)?.init);
+        let concrete = self
+            .ast
+            .redecls_of(entity)
+            .find_map(|d| decls.var(d)?.init)
+            .or_else(|| decls.enumerator(entity)?.init);
         let mut cur = entity;
         while let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) {
             if self.ast.redecls_of(pattern).any(|d| {
                 decls.var(d).and_then(|v| v.init).is_some_and(|init| {
                     self.expr_is_value_dependent(init)
                         && !self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
-                }) || self.has_dependent_enumerator_value(d)
+                }) || self.has_impure_dependent_enumerator_value(d, concrete)
             }) {
                 return true;
             }
@@ -9612,6 +9682,23 @@ impl Sema<'_, '_> {
     }
 
     /// An implicit enumerator counts up from the last explicit initializer.
+    /// Whether pattern enumerator `d` has a value-dependent value that is
+    /// not proved pure against `concrete`, the instantiated enumerator's
+    /// initializer (WP-5072): a written initializer gets the same proof as
+    /// a static data member's ([`Self::is_pure_dependent_value_expr`]), and
+    /// an implicit value (the previous one plus one) after a dependent one
+    /// stays dependent.
+    fn has_impure_dependent_enumerator_value(&self, d: DeclId, concrete: Option<ExprId>) -> bool {
+        match self.ast.decls.enumerator(d).map(|e| e.init) {
+            None => false,
+            Some(Some(init)) => {
+                self.expr_is_value_dependent(init)
+                    && !self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
+            }
+            Some(None) => self.has_dependent_enumerator_value(d),
+        }
+    }
+
     fn has_dependent_enumerator_value(&self, d: DeclId) -> bool {
         let decls = &self.ast.decls;
         let Some(enumerator) = decls.enumerator(d) else { return false };

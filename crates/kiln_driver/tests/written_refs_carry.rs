@@ -13548,3 +13548,190 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         }
     }
 }
+
+/// The accounts of every `base-clause:` key in `dump`, by template name and
+/// arguments (the `@line:col` dropped): `"rows unaccounted=N"`.
+fn base_clause_key_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=base-clause:") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let (Some(at), Some(args)) = (head.find('@'), head.find('<')) else { continue };
+        let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), account.to_owned());
+    }
+    out
+}
+
+/// WP-5072 (spec/ast.md §18.14.11): real libstdc++ `<string>`. A one-sided
+/// trait key over a `std::string` operand: `pre` declares
+/// `begin(ref<Meta()>)` beside `begin(ref<Str()>)`, so overload resolution
+/// for `a::begin(d)` checks `ref<Meta()>`'s converting constructor, whose
+/// constraint evaluates `is_convertible<std::string, Meta>`; `post` moves
+/// that overload to another namespace, so the key is absent. The trait reads
+/// `basic_string<char>`, whose completion reads `npos =
+/// static_cast<size_type>(-1)` (a cast to a member typedef) and
+/// `_S_local_capacity = 15 / sizeof(_CharT)` (an enumerator, in an
+/// anonymous union's array bound): both are pure, so the key is complete.
+/// Controls (`W<int>` noexcept, `W<long>` not): a target whose converting
+/// constructor's parameter flips through the noexcept (the answer flips),
+/// an allocator and a char-traits class whose declarations read it all
+/// charge; the same controls without the noexcept are complete. The
+/// conformance case `extent-member-constants.cpp` pins the rules' twins at
+/// both compats, checked here as well.
+#[test]
+fn wp5072_string_operand_trait_key() {
+    let dir = scratch("wp5072-string-operand");
+    let head = "\
+#include <string>
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class F, class T> struct is_convertible : bool_constant<__is_convertible(F, T)> {};
+template <class A, class B> struct is_same : bool_constant<false> {};
+template <class A> struct is_same<A, A> : bool_constant<true> {};
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <class T> T &&declval();
+template <class T> struct remove_ref { using type = T; };
+template <class T> struct remove_ref<T &> { using type = T; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B2, class A, class B> struct Pick { using type = A; };
+template <class A, class B> struct Pick<false, A, B> { using type = B; };
+struct Other {};
+";
+    let tail = |split: bool| {
+        format!(
+            "\
+template <class F> struct ref;
+template <class R> struct ref<R()> {{
+  template <class C>
+  ref(C &&c,
+      typename enable_if<!is_same<typename remove_ref<C>::type, ref>::value>::type * = nullptr,
+      typename enable_if<is_convertible<decltype(declval<C>()()), R>::value>::type * = nullptr) {{}}
+  Str operator()() const;
+}};
+namespace a {{
+int begin(ref<Str()>);
+{}int begin(ref<Meta()>);
+}}
+int use(ref<Str()> d) {{ return a::begin(d); }}
+",
+            if split { "}\nnamespace b {\n" } else { "" }
+        )
+    };
+    let noexw = "typename Pick<noexcept(W<T>()), int, long>::type";
+    let files = [
+        ("pre", "using Str = std::string;\nstruct Meta { int d; };\n".to_owned(), false),
+        ("post", "using Str = std::string;\nstruct Meta { int d; };\n".to_owned(), true),
+        (
+            "meta",
+            format!(
+                "using Str = std::string;\ntemplate <class T> struct MetaT {{\n  \
+                 MetaT(typename Pick<noexcept(W<T>()), Str, Other>::type);\n}};\n\
+                 using Meta = MetaT<X>;\n"
+            ),
+            false,
+        ),
+        (
+            "alloc",
+            format!(
+                "template <class T> struct UA : std::allocator<char> {{\n  \
+                 template <class U> struct rebind {{ using other = UA; }};\n  {noexw} tag;\n}};\n\
+                 using Str = std::basic_string<char, std::char_traits<char>, UA<X>>;\n\
+                 struct Meta {{ int d; }};\n"
+            ),
+            false,
+        ),
+        (
+            "traits",
+            format!(
+                "template <class T> struct UTr : std::char_traits<char> {{\n  \
+                 using int_type = {noexw};\n}};\n\
+                 using Str = std::basic_string<char, UTr<X>>;\nstruct Meta {{ int d; }};\n"
+            ),
+            false,
+        ),
+    ];
+    for (name, decls, split) in &files {
+        let body = format!("{head}{decls}{}", tail(*split));
+        if body.contains("<X>") {
+            for t in ["int", "long"] {
+                let ctl = body.replace("<X>", &format!("<{t}>"));
+                std::fs::write(dir.join(format!("{name}_{t}.cpp")), &ctl).unwrap();
+                // The clean twin: the same declarations without the noexcept.
+                let clean = ctl
+                    .replace(noexw, "int")
+                    .replace("Pick<noexcept(W<T>()), Str, Other>::type", "Str");
+                std::fs::write(dir.join(format!("{name}_{t}_clean.cpp")), clean).unwrap();
+            }
+        } else {
+            std::fs::write(dir.join(format!("{name}.cpp")), body).unwrap();
+        }
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str, std: &str| {
+            let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+            let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
+            assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
+            out.stdout
+        };
+        let pre = base_clause_key_accounts(&run("pre.cpp", "-std=c++17"));
+        let key = |str_args: &str, meta: &str| format!("is_convertible<{str_args}, {meta}>");
+        let std_string = "std::basic_string<char, std::char_traits<char>, std::allocator<char>>";
+        let Some(account) = pre.get(&key(std_string, "Meta")) else {
+            // Not libstdc++'s `<string>`: nothing to pin.
+            eprintln!("{compat}: no is_convertible<std::basic_string<...>, Meta> key, skipped");
+            continue;
+        };
+        assert_eq!(account, "0 unaccounted=0", "{compat} pre: {pre:?}");
+        let post = base_clause_key_accounts(&run("post.cpp", "-std=c++17"));
+        assert!(post.keys().all(|k| !k.ends_with(", Meta>")), "{compat} post: {post:?}");
+        for t in ["int", "long"] {
+            let controls = [
+                ("meta", std_string.to_owned(), format!("MetaT<{t}>")),
+                (
+                    "alloc",
+                    format!("std::basic_string<char, std::char_traits<char>, UA<{t}>>"),
+                    "Meta".to_owned(),
+                ),
+                (
+                    "traits",
+                    format!("std::basic_string<char, UTr<{t}>, std::allocator<char>>"),
+                    "Meta".to_owned(),
+                ),
+            ];
+            for (name, str_args, meta) in controls {
+                for (suffix, want) in [("", "0 unaccounted=1"), ("_clean", "0 unaccounted=0")] {
+                    let file = format!("{name}_{t}{suffix}.cpp");
+                    let got = base_clause_key_accounts(&run(&file, "-std=c++17"));
+                    let k = key(&str_args, &meta);
+                    assert_eq!(
+                        got.get(&k).map(String::as_str),
+                        Some(want),
+                        "{compat} {file} {k}: {got:?}"
+                    );
+                }
+            }
+        }
+        let corpus = trait_key_accounts(&run(
+            corpus().join("extent-member-constants.cpp").to_str().unwrap(),
+            "-std=c++20",
+        ));
+        let mut want = vec![
+            ("Conv<Str<char, ChTr<char>, Al<char>>, Meta>".to_owned(), "0 unaccounted=0"),
+            ("Conv<StrR<char, Al<char>>, Meta>".to_owned(), "0 unaccounted=0"),
+        ];
+        for t in ["int", "long"] {
+            for b in ["B1<T>", "B2<T>", "B3<T, AlN<T>>", "B4<T, TrN<T>>", "B5<T>", "B6<T>", "B7<T>"]
+            {
+                want.push((format!("Conv<{}, Meta>", b.replace('T', t)), "0 unaccounted=1"));
+            }
+            // C: the alias key holds the noexcept; the class reading its
+            // typedef through `npos` is complete exactly as a direct read.
+            want.push((format!("NoexW<{t}>"), "0 unaccounted=1"));
+            let c1 = corpus.get(&format!("Conv<C1<{t}>, Meta>"));
+            assert_eq!(c1, corpus.get(&format!("Conv<C2<{t}>, Meta>")), "{compat} C {t}");
+        }
+        for (k, a) in want {
+            assert_eq!(corpus.get(&k).map(String::as_str), Some(a), "{compat} {k}: {corpus:?}");
+        }
+    }
+}
