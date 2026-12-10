@@ -1207,7 +1207,16 @@ target `T` where `S` is `T` or derived from `T` is a non-viable candidate
 (`CandidateFailure::TrivialConversion`, clang `ovl_fail_trivial_conversion`;
 [class.conv.fct]/1, [over.ics.user]/4), checked after the object argument,
 the constraints and `explicit`, before the result: the copy or move
-constructor initializes such an object (spec/sema.md §6, WP-609). Overload
+constructor initializes such an object (spec/sema.md §6, WP-609). A
+conversion function of a copy-initialization ([over.match.copy]/1.2) is
+viable when it yields the target class or a class derived from it; whether
+the result class is derived depends on its completeness, so a class
+template specialization it names is implicitly instantiated then
+([temp.inst]/2; clang's `IsDerivedFrom`), at the begin of the initializer
+(the instantiation's "requested here" note), and a class whose
+instantiation failed is derived from nothing. The answer, and
+`__is_convertible`'s, does not depend on whether the class was instantiated
+before (WP-5056). Overload
 resolution instantiates only the declaration of a conversion function
 template specialization (deduction and substitution of its type; a
 deduced return type is the one exception that needs the definition,
