@@ -71,6 +71,12 @@ impl Sema<'_, '_> {
             && !self.cached_answer_needs_satisfaction_key(key, id)
         {
             self.inst.concepts.counters.cache_hits += 1;
+            self.note_subst_key_use(SubstDelegation {
+                kind: SubstKind::Satisfaction,
+                template: self.ast.first(key.0),
+                args: key.1,
+                extra: 0,
+            });
             if self.records_written_refs()
                 && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
                 && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned()

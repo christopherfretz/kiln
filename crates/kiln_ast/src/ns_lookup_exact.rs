@@ -8,7 +8,7 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     CHAIN_BOUND, ClosureOrder, ConflictClass, Friends, NsCounterfactual, NsHeld, NsRef, NsUsingSet,
-    NsViewError, View, is_friend_decl, semantic_namespace, walk_closure,
+    NsViewError, View, Written, is_friend_decl, semantic_namespace, walk_closure,
 };
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendKind};
@@ -20,6 +20,7 @@ use crate::lookup::{
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
 use crate::templates::SpecKind;
+use crate::types::Nns;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 
 #[path = "ns_lookup_split.rs"]
@@ -140,23 +141,35 @@ pub(super) struct ExactPositions<'a> {
     placements: HashMap<DeclId, Loc>,
     openings: RefCell<HashMap<NsRef, Option<Loc>>>,
     front: OnceCell<Option<Loc>>,
+    module_visibility: ModuleVisibility,
+    source_index: OnceCell<SourceIndex>,
+    verified_written: RefCell<HashMap<(DeclId, Option<NsRef>), bool>>,
+    verifying_written: RefCell<HashSet<(DeclId, Option<NsRef>)>>,
 }
 
 impl ExactPositions<'_> {
     pub(super) fn placement(&self, d: DeclId) -> Option<Loc> {
         self.placements.get(&d).copied()
     }
+
+    fn source_index(&self, ast: &Ast) -> &SourceIndex {
+        self.source_index.get_or_init(|| SourceIndex::build(ast))
+    }
 }
 
 #[cfg(test)]
 impl<'a> ExactPositions<'a> {
-    pub(super) fn new_for_test(sm: &'a SourceManager) -> Self {
+    pub(super) fn new_for_test(sm: &'a SourceManager, ast: &Ast) -> Self {
         Self {
             sm,
             added: HashMap::new(),
             placements: HashMap::new(),
             openings: RefCell::new(HashMap::new()),
             front: OnceCell::new(),
+            module_visibility: ast.module_visibility(),
+            source_index: OnceCell::new(),
+            verified_written: RefCell::new(HashMap::new()),
+            verifying_written: RefCell::new(HashSet::new()),
         }
     }
 }
@@ -170,8 +183,6 @@ impl<'a> ExactPositions<'a> {
 pub struct NamespaceLookupAt<'a, 'c> {
     view: View<'a, 'c>,
     split: Option<Box<OpeningSplit>>,
-    module_visibility: ModuleVisibility,
-    source_index: OnceCell<SourceIndex>,
     cuts: OnceCell<CutIndex>,
     last_site: Cell<Option<CachedSite>>,
     added_conflicts: OnceCell<Result<(), NsViewError>>,
@@ -344,13 +355,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             placements: by_decl,
             openings: RefCell::new(HashMap::new()),
             front: OnceCell::new(),
+            module_visibility: ast.module_visibility(),
+            source_index: OnceCell::new(),
+            verified_written: RefCell::new(HashMap::new()),
+            verifying_written: RefCell::new(HashSet::new()),
         });
         let view = View::new_with_positions(ast, cf, Some(exact))?;
         Ok(Self {
             view,
             split: None,
-            module_visibility: ast.module_visibility(),
-            source_index: OnceCell::new(),
             cuts: OnceCell::new(),
             last_site: Cell::new(None),
             added_conflicts: OnceCell::new(),
@@ -945,8 +958,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The location or the elaborated-use table is unavailable.
     pub fn tag_at(&self, at: Loc) -> Result<Option<RequalTag>, NsViewError> {
         let view = &self.view;
-        let table = self.tag_evidence_at(at)?;
-        let Some(row) = Self::elaborated_at(table, at) else { return Ok(None) };
+        let (table, site) = self.tag_evidence_at(at)?;
+        let Some(row) = Self::elaborated_at(table, site, at) else { return Ok(None) };
         let ElaboratedOutcome::Found { found, .. } = row.outcome else {
             return Ok(Some(RequalTag::DeclaresTag));
         };
@@ -978,21 +991,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// # Errors
     /// The location or the elaborated-use table is unavailable.
     pub fn is_elaborated_at(&self, at: Loc) -> Result<bool, NsViewError> {
-        Ok(Self::elaborated_at(self.tag_evidence_at(at)?, at).is_some())
+        let (table, site) = self.tag_evidence_at(at)?;
+        Ok(Self::elaborated_at(table, site, at).is_some())
     }
 
-    fn tag_evidence_at(&self, at: Loc) -> Result<&NsLayout, NsViewError> {
-        if !at.is_file()
-            || self.view.exact.as_ref().is_none_or(|exact| exact.sm.offset_of(at).is_none())
-        {
+    /// The table and the use's site: `at`, or for a token received from a
+    /// macro expansion (KM-3) the file location of its outermost invocation.
+    fn tag_evidence_at(&self, at: Loc) -> Result<(&NsLayout, Loc), NsViewError> {
+        let site = self.view.exact.as_ref().map(|exact| (exact.sm.expansion_loc(at), exact.sm));
+        let Some((site, sm)) = site else { return Err(NsViewError::MacroStateUnknown) };
+        if !site.is_file() || sm.offset_of(site).is_none() {
             return Err(NsViewError::MacroStateUnknown);
         }
-        self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)
+        let table = self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)?;
+        Ok((table, site))
     }
 
-    fn elaborated_at(table: &NsLayout, at: Loc) -> Option<&ElaboratedUse> {
-        let first = table.uses.partition_point(|u| u.site < at);
-        table.uses[first..].iter().take_while(|u| u.site == at).find(|u| u.token == at)
+    fn elaborated_at(table: &NsLayout, site: Loc, token: Loc) -> Option<&ElaboratedUse> {
+        let first = table.uses.partition_point(|u| u.site < site);
+        table.uses[first..].iter().take_while(|u| u.site == site).find(|u| u.token == token)
     }
 
     /// Looks up `qualifier::name` at `at` in the enclosing declaration's
@@ -1038,10 +1055,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let refuse = NsViewError::Unanswerable(member);
         let extent = ast.decl_extent(member).ok_or(refuse)?;
         let decl = ast.decls.get(member);
+        // A qualifier received from a macro expansion is looked up at its
+        // outermost invocation (KM-3).
+        let qual =
+            self.view.exact.as_ref().map_or(extent.qual, |e| e.sm.expansion_loc(extent.qual));
         if !(decl.kind().is_function()
             || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
             || !extent.qual.is_valid()
-            || at != extent.qual
+            || (at != extent.qual && at != qual)
         {
             return Err(refuse);
         }
@@ -1319,7 +1340,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     let held_directly = matches!(held, NsHeld::Own);
                     if let NsRef::Real(d) = item
                         && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
-                        && view.raw_before(d, limit, &self.module_visibility).is_some()
+                        && view.raw_before(d, limit, self.module_visibility()).is_some()
                     {
                         owns = true;
                         direct |= held_directly;
@@ -1803,21 +1824,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
         limit: LookupLimit,
     ) -> ExactMatch {
-        let view = &self.view;
-        let edges = ExactEdges { lookup: self, kind, limit };
-        if let NsRef::Real(d) = ns
-            && self.split.is_none()
-            && !view.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
-            && view.rename_layout.is_none()
-        {
-            return ExactMatch {
-                found: view.ast.lookup_ns_qualified_with_edges(&edges, d, name, kind),
-                new: Vec::new(),
-            };
+        if self.split.is_none() {
+            return self.view.qualified_exact(ns, name, kind, limit);
         }
-        // The ordinary AST edge provider is keyed by DeclIds. When a
-        // synthetic namespace is visible, use the same [namespace.qual]/2
-        // closure and stopping rule with the view's NsRef keys.
+        let edges = ExactEdges::for_lookup(self, kind, limit);
         let own = edges.own(ns, name);
         let classified = edges.classify(own);
         if !classified.is_empty() {
@@ -1845,8 +1855,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
         limit: LookupLimit,
     ) -> ExactMatch {
+        if self.split.is_none() {
+            return self.view.unqualified_exact(scope, name, kind, limit);
+        }
         let view = &self.view;
-        let edges = ExactEdges { lookup: self, kind, limit };
+        let edges = ExactEdges::for_lookup(self, kind, limit);
         let mut scopes = Vec::new();
         let mut cur = Some(scope);
         while let Some(ns) = cur {
@@ -1998,8 +2011,21 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         })
     }
 
+    fn module_visibility(&self) -> &ModuleVisibility {
+        &self
+            .view
+            .exact
+            .as_ref()
+            .expect("NamespaceLookupAt always has exact positions")
+            .module_visibility
+    }
+
     fn source_index(&self) -> &SourceIndex {
-        self.source_index.get_or_init(|| SourceIndex::build(self.view.ast))
+        self.view
+            .exact
+            .as_ref()
+            .expect("NamespaceLookupAt always has exact positions")
+            .source_index(self.view.ast)
     }
 }
 
@@ -2012,22 +2038,42 @@ impl std::fmt::Debug for NamespaceLookupAt<'_, '_> {
 }
 
 struct ExactEdges<'q, 'a, 'c> {
-    lookup: &'q NamespaceLookupAt<'a, 'c>,
+    view: &'q View<'a, 'c>,
+    split: Option<&'q NamespaceLookupAt<'a, 'c>>,
     kind: LookupKind,
     limit: LookupLimit,
 }
 
-impl ExactEdges<'_, '_, '_> {
+impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
+    fn for_lookup(
+        lookup: &'q NamespaceLookupAt<'a, 'c>,
+        kind: LookupKind,
+        limit: LookupLimit,
+    ) -> Self {
+        Self { view: &lookup.view, split: lookup.split.is_some().then_some(lookup), kind, limit }
+    }
+
+    fn for_view(view: &'q View<'a, 'c>, kind: LookupKind, limit: LookupLimit) -> Self {
+        Self { view, split: None, kind, limit }
+    }
+
+    fn exact(&self) -> &'q ExactPositions<'a> {
+        self.view.exact.as_ref().expect("ExactEdges requires exact positions")
+    }
+
     fn own(&self, ns: NsRef, name: DeclName) -> ExactCandidates {
-        let view = &self.lookup.view;
-        if let Some(split) = &self.lookup.split {
-            return split.own(self.lookup, ns, name, self.kind, self.limit, true);
+        let view = self.view;
+        if let Some(lookup) = self.split
+            && let Some(split) = &lookup.split
+        {
+            return split.own(lookup, ns, name, self.kind, self.limit, true);
         }
         if let Err(d) = view.tag_name_stable(name) {
             view.refuse(NsViewError::Unanswerable(d));
             return ExactCandidates::default();
         }
         let ast = view.ast;
+        let vis = &self.exact().module_visibility;
         let mut entries = ExactCandidates::default();
         view.own_set(
             ns,
@@ -2063,8 +2109,7 @@ impl ExactEdges<'_, '_, '_> {
                     }
                     _ => decl,
                 };
-                if let Some(raw) = view.raw_before(raw, self.limit, &self.lookup.module_visibility)
-                {
+                if let Some(raw) = view.raw_before(raw, self.limit, vis) {
                     entries.raw.push(raw);
                 }
             },
@@ -2074,8 +2119,9 @@ impl ExactEdges<'_, '_, '_> {
     }
 
     fn classify(&self, mut candidates: ExactCandidates) -> ExactMatch {
-        let view = &self.lookup.view;
+        let view = self.view;
         let ast = view.ast;
+        let vis = &self.exact().module_visibility;
         candidates.new.sort_unstable();
         candidates.new.dedup();
         let scope = |d| {
@@ -2088,7 +2134,7 @@ impl ExactEdges<'_, '_, '_> {
             candidates.raw,
             self.kind,
             &mut |d| ast.accept_lookup(d, self.kind, ast.lang_c),
-            &mut |d| ast.module_visible_redecl(d, &self.lookup.module_visibility),
+            &mut |d| ast.module_visible_redecl(d, vis),
             scope,
         );
         ExactMatch {
@@ -2098,13 +2144,13 @@ impl ExactEdges<'_, '_, '_> {
     }
 
     fn check_prior_shadows(&self, ns: NsRef, name: DeclName, entries: &[DeclId]) {
-        let view = &self.lookup.view;
+        let view = self.view;
         let ast = view.ast;
         // The finished table can replace an earlier using-shadow when a
         // later using-declaration or ordinary declaration names the same
         // entity. A name absent after timing that final table is therefore
         // insufficient evidence when an older shadow is still visible.
-        let shadows = &self.lookup.source_index().shadows;
+        let shadows = &self.exact().source_index(ast).shadows;
         for d in std::iter::once(ns)
             .chain(view.inline_set(ns))
             .flat_map(|holder| view.physical_namespaces(holder))
@@ -2133,7 +2179,7 @@ impl LookupEdgeProvider for ExactEdges<'_, '_, '_> {
     }
 
     fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
-        let view = &self.lookup.view;
+        let view = self.view;
         let mut entries = Vec::new();
         view.edges(NsRef::Real(ctx), Some(self.limit), &mut |target, _| {
             if let NsRef::Real(d) = target {
@@ -2146,7 +2192,7 @@ impl LookupEdgeProvider for ExactEdges<'_, '_, '_> {
     }
 
     fn has_no_using_directives(&self) -> bool {
-        self.lookup.view.ast.lookup.has_no_using_directives() && self.lookup.view.cf.add.is_empty()
+        self.view.ast.lookup.has_no_using_directives() && self.view.cf.add.is_empty()
     }
 }
 
@@ -2424,6 +2470,293 @@ impl View<'_, '_> {
             current = Some(NsRef::Real(self.ns_primary(ast.resolve_alias(c))));
         }
         true
+    }
+
+    fn qualified_exact(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+        limit: LookupLimit,
+    ) -> ExactMatch {
+        let edges = ExactEdges::for_view(self, kind, limit);
+        if let NsRef::Real(d) = ns
+            && !self.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
+            && self.rename_layout.is_none()
+        {
+            return ExactMatch {
+                found: self.ast.lookup_ns_qualified_with_edges(&edges, d, name, kind),
+                new: Vec::new(),
+            };
+        }
+        // The ordinary AST edge provider is keyed by DeclIds. When a
+        // synthetic namespace is visible, use the same [namespace.qual]/2
+        // closure and stopping rule with the view's NsRef keys.
+        let own = edges.own(ns, name);
+        let classified = edges.classify(own);
+        if !classified.is_empty() {
+            return classified;
+        }
+        let mut candidates = ExactCandidates::default();
+        walk_closure(
+            ns,
+            ClosureOrder::DepthFirst,
+            |n, out| self.edges(n, Some(limit), &mut |target, _| out.push(target)),
+            |n, _| {
+                let own = edges.own(n, name);
+                let stopped = !own.new.is_empty() || !own.raw.is_empty();
+                candidates.extend(own);
+                stopped
+            },
+        );
+        edges.classify(candidates)
+    }
+
+    fn unqualified_exact(
+        &self,
+        scope: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+        limit: LookupLimit,
+    ) -> ExactMatch {
+        let edges = ExactEdges::for_view(self, kind, limit);
+        let mut scopes = Vec::new();
+        let mut cur = Some(scope);
+        while let Some(ns) = cur {
+            scopes.push(ns);
+            cur = self.parent(ns);
+        }
+
+        // [namespace.udir]/2: a nomination contributes at the nearest
+        // common ancestor of the directive's scope and nominated namespace.
+        // For a transitive nomination the initiating scope remains in effect.
+        let mut nominated = vec![Vec::new(); scopes.len()];
+        let mut seen = HashSet::new();
+        for (index, &ns) in scopes.iter().enumerate() {
+            let mut work = Vec::new();
+            self.edges(ns, Some(limit), &mut |target, _| work.push(target));
+            work.reverse();
+            while let Some(target) = work.pop() {
+                if !seen.insert(target) {
+                    continue;
+                }
+                let Some(ancestor) =
+                    scopes[index..].iter().position(|&s| self.encloses_in_view(s, target))
+                else {
+                    self.refuse(NsViewError::Unanswerable(self.real_above(target)));
+                    break;
+                };
+                nominated[index + ancestor].push(target);
+                let start = work.len();
+                self.edges(target, Some(limit), &mut |t, _| work.push(t));
+                work[start..].reverse();
+            }
+        }
+
+        for (ns, nominated) in scopes.into_iter().zip(nominated) {
+            let mut entries = edges.own(ns, name);
+            for target in nominated {
+                entries.extend(edges.own(target, name));
+            }
+            let matched = edges.classify(entries);
+            if !matched.is_empty() {
+                return matched;
+            }
+        }
+        ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+    }
+
+    /// True while `written_verified_exact` is actively verifying `(d, added_dest)`
+    /// higher on the call stack (cycle guard so transient sentinel results are
+    /// never persisted into `written_cache`).
+    pub(super) fn is_verifying_written(&self, d: DeclId, added_dest: Option<NsRef>) -> bool {
+        self.exact
+            .as_ref()
+            .is_some_and(|exact| exact.verifying_written.borrow().contains(&(d, added_dest)))
+    }
+
+    /// Under an exact-site counterfactual view (`NamespaceLookupAt`, no
+    /// in-place rename), verifies whether the written namespace path of
+    /// `UsingDirective`, `NamespaceAlias`, or `Using` declaration `d` still
+    /// unambiguously denotes its original target namespace at its exact point
+    /// of declaration (or paste site when `added_dest` is `Some`) per
+    /// `[namespace.udir]`/`[basic.lookup.unqual]`/`[basic.lookup.qual]`.
+    /// Returns `None` when exact verification does not apply (no exact-site
+    /// view `self.exact.is_none()`, in-place rename, or non-namespace
+    /// qualifier), so callers fall back to the coarse name-touch check. Under
+    /// an exact-site view, an unplaced added declaration makes
+    /// `exact_written_site` return `None` and this method returns
+    /// `Some(false)` (a fail-closed refusal matching `spec/ast.md` §4.3.1).
+    pub(super) fn written_verified_exact(
+        &self,
+        d: DeclId,
+        added_dest: Option<NsRef>,
+    ) -> Option<bool> {
+        let exact = self.exact.as_ref()?;
+        if self.rename_layout.is_some() {
+            return None;
+        }
+        let ast = self.ast;
+        let (expected, written, terminal_kind) = match ast.decls.get(d).kind() {
+            DeclKind::UsingDirective => {
+                if ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT) {
+                    return Some(true);
+                }
+                let orig = ast.using_target(d)?;
+                (self.norm(NsRef::Real(orig)), self.directive_written(d), LookupKind::Namespace)
+            }
+            DeclKind::NamespaceAlias => {
+                let orig = self.ns_primary(d);
+                (self.norm(NsRef::Real(orig)), self.alias_written(d), LookupKind::Namespace)
+            }
+            DeclKind::Using => {
+                let q = ast.using_qualifier(d)?;
+                let orig = match ast.types.nns_view(q) {
+                    Nns::Global => return Some(true),
+                    Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => {
+                        self.ns_primary(ns)
+                    }
+                    _ => return None,
+                };
+                (self.norm(NsRef::Real(orig)), self.using_written(d), LookupKind::Nested)
+            }
+            _ => return None,
+        };
+        let key = (d, added_dest);
+        if let Some(&cached) = exact.verified_written.borrow().get(&key) {
+            return Some(cached);
+        }
+        if exact.verifying_written.borrow().contains(&key) {
+            return Some(false);
+        }
+        let Written::Known { names, global, .. } = written else {
+            exact.verified_written.borrow_mut().insert(key, false);
+            return Some(false);
+        };
+        if names.is_empty() {
+            let ok = global && expected == self.norm(NsRef::Real(ast.tu));
+            exact.verified_written.borrow_mut().insert(key, ok);
+            return Some(ok);
+        }
+        let Some((scope, at, written_loc)) = self.exact_written_site(exact, d, added_dest) else {
+            exact.verified_written.borrow_mut().insert(key, false);
+            return Some(false);
+        };
+        exact.verifying_written.borrow_mut().insert(key);
+        let saved_fail = self.fail.take();
+        let saved_unplaced = self.unplaced.replace(false);
+        let saved_seen_max = self.seen_max.get();
+
+        let limit = LookupLimit::Site(ExactSite {
+            at,
+            written: written_loc,
+            moved: added_dest.map(|_| d),
+            member_owner: None,
+            before_boundary: false,
+        });
+        let verified =
+            self.resolve_exact_written_path(scope, &names, global, terminal_kind, limit, expected);
+
+        self.fail.replace(saved_fail);
+        self.unplaced.set(saved_unplaced);
+        self.seen_max.set(saved_seen_max);
+        exact.verifying_written.borrow_mut().remove(&key);
+        exact.verified_written.borrow_mut().insert(key, verified);
+        Some(verified)
+    }
+
+    fn exact_written_site(
+        &self,
+        exact: &ExactPositions<'_>,
+        d: DeclId,
+        added_dest: Option<NsRef>,
+    ) -> Option<(NsRef, Loc, Loc)> {
+        let ast = self.ast;
+        let written_loc = ast.decl_extent(d)?.name.lo;
+        if let Some(dest) = added_dest {
+            let paste = exact.placement(d)?;
+            if !paste.is_file() || exact.sm.offset_of(paste).is_none() {
+                return None;
+            }
+            match dest {
+                NsRef::Real(td) if !self.rehomed_around(ast.first(td)).is_empty() => return None,
+                NsRef::New(_) if self.new_ns_position(dest).is_none() => return None,
+                _ => {}
+            }
+            Some((dest, paste, written_loc))
+        } else {
+            if !self.rehomed_around(d).is_empty()
+                || self.in_remove(d)
+                || !written_loc.is_file()
+                || exact.sm.offset_of(written_loc).is_none()
+                || ast.modules.owner(d).unit != 0
+            {
+                return None;
+            }
+            let ctx = ast.enclosing_namespace_by_ctx(d);
+            Some((self.norm(NsRef::Real(ctx)), written_loc, written_loc))
+        }
+    }
+
+    fn resolve_exact_written_path(
+        &self,
+        scope: NsRef,
+        names: &[DeclName],
+        global: bool,
+        terminal_kind: LookupKind,
+        limit: LookupLimit,
+        expected: NsRef,
+    ) -> bool {
+        let mut cur = global.then_some(NsRef::Real(self.ast.tu));
+        for (i, &name) in names.iter().rev().enumerate() {
+            let kind = if i + 1 == names.len() { terminal_kind } else { LookupKind::Nested };
+            let matched = match cur {
+                Some(ns) => self.qualified_exact(ns, name, kind, limit),
+                None => self.unqualified_exact(scope, name, kind, limit),
+            };
+            if self.fail.borrow().is_some() {
+                return false;
+            }
+            let Some(next) = self.resolve_exact_ns_step(matched) else {
+                return false;
+            };
+            if self.fail.borrow().is_some() {
+                return false;
+            }
+            cur = Some(next);
+        }
+        self.fail.borrow().is_none() && cur == Some(expected)
+    }
+
+    fn resolve_exact_ns_step(&self, matched: ExactMatch) -> Option<NsRef> {
+        if !matched.new.is_empty() {
+            return match (&matched.found, matched.new.as_slice()) {
+                (NsLookupResult::NotFound, [ns]) => Some(*ns),
+                _ => None,
+            };
+        }
+        let NsLookupResult::Found(entries) = matched.found else { return None };
+        let first = entries.first()?;
+        let resolve = |decl: DeclId| -> Option<NsRef> {
+            match self.ast.decls.get(decl).kind() {
+                DeclKind::Namespace => Some(self.norm(NsRef::Real(self.ns_primary(decl)))),
+                DeclKind::NamespaceAlias => {
+                    if self.alias_unsafe(decl) {
+                        None
+                    } else {
+                        Some(self.norm(NsRef::Real(self.ns_primary(decl))))
+                    }
+                }
+                _ => None,
+            }
+        };
+        let next = resolve(first.decl)?;
+        for entry in &entries[1..] {
+            if resolve(entry.decl)? != next {
+                return None;
+            }
+        }
+        Some(next)
     }
 
     fn has_redirected_ancestor(&self, dest: DeclId) -> bool {

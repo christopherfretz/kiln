@@ -1,0 +1,12 @@
+tok a redefined.cpp:350:b0
+tok b redefined.cpp:383:b0
+def redefined.cpp:337 V file dir redefined.cpp:329..redefined.cpp:340 = a ended undef redefined.cpp:353
+def redefined.cpp:370 V file dir redefined.cpp:362..redefined.cpp:373 = b
+undef redefined.cpp:353 V ends redefined.cpp:337
+exp redefined.cpp:350 V def redefined.cpp:337 end redefined.cpp:350
+exp redefined.cpp:383 V def redefined.cpp:370 end redefined.cpp:383
+record complete
+fate redefined.cpp:339 a exp redefined.cpp:350 delivered redefined.cpp:350:b0
+fate redefined.cpp:372 b exp redefined.cpp:383 delivered redefined.cpp:383:b0
+fates-check received 15 written 15 unrecorded 0 mismatches 0
+carried-check entries 0 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

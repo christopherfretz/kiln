@@ -49,6 +49,13 @@ pub fn tu_cmp(sm: &SourceManager, a: Loc, b: Loc) -> Ordering {
     tu_position(sm, a).cmp(&tu_position(sm, b))
 }
 
+/// Compares two locations in token expansion order: [`tu_cmp`] order,
+/// then, inside one macro expansion, the order the expansion produced
+/// its tokens in.
+pub fn token_cmp(sm: &SourceManager, a: Loc, b: Loc) -> Ordering {
+    token_position(sm, a).cmp(&token_position(sm, b))
+}
+
 /// A translation-unit position ([`tu_position`]).
 type Pos = Vec<u32>;
 

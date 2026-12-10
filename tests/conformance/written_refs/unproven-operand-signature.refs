@@ -1,0 +1,420 @@
+13:20-13:21  type  'T' -> T@13:17 in=IC@13:32
+13:54-13:55  type  'T' -> T@13:17 in=IC::value@13:56
+13:64-13:65  expr  'v' -> v@13:22 in=IC::value@13:56
+14:20-14:21  type  'T' -> T@14:17 in=declval@14:24
+18:23-18:24  type  'T' -> T@17:17 in=Inner::Inner<T>@18:26
+18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 def=2+adl
+18:52-18:57  expr  'probe' def=probe@15:6
+18:52-18:57  expr  'probe' def=probe@16:6
+18:52-18:57  expr  'probe' -> probe@15:6 spec=Inner<int>::Inner<int>@18:26 adl-ns= routes=ord(::->probe@15:6)
+18:52-18:57  expr  'probe' -> probe@16:6 spec=Inner<long>::Inner<long>@18:26 adl-ns= routes=ord(::->probe@16:6)
+18:66-18:67  type  'U' -> U@18:19 in=Inner::Inner<T>@18:26
+18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 def=1+adl
+18:58-18:65  expr  'declval' def=declval@14:24
+18:58-18:65  expr  'declval' -> declval<int>@14:24 found=declval@14:24 spec=Inner<int>::Inner<int>@18:26 adl-ns= routes=ord(::->declval@14:24)
+18:58-18:65  expr  'declval' -> declval<long>@14:24 found=declval@14:24 spec=Inner<long>::Inner<long>@18:26 adl-ns= routes=ord(::->declval@14:24)
+20:37-20:38  type  'T' -> T@20:17 in=W::m@20:40
+20:31-20:36  template  'Inner' -> Inner@17:27 in=W::m@20:40
+22:33-22:34  base  'T' -> T@22:17 in=Box@22:27
+23:14-23:18  base  'Base' -> Base@21:8 in=Yes@23:8
+27:40-27:41  type  'T' -> T@27:17 in=rn@27:47
+27:38-27:39  template  'W' -> W@20:27 in=rn@27:47
+27:20-27:22  template  'IC' -> IC@13:32 in=rn@27:47
+27:50-27:51  type  'T' -> T@27:17 in=(anonymous)@27:51
+28:28-28:29  type  'T' -> T@28:17 in=(anonymous)@28:29
+28:56-28:57  type  'T' -> T@28:17 in=rs@28:25
+28:54-28:55  template  'W' -> W@20:27 in=rs@28:25
+28:34-28:36  template  'IC' -> IC@13:32 in=rs@28:25
+29:42-29:46  type  'Base' -> Base@21:8 in=rt@29:57
+29:52-29:53  type  'T' -> T@29:17 in=rt@29:57
+29:48-29:51  template  'Box' -> Box@22:27 in=rt@29:57
+29:20-29:22  template  'IC' -> IC@13:32 in=rt@29:57
+29:60-29:61  type  'T' -> T@29:17 in=(anonymous)@29:61
+30:38-30:40  expr  'rn' -> (dependent) in=RN@30:62 def=1+adl
+30:38-30:40  expr  'rn' def=rn@27:47
+30:38-30:40  expr  'rn' -> rn<int>@27:47 found=rn@27:47 spec=RN@30:62 adl-ns= routes=ord(::->rn@27:47)
+30:38-30:40  expr  'rn' -> rn<long>@27:47 found=rn@27:47 spec=RN@30:62 adl-ns= routes=ord(::->rn@27:47)
+30:38-30:40  expr  'rn' -> rn<int>@27:47 found=rn@27:47 key=default:RN@30:62<int>#1 adl-ns= routes=ord(::->rn@27:47)
+30:38-30:40  expr  'rn' -> rn<long>@27:47 found=rn@27:47 key=default:RN@30:62<long>#1 adl-ns= routes=ord(::->rn@27:47)
+30:41-30:42  type  'T' -> T@30:17 in=RN@30:62
+30:48-30:53  expr  'value' -> (dependent) q=specifier:30:29 in=RN@30:62 dep-lookup=type-member
+30:48-30:53  expr  'value' -> IC<bool, false>::value@13:56 spec=RN@30:62 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+30:48-30:53  expr  'value' -> IC<bool, true>::value@13:56 spec=RN@30:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+30:48-30:53  expr  'value' -> IC<bool, false>::value@13:56 key=default:RN@30:62<long>#1 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+30:48-30:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:RN@30:62<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+30:76-30:77  expr  'V' -> V@30:25 in=RN@30:62
+30:67-30:69  base  'IC' -> IC@13:32 in=RN@30:62
+31:42-31:44  expr  'rs' -> (dependent) in=RS@31:66 def=1+adl
+31:42-31:44  expr  'rs' def=rs@28:25
+31:42-31:44  expr  'rs' -> rs<int>@28:25 found=rs@28:25 spec=RS@31:66 adl-ns= routes=ord(::->rs@28:25)
+31:42-31:44  expr  'rs' -> rs<long>@28:25 found=rs@28:25 spec=RS@31:66 adl-ns= routes=ord(::->rs@28:25)
+31:42-31:44  expr  'rs' -> rs<int>@28:25 found=rs@28:25 key=default:RS@31:66<int>#1 adl-ns= routes=ord(::->rs@28:25)
+31:42-31:44  expr  'rs' -> rs<long>@28:25 found=rs@28:25 key=default:RS@31:66<long>#1 adl-ns= routes=ord(::->rs@28:25)
+31:45-31:46  type  'T' -> T@31:17 in=RS@31:66
+31:52-31:57  expr  'value' -> (dependent) q=specifier:31:33 in=RS@31:66 dep-lookup=type-member
+31:52-31:57  expr  'value' -> IC<unsigned int, 1>::value@13:56 spec=RS@31:66 routes=member(IC<unsigned int, 1>@13:32->IC<unsigned int, 1>::value@13:56)
+31:52-31:57  expr  'value' -> IC<unsigned int, 1>::value@13:56 key=default:RS@31:66<int>#1 routes=member(IC<unsigned int, 1>@13:32->IC<unsigned int, 1>::value@13:56)
+31:52-31:57  expr  'value' -> IC<unsigned int, 1>::value@13:56 key=default:RS@31:66<long>#1 routes=member(IC<unsigned int, 1>@13:32->IC<unsigned int, 1>::value@13:56)
+31:84-31:85  expr  'V' -> V@31:29 in=RS@31:66
+31:71-31:73  base  'IC' -> IC@13:32 in=RS@31:66
+32:38-32:40  expr  'rt' -> (dependent) in=RT@32:62 def=1+adl
+32:38-32:40  expr  'rt' def=rt@29:57
+32:38-32:40  expr  'rt' -> rt<No>@29:57 found=rt@29:57 spec=RT@32:62 how=both adl-ns=:: adl-cls=No@24:8 adl-bring=::<-No@24:8 routes=ord(::->rt@29:57),adl-ns(::->rt@29:57)
+32:38-32:40  expr  'rt' -> rt<Yes>@29:57 found=rt@29:57 spec=RT@32:62 how=both adl-ns=:: adl-cls=Yes@23:8,Base@21:8 adl-bring=::<-Yes@23:8,Base@21:8 routes=ord(::->rt@29:57),adl-ns(::->rt@29:57)
+32:38-32:40  expr  'rt' -> rt<No>@29:57 found=rt@29:57 key=default:RT@32:62<No>#1 how=both adl-ns=:: adl-cls=No@24:8 adl-bring=::<-No@24:8 routes=ord(::->rt@29:57),adl-ns(::->rt@29:57)
+32:38-32:40  expr  'rt' -> rt<Yes>@29:57 found=rt@29:57 key=default:RT@32:62<Yes>#1 how=both adl-ns=:: adl-cls=Yes@23:8,Base@21:8 adl-bring=::<-Yes@23:8,Base@21:8 routes=ord(::->rt@29:57),adl-ns(::->rt@29:57)
+32:41-32:42  type  'T' -> T@32:17 in=RT@32:62
+32:48-32:53  expr  'value' -> (dependent) q=specifier:32:29 in=RT@32:62 dep-lookup=type-member
+32:48-32:53  expr  'value' -> IC<bool, false>::value@13:56 spec=RT@32:62 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+32:48-32:53  expr  'value' -> IC<bool, true>::value@13:56 spec=RT@32:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+32:48-32:53  expr  'value' -> IC<bool, false>::value@13:56 key=default:RT@32:62<No>#1 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+32:48-32:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:RT@32:62<Yes>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+32:76-32:77  expr  'V' -> V@32:25 in=RT@32:62
+32:67-32:69  base  'IC' -> IC@13:32 in=RT@32:62
+33:15-33:17  nns  'RN' -> RN@30:62 in=static_assert@33:1
+33:24-33:29  expr  'value' -> IC<bool, true>::value@13:56 q=33:15 in=static_assert@33:1
+33:34-33:36  nns  'RN' -> RN@30:62 in=static_assert@33:1
+33:44-33:49  expr  'value' -> IC<bool, false>::value@13:56 q=33:34 in=static_assert@33:1
+34:15-34:17  nns  'RS' -> RS@31:66 in=static_assert@34:1
+34:24-34:29  expr  'value' -> IC<unsigned int, 1>::value@13:56 q=34:15 in=static_assert@34:1
+34:38-34:40  nns  'RS' -> RS@31:66 in=static_assert@34:1
+34:48-34:53  expr  'value' -> IC<unsigned int, 1>::value@13:56 q=34:38 in=static_assert@34:1
+35:18-35:21  type  'Yes' -> Yes@23:8 in=static_assert@35:1
+35:15-35:17  nns  'RT' -> RT@32:62 in=static_assert@35:1
+35:24-35:29  expr  'value' -> IC<bool, true>::value@13:56 q=35:15 in=static_assert@35:1
+35:37-35:39  type  'No' -> No@24:8 in=static_assert@35:1
+35:34-35:36  nns  'RT' -> RT@32:62 in=static_assert@35:1
+35:42-35:47  expr  'value' -> IC<bool, false>::value@13:56 q=35:34 in=static_assert@35:1
+38:20-38:22  template  'IC' -> IC@13:32 in=pn@38:35
+38:38-38:39  type  'T' -> T@38:17 in=(anonymous)@38:39
+38:61-38:62  type  'T' -> T@38:17 in=(anonymous)@38:70
+38:59-38:60  template  'W' -> W@20:27 in=(anonymous)@38:70
+38:41-38:43  template  'IC' -> IC@13:32 in=(anonymous)@38:70
+39:20-39:22  template  'IC' -> IC@13:32 in=ps@39:35
+39:38-39:39  type  'T' -> T@39:17 in=(anonymous)@39:39
+39:63-39:64  type  'T' -> T@39:17 in=(anonymous)@39:70
+39:61-39:62  template  'W' -> W@20:27 in=(anonymous)@39:70
+39:41-39:43  template  'IC' -> IC@13:32 in=(anonymous)@39:70
+40:20-40:22  template  'IC' -> IC@13:32 in=pt@40:35
+40:38-40:39  type  'T' -> T@40:17 in=(anonymous)@40:39
+40:63-40:67  type  'Base' -> Base@21:8 in=(anonymous)@40:80
+40:73-40:74  type  'T' -> T@40:17 in=(anonymous)@40:80
+40:69-40:72  template  'Box' -> Box@22:27 in=(anonymous)@40:80
+40:41-40:43  template  'IC' -> IC@13:32 in=(anonymous)@40:80
+41:38-41:40  expr  'pn' -> (dependent) in=PN@41:62 def=1+adl
+41:38-41:40  expr  'pn' def=pn@38:35
+41:38-41:40  expr  'pn' -> pn<int>@38:35 found=pn@38:35 spec=PN@41:62 adl-ns= routes=ord(::->pn@38:35)
+41:38-41:40  expr  'pn' -> pn<long>@38:35 found=pn@38:35 spec=PN@41:62 adl-ns= routes=ord(::->pn@38:35)
+41:38-41:40  expr  'pn' -> pn<int>@38:35 found=pn@38:35 key=default:PN@41:62<int>#1 adl-ns= routes=ord(::->pn@38:35)
+41:38-41:40  expr  'pn' -> pn<long>@38:35 found=pn@38:35 key=default:PN@41:62<long>#1 adl-ns= routes=ord(::->pn@38:35)
+41:41-41:42  type  'T' -> T@41:17 in=PN@41:62
+41:48-41:53  expr  'value' -> (dependent) q=specifier:41:29 in=PN@41:62 dep-lookup=type-member
+41:48-41:53  expr  'value' -> IC<bool, true>::value@13:56 spec=PN@41:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+41:48-41:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PN@41:62<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+41:48-41:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PN@41:62<long>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+41:76-41:77  expr  'V' -> V@41:25 in=PN@41:62
+41:67-41:69  base  'IC' -> IC@13:32 in=PN@41:62
+42:38-42:40  expr  'ps' -> (dependent) in=PS@42:62 def=1+adl
+42:38-42:40  expr  'ps' def=ps@39:35
+42:38-42:40  expr  'ps' -> ps<int>@39:35 found=ps@39:35 spec=PS@42:62 adl-ns= routes=ord(::->ps@39:35)
+42:38-42:40  expr  'ps' -> ps<long>@39:35 found=ps@39:35 spec=PS@42:62 adl-ns= routes=ord(::->ps@39:35)
+42:38-42:40  expr  'ps' -> ps<int>@39:35 found=ps@39:35 key=default:PS@42:62<int>#1 adl-ns= routes=ord(::->ps@39:35)
+42:38-42:40  expr  'ps' -> ps<long>@39:35 found=ps@39:35 key=default:PS@42:62<long>#1 adl-ns= routes=ord(::->ps@39:35)
+42:41-42:42  type  'T' -> T@42:17 in=PS@42:62
+42:48-42:53  expr  'value' -> (dependent) q=specifier:42:29 in=PS@42:62 dep-lookup=type-member
+42:48-42:53  expr  'value' -> IC<bool, true>::value@13:56 spec=PS@42:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+42:48-42:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PS@42:62<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+42:48-42:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PS@42:62<long>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+42:76-42:77  expr  'V' -> V@42:25 in=PS@42:62
+42:67-42:69  base  'IC' -> IC@13:32 in=PS@42:62
+43:38-43:40  expr  'pt' -> (dependent) in=PT@43:62 def=1+adl
+43:38-43:40  expr  'pt' def=pt@40:35
+43:38-43:40  expr  'pt' -> pt<No>@40:35 found=pt@40:35 spec=PT@43:62 how=both adl-ns=:: adl-cls=No@24:8 adl-bring=::<-No@24:8 routes=ord(::->pt@40:35),adl-ns(::->pt@40:35)
+43:38-43:40  expr  'pt' -> pt<Yes>@40:35 found=pt@40:35 spec=PT@43:62 how=both adl-ns=:: adl-cls=Yes@23:8,Base@21:8 adl-bring=::<-Yes@23:8,Base@21:8 routes=ord(::->pt@40:35),adl-ns(::->pt@40:35)
+43:38-43:40  expr  'pt' -> pt<No>@40:35 found=pt@40:35 key=default:PT@43:62<No>#1 how=both adl-ns=:: adl-cls=No@24:8 adl-bring=::<-No@24:8 routes=ord(::->pt@40:35),adl-ns(::->pt@40:35)
+43:38-43:40  expr  'pt' -> pt<Yes>@40:35 found=pt@40:35 key=default:PT@43:62<Yes>#1 how=both adl-ns=:: adl-cls=Yes@23:8,Base@21:8 adl-bring=::<-Yes@23:8,Base@21:8 routes=ord(::->pt@40:35),adl-ns(::->pt@40:35)
+43:41-43:42  type  'T' -> T@43:17 in=PT@43:62
+43:48-43:53  expr  'value' -> (dependent) q=specifier:43:29 in=PT@43:62 dep-lookup=type-member
+43:48-43:53  expr  'value' -> IC<bool, true>::value@13:56 spec=PT@43:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+43:48-43:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PT@43:62<No>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+43:48-43:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:PT@43:62<Yes>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+43:76-43:77  expr  'V' -> V@43:25 in=PT@43:62
+43:67-43:69  base  'IC' -> IC@13:32 in=PT@43:62
+44:15-44:17  nns  'PN' -> PN@41:62 in=static_assert@44:1
+44:24-44:29  expr  'value' -> IC<bool, true>::value@13:56 q=44:15 in=static_assert@44:1
+44:33-44:35  nns  'PN' -> PN@41:62 in=static_assert@44:1
+44:43-44:48  expr  'value' -> IC<bool, true>::value@13:56 q=44:33 in=static_assert@44:1
+45:15-45:17  nns  'PS' -> PS@42:62 in=static_assert@45:1
+45:24-45:29  expr  'value' -> IC<bool, true>::value@13:56 q=45:15 in=static_assert@45:1
+45:33-45:35  nns  'PS' -> PS@42:62 in=static_assert@45:1
+45:43-45:48  expr  'value' -> IC<bool, true>::value@13:56 q=45:33 in=static_assert@45:1
+46:18-46:21  type  'Yes' -> Yes@23:8 in=static_assert@46:1
+46:15-46:17  nns  'PT' -> PT@43:62 in=static_assert@46:1
+46:24-46:29  expr  'value' -> IC<bool, true>::value@13:56 q=46:15 in=static_assert@46:1
+46:36-46:38  type  'No' -> No@24:8 in=static_assert@46:1
+46:33-46:35  nns  'PT' -> PT@43:62 in=static_assert@46:1
+46:41-46:46  expr  'value' -> IC<bool, true>::value@13:56 q=46:33 in=static_assert@46:1
+49:30-49:31  type  'T' -> T@49:17 in=t@49:32
+49:47-49:49  expr  'rn' -> (dependent) in=nest@49:25 def=1+adl
+49:47-49:49  expr  'rn' def=rn@27:47
+49:47-49:49  expr  'rn' -> rn<int>@27:47 found=rn@27:47 spec=nest<int>@49:25 adl-ns= routes=ord(::->rn@27:47)
+49:47-49:49  expr  'rn' -> rn<long>@27:47 found=rn@27:47 spec=nest<long>@49:25 adl-ns= routes=ord(::->rn@27:47)
+49:50-49:51  expr  't' -> t@49:32 in=nest@49:25
+50:38-50:42  expr  'nest' -> (dependent) in=NE@50:64 def=1+adl
+50:38-50:42  expr  'nest' def=nest@49:25
+50:38-50:42  expr  'nest' -> nest<int>@49:25 found=nest@49:25 spec=NE@50:64 adl-ns= routes=ord(::->nest@49:25)
+50:38-50:42  expr  'nest' -> nest<long>@49:25 found=nest@49:25 spec=NE@50:64 adl-ns= routes=ord(::->nest@49:25)
+50:38-50:42  expr  'nest' -> nest<int>@49:25 found=nest@49:25 key=default:NE@50:64<int>#1 adl-ns= routes=ord(::->nest@49:25)
+50:38-50:42  expr  'nest' -> nest<long>@49:25 found=nest@49:25 key=default:NE@50:64<long>#1 adl-ns= routes=ord(::->nest@49:25)
+50:43-50:44  type  'T' -> T@50:17 in=NE@50:64
+50:50-50:55  expr  'value' -> (dependent) q=specifier:50:29 in=NE@50:64 dep-lookup=type-member
+50:50-50:55  expr  'value' -> IC<bool, false>::value@13:56 spec=NE@50:64 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+50:50-50:55  expr  'value' -> IC<bool, true>::value@13:56 spec=NE@50:64 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+50:50-50:55  expr  'value' -> IC<bool, false>::value@13:56 key=default:NE@50:64<long>#1 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+50:50-50:55  expr  'value' -> IC<bool, true>::value@13:56 key=default:NE@50:64<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+50:78-50:79  expr  'V' -> V@50:25 in=NE@50:64
+50:69-50:71  base  'IC' -> IC@13:32 in=NE@50:64
+51:15-51:17  nns  'NE' -> NE@50:64 in=static_assert@51:1
+51:24-51:29  expr  'value' -> IC<bool, true>::value@13:56 q=51:15 in=static_assert@51:1
+51:34-51:36  nns  'NE' -> NE@50:64 in=static_assert@51:1
+51:44-51:49  expr  'value' -> IC<bool, false>::value@13:56 q=51:34 in=static_assert@51:1
+54:48-54:50  expr  'rn' -> (dependent) in=A@54:26 def=1+adl
+54:48-54:50  expr  'rn' def=rn@27:47
+54:48-54:50  expr  'rn' -> rn<int>@27:47 found=rn@27:47 spec=A@54:26 adl-ns= routes=ord(::->rn@27:47)
+54:48-54:50  expr  'rn' -> rn<long>@27:47 found=rn@27:47 spec=A@54:26 adl-ns= routes=ord(::->rn@27:47)
+54:48-54:50  expr  'rn' -> rn<int>@27:47 found=rn@27:47 key=alias:A@54:26<int> adl-ns= routes=ord(::->rn@27:47)
+54:48-54:50  expr  'rn' -> rn<long>@27:47 found=rn@27:47 key=alias:A@54:26<long> adl-ns= routes=ord(::->rn@27:47)
+54:51-54:52  type  'T' -> T@54:17 in=A@54:26
+54:58-54:63  expr  'value' -> (dependent) q=specifier:54:39 in=A@54:26 dep-lookup=type-member
+54:58-54:63  expr  'value' -> IC<bool, false>::value@13:56 spec=A@54:26 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+54:58-54:63  expr  'value' -> IC<bool, true>::value@13:56 spec=A@54:26 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+54:58-54:63  expr  'value' -> IC<bool, false>::value@13:56 key=alias:A@54:26<long> routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+54:58-54:63  expr  'value' -> IC<bool, true>::value@13:56 key=alias:A@54:26<int> routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+54:30-54:32  template  'IC' -> IC@13:32 in=A@54:26
+55:38-55:40  expr  'rn' -> (dependent) in=N@55:70 def=1+adl
+55:38-55:40  expr  'rn' def=rn@27:47
+55:38-55:40  expr  'rn' -> rn<int>@27:47 found=rn@27:47 spec=N@55:70 adl-ns= routes=ord(::->rn@27:47)
+55:38-55:40  expr  'rn' -> rn<long>@27:47 found=rn@27:47 spec=N@55:70 adl-ns= routes=ord(::->rn@27:47)
+55:38-55:40  expr  'rn' -> rn<int>@27:47 found=rn@27:47 key=nttp-type:N@55:70<int>#1 adl-ns= routes=ord(::->rn@27:47)
+55:38-55:40  expr  'rn' -> rn<long>@27:47 found=rn@27:47 key=nttp-type:N@55:70<long>#1 adl-ns= routes=ord(::->rn@27:47)
+55:41-55:42  type  'T' -> T@55:17 in=N@55:70
+55:48-55:53  expr  'value' -> (dependent) q=specifier:55:29 in=N@55:70 dep-lookup=type-member
+55:48-55:53  expr  'value' -> IC<bool, false>::value@13:56 spec=N@55:70 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+55:48-55:53  expr  'value' -> IC<bool, true>::value@13:56 spec=N@55:70 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+55:48-55:53  expr  'value' -> IC<bool, false>::value@13:56 key=nttp-type:N@55:70<long>#1 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+55:48-55:53  expr  'value' -> IC<bool, true>::value@13:56 key=nttp-type:N@55:70<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+55:20-55:22  template  'IC' -> IC@13:32 in=N@55:70
+56:33-56:34  expr  'V' -> V@55:55 in=N::value@56:25
+56:35-56:40  member  'value' -> (dependent) in=N::value@56:25
+56:35-56:40  member  'value' -> IC<bool, false>::value@13:56 spec=N<long>::value@56:25
+56:35-56:40  member  'value' -> IC<bool, true>::value@13:56 spec=N<int>::value@56:25
+59:20-59:22  spec-target  'En' -> En@58:24 in=En@59:20
+60:45-60:47  base  'IC' -> IC@13:32 in=P@60:41
+61:29-61:30  type  'T' -> T@61:17 in=P@61:27
+61:53-61:55  expr  'rn' -> (dependent) in=P@61:27 def=1+adl
+61:53-61:55  expr  'rn' def=rn@27:47
+61:53-61:55  expr  'rn' -> rn<int>@27:47 found=rn@27:47 key=partial:P@61:27<int, void> adl-ns= routes=ord(::->rn@27:47)
+61:53-61:55  expr  'rn' -> rn<long>@27:47 found=rn@27:47 key=partial:P@61:27<long, void> adl-ns= routes=ord(::->rn@27:47) failed
+61:56-61:57  type  'T' -> T@61:17 in=P@61:27
+61:63-61:68  expr  'value' -> (dependent) q=specifier:61:44 in=P@61:27 dep-lookup=type-member
+61:63-61:68  expr  'value' -> IC<bool, false>::value@13:56 key=partial:P@61:27<long, void> routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56) failed
+61:63-61:68  expr  'value' -> IC<bool, true>::value@13:56 key=partial:P@61:27<int, void> routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+61:41-61:43  nns  'En' -> En@58:24 in=P@61:27
+61:71-61:75  type  'type' -> (dependent) q=61:41 in=P@61:27 dep-lookup=type-member
+61:71-61:75  type  'type' -> (unresolved) key=partial:P@61:27<long, void> naming=En<false>@58:24 failed
+61:71-61:75  type  'type' -> En<true>::type@59:37 key=partial:P@61:27<int, void>
+61:27-61:28  spec-target  'P' -> P@60:41 in=P@61:27
+61:79-61:81  base  'IC' -> IC@13:32 in=P@61:27
+62:41-62:43  expr  'rn' -> (dependent) in=C@62:28 def=1+adl
+62:41-62:43  expr  'rn' def=rn@27:47
+62:41-62:43  expr  'rn' -> rn<int>@27:47 found=rn@27:47 spec=C@62:28 adl-ns= routes=ord(::->rn@27:47)
+62:41-62:43  expr  'rn' -> rn<long>@27:47 found=rn@27:47 spec=C@62:28 adl-ns= routes=ord(::->rn@27:47)
+62:41-62:43  expr  'rn' -> rn<int>@27:47 found=rn@27:47 key=sat:C@62:28<int> adl-ns= routes=ord(::->rn@27:47)
+62:41-62:43  expr  'rn' -> rn<long>@27:47 found=rn@27:47 key=sat:C@62:28<long> adl-ns= routes=ord(::->rn@27:47) unsatisfied
+62:44-62:45  type  'T' -> T@62:17 in=C@62:28
+62:51-62:56  expr  'value' -> (dependent) q=specifier:62:32 in=C@62:28 dep-lookup=type-member
+62:51-62:56  expr  'value' -> IC<bool, false>::value@13:56 spec=C@62:28 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+62:51-62:56  expr  'value' -> IC<bool, true>::value@13:56 spec=C@62:28 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+62:51-62:56  expr  'value' -> IC<bool, false>::value@13:56 key=sat:C@62:28<long> routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56) unsatisfied
+62:51-62:56  expr  'value' -> IC<bool, true>::value@13:56 key=sat:C@62:28<int> routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+63:40-63:41  type  'T' -> T@63:17 in=Derived@63:27
+63:37-63:39  base  'RN' -> RN@30:62 in=Derived@63:27
+64:15-64:16  nns  'A' -> A@54:26 in=static_assert@64:1
+64:23-64:28  expr  'value' -> IC<bool, true>::value@13:56 q=64:15 in=static_assert@64:1
+64:33-64:34  nns  'A' -> A@54:26 in=static_assert@64:1
+64:42-64:47  expr  'value' -> IC<bool, false>::value@13:56 q=64:33 in=static_assert@64:1
+65:15-65:16  nns  'N' -> N@55:70 in=static_assert@65:1
+65:23-65:28  expr  'value' -> N<int>::value@56:25 q=65:15 in=static_assert@65:1
+65:33-65:34  nns  'N' -> N@55:70 in=static_assert@65:1
+65:42-65:47  expr  'value' -> N<long>::value@56:25 q=65:33 in=static_assert@65:1
+66:15-66:16  nns  'P' -> P@60:41 in=static_assert@66:1
+66:23-66:28  expr  'value' -> IC<bool, true>::value@13:56 q=66:15 in=static_assert@66:1
+66:33-66:34  nns  'P' -> P@60:41 in=static_assert@66:1
+66:42-66:47  expr  'value' -> IC<bool, false>::value@13:56 q=66:33 in=static_assert@66:1
+67:15-67:16  concept  'C' -> C@62:28 in=static_assert@67:1
+67:26-67:27  concept  'C' -> C@62:28 in=static_assert@67:1
+68:15-68:22  nns  'Derived' -> Derived@63:27 in=static_assert@68:1
+68:29-68:34  expr  'value' -> IC<bool, true>::value@13:56 q=68:15 in=static_assert@68:1
+68:39-68:46  nns  'Derived' -> Derived@63:27 in=static_assert@68:1
+68:54-68:59  expr  'value' -> IC<bool, false>::value@13:56 q=68:39 in=static_assert@68:1
+71:40-71:41  type  'T' -> T@71:17 in=cs@71:44
+71:20-71:22  template  'IC' -> IC@13:32 in=cs@71:44
+71:47-71:48  type  'T' -> T@71:17 in=(anonymous)@71:48
+72:39-72:40  type  'T' -> T@72:17 in=ct@72:48
+72:20-72:22  template  'IC' -> IC@13:32 in=ct@72:48
+72:51-72:52  type  'T' -> T@72:17 in=(anonymous)@72:52
+73:42-73:44  expr  'cs' -> (dependent) in=CS@73:66 def=1+adl
+73:42-73:44  expr  'cs' def=cs@71:44
+73:42-73:44  expr  'cs' -> cs<char>@71:44 found=cs@71:44 spec=CS@73:66 adl-ns= routes=ord(::->cs@71:44)
+73:42-73:44  expr  'cs' -> cs<int>@71:44 found=cs@71:44 spec=CS@73:66 adl-ns= routes=ord(::->cs@71:44)
+73:42-73:44  expr  'cs' -> cs<char>@71:44 found=cs@71:44 key=default:CS@73:66<char>#1 adl-ns= routes=ord(::->cs@71:44)
+73:42-73:44  expr  'cs' -> cs<int>@71:44 found=cs@71:44 key=default:CS@73:66<int>#1 adl-ns= routes=ord(::->cs@71:44)
+73:45-73:46  type  'T' -> T@73:17 in=CS@73:66
+73:52-73:57  expr  'value' -> (dependent) q=specifier:73:33 in=CS@73:66 dep-lookup=type-member
+73:52-73:57  expr  'value' -> IC<unsigned int, 1>::value@13:56 spec=CS@73:66 routes=member(IC<unsigned int, 1>@13:32->IC<unsigned int, 1>::value@13:56)
+73:52-73:57  expr  'value' -> IC<unsigned int, 4>::value@13:56 spec=CS@73:66 routes=member(IC<unsigned int, 4>@13:32->IC<unsigned int, 4>::value@13:56)
+73:52-73:57  expr  'value' -> IC<unsigned int, 1>::value@13:56 key=default:CS@73:66<char>#1 routes=member(IC<unsigned int, 1>@13:32->IC<unsigned int, 1>::value@13:56)
+73:52-73:57  expr  'value' -> IC<unsigned int, 4>::value@13:56 key=default:CS@73:66<int>#1 routes=member(IC<unsigned int, 4>@13:32->IC<unsigned int, 4>::value@13:56)
+73:84-73:85  expr  'V' -> V@73:29 in=CS@73:66
+73:71-73:73  base  'IC' -> IC@13:32 in=CS@73:66
+74:38-74:40  expr  'ct' -> (dependent) in=CT@74:62 def=1+adl
+74:38-74:40  expr  'ct' def=ct@72:48
+74:38-74:40  expr  'ct' -> ct<char>@72:48 found=ct@72:48 spec=CT@74:62 adl-ns= routes=ord(::->ct@72:48)
+74:38-74:40  expr  'ct' -> ct<int>@72:48 found=ct@72:48 spec=CT@74:62 adl-ns= routes=ord(::->ct@72:48)
+74:38-74:40  expr  'ct' -> ct<char>@72:48 found=ct@72:48 key=default:CT@74:62<char>#1 adl-ns= routes=ord(::->ct@72:48)
+74:38-74:40  expr  'ct' -> ct<int>@72:48 found=ct@72:48 key=default:CT@74:62<int>#1 adl-ns= routes=ord(::->ct@72:48)
+74:41-74:42  type  'T' -> T@74:17 in=CT@74:62
+74:48-74:53  expr  'value' -> (dependent) q=specifier:74:29 in=CT@74:62 dep-lookup=type-member
+74:48-74:53  expr  'value' -> IC<bool, false>::value@13:56 spec=CT@74:62 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+74:48-74:53  expr  'value' -> IC<bool, true>::value@13:56 spec=CT@74:62 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+74:48-74:53  expr  'value' -> IC<bool, false>::value@13:56 key=default:CT@74:62<char>#1 routes=member(IC<bool, false>@13:32->IC<bool, false>::value@13:56)
+74:48-74:53  expr  'value' -> IC<bool, true>::value@13:56 key=default:CT@74:62<int>#1 routes=member(IC<bool, true>@13:32->IC<bool, true>::value@13:56)
+74:76-74:77  expr  'V' -> V@74:25 in=CT@74:62
+74:67-74:69  base  'IC' -> IC@13:32 in=CT@74:62
+75:15-75:17  nns  'CS' -> CS@73:66 in=static_assert@75:1
+75:24-75:29  expr  'value' -> IC<unsigned int, 4>::value@13:56 q=75:15 in=static_assert@75:1
+75:38-75:40  nns  'CS' -> CS@73:66 in=static_assert@75:1
+75:48-75:53  expr  'value' -> IC<unsigned int, 1>::value@13:56 q=75:38 in=static_assert@75:1
+76:15-76:17  nns  'CT' -> CT@74:62 in=static_assert@76:1
+76:24-76:29  expr  'value' -> IC<bool, true>::value@13:56 q=76:15 in=static_assert@76:1
+76:34-76:36  nns  'CT' -> CT@74:62 in=static_assert@76:1
+76:44-76:49  expr  'value' -> IC<bool, false>::value@13:56 q=76:34 in=static_assert@76:1
+keys  key=alias:A@54:26<int> rows=2 unaccounted=1
+keys  key=alias:A@54:26<int> place=written:nns@64:15
+keys  key=alias:A@54:26<int> root[0]=IC<bool, decltype(rn(int{}))::value>
+keys  key=alias:A@54:26<int> unaccounted-misses=1
+keys  key=alias:A@54:26<long> rows=2 unaccounted=1
+keys  key=alias:A@54:26<long> place=written:nns@64:33
+keys  key=alias:A@54:26<long> root[0]=IC<bool, decltype(rn(long{}))::value>
+keys  key=alias:A@54:26<long> unaccounted-misses=1
+keys  key=default:CS@73:66<char>#1 rows=2 unaccounted=0
+keys  key=default:CS@73:66<char>#1 place=written:nns@75:38
+keys  key=default:CS@73:66<char>#1 root[0]=1
+keys  key=default:CS@73:66<int>#1 rows=2 unaccounted=0
+keys  key=default:CS@73:66<int>#1 place=written:nns@75:15
+keys  key=default:CS@73:66<int>#1 root[0]=4
+keys  key=default:CT@74:62<char>#1 rows=2 unaccounted=0
+keys  key=default:CT@74:62<char>#1 place=written:nns@76:34
+keys  key=default:CT@74:62<char>#1 root[0]=false
+keys  key=default:CT@74:62<int>#1 rows=2 unaccounted=0
+keys  key=default:CT@74:62<int>#1 place=written:nns@76:15
+keys  key=default:CT@74:62<int>#1 root[0]=true
+keys  key=default:NE@50:64<int>#1 rows=2 unaccounted=1
+keys  key=default:NE@50:64<int>#1 place=written:nns@51:15
+keys  key=default:NE@50:64<int>#1 root[0]=true
+keys  key=default:NE@50:64<int>#1 unaccounted-misses=1
+keys  key=default:NE@50:64<long>#1 rows=2 unaccounted=1
+keys  key=default:NE@50:64<long>#1 place=written:nns@51:34
+keys  key=default:NE@50:64<long>#1 root[0]=false
+keys  key=default:NE@50:64<long>#1 unaccounted-misses=1
+keys  key=default:PN@41:62<int>#1 rows=2 unaccounted=1
+keys  key=default:PN@41:62<int>#1 place=written:nns@44:15
+keys  key=default:PN@41:62<int>#1 root[0]=true
+keys  key=default:PN@41:62<int>#1 unaccounted-misses=1
+keys  key=default:PN@41:62<long>#1 rows=2 unaccounted=1
+keys  key=default:PN@41:62<long>#1 place=written:nns@44:33
+keys  key=default:PN@41:62<long>#1 root[0]=true
+keys  key=default:PN@41:62<long>#1 unaccounted-misses=1
+keys  key=default:PS@42:62<int>#1 rows=2 unaccounted=1
+keys  key=default:PS@42:62<int>#1 place=written:nns@45:15
+keys  key=default:PS@42:62<int>#1 root[0]=true
+keys  key=default:PS@42:62<int>#1 unaccounted-misses=1
+keys  key=default:PS@42:62<long>#1 rows=2 unaccounted=1
+keys  key=default:PS@42:62<long>#1 place=written:nns@45:33
+keys  key=default:PS@42:62<long>#1 root[0]=true
+keys  key=default:PS@42:62<long>#1 unaccounted-misses=1
+keys  key=default:PT@43:62<No>#1 rows=2 unaccounted=0
+keys  key=default:PT@43:62<No>#1 place=written:nns@46:33
+keys  key=default:PT@43:62<No>#1 root[0]=true
+keys  key=default:PT@43:62<Yes>#1 rows=2 unaccounted=0
+keys  key=default:PT@43:62<Yes>#1 place=written:nns@46:15
+keys  key=default:PT@43:62<Yes>#1 root[0]=true
+keys  key=default:RN@30:62<int>#1 rows=2 unaccounted=1
+keys  key=default:RN@30:62<int>#1 place=written:nns@33:15
+keys  key=default:RN@30:62<int>#1 place=unplaced reason=class-definition
+keys  key=default:RN@30:62<int>#1 root[0]=true
+keys  key=default:RN@30:62<int>#1 unaccounted-misses=1
+keys  key=default:RN@30:62<long>#1 rows=2 unaccounted=1
+keys  key=default:RN@30:62<long>#1 place=written:nns@33:34
+keys  key=default:RN@30:62<long>#1 place=unplaced reason=class-definition
+keys  key=default:RN@30:62<long>#1 root[0]=false
+keys  key=default:RN@30:62<long>#1 unaccounted-misses=1
+keys  key=default:RS@31:66<int>#1 rows=2 unaccounted=1
+keys  key=default:RS@31:66<int>#1 place=written:nns@34:15
+keys  key=default:RS@31:66<int>#1 root[0]=1
+keys  key=default:RS@31:66<int>#1 unaccounted-misses=1
+keys  key=default:RS@31:66<long>#1 rows=2 unaccounted=1
+keys  key=default:RS@31:66<long>#1 place=written:nns@34:38
+keys  key=default:RS@31:66<long>#1 root[0]=1
+keys  key=default:RS@31:66<long>#1 unaccounted-misses=1
+keys  key=default:RT@32:62<No>#1 rows=2 unaccounted=0
+keys  key=default:RT@32:62<No>#1 place=written:nns@35:34
+keys  key=default:RT@32:62<No>#1 root[0]=false
+keys  key=default:RT@32:62<Yes>#1 rows=2 unaccounted=0
+keys  key=default:RT@32:62<Yes>#1 place=written:nns@35:15
+keys  key=default:RT@32:62<Yes>#1 root[0]=true
+keys  key=nttp-type:N@55:70<int>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@55:70<int>#1 place=written:nns@65:15
+keys  key=nttp-type:N@55:70<int>#1 root[0]=IC<bool, decltype(rn(int{}))::value>
+keys  key=nttp-type:N@55:70<int>#1 unaccounted-misses=1
+keys  key=nttp-type:N@55:70<long>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@55:70<long>#1 place=written:nns@65:33
+keys  key=nttp-type:N@55:70<long>#1 root[0]=IC<bool, decltype(rn(long{}))::value>
+keys  key=nttp-type:N@55:70<long>#1 unaccounted-misses=1
+keys  key=partial:P@61:27<int, void> rows=3 unaccounted=1
+keys  key=partial:P@61:27<int, void> place=written:nns@66:15
+keys  key=partial:P@61:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@61:27<int, void> root[0]=int
+keys  key=partial:P@61:27<int, void> root[1]=typename En<decltype(rn(int{}))::value>::type
+keys  key=partial:P@61:27<int, void> unaccounted-misses=1
+keys  key=partial:P@61:27<long, void> rows=3 unaccounted=1 failed
+keys  key=partial:P@61:27<long, void> fail=sema_typename_nested_not_found at=61:71
+keys  key=partial:P@61:27<long, void> place=written:nns@66:33
+keys  key=partial:P@61:27<long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@61:27<long, void> root[0]=long
+keys  key=partial:P@61:27<long, void> root[1]=failed
+keys  key=partial:P@61:27<long, void> unaccounted-misses=1
+keys  key=sat:C@62:28<int> rows=2 unaccounted=1
+keys  key=sat:C@62:28<int> place=written:concept@67:15
+keys  key=sat:C@62:28<int> root[0]=decltype(rn(int{}))::value
+keys  key=sat:C@62:28<int> unaccounted-misses=1
+keys  key=sat:C@62:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:C@62:28<long> place=written:concept@67:26
+keys  key=sat:C@62:28<long> root[0]=decltype(rn(long{}))::value
+keys  key=sat:C@62:28<long> unaccounted-misses=1
+token-less  28:47  builtin-conversion -> (builtin) in=rs@28:25 spec=rs<int>@28:25 how=builtin
+token-less  28:47  builtin-conversion -> (builtin) in=rs@28:25 spec=rs<long>@28:25 how=builtin
+token-less  34:33  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin
+token-less  34:57  builtin-conversion -> (builtin) in=static_assert@34:1 how=builtin
+token-less  38:72  builtin-conversion -> (builtin) in=pn@38:35 spec=pn<int>@38:35 how=builtin
+token-less  38:72  builtin-conversion -> (builtin) in=pn@38:35 spec=pn<long>@38:35 how=builtin
+token-less  39:54  builtin-conversion -> (builtin) in=ps@39:35 spec=ps<int>@39:35 how=builtin
+token-less  39:54  builtin-conversion -> (builtin) in=ps@39:35 spec=ps<long>@39:35 how=builtin
+token-less  39:72  builtin-conversion -> (builtin) in=ps@39:35 spec=ps<int>@39:35 how=builtin
+token-less  39:72  builtin-conversion -> (builtin) in=ps@39:35 spec=ps<long>@39:35 how=builtin
+token-less  40:82  builtin-conversion -> (builtin) in=pt@40:35 spec=pt<No>@40:35 how=builtin
+token-less  40:82  builtin-conversion -> (builtin) in=pt@40:35 spec=pt<Yes>@40:35 how=builtin
+token-less  71:33  builtin-conversion -> (builtin) in=cs@71:44 spec=cs<char>@71:44 how=builtin
+token-less  71:33  builtin-conversion -> (builtin) in=cs@71:44 spec=cs<int>@71:44 how=builtin
+token-less  75:33  builtin-conversion -> (builtin) in=static_assert@75:1 how=builtin
+token-less  75:57  builtin-conversion -> (builtin) in=static_assert@75:1 how=builtin

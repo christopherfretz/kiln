@@ -480,7 +480,7 @@ impl Sema<'_, '_> {
         // `#pragma pack` where the block is does not apply.
         let pack = std::mem::take(&mut self.ambient_mut().pack);
         let saved = self.ctx;
-        self.act_on_start_record_definition(r);
+        self.start_synthesized_record_definition(r);
         for d in &specs {
             let annots = oven.dms_annots(d.annots).to_vec();
             self.inject_field(r, d, &annots, loc, block);

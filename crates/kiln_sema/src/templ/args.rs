@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
     /// The parameter that supplies the default, including defaults inherited
     /// from an earlier redeclaration. Its written `=` bounds occurrences,
     /// and its region describes the default of an instantiated member.
-    fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
+    pub(crate) fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
         let ast = &self.ast;
@@ -1186,9 +1186,8 @@ impl Sema<'_, '_> {
             (DeclKind::NonTypeTemplateParm, ArgView::Expr { expr, .. }) => {
                 self.convert_nttp_arg(tmpl, depth, p, expr, at, prior)
             }
-            (DeclKind::NonTypeTemplateParm, ArgView::Value { value, .. }) => {
-                self.note_reflection_arg_key(value, at)?;
-                Ok(a)
+            (DeclKind::NonTypeTemplateParm, ArgView::Value { ty, value }) => {
+                self.check_value_nttp_arg(p, ty, value, at, a)
             }
             (DeclKind::NonTypeTemplateParm, _) => {
                 let d = self.diag(DiagId::sema_template_arg_must_be_expr, at);
@@ -2075,6 +2074,18 @@ impl Sema<'_, '_> {
                 return Err(());
             }
         };
+        // If `[over.over]` retargeted an early-resolved function template-id
+        // during conversion, record the rewritten expression so the written
+        // template argument AST agrees with `written_refs` (WP-5027).
+        if resolved_written.is_none() && self.overload_set_of(orig_e).is_some() {
+            let mut rw = c;
+            while self.ast.exprs.get(rw).kind() == kiln_ast::expr::ExprKind::ImplicitCastExpr {
+                rw = self.ast.exprs.operand(rw);
+            }
+            if rw != orig_e {
+                resolved_written = Some(rw);
+            }
+        }
         // After a user-defined conversion the standard conversion that
         // follows it narrows from the conversion function's result
         // (`Z<CI{}>` with `operator int` to `bool`; clang
@@ -2122,6 +2133,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(v) = self.defining_class_member_ptr(c, pty) {
+            if self.invalid_immediate_template_arg(v, false, at) {
+                return Err(());
+            }
             if let Some(rw) = resolved_written {
                 self.note_resolved_nttp_expr(orig_e, rw);
             }
@@ -2215,6 +2229,117 @@ impl Sema<'_, '_> {
             .arg(what);
         self.emit(d);
         true
+    }
+
+    fn check_value_nttp_arg(
+        &mut self,
+        p: DeclId,
+        ty: QualType,
+        value: kiln_ast::ids::ConstValueId,
+        at: Loc,
+        a: TemplateArg,
+    ) -> Result<TemplateArg, ()> {
+        let reference = self.ast.types.is_reference(ty)
+            || self.ast.decls.get(p).ty().is_some_and(|q| self.ast.types.is_reference(q));
+        if self.invalid_immediate_template_arg(value, reference, at) {
+            return Err(());
+        }
+        self.note_reflection_arg_key(value, at)?;
+        Ok(a)
+    }
+
+    /// [expr.const]/13-14 before P4101R1: a non-type template argument value
+    /// (scalar pointer, reference, member pointer, or an aggregate holding one
+    /// at any depth) must not point to, refer to, or name an immediate
+    /// function. Covers fast paths (`defining_class_member_ptr`) and cached
+    /// `ArgView::Value` arguments formed before an immediate-escalating
+    /// specialization was defined.
+    pub(crate) fn invalid_immediate_template_arg(
+        &mut self,
+        v: kiln_ast::ids::ConstValueId,
+        reference: bool,
+        at: Loc,
+    ) -> bool {
+        if self.reflection {
+            return false;
+        }
+        let Some((is_ref, f)) = self.first_immediate_fn_in_const(v, reference, at) else {
+            return false;
+        };
+        let what = if is_ref { "reference" } else { "pointer" };
+        let d = self
+            .diag(DiagId::sema_expr_not_cce, at)
+            .arg("non-type template argument")
+            .note(
+                format!("{what} to a consteval declaration is not a constant expression"),
+                Span::empty(at),
+            )
+            .note("declared here", Span::empty(self.ast.decls.get(f).loc()));
+        self.emit(d);
+        true
+    }
+
+    fn first_immediate_fn_in_const(
+        &mut self,
+        v: kiln_ast::ids::ConstValueId,
+        reference: bool,
+        at: Loc,
+    ) -> Option<(bool, DeclId)> {
+        use kiln_ast::consts::{ConstValue, MemberKind, PtrBase, Scalar};
+        let mut stack = vec![(v, reference)];
+        let mut seen_vals = kiln_source::fx::FxHashSet::default();
+        let mut seen_decls = kiln_source::fx::FxHashSet::default();
+        while let Some((cur, is_ref)) = stack.pop() {
+            match self.ast.consts.get(cur) {
+                ConstValue::Aggregate(_) if !seen_vals.insert(cur) => {}
+                ConstValue::Aggregate(img) => {
+                    let relocs: Vec<_> = img.relocs.iter().map(|r| (r.value, false)).collect();
+                    stack.extend(relocs.into_iter().rev());
+                }
+                ConstValue::Scalar(Scalar::Pointer { ty, base, .. }) => match base {
+                    PtrBase::Function(f) => {
+                        let r = is_ref || self.ast.types.is_reference(ty);
+                        if self.ensure_immediate_fn_checked(f, at) {
+                            return Some((r, f));
+                        }
+                    }
+                    PtrBase::Decl(d) | PtrBase::Temporary(d) => {
+                        if seen_decls.insert(d)
+                            && let Some(ov) = self.ast.object_value(d)
+                        {
+                            stack.push((ov, false));
+                        }
+                    }
+                    PtrBase::Const(cv) => stack.push((cv, false)),
+                    _ => {}
+                },
+                ConstValue::Scalar(Scalar::MemberPtr {
+                    member,
+                    kind: MemberKind::Function,
+                    ..
+                }) => {
+                    if self.ensure_immediate_fn_checked(member, at) {
+                        return Some((false, member));
+                    }
+                }
+                ConstValue::Scalar(_) => {}
+            }
+        }
+        None
+    }
+
+    pub(crate) fn ensure_immediate_fn_checked(&mut self, f: DeclId, at: Loc) -> bool {
+        let may_escalate = self.ast.decls.function(f).is_some_and(|x| {
+            x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::Consteval
+                && !x.spec.escalated()
+                && (x.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Constexpr
+                    || x.spec.defaulted() != kiln_ast::decl::Defaulted::No)
+        });
+        if may_escalate && self.ast.definition(f).is_none() {
+            self.instantiate_function_definition(f, at);
+        }
+        self.is_immediate_fn(f)
+            || self.ast.definition(f).is_some_and(|def| def != f && self.is_immediate_fn(def))
     }
 
     /// Before C++20, the address a pointer or reference argument `v`
@@ -2671,6 +2796,35 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether default argument `def` of parameter `p` of `tmpl` is
+    /// substituted at each use: `(dependent, retargetable)`. A
+    /// non-dependent early-resolved multi-template function template-id
+    /// default whose parameter type is dependent
+    /// (`template<class Sig, Sig P = m<int>>`) can retarget to different
+    /// templates per instantiation, so it needs its own
+    /// `DefaultTemplateArg` substitution / key scope (WP-5027). Neither:
+    /// the default is used as written.
+    pub(crate) fn default_arg_substitution(
+        &self,
+        tmpl: DeclId,
+        p: DeclId,
+        def: TemplateArg,
+    ) -> (bool, bool) {
+        self.default_arg_substitution_with(def, self.default_param_is_dependent(tmpl, p))
+    }
+
+    fn default_arg_substitution_with(&self, def: TemplateArg, param_dep: bool) -> (bool, bool) {
+        let dependent = self
+            .ast
+            .types
+            .arg_flags(def)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        let retargetable = !dependent
+            && param_dep
+            && matches!(def.view(), ArgView::Expr { expr, .. } if self.is_retargetable_template_id(expr));
+        (dependent, retargetable)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -2686,17 +2840,15 @@ impl Sema<'_, '_> {
         checking: Option<Loc>,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
-        let dependent = self
-            .ast
-            .types
-            .arg_flags(def)
-            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        let param_dep = self.default_param_is_dependent(tmpl, p);
+        let (dependent, retargetable_default) = self.default_arg_substitution_with(def, param_dep);
+        let subst_default = dependent || retargetable_default;
         // Errors point into the default argument, as clang's do.
         let at = self.templ.default_locs.get(&p).copied().unwrap_or(loc);
         // Its occurrences are after the `=` of the declaration that wrote
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
-        let source = if dependent { self.written_default_param(tmpl, p) } else { p };
+        let source = if subst_default { self.written_default_param(tmpl, p) } else { p };
         // `templ.default_locs` is filled only while parsing, so a template
         // imported from a module image has no entry: search from the
         // parameter that wrote the default (just before its `=`), not from
@@ -2714,7 +2866,7 @@ impl Sema<'_, '_> {
         let mut saved_first = None;
         let mut attempt_mark = None;
         let mut lambdas = 0;
-        let a = if dependent {
+        let a = if subst_default {
             let so_far = self.ast.types.arg_list(prior);
             let owns_key = matches!(
                 self.kind_of(tmpl),
@@ -2743,7 +2895,7 @@ impl Sema<'_, '_> {
                 // A repeated substitution holds a Skip scope so its rows stay
                 // keyed, its outcome is checked for divergence, and failed
                 // child defaults link to enclosing attempts.
-                if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                if committed || retargetable_default || !refs.is_delegation_trivial(&self.ast, d) {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );
@@ -2764,63 +2916,85 @@ impl Sema<'_, '_> {
                 }
             }
             self.set_frame_args(so_far);
-            let args = self.prior_levels(tmpl, depth, prior);
-            // A declarator error names the parameter, at the default's
-            // innermost written `*`/`[` (clang's `TypeLoc` of the default).
-            let name = self.ast.decls.get(p).name().as_ident().map(|n| (n, self.decl_loc(p)));
-            let chunk = self.inner_chunk_locs.get(&p).copied();
-            // In the template's scope, not the use's (`n::f<int>()`
-            // outside `n`).
-            // A lambda in it is a new closure type at each use, numbered
-            // then in the template's scope (clang 19 and 22: `f() + f()`
-            // calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062).
-            let saved = self.act_on_start_template_param_default();
-            // Its access checks are made in the template's context now,
-            // not delayed to the declaration that uses the default
-            // ([temp.param]/12; clang's `ContextRAII` in
-            // `SubstDefaultTemplateArgument` pushes an undelayed state).
-            let delayed = std::mem::take(&mut self.delayed_access_depth);
-            // A local template's class (a generic lambda's closure type, a
-            // local class): the closure type is created and numbered there
-            // (clang's `ContextRAII(Template->getDeclContext())`: `[]<auto F
-            // = [] {}>() {}` calls `...clIXtlNS_UlvE_EEEEEDav`).
-            let class =
-                self.ast.decls.get(tmpl).ctx().filter(|&c| {
+            let r = if dependent {
+                let args = self.prior_levels(tmpl, depth, prior);
+                // A declarator error names the parameter, at the default's
+                // innermost written `*`/`[` (clang's `TypeLoc` of the default).
+                let name = self.ast.decls.get(p).name().as_ident().map(|n| (n, self.decl_loc(p)));
+                let chunk = self.inner_chunk_locs.get(&p).copied();
+                // In the template's scope, not the use's (`n::f<int>()`
+                // outside `n`).
+                // A lambda in it is a new closure type at each use, numbered
+                // then in the template's scope (clang 19 and 22: `f() + f()`
+                // calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062).
+                let saved = self.act_on_start_template_param_default();
+                // Its access checks are made in the template's context now,
+                // not delayed to the declaration that uses the default
+                // ([temp.param]/12; clang's `ContextRAII` in
+                // `SubstDefaultTemplateArgument` pushes an undelayed state).
+                let delayed = std::mem::take(&mut self.delayed_access_depth);
+                // A local template's class (a generic lambda's closure type, a
+                // local class): the closure type is created and numbered there
+                // (clang's `ContextRAII(Template->getDeclContext())`: `[]<auto F
+                // = [] {}>() {}` calls `...clIXtlNS_UlvE_EEEEEDav`).
+                let class = self.ast.decls.get(tmpl).ctx().filter(|&c| {
                     self.kind_of(c) == DeclKind::CXXRecord && self.decl_in_local_scope(c)
                 });
-            let r = self
-                .in_template_context(tmpl, |s| {
-                    let outer = class.map(|c| std::mem::replace(&mut s.ctx, c));
-                    let mut sub = Substituter::new(s, &args);
-                    sub.declarator_name = name;
-                    sub.chunk_loc = chunk;
-                    // Written after the parameter's name, from its `=`
-                    // when that was recorded (spec/sema-templates.md §5.8).
-                    let scope = WrittenScope { anchor: at, ..WrittenScope::expansion(written_at) };
-                    let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
-                    if let Some(c) = outer {
-                        s.ctx = c;
-                    }
-                    r
-                })
-                .map_err(|_| ());
-            self.delayed_access_depth = delayed;
-            self.act_on_end_template_param_default(saved);
+                let r = self
+                    .in_template_context(tmpl, |s| {
+                        let outer = class.map(|c| std::mem::replace(&mut s.ctx, c));
+                        let mut sub = Substituter::new(s, &args);
+                        sub.declarator_name = name;
+                        sub.chunk_loc = chunk;
+                        // Written after the parameter's name, from its `=`
+                        // when that was recorded (spec/sema-templates.md §5.8).
+                        let scope =
+                            WrittenScope { anchor: at, ..WrittenScope::expansion(written_at) };
+                        let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
+                        if let Some(c) = outer {
+                            s.ctx = c;
+                        }
+                        r
+                    })
+                    .map_err(|_| ());
+                self.delayed_access_depth = delayed;
+                self.act_on_end_template_param_default(saved);
+                r
+            } else {
+                Ok(def)
+            };
             if checking.is_none() {
                 let r = r.and_then(|a| {
                     let cap_expr = match a.view() {
                         ArgView::Expr { expr, .. } => Some(expr),
                         _ => None,
                     };
+                    let mut armed_spec = None;
                     if let Some(expr) = cap_expr {
+                        let orig_p = self.written_default_param(tmpl, p);
+                        armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
                         let inst_depth = self.inst.stack.len();
                         self.nttp_resolve
                             .capture
-                            .push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+                            .push(crate::templ::NttpCapture::for_expr(expr, inst_depth, false));
                     }
                     let res = self.check_template_arg(tmpl, depth, p, a, at, prior);
-                    if cap_expr.is_some() {
-                        let _ = self.nttp_resolve.capture.pop();
+                    if let Some(u) = armed_spec {
+                        let _ = self.ast.written_refs.take_spec_outcome(u);
+                    }
+                    let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
+                    if retargetable_default {
+                        if let Some(cap) = popped_cap.as_ref()
+                            && !cap.refs.is_empty()
+                        {
+                            for &(x, d, found, naming) in &cap.refs {
+                                self.note_retargetable_default_resolved(x, d, found, naming);
+                            }
+                        } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                            && let Some(expr) = cap_expr
+                        {
+                            self.note_retargetable_default_spec(expr);
+                        }
                     }
                     res
                 });
@@ -2863,7 +3037,6 @@ impl Sema<'_, '_> {
         } else {
             def
         };
-        let param_dep = self.default_param_is_dependent(tmpl, p);
         // Always capture when checking an expression default so resolved-expr
         // entries never leak into `resolved_exprs` (and dependent defaults
         // never patch the pattern's `written_refs` row).
@@ -2892,11 +3065,35 @@ impl Sema<'_, '_> {
             ArgView::Expr { expr, .. } => Some(expr),
             _ => None,
         };
+        let mut armed_spec = None;
         if let Some(expr) = cap_expr {
+            let orig_p = self.written_default_param(tmpl, p);
+            armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
             let inst_depth = self.inst.stack.len();
-            self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+            self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(
+                expr,
+                inst_depth,
+                !subst_default,
+            ));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
+        if let Some(u) = armed_spec {
+            let _ = self.ast.written_refs.take_spec_outcome(u);
+        }
+        let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
+        if retargetable_default {
+            if let Some(cap) = popped_cap.as_ref()
+                && !cap.refs.is_empty()
+            {
+                for &(x, d, found, naming) in &cap.refs {
+                    self.note_retargetable_default_resolved(x, d, found, naming);
+                }
+            } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                && let Some(expr) = cap_expr
+            {
+                self.note_retargetable_default_spec(expr);
+            }
+        }
         if checking.is_some() {
             self.pop_inst_frame();
         }
@@ -2913,10 +3110,9 @@ impl Sema<'_, '_> {
             lambdas,
             false,
         );
-        if cap_expr.is_some()
-            && let Some(cap) = self.nttp_resolve.capture.pop()
+        if let Some(cap) = popped_cap
             && r.is_ok()
-            && !dependent
+            && !subst_default
             && !param_dep
         {
             // Keep `TemplateTables::defaults` as the written
@@ -2924,9 +3120,24 @@ impl Sema<'_, '_> {
             // independent of use order), and patch only `written_refs`.
             for (x, d, found, _) in cap.refs {
                 if self.ast.instantiated_from(tmpl).is_none()
-                    || self.ast.instantiated_from(d).is_none()
+                    || self.ast.instantiated_from(self.winner_lookup_key(d)).is_none()
                 {
                     self.resolve_pending_written_ref(x, d, found);
+                }
+            }
+            for (early, to) in cap.repoints {
+                let early_peeled = self.written_target_peeled(early);
+                if self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
+                    self.repoint_written_spec(early, to);
+                } else {
+                    self.repoint_primary_written_name(early, to, true);
+                }
+            }
+            for e in cap.confirms {
+                let early = self.addr_operand(e);
+                let early_peeled = self.written_target_peeled(early);
+                if !self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
+                    self.confirm_primary_written_template_id_routes(e);
                 }
             }
         }

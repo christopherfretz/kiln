@@ -1,0 +1,145 @@
+9:20-9:21  type  'T' -> T@9:17 in=declval@9:24
+11:43-11:44  type  'T' -> T@11:17 in=enable_if@11:27
+11:27-11:36  spec-target  'enable_if' -> enable_if@10:42 in=enable_if@11:27
+12:16-12:17  type  'T' -> T@11:17 in=enable_if::type@12:9
+14:58-14:59  expr  'B' -> B@14:16 in=enable_if_t@14:25
+14:48-14:57  nns  'enable_if' -> enable_if@10:42 in=enable_if_t@14:25
+14:62-14:66  type  'type' -> (dependent) q=14:48 in=enable_if_t@14:25 dep-lookup=type-member
+14:62-14:66  type  'type' -> enable_if<true>::type@12:9 spec=enable_if_t@14:25
+18:20-18:27  spec-target  'is_void' -> is_void@15:27 in=is_void@18:20
+29:37-29:38  expr  'x' -> x@29:25 in=Traits::helper@29:14
+35:51-35:54  type  'Ret' -> Ret@35:17 in=FnRef@35:45
+35:55-35:61  type  'Params' -> Params@35:31 in=(anonymous)@35:64
+35:45-35:50  spec-target  'FnRef' -> FnRef@34:27 in=FnRef@35:45
+38:9-38:17  type  'Callable' -> Callable@37:19 in=(anonymous)@38:20
+40:21-40:24  type  'Ret' -> Ret@35:17 in=(anonymous)@42:43
+40:13-40:20  nns  'is_void' -> is_void@15:27 in=(anonymous)@42:43
+40:27-40:32  expr  'value' -> (dependent) q=40:13 in=(anonymous)@42:43 dep-lookup=type-member
+40:27-40:32  expr  'value' -> is_void<int>::value@16:25 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3
+40:27-40:32  expr  'value' -> is_void<int>::value@16:25 spec=FnRef<int ()>@35:45
+40:27-40:32  expr  'value' -> is_void<int>::value@16:25 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3
+40:27-40:32  expr  'value' -> is_void<int>::value@16:25 spec=FnRef<int (int)>@35:45
+40:27-40:32  expr  'value' -> is_void<void>::value@19:25 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3
+40:27-40:32  expr  'value' -> is_void<void>::value@19:25 spec=FnRef<void ()>@35:45
+41:45-41:53  type  'Callable' -> Callable@37:19 in=(anonymous)@42:43
+41:37-41:44  expr  'declval' -> (dependent) in=(anonymous)@42:43 def=1+adl
+41:37-41:44  expr  'declval' def=declval@9:24
+41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@9:24 found=declval@9:24 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
+41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@9:24 found=declval@9:24 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
+41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@9:24 found=declval@9:24 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
+41:65-41:71  type  'Params' -> Params@35:31 in=(anonymous)@42:43
+41:57-41:64  expr  'declval' -> (dependent) in=(anonymous)@42:43 def=1+adl
+41:57-41:64  expr  'declval' def=declval@9:24
+41:57-41:64  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
+41:57-41:64  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=FnRef<int (int)>@35:45 adl-ns= routes=ord(::->declval@9:24)
+41:56-41:57  operator  '(' -> (dependent) close=41:77 in=(anonymous)@42:43 search=operator():per-instantiation(member,conversions)
+41:56-41:57  operator  '(' -> exercise()::(lambda)::operator()@66:20 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3 how=member routes=none search=operator():member+conversions
+41:56-41:57  operator  '(' -> exercise()::(lambda)::operator()@67:19 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3 how=member routes=none search=operator():member+conversions
+41:56-41:57  operator  '(' -> exercise()::(lambda)::operator()@68:18 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 how=member routes=none search=operator():member+conversions
+42:28-42:31  type  'Ret' -> Ret@35:17 in=(anonymous)@42:43
+41:13-41:27  nns  'is_convertible' -> is_convertible@21:40 in=(anonymous)@42:43
+42:34-42:39  expr  'value' -> (dependent) q=41:13 in=(anonymous)@42:43 dep-lookup=type-member
+42:34-42:39  expr  'value' -> is_convertible<int, int>::value@22:25 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3
+42:34-42:39  expr  'value' -> is_convertible<int, int>::value@22:25 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3
+42:34-42:39  expr  'value' -> is_convertible<void, void>::value@22:25 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3
+40:33-40:35  operator  '||' -> (dependent) in=(anonymous)@42:43 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
+40:33-40:35  operator  '||' -> (builtin) spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3 how=builtin routes=none
+40:33-40:35  operator  '||' -> (builtin) spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 how=builtin routes=none
+40:33-40:35  operator  '||' -> (builtin) spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3 how=builtin routes=none
+39:9-39:20  template  'enable_if_t' -> enable_if_t@14:25 in=(anonymous)@42:43
+47:16-47:17  type  'T' -> T@46:17 in=PackOps@47:8
+47:19-47:22  type  'Ret' -> Ret@46:26 in=PackOps@47:8
+47:23-47:29  type  'Params' -> Params@46:40 in=(anonymous)@47:32
+47:8-47:15  spec-target  'PackOps' -> PackOps@45:37 in=PackOps@47:8
+48:31-48:32  nns  'T' -> T@46:17 in=PackOps::items@48:49
+48:34-48:35  type  'X' -> (dependent) q=48:31 in=PackOps::items@48:49 dep-lookup=type-member
+48:34-48:35  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>@47:8
+48:37-48:43  type  'Params' -> Params@46:40 in=PackOps::items@48:49
+48:13-48:21  template  'pair_box' -> pair_box@25:36 in=PackOps::items@48:49
+48:3-48:12  template  'pack_list' -> pack_list@24:31 in=PackOps::items@48:49
+52:7-52:15  type  'Callable' -> Callable@50:19 in=(anonymous)@52:18
+53:43-53:51  type  'Callable' -> Callable@50:19 in=(anonymous)@55:24
+53:35-53:42  expr  'declval' -> (dependent) in=(anonymous)@55:24 def=1+adl
+53:35-53:42  expr  'declval' def=declval@9:24
+53:35-53:42  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@9:24 found=declval@9:24 spec=PackOps<Traits, void ()>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
+53:35-53:42  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
+54:23-54:24  nns  'T' -> T@46:17 in=(anonymous)@55:24
+54:26-54:32  expr  'helper' -> (dependent) q=54:23 in=(anonymous)@55:24 dep-lookup=type-member
+54:26-54:32  expr  'helper' -> Traits::helper@29:14 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8
+54:26-54:32  expr  'helper' -> Traits::helper@29:14 spec=PackOps<Traits, void (int)>@47:8
+54:54-54:55  nns  'T' -> T@46:17 in=(anonymous)@55:24
+54:57-54:58  type  'X' -> (dependent) q=54:54 in=(anonymous)@55:24 dep-lookup=type-member
+54:57-54:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8
+54:57-54:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>@47:8
+54:68-54:74  type  'Params' -> Params@46:40 in=(anonymous)@55:24
+54:60-54:67  expr  'declval' -> (dependent) in=(anonymous)@55:24 def=1+adl
+54:60-54:67  expr  'declval' def=declval@9:24
+54:60-54:67  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
+54:60-54:67  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>@47:8 adl-ns= routes=ord(::->declval@9:24)
+53:54-53:55  operator  '(' -> (dependent) close=54:82 in=(anonymous)@55:24 search=operator():per-instantiation(member,conversions)
+53:54-53:55  operator  '(' -> exercise()::(lambda)::operator()@67:19 spec=PackOps<Traits, void ()>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@51:8 how=member routes=none search=operator():member+conversions
+53:54-53:55  operator  '(' -> exercise()::(lambda)::operator()@68:18 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 how=member routes=none search=operator():member+conversions
+53:7-53:18  template  'enable_if_t' -> enable_if_t@14:25 in=(anonymous)@55:24
+59:7-59:8  type  'U' -> U@57:19 in=(anonymous)@59:8
+60:20-60:21  nns  'T' -> T@46:17 in=(anonymous)@62:49
+60:23-60:27  expr  'init' -> (dependent) q=60:20 in=(anonymous)@62:49 dep-lookup=type-member
+60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void ()>::fold_pack<int>@58:8
+60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void ()>@47:8
+60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
+60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void (int)>@47:8
+61:20-61:21  nns  'T' -> T@46:17 in=(anonymous)@62:49
+61:23-61:25  expr  'ok' -> (dependent) q=61:20 in=(anonymous)@62:49 dep-lookup=type-member
+61:23-61:25  expr  'ok' -> Traits::ok@30:25 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
+61:23-61:25  expr  'ok' -> Traits::ok@30:25 spec=PackOps<Traits, void (int)>@47:8
+61:54-61:55  nns  'T' -> T@46:17 in=(anonymous)@62:49
+61:57-61:58  type  'X' -> (dependent) q=61:54 in=(anonymous)@62:49 dep-lookup=type-member
+61:57-61:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
+61:57-61:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>@47:8
+62:32-62:38  type  'Params' -> Params@46:40 in=(anonymous)@62:49
+62:24-62:31  expr  'declval' -> (dependent) in=(anonymous)@62:49 def=1+adl
+62:24-62:31  expr  'declval' def=declval@9:24
+62:24-62:31  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8 adl-ns= routes=ord(::->declval@9:24)
+62:24-62:31  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>@47:8 adl-ns= routes=ord(::->declval@9:24)
+60:30-60:32  operator  '&&' -> (dependent) in=(anonymous)@62:49 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+60:30-60:32  operator  '&&' -> (builtin) spec=PackOps<Traits, void ()>::fold_pack<int>@58:8 how=builtin
+60:30-60:32  operator  '&&' -> (builtin) spec=PackOps<Traits, void ()>@47:8 how=builtin
+60:30-60:32  operator  '&&' -> (builtin) spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8 how=builtin routes=none
+60:30-60:32  operator  '&&' -> (builtin) spec=PackOps<Traits, void (int)>@47:8 how=builtin routes=none
+60:37-60:39  operator  '&&' -> (dependent) in=(anonymous)@62:49 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
+60:37-60:39  operator  '&&' -> (builtin) spec=PackOps<Traits, void ()>::fold_pack<int>@58:8 how=builtin
+60:37-60:39  operator  '&&' -> (builtin) spec=PackOps<Traits, void ()>@47:8 how=builtin
+60:37-60:39  operator  '&&' -> (builtin) spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8 how=builtin routes=none
+60:37-60:39  operator  '&&' -> (builtin) spec=PackOps<Traits, void (int)>@47:8 how=builtin routes=none
+60:7-60:18  template  'enable_if_t' -> enable_if_t@14:25 in=(anonymous)@62:49
+68:37-68:38  expr  'x' -> x@68:25 in=exercise()::(lambda)::operator()@68:18
+70:3-70:8  template  'FnRef' -> FnRef@34:27 in=r0@70:17
+70:20-70:29  expr  'zero_void' -> zero_void@66:8 in=r0@70:17
+71:3-71:8  template  'FnRef' -> FnRef@34:27 in=r1@71:16
+71:19-71:27  expr  'zero_int' -> zero_int@67:8 in=r1@71:16
+72:3-72:8  template  'FnRef' -> FnRef@34:27 in=r2@72:19
+72:22-72:29  expr  'one_int' -> one_int@68:8 in=r2@72:19
+73:9-73:11  expr  'r0' -> r0@70:17 in=exercise@65:6
+74:9-74:11  expr  'r1' -> r1@71:16 in=exercise@65:6
+75:9-75:11  expr  'r2' -> r2@72:19 in=exercise@65:6
+77:11-77:17  type  'Traits' -> Traits@27:8 in=p0@77:27
+77:3-77:10  template  'PackOps' -> PackOps@45:37 in=p0@77:27
+78:3-78:5  expr  'p0' -> p0@77:27 in=exercise@65:6
+78:6-78:15  member  'call_pack' -> PackOps<Traits, void ()>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@51:8 found=PackOps<Traits, void ()>::call_pack@51:8 in=exercise@65:6
+78:16-78:24  expr  'zero_int' -> zero_int@67:8 in=exercise@65:6
+79:3-79:5  expr  'p0' -> p0@77:27 in=exercise@65:6
+79:6-79:15  member  'fold_pack' -> PackOps<Traits, void ()>::fold_pack<int>@58:8 found=PackOps<Traits, void ()>::fold_pack@58:8 in=exercise@65:6
+81:11-81:17  type  'Traits' -> Traits@27:8 in=p1@81:30
+81:3-81:10  template  'PackOps' -> PackOps@45:37 in=p1@81:30
+82:3-82:5  expr  'p1' -> p1@81:30 in=exercise@65:6
+82:6-82:15  member  'call_pack' -> PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 found=PackOps<Traits, void (int)>::call_pack@51:8 in=exercise@65:6
+82:16-82:23  expr  'one_int' -> one_int@68:8 in=exercise@65:6
+83:3-83:5  expr  'p1' -> p1@81:30 in=exercise@65:6
+83:6-83:15  member  'fold_pack' -> PackOps<Traits, void (int)>::fold_pack<int>@58:8 found=PackOps<Traits, void (int)>::fold_pack@58:8 in=exercise@65:6
+token-less  42:45  builtin-conversion -> (builtin) in=FnRef::FnRef@38:3 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3 how=builtin
+token-less  42:45  builtin-conversion -> (builtin) in=FnRef::FnRef@38:3 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 how=builtin
+token-less  42:45  builtin-conversion -> (builtin) in=FnRef::FnRef@38:3 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3 how=builtin
+token-less  55:19  builtin-conversion -> (builtin) in=(anonymous)@55:24 how=builtin
+token-less  55:26  builtin-conversion -> (builtin) in=PackOps::call_pack@51:8 spec=PackOps<Traits, void ()>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@51:8 how=builtin
+token-less  55:26  builtin-conversion -> (builtin) in=PackOps::call_pack@51:8 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 how=builtin
+token-less  62:51  builtin-conversion -> (builtin) in=PackOps::fold_pack@58:8 spec=PackOps<Traits, void ()>::fold_pack<int>@58:8 how=builtin
+token-less  62:51  builtin-conversion -> (builtin) in=PackOps::fold_pack@58:8 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8 how=builtin

@@ -32,7 +32,7 @@ pub mod member;
 pub mod nttp;
 pub mod order;
 pub mod pack;
-mod pack_empty;
+pub(crate) mod pack_empty;
 pub mod pending;
 pub mod report;
 pub mod spec;
@@ -306,6 +306,15 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
+    /// Parsing the default argument expression of a non-type template
+    /// parameter (`parse_non_type_param`). While set, multi-template
+    /// function template-ids stay `UnresolvedLookupExpr` rather than
+    /// resolving early to a provisional `DeclRefExpr`, keeping
+    /// `TemplateTables::defaults` independent of use order and matching
+    /// clang (WP-5035). Not in a snapshot: transient, false at a snapshot
+    /// point.
+    #[snap(skip)]
+    pub(crate) nttp_default_parse: bool,
     /// The instantiation-stack depth of the innermost alias template frame
     /// whose arguments (or template name) are dependent: the aliased type
     /// it substitutes is still a template pattern, so a lambda-expression
@@ -429,6 +438,18 @@ pub struct TemplState {
     /// a formed invalid declaration, a later deduction's substitution
     /// failure without a reason (WP-1857).
     pub(crate) fn_spec_unformed: kiln_source::fx::FxHashSet<DeclId>,
+    /// Entity extents (class specializations, member classes, variable
+    /// specializations, and function specialization signatures) whose
+    /// completion/declaration raised an extent-accounting charge not held by a
+    /// key of that entity, keyed by first declaration (spec/ast.md §18.14.11,
+    /// WP-5026). Carried in PCH snapshots and module images.
+    pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Functions whose computed implicit or defaulted exception
+    /// specification (a lazy member extent) read a part no written proof
+    /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,
+    /// WP-5033 M3): reading the specification charges. Carried in PCH
+    /// snapshots and module images.
+    pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
@@ -632,8 +653,17 @@ pub(crate) struct NttpCapture {
     /// (e.g. substituting a dependent parameter type) cannot leak into the
     /// enclosing capture frame and patch a dependent pattern row at top level.
     pub(crate) inst_depth: usize,
+    /// When `true`, `[over.over]` template-id repoints and route confirmations
+    /// at `inst_depth` are buffered into `repoints` / `confirms` instead of
+    /// mutating `written_refs` or `spec_repoints` speculatively (WP-5027).
+    pub(crate) capture_repoints: bool,
+    /// Set to `true` when `repoint_written_spec` already recorded a retargeted
+    /// row for a non-dependent default template-id during this check (WP-5027).
+    pub(crate) retargeted_spec: bool,
     pub(crate) refs: Vec<(ExprId, DeclId, Option<DeclId>, Option<DeclId>)>,
     pub(crate) exprs: Vec<(ExprId, ExprId)>,
+    pub(crate) repoints: Vec<(ExprId, ExprId)>,
+    pub(crate) confirms: Vec<ExprId>,
 }
 
 impl NttpResolveScratch {
@@ -645,8 +675,17 @@ impl NttpResolveScratch {
 }
 
 impl NttpCapture {
-    pub(crate) fn for_expr(e: ExprId, inst_depth: usize) -> Self {
-        Self { owned_exprs: vec![e], inst_depth, refs: Vec::new(), exprs: Vec::new() }
+    pub(crate) fn for_expr(e: ExprId, inst_depth: usize, capture_repoints: bool) -> Self {
+        Self {
+            owned_exprs: vec![e],
+            inst_depth,
+            capture_repoints,
+            retargeted_spec: false,
+            refs: Vec::new(),
+            exprs: Vec::new(),
+            repoints: Vec::new(),
+            confirms: Vec::new(),
+        }
     }
 
     pub(crate) fn for_args(ast: &kiln_ast::Ast, args: &[TemplateArg], inst_depth: usize) -> Self {
@@ -661,11 +700,23 @@ impl NttpCapture {
         }
         let mut owned_exprs = Vec::new();
         collect(ast, args, &mut owned_exprs);
-        Self { owned_exprs, inst_depth, refs: Vec::new(), exprs: Vec::new() }
+        Self {
+            owned_exprs,
+            inst_depth,
+            capture_repoints: true,
+            retargeted_spec: false,
+            refs: Vec::new(),
+            exprs: Vec::new(),
+            repoints: Vec::new(),
+            confirms: Vec::new(),
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.refs.is_empty() && self.exprs.is_empty()
+        self.refs.is_empty()
+            && self.exprs.is_empty()
+            && self.repoints.is_empty()
+            && self.confirms.is_empty()
     }
 }
 
@@ -1347,6 +1398,13 @@ impl Sema<'_, '_> {
         self.emit(d);
     }
 
+    /// Sets whether the parser is currently parsing a non-type template
+    /// parameter default argument expression, returning the previous flag
+    /// (WP-5035).
+    pub fn set_parsing_nttp_default(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.templ.nttp_default_parse, on)
+    }
+
     /// The default argument `= arg` of parameter `p`
     /// ([temp.param]/10-12); `eq` is the `=`, `loc` the argument.
     pub fn act_on_template_param_default(
@@ -1430,6 +1488,13 @@ impl Sema<'_, '_> {
             return;
         }
         let _ = self.templ.default_locs.insert(p, loc);
+        if self.kind_of(p) == DeclKind::NonTypeTemplateParm
+            && self.ast.decls.get(p).ty().is_some_and(|t| self.is_instantiation_dependent_type(t))
+            && let ArgView::Expr { expr, .. } = arg.view()
+            && self.is_retargetable_template_id(expr)
+        {
+            self.mark_retargetable_default_dependent(expr);
+        }
         if chunk.is_valid() && matches!(arg.view(), ArgView::Type(_)) {
             self.inner_chunk_locs.insert(p, chunk);
         }
@@ -3167,6 +3232,87 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_subst_region(partial, &spans);
     }
 
+    /// Appends the parse-time `BaseClause` region span of a dependent class
+    /// definition `record` (primary pattern, partial specialization, or member
+    /// class pattern; keys on only; WP-4986).
+    pub fn note_base_clause_region(&mut self, record: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            record,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::BaseClause,
+                index: 0,
+            },
+        );
+    }
+
+    /// Appends the parse-time `VarInit` region span of a dependent static data
+    /// member or variable template initializer `var` (keys on only; WP-4996).
+    pub fn note_var_init_region(&mut self, var: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(var) != DeclKind::Var
+            || self.ast.decls.var(var).is_none_or(|x| x.init.is_none())
+            || !self.ast.decls.get(var).ctx().is_none_or(|c| {
+                matches!(
+                    self.kind_of(c),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                        | DeclKind::CXXRecord
+                )
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            var,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::VarInit,
+                index: 0,
+            },
+        );
+    }
+
+    /// Appends the parse-time `ConstexprBody` region span of a dependent
+    /// `constexpr`/`consteval` non-constructor function definition `f`
+    /// (keys on only; WP-4996).
+    pub fn note_constexpr_body_region(&mut self, f: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(f) == DeclKind::CXXConstructor
+            || !self.ast.decls.function(f).is_some_and(|fd| {
+                fd.body.is_some() && fd.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            f,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::ConstexprBody,
+                index: 0,
+            },
+        );
+    }
+
     /// The function template named `name` (an operator-function-id or
     /// literal-operator-id) that redeclaration lookup in `qualifier` (else the
     /// current scope, including inline namespaces) finds, for an explicit
@@ -3317,6 +3463,12 @@ impl Sema<'_, '_> {
         let Some(cap) = cap else { return };
         for (x, d, found, naming) in cap.refs {
             self.resolve_written_ref(x, d, found, naming);
+        }
+        for (early, to) in cap.repoints {
+            self.repoint_written_name(early, to);
+        }
+        for e in cap.confirms {
+            self.confirm_written_template_id_routes(e);
         }
         for (orig, resolved) in cap.exprs {
             self.note_resolved_nttp_expr(orig, resolved);
