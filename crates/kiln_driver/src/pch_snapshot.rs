@@ -393,9 +393,19 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 299 (WP-4987) carries `subst_inst_caller_events` (the attempt
 /// events each instantiation gave its caller, by entity and reach) in
 /// written references.
-/// Version 300 (WP-4999) turns `subst_inst_caller_events` into a per-entity
+/// Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+/// template specializations whose substituted signature evaluated an
+/// operand no written-reference key row records.
+/// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
+/// flag skipped in snapshots that changes only the schema hash.
+/// Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity
 /// set with `CallerEvent::Inst` links to nested or reused instantiations.
-pub(crate) const FORMAT_VERSION: u32 = 300;
+/// Version 303 (WP-5037) carries `member_default_spec_owners` (the exact
+/// `written_spec_row()` owner of each deferred member-template NTTP default)
+/// in written references.
+/// Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+/// `TemplState::extent_miss` for general entity-extent summary carry.
+pub(crate) const FORMAT_VERSION: u32 = 304;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -3016,7 +3026,9 @@ int g = a + b;
         let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
         assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
         let rec = pp.record().expect("recording is on");
-        assert!(rec.is_complete());
+        // A carried `Full` record is `RESTORED` (WP-5024: the prefix's fate
+        // logs are not carried); its tables are all there.
+        assert_eq!(rec.gaps(), kiln_pp::RecordFlags::RESTORED);
         let restored = query(&sm, rec);
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);

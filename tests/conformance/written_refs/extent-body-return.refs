@@ -1,0 +1,305 @@
+9:20-9:21  type  'T' -> T@9:17 in=IC@9:32
+9:54-9:55  type  'T' -> T@9:17 in=IC::value@9:56
+9:64-9:65  expr  'V' -> V@9:22 in=IC::value@9:56
+10:51-10:52  type  'T' -> T@10:17 in=W::W<T>@10:31
+11:45-11:46  type  'T' -> T@11:17 in=S::a@11:36
+13:38-13:39  type  'T' -> T@13:17 in=(anonymous)@13:39
+13:70-13:71  type  'T' -> T@13:17 in=ret_noexcept@13:25
+13:68-13:69  template  'W' -> W@10:27 in=ret_noexcept@13:25
+13:50-13:52  template  'IC' -> IC@9:32 in=ret_noexcept@13:25
+14:36-14:37  type  'T' -> T@14:17 in=(anonymous)@14:37
+14:70-14:71  type  'T' -> T@14:17 in=ret_sizeof@14:25
+14:68-14:69  template  'S' -> S@11:27 in=ret_sizeof@14:25
+14:48-14:50  template  'IC' -> IC@9:32 in=ret_sizeof@14:25
+15:53-15:54  type  'T' -> T@15:17 in=(anonymous)@15:54
+16:30-16:31  type  'T' -> T@15:17 in=ret_decltype_auto@15:35
+16:28-16:29  template  'W' -> W@10:27 in=ret_decltype_auto@15:35
+16:10-16:12  template  'IC' -> IC@9:32 in=ret_decltype_auto@15:35
+18:56-18:57  type  'T' -> T@18:17 in=var_auto@18:25
+18:54-18:55  template  'W' -> W@10:27 in=var_auto@18:25
+18:36-18:38  template  'IC' -> IC@9:32 in=var_auto@18:25
+19:62-19:64  type  'Ts' -> Ts@19:20 in=var_arr@19:34
+19:60-19:61  template  'S' -> S@11:27 in=var_arr@19:34
+22:24-22:36  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 in=Warm1@22:7 adl-ns= routes=ord(::->ret_noexcept@13:25)
+23:24-23:34  expr  'ret_sizeof' -> ret_sizeof<int>@14:25 found=ret_sizeof@14:25 in=Warm2@23:7 adl-ns= routes=ord(::->ret_sizeof@14:25)
+24:24-24:41  expr  'ret_decltype_auto' -> ret_decltype_auto<int>@15:35 found=ret_decltype_auto@15:35 in=Warm3@24:7 adl-ns= routes=ord(::->ret_decltype_auto@15:35)
+25:24-25:32  expr  'var_auto' -> var_auto@18:25 found=var_auto@18:25 in=Warm4@25:7
+26:24-26:31  expr  'var_arr' -> var_arr@19:34 found=var_arr@19:34 in=Warm5@26:7
+29:38-29:50  expr  'ret_noexcept' -> (dependent) in=DefNoexcept@29:72 def=1+adl
+29:38-29:50  expr  'ret_noexcept' def=ret_noexcept@13:25
+29:38-29:50  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 spec=DefNoexcept@29:72 adl-ns= routes=ord(::->ret_noexcept@13:25)
+29:38-29:50  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 spec=DefNoexcept@29:72 adl-ns= routes=ord(::->ret_noexcept@13:25)
+29:38-29:50  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=default:DefNoexcept@29:72<int>#1 adl-ns= routes=ord(::->ret_noexcept@13:25)
+29:38-29:50  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=default:DefNoexcept@29:72<long>#1 adl-ns= routes=ord(::->ret_noexcept@13:25)
+29:51-29:52  type  'T' -> T@29:17 in=DefNoexcept@29:72
+29:58-29:63  expr  'value' -> (dependent) q=specifier:29:29 in=DefNoexcept@29:72 dep-lookup=type-member
+29:58-29:63  expr  'value' -> IC<bool, false>::value@9:56 spec=DefNoexcept@29:72 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+29:58-29:63  expr  'value' -> IC<bool, true>::value@9:56 spec=DefNoexcept@29:72 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+29:58-29:63  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefNoexcept@29:72<long>#1 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+29:58-29:63  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefNoexcept@29:72<int>#1 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+30:33-30:34  expr  'V' -> V@29:25 in=DefNoexcept::value@30:25
+32:42-32:52  expr  'ret_sizeof' -> (dependent) in=DefSizeof@32:74 def=1+adl
+32:42-32:52  expr  'ret_sizeof' def=ret_sizeof@14:25
+32:42-32:52  expr  'ret_sizeof' -> ret_sizeof<int>@14:25 found=ret_sizeof@14:25 spec=DefSizeof@32:74 adl-ns= routes=ord(::->ret_sizeof@14:25)
+32:42-32:52  expr  'ret_sizeof' -> ret_sizeof<long>@14:25 found=ret_sizeof@14:25 spec=DefSizeof@32:74 adl-ns= routes=ord(::->ret_sizeof@14:25)
+32:42-32:52  expr  'ret_sizeof' -> ret_sizeof<int>@14:25 found=ret_sizeof@14:25 key=default:DefSizeof@32:74<int>#1 adl-ns= routes=ord(::->ret_sizeof@14:25)
+32:42-32:52  expr  'ret_sizeof' -> ret_sizeof<long>@14:25 found=ret_sizeof@14:25 key=default:DefSizeof@32:74<long>#1 adl-ns= routes=ord(::->ret_sizeof@14:25)
+32:53-32:54  type  'T' -> T@32:17 in=DefSizeof@32:74
+32:60-32:65  expr  'value' -> (dependent) q=specifier:32:33 in=DefSizeof@32:74 dep-lookup=type-member
+32:60-32:65  expr  'value' -> IC<unsigned int, 4>::value@9:56 spec=DefSizeof@32:74 routes=member(IC<unsigned int, 4>@9:32->IC<unsigned int, 4>::value@9:56)
+32:60-32:65  expr  'value' -> IC<unsigned int, 8>::value@9:56 spec=DefSizeof@32:74 routes=member(IC<unsigned int, 8>@9:32->IC<unsigned int, 8>::value@9:56)
+32:60-32:65  expr  'value' -> IC<unsigned int, 4>::value@9:56 key=default:DefSizeof@32:74<int>#1 routes=member(IC<unsigned int, 4>@9:32->IC<unsigned int, 4>::value@9:56)
+32:60-32:65  expr  'value' -> IC<unsigned int, 8>::value@9:56 key=default:DefSizeof@32:74<long>#1 routes=member(IC<unsigned int, 8>@9:32->IC<unsigned int, 8>::value@9:56)
+33:37-33:38  expr  'V' -> V@32:29 in=DefSizeof::value@33:29
+35:38-35:55  expr  'ret_decltype_auto' -> (dependent) in=DefDeclAuto@35:77 def=1+adl
+35:38-35:55  expr  'ret_decltype_auto' def=ret_decltype_auto@15:35
+35:38-35:55  expr  'ret_decltype_auto' -> ret_decltype_auto<int>@15:35 found=ret_decltype_auto@15:35 spec=DefDeclAuto@35:77 adl-ns= routes=ord(::->ret_decltype_auto@15:35)
+35:38-35:55  expr  'ret_decltype_auto' -> ret_decltype_auto<long>@15:35 found=ret_decltype_auto@15:35 spec=DefDeclAuto@35:77 adl-ns= routes=ord(::->ret_decltype_auto@15:35)
+35:38-35:55  expr  'ret_decltype_auto' -> ret_decltype_auto<int>@15:35 found=ret_decltype_auto@15:35 key=default:DefDeclAuto@35:77<int>#1 adl-ns= routes=ord(::->ret_decltype_auto@15:35)
+35:38-35:55  expr  'ret_decltype_auto' -> ret_decltype_auto<long>@15:35 found=ret_decltype_auto@15:35 key=default:DefDeclAuto@35:77<long>#1 adl-ns= routes=ord(::->ret_decltype_auto@15:35)
+35:56-35:57  type  'T' -> T@35:17 in=DefDeclAuto@35:77
+35:63-35:68  expr  'value' -> (dependent) q=specifier:35:29 in=DefDeclAuto@35:77 dep-lookup=type-member
+35:63-35:68  expr  'value' -> IC<bool, false>::value@9:56 spec=DefDeclAuto@35:77 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+35:63-35:68  expr  'value' -> IC<bool, true>::value@9:56 spec=DefDeclAuto@35:77 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+35:63-35:68  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefDeclAuto@35:77<long>#1 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+35:63-35:68  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefDeclAuto@35:77<int>#1 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+36:33-36:34  expr  'V' -> V@35:25 in=DefDeclAuto::value@36:25
+38:47-38:48  type  'T' -> T@38:17 in=DefVarAuto@38:66
+38:38-38:46  expr  'var_auto' -> var_auto@18:25 in=DefVarAuto@38:66
+38:52-38:57  expr  'value' -> (dependent) q=specifier:38:29 in=DefVarAuto@38:66 dep-lookup=type-member
+38:52-38:57  expr  'value' -> IC<bool, false>::value@9:56 spec=DefVarAuto@38:66 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+38:52-38:57  expr  'value' -> IC<bool, true>::value@9:56 spec=DefVarAuto@38:66 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+38:52-38:57  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefVarAuto@38:66<long>#1 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+38:52-38:57  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefVarAuto@38:66<int>#1 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+39:33-39:34  expr  'V' -> V@38:25 in=DefVarAuto::value@39:25
+41:48-41:49  type  'T' -> T@41:17 in=DefVarArr@41:60
+41:40-41:47  expr  'var_arr' -> var_arr@19:34 in=DefVarArr@41:60
+42:37-42:38  expr  'V' -> V@41:29 in=DefVarArr::value@42:29
+46:51-46:63  expr  'ret_noexcept' -> (dependent) in=AliasNoexcept@46:26 def=1+adl
+46:51-46:63  expr  'ret_noexcept' def=ret_noexcept@13:25
+46:51-46:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 spec=AliasNoexcept@46:26 adl-ns= routes=ord(::->ret_noexcept@13:25)
+46:51-46:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 spec=AliasNoexcept@46:26 adl-ns= routes=ord(::->ret_noexcept@13:25)
+46:51-46:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=alias:AliasNoexcept@46:26<int> adl-ns= routes=ord(::->ret_noexcept@13:25)
+46:51-46:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=alias:AliasNoexcept@46:26<long> adl-ns= routes=ord(::->ret_noexcept@13:25)
+46:64-46:65  type  'T' -> T@46:17 in=AliasNoexcept@46:26
+47:59-47:60  type  'T' -> T@47:17 in=AliasVarAuto@47:26
+47:50-47:58  expr  'var_auto' -> var_auto@18:25 in=AliasVarAuto@47:26
+50:51-50:63  expr  'ret_noexcept' -> (dependent) in=BaseNoexcept@50:27 def=1+adl
+50:51-50:63  expr  'ret_noexcept' def=ret_noexcept@13:25
+50:51-50:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 spec=BaseNoexcept<int>@50:27 adl-ns= routes=ord(::->ret_noexcept@13:25)
+50:51-50:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 spec=BaseNoexcept<long>@50:27 adl-ns= routes=ord(::->ret_noexcept@13:25)
+50:51-50:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=base-clause:BaseNoexcept@50:27<int> adl-ns= routes=ord(::->ret_noexcept@13:25)
+50:51-50:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=base-clause:BaseNoexcept@50:27<long> adl-ns= routes=ord(::->ret_noexcept@13:25)
+50:64-50:65  type  'T' -> T@50:17 in=BaseNoexcept@50:27
+51:59-51:60  type  'T' -> T@51:17 in=BaseVarAuto@51:27
+51:50-51:58  expr  'var_auto' -> var_auto@18:25 in=BaseVarAuto@51:27
+54:29-54:41  expr  'ret_noexcept' -> (dependent) in=NttpNoexcept@54:63 def=1+adl
+54:29-54:41  expr  'ret_noexcept' def=ret_noexcept@13:25
+54:29-54:41  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 spec=NttpNoexcept@54:63 adl-ns= routes=ord(::->ret_noexcept@13:25)
+54:29-54:41  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 spec=NttpNoexcept@54:63 adl-ns= routes=ord(::->ret_noexcept@13:25)
+54:29-54:41  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=nttp-type:NttpNoexcept@54:63<int>#1 adl-ns= routes=ord(::->ret_noexcept@13:25)
+54:29-54:41  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=nttp-type:NttpNoexcept@54:63<long>#1 adl-ns= routes=ord(::->ret_noexcept@13:25)
+54:42-54:43  type  'T' -> T@54:17 in=NttpNoexcept@54:63
+55:42-55:43  expr  'X' -> X@54:48 in=NttpNoexcept::value@55:25
+55:46-55:51  expr  'value' -> (dependent) q=specifier:55:33 in=NttpNoexcept::value@55:25 dep-lookup=type-member
+55:46-55:51  expr  'value' -> IC<bool, false>::value@9:56 spec=NttpNoexcept<long>::value@55:25 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+55:46-55:51  expr  'value' -> IC<bool, true>::value@9:56 spec=NttpNoexcept<int>::value@55:25 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+60:35-60:36  type  'T' -> T@60:17 in=PartRet@60:27
+60:65-60:77  expr  'ret_noexcept' -> (dependent) in=PartRet@60:27 def=1+adl
+60:65-60:77  expr  'ret_noexcept' def=ret_noexcept@13:25
+60:78-60:79  type  'T' -> T@60:17 in=PartRet@60:27
+60:85-60:90  expr  'value' -> (dependent) q=specifier:60:56 in=PartRet@60:27 dep-lookup=type-member
+60:47-60:49  nns  'IC' -> IC@9:32 in=PartRet@60:27
+60:93-60:103  type  'value_type' -> (dependent) q=60:47 in=PartRet@60:27 dep-lookup=type-member
+60:27-60:34  spec-target  'PartRet' -> PartRet@59:41 in=PartRet@60:27
+61:28-61:30  template  'IC' -> IC@9:32 in=PartMatchRet@61:51
+64:40-64:41  type  'T' -> T@64:17 in=PartMatchRet@64:27
+64:52-64:64  expr  'ret_noexcept' -> (dependent) in=PartMatchRet@64:27 def=1+adl
+64:52-64:64  expr  'ret_noexcept' def=ret_noexcept@13:25
+64:52-64:64  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=partial:PartMatchRet@64:27<int, IC<bool, true>> adl-ns= routes=ord(::->ret_noexcept@13:25)
+64:52-64:64  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=partial:PartMatchRet@64:27<long, IC<bool, true>> adl-ns= routes=ord(::->ret_noexcept@13:25) failed
+64:65-64:66  type  'T' -> T@64:17 in=PartMatchRet@64:27
+64:27-64:39  spec-target  'PartMatchRet' -> PartMatchRet@61:51 in=PartMatchRet@64:27
+69:51-69:63  expr  'ret_noexcept' -> (dependent) in=SatNoexcept@69:28 def=1+adl
+69:51-69:63  expr  'ret_noexcept' def=ret_noexcept@13:25
+69:51-69:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 spec=SatNoexcept@69:28 adl-ns= routes=ord(::->ret_noexcept@13:25)
+69:51-69:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 spec=SatNoexcept@69:28 adl-ns= routes=ord(::->ret_noexcept@13:25)
+69:51-69:63  expr  'ret_noexcept' -> ret_noexcept<int>@13:25 found=ret_noexcept@13:25 key=sat:SatNoexcept@69:28<int> adl-ns= routes=ord(::->ret_noexcept@13:25)
+69:51-69:63  expr  'ret_noexcept' -> ret_noexcept<long>@13:25 found=ret_noexcept@13:25 key=sat:SatNoexcept@69:28<long> adl-ns= routes=ord(::->ret_noexcept@13:25) unsatisfied
+69:64-69:65  type  'T' -> T@69:17 in=SatNoexcept@69:28
+69:71-69:76  expr  'value' -> (dependent) q=specifier:69:42 in=SatNoexcept@69:28 dep-lookup=type-member
+69:71-69:76  expr  'value' -> IC<bool, false>::value@9:56 spec=SatNoexcept@69:28 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+69:71-69:76  expr  'value' -> IC<bool, true>::value@9:56 spec=SatNoexcept@69:28 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+69:71-69:76  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatNoexcept@69:28<long> routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56) unsatisfied
+69:71-69:76  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatNoexcept@69:28<int> routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+70:59-70:60  type  'T' -> T@70:17 in=SatVarAuto@70:28
+70:50-70:58  expr  'var_auto' -> var_auto@18:25 in=SatVarAuto@70:28
+70:64-70:69  expr  'value' -> (dependent) q=specifier:70:41 in=SatVarAuto@70:28 dep-lookup=type-member
+70:64-70:69  expr  'value' -> IC<bool, false>::value@9:56 spec=SatVarAuto@70:28 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+70:64-70:69  expr  'value' -> IC<bool, true>::value@9:56 spec=SatVarAuto@70:28 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+70:64-70:69  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatVarAuto@70:28<long> routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56) unsatisfied
+70:64-70:69  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatVarAuto@70:28<int> routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+73:15-73:26  nns  'DefNoexcept' -> DefNoexcept@29:72 in=static_assert@73:1
+73:33-73:38  expr  'value' -> DefNoexcept<int>::value@30:25 q=73:15 in=static_assert@73:1
+73:43-73:54  nns  'DefNoexcept' -> DefNoexcept@29:72 in=static_assert@73:1
+73:62-73:67  expr  'value' -> DefNoexcept<long>::value@30:25 q=73:43 in=static_assert@73:1
+74:15-74:24  nns  'DefSizeof' -> DefSizeof@32:74 in=static_assert@74:1
+74:31-74:36  expr  'value' -> DefSizeof<int>::value@33:29 q=74:15 in=static_assert@74:1
+74:55-74:64  nns  'DefSizeof' -> DefSizeof@32:74 in=static_assert@74:1
+74:72-74:77  expr  'value' -> DefSizeof<long>::value@33:29 q=74:55 in=static_assert@74:1
+75:15-75:26  nns  'DefDeclAuto' -> DefDeclAuto@35:77 in=static_assert@75:1
+75:33-75:38  expr  'value' -> DefDeclAuto<int>::value@36:25 q=75:15 in=static_assert@75:1
+75:43-75:54  nns  'DefDeclAuto' -> DefDeclAuto@35:77 in=static_assert@75:1
+75:62-75:67  expr  'value' -> DefDeclAuto<long>::value@36:25 q=75:43 in=static_assert@75:1
+76:15-76:25  nns  'DefVarAuto' -> DefVarAuto@38:66 in=static_assert@76:1
+76:32-76:37  expr  'value' -> DefVarAuto<int>::value@39:25 q=76:15 in=static_assert@76:1
+76:42-76:52  nns  'DefVarAuto' -> DefVarAuto@38:66 in=static_assert@76:1
+76:60-76:65  expr  'value' -> DefVarAuto<long>::value@39:25 q=76:42 in=static_assert@76:1
+77:15-77:24  nns  'DefVarArr' -> DefVarArr@41:60 in=static_assert@77:1
+77:31-77:36  expr  'value' -> DefVarArr<int>::value@42:29 q=77:15 in=static_assert@77:1
+77:55-77:64  nns  'DefVarArr' -> DefVarArr@41:60 in=static_assert@77:1
+77:72-77:77  expr  'value' -> DefVarArr<long>::value@42:29 q=77:55 in=static_assert@77:1
+78:15-78:28  nns  'AliasNoexcept' -> AliasNoexcept@46:26 in=static_assert@78:1
+78:35-78:40  expr  'value' -> IC<bool, true>::value@9:56 q=78:15 in=static_assert@78:1
+78:45-78:58  nns  'AliasNoexcept' -> AliasNoexcept@46:26 in=static_assert@78:1
+78:66-78:71  expr  'value' -> IC<bool, false>::value@9:56 q=78:45 in=static_assert@78:1
+79:15-79:27  nns  'AliasVarAuto' -> AliasVarAuto@47:26 in=static_assert@79:1
+79:34-79:39  expr  'value' -> IC<bool, true>::value@9:56 q=79:15 in=static_assert@79:1
+79:44-79:56  nns  'AliasVarAuto' -> AliasVarAuto@47:26 in=static_assert@79:1
+79:64-79:69  expr  'value' -> IC<bool, false>::value@9:56 q=79:44 in=static_assert@79:1
+80:15-80:27  nns  'BaseNoexcept' -> BaseNoexcept@50:27 in=static_assert@80:1
+80:34-80:39  expr  'value' -> IC<bool, true>::value@9:56 q=80:15 in=static_assert@80:1
+80:44-80:56  nns  'BaseNoexcept' -> BaseNoexcept@50:27 in=static_assert@80:1
+80:64-80:69  expr  'value' -> IC<bool, false>::value@9:56 q=80:44 in=static_assert@80:1
+81:15-81:26  nns  'BaseVarAuto' -> BaseVarAuto@51:27 in=static_assert@81:1
+81:33-81:38  expr  'value' -> IC<bool, true>::value@9:56 q=81:15 in=static_assert@81:1
+81:43-81:54  nns  'BaseVarAuto' -> BaseVarAuto@51:27 in=static_assert@81:1
+81:62-81:67  expr  'value' -> IC<bool, false>::value@9:56 q=81:43 in=static_assert@81:1
+82:15-82:27  nns  'NttpNoexcept' -> NttpNoexcept@54:63 in=static_assert@82:1
+82:34-82:39  expr  'value' -> NttpNoexcept<int>::value@55:25 q=82:15 in=static_assert@82:1
+82:44-82:56  nns  'NttpNoexcept' -> NttpNoexcept@54:63 in=static_assert@82:1
+82:64-82:69  expr  'value' -> NttpNoexcept<long>::value@55:25 q=82:44 in=static_assert@82:1
+83:15-83:27  nns  'PartMatchRet' -> PartMatchRet@61:51 in=static_assert@83:1
+83:34-83:39  expr  'value' -> PartMatchRet<int>::value@65:25 q=83:15 in=static_assert@83:1
+83:44-83:56  nns  'PartMatchRet' -> PartMatchRet@61:51 in=static_assert@83:1
+83:64-83:69  expr  'value' -> PartMatchRet<long>::value@62:25 q=83:44 in=static_assert@83:1
+84:15-84:26  concept  'SatNoexcept' -> SatNoexcept@69:28 in=static_assert@84:1
+84:36-84:47  concept  'SatNoexcept' -> SatNoexcept@69:28 in=static_assert@84:1
+85:15-85:25  concept  'SatVarAuto' -> SatVarAuto@70:28 in=static_assert@85:1
+85:35-85:45  concept  'SatVarAuto' -> SatVarAuto@70:28 in=static_assert@85:1
+keys  key=alias:AliasNoexcept@46:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasNoexcept@46:26<int> place=written:nns@78:15
+keys  key=alias:AliasNoexcept@46:26<int> root[0]=decltype(ret_noexcept(int{}))
+keys  key=alias:AliasNoexcept@46:26<int> unaccounted-misses=1
+keys  key=alias:AliasNoexcept@46:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasNoexcept@46:26<long> place=written:nns@78:45
+keys  key=alias:AliasNoexcept@46:26<long> root[0]=decltype(ret_noexcept(long{}))
+keys  key=alias:AliasNoexcept@46:26<long> unaccounted-misses=1
+keys  key=alias:AliasVarAuto@47:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarAuto@47:26<int> place=written:nns@79:15
+keys  key=alias:AliasVarAuto@47:26<int> root[0]=decltype(var_auto)
+keys  key=alias:AliasVarAuto@47:26<int> unaccounted-misses=1
+keys  key=alias:AliasVarAuto@47:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarAuto@47:26<long> place=written:nns@79:44
+keys  key=alias:AliasVarAuto@47:26<long> root[0]=decltype(var_auto)
+keys  key=alias:AliasVarAuto@47:26<long> unaccounted-misses=1
+keys  key=base-clause:BaseNoexcept@50:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseNoexcept@50:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseNoexcept@50:27<int> root[0]=decltype(ret_noexcept(int{}))
+keys  key=base-clause:BaseNoexcept@50:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseNoexcept@50:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseNoexcept@50:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseNoexcept@50:27<long> root[0]=decltype(ret_noexcept(long{}))
+keys  key=base-clause:BaseNoexcept@50:27<long> unaccounted-misses=1
+keys  key=base-clause:BaseVarAuto@51:27<int> rows=0 unaccounted=1
+keys  key=base-clause:BaseVarAuto@51:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseVarAuto@51:27<int> root[0]=decltype(var_auto)
+keys  key=base-clause:BaseVarAuto@51:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseVarAuto@51:27<long> rows=0 unaccounted=1
+keys  key=base-clause:BaseVarAuto@51:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseVarAuto@51:27<long> root[0]=decltype(var_auto)
+keys  key=base-clause:BaseVarAuto@51:27<long> unaccounted-misses=1
+keys  key=default:DefDeclAuto@35:77<int>#1 rows=2 unaccounted=1
+keys  key=default:DefDeclAuto@35:77<int>#1 place=written:nns@75:15
+keys  key=default:DefDeclAuto@35:77<int>#1 root[0]=true
+keys  key=default:DefDeclAuto@35:77<int>#1 unaccounted-misses=1
+keys  key=default:DefDeclAuto@35:77<long>#1 rows=2 unaccounted=1
+keys  key=default:DefDeclAuto@35:77<long>#1 place=written:nns@75:43
+keys  key=default:DefDeclAuto@35:77<long>#1 root[0]=false
+keys  key=default:DefDeclAuto@35:77<long>#1 unaccounted-misses=1
+keys  key=default:DefNoexcept@29:72<int>#1 rows=2 unaccounted=1
+keys  key=default:DefNoexcept@29:72<int>#1 place=written:nns@73:15
+keys  key=default:DefNoexcept@29:72<int>#1 root[0]=true
+keys  key=default:DefNoexcept@29:72<int>#1 unaccounted-misses=1
+keys  key=default:DefNoexcept@29:72<long>#1 rows=2 unaccounted=1
+keys  key=default:DefNoexcept@29:72<long>#1 place=written:nns@73:43
+keys  key=default:DefNoexcept@29:72<long>#1 root[0]=false
+keys  key=default:DefNoexcept@29:72<long>#1 unaccounted-misses=1
+keys  key=default:DefSizeof@32:74<int>#1 rows=2 unaccounted=1
+keys  key=default:DefSizeof@32:74<int>#1 place=written:nns@74:15
+keys  key=default:DefSizeof@32:74<int>#1 root[0]=4
+keys  key=default:DefSizeof@32:74<int>#1 unaccounted-misses=1
+keys  key=default:DefSizeof@32:74<long>#1 rows=2 unaccounted=1
+keys  key=default:DefSizeof@32:74<long>#1 place=written:nns@74:55
+keys  key=default:DefSizeof@32:74<long>#1 root[0]=8
+keys  key=default:DefSizeof@32:74<long>#1 unaccounted-misses=1
+keys  key=default:DefVarArr@41:60<int>#1 rows=0 unaccounted=1
+keys  key=default:DefVarArr@41:60<int>#1 place=written:nns@77:15
+keys  key=default:DefVarArr@41:60<int>#1 root[0]=4
+keys  key=default:DefVarArr@41:60<int>#1 unaccounted-misses=1
+keys  key=default:DefVarArr@41:60<long>#1 rows=0 unaccounted=1
+keys  key=default:DefVarArr@41:60<long>#1 place=written:nns@77:55
+keys  key=default:DefVarArr@41:60<long>#1 root[0]=4
+keys  key=default:DefVarArr@41:60<long>#1 unaccounted-misses=1
+keys  key=default:DefVarAuto@38:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarAuto@38:66<int>#1 place=written:nns@76:15
+keys  key=default:DefVarAuto@38:66<int>#1 root[0]=true
+keys  key=default:DefVarAuto@38:66<int>#1 unaccounted-misses=1
+keys  key=default:DefVarAuto@38:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarAuto@38:66<long>#1 place=written:nns@76:42
+keys  key=default:DefVarAuto@38:66<long>#1 root[0]=false
+keys  key=default:DefVarAuto@38:66<long>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpNoexcept@54:63<int>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpNoexcept@54:63<int>#1 place=written:nns@82:15
+keys  key=nttp-type:NttpNoexcept@54:63<int>#1 root[0]=decltype(ret_noexcept(int{}))
+keys  key=nttp-type:NttpNoexcept@54:63<int>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpNoexcept@54:63<long>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpNoexcept@54:63<long>#1 place=written:nns@82:44
+keys  key=nttp-type:NttpNoexcept@54:63<long>#1 root[0]=decltype(ret_noexcept(long{}))
+keys  key=nttp-type:NttpNoexcept@54:63<long>#1 unaccounted-misses=1
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> rows=1 unaccounted=1
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> place=written:nns@83:15
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> root[0]=int
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> root[1]=decltype(ret_noexcept(int{}))
+keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> unaccounted-misses=1
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> rows=1 unaccounted=1 failed
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> fail=mismatch
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> place=written:nns@83:44
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> root[0]=long
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> root[1]=decltype(ret_noexcept(long{}))
+keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> unaccounted-misses=1
+keys  key=sat:SatNoexcept@69:28<int> rows=2 unaccounted=1
+keys  key=sat:SatNoexcept@69:28<int> place=written:concept@84:15
+keys  key=sat:SatNoexcept@69:28<int> root[0]=decltype(ret_noexcept(int{}))::value
+keys  key=sat:SatNoexcept@69:28<int> unaccounted-misses=1
+keys  key=sat:SatNoexcept@69:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatNoexcept@69:28<long> place=written:concept@84:36
+keys  key=sat:SatNoexcept@69:28<long> root[0]=decltype(ret_noexcept(long{}))::value
+keys  key=sat:SatNoexcept@69:28<long> unaccounted-misses=1
+keys  key=sat:SatVarAuto@70:28<int> rows=1 unaccounted=1
+keys  key=sat:SatVarAuto@70:28<int> place=written:concept@85:15
+keys  key=sat:SatVarAuto@70:28<int> root[0]=decltype(var_auto)::value
+keys  key=sat:SatVarAuto@70:28<int> unaccounted-misses=1
+keys  key=sat:SatVarAuto@70:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatVarAuto@70:28<long> place=written:concept@85:35
+keys  key=sat:SatVarAuto@70:28<long> root[0]=decltype(var_auto)::value
+keys  key=sat:SatVarAuto@70:28<long> unaccounted-misses=1
+token-less  14:61  builtin-conversion -> (builtin) in=ret_sizeof@14:25 spec=ret_sizeof<int>@14:25 how=builtin
+token-less  14:61  builtin-conversion -> (builtin) in=ret_sizeof@14:25 spec=ret_sizeof<long>@14:25 how=builtin
+token-less  19:53  builtin-conversion -> (builtin) in=var_arr@19:34 how=builtin
+token-less  74:31  builtin-conversion -> (builtin) in=static_assert@74:1 how=builtin
+token-less  74:72  builtin-conversion -> (builtin) in=static_assert@74:1 how=builtin
+token-less  77:31  builtin-conversion -> (builtin) in=static_assert@77:1 how=builtin
+token-less  77:72  builtin-conversion -> (builtin) in=static_assert@77:1 how=builtin

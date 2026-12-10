@@ -2084,6 +2084,15 @@ fn kind2_declaration_image_fallback() {
              export inline int g() { F<3> x{}; x.a = 7; return x.a + x.b; }\n",
             "a specialization of a class template with a bit-field or a default member initializer",
         ),
+        (
+            // WP-5041: the lambda comes with the bodies, after the
+            // importer completed `G<int>` (image_lambda_members).
+            "export module f;\nexport template <class X> struct G {\n  \
+             static constexpr auto lam = [](auto x) { return (int)x; };\n  \
+             static constexpr int touch = 0;\n};\n\
+             export inline int g() { return G<int>::touch; }\n",
+            "a specialization of a class template with an instantiated static data member initializer the image carries in its bodies",
+        ),
         // WP-1353: `using B::f;` in a class is carried now
         // (class_using_declarations_are_carried, pch_decls).
         (

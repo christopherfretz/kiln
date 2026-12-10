@@ -32,3 +32,4 @@ fate dropped.cpp:503 v dropped dropped.cpp:493 a0
 fate dropped.cpp:505 == dropped dropped.cpp:493 a0
 fate dropped.cpp:508 1 dropped dropped.cpp:493 a0
 fates-check received 23 written 31 unrecorded 0 mismatches 0
+carried-check entries 0 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

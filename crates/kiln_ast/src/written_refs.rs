@@ -1701,6 +1701,15 @@ pub struct WrittenRefs {
     /// prototype. Empty (0 bytes) when recording is off or no claimed
     /// prototype parameter was recorded.
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners (`(param, owner)`, strictly sorted by `param`)
+    /// recorded when instantiating a member template's dependent NTTP default
+    /// expression (`spec/ast.md` §18.11.1, §18.16, WP-5037). Each key is an
+    /// instantiated `NonTypeTemplateParm` whose default was deferred under
+    /// `owner` (`written_spec_row()` at instantiation time). Carried in PCH
+    /// snapshots (and recorded live when BMI `image_complete_spec` instantiates
+    /// a specialization) so re-arming uses the exact same owner as textual
+    /// instantiation without a second structural walk.
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// Unclaimed function-prototype `ParmVar`s recorded while inside a
     /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
     /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
@@ -1875,6 +1884,9 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// counter, WP-5026).
+    extent_charges: [u64; ExtentChargeEvent::ALL.len()],
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -2614,6 +2626,58 @@ impl SubstKind {
 
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
+/// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
+/// matching design §4 letters `(a)`..`(h)`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentChargeEvent {
+    /// `(a)` value-producing unevaluated form without proof.
+    Unevaluated = 0,
+    /// `(b)` read of a variable, static data member, or enumerator with unproved initializer.
+    VarInit = 1,
+    /// `(c)` function named in an evaluated root whose definition is unproved (or polymorphic templated object).
+    FunctionBody = 2,
+    /// `(d)` default argument, default member initializer, or exception specification that is unproved.
+    MemberPart = 3,
+    /// `(e)` return type or variable type deduced from an unproved body or initializer.
+    DeducedType = 4,
+    /// `(f)` expression node kind outside the transparent whitelist.
+    NodeKind = 5,
+    /// `(g)` entity extent summary bit propagated on end or reuse (X3).
+    ExtentSummary = 6,
+    /// `(h)` charging child key scope closed without a committed key after a charge (X4).
+    UncommittedScope = 7,
+}
+
+impl ExtentChargeEvent {
+    /// All events in letter order `a`..`h`.
+    pub const ALL: [Self; 8] = [
+        Self::Unevaluated,
+        Self::VarInit,
+        Self::FunctionBody,
+        Self::MemberPart,
+        Self::DeducedType,
+        Self::NodeKind,
+        Self::ExtentSummary,
+        Self::UncommittedScope,
+    ];
+
+    /// Single-letter census label (`a`..`h`).
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Unevaluated => 'a',
+            Self::VarInit => 'b',
+            Self::FunctionBody => 'c',
+            Self::MemberPart => 'd',
+            Self::DeducedType => 'e',
+            Self::NodeKind => 'f',
+            Self::ExtentSummary => 'g',
+            Self::UncommittedScope => 'h',
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum SubstOutcome {
@@ -3679,6 +3743,35 @@ impl WrittenRefs {
         &self.proto_param_owners
     }
 
+    /// Records the specialization row owner `owner` returned by
+    /// `written_spec_row()` when instantiating member template non-type
+    /// parameter `param`'s dependent default expression (WP-5037).
+    pub fn note_member_default_spec_owner(&mut self, param: DeclId, owner: DeclId) {
+        if !self.on || param == owner {
+            return;
+        }
+        if self.member_default_spec_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.member_default_spec_owners.push((param, owner));
+        } else {
+            match self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.member_default_spec_owners[i].1 = owner,
+                Err(i) => self.member_default_spec_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// The specialization row owner recorded for instantiated member template
+    /// non-type parameter `param`, if any (WP-5037).
+    pub fn member_default_spec_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.member_default_spec_owners[at].1)
+    }
+
+    /// All recorded `(member_nttp, spec_owner)` links, sorted by `param`.
+    pub fn member_default_spec_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.member_default_spec_owners
+    }
+
     /// The canonical text-owning declaration for `decl`: its
     /// [`prototype_param_owner`](Self::prototype_param_owner) when `decl` is
     /// a recorded function-prototype `ParmVar`, else `decl` itself.
@@ -4117,6 +4210,52 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(WrittenRefId::from_index(i))
+    }
+
+    /// Re-points known entry `id` when its current entity is `old`.
+    pub fn repoint_id(
+        &mut self,
+        id: WrittenRefId,
+        old: DeclId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<WrittenRefId> {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
+            return None;
+        }
+        r.entity = Some(entity);
+        r.found = found.filter(|&f| f != entity);
+        Some(id)
+    }
+
+    /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
+    /// used when an early-resolved function template-id becomes the default of a
+    /// dependent-typed non-type template parameter and may retarget per instantiation
+    /// (WP-5027).
+    pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
+        if let Some(r) = self.entries.get_mut(id.index()) {
+            r.flags |= REF_DEPENDENT;
+            r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
+        }
+    }
+
+    /// Finds the newest entry whose name begins at `lo` and names `entity`,
+    /// searching the trailing [`REPOINT_WINDOW`] first and falling back to
+    /// earlier entries (e.g. a template default argument declared far earlier
+    /// or carried in a PCH prefix).
+    pub fn find_entry_with_entity(&self, lo: Loc, entity: DeclId) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        let matches = |i: usize| {
+            self.entries[i].entity == Some(entity)
+                && (self.entries[i].range.lo == lo
+                    || self.name_lo(WrittenRefId::from_index(i)) == lo)
+        };
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| matches(i))
+            .or_else(|| (0..from).rev().find(|&i| matches(i)))
+            .map(WrittenRefId::from_index)
     }
 
     /// The most recent entry whose range starts at `lo` within the trailing
@@ -5692,15 +5831,26 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
-                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
-                    self.token_less_seen.remove(&r);
-                }
-                self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(&r);
-                self.unindex_token_less_cause(r.cause, i as u32);
-                self.drop_selection_place(SelectionPlace::TokenLess(TokenLessId::from_index(i)));
+                self.drop_token_less_row(TokenLessId::from_index(i));
             }
         }
+    }
+
+    /// Drops live token-less row `id` (and the attempt links of its place);
+    /// a dead or unknown row is left alone.
+    pub fn drop_token_less_row(&mut self, id: TokenLessId) {
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return };
+        if r.flags & TOKEN_LESS_DEAD != 0 {
+            return;
+        }
+        if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+            self.token_less_seen.remove(&r);
+        }
+        self.token_less[i].flags |= TOKEN_LESS_DEAD;
+        self.dec_token_less_pattern(&r);
+        self.unindex_token_less_cause(r.cause, i as u32);
+        self.drop_selection_place(SelectionPlace::TokenLess(id));
     }
 
     /// Drops the token-less rows recorded since `mark` whose specialization
@@ -6013,9 +6163,11 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
-        if !self.proto_param_owners.is_empty() {
-            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
-            self.proto_param_owners.truncate(k);
+        for owners in [&mut self.proto_param_owners, &mut self.member_default_spec_owners] {
+            if !owners.is_empty() {
+                let k = owners.partition_point(|&(p, _)| p.index() <= m.decls);
+                owners.truncate(k);
+            }
         }
         if !self.pending_proto_params.is_empty() {
             let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
@@ -6295,7 +6447,8 @@ impl WrittenRefs {
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr
-                + self.proto_param_owners.len() as u64 * ppo
+                + (self.proto_param_owners.len() + self.member_default_spec_owners.len()) as u64
+                    * ppo
                 + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
@@ -6315,7 +6468,9 @@ impl WrittenRefs {
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
                 + self.friend_head_refs.capacity() as u64 * fhr
-                + self.proto_param_owners.capacity() as u64 * ppo
+                + (self.proto_param_owners.capacity() + self.member_default_spec_owners.capacity())
+                    as u64
+                    * ppo
                 + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }
