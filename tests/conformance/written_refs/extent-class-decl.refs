@@ -1,0 +1,445 @@
+9:20-9:21  type  'T' -> T@9:17 in=IC@9:32
+9:54-9:55  type  'T' -> T@9:17 in=IC::value@9:56
+9:64-9:65  expr  'V' -> V@9:22 in=IC::value@9:56
+10:51-10:52  type  'T' -> T@10:17 in=W::W<T>@10:31
+11:45-11:46  type  'T' -> T@11:17 in=S::a@11:36
+15:36-15:37  type  'T' -> T@14:17 in=TypedefHolder::type@15:9
+15:34-15:35  template  'W' -> W@10:27 in=TypedefHolder::type@15:9
+15:16-15:18  template  'IC' -> IC@9:32 in=TypedefHolder::type@15:9
+20:21-20:22  type  'T' -> T@19:17 in=ArrayBoundHolder::buf@20:8
+20:19-20:20  template  'S' -> S@11:27 in=ArrayBoundHolder::buf@20:8
+21:16-21:17  type  'T' -> T@19:17 in=ArrayBoundHolder::type@21:9
+25:40-25:41  type  'T' -> T@25:17 in=var_decl@25:47
+25:38-25:39  template  'W' -> W@10:27 in=var_decl@25:47
+25:20-25:22  template  'IC' -> IC@9:32 in=var_decl@25:47
+30:38-30:39  type  'T' -> T@28:17 in=Outer::Inner::type@30:11
+30:36-30:37  template  'W' -> W@10:27 in=Outer::Inner::type@30:11
+30:18-30:20  template  'IC' -> IC@9:32 in=Outer::Inner::type@30:11
+36:38-36:39  type  'T' -> T@35:17 in=FieldClass::hidden@36:9
+36:36-36:37  template  'W' -> W@10:27 in=FieldClass::hidden@36:9
+36:18-36:20  template  'IC' -> IC@9:32 in=FieldClass::hidden@36:9
+40:14-40:15  type  'T' -> T@39:17 in=HasField::f@40:17
+40:3-40:13  template  'FieldClass' -> FieldClass@35:27 in=HasField::f@40:17
+41:36-41:37  type  'T' -> T@39:17 in=HasField::type@41:9
+41:25-41:35  nns  'FieldClass' -> FieldClass@35:27 in=HasField::type@41:9
+41:40-41:46  type  'hidden' -> (dependent) q=41:25 in=HasField::type@41:9 dep-lookup=type-member
+41:40-41:46  type  'hidden' -> FieldClass<int>::hidden@36:9 spec=HasField<int>@39:27
+41:40-41:46  type  'hidden' -> FieldClass<long>::hidden@36:9 spec=HasField<long>@39:27
+45:65-45:66  type  'T' -> T@45:17 in=AliasTypedef1@45:26
+45:51-45:64  nns  'TypedefHolder' -> TypedefHolder@14:27 in=AliasTypedef1@45:26
+45:69-45:73  type  'type' -> (dependent) q=45:51 in=AliasTypedef1@45:26 dep-lookup=type-member
+45:69-45:73  type  'type' -> TypedefHolder<int>::type@15:9 spec=AliasTypedef1@45:26
+45:69-45:73  type  'type' -> TypedefHolder<long>::type@15:9 spec=AliasTypedef1@45:26
+45:69-45:73  type  'type' -> TypedefHolder<int>::type@15:9 key=alias:AliasTypedef1@45:26<int>
+45:69-45:73  type  'type' -> TypedefHolder<long>::type@15:9 key=alias:AliasTypedef1@45:26<long>
+46:65-46:66  type  'T' -> T@46:17 in=AliasTypedef2@46:26
+46:51-46:64  nns  'TypedefHolder' -> TypedefHolder@14:27 in=AliasTypedef2@46:26
+46:69-46:73  type  'type' -> (dependent) q=46:51 in=AliasTypedef2@46:26 dep-lookup=type-member
+46:69-46:73  type  'type' -> TypedefHolder<int>::type@15:9 spec=AliasTypedef2@46:26
+46:69-46:73  type  'type' -> TypedefHolder<long>::type@15:9 spec=AliasTypedef2@46:26
+46:69-46:73  type  'type' -> TypedefHolder<int>::type@15:9 key=alias:AliasTypedef2@46:26<int>
+46:69-46:73  type  'type' -> TypedefHolder<long>::type@15:9 key=alias:AliasTypedef2@46:26<long>
+47:66-47:67  type  'T' -> T@47:17 in=AliasArray1@47:26
+47:49-47:65  nns  'ArrayBoundHolder' -> ArrayBoundHolder@19:27 in=AliasArray1@47:26
+47:70-47:74  type  'type' -> (dependent) q=47:49 in=AliasArray1@47:26 dep-lookup=type-member
+47:70-47:74  type  'type' -> ArrayBoundHolder<int>::type@21:9 spec=AliasArray1@47:26
+47:70-47:74  type  'type' -> ArrayBoundHolder<long>::type@21:9 spec=AliasArray1@47:26
+47:70-47:74  type  'type' -> ArrayBoundHolder<int>::type@21:9 key=alias:AliasArray1@47:26<int>
+47:70-47:74  type  'type' -> ArrayBoundHolder<long>::type@21:9 key=alias:AliasArray1@47:26<long>
+48:66-48:67  type  'T' -> T@48:17 in=AliasArray2@48:26
+48:49-48:65  nns  'ArrayBoundHolder' -> ArrayBoundHolder@19:27 in=AliasArray2@48:26
+48:70-48:74  type  'type' -> (dependent) q=48:49 in=AliasArray2@48:26 dep-lookup=type-member
+48:70-48:74  type  'type' -> ArrayBoundHolder<int>::type@21:9 spec=AliasArray2@48:26
+48:70-48:74  type  'type' -> ArrayBoundHolder<long>::type@21:9 spec=AliasArray2@48:26
+48:70-48:74  type  'type' -> ArrayBoundHolder<int>::type@21:9 key=alias:AliasArray2@48:26<int>
+48:70-48:74  type  'type' -> ArrayBoundHolder<long>::type@21:9 key=alias:AliasArray2@48:26<long>
+49:60-49:61  type  'T' -> T@49:17 in=AliasVarDecl1@49:26
+49:51-49:59  expr  'var_decl' -> var_decl@25:47 in=AliasVarDecl1@49:26
+50:60-50:61  type  'T' -> T@50:17 in=AliasVarDecl2@50:26
+50:51-50:59  expr  'var_decl' -> var_decl@25:47 in=AliasVarDecl2@50:26
+51:61-51:62  type  'T' -> T@51:17 in=AliasMemberClass1@51:26
+51:55-51:60  nns  'Outer' -> Outer@28:27 in=AliasMemberClass1@51:26
+51:65-51:70  nns  'Inner' -> (dependent) q=51:55 in=AliasMemberClass1@51:26 dep-lookup=type-member
+51:65-51:70  nns  'Inner' -> Outer<int>::Inner@29:10 spec=AliasMemberClass1@51:26
+51:65-51:70  nns  'Inner' -> Outer<long>::Inner@29:10 spec=AliasMemberClass1@51:26
+51:65-51:70  nns  'Inner' -> Outer<int>::Inner@29:10 key=alias:AliasMemberClass1@51:26<int>
+51:65-51:70  nns  'Inner' -> Outer<long>::Inner@29:10 key=alias:AliasMemberClass1@51:26<long>
+51:72-51:76  type  'type' -> (dependent) q=51:65 in=AliasMemberClass1@51:26 dep-lookup=type-member
+51:72-51:76  type  'type' -> Outer<int>::Inner::type@30:11 spec=AliasMemberClass1@51:26
+51:72-51:76  type  'type' -> Outer<long>::Inner::type@30:11 spec=AliasMemberClass1@51:26
+51:72-51:76  type  'type' -> Outer<int>::Inner::type@30:11 key=alias:AliasMemberClass1@51:26<int>
+51:72-51:76  type  'type' -> Outer<long>::Inner::type@30:11 key=alias:AliasMemberClass1@51:26<long>
+52:61-52:62  type  'T' -> T@52:17 in=AliasMemberClass2@52:26
+52:55-52:60  nns  'Outer' -> Outer@28:27 in=AliasMemberClass2@52:26
+52:65-52:70  nns  'Inner' -> (dependent) q=52:55 in=AliasMemberClass2@52:26 dep-lookup=type-member
+52:65-52:70  nns  'Inner' -> Outer<int>::Inner@29:10 spec=AliasMemberClass2@52:26
+52:65-52:70  nns  'Inner' -> Outer<long>::Inner@29:10 spec=AliasMemberClass2@52:26
+52:65-52:70  nns  'Inner' -> Outer<int>::Inner@29:10 key=alias:AliasMemberClass2@52:26<int>
+52:65-52:70  nns  'Inner' -> Outer<long>::Inner@29:10 key=alias:AliasMemberClass2@52:26<long>
+52:72-52:76  type  'type' -> (dependent) q=52:65 in=AliasMemberClass2@52:26 dep-lookup=type-member
+52:72-52:76  type  'type' -> Outer<int>::Inner::type@30:11 spec=AliasMemberClass2@52:26
+52:72-52:76  type  'type' -> Outer<long>::Inner::type@30:11 spec=AliasMemberClass2@52:26
+52:72-52:76  type  'type' -> Outer<int>::Inner::type@30:11 key=alias:AliasMemberClass2@52:26<int>
+52:72-52:76  type  'type' -> Outer<long>::Inner::type@30:11 key=alias:AliasMemberClass2@52:26<long>
+53:58-53:59  type  'T' -> T@53:17 in=AliasField1@53:26
+53:49-53:57  nns  'HasField' -> HasField@39:27 in=AliasField1@53:26
+53:62-53:66  type  'type' -> (dependent) q=53:49 in=AliasField1@53:26 dep-lookup=type-member
+53:62-53:66  type  'type' -> HasField<int>::type@41:9 spec=AliasField1@53:26
+53:62-53:66  type  'type' -> HasField<long>::type@41:9 spec=AliasField1@53:26
+53:62-53:66  type  'type' -> HasField<int>::type@41:9 key=alias:AliasField1@53:26<int>
+53:62-53:66  type  'type' -> HasField<long>::type@41:9 key=alias:AliasField1@53:26<long>
+54:58-54:59  type  'T' -> T@54:17 in=AliasField2@54:26
+54:49-54:57  nns  'HasField' -> HasField@39:27 in=AliasField2@54:26
+54:62-54:66  type  'type' -> (dependent) q=54:49 in=AliasField2@54:26 dep-lookup=type-member
+54:62-54:66  type  'type' -> HasField<int>::type@41:9 spec=AliasField2@54:26
+54:62-54:66  type  'type' -> HasField<long>::type@41:9 spec=AliasField2@54:26
+54:62-54:66  type  'type' -> HasField<int>::type@41:9 key=alias:AliasField2@54:26<int>
+54:62-54:66  type  'type' -> HasField<long>::type@41:9 key=alias:AliasField2@54:26<long>
+56:43-56:44  type  'T' -> T@56:17 in=DefTypedef1@56:67
+56:29-56:42  nns  'TypedefHolder' -> TypedefHolder@14:27 in=DefTypedef1@56:67
+56:47-56:51  nns  'type' -> (dependent) q=56:29 in=DefTypedef1@56:67 dep-lookup=type-member
+56:47-56:51  nns  'type' -> TypedefHolder<int>::type@15:9 spec=DefTypedef1@56:67
+56:47-56:51  nns  'type' -> TypedefHolder<long>::type@15:9 spec=DefTypedef1@56:67
+56:47-56:51  nns  'type' -> TypedefHolder<int>::type@15:9 key=default:DefTypedef1@56:67<int>#1
+56:47-56:51  nns  'type' -> TypedefHolder<long>::type@15:9 key=default:DefTypedef1@56:67<long>#1
+56:53-56:58  expr  'value' -> (dependent) q=56:47 in=DefTypedef1@56:67 dep-lookup=type-member
+56:53-56:58  expr  'value' -> IC<bool, false>::value@9:56 spec=DefTypedef1@56:67
+56:53-56:58  expr  'value' -> IC<bool, true>::value@9:56 spec=DefTypedef1@56:67
+56:53-56:58  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefTypedef1@56:67<long>#1
+56:53-56:58  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefTypedef1@56:67<int>#1
+57:33-57:34  expr  'V' -> V@56:25 in=DefTypedef1::value@57:25
+59:43-59:44  type  'T' -> T@59:17 in=DefTypedef2@59:67
+59:29-59:42  nns  'TypedefHolder' -> TypedefHolder@14:27 in=DefTypedef2@59:67
+59:47-59:51  nns  'type' -> (dependent) q=59:29 in=DefTypedef2@59:67 dep-lookup=type-member
+59:47-59:51  nns  'type' -> TypedefHolder<int>::type@15:9 spec=DefTypedef2@59:67
+59:47-59:51  nns  'type' -> TypedefHolder<long>::type@15:9 spec=DefTypedef2@59:67
+59:47-59:51  nns  'type' -> TypedefHolder<int>::type@15:9 key=default:DefTypedef2@59:67<int>#1
+59:47-59:51  nns  'type' -> TypedefHolder<long>::type@15:9 key=default:DefTypedef2@59:67<long>#1
+59:53-59:58  expr  'value' -> (dependent) q=59:47 in=DefTypedef2@59:67 dep-lookup=type-member
+59:53-59:58  expr  'value' -> IC<bool, false>::value@9:56 spec=DefTypedef2@59:67
+59:53-59:58  expr  'value' -> IC<bool, true>::value@9:56 spec=DefTypedef2@59:67
+59:53-59:58  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefTypedef2@59:67<long>#1
+59:53-59:58  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefTypedef2@59:67<int>#1
+60:33-60:34  expr  'V' -> V@59:25 in=DefTypedef2::value@60:25
+62:47-62:48  type  'T' -> T@62:17 in=DefVarDecl1@62:66
+62:38-62:46  expr  'var_decl' -> var_decl@25:47 in=DefVarDecl1@62:66
+62:52-62:57  expr  'value' -> (dependent) q=specifier:62:29 in=DefVarDecl1@62:66 dep-lookup=type-member
+62:52-62:57  expr  'value' -> IC<bool, false>::value@9:56 spec=DefVarDecl1@62:66 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+62:52-62:57  expr  'value' -> IC<bool, true>::value@9:56 spec=DefVarDecl1@62:66 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+62:52-62:57  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefVarDecl1@62:66<long>#1 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+62:52-62:57  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefVarDecl1@62:66<int>#1 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+63:33-63:34  expr  'V' -> V@62:25 in=DefVarDecl1::value@63:25
+65:47-65:48  type  'T' -> T@65:17 in=DefVarDecl2@65:66
+65:38-65:46  expr  'var_decl' -> var_decl@25:47 in=DefVarDecl2@65:66
+65:52-65:57  expr  'value' -> (dependent) q=specifier:65:29 in=DefVarDecl2@65:66 dep-lookup=type-member
+65:52-65:57  expr  'value' -> IC<bool, false>::value@9:56 spec=DefVarDecl2@65:66 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+65:52-65:57  expr  'value' -> IC<bool, true>::value@9:56 spec=DefVarDecl2@65:66 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+65:52-65:57  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefVarDecl2@65:66<long>#1 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
+65:52-65:57  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefVarDecl2@65:66<int>#1 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
+66:33-66:34  expr  'V' -> V@65:25 in=DefVarDecl2::value@66:25
+68:35-68:36  type  'T' -> T@68:17 in=DefMemberClass1@68:66
+68:29-68:34  nns  'Outer' -> Outer@28:27 in=DefMemberClass1@68:66
+68:39-68:44  nns  'Inner' -> (dependent) q=68:29 in=DefMemberClass1@68:66 dep-lookup=type-member
+68:39-68:44  nns  'Inner' -> Outer<int>::Inner@29:10 spec=DefMemberClass1@68:66
+68:39-68:44  nns  'Inner' -> Outer<long>::Inner@29:10 spec=DefMemberClass1@68:66
+68:39-68:44  nns  'Inner' -> Outer<int>::Inner@29:10 key=default:DefMemberClass1@68:66<int>#1
+68:39-68:44  nns  'Inner' -> Outer<long>::Inner@29:10 key=default:DefMemberClass1@68:66<long>#1
+68:46-68:50  nns  'type' -> (dependent) q=68:39 in=DefMemberClass1@68:66 dep-lookup=type-member
+68:46-68:50  nns  'type' -> Outer<int>::Inner::type@30:11 spec=DefMemberClass1@68:66
+68:46-68:50  nns  'type' -> Outer<long>::Inner::type@30:11 spec=DefMemberClass1@68:66
+68:46-68:50  nns  'type' -> Outer<int>::Inner::type@30:11 key=default:DefMemberClass1@68:66<int>#1
+68:46-68:50  nns  'type' -> Outer<long>::Inner::type@30:11 key=default:DefMemberClass1@68:66<long>#1
+68:52-68:57  expr  'value' -> (dependent) q=68:46 in=DefMemberClass1@68:66 dep-lookup=type-member
+68:52-68:57  expr  'value' -> IC<bool, false>::value@9:56 spec=DefMemberClass1@68:66
+68:52-68:57  expr  'value' -> IC<bool, true>::value@9:56 spec=DefMemberClass1@68:66
+68:52-68:57  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefMemberClass1@68:66<long>#1
+68:52-68:57  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefMemberClass1@68:66<int>#1
+69:33-69:34  expr  'V' -> V@68:25 in=DefMemberClass1::value@69:25
+71:35-71:36  type  'T' -> T@71:17 in=DefMemberClass2@71:66
+71:29-71:34  nns  'Outer' -> Outer@28:27 in=DefMemberClass2@71:66
+71:39-71:44  nns  'Inner' -> (dependent) q=71:29 in=DefMemberClass2@71:66 dep-lookup=type-member
+71:39-71:44  nns  'Inner' -> Outer<int>::Inner@29:10 spec=DefMemberClass2@71:66
+71:39-71:44  nns  'Inner' -> Outer<long>::Inner@29:10 spec=DefMemberClass2@71:66
+71:39-71:44  nns  'Inner' -> Outer<int>::Inner@29:10 key=default:DefMemberClass2@71:66<int>#1
+71:39-71:44  nns  'Inner' -> Outer<long>::Inner@29:10 key=default:DefMemberClass2@71:66<long>#1
+71:46-71:50  nns  'type' -> (dependent) q=71:39 in=DefMemberClass2@71:66 dep-lookup=type-member
+71:46-71:50  nns  'type' -> Outer<int>::Inner::type@30:11 spec=DefMemberClass2@71:66
+71:46-71:50  nns  'type' -> Outer<long>::Inner::type@30:11 spec=DefMemberClass2@71:66
+71:46-71:50  nns  'type' -> Outer<int>::Inner::type@30:11 key=default:DefMemberClass2@71:66<int>#1
+71:46-71:50  nns  'type' -> Outer<long>::Inner::type@30:11 key=default:DefMemberClass2@71:66<long>#1
+71:52-71:57  expr  'value' -> (dependent) q=71:46 in=DefMemberClass2@71:66 dep-lookup=type-member
+71:52-71:57  expr  'value' -> IC<bool, false>::value@9:56 spec=DefMemberClass2@71:66
+71:52-71:57  expr  'value' -> IC<bool, true>::value@9:56 spec=DefMemberClass2@71:66
+71:52-71:57  expr  'value' -> IC<bool, false>::value@9:56 key=default:DefMemberClass2@71:66<long>#1
+71:52-71:57  expr  'value' -> IC<bool, true>::value@9:56 key=default:DefMemberClass2@71:66<int>#1
+72:33-72:34  expr  'V' -> V@71:25 in=DefMemberClass2::value@72:25
+75:56-75:57  type  'T' -> T@75:17 in=BaseTypedef1@75:27
+75:42-75:55  nns  'TypedefHolder' -> TypedefHolder@14:27 in=BaseTypedef1@75:27
+75:60-75:64  base  'type' -> (dependent) q=75:42 in=BaseTypedef1@75:27 dep-lookup=type-member
+75:60-75:64  base  'type' -> TypedefHolder<int>::type@15:9 spec=BaseTypedef1<int>@75:27
+75:60-75:64  base  'type' -> TypedefHolder<long>::type@15:9 spec=BaseTypedef1<long>@75:27
+75:60-75:64  base  'type' -> TypedefHolder<int>::type@15:9 key=base-clause:BaseTypedef1@75:27<int>
+75:60-75:64  base  'type' -> TypedefHolder<long>::type@15:9 key=base-clause:BaseTypedef1@75:27<long>
+76:56-76:57  type  'T' -> T@76:17 in=BaseTypedef2@76:27
+76:42-76:55  nns  'TypedefHolder' -> TypedefHolder@14:27 in=BaseTypedef2@76:27
+76:60-76:64  base  'type' -> (dependent) q=76:42 in=BaseTypedef2@76:27 dep-lookup=type-member
+76:60-76:64  base  'type' -> TypedefHolder<int>::type@15:9 spec=BaseTypedef2<int>@76:27
+76:60-76:64  base  'type' -> TypedefHolder<long>::type@15:9 spec=BaseTypedef2<long>@76:27
+76:60-76:64  base  'type' -> TypedefHolder<int>::type@15:9 key=base-clause:BaseTypedef2@76:27<int>
+76:60-76:64  base  'type' -> TypedefHolder<long>::type@15:9 key=base-clause:BaseTypedef2@76:27<long>
+78:56-78:57  type  'T' -> T@78:17 in=SatTypedef1@78:28
+78:42-78:55  nns  'TypedefHolder' -> TypedefHolder@14:27 in=SatTypedef1@78:28
+78:60-78:64  nns  'type' -> (dependent) q=78:42 in=SatTypedef1@78:28 dep-lookup=type-member
+78:60-78:64  nns  'type' -> TypedefHolder<int>::type@15:9 spec=SatTypedef1@78:28
+78:60-78:64  nns  'type' -> TypedefHolder<long>::type@15:9 spec=SatTypedef1@78:28
+78:60-78:64  nns  'type' -> TypedefHolder<int>::type@15:9 key=sat:SatTypedef1@78:28<int>
+78:60-78:64  nns  'type' -> TypedefHolder<long>::type@15:9 key=sat:SatTypedef1@78:28<long> unsatisfied
+78:66-78:71  expr  'value' -> (dependent) q=78:60 in=SatTypedef1@78:28 dep-lookup=type-member
+78:66-78:71  expr  'value' -> IC<bool, false>::value@9:56 spec=SatTypedef1@78:28
+78:66-78:71  expr  'value' -> IC<bool, true>::value@9:56 spec=SatTypedef1@78:28
+78:66-78:71  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatTypedef1@78:28<long> unsatisfied
+78:66-78:71  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatTypedef1@78:28<int>
+79:56-79:57  type  'T' -> T@79:17 in=SatTypedef2@79:28
+79:42-79:55  nns  'TypedefHolder' -> TypedefHolder@14:27 in=SatTypedef2@79:28
+79:60-79:64  nns  'type' -> (dependent) q=79:42 in=SatTypedef2@79:28 dep-lookup=type-member
+79:60-79:64  nns  'type' -> TypedefHolder<int>::type@15:9 spec=SatTypedef2@79:28
+79:60-79:64  nns  'type' -> TypedefHolder<long>::type@15:9 spec=SatTypedef2@79:28
+79:60-79:64  nns  'type' -> TypedefHolder<int>::type@15:9 key=sat:SatTypedef2@79:28<int>
+79:60-79:64  nns  'type' -> TypedefHolder<long>::type@15:9 key=sat:SatTypedef2@79:28<long> unsatisfied
+79:66-79:71  expr  'value' -> (dependent) q=79:60 in=SatTypedef2@79:28 dep-lookup=type-member
+79:66-79:71  expr  'value' -> IC<bool, false>::value@9:56 spec=SatTypedef2@79:28
+79:66-79:71  expr  'value' -> IC<bool, true>::value@9:56 spec=SatTypedef2@79:28
+79:66-79:71  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatTypedef2@79:28<long> unsatisfied
+79:66-79:71  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatTypedef2@79:28<int>
+80:49-80:50  type  'T' -> T@80:17 in=SatField1@80:28
+80:40-80:48  nns  'HasField' -> HasField@39:27 in=SatField1@80:28
+80:53-80:57  nns  'type' -> (dependent) q=80:40 in=SatField1@80:28 dep-lookup=type-member
+80:53-80:57  nns  'type' -> HasField<int>::type@41:9 spec=SatField1@80:28
+80:53-80:57  nns  'type' -> HasField<long>::type@41:9 spec=SatField1@80:28
+80:53-80:57  nns  'type' -> HasField<int>::type@41:9 key=sat:SatField1@80:28<int>
+80:53-80:57  nns  'type' -> HasField<long>::type@41:9 key=sat:SatField1@80:28<long> unsatisfied
+80:59-80:64  expr  'value' -> (dependent) q=80:53 in=SatField1@80:28 dep-lookup=type-member
+80:59-80:64  expr  'value' -> IC<bool, false>::value@9:56 spec=SatField1@80:28
+80:59-80:64  expr  'value' -> IC<bool, true>::value@9:56 spec=SatField1@80:28
+80:59-80:64  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatField1@80:28<long> unsatisfied
+80:59-80:64  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatField1@80:28<int>
+81:49-81:50  type  'T' -> T@81:17 in=SatField2@81:28
+81:40-81:48  nns  'HasField' -> HasField@39:27 in=SatField2@81:28
+81:53-81:57  nns  'type' -> (dependent) q=81:40 in=SatField2@81:28 dep-lookup=type-member
+81:53-81:57  nns  'type' -> HasField<int>::type@41:9 spec=SatField2@81:28
+81:53-81:57  nns  'type' -> HasField<long>::type@41:9 spec=SatField2@81:28
+81:53-81:57  nns  'type' -> HasField<int>::type@41:9 key=sat:SatField2@81:28<int>
+81:53-81:57  nns  'type' -> HasField<long>::type@41:9 key=sat:SatField2@81:28<long> unsatisfied
+81:59-81:64  expr  'value' -> (dependent) q=81:53 in=SatField2@81:28 dep-lookup=type-member
+81:59-81:64  expr  'value' -> IC<bool, false>::value@9:56 spec=SatField2@81:28
+81:59-81:64  expr  'value' -> IC<bool, true>::value@9:56 spec=SatField2@81:28
+81:59-81:64  expr  'value' -> IC<bool, false>::value@9:56 key=sat:SatField2@81:28<long> unsatisfied
+81:59-81:64  expr  'value' -> IC<bool, true>::value@9:56 key=sat:SatField2@81:28<int>
+83:15-83:28  nns  'AliasTypedef1' -> AliasTypedef1@45:26 in=static_assert@83:1
+83:35-83:40  expr  'value' -> IC<bool, true>::value@9:56 q=83:15 in=static_assert@83:1
+83:45-83:58  nns  'AliasTypedef1' -> AliasTypedef1@45:26 in=static_assert@83:1
+83:66-83:71  expr  'value' -> IC<bool, false>::value@9:56 q=83:45 in=static_assert@83:1
+84:15-84:28  nns  'AliasTypedef2' -> AliasTypedef2@46:26 in=static_assert@84:1
+84:35-84:40  expr  'value' -> IC<bool, true>::value@9:56 q=84:15 in=static_assert@84:1
+84:45-84:58  nns  'AliasTypedef2' -> AliasTypedef2@46:26 in=static_assert@84:1
+84:66-84:71  expr  'value' -> IC<bool, false>::value@9:56 q=84:45 in=static_assert@84:1
+85:22-85:33  template  'AliasArray1' -> AliasArray1@47:26 in=static_assert@85:1
+85:65-85:76  template  'AliasArray1' -> AliasArray1@47:26 in=static_assert@85:1
+86:22-86:33  template  'AliasArray2' -> AliasArray2@48:26 in=static_assert@86:1
+86:65-86:76  template  'AliasArray2' -> AliasArray2@48:26 in=static_assert@86:1
+87:15-87:28  nns  'AliasVarDecl1' -> AliasVarDecl1@49:26 in=static_assert@87:1
+87:35-87:40  expr  'value' -> IC<bool, true>::value@9:56 q=87:15 in=static_assert@87:1
+87:45-87:58  nns  'AliasVarDecl1' -> AliasVarDecl1@49:26 in=static_assert@87:1
+87:66-87:71  expr  'value' -> IC<bool, false>::value@9:56 q=87:45 in=static_assert@87:1
+88:15-88:28  nns  'AliasVarDecl2' -> AliasVarDecl2@50:26 in=static_assert@88:1
+88:35-88:40  expr  'value' -> IC<bool, true>::value@9:56 q=88:15 in=static_assert@88:1
+88:45-88:58  nns  'AliasVarDecl2' -> AliasVarDecl2@50:26 in=static_assert@88:1
+88:66-88:71  expr  'value' -> IC<bool, false>::value@9:56 q=88:45 in=static_assert@88:1
+89:15-89:32  nns  'AliasMemberClass1' -> AliasMemberClass1@51:26 in=static_assert@89:1
+89:39-89:44  expr  'value' -> IC<bool, true>::value@9:56 q=89:15 in=static_assert@89:1
+89:49-89:66  nns  'AliasMemberClass1' -> AliasMemberClass1@51:26 in=static_assert@89:1
+89:74-89:79  expr  'value' -> IC<bool, false>::value@9:56 q=89:49 in=static_assert@89:1
+90:15-90:32  nns  'AliasMemberClass2' -> AliasMemberClass2@52:26 in=static_assert@90:1
+90:39-90:44  expr  'value' -> IC<bool, true>::value@9:56 q=90:15 in=static_assert@90:1
+90:49-90:66  nns  'AliasMemberClass2' -> AliasMemberClass2@52:26 in=static_assert@90:1
+90:74-90:79  expr  'value' -> IC<bool, false>::value@9:56 q=90:49 in=static_assert@90:1
+91:15-91:26  nns  'AliasField1' -> AliasField1@53:26 in=static_assert@91:1
+91:33-91:38  expr  'value' -> IC<bool, true>::value@9:56 q=91:15 in=static_assert@91:1
+91:43-91:54  nns  'AliasField1' -> AliasField1@53:26 in=static_assert@91:1
+91:62-91:67  expr  'value' -> IC<bool, false>::value@9:56 q=91:43 in=static_assert@91:1
+92:15-92:26  nns  'AliasField2' -> AliasField2@54:26 in=static_assert@92:1
+92:33-92:38  expr  'value' -> IC<bool, true>::value@9:56 q=92:15 in=static_assert@92:1
+92:43-92:54  nns  'AliasField2' -> AliasField2@54:26 in=static_assert@92:1
+92:62-92:67  expr  'value' -> IC<bool, false>::value@9:56 q=92:43 in=static_assert@92:1
+93:15-93:26  nns  'DefTypedef1' -> DefTypedef1@56:67 in=static_assert@93:1
+93:33-93:38  expr  'value' -> DefTypedef1<int>::value@57:25 q=93:15 in=static_assert@93:1
+93:43-93:54  nns  'DefTypedef1' -> DefTypedef1@56:67 in=static_assert@93:1
+93:62-93:67  expr  'value' -> DefTypedef1<long>::value@57:25 q=93:43 in=static_assert@93:1
+94:15-94:26  nns  'DefTypedef2' -> DefTypedef2@59:67 in=static_assert@94:1
+94:33-94:38  expr  'value' -> DefTypedef2<int>::value@60:25 q=94:15 in=static_assert@94:1
+94:43-94:54  nns  'DefTypedef2' -> DefTypedef2@59:67 in=static_assert@94:1
+94:62-94:67  expr  'value' -> DefTypedef2<long>::value@60:25 q=94:43 in=static_assert@94:1
+95:15-95:26  nns  'DefVarDecl1' -> DefVarDecl1@62:66 in=static_assert@95:1
+95:33-95:38  expr  'value' -> DefVarDecl1<int>::value@63:25 q=95:15 in=static_assert@95:1
+95:43-95:54  nns  'DefVarDecl1' -> DefVarDecl1@62:66 in=static_assert@95:1
+95:62-95:67  expr  'value' -> DefVarDecl1<long>::value@63:25 q=95:43 in=static_assert@95:1
+96:15-96:26  nns  'DefVarDecl2' -> DefVarDecl2@65:66 in=static_assert@96:1
+96:33-96:38  expr  'value' -> DefVarDecl2<int>::value@66:25 q=96:15 in=static_assert@96:1
+96:43-96:54  nns  'DefVarDecl2' -> DefVarDecl2@65:66 in=static_assert@96:1
+96:62-96:67  expr  'value' -> DefVarDecl2<long>::value@66:25 q=96:43 in=static_assert@96:1
+97:15-97:30  nns  'DefMemberClass1' -> DefMemberClass1@68:66 in=static_assert@97:1
+97:37-97:42  expr  'value' -> DefMemberClass1<int>::value@69:25 q=97:15 in=static_assert@97:1
+97:47-97:62  nns  'DefMemberClass1' -> DefMemberClass1@68:66 in=static_assert@97:1
+97:70-97:75  expr  'value' -> DefMemberClass1<long>::value@69:25 q=97:47 in=static_assert@97:1
+98:15-98:30  nns  'DefMemberClass2' -> DefMemberClass2@71:66 in=static_assert@98:1
+98:37-98:42  expr  'value' -> DefMemberClass2<int>::value@72:25 q=98:15 in=static_assert@98:1
+98:47-98:62  nns  'DefMemberClass2' -> DefMemberClass2@71:66 in=static_assert@98:1
+98:70-98:75  expr  'value' -> DefMemberClass2<long>::value@72:25 q=98:47 in=static_assert@98:1
+99:15-99:27  nns  'BaseTypedef1' -> BaseTypedef1@75:27 in=static_assert@99:1
+99:34-99:39  expr  'value' -> IC<bool, true>::value@9:56 q=99:15 in=static_assert@99:1
+99:44-99:56  nns  'BaseTypedef1' -> BaseTypedef1@75:27 in=static_assert@99:1
+99:64-99:69  expr  'value' -> IC<bool, false>::value@9:56 q=99:44 in=static_assert@99:1
+100:15-100:27  nns  'BaseTypedef2' -> BaseTypedef2@76:27 in=static_assert@100:1
+100:34-100:39  expr  'value' -> IC<bool, true>::value@9:56 q=100:15 in=static_assert@100:1
+100:44-100:56  nns  'BaseTypedef2' -> BaseTypedef2@76:27 in=static_assert@100:1
+100:64-100:69  expr  'value' -> IC<bool, false>::value@9:56 q=100:44 in=static_assert@100:1
+101:15-101:26  concept  'SatTypedef1' -> SatTypedef1@78:28 in=static_assert@101:1
+101:36-101:47  concept  'SatTypedef1' -> SatTypedef1@78:28 in=static_assert@101:1
+102:15-102:26  concept  'SatTypedef2' -> SatTypedef2@79:28 in=static_assert@102:1
+102:36-102:47  concept  'SatTypedef2' -> SatTypedef2@79:28 in=static_assert@102:1
+103:15-103:24  concept  'SatField1' -> SatField1@80:28 in=static_assert@103:1
+103:34-103:43  concept  'SatField1' -> SatField1@80:28 in=static_assert@103:1
+104:15-104:24  concept  'SatField2' -> SatField2@81:28 in=static_assert@104:1
+104:34-104:43  concept  'SatField2' -> SatField2@81:28 in=static_assert@104:1
+keys  key=alias:AliasArray1@47:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasArray1@47:26<int> root[0]=typename ArrayBoundHolder<int>::type
+keys  key=alias:AliasArray1@47:26<int> unaccounted-misses=1
+keys  key=alias:AliasArray1@47:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasArray1@47:26<long> root[0]=typename ArrayBoundHolder<long>::type
+keys  key=alias:AliasArray1@47:26<long> unaccounted-misses=1
+keys  key=alias:AliasArray2@48:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasArray2@48:26<int> root[0]=typename ArrayBoundHolder<int>::type
+keys  key=alias:AliasArray2@48:26<int> unaccounted-misses=1
+keys  key=alias:AliasArray2@48:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasArray2@48:26<long> root[0]=typename ArrayBoundHolder<long>::type
+keys  key=alias:AliasArray2@48:26<long> unaccounted-misses=1
+keys  key=alias:AliasField1@53:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasField1@53:26<int> root[0]=typename HasField<int>::type
+keys  key=alias:AliasField1@53:26<int> unaccounted-misses=1
+keys  key=alias:AliasField1@53:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasField1@53:26<long> root[0]=typename HasField<long>::type
+keys  key=alias:AliasField1@53:26<long> unaccounted-misses=1
+keys  key=alias:AliasField2@54:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasField2@54:26<int> root[0]=typename HasField<int>::type
+keys  key=alias:AliasField2@54:26<int> unaccounted-misses=1
+keys  key=alias:AliasField2@54:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasField2@54:26<long> root[0]=typename HasField<long>::type
+keys  key=alias:AliasField2@54:26<long> unaccounted-misses=1
+keys  key=alias:AliasMemberClass1@51:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass1@51:26<int> root[0]=typename Outer<int>::Inner::type
+keys  key=alias:AliasMemberClass1@51:26<int> unaccounted-misses=1
+keys  key=alias:AliasMemberClass1@51:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass1@51:26<long> root[0]=typename Outer<long>::Inner::type
+keys  key=alias:AliasMemberClass1@51:26<long> unaccounted-misses=1
+keys  key=alias:AliasMemberClass2@52:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass2@52:26<int> root[0]=typename Outer<int>::Inner::type
+keys  key=alias:AliasMemberClass2@52:26<int> unaccounted-misses=1
+keys  key=alias:AliasMemberClass2@52:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass2@52:26<long> root[0]=typename Outer<long>::Inner::type
+keys  key=alias:AliasMemberClass2@52:26<long> unaccounted-misses=1
+keys  key=alias:AliasTypedef1@45:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef1@45:26<int> root[0]=typename TypedefHolder<int>::type
+keys  key=alias:AliasTypedef1@45:26<int> unaccounted-misses=1
+keys  key=alias:AliasTypedef1@45:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef1@45:26<long> root[0]=typename TypedefHolder<long>::type
+keys  key=alias:AliasTypedef1@45:26<long> unaccounted-misses=1
+keys  key=alias:AliasTypedef2@46:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef2@46:26<int> root[0]=typename TypedefHolder<int>::type
+keys  key=alias:AliasTypedef2@46:26<int> unaccounted-misses=1
+keys  key=alias:AliasTypedef2@46:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef2@46:26<long> root[0]=typename TypedefHolder<long>::type
+keys  key=alias:AliasTypedef2@46:26<long> unaccounted-misses=1
+keys  key=alias:AliasVarDecl1@49:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl1@49:26<int> root[0]=decltype(var_decl)
+keys  key=alias:AliasVarDecl1@49:26<int> unaccounted-misses=1
+keys  key=alias:AliasVarDecl1@49:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl1@49:26<long> root[0]=decltype(var_decl)
+keys  key=alias:AliasVarDecl1@49:26<long> unaccounted-misses=1
+keys  key=alias:AliasVarDecl2@50:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl2@50:26<int> root[0]=decltype(var_decl)
+keys  key=alias:AliasVarDecl2@50:26<int> unaccounted-misses=1
+keys  key=alias:AliasVarDecl2@50:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl2@50:26<long> root[0]=decltype(var_decl)
+keys  key=alias:AliasVarDecl2@50:26<long> unaccounted-misses=1
+keys  key=base-clause:BaseTypedef1@75:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef1@75:27<int> root[0]=TypedefHolder<int>::type
+keys  key=base-clause:BaseTypedef1@75:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseTypedef1@75:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef1@75:27<long> root[0]=TypedefHolder<long>::type
+keys  key=base-clause:BaseTypedef1@75:27<long> unaccounted-misses=1
+keys  key=base-clause:BaseTypedef2@76:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef2@76:27<int> root[0]=TypedefHolder<int>::type
+keys  key=base-clause:BaseTypedef2@76:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseTypedef2@76:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef2@76:27<long> root[0]=TypedefHolder<long>::type
+keys  key=base-clause:BaseTypedef2@76:27<long> unaccounted-misses=1
+keys  key=default:DefMemberClass1@68:66<int>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass1@68:66<int>#1 root[0]=true
+keys  key=default:DefMemberClass1@68:66<int>#1 unaccounted-misses=1
+keys  key=default:DefMemberClass1@68:66<long>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass1@68:66<long>#1 root[0]=false
+keys  key=default:DefMemberClass1@68:66<long>#1 unaccounted-misses=1
+keys  key=default:DefMemberClass2@71:66<int>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass2@71:66<int>#1 root[0]=true
+keys  key=default:DefMemberClass2@71:66<int>#1 unaccounted-misses=1
+keys  key=default:DefMemberClass2@71:66<long>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass2@71:66<long>#1 root[0]=false
+keys  key=default:DefMemberClass2@71:66<long>#1 unaccounted-misses=1
+keys  key=default:DefTypedef1@56:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef1@56:67<int>#1 root[0]=true
+keys  key=default:DefTypedef1@56:67<int>#1 unaccounted-misses=1
+keys  key=default:DefTypedef1@56:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef1@56:67<long>#1 root[0]=false
+keys  key=default:DefTypedef1@56:67<long>#1 unaccounted-misses=1
+keys  key=default:DefTypedef2@59:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef2@59:67<int>#1 root[0]=true
+keys  key=default:DefTypedef2@59:67<int>#1 unaccounted-misses=1
+keys  key=default:DefTypedef2@59:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef2@59:67<long>#1 root[0]=false
+keys  key=default:DefTypedef2@59:67<long>#1 unaccounted-misses=1
+keys  key=default:DefVarDecl1@62:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl1@62:66<int>#1 root[0]=true
+keys  key=default:DefVarDecl1@62:66<int>#1 unaccounted-misses=1
+keys  key=default:DefVarDecl1@62:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl1@62:66<long>#1 root[0]=false
+keys  key=default:DefVarDecl1@62:66<long>#1 unaccounted-misses=1
+keys  key=default:DefVarDecl2@65:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl2@65:66<int>#1 root[0]=true
+keys  key=default:DefVarDecl2@65:66<int>#1 unaccounted-misses=1
+keys  key=default:DefVarDecl2@65:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl2@65:66<long>#1 root[0]=false
+keys  key=default:DefVarDecl2@65:66<long>#1 unaccounted-misses=1
+keys  key=sat:SatField1@80:28<int> rows=2 unaccounted=1
+keys  key=sat:SatField1@80:28<int> root[0]=HasField<int>::type::value
+keys  key=sat:SatField1@80:28<int> unaccounted-misses=1
+keys  key=sat:SatField1@80:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatField1@80:28<long> root[0]=HasField<long>::type::value
+keys  key=sat:SatField1@80:28<long> unaccounted-misses=1
+keys  key=sat:SatField2@81:28<int> rows=2 unaccounted=1
+keys  key=sat:SatField2@81:28<int> root[0]=HasField<int>::type::value
+keys  key=sat:SatField2@81:28<int> unaccounted-misses=1
+keys  key=sat:SatField2@81:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatField2@81:28<long> root[0]=HasField<long>::type::value
+keys  key=sat:SatField2@81:28<long> unaccounted-misses=1
+keys  key=sat:SatTypedef1@78:28<int> rows=2 unaccounted=1
+keys  key=sat:SatTypedef1@78:28<int> root[0]=TypedefHolder<int>::type::value
+keys  key=sat:SatTypedef1@78:28<int> unaccounted-misses=1
+keys  key=sat:SatTypedef1@78:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatTypedef1@78:28<long> root[0]=TypedefHolder<long>::type::value
+keys  key=sat:SatTypedef1@78:28<long> unaccounted-misses=1
+keys  key=sat:SatTypedef2@79:28<int> rows=2 unaccounted=1
+keys  key=sat:SatTypedef2@79:28<int> root[0]=TypedefHolder<int>::type::value
+keys  key=sat:SatTypedef2@79:28<int> unaccounted-misses=1
+keys  key=sat:SatTypedef2@79:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatTypedef2@79:28<long> root[0]=TypedefHolder<long>::type::value
+keys  key=sat:SatTypedef2@79:28<long> unaccounted-misses=1

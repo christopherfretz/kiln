@@ -1825,6 +1825,19 @@ impl WrittenRefs {
         }
     }
 
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local, WP-5026).
+    pub fn extent_charges(&self) -> [u64; super::ExtentChargeEvent::ALL.len()] {
+        self.subst.extent_charges
+    }
+
+    /// Records one extent-accounting charge for event `ev` (parse-local, WP-5026).
+    pub fn note_extent_charge(&mut self, ev: super::ExtentChargeEvent) {
+        if self.subst_keys_on() {
+            let slot = &mut self.subst.extent_charges[ev as usize];
+            *slot = slot.saturating_add(1);
+        }
+    }
+
     /// Counts attempts withheld after hitting the attempt-key table limit.
     pub fn subst_attempt_limit_hits(&self) -> u32 {
         self.subst.attempt_limit_hits
@@ -2498,6 +2511,12 @@ impl WrittenRefs {
             out,
             "census-written-rows-under-declared-performer {}",
             self.written_rows_under_declared_performer()
+        );
+        let ec = self.extent_charges();
+        let _ = writeln!(
+            out,
+            "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={}",
+            ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
         );
         out
     }

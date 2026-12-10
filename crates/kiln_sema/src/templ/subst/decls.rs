@@ -2510,39 +2510,44 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn static_assert_decl(&mut self, d: DeclId) -> SubstResult<(DeclId, bool)> {
         let loc = self.sema.ast.decls.get(d).loc();
         let Some(sa) = self.sema.ast.decls.static_assert(d).copied() else { return Err(SubstFail) };
-        // Manifestly constant-evaluated, as where it was written (clang
-        // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
-        // invocations are not immediate invocations, nor its
-        // consteval-only values leaves (WP-1328).
-        self.sema.enter_constant_evaluated();
-        let c = self.expr(sa.cond);
-        self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
-        let c = c?;
-        // The static_assert-message is parsed as a constant-expression
-        // (`parse_constant_expr`) and is an unevaluated operand when the
-        // condition holds or manifestly constant-evaluated when it fails
-        // ([dcl.pre]/12, P2741R3; clang `TransformStaticAssertDecl`'s
-        // `ConstantEvaluated` context): substitute it in a
-        // constant-evaluated context so shared or rebuilt immediate calls
-        // are never evaluated as immediate invocations.
-        let m = match sa.message {
-            Some(msg) => {
-                self.sema.enter_constant_evaluated();
-                let m = self.expr(msg);
-                self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
-                Some(m?)
-            }
-            None => None,
-        };
-        // The errors of the check itself (a failed assertion, a condition
-        // that is not constant) leave a declaration; those of a body
-        // instantiated by its evaluation are counted there.
-        let (errors, body_errors) = (self.sema.diags.error_count(), self.sema.inst.body_errors);
-        let r = self.sema.static_assert_checked(c, m, loc);
-        let nested = self.sema.inst.body_errors.saturating_sub(body_errors);
-        let own = self.sema.diags.error_count().saturating_sub(errors).saturating_sub(nested);
-        self.sema.inst.checked_decl_errors += own;
-        Ok(r)
+        let no_value = self.sema.begin_no_value_assert();
+        let res = (|| {
+            // Manifestly constant-evaluated, as where it was written (clang
+            // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
+            // invocations are not immediate invocations, nor its
+            // consteval-only values leaves (WP-1328).
+            self.sema.enter_constant_evaluated();
+            let c = self.expr(sa.cond);
+            self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+            let c = c?;
+            // The static_assert-message is parsed as a constant-expression
+            // (`parse_constant_expr`) and is an unevaluated operand when the
+            // condition holds or manifestly constant-evaluated when it fails
+            // ([dcl.pre]/12, P2741R3; clang `TransformStaticAssertDecl`'s
+            // `ConstantEvaluated` context): substitute it in a
+            // constant-evaluated context so shared or rebuilt immediate calls
+            // are never evaluated as immediate invocations.
+            let m = match sa.message {
+                Some(msg) => {
+                    self.sema.enter_constant_evaluated();
+                    let m = self.expr(msg);
+                    self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
+                    Some(m?)
+                }
+                None => None,
+            };
+            // The errors of the check itself (a failed assertion, a condition
+            // that is not constant) leave a declaration; those of a body
+            // instantiated by its evaluation are counted there.
+            let (errors, body_errors) = (self.sema.diags.error_count(), self.sema.inst.body_errors);
+            let r = self.sema.static_assert_checked(c, m, loc);
+            let nested = self.sema.inst.body_errors.saturating_sub(body_errors);
+            let own = self.sema.diags.error_count().saturating_sub(errors).saturating_sub(nested);
+            self.sema.inst.checked_decl_errors += own;
+            Ok(r)
+        })();
+        self.sema.end_no_value_assert(no_value);
+        res
     }
 
     /// A consteval block of the pattern: substituted and evaluated once

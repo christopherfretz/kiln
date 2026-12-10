@@ -1,0 +1,459 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'V' -> V@11:22 in=IC::value@11:56
+12:51-12:52  type  'T' -> T@12:17 in=W::W<T>@12:31
+16:55-16:56  type  'T' -> T@15:17 in=Conv::operator bool@16:13
+16:53-16:54  template  'W' -> W@12:27 in=Conv::operator bool@16:13
+18:52-18:53  type  'T' -> T@18:17 in=sig_conv@18:59
+18:47-18:51  template  'Conv' -> Conv@15:27 in=sig_conv@18:59
+18:20-18:22  template  'IC' -> IC@11:32 in=sig_conv@18:59
+18:68-18:69  type  'T' -> T@18:17 in=(anonymous)@18:69
+20:48-20:49  type  'T' -> T@19:17 in=TdConv::type@20:9
+20:43-20:47  template  'Conv' -> Conv@15:27 in=TdConv::type@20:9
+20:16-20:18  template  'IC' -> IC@11:32 in=TdConv::type@20:9
+22:52-22:53  type  'T' -> T@22:17 in=DirectConv@22:66
+22:47-22:51  template  'Conv' -> Conv@15:27 in=DirectConv@22:66
+23:33-23:34  expr  'V' -> V@22:25 in=DirectConv::value@23:25
+25:38-25:46  expr  'sig_conv' -> (dependent) in=SigConv@25:68 def=1+adl
+25:38-25:46  expr  'sig_conv' def=sig_conv@18:59
+25:38-25:46  expr  'sig_conv' -> sig_conv<int>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
+25:38-25:46  expr  'sig_conv' -> sig_conv<long>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
+25:38-25:46  expr  'sig_conv' -> sig_conv<int>@18:59 found=sig_conv@18:59 key=default:SigConv@25:68<int>#1 adl-ns= routes=ord(::->sig_conv@18:59)
+25:38-25:46  expr  'sig_conv' -> sig_conv<long>@18:59 found=sig_conv@18:59 key=default:SigConv@25:68<long>#1 adl-ns= routes=ord(::->sig_conv@18:59)
+25:47-25:48  type  'T' -> T@25:17 in=SigConv@25:68
+25:54-25:59  expr  'value' -> (dependent) q=specifier:25:29 in=SigConv@25:68 dep-lookup=type-member
+25:54-25:59  expr  'value' -> IC<bool, false>::value@11:56 spec=SigConv@25:68 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+25:54-25:59  expr  'value' -> IC<bool, true>::value@11:56 spec=SigConv@25:68 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+25:54-25:59  expr  'value' -> IC<bool, false>::value@11:56 key=default:SigConv@25:68<long>#1 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+25:54-25:59  expr  'value' -> IC<bool, true>::value@11:56 key=default:SigConv@25:68<int>#1 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+26:33-26:34  expr  'V' -> V@25:25 in=SigConv::value@26:25
+28:56-28:57  type  'T' -> T@28:17 in=AliasTdConv@28:26
+28:49-28:55  nns  'TdConv' -> TdConv@19:27 in=AliasTdConv@28:26
+28:60-28:64  type  'type' -> (dependent) q=28:49 in=AliasTdConv@28:26 dep-lookup=type-member
+28:60-28:64  type  'type' -> TdConv<int>::type@20:9 spec=AliasTdConv@28:26
+28:60-28:64  type  'type' -> TdConv<long>::type@20:9 spec=AliasTdConv@28:26
+28:60-28:64  type  'type' -> TdConv<int>::type@20:9 key=alias:AliasTdConv@28:26<int>
+28:60-28:64  type  'type' -> TdConv<long>::type@20:9 key=alias:AliasTdConv@28:26<long>
+33:22-33:23  mem-init  'b' -> Ctor::b@32:8 in=Ctor::Ctor<T>@33:13 would-be-dep
+33:35-33:36  type  'T' -> T@31:17 in=Ctor::Ctor<T>@33:13
+33:33-33:34  template  'W' -> W@12:27 in=Ctor::Ctor<T>@33:13
+35:34-35:35  type  'T' -> T@35:17 in=sig_ctor@35:42
+35:29-35:33  template  'Ctor' -> Ctor@31:27 in=sig_ctor@35:42
+35:39-35:40  member  'b' -> (dependent) in=sig_ctor@35:42
+35:39-35:40  member  'b' -> Ctor<int>::b@32:8 spec=sig_ctor<int>@35:42
+35:39-35:40  member  'b' -> Ctor<long>::b@32:8 spec=sig_ctor<long>@35:42
+35:20-35:22  template  'IC' -> IC@11:32 in=sig_ctor@35:42
+35:51-35:52  type  'T' -> T@35:17 in=(anonymous)@35:52
+37:30-37:31  type  'T' -> T@36:17 in=TdCtor::type@37:9
+37:25-37:29  template  'Ctor' -> Ctor@31:27 in=TdCtor::type@37:9
+37:35-37:36  member  'b' -> (dependent) in=TdCtor::type@37:9
+37:35-37:36  member  'b' -> Ctor<int>::b@32:8 spec=TdCtor<int>@36:27
+37:35-37:36  member  'b' -> Ctor<long>::b@32:8 spec=TdCtor<long>@36:27
+37:16-37:18  template  'IC' -> IC@11:32 in=TdCtor::type@37:9
+39:34-39:35  type  'T' -> T@39:17 in=DirectCtor@39:49
+39:29-39:33  template  'Ctor' -> Ctor@31:27 in=DirectCtor@39:49
+39:39-39:40  member  'b' -> (dependent) in=DirectCtor@39:49
+39:39-39:40  member  'b' -> Ctor<int>::b@32:8 spec=DirectCtor@39:49
+39:39-39:40  member  'b' -> Ctor<long>::b@32:8 spec=DirectCtor@39:49
+39:39-39:40  member  'b' -> Ctor<int>::b@32:8 key=default:DirectCtor@39:49<int>#1
+39:39-39:40  member  'b' -> Ctor<long>::b@32:8 key=default:DirectCtor@39:49<long>#1
+40:33-40:34  expr  'V' -> V@39:25 in=DirectCtor::value@40:25
+42:38-42:46  expr  'sig_ctor' -> (dependent) in=SigCtor@42:68 def=1+adl
+42:38-42:46  expr  'sig_ctor' def=sig_ctor@35:42
+42:38-42:46  expr  'sig_ctor' -> sig_ctor<int>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
+42:38-42:46  expr  'sig_ctor' -> sig_ctor<long>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
+42:38-42:46  expr  'sig_ctor' -> sig_ctor<int>@35:42 found=sig_ctor@35:42 key=default:SigCtor@42:68<int>#1 adl-ns= routes=ord(::->sig_ctor@35:42)
+42:38-42:46  expr  'sig_ctor' -> sig_ctor<long>@35:42 found=sig_ctor@35:42 key=default:SigCtor@42:68<long>#1 adl-ns= routes=ord(::->sig_ctor@35:42)
+42:47-42:48  type  'T' -> T@42:17 in=SigCtor@42:68
+42:54-42:59  expr  'value' -> (dependent) q=specifier:42:29 in=SigCtor@42:68 dep-lookup=type-member
+42:54-42:59  expr  'value' -> IC<bool, false>::value@11:56 spec=SigCtor@42:68 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+42:54-42:59  expr  'value' -> IC<bool, true>::value@11:56 spec=SigCtor@42:68 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+42:54-42:59  expr  'value' -> IC<bool, false>::value@11:56 key=default:SigCtor@42:68<long>#1 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+42:54-42:59  expr  'value' -> IC<bool, true>::value@11:56 key=default:SigCtor@42:68<int>#1 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+43:33-43:34  expr  'V' -> V@42:25 in=SigCtor::value@43:25
+45:56-45:57  type  'T' -> T@45:17 in=AliasTdCtor@45:26
+45:49-45:55  nns  'TdCtor' -> TdCtor@36:27 in=AliasTdCtor@45:26
+45:60-45:64  type  'type' -> (dependent) q=45:49 in=AliasTdCtor@45:26 dep-lookup=type-member
+45:60-45:64  type  'type' -> TdCtor<int>::type@37:9 spec=AliasTdCtor@45:26
+45:60-45:64  type  'type' -> TdCtor<long>::type@37:9 spec=AliasTdCtor@45:26
+45:60-45:64  type  'type' -> TdCtor<int>::type@37:9 key=alias:AliasTdCtor@45:26<int>
+45:60-45:64  type  'type' -> TdCtor<long>::type@37:9 key=alias:AliasTdCtor@45:26<long>
+49:57-49:58  type  'T' -> T@48:17 in=OpCall::operator()@49:18
+49:55-49:56  template  'W' -> W@12:27 in=OpCall::operator()@49:18
+51:36-51:37  type  'T' -> T@51:17 in=sig_op@51:44
+51:29-51:35  template  'OpCall' -> OpCall@48:27 in=sig_op@51:44
+51:40-51:41  operator  '(' -> (dependent) close=51:41 in=sig_op@51:44 search=operator():per-instantiation(member,conversions)
+51:40-51:41  operator  '(' -> OpCall<int>::operator()@49:18 spec=sig_op<int>@51:44 how=member routes=none search=operator():member+conversions
+51:40-51:41  operator  '(' -> OpCall<long>::operator()@49:18 spec=sig_op<long>@51:44 how=member routes=none search=operator():member+conversions
+51:20-51:22  template  'IC' -> IC@11:32 in=sig_op@51:44
+51:51-51:52  type  'T' -> T@51:17 in=(anonymous)@51:52
+53:32-53:33  type  'T' -> T@52:17 in=TdOp::type@53:9
+53:25-53:31  template  'OpCall' -> OpCall@48:27 in=TdOp::type@53:9
+53:36-53:37  operator  '(' -> (dependent) close=53:37 in=TdOp::type@53:9 search=operator():per-instantiation(member,conversions)
+53:36-53:37  operator  '(' -> OpCall<int>::operator()@49:18 spec=TdOp<int>@52:27 how=member routes=none search=operator():member+conversions
+53:36-53:37  operator  '(' -> OpCall<long>::operator()@49:18 spec=TdOp<long>@52:27 how=member routes=none search=operator():member+conversions
+53:16-53:18  template  'IC' -> IC@11:32 in=TdOp::type@53:9
+55:36-55:37  type  'T' -> T@55:17 in=DirectOp@55:51
+55:29-55:35  template  'OpCall' -> OpCall@48:27 in=DirectOp@55:51
+55:40-55:41  operator  '(' -> (dependent) close=55:41 in=DirectOp@55:51 search=operator():per-instantiation(member,conversions)
+55:40-55:41  operator  '(' -> OpCall<int>::operator()@49:18 spec=DirectOp@55:51 how=member routes=none search=operator():member+conversions
+55:40-55:41  operator  '(' -> OpCall<long>::operator()@49:18 spec=DirectOp@55:51 how=member routes=none search=operator():member+conversions
+55:40-55:41  operator  '(' -> OpCall<int>::operator()@49:18 key=default:DirectOp@55:51<int>#1 how=member routes=none
+55:40-55:41  operator  '(' -> OpCall<long>::operator()@49:18 key=default:DirectOp@55:51<long>#1 how=member routes=none
+56:33-56:34  expr  'V' -> V@55:25 in=DirectOp::value@56:25
+58:38-58:44  expr  'sig_op' -> (dependent) in=SigOp@58:66 def=1+adl
+58:38-58:44  expr  'sig_op' def=sig_op@51:44
+58:38-58:44  expr  'sig_op' -> sig_op<int>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
+58:38-58:44  expr  'sig_op' -> sig_op<long>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
+58:38-58:44  expr  'sig_op' -> sig_op<int>@51:44 found=sig_op@51:44 key=default:SigOp@58:66<int>#1 adl-ns= routes=ord(::->sig_op@51:44)
+58:38-58:44  expr  'sig_op' -> sig_op<long>@51:44 found=sig_op@51:44 key=default:SigOp@58:66<long>#1 adl-ns= routes=ord(::->sig_op@51:44)
+58:45-58:46  type  'T' -> T@58:17 in=SigOp@58:66
+58:52-58:57  expr  'value' -> (dependent) q=specifier:58:29 in=SigOp@58:66 dep-lookup=type-member
+58:52-58:57  expr  'value' -> IC<bool, false>::value@11:56 spec=SigOp@58:66 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+58:52-58:57  expr  'value' -> IC<bool, true>::value@11:56 spec=SigOp@58:66 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+58:52-58:57  expr  'value' -> IC<bool, false>::value@11:56 key=default:SigOp@58:66<long>#1 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+58:52-58:57  expr  'value' -> IC<bool, true>::value@11:56 key=default:SigOp@58:66<int>#1 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+59:33-59:34  expr  'V' -> V@58:25 in=SigOp::value@59:25
+61:52-61:53  type  'T' -> T@61:17 in=AliasTdOp@61:26
+61:47-61:51  nns  'TdOp' -> TdOp@52:27 in=AliasTdOp@61:26
+61:56-61:60  type  'type' -> (dependent) q=61:47 in=AliasTdOp@61:26 dep-lookup=type-member
+61:56-61:60  type  'type' -> TdOp<int>::type@53:9 spec=AliasTdOp@61:26
+61:56-61:60  type  'type' -> TdOp<long>::type@53:9 spec=AliasTdOp@61:26
+61:56-61:60  type  'type' -> TdOp<int>::type@53:9 key=alias:AliasTdOp@61:26<int>
+61:56-61:60  type  'type' -> TdOp<long>::type@53:9 key=alias:AliasTdOp@61:26<long>
+65:23-65:24  type  'T' -> T@64:17 in=Nsdmi::b@65:8
+65:21-65:22  template  'W' -> W@12:27 in=Nsdmi::b@65:8
+67:35-67:36  type  'T' -> T@67:17 in=sig_nsdmi@67:43
+67:29-67:34  template  'Nsdmi' -> Nsdmi@64:27 in=sig_nsdmi@67:43
+67:40-67:41  member  'b' -> (dependent) in=sig_nsdmi@67:43
+67:40-67:41  member  'b' -> Nsdmi<int>::b@65:8 spec=sig_nsdmi<int>@67:43
+67:40-67:41  member  'b' -> Nsdmi<long>::b@65:8 spec=sig_nsdmi<long>@67:43
+67:20-67:22  template  'IC' -> IC@11:32 in=sig_nsdmi@67:43
+67:53-67:54  type  'T' -> T@67:17 in=(anonymous)@67:54
+69:31-69:32  type  'T' -> T@68:17 in=TdNsdmi::type@69:9
+69:25-69:30  template  'Nsdmi' -> Nsdmi@64:27 in=TdNsdmi::type@69:9
+69:36-69:37  member  'b' -> (dependent) in=TdNsdmi::type@69:9
+69:36-69:37  member  'b' -> Nsdmi<int>::b@65:8 spec=TdNsdmi<int>@68:27
+69:36-69:37  member  'b' -> Nsdmi<long>::b@65:8 spec=TdNsdmi<long>@68:27
+69:16-69:18  template  'IC' -> IC@11:32 in=TdNsdmi::type@69:9
+71:35-71:36  type  'T' -> T@71:17 in=DirectNsdmi@71:50
+71:29-71:34  template  'Nsdmi' -> Nsdmi@64:27 in=DirectNsdmi@71:50
+71:40-71:41  member  'b' -> (dependent) in=DirectNsdmi@71:50
+71:40-71:41  member  'b' -> Nsdmi<int>::b@65:8 spec=DirectNsdmi@71:50
+71:40-71:41  member  'b' -> Nsdmi<long>::b@65:8 spec=DirectNsdmi@71:50
+71:40-71:41  member  'b' -> Nsdmi<int>::b@65:8 key=default:DirectNsdmi@71:50<int>#1
+71:40-71:41  member  'b' -> Nsdmi<long>::b@65:8 key=default:DirectNsdmi@71:50<long>#1
+72:33-72:34  expr  'V' -> V@71:25 in=DirectNsdmi::value@72:25
+74:38-74:47  expr  'sig_nsdmi' -> (dependent) in=SigNsdmi@74:69 def=1+adl
+74:38-74:47  expr  'sig_nsdmi' def=sig_nsdmi@67:43
+74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<int>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
+74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<long>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
+74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<int>@67:43 found=sig_nsdmi@67:43 key=default:SigNsdmi@74:69<int>#1 adl-ns= routes=ord(::->sig_nsdmi@67:43)
+74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<long>@67:43 found=sig_nsdmi@67:43 key=default:SigNsdmi@74:69<long>#1 adl-ns= routes=ord(::->sig_nsdmi@67:43)
+74:48-74:49  type  'T' -> T@74:17 in=SigNsdmi@74:69
+74:55-74:60  expr  'value' -> (dependent) q=specifier:74:29 in=SigNsdmi@74:69 dep-lookup=type-member
+74:55-74:60  expr  'value' -> IC<bool, false>::value@11:56 spec=SigNsdmi@74:69 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+74:55-74:60  expr  'value' -> IC<bool, true>::value@11:56 spec=SigNsdmi@74:69 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+74:55-74:60  expr  'value' -> IC<bool, false>::value@11:56 key=default:SigNsdmi@74:69<long>#1 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
+74:55-74:60  expr  'value' -> IC<bool, true>::value@11:56 key=default:SigNsdmi@74:69<int>#1 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
+75:33-75:34  expr  'V' -> V@74:25 in=SigNsdmi::value@75:25
+77:58-77:59  type  'T' -> T@77:17 in=AliasTdNsdmi@77:26
+77:50-77:57  nns  'TdNsdmi' -> TdNsdmi@68:27 in=AliasTdNsdmi@77:26
+77:62-77:66  type  'type' -> (dependent) q=77:50 in=AliasTdNsdmi@77:26 dep-lookup=type-member
+77:62-77:66  type  'type' -> TdNsdmi<int>::type@69:9 spec=AliasTdNsdmi@77:26
+77:62-77:66  type  'type' -> TdNsdmi<long>::type@69:9 spec=AliasTdNsdmi@77:26
+77:62-77:66  type  'type' -> TdNsdmi<int>::type@69:9 key=alias:AliasTdNsdmi@77:26<int>
+77:62-77:66  type  'type' -> TdNsdmi<long>::type@69:9 key=alias:AliasTdNsdmi@77:26<long>
+81:32-81:33  type  'T' -> T@80:17 in=ExcHost::f@81:8
+81:30-81:31  template  'W' -> W@12:27 in=ExcHost::f@81:8
+83:55-83:56  type  'T' -> T@83:17 in=AliasExc@83:26
+83:47-83:54  nns  'ExcHost' -> ExcHost@80:27 in=AliasExc@83:26
+83:59-83:60  expr  'f' -> (dependent) q=83:47 in=AliasExc@83:26 dep-lookup=type-member
+83:59-83:60  expr  'f' -> ExcHost<int>::f@81:8 spec=AliasExc@83:26
+83:59-83:60  expr  'f' -> ExcHost<long>::f@81:8 spec=AliasExc@83:26
+83:59-83:60  expr  'f' -> ExcHost<int>::f@81:8 key=alias:AliasExc@83:26<int>
+83:59-83:60  expr  'f' -> ExcHost<long>::f@81:8 key=alias:AliasExc@83:26<long>
+83:46-83:47  operator  '&' -> (dependent) in=AliasExc@83:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+83:46-83:47  operator  '&' -> (builtin) spec=AliasExc@83:26 how=builtin
+83:46-83:47  operator  '&' -> (builtin) key=alias:AliasExc@83:26<int> how=builtin
+83:46-83:47  operator  '&' -> (builtin) key=alias:AliasExc@83:26<long> how=builtin
+84:57-84:58  type  'T' -> T@84:17 in=DefExc@85:8
+84:49-84:56  nns  'ExcHost' -> ExcHost@80:27 in=DefExc@85:8
+84:61-84:62  expr  'f' -> (dependent) q=84:49 in=DefExc@85:8 dep-lookup=type-member
+84:61-84:62  expr  'f' -> ExcHost<int>::f@81:8 spec=DefExc@85:8
+84:61-84:62  expr  'f' -> ExcHost<long>::f@81:8 spec=DefExc@85:8
+84:61-84:62  expr  'f' -> ExcHost<int>::f@81:8 key=default:DefExc@85:8<int>#1
+84:61-84:62  expr  'f' -> ExcHost<long>::f@81:8 key=default:DefExc@85:8<long>#1
+84:48-84:49  operator  '&' -> (dependent) in=DefExc@85:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+84:48-84:49  operator  '&' -> (builtin) spec=DefExc@85:8 how=builtin
+84:48-84:49  operator  '&' -> (builtin) key=default:DefExc@85:8<int>#1 how=builtin
+84:48-84:49  operator  '&' -> (builtin) key=default:DefExc@85:8<long>#1 how=builtin
+84:79-84:80  type  'T' -> T@84:17 in=DefExc@85:8
+84:71-84:78  nns  'ExcHost' -> ExcHost@80:27 in=DefExc@85:8
+86:33-86:34  expr  'V' -> V@84:25 in=DefExc::value@86:25
+90:62-90:63  type  'T' -> T@90:17 in=g_fn@90:35
+90:60-90:61  template  'W' -> W@12:27 in=g_fn@90:35
+91:48-91:50  expr  'fp' -> fp@91:32 in=apply_fn@91:16
+92:29-92:37  expr  'apply_fn' -> (dependent) in=DefFnPtr@92:56 def=1+adl
+92:29-92:37  expr  'apply_fn' def=apply_fn@91:16
+92:29-92:37  expr  'apply_fn' -> apply_fn@91:16 spec=DefFnPtr@92:56 adl-ns= routes=ord(::->apply_fn@91:16)
+92:29-92:37  expr  'apply_fn' -> apply_fn@91:16 key=default:DefFnPtr@92:56<int>#1 adl-ns= routes=ord(::->apply_fn@91:16)
+92:29-92:37  expr  'apply_fn' -> apply_fn@91:16 key=default:DefFnPtr@92:56<long>#1 adl-ns= routes=ord(::->apply_fn@91:16)
+92:44-92:45  type  'T' -> T@92:17 in=DefFnPtr@92:56
+92:39-92:43  expr  'g_fn' -> (dependent) in=DefFnPtr@92:56 def=1
+92:39-92:43  expr  'g_fn' def=g_fn@90:35
+92:39-92:43  expr  'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 spec=DefFnPtr@92:56 routes=ord(::->g_fn@90:35)
+92:39-92:43  expr  'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 spec=DefFnPtr@92:56 routes=ord(::->g_fn@90:35)
+92:39-92:43  expr  'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 key=default:DefFnPtr@92:56<int>#1 routes=ord(::->g_fn@90:35)
+92:39-92:43  expr  'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 key=default:DefFnPtr@92:56<long>#1 routes=ord(::->g_fn@90:35)
+92:38-92:39  operator  '&' -> (dependent) in=DefFnPtr@92:56 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+92:38-92:39  operator  '&' -> (builtin) spec=DefFnPtr@92:56 how=builtin routes=none
+92:38-92:39  operator  '&' -> (builtin) key=default:DefFnPtr@92:56<int>#1 how=builtin routes=none
+92:38-92:39  operator  '&' -> (builtin) key=default:DefFnPtr@92:56<long>#1 how=builtin routes=none
+93:33-93:34  expr  'V' -> V@92:25 in=DefFnPtr::value@93:25
+95:48-95:56  expr  'apply_fn' -> (dependent) in=AliasFnPtr@95:26 def=1+adl
+95:48-95:56  expr  'apply_fn' def=apply_fn@91:16
+95:48-95:56  expr  'apply_fn' -> apply_fn@91:16 spec=AliasFnPtr@95:26 adl-ns= routes=ord(::->apply_fn@91:16)
+95:48-95:56  expr  'apply_fn' -> apply_fn@91:16 key=alias:AliasFnPtr@95:26<int> adl-ns= routes=ord(::->apply_fn@91:16)
+95:48-95:56  expr  'apply_fn' -> apply_fn@91:16 key=alias:AliasFnPtr@95:26<long> adl-ns= routes=ord(::->apply_fn@91:16)
+95:63-95:64  type  'T' -> T@95:17 in=AliasFnPtr@95:26
+95:58-95:62  expr  'g_fn' -> (dependent) in=AliasFnPtr@95:26 def=1
+95:58-95:62  expr  'g_fn' def=g_fn@90:35
+95:58-95:62  expr  'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 spec=AliasFnPtr@95:26 routes=ord(::->g_fn@90:35)
+95:58-95:62  expr  'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 spec=AliasFnPtr@95:26 routes=ord(::->g_fn@90:35)
+95:58-95:62  expr  'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 key=alias:AliasFnPtr@95:26<int> routes=ord(::->g_fn@90:35)
+95:58-95:62  expr  'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 key=alias:AliasFnPtr@95:26<long> routes=ord(::->g_fn@90:35)
+95:57-95:58  operator  '&' -> (dependent) in=AliasFnPtr@95:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+95:57-95:58  operator  '&' -> (builtin) spec=AliasFnPtr@95:26 how=builtin routes=none
+95:57-95:58  operator  '&' -> (builtin) key=alias:AliasFnPtr@95:26<int> how=builtin routes=none
+95:57-95:58  operator  '&' -> (builtin) key=alias:AliasFnPtr@95:26<long> how=builtin routes=none
+95:39-95:41  template  'IC' -> IC@11:32 in=AliasFnPtr@95:26
+101:41-101:49  base  'PolyBase' -> PolyBase@98:8 in=PolyDerived@101:27
+102:61-102:62  type  'T' -> T@101:17 in=PolyDerived::probe@102:18
+102:59-102:60  template  'W' -> W@12:27 in=PolyDerived::probe@102:18
+104:32-104:40  type  'PolyBase' -> PolyBase@98:8 in=b@104:42
+104:54-104:55  expr  'b' -> b@104:42 in=call_virt@104:16
+104:56-104:61  member  'probe' -> PolyBase::probe@99:26 in=call_virt@104:16
+105:29-105:38  expr  'call_virt' -> (dependent) in=DefVirt@105:65 def=1+adl
+105:29-105:38  expr  'call_virt' def=call_virt@104:16
+105:29-105:38  expr  'call_virt' -> call_virt@104:16 spec=DefVirt@105:65 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
+105:29-105:38  expr  'call_virt' -> call_virt@104:16 key=default:DefVirt@105:65<int>#1 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
+105:29-105:38  expr  'call_virt' -> call_virt@104:16 key=default:DefVirt@105:65<long>#1 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
+105:51-105:52  type  'T' -> T@105:17 in=DefVirt@105:65
+105:39-105:50  template  'PolyDerived' -> PolyDerived@101:27 in=DefVirt@105:65
+106:33-106:34  expr  'V' -> V@105:25 in=DefVirt::value@106:25
+110:65-110:66  type  'T' -> T@110:17 in=(lambda)::operator()@110:30
+110:63-110:64  template  'W' -> W@12:27 in=(lambda)::operator()@110:30
+110:73-110:74  operator  '(' -> (dependent) close=110:74 in=DefLambda@111:8 search=operator():per-instantiation(member,conversions)
+110:73-110:74  operator  '(' -> (lambda)::operator()@110:30 spec=DefLambda@111:8 how=member routes=none search=operator():member+conversions
+110:73-110:74  operator  '(' -> (lambda)::operator()@110:30 key=default:DefLambda@111:8<int>#1 how=member routes=none
+110:73-110:74  operator  '(' -> (lambda)::operator()@110:30 key=default:DefLambda@111:8<long>#1 how=member routes=none
+112:33-112:34  expr  'V' -> V@110:25 in=DefLambda::value@112:25
+119:62-119:63  type  'T' -> T@118:17 in=(lambda)::operator()@119:27
+119:60-119:61  template  'W' -> W@12:27 in=(lambda)::operator()@119:27
+119:70-119:71  operator  '(' -> (dependent) close=119:71 in=BadAlias@119:7 search=operator():per-instantiation(member,conversions)
+119:70-119:71  operator  '(' -> (lambda)::operator()@119:27 spec=BadAlias@119:7 how=member routes=none search=operator():member+conversions
+120:56-120:57  type  'T' -> T@118:17 in=BadAlias@119:7
+120:54-120:55  template  'W' -> W@12:27 in=BadAlias@119:7
+120:36-120:38  nns  'IC' -> IC@11:32 in=BadAlias@119:7
+120:64-120:71  type  'missing' -> (dependent) q=120:36 in=BadAlias@119:7 dep-lookup=type-member
+119:72-119:73  operator  ',' -> (dependent) in=BadAlias@119:7 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+121:71-121:72  type  'T' -> T@121:17 in=SatBadAlias@121:28
+121:62-121:70  template  'BadAlias' -> BadAlias@119:7 in=SatBadAlias@121:28
+123:15-123:25  nns  'DirectConv' -> DirectConv@22:66 in=static_assert@123:1
+123:32-123:37  expr  'value' -> DirectConv<int>::value@23:25 q=123:15 in=static_assert@123:1
+123:42-123:52  nns  'DirectConv' -> DirectConv@22:66 in=static_assert@123:1
+123:60-123:65  expr  'value' -> DirectConv<long>::value@23:25 q=123:42 in=static_assert@123:1
+124:15-124:22  nns  'SigConv' -> SigConv@25:68 in=static_assert@124:1
+124:29-124:34  expr  'value' -> SigConv<int>::value@26:25 q=124:15 in=static_assert@124:1
+124:39-124:46  nns  'SigConv' -> SigConv@25:68 in=static_assert@124:1
+124:54-124:59  expr  'value' -> SigConv<long>::value@26:25 q=124:39 in=static_assert@124:1
+125:15-125:26  nns  'AliasTdConv' -> AliasTdConv@28:26 in=static_assert@125:1
+125:33-125:38  expr  'value' -> IC<bool, true>::value@11:56 q=125:15 in=static_assert@125:1
+125:43-125:54  nns  'AliasTdConv' -> AliasTdConv@28:26 in=static_assert@125:1
+125:62-125:67  expr  'value' -> IC<bool, false>::value@11:56 q=125:43 in=static_assert@125:1
+126:15-126:25  nns  'DirectCtor' -> DirectCtor@39:49 in=static_assert@126:1
+126:32-126:37  expr  'value' -> DirectCtor<int>::value@40:25 q=126:15 in=static_assert@126:1
+126:42-126:52  nns  'DirectCtor' -> DirectCtor@39:49 in=static_assert@126:1
+126:60-126:65  expr  'value' -> DirectCtor<long>::value@40:25 q=126:42 in=static_assert@126:1
+127:15-127:22  nns  'SigCtor' -> SigCtor@42:68 in=static_assert@127:1
+127:29-127:34  expr  'value' -> SigCtor<int>::value@43:25 q=127:15 in=static_assert@127:1
+127:39-127:46  nns  'SigCtor' -> SigCtor@42:68 in=static_assert@127:1
+127:54-127:59  expr  'value' -> SigCtor<long>::value@43:25 q=127:39 in=static_assert@127:1
+128:15-128:26  nns  'AliasTdCtor' -> AliasTdCtor@45:26 in=static_assert@128:1
+128:33-128:38  expr  'value' -> IC<bool, true>::value@11:56 q=128:15 in=static_assert@128:1
+128:43-128:54  nns  'AliasTdCtor' -> AliasTdCtor@45:26 in=static_assert@128:1
+128:62-128:67  expr  'value' -> IC<bool, false>::value@11:56 q=128:43 in=static_assert@128:1
+129:15-129:23  nns  'DirectOp' -> DirectOp@55:51 in=static_assert@129:1
+129:30-129:35  expr  'value' -> DirectOp<int>::value@56:25 q=129:15 in=static_assert@129:1
+129:40-129:48  nns  'DirectOp' -> DirectOp@55:51 in=static_assert@129:1
+129:56-129:61  expr  'value' -> DirectOp<long>::value@56:25 q=129:40 in=static_assert@129:1
+130:15-130:20  nns  'SigOp' -> SigOp@58:66 in=static_assert@130:1
+130:27-130:32  expr  'value' -> SigOp<int>::value@59:25 q=130:15 in=static_assert@130:1
+130:37-130:42  nns  'SigOp' -> SigOp@58:66 in=static_assert@130:1
+130:50-130:55  expr  'value' -> SigOp<long>::value@59:25 q=130:37 in=static_assert@130:1
+131:15-131:24  nns  'AliasTdOp' -> AliasTdOp@61:26 in=static_assert@131:1
+131:31-131:36  expr  'value' -> IC<bool, true>::value@11:56 q=131:15 in=static_assert@131:1
+131:41-131:50  nns  'AliasTdOp' -> AliasTdOp@61:26 in=static_assert@131:1
+131:58-131:63  expr  'value' -> IC<bool, false>::value@11:56 q=131:41 in=static_assert@131:1
+132:15-132:26  nns  'DirectNsdmi' -> DirectNsdmi@71:50 in=static_assert@132:1
+132:33-132:38  expr  'value' -> DirectNsdmi<int>::value@72:25 q=132:15 in=static_assert@132:1
+132:43-132:54  nns  'DirectNsdmi' -> DirectNsdmi@71:50 in=static_assert@132:1
+132:62-132:67  expr  'value' -> DirectNsdmi<long>::value@72:25 q=132:43 in=static_assert@132:1
+133:15-133:23  nns  'SigNsdmi' -> SigNsdmi@74:69 in=static_assert@133:1
+133:30-133:35  expr  'value' -> SigNsdmi<int>::value@75:25 q=133:15 in=static_assert@133:1
+133:40-133:48  nns  'SigNsdmi' -> SigNsdmi@74:69 in=static_assert@133:1
+133:56-133:61  expr  'value' -> SigNsdmi<long>::value@75:25 q=133:40 in=static_assert@133:1
+134:15-134:27  nns  'AliasTdNsdmi' -> AliasTdNsdmi@77:26 in=static_assert@134:1
+134:34-134:39  expr  'value' -> IC<bool, true>::value@11:56 q=134:15 in=static_assert@134:1
+134:44-134:56  nns  'AliasTdNsdmi' -> AliasTdNsdmi@77:26 in=static_assert@134:1
+134:64-134:69  expr  'value' -> IC<bool, false>::value@11:56 q=134:44 in=static_assert@134:1
+135:25-135:33  template  'AliasExc' -> AliasExc@83:26 in=static_assert@135:1
+135:46-135:53  nns  'ExcHost' -> ExcHost@80:27 in=static_assert@135:1
+136:25-136:33  template  'AliasExc' -> AliasExc@83:26 in=static_assert@136:1
+136:47-136:54  nns  'ExcHost' -> ExcHost@80:27 in=static_assert@136:1
+137:15-137:21  nns  'DefExc' -> DefExc@85:8 in=static_assert@137:1
+137:28-137:33  expr  'value' -> DefExc<int>::value@86:25 q=137:15 in=static_assert@137:1
+137:38-137:44  nns  'DefExc' -> DefExc@85:8 in=static_assert@137:1
+137:52-137:57  expr  'value' -> DefExc<long>::value@86:25 q=137:38 in=static_assert@137:1
+138:15-138:23  nns  'DefFnPtr' -> DefFnPtr@92:56 in=static_assert@138:1
+138:30-138:35  expr  'value' -> DefFnPtr<int>::value@93:25 q=138:15 in=static_assert@138:1
+138:40-138:48  nns  'DefFnPtr' -> DefFnPtr@92:56 in=static_assert@138:1
+138:56-138:61  expr  'value' -> DefFnPtr<long>::value@93:25 q=138:40 in=static_assert@138:1
+139:15-139:25  nns  'AliasFnPtr' -> AliasFnPtr@95:26 in=static_assert@139:1
+139:32-139:37  expr  'value' -> IC<bool, true>::value@11:56 q=139:15 in=static_assert@139:1
+139:42-139:52  nns  'AliasFnPtr' -> AliasFnPtr@95:26 in=static_assert@139:1
+139:60-139:65  expr  'value' -> IC<bool, false>::value@11:56 q=139:42 in=static_assert@139:1
+140:15-140:22  nns  'DefVirt' -> DefVirt@105:65 in=static_assert@140:1
+140:29-140:34  expr  'value' -> DefVirt<int>::value@106:25 q=140:15 in=static_assert@140:1
+140:39-140:46  nns  'DefVirt' -> DefVirt@105:65 in=static_assert@140:1
+140:54-140:59  expr  'value' -> DefVirt<long>::value@106:25 q=140:39 in=static_assert@140:1
+141:15-141:24  nns  'DefLambda' -> DefLambda@111:8 in=static_assert@141:1
+141:31-141:36  expr  'value' -> DefLambda<int>::value@112:25 q=141:15 in=static_assert@141:1
+141:41-141:50  nns  'DefLambda' -> DefLambda@111:8 in=static_assert@141:1
+141:58-141:63  expr  'value' -> DefLambda<long>::value@112:25 q=141:41 in=static_assert@141:1
+142:16-142:27  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
+142:37-142:48  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
+keys  key=alias:AliasExc@83:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<int> root[0]=decltype(&ExcHost<int>::f)
+keys  key=alias:AliasExc@83:26<int> unaccounted-misses=1
+keys  key=alias:AliasExc@83:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<long> root[0]=decltype(&ExcHost<long>::f)
+keys  key=alias:AliasExc@83:26<long> unaccounted-misses=1
+keys  key=alias:AliasFnPtr@95:26<int> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<int> root[0]=IC<bool, apply_fn(&g_fn<int>)>
+keys  key=alias:AliasFnPtr@95:26<int> unaccounted-misses=1
+keys  key=alias:AliasFnPtr@95:26<long> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<long> root[0]=IC<bool, apply_fn(&g_fn<long>)>
+keys  key=alias:AliasFnPtr@95:26<long> unaccounted-misses=1
+keys  key=alias:AliasTdConv@28:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<int> root[0]=typename TdConv<int>::type
+keys  key=alias:AliasTdConv@28:26<int> unaccounted-misses=1
+keys  key=alias:AliasTdConv@28:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<long> root[0]=typename TdConv<long>::type
+keys  key=alias:AliasTdConv@28:26<long> unaccounted-misses=1
+keys  key=alias:AliasTdCtor@45:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<int> root[0]=typename TdCtor<int>::type
+keys  key=alias:AliasTdCtor@45:26<int> unaccounted-misses=1
+keys  key=alias:AliasTdCtor@45:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<long> root[0]=typename TdCtor<long>::type
+keys  key=alias:AliasTdCtor@45:26<long> unaccounted-misses=1
+keys  key=alias:AliasTdNsdmi@77:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<int> root[0]=typename TdNsdmi<int>::type
+keys  key=alias:AliasTdNsdmi@77:26<int> unaccounted-misses=1
+keys  key=alias:AliasTdNsdmi@77:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<long> root[0]=typename TdNsdmi<long>::type
+keys  key=alias:AliasTdNsdmi@77:26<long> unaccounted-misses=1
+keys  key=alias:AliasTdOp@61:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<int> root[0]=typename TdOp<int>::type
+keys  key=alias:AliasTdOp@61:26<int> unaccounted-misses=1
+keys  key=alias:AliasTdOp@61:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<long> root[0]=typename TdOp<long>::type
+keys  key=alias:AliasTdOp@61:26<long> unaccounted-misses=1
+keys  key=default:DefExc@85:8<int>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<int>#1 root[0]=true
+keys  key=default:DefExc@85:8<int>#1 unaccounted-misses=1
+keys  key=default:DefExc@85:8<long>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<long>#1 root[0]=false
+keys  key=default:DefExc@85:8<long>#1 unaccounted-misses=1
+keys  key=default:DefFnPtr@92:56<int>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<int>#1 root[0]=true
+keys  key=default:DefFnPtr@92:56<int>#1 unaccounted-misses=1
+keys  key=default:DefFnPtr@92:56<long>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<long>#1 root[0]=false
+keys  key=default:DefFnPtr@92:56<long>#1 unaccounted-misses=1
+keys  key=default:DefLambda@111:8<int>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<int>#1 root[0]=true
+keys  key=default:DefLambda@111:8<int>#1 unaccounted-misses=1
+keys  key=default:DefLambda@111:8<long>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<long>#1 root[0]=false
+keys  key=default:DefLambda@111:8<long>#1 unaccounted-misses=1
+keys  key=default:DefVirt@105:65<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<int>#1 root[0]=true
+keys  key=default:DefVirt@105:65<int>#1 unaccounted-misses=1
+keys  key=default:DefVirt@105:65<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<long>#1 root[0]=false
+keys  key=default:DefVirt@105:65<long>#1 unaccounted-misses=1
+keys  key=default:DirectConv@22:66<int>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<int>#1 root[0]=true
+keys  key=default:DirectConv@22:66<int>#1 unaccounted-misses=1
+keys  key=default:DirectConv@22:66<long>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<long>#1 root[0]=false
+keys  key=default:DirectConv@22:66<long>#1 unaccounted-misses=1
+keys  key=default:DirectCtor@39:49<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<int>#1 root[0]=true
+keys  key=default:DirectCtor@39:49<int>#1 unaccounted-misses=1
+keys  key=default:DirectCtor@39:49<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<long>#1 root[0]=false
+keys  key=default:DirectCtor@39:49<long>#1 unaccounted-misses=1
+keys  key=default:DirectNsdmi@71:50<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<int>#1 root[0]=true
+keys  key=default:DirectNsdmi@71:50<int>#1 unaccounted-misses=1
+keys  key=default:DirectNsdmi@71:50<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<long>#1 root[0]=false
+keys  key=default:DirectNsdmi@71:50<long>#1 unaccounted-misses=1
+keys  key=default:DirectOp@55:51<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<int>#1 root[0]=true
+keys  key=default:DirectOp@55:51<int>#1 unaccounted-misses=1
+keys  key=default:DirectOp@55:51<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<long>#1 root[0]=false
+keys  key=default:DirectOp@55:51<long>#1 unaccounted-misses=1
+keys  key=default:SigConv@25:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<int>#1 root[0]=true
+keys  key=default:SigConv@25:68<int>#1 unaccounted-misses=1
+keys  key=default:SigConv@25:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<long>#1 root[0]=false
+keys  key=default:SigConv@25:68<long>#1 unaccounted-misses=1
+keys  key=default:SigCtor@42:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<int>#1 root[0]=true
+keys  key=default:SigCtor@42:68<int>#1 unaccounted-misses=1
+keys  key=default:SigCtor@42:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<long>#1 root[0]=false
+keys  key=default:SigCtor@42:68<long>#1 unaccounted-misses=1
+keys  key=default:SigNsdmi@74:69<int>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<int>#1 root[0]=true
+keys  key=default:SigNsdmi@74:69<int>#1 unaccounted-misses=1
+keys  key=default:SigNsdmi@74:69<long>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<long>#1 root[0]=false
+keys  key=default:SigNsdmi@74:69<long>#1 unaccounted-misses=1
+keys  key=default:SigOp@58:66<int>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<int>#1 root[0]=true
+keys  key=default:SigOp@58:66<int>#1 unaccounted-misses=1
+keys  key=default:SigOp@58:66<long>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<long>#1 root[0]=false
+keys  key=default:SigOp@58:66<long>#1 unaccounted-misses=1
+keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<int> root[0]=requires { }
+keys  key=sat:SatBadAlias@121:28<int> unaccounted-delegation=alias:BadAlias@119:7<int>
+keys  key=sat:SatBadAlias@121:28<int> unaccounted-misses=1
+keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<long> root[0]=requires { }
+keys  key=sat:SatBadAlias@121:28<long> unaccounted-delegation=alias:BadAlias@119:7<long>
+keys  key=sat:SatBadAlias@121:28<long> unaccounted-misses=1
+token-less  18:47  conversion-function -> Conv<int>::operator bool@16:13 in=sig_conv@18:59 spec=sig_conv<int>@18:59 how=member
+token-less  18:47  conversion-function -> Conv<long>::operator bool@16:13 in=sig_conv@18:59 spec=sig_conv<long>@18:59 how=member
+token-less  20:43  conversion-function -> Conv<int>::operator bool@16:13 in=TdConv@19:27 spec=TdConv<int>@19:27 how=member
+token-less  20:43  conversion-function -> Conv<long>::operator bool@16:13 in=TdConv@19:27 spec=TdConv<long>@19:27 how=member
+token-less  22:47  conversion-function -> Conv<int>::operator bool@16:13 in=DirectConv@22:66 spec=DirectConv@22:66 how=member
+token-less  22:47  conversion-function -> Conv<long>::operator bool@16:13 in=DirectConv@22:66 spec=DirectConv@22:66 how=member
+token-less  105:39  builtin-conversion -> (builtin) in=DefVirt@105:65 spec=DefVirt@105:65 how=builtin

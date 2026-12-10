@@ -458,10 +458,12 @@ spec-miss  244:38 spec=HasTargetPlainPlusTmpl::test@244:15 frame=discarded-no-ke
 293:40-293:45  expr  'value' -> IC<bool, true>::value@15:22 q=293:15 in=static_assert@293:1
 294:16-294:34  nns  'UseTargetInherited' -> UseTargetInherited@292:8 in=static_assert@294:1
 294:42-294:47  expr  'value' -> IC<bool, false>::value@15:22 q=294:16 in=static_assert@294:1
-keys  key=base-clause:InheritedProv@281:8<int> rows=1 unaccounted=0
+keys  key=base-clause:InheritedProv@281:8<int> rows=1 unaccounted=1
 keys  key=base-clause:InheritedProv@281:8<int> root[0]=CondT<noexcept(WrapCtor<int>()), BaseNt, BaseThrow>::type
-keys  key=base-clause:InheritedProv@281:8<long> rows=1 unaccounted=0
+keys  key=base-clause:InheritedProv@281:8<int> unaccounted-misses=1
+keys  key=base-clause:InheritedProv@281:8<long> rows=1 unaccounted=1
 keys  key=base-clause:InheritedProv@281:8<long> root[0]=CondT<noexcept(WrapCtor<long>()), BaseNt, BaseThrow>::type
+keys  key=base-clause:InheritedProv@281:8<long> unaccounted-misses=1
 keys  key=base-clause:UseOffAlias@129:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseOffAlias@129:8<int> root[0]=IC<bool, HasOffAlias<int>::value>
 keys  key=base-clause:UseOffAlias@129:8<int> unaccounted-misses=1

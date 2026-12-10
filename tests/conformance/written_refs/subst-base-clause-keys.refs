@@ -212,8 +212,9 @@ keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> root[0]=typename Cond<true, TrueTag, FalseTag>::type
 keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0
 keys  key=base-clause:AliasBase@47:26<int> root[0]=CondT<sizeof(int) == sizeof(int), TrueTag, FalseTag>
-keys  key=base-clause:CtorBase@27:26<FromInt> rows=0 unaccounted=0
+keys  key=base-clause:CtorBase@27:26<FromInt> rows=0 unaccounted=1
 keys  key=base-clause:CtorBase@27:26<FromInt> root[0]=BoolBase<__is_constructible(FromInt, int)>
+keys  key=base-clause:CtorBase@27:26<FromInt> unaccounted-misses=1
 keys  key=base-clause:DecltypeDirect@68:26<int> rows=1 unaccounted=0
 keys  key=base-clause:DecltypeDirect@68:26<int> root[0]=decltype(pick_direct<int>(0))
 keys  key=base-clause:DecltypeMember@82:26<OpBox> rows=1 unaccounted=0
@@ -225,14 +226,17 @@ keys  key=base-clause:DecltypeSfinae@73:26<HasTag> root[0]=decltype(pick_sfinae<
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> rows=1 unaccounted=0
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> root[0]=decltype(pick_sfinae<NoTag>(0))
-keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=1
 keys  key=base-clause:EmptyBase@25:26<Empty> root[0]=BoolBase<__is_empty(Empty)>
-keys  key=base-clause:EmptyBase@25:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Empty> unaccounted-misses=1
+keys  key=base-clause:EmptyBase@25:26<Final> rows=0 unaccounted=1
 keys  key=base-clause:EmptyBase@25:26<Final> root[0]=BoolBase<__is_empty(Final)>
+keys  key=base-clause:EmptyBase@25:26<Final> unaccounted-misses=1
 keys  key=base-clause:ExprBase@29:26<int> rows=1 unaccounted=0
 keys  key=base-clause:ExprBase@29:26<int> root[0]=BoolBase<(int(-1) < int(0))>
-keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=1
 keys  key=base-clause:FinalBase@26:26<Final> root[0]=BoolBase<__is_final(Final)>
+keys  key=base-clause:FinalBase@26:26<Final> unaccounted-misses=1
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> root[0]=BoolBase<call_adl(adl_ns::S{})>
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> unaccounted-misses=1
@@ -244,8 +248,9 @@ keys  key=base-clause:PartBase@55:26<int *> rows=0 unaccounted=0
 keys  key=base-clause:PartBase@55:26<int *> root[0]=BoolBase<sizeof(int) == sizeof(int)>
 keys  key=base-clause:SizeBase@18:26<int> rows=0 unaccounted=0
 keys  key=base-clause:SizeBase@18:26<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
-keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=1
 keys  key=base-clause:TrivBase@28:26<Empty> root[0]=BoolBase<__is_trivially_copyable(Empty)>
+keys  key=base-clause:TrivBase@28:26<Empty> unaccounted-misses=1
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
 keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26

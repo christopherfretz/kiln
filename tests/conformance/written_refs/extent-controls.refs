@@ -1,0 +1,206 @@
+12:20-12:21  type  'T' -> T@12:17 in=IC@12:32
+12:54-12:55  type  'T' -> T@12:17 in=IC::value@12:56
+12:64-12:65  expr  'V' -> V@12:22 in=IC::value@12:56
+13:51-13:52  type  'T' -> T@13:17 in=W::W<T>@13:31
+17:16-17:17  type  'T' -> T@16:17 in=PureTd::type@17:9
+18:35-18:36  type  'T' -> T@16:17 in=PureTd::same@18:9
+18:16-18:18  template  'IC' -> IC@12:32 in=PureTd::same@18:9
+20:56-20:57  type  'T' -> T@20:17 in=AliasPureTd@20:26
+20:49-20:55  nns  'PureTd' -> PureTd@16:27 in=AliasPureTd@20:26
+20:60-20:64  type  'type' -> (dependent) q=20:49 in=AliasPureTd@20:26 dep-lookup=type-member
+20:60-20:64  type  'type' -> PureTd<int>::type@17:9 spec=AliasPureTd@20:26
+20:60-20:64  type  'type' -> PureTd<int>::type@17:9 key=alias:AliasPureTd@20:26<int>
+21:36-21:37  type  'T' -> T@21:17 in=DefPureTd@21:60
+21:29-21:35  nns  'PureTd' -> PureTd@16:27 in=DefPureTd@21:60
+21:40-21:44  nns  'same' -> (dependent) q=21:29 in=DefPureTd@21:60 dep-lookup=type-member
+21:40-21:44  nns  'same' -> PureTd<int>::same@18:9 spec=DefPureTd@21:60
+21:40-21:44  nns  'same' -> PureTd<long>::same@18:9 spec=DefPureTd@21:60
+21:40-21:44  nns  'same' -> PureTd<int>::same@18:9 key=default:DefPureTd@21:60<int>#1
+21:40-21:44  nns  'same' -> PureTd<long>::same@18:9 key=default:DefPureTd@21:60<long>#1
+21:46-21:51  expr  'value' -> (dependent) q=21:40 in=DefPureTd@21:60 dep-lookup=type-member
+21:46-21:51  expr  'value' -> IC<bool, false>::value@12:56 spec=DefPureTd@21:60
+21:46-21:51  expr  'value' -> IC<bool, true>::value@12:56 spec=DefPureTd@21:60
+21:46-21:51  expr  'value' -> IC<bool, false>::value@12:56 key=default:DefPureTd@21:60<long>#1
+21:46-21:51  expr  'value' -> IC<bool, true>::value@12:56 key=default:DefPureTd@21:60<int>#1
+22:33-22:34  expr  'V' -> V@21:25 in=DefPureTd::value@22:25
+27:52-27:53  type  'T' -> T@27:17 in=Bc@27:27
+27:50-27:51  template  'W' -> W@13:27 in=Bc@27:27
+27:32-27:34  base  'IC' -> IC@12:32 in=Bc@27:27
+28:32-28:33  type  'T' -> T@28:17 in=DefBcReader@28:50
+28:29-28:31  nns  'Bc' -> Bc@27:27 in=DefBcReader@28:50
+28:36-28:41  expr  'value' -> (dependent) q=28:29 in=DefBcReader@28:50 dep-lookup=type-member
+28:36-28:41  expr  'value' -> IC<bool, false>::value@12:56 spec=DefBcReader@28:50 naming=Bc<long>@27:27
+28:36-28:41  expr  'value' -> IC<bool, true>::value@12:56 spec=DefBcReader@28:50 naming=Bc<int>@27:27
+28:36-28:41  expr  'value' -> IC<bool, false>::value@12:56 key=default:DefBcReader@28:50<long>#1 naming=Bc<long>@27:27
+28:36-28:41  expr  'value' -> IC<bool, true>::value@12:56 key=default:DefBcReader@28:50<int>#1 naming=Bc<int>@27:27
+29:33-29:34  expr  'V' -> V@28:25 in=DefBcReader::value@29:25
+33:69-33:70  expr  'x' -> x@33:53 in=nondep_default@33:34
+34:43-34:44  type  'T' -> T@34:17 in=DefNonDepDefault@34:56
+34:28-34:42  expr  'nondep_default' -> (dependent) in=DefNonDepDefault@34:56 def=1+adl
+34:28-34:42  expr  'nondep_default' def=nondep_default@33:34
+34:28-34:42  expr  'nondep_default' -> nondep_default<int>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
+34:28-34:42  expr  'nondep_default' -> nondep_default<long>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
+34:28-34:42  expr  'nondep_default' -> nondep_default<int>@33:34 found=nondep_default@33:34 key=default:DefNonDepDefault@34:56<int>#1 adl-ns= routes=ord(::->nondep_default@33:34)
+34:28-34:42  expr  'nondep_default' -> nondep_default<long>@33:34 found=nondep_default@33:34 key=default:DefNonDepDefault@34:56<long>#1 adl-ns= routes=ord(::->nondep_default@33:34)
+35:32-35:33  expr  'V' -> V@34:24 in=DefNonDepDefault::value@35:24
+39:31-39:33  template  'IC' -> IC@12:32 in=plain_deduced@39:6
+40:45-40:46  type  'T' -> T@40:17 in=(anonymous)@40:46
+40:57-40:59  template  'IC' -> IC@12:32 in=nondep_body_deduced@40:25
+41:37-41:50  expr  'plain_deduced' -> plain_deduced@39:6 in=DefPlainDeduced@41:69 adl-ns= routes=ord(::->plain_deduced@39:6)
+41:55-41:60  expr  'value' -> IC<int, 3>::value@12:56 q=specifier:41:28 in=DefPlainDeduced@41:69 routes=member(IC<int, 3>@12:32->IC<int, 3>::value@12:56)
+42:32-42:33  expr  'V' -> V@41:24 in=DefPlainDeduced::value@42:24
+44:37-44:56  expr  'nondep_body_deduced' -> (dependent) in=DefNonDepBody@44:78 def=1+adl
+44:37-44:56  expr  'nondep_body_deduced' def=nondep_body_deduced@40:25
+44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<int>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<long>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<int>@40:25 found=nondep_body_deduced@40:25 key=default:DefNonDepBody@44:78<int>#1 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<long>@40:25 found=nondep_body_deduced@40:25 key=default:DefNonDepBody@44:78<long>#1 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+44:57-44:58  type  'T' -> T@44:17 in=DefNonDepBody@44:78
+44:64-44:69  expr  'value' -> (dependent) q=specifier:44:28 in=DefNonDepBody@44:78 dep-lookup=type-member
+44:64-44:69  expr  'value' -> IC<int, 5>::value@12:56 spec=DefNonDepBody@44:78 routes=member(IC<int, 5>@12:32->IC<int, 5>::value@12:56)
+44:64-44:69  expr  'value' -> IC<int, 5>::value@12:56 key=default:DefNonDepBody@44:78<int>#1 routes=member(IC<int, 5>@12:32->IC<int, 5>::value@12:56)
+44:64-44:69  expr  'value' -> IC<int, 5>::value@12:56 key=default:DefNonDepBody@44:78<long>#1 routes=member(IC<int, 5>@12:32->IC<int, 5>::value@12:56)
+45:32-45:33  expr  'V' -> V@44:24 in=DefNonDepBody::value@45:24
+50:28-50:29  type  'T' -> T@49:17 in=static_assert@50:3
+50:26-50:27  template  'W' -> W@13:27 in=static_assert@50:3
+50:49-50:50  type  'T' -> T@49:17 in=static_assert@50:3
+50:47-50:48  template  'W' -> W@13:27 in=static_assert@50:3
+51:16-51:17  type  'T' -> T@49:17 in=WithStaticAssert::type@51:9
+53:72-53:73  type  'T' -> T@53:17 in=AliasStaticAssert@53:26
+53:55-53:71  nns  'WithStaticAssert' -> WithStaticAssert@49:27 in=AliasStaticAssert@53:26
+53:76-53:80  type  'type' -> (dependent) q=53:55 in=AliasStaticAssert@53:26 dep-lookup=type-member
+53:76-53:80  type  'type' -> WithStaticAssert<int>::type@51:9 spec=AliasStaticAssert@53:26
+53:76-53:80  type  'type' -> WithStaticAssert<long>::type@51:9 spec=AliasStaticAssert@53:26
+53:76-53:80  type  'type' -> WithStaticAssert<int>::type@51:9 key=alias:AliasStaticAssert@53:26<int>
+53:76-53:80  type  'type' -> WithStaticAssert<long>::type@51:9 key=alias:AliasStaticAssert@53:26<long>
+54:65-54:66  type  'T' -> T@54:17 in=DefStaticAssert@55:8
+54:48-54:64  nns  'WithStaticAssert' -> WithStaticAssert@49:27 in=DefStaticAssert@55:8
+54:69-54:73  type  'type' -> (dependent) q=54:48 in=DefStaticAssert@55:8 dep-lookup=type-member
+54:69-54:73  type  'type' -> WithStaticAssert<int>::type@51:9 spec=DefStaticAssert@55:8
+54:69-54:73  type  'type' -> WithStaticAssert<long>::type@51:9 spec=DefStaticAssert@55:8
+54:69-54:73  type  'type' -> WithStaticAssert<int>::type@51:9 key=default:DefStaticAssert@55:8<int>#1
+54:69-54:73  type  'type' -> WithStaticAssert<long>::type@51:9 key=default:DefStaticAssert@55:8<long>#1
+56:33-56:34  expr  'V' -> V@54:25 in=DefStaticAssert::value@56:25
+64:61-64:62  type  'T' -> T@64:17 in=AliasFixedExc@64:26
+64:52-64:60  nns  'FixedExc' -> FixedExc@60:27 in=AliasFixedExc@64:26
+64:65-64:66  expr  'f' -> (dependent) q=64:52 in=AliasFixedExc@64:26 dep-lookup=type-member
+64:65-64:66  expr  'f' -> FixedExc<int>::f@61:8 spec=AliasFixedExc@64:26
+64:65-64:66  expr  'f' -> FixedExc<int>::f@61:8 key=alias:AliasFixedExc@64:26<int>
+64:51-64:52  operator  '&' -> (dependent) in=AliasFixedExc@64:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+64:51-64:52  operator  '&' -> (builtin) spec=AliasFixedExc@64:26 how=builtin
+64:51-64:52  operator  '&' -> (builtin) key=alias:AliasFixedExc@64:26<int> how=builtin
+65:58-65:59  type  'T' -> T@65:17 in=AliasNoExc@65:26
+65:49-65:57  nns  'FixedExc' -> FixedExc@60:27 in=AliasNoExc@65:26
+65:62-65:63  expr  'g' -> (dependent) q=65:49 in=AliasNoExc@65:26 dep-lookup=type-member
+65:62-65:63  expr  'g' -> FixedExc<int>::g@62:8 spec=AliasNoExc@65:26
+65:62-65:63  expr  'g' -> FixedExc<int>::g@62:8 key=alias:AliasNoExc@65:26<int>
+65:48-65:49  operator  '&' -> (dependent) in=AliasNoExc@65:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+65:48-65:49  operator  '&' -> (builtin) spec=AliasNoExc@65:26 how=builtin
+65:48-65:49  operator  '&' -> (builtin) key=alias:AliasNoExc@65:26<int> how=builtin
+68:65-68:66  type  'T' -> T@68:17 in=is_integral_v@68:35
+70:39-70:40  type  'T' -> T@69:17 in=OwnVHolder::type@70:9
+70:25-70:38  expr  'is_integral_v' -> is_integral_v@68:35 in=OwnVHolder::type@70:9
+70:16-70:18  template  'IC' -> IC@12:32 in=OwnVHolder::type@70:9
+72:58-72:59  type  'T' -> T@72:17 in=AliasOwnV@72:26
+72:47-72:57  nns  'OwnVHolder' -> OwnVHolder@69:27 in=AliasOwnV@72:26
+72:62-72:66  type  'type' -> (dependent) q=72:47 in=AliasOwnV@72:26 dep-lookup=type-member
+72:62-72:66  type  'type' -> OwnVHolder<double>::type@70:9 spec=AliasOwnV@72:26
+72:62-72:66  type  'type' -> OwnVHolder<int>::type@70:9 spec=AliasOwnV@72:26
+72:62-72:66  type  'type' -> OwnVHolder<double>::type@70:9 key=alias:AliasOwnV@72:26<double>
+72:62-72:66  type  'type' -> OwnVHolder<int>::type@70:9 key=alias:AliasOwnV@72:26<int>
+73:40-73:41  type  'T' -> T@73:17 in=DefOwnV@73:64
+73:29-73:39  nns  'OwnVHolder' -> OwnVHolder@69:27 in=DefOwnV@73:64
+73:44-73:48  nns  'type' -> (dependent) q=73:29 in=DefOwnV@73:64 dep-lookup=type-member
+73:44-73:48  nns  'type' -> OwnVHolder<double>::type@70:9 spec=DefOwnV@73:64
+73:44-73:48  nns  'type' -> OwnVHolder<int>::type@70:9 spec=DefOwnV@73:64
+73:44-73:48  nns  'type' -> OwnVHolder<double>::type@70:9 key=default:DefOwnV@73:64<double>#1
+73:44-73:48  nns  'type' -> OwnVHolder<int>::type@70:9 key=default:DefOwnV@73:64<int>#1
+73:50-73:55  expr  'value' -> (dependent) q=73:44 in=DefOwnV@73:64 dep-lookup=type-member
+73:50-73:55  expr  'value' -> IC<bool, false>::value@12:56 spec=DefOwnV@73:64
+73:50-73:55  expr  'value' -> IC<bool, true>::value@12:56 spec=DefOwnV@73:64
+73:50-73:55  expr  'value' -> IC<bool, false>::value@12:56 key=default:DefOwnV@73:64<double>#1
+73:50-73:55  expr  'value' -> IC<bool, true>::value@12:56 key=default:DefOwnV@73:64<int>#1
+74:33-74:34  expr  'V' -> V@73:25 in=DefOwnV::value@74:25
+77:25-77:36  template  'AliasPureTd' -> AliasPureTd@20:26 in=static_assert@77:1
+78:15-78:24  nns  'DefPureTd' -> DefPureTd@21:60 in=static_assert@78:1
+78:31-78:36  expr  'value' -> DefPureTd<int>::value@22:25 q=78:15 in=static_assert@78:1
+78:41-78:50  nns  'DefPureTd' -> DefPureTd@21:60 in=static_assert@78:1
+78:58-78:63  expr  'value' -> DefPureTd<long>::value@22:25 q=78:41 in=static_assert@78:1
+79:15-79:26  nns  'DefBcReader' -> DefBcReader@28:50 in=static_assert@79:1
+79:33-79:38  expr  'value' -> DefBcReader<int>::value@29:25 q=79:15 in=static_assert@79:1
+79:43-79:54  nns  'DefBcReader' -> DefBcReader@28:50 in=static_assert@79:1
+79:62-79:67  expr  'value' -> DefBcReader<long>::value@29:25 q=79:43 in=static_assert@79:1
+80:15-80:31  nns  'DefNonDepDefault' -> DefNonDepDefault@34:56 in=static_assert@80:1
+80:38-80:43  expr  'value' -> DefNonDepDefault<int>::value@35:24 q=80:15 in=static_assert@80:1
+80:52-80:68  nns  'DefNonDepDefault' -> DefNonDepDefault@34:56 in=static_assert@80:1
+80:76-80:81  expr  'value' -> DefNonDepDefault<long>::value@35:24 q=80:52 in=static_assert@80:1
+81:15-81:30  nns  'DefPlainDeduced' -> DefPlainDeduced@41:69 in=static_assert@81:1
+81:37-81:42  expr  'value' -> DefPlainDeduced<int>::value@42:24 q=81:15 in=static_assert@81:1
+81:51-81:66  nns  'DefPlainDeduced' -> DefPlainDeduced@41:69 in=static_assert@81:1
+81:74-81:79  expr  'value' -> DefPlainDeduced<long>::value@42:24 q=81:51 in=static_assert@81:1
+82:15-82:28  nns  'DefNonDepBody' -> DefNonDepBody@44:78 in=static_assert@82:1
+82:35-82:40  expr  'value' -> DefNonDepBody<int>::value@45:24 q=82:15 in=static_assert@82:1
+82:49-82:62  nns  'DefNonDepBody' -> DefNonDepBody@44:78 in=static_assert@82:1
+82:70-82:75  expr  'value' -> DefNonDepBody<long>::value@45:24 q=82:49 in=static_assert@82:1
+83:25-83:42  template  'AliasStaticAssert' -> AliasStaticAssert@53:26 in=static_assert@83:1
+83:67-83:84  template  'AliasStaticAssert' -> AliasStaticAssert@53:26 in=static_assert@83:1
+84:15-84:30  nns  'DefStaticAssert' -> DefStaticAssert@55:8 in=static_assert@84:1
+84:37-84:42  expr  'value' -> DefStaticAssert<int>::value@56:25 q=84:15 in=static_assert@84:1
+84:47-84:62  nns  'DefStaticAssert' -> DefStaticAssert@55:8 in=static_assert@84:1
+84:70-84:75  expr  'value' -> DefStaticAssert<long>::value@56:25 q=84:47 in=static_assert@84:1
+85:25-85:38  template  'AliasFixedExc' -> AliasFixedExc@64:26 in=static_assert@85:1
+85:51-85:59  nns  'FixedExc' -> FixedExc@60:27 in=static_assert@85:1
+86:25-86:35  template  'AliasNoExc' -> AliasNoExc@65:26 in=static_assert@86:1
+86:48-86:56  nns  'FixedExc' -> FixedExc@60:27 in=static_assert@86:1
+87:15-87:24  nns  'AliasOwnV' -> AliasOwnV@72:26 in=static_assert@87:1
+87:31-87:36  expr  'value' -> IC<bool, true>::value@12:56 q=87:15 in=static_assert@87:1
+87:41-87:50  nns  'AliasOwnV' -> AliasOwnV@72:26 in=static_assert@87:1
+87:60-87:65  expr  'value' -> IC<bool, false>::value@12:56 q=87:41 in=static_assert@87:1
+88:15-88:22  nns  'DefOwnV' -> DefOwnV@73:64 in=static_assert@88:1
+88:29-88:34  expr  'value' -> DefOwnV<int>::value@74:25 q=88:15 in=static_assert@88:1
+88:39-88:46  nns  'DefOwnV' -> DefOwnV@73:64 in=static_assert@88:1
+88:56-88:61  expr  'value' -> DefOwnV<double>::value@74:25 q=88:39 in=static_assert@88:1
+keys  key=alias:AliasFixedExc@64:26<int> rows=2 unaccounted=0
+keys  key=alias:AliasFixedExc@64:26<int> root[0]=decltype(&FixedExc<int>::f)
+keys  key=alias:AliasNoExc@65:26<int> rows=2 unaccounted=0
+keys  key=alias:AliasNoExc@65:26<int> root[0]=decltype(&FixedExc<int>::g)
+keys  key=alias:AliasOwnV@72:26<double> rows=1 unaccounted=0
+keys  key=alias:AliasOwnV@72:26<double> root[0]=typename OwnVHolder<double>::type
+keys  key=alias:AliasOwnV@72:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasOwnV@72:26<int> root[0]=typename OwnVHolder<int>::type
+keys  key=alias:AliasPureTd@20:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasPureTd@20:26<int> root[0]=typename PureTd<int>::type
+keys  key=alias:AliasStaticAssert@53:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasStaticAssert@53:26<int> root[0]=typename WithStaticAssert<int>::type
+keys  key=alias:AliasStaticAssert@53:26<long> rows=1 unaccounted=0
+keys  key=alias:AliasStaticAssert@53:26<long> root[0]=typename WithStaticAssert<long>::type
+keys  key=base-clause:Bc@27:27<int> rows=0 unaccounted=1
+keys  key=base-clause:Bc@27:27<int> root[0]=IC<bool, noexcept(W<int>())>
+keys  key=base-clause:Bc@27:27<int> unaccounted-misses=1
+keys  key=base-clause:Bc@27:27<long> rows=0 unaccounted=1
+keys  key=base-clause:Bc@27:27<long> root[0]=IC<bool, noexcept(W<long>())>
+keys  key=base-clause:Bc@27:27<long> unaccounted-misses=1
+keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<int>#1 root[0]=true
+keys  key=default:DefBcReader@28:50<long>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<long>#1 root[0]=false
+keys  key=default:DefNonDepBody@44:78<int>#1 rows=2 unaccounted=0
+keys  key=default:DefNonDepBody@44:78<int>#1 root[0]=5
+keys  key=default:DefNonDepBody@44:78<long>#1 rows=2 unaccounted=0
+keys  key=default:DefNonDepBody@44:78<long>#1 root[0]=5
+keys  key=default:DefNonDepDefault@34:56<int>#1 rows=1 unaccounted=0
+keys  key=default:DefNonDepDefault@34:56<int>#1 root[0]=7
+keys  key=default:DefNonDepDefault@34:56<long>#1 rows=1 unaccounted=0
+keys  key=default:DefNonDepDefault@34:56<long>#1 root[0]=7
+keys  key=default:DefOwnV@73:64<double>#1 rows=2 unaccounted=0
+keys  key=default:DefOwnV@73:64<double>#1 root[0]=false
+keys  key=default:DefOwnV@73:64<int>#1 rows=2 unaccounted=0
+keys  key=default:DefOwnV@73:64<int>#1 root[0]=true
+keys  key=default:DefPureTd@21:60<int>#1 rows=2 unaccounted=0
+keys  key=default:DefPureTd@21:60<int>#1 root[0]=true
+keys  key=default:DefPureTd@21:60<long>#1 rows=2 unaccounted=0
+keys  key=default:DefPureTd@21:60<long>#1 root[0]=false
+keys  key=default:DefStaticAssert@55:8<int>#1 rows=1 unaccounted=0
+keys  key=default:DefStaticAssert@55:8<int>#1 root[0]=true
+keys  key=default:DefStaticAssert@55:8<long>#1 rows=1 unaccounted=0
+keys  key=default:DefStaticAssert@55:8<long>#1 root[0]=false

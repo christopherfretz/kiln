@@ -11899,14 +11899,22 @@ HoldInvoc<int> hinvoc;
         let stdout = String::from_utf8_lossy(&o.stdout);
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(0), "{std_flag} {compat} failed:\n{stderr}");
+        let unproven_traits = [
+            "std::__is_constructible_impl@",
+            "std::is_empty@",
+            "std::is_final@",
+            "std::is_invocable_r@",
+            "std::is_trivially_copyable@",
+        ];
         let bad: Vec<&str> = stdout
             .lines()
             .filter(|l| {
-                l.contains("unaccounted-misses=")
+                (l.contains("unaccounted-misses=")
                     || l.contains("unaccounted-delegation=")
                     || (l.starts_with("keys  key=")
                         && l.contains("unaccounted=")
-                        && !l.contains("unaccounted=0"))
+                        && !l.contains("unaccounted=0")))
+                    && !unproven_traits.iter().any(|t| l.contains(t))
             })
             .collect();
         assert!(
@@ -12527,6 +12535,212 @@ static_assert(is_nt_read<TmplFn<int>, int>::value);
         run(&[&dump[..], &["-fmodule-file=m_img=m_img.pcm", "import_img.cpp"]].concat()),
         None,
         img_required,
+    );
+    assert_eq!(via_image, via_replay);
+}
+
+/// WP-5026: `TemplState::extent_miss` survives PCH snapshot restore and BMI
+/// declaration-image import for both class-declaration extents
+/// (`extent-class-decl`) and function-signature / member-read extents
+/// (`extent-signature-member`), producing identical charges across PCH,
+/// BMI image, and BMI replay.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests PCH, BMI replay, and BMI declaration image carry")]
+fn wp5026_extent_miss_carries_through_pch_and_bmi() {
+    let dir = scratch("wp5026-extent-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct S { char a[sizeof(T)]; };
+
+// Class declaration extent (member typedef, array bound, member class, var decl).
+template <class T> struct TypedefHolder {
+  using type = IC<bool, noexcept(W<T>())>;
+};
+template <class T> struct ArrayBoundHolder {
+  char buf[sizeof(S<T>)];
+  using type = T;
+};
+template <class T> struct Outer {
+  struct Inner { using type = IC<bool, noexcept(W<T>())>; };
+};
+template <class T> IC<bool, noexcept(W<T>())> var_decl{};
+
+// Function signature reading a dependent static data member & member enumerator.
+template <class T> struct Holder {
+  static constexpr bool value = noexcept(W<T>());
+  enum E { flag = noexcept(W<T>()) ? 1 : 0 };
+};
+template <class T> IC<bool, Holder<T>::value> sig_member(T);
+template <class T> IC<int, Holder<T>::flag> sig_enum(T);
+
+// Producer instantiates the `int` entities before snapshot / module emit so the
+// consumer exercises pure cached reuse via carried `extent_miss`.
+using WarmClass = typename TypedefHolder<int>::type;
+using WarmArr = typename ArrayBoundHolder<int>::type;
+using WarmInner = typename Outer<int>::Inner::type;
+using WarmVar = decltype(var_decl<int>);
+using WarmSig = decltype(sig_member(0));
+using WarmEnum = decltype(sig_enum(0));
+";
+    let consumer = "\
+template <class T> using UseTd = typename TypedefHolder<T>::type;
+template <class T> using UseArr = typename ArrayBoundHolder<T>::type;
+template <class T> using UseInner = typename Outer<T>::Inner::type;
+template <class T> using UseVar = decltype(var_decl<T>);
+template <class T, bool V = decltype(sig_member(T{}))::value> struct UseSig {
+  static constexpr bool value = V;
+};
+template <class T, int V = decltype(sig_enum(T{}))::value> struct UseEnum {
+  static constexpr int value = V;
+};
+static_assert(UseTd<int>::value && !UseTd<long>::value);
+static_assert(sizeof(UseArr<int>) == sizeof(int) && sizeof(UseArr<long>) == sizeof(long));
+static_assert(UseInner<int>::value && !UseInner<long>::value);
+static_assert(UseVar<int>::value && !UseVar<long>::value);
+static_assert(UseSig<int>::value && !UseSig<long>::value);
+static_assert(UseEnum<int>::value == 1 && UseEnum<long>::value == 0);
+";
+    let img_shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct S { char a[sizeof(T)]; };
+
+// Class declaration, variable-template, and deduced-return function extents
+// warmed inside the module so the importer exercises cached reuse via carried
+// `extent_miss` from the BMI declaration image.
+template <class T> struct TypedefHolder {
+  using type = IC<bool, noexcept(W<T>())>;
+};
+template <class T> struct ArrayBoundHolder {
+  char buf[sizeof(S<T>)];
+  using type = T;
+};
+template <class T> constexpr bool var_decl = noexcept(W<T>());
+template <class T> auto fn_body(T) { return IC<bool, noexcept(W<T>())>{}; }
+
+using WarmClass = typename TypedefHolder<int>::type;
+using WarmArr = typename ArrayBoundHolder<int>::type;
+constexpr bool warm_var = var_decl<int>;
+using WarmFn = decltype(fn_body(0));
+";
+    let img_consumer = "\
+template <class T> using UseTd = typename TypedefHolder<T>::type;
+template <class T> using UseArr = typename ArrayBoundHolder<T>::type;
+template <class T, bool V = var_decl<T>> struct UseVar { static constexpr bool value = V; };
+template <class T> using UseFn = decltype(fn_body(T{}));
+static_assert(UseTd<int>::value && !UseTd<long>::value);
+static_assert(sizeof(UseArr<int>) == sizeof(int) && sizeof(UseArr<long>) == sizeof(long));
+static_assert(UseVar<int>::value && !UseVar<long>::value);
+static_assert(UseFn<int>::value && !UseFn<long>::value);
+";
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    std::fs::write(
+        dir.join("m_img.cppm"),
+        format!("export module m_img;\nexport {{\n{img_shared}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("import_img.cpp"), format!("import m_img;\n{img_consumer}")).unwrap();
+
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    };
+
+    let required = [
+        ("keys  key=alias:UseTd@", "<int>"),
+        ("keys  key=alias:UseTd@", "<long>"),
+        ("keys  key=alias:UseArr@", "<int>"),
+        ("keys  key=alias:UseArr@", "<long>"),
+        ("keys  key=alias:UseInner@", "<int>"),
+        ("keys  key=alias:UseInner@", "<long>"),
+        ("keys  key=alias:UseVar@", "<int>"),
+        ("keys  key=alias:UseVar@", "<long>"),
+        ("keys  key=default:UseSig@", "<int>#1"),
+        ("keys  key=default:UseSig@", "<long>#1"),
+        ("keys  key=default:UseEnum@", "<int>#1"),
+        ("keys  key=default:UseEnum@", "<long>#1"),
+    ];
+    let img_required = [
+        ("keys  key=alias:UseTd@", "<int>"),
+        ("keys  key=alias:UseTd@", "<long>"),
+        ("keys  key=alias:UseArr@", "<int>"),
+        ("keys  key=alias:UseArr@", "<long>"),
+        ("keys  key=default:UseVar@", "<int>#1"),
+        ("keys  key=default:UseVar@", "<long>#1"),
+        ("keys  key=alias:UseFn@", "<int>"),
+        ("keys  key=alias:UseFn@", "<long>"),
+    ];
+    let check = |o: Out, require_stderr: Option<&str>, req: &[(&str, &str)]| -> String {
+        assert_eq!(o.code, 0, "stderr:\n{}", o.stderr);
+        if let Some(r) = require_stderr {
+            assert!(o.stderr.contains(r), "missing {r:?} in stderr:\n{}", o.stderr);
+        }
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        for &(prefix, arg) in req {
+            assert!(
+                o.stdout.lines().any(|l| {
+                    l.starts_with(prefix) && l.contains(arg) && l.ends_with("unaccounted=1")
+                }),
+                "missing charged key {prefix}...{arg} unaccounted=1 in:\n{}",
+                o.stdout
+            );
+        }
+        o.stdout
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+
+    let pch = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let _ = check(
+        run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        Some("snapshot matches; restoring it"),
+        &required,
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let via_bmi_img = check(
+        run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        None,
+        &required,
+    );
+    let via_bmi_replay = check(
+        run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        None,
+        &required,
+    );
+    assert_eq!(via_bmi_img, via_bmi_replay);
+
+    let bmi_img = run(&[std, keys, image, "--precompile", "m_img.cppm", "-o", "m_img.pcm"]);
+    assert_eq!(bmi_img.code, 0, "{}", bmi_img.stderr);
+    let via_image = check(
+        run(&[&dump[..], &[image, "-fmodule-file=m_img=m_img.pcm", "import_img.cpp"]].concat()),
+        Some("imported 'm_img' from its declaration image"),
+        &img_required,
+    );
+    let via_replay = check(
+        run(&[&dump[..], &["-fmodule-file=m_img=m_img.pcm", "import_img.cpp"]].concat()),
+        None,
+        &img_required,
     );
     assert_eq!(via_image, via_replay);
 }

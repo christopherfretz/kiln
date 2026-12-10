@@ -203,7 +203,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `RegionPart::BaseClause` region spans for dependent class base-clauses.
 /// Version 190 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
 /// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
-pub(crate) const IMAGE_VERSION: u32 = 190;
+/// Version 191 (WP-5026) carries `TemplState::extent_miss` in `refs` for
+/// cross-module entity-extent accounting (spec/ast.md §18.14.11).
+pub(crate) const IMAGE_VERSION: u32 = 191;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

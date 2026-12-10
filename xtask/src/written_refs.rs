@@ -133,6 +133,8 @@ pub(crate) struct CensusReport {
     pub place_incomplete_by_reason: BTreeMap<String, u64>,
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
+    /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
+    pub extent_charges: [u64; 8],
     pub kinds: BTreeMap<String, KindStats>,
     /// Grouped by `(template, frame)`.
     pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
@@ -808,6 +810,26 @@ impl CensusReport {
                 self.written_rows_under_declared_performer += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-extent-charges ") {
+                for tok in rest.split_whitespace() {
+                    if let Some((k, v)) = tok.split_once('=')
+                        && let Some(idx) = match k {
+                            "a" => Some(0),
+                            "b" => Some(1),
+                            "c" => Some(2),
+                            "d" => Some(3),
+                            "e" => Some(4),
+                            "f" => Some(5),
+                            "g" => Some(6),
+                            "h" => Some(7),
+                            _ => None,
+                        }
+                    {
+                        self.extent_charges[idx] += v.parse::<u64>().unwrap_or(0);
+                    }
+                }
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
                 && let Some((kind, count)) = rest.split_once(' ')
             {
@@ -961,6 +983,14 @@ impl CensusReport {
                 out,
                 "written-rows-under-declared-performer={}",
                 self.written_rows_under_declared_performer
+            );
+        }
+        if self.extent_charges.iter().any(|&n| n != 0) {
+            let ec = self.extent_charges;
+            let _ = writeln!(
+                out,
+                "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={}",
+                ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
             );
         }
         for (kind, st) in &self.kinds {
@@ -1214,6 +1244,26 @@ impl CensusReport {
                 rep.written_rows_under_declared_performer = v.parse().map_err(|e| {
                     format!("bad written-rows-under-declared-performer count `{v}`: {e}")
                 })?;
+            } else if let Some(rest) = line.strip_prefix("extent-charges:") {
+                for tok in rest.split_whitespace() {
+                    if let Some((k, v)) = tok.split_once('=')
+                        && let Some(idx) = match k {
+                            "a" => Some(0),
+                            "b" => Some(1),
+                            "c" => Some(2),
+                            "d" => Some(3),
+                            "e" => Some(4),
+                            "f" => Some(5),
+                            "g" => Some(6),
+                            "h" => Some(7),
+                            _ => None,
+                        }
+                    {
+                        rep.extent_charges[idx] = v
+                            .parse()
+                            .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
+                    }
+                }
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -3212,5 +3262,21 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let errs = many.not_swept("aarch64", &PerTestCounts::new(), &BTreeMap::new());
         assert_eq!(errs.len(), PER_TEST_ERRS_SHOWN + 1);
         assert_eq!(errs.last().expect("summary"), "... and 5 more listed test(s) not swept");
+    }
+
+    #[test]
+    fn extent_charges_ingest_and_round_trip() {
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6\n");
+        rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2\n");
+        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8]);
+        let formatted = rep.format_text();
+        assert!(
+            formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8\n"),
+            "{formatted}"
+        );
+        let parsed = CensusReport::parse_text(&formatted).expect("parse");
+        assert_eq!(parsed.extent_charges, rep.extent_charges);
+        assert_eq!(parsed.format_text(), formatted);
     }
 }

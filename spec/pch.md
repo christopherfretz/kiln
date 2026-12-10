@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 298)
+u32 FORMAT_VERSION                      little-endian (now 299)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -398,6 +398,11 @@ Version 298 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 template specializations whose substituted signature evaluated an operand
 no written-reference key row records (spec/ast.md §18.14.11); a deduction
 in a key's region that finds one formed charges the key as the first did.
+
+Version 299 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+`TemplState::extent_miss` so class, member-class, variable, and function
+specializations carry their entity-extent summary bits across PCH snapshots
+(spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

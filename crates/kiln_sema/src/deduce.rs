@@ -952,6 +952,17 @@ impl Sema<'_, '_> {
     /// when `d`'s return type is deduced (or was not a placeholder),
     /// `false` if it remains undeduced.
     pub(crate) fn try_deduce_return_type(&mut self, d: DeclId, loc: Loc) -> bool {
+        let pat_has_placeholder = |s: &Self, decl: DeclId| {
+            let pat = s.ast.instantiated_from(decl)?;
+            let pty = s.ast.decls.get(pat).ty()?;
+            let pret = s.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)?;
+            Some(s.contains_placeholder(pret) || s.contains_undeduced_auto(pret))
+        };
+        if pat_has_placeholder(self, d) == Some(true)
+            || self.ast.redecls_of(d).any(|r| r != d && pat_has_placeholder(self, r) == Some(true))
+        {
+            self.reach_part(crate::written_keys::OnDemandPart::ReturnTypeDeduction, d);
+        }
         let undeduced = |s: &Self| {
             let fty = s.ast.decls.get(d).ty()?;
             let ret = s.ast.types.proto(fty).map(kiln_ast::types::FuncProto::ret)?;

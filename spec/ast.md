@@ -13063,8 +13063,6 @@ Over-reporting is acceptable; under-reporting is a defect.
   follows its instantiated initializers for dependent default member
   initializers. The evaluated construction counts one miss even if several
   subobject initializations need dependent lookup (WP-4647).
-  Transitive dependence through non-templated callee code, virtual
-  dispatch, or a function pointer is outside this check (WP-4641).
   The walk does not enter the operand of an unevaluated operand form,
   so such a form charges by default-deny (WP-5018): a `noexcept`
   expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
@@ -13099,12 +13097,27 @@ Over-reporting is acceptable; under-reporting is a defect.
   evaluations, so no other key holds that evidence. This applies to
   every key kind with a constant-evaluation account (Alias included),
   and through nested deductions (a call in the callee's signature).
-  The specialization keeps the answer (`fn_spec_eval_miss`, recorded
-  whenever its signature is substituted with keys on and carried in PCH
-  snapshots), so a deduction that finds it already formed, or memoized
-  as failed, charges exactly as the first did. An evaluation inside a
-  class instantiation or another key's scope reached from the signature
-  belongs to that instantiation or key, as in the key's own region.
+  The specialization keeps the answer (`extent_miss`, recorded whenever an
+  entity extent raises a charge with keys on and carried in PCH snapshots and
+  module declaration images), so a deduction or completion request that finds
+  it already formed, or memoized as failed, charges exactly as the first did.
+  **Extents.** The computation of a key's value is accounted by extent (WP-5026;
+  `docs/design/wp-5026-extent-accounting.md`). An extent is a key scope, an entity
+  extent (the completion of a class specialization: partial selection, base clause and member declarations;
+  the declaration of a function or variable specialization) or an on-demand part (a function body and a
+  return type deduced from it, an exception specification, a default argument, a default member initializer,
+  a variable initializer and a type deduced from it, a member enumeration's definition). A charge belongs to
+  the innermost open extent; no instantiation frame ends the search for it. A key scope records it in its
+  account. An entity extent records it in a summary kept with the entity, and every substitution that
+  reaches the entity, at its first instantiation or later, is charged once while the summary is set. An
+  on-demand part is charged to whatever reaches it, at every reach, unless its pattern is proved independent
+  of template arguments or it has a committed key of its own that the reacher records as a delegation;
+  charges inside it are not attributed again. A scope that closes without a key after it recorded a charge
+  charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
+  every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
+  selection only if every attempt key, accepted or failed, exists with account zero. In a constant evaluation
+  every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
+  static assertion computes no value and raises no charge.
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,

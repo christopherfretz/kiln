@@ -387,7 +387,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 297 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys and
 /// `RegionPart::{VarInit, ConstexprBody}` spans.
 /// Version 298 (WP-5018) carries `TemplState::fn_spec_eval_miss`.
-pub(crate) const FORMAT_VERSION: u32 = 298;
+/// Version 299 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+/// `TemplState::extent_miss` for general entity-extent summary carry.
+pub(crate) const FORMAT_VERSION: u32 = 299;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

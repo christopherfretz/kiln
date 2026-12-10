@@ -63,6 +63,9 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
+            if self.var_pattern_deduces_type(s) {
+                self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, s);
+            }
             if self.inst.anon_window.tracking
                 && self
                     .ast
@@ -185,6 +188,32 @@ impl Sema<'_, '_> {
         written: usize,
         poi: Loc,
     ) -> Result<DeclId, ()> {
+        let extent = self.begin_extent(tmpl);
+        let mut created = None;
+        let result = self.instantiate_var_spec_decl_extent(
+            tmpl,
+            args,
+            canonical,
+            written,
+            poi,
+            extent,
+            &mut created,
+        );
+        self.end_extent(extent, created);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "extent wrapper for var spec decl")]
+    fn instantiate_var_spec_decl_extent(
+        &mut self,
+        tmpl: DeclId,
+        args: ArgListId,
+        canonical: ArgListId,
+        written: usize,
+        poi: Loc,
+        extent: bool,
+        created: &mut Option<DeclId>,
+    ) -> Result<DeclId, ()> {
         let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
         let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
@@ -214,6 +243,8 @@ impl Sema<'_, '_> {
         };
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
+        *created = Some(spec);
+        self.set_extent_entity(extent, spec);
         if !partial_attempts.is_empty() {
             for &a in &partial_attempts {
                 self.record_spec_partial_attempt(spec, a.key());

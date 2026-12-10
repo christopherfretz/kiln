@@ -257,10 +257,12 @@ keys  key=alias:decay_t@65:7<const int &> rows=2 unaccounted=0
 keys  key=alias:decay_t@65:7<const int &> root[0]=typename remove_cv<remove_ref<const int &>::type>::type
 keys  key=alias:decay_t@65:7<long> rows=2 unaccounted=0
 keys  key=alias:decay_t@65:7<long> root[0]=typename remove_cv<remove_ref<long>::type>::type
-keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=0
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> root[0]=IC<bool, HasBoundaryTypedef<int>::value>
-keys  key=base-clause:UseBoundaryTypedef@187:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> unaccounted-misses=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> rows=1 unaccounted=1
 keys  key=base-clause:UseBoundaryTypedef@187:8<long> root[0]=IC<bool, HasBoundaryTypedef<long>::value>
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> unaccounted-misses=1
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> rows=1 unaccounted=0
 keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> root[0]=IC<bool, call_nt_libstd<const NtFunctor &, const int &>(Tag{})>
 keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> rows=1 unaccounted=0

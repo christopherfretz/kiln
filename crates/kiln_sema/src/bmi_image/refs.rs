@@ -387,6 +387,9 @@ pub(super) struct RefsRec {
     /// Carried `PLACE_INCOMPLETE` flags: `(key_idx, reason_u8)`, strictly
     /// sorted by `key_idx` (§18.14.12, WP-4790 D2–D4).
     place_incomplete: Vec<(u32, u8)>,
+    /// Carried `TemplState::extent_miss` entities (declaration words, strictly
+    /// sorted; spec/ast.md §18.14.11, WP-5026).
+    extent_miss: Vec<u32>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -1122,6 +1125,16 @@ impl Writer<'_, '_, '_> {
         }
         incomplete.sort_unstable_by_key(|&(k, _)| k);
         out.place_incomplete = incomplete;
+        let mut extent_miss: Vec<u32> = self
+            .s
+            .templ
+            .extent_miss
+            .iter()
+            .filter_map(|&d| self.ref_word(d).filter(|&w| w != LEX_TU))
+            .collect();
+        extent_miss.sort_unstable();
+        extent_miss.dedup();
+        out.extent_miss = extent_miss;
     }
 
     /// Carries dependent range-for ordinary routes/udirs/pattern origins and
@@ -1921,6 +1934,10 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.u32(key);
         b.u8(reason);
     }
+    b.len(t.extent_miss.len());
+    for &w in &t.extent_miss {
+        b.u32(w);
+    }
 }
 
 fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
@@ -2326,6 +2343,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(5)? {
         t.place_incomplete.push((r.u32()?, r.u8()?));
+    }
+    for _ in 0..r.count(4)? {
+        t.extent_miss.push(r.u32()?);
     }
     Ok(())
 }
@@ -2797,6 +2817,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                 )
             })
         });
+    let ok_extent_miss = (t.keys_on || t.extent_miss.is_empty())
+        && t.extent_miss.windows(2).all(|w| w[0] < w[1])
+        && t.extent_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -2824,6 +2847,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_dtor_companions
         && ok_place_attempts
         && ok_place_incomplete
+        && ok_extent_miss
         && ok_proto_params
     {
         Ok(())
@@ -3336,6 +3360,11 @@ impl Sema<'_, '_> {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
                 let r = PlaceIncomplete::from_u8_fail_closed(reason);
                 self.ast.written_refs.note_place_incomplete(kid, r);
+            }
+        }
+        for &w in &t.extent_miss {
+            if let Some(d) = dec(w) {
+                let _ = self.templ.extent_miss.insert(self.ast.first(d));
             }
         }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
@@ -5648,5 +5677,29 @@ mod tests {
             PlaceIncomplete::from_u8_fail_closed(table(&mut decoded).place_incomplete[0].1),
             PlaceIncomplete::Unplaced
         );
+
+        // WP-5026: extent_miss round-trip and validation.
+        let mut with_extent = img.clone();
+        table(&mut with_extent).extent_miss = vec![0];
+        assert_eq!(decode(&encode(&with_extent)), Ok(with_extent.clone()));
+
+        let mut bad = with_extent.clone();
+        table(&mut bad).extent_miss = vec![0, 0];
+        check_bad("duplicate extent_miss", bad);
+
+        let mut bad = with_extent.clone();
+        table(&mut bad).extent_miss = vec![LEX_TU];
+        check_bad("LEX_TU in extent_miss", bad);
+
+        let mut bad = with_extent.clone();
+        table(&mut bad).extent_miss = vec![9999];
+        check_bad("out-of-range extent_miss", bad);
+
+        let mut bad = with_extent;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        check_bad("non-empty extent_miss with keys_on=false", bad);
     }
 }
