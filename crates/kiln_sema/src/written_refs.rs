@@ -1822,6 +1822,8 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
+            #[cfg(debug_assertions)]
+            self.report_stray_trait_reads();
         }
     }
 

@@ -182,19 +182,11 @@ impl Sema<'_, '_> {
         let Some(value) = value else {
             return self.recover(ty, &[], loc);
         };
-        // M2 (spec/ast.md §18.14.11, WP-5033): the operand classes'
-        // completions are read; a lazily formed member is charged where the
-        // evaluation forms or reads it (M3), never by whether it happened
-        // to be declared before. Then M1 stamps the node with the holder
-        // that received every event.
-        let reads_extents = crate::written_keys::trait_reads_extents(t);
-        if reads_extents {
-            for &q in &tys {
-                self.probe_trait_operand(q);
-            }
-        }
+        // The evaluation charged what it read (its read set, spec/ast.md
+        // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
+        // with the holder that received every event.
         let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
-        if reads_extents {
+        if crate::written_keys::trait_reads_extents(t) {
             self.stamp_trait_holder(e);
         }
         e
@@ -219,7 +211,23 @@ impl Sema<'_, '_> {
     ) -> Option<bool> {
         let collecting = self.push_attempt_collector();
         let expr_mark = self.ast.exprs.len();
+        // The read set (spec/ast.md §18.14.11, WP-5055 §3.2): the gates
+        // note every class the evaluation reads, starting with its
+        // operands; at the end each is linked and summarized.
+        let reads = if crate::written_keys::trait_reads_extents(t) {
+            self.begin_trait_reads()
+        } else {
+            None
+        };
+        if reads.is_some() {
+            for &(q, _) in args {
+                self.note_type_read(q);
+            }
+        }
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        if let Some(r) = reads {
+            self.end_trait_reads(r, loc);
+        }
         let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if collecting {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);

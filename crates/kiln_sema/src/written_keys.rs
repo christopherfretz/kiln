@@ -301,6 +301,16 @@ struct WalkStep {
     height: u32,
 }
 
+/// An open trait read scope (spec/ast.md §18.14.11, WP-5055 §3.2): where
+/// its reads start in `KeyScopes::class_reads`, the holder it drains to,
+/// and whether the debug-only audit is armed for it.
+pub(crate) struct TraitReads {
+    mark: usize,
+    holder: HolderStamp,
+    #[cfg(debug_assertions)]
+    audited: bool,
+}
+
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -968,6 +978,21 @@ pub(crate) struct KeyScopes {
     /// and [`Sema::remove_extent_miss`]. Transient: a fresh `Sema` (a PCH
     /// or module consumer) recomputes the same answers.
     operand_walks: FxHashMap<DeclId, OperandWalk>,
+    /// The classes the open builtin trait evaluations read (spec/ast.md
+    /// §18.14.11, WP-5055 §3.1), as noted by the gates; each evaluation
+    /// drains its own suffix. A `RefCell` because several gates only have
+    /// `&Sema`. Transient: never carried in a PCH or BMI.
+    class_reads: std::cell::RefCell<Vec<DeclId>>,
+    /// The number of open trait read scopes: the gates' one test.
+    class_read_depth: std::cell::Cell<u32>,
+    /// `extents.len()` at the start of each audited trait read scope
+    /// (WP-5055 §3.5; verifier-only, debug builds).
+    #[cfg(debug_assertions)]
+    audit_bases: Vec<u32>,
+    /// Classes a trait evaluation read outside its read set, with the
+    /// trait's location (WP-5055 §3.5; reported at the end of the unit).
+    #[cfg(debug_assertions)]
+    stray_trait_reads: Vec<(Loc, DeclId)>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -3515,6 +3540,9 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        // G4 (spec/ast.md §18.14.11, WP-5055): a requested completion is
+        // read.
+        self.note_class_read(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         if self.templ.extent_miss.contains(&spec)
@@ -4483,7 +4511,19 @@ impl Sema<'_, '_> {
             missed: false,
             serial,
         });
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
         true
+    }
+
+    /// Tells the read-set audit whether an extent opened inside the
+    /// innermost audited trait evaluation is open (WP-5055 §3.5): what
+    /// that extent reads, it accounts for.
+    #[cfg(debug_assertions)]
+    fn sync_read_audit(&self) {
+        if let Some(&base) = self.key_scopes.audit_bases.last() {
+            kiln_ast::trait_read_audit::set_suppressed(self.key_scopes.extents.len() as u32 > base);
+        }
     }
 
     /// Updates the entity of the innermost open extent once its declaration is
@@ -4545,6 +4585,8 @@ impl Sema<'_, '_> {
         }
         if active {
             self.maybe_clear_trait_holders();
+            #[cfg(debug_assertions)]
+            self.sync_read_audit();
         }
     }
 
@@ -4665,29 +4707,228 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// M2 (WP-5033): the completion of the class trait operand `q` names
-    /// (references, cv and arrays peeled) is read, and with it,
-    /// transitively, the completions of its subobject classes (bases and
-    /// class-typed fields, arrays peeled; every class, an implicit
-    /// instantiation included, r3 F5). It charges (X3) when a class of that
-    /// closure is in `extent_miss`, when the closure is deeper than
-    /// [`OPERAND_WALK_CAP`], or when a subobject cannot be walked. An
-    /// incomplete operand reads no completion.
-    pub(crate) fn probe_trait_operand(&mut self, q: QualType) {
+    /// Opens the read scope of a T1 / T2 trait evaluation (spec/ast.md
+    /// §18.14.11, WP-5055 §3.2) when it runs under a recording holder:
+    /// from here to [`Self::end_trait_reads`] the gates note every class
+    /// the evaluation reads. Scopes nest; an inner trait drains to its own
+    /// holder.
+    pub(crate) fn begin_trait_reads(&mut self) -> Option<TraitReads> {
         if !self.extent_events_recorded() {
-            return;
+            return None;
         }
-        let ast = &self.ast;
-        let mut ty = ast.types.canonical(q);
-        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
-            ty = ast.types.canonical(t);
+        let holder = self.holder_stamp(self.extent_holder())?;
+        let mark = self.key_scopes.class_reads.borrow().len();
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth + 1);
+        #[cfg(debug_assertions)]
+        let audited = self.key_scopes.verified_inst_patterns.is_some();
+        #[cfg(debug_assertions)]
+        if audited {
+            self.key_scopes.audit_bases.push(self.key_scopes.extents.len() as u32);
+            kiln_ast::trait_read_audit::arm();
         }
-        let Some(r) = self.subobject_class(ty) else { return };
-        if self.ast.definition(r).is_none() {
-            return;
+        Some(TraitReads {
+            mark,
+            holder,
+            #[cfg(debug_assertions)]
+            audited,
+        })
+    }
+
+    /// Closes a trait read scope (WP-5055 §3.3): each class read (as a
+    /// first declaration, once) that has a definition is linked as a
+    /// completion of the holder (X3 on its own bit; R3 links its partial
+    /// match keys) and summarized by the memoized subobject walk; any
+    /// miss charges the holder once. A class without a definition read no
+    /// completion (reading one needs an instantiation, which G4 notes).
+    /// Runs before the node is stamped, under the holder of the begin.
+    pub(crate) fn end_trait_reads(&mut self, r: TraitReads, loc: Loc) {
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
+        #[cfg(debug_assertions)]
+        let audit_log = if r.audited {
+            let _ = self.key_scopes.audit_bases.pop();
+            kiln_ast::trait_read_audit::disarm()
+        } else {
+            Vec::new()
+        };
+        debug_assert_eq!(
+            self.holder_stamp(self.extent_holder()),
+            Some(r.holder),
+            "a trait read scope drains under the holder it began under"
+        );
+        for d in &mut reads {
+            *d = self.ast.first(*d);
         }
-        if self.operand_walk(r, 0).missed {
+        reads.sort_unstable();
+        reads.dedup();
+        let mut missed = false;
+        for &c in &reads {
+            let Some(def) = self.ast.definition(c) else { continue };
+            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+                // A pattern: its specializations are what complete.
+                continue;
+            }
+            self.link_completion(c, None);
+            if !missed {
+                missed = self.operand_walk(c, 0).missed;
+            }
+        }
+        if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        #[cfg(debug_assertions)]
+        if !audit_log.is_empty() {
+            self.audit_trait_reads(&reads, audit_log, loc);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = loc;
+    }
+
+    /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
+    /// one `Cell` load when none is open.
+    #[inline]
+    pub(crate) fn note_class_read(&self, d: DeclId) {
+        if self.key_scopes.class_read_depth.get() != 0 {
+            self.push_class_read(d);
+        }
+    }
+
+    fn push_class_read(&self, d: DeclId) {
+        if matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
+            self.key_scopes.class_reads.borrow_mut().push(d);
+        }
+    }
+
+    /// Notes the classes type `q` names for the open trait evaluations
+    /// (WP-5055 §3.4): cv, references, pointers, arrays, member pointers
+    /// (class and pointee) and function types (return and parameters) are
+    /// peeled; template arguments are not entered; dependent types are
+    /// skipped.
+    pub(crate) fn note_type_read(&self, q: QualType) {
+        if self.key_scopes.class_read_depth.get() == 0 {
+            return;
+        }
+        let t = &self.ast.types;
+        let mut stack = vec![q];
+        let mut steps = 0u32;
+        while let Some(q) = stack.pop() {
+            steps += 1;
+            if steps > 256 || q == QualType::ERROR {
+                break;
+            }
+            let c = t.canonical(q);
+            if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
+                continue;
+            }
+            match t.view(c.ty()) {
+                TypeView::Pointer(x)
+                | TypeView::LValueRef(x)
+                | TypeView::RValueRef(x)
+                | TypeView::IncompleteArray(x)
+                | TypeView::Paren(x)
+                | TypeView::Atomic(x)
+                | TypeView::ExtQual { base: x, .. } => stack.push(x),
+                TypeView::ConstantArray(a) => stack.push(a.elem),
+                TypeView::VariableArray { elem, .. } => stack.push(elem),
+                TypeView::MemberPointer { pointee, class } => {
+                    stack.push(pointee);
+                    stack.push(QualType::from(class));
+                }
+                TypeView::Function(p) => {
+                    stack.push(p.ret());
+                    stack.extend_from_slice(t.params(&p));
+                }
+                TypeView::Record(r) => self.push_class_read(r),
+                _ => {
+                    if let Some(r) = t.as_record(c) {
+                        self.push_class_read(r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Notes the classes function `f` makes a trait evaluation read as a
+    /// candidate (WP-5055 G2): its semantic class, its lexical class (a
+    /// friend) and its return type.
+    pub(crate) fn note_function_read(&self, f: DeclId) {
+        if self.key_scopes.class_read_depth.get() == 0 {
+            return;
+        }
+        let d = self.ast.decls.get(f);
+        for c in [d.ctx(), self.ast.decls.lexical_ctx(f)].into_iter().flatten() {
+            self.push_class_read(c);
+        }
+        if let Some(fty) = d.ty()
+            && let Some(p) = self.ast.types.proto(fty)
+        {
+            self.note_type_read(p.ret());
+        }
+    }
+
+    /// The read-set audit of one trait evaluation (WP-5055 §3.5, debug
+    /// builds under written-reference verification): every class whose
+    /// definition the evaluation looked up outside an extent it opened
+    /// must be in the subobject closure of its read set or being defined;
+    /// otherwise the read is recorded for the end-of-unit report and the
+    /// holder is charged.
+    #[cfg(debug_assertions)]
+    fn audit_trait_reads(&mut self, reads: &[DeclId], log: Vec<DeclId>, loc: Loc) {
+        let mut closure: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work: Vec<DeclId> = reads.to_vec();
+        while let Some(c) = work.pop() {
+            if !closure.insert(c) {
+                continue;
+            }
+            let Some(def) = self.ast.definition(c) else { continue };
+            let ast = &self.ast;
+            let mut subs: Vec<QualType> =
+                ast.decls.bases(def, &ast.lists).map(|b| ast.types.canonical(b.ty)).collect();
+            subs.extend(
+                ast.members(def)
+                    .filter(|&m| self.kind_of(m) == DeclKind::Field)
+                    .filter_map(|m| ast.decls.get(m).ty()),
+            );
+            for sub in subs {
+                if let Some(s) = self.subobject_class(self.ast.types.canonical(sub)) {
+                    work.push(s);
+                }
+            }
+        }
+        let mut stray = None;
+        for d in log {
+            let f = self.ast.first(d);
+            if closure.contains(&f)
+                || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                || self
+                    .defining
+                    .iter()
+                    .chain(&self.suspended_defining)
+                    .any(|&x| self.ast.first(x) == f)
+            {
+                continue;
+            }
+            stray = Some(f);
+            break;
+        }
+        if let Some(c) = stray {
+            self.key_scopes.stray_trait_reads.push((loc, c));
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Reports the classes trait evaluations read outside their read sets
+    /// (WP-5055 §3.5) as `drv_verify_written_refs` errors.
+    #[cfg(debug_assertions)]
+    pub(crate) fn report_stray_trait_reads(&self) {
+        let sm = self.diags.sm();
+        for &(at, c) in &self.key_scopes.stray_trait_reads {
+            let msg = format!("trait read outside its read set: '{}'", self.decl_name(c));
+            self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(msg)
+                .emit(self.diags);
         }
     }
 
@@ -4811,6 +5052,12 @@ impl Sema<'_, '_> {
             // have been dropped: unproved.
             return WalkStep { missed: true, cacheable: false, height: 0 };
         }
+        if !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE)) {
+            // A definition still being completed with no open extent of
+            // its own (WP-5055 §3.3): what it reads so far is accounted
+            // nowhere. Unproved, and not memoized (it completes later).
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        }
         let mut subs: Vec<QualType> =
             ast.decls.bases(def, &ast.lists).map(|b| ast.types.canonical(b.ty)).collect();
         for m in ast.members(def) {
@@ -4888,6 +5135,8 @@ impl Sema<'_, '_> {
             }
         }
         self.maybe_clear_trait_holders();
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
     }
 
     /// M4 (spec/ast.md §18.14.11, WP-5033): the operation a T2 trait built
