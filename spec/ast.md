@@ -10102,11 +10102,15 @@ tool that reports on a call) finds the entry of its name by location.
   Single-template defaults (`single_f<int>`) still resolve early to
   `DeclRefExpr` with complete routes and no key; plain overload defaults
   (`plain_h`) are unchanged. When an enclosing class template specialization
-  is already instantiated inside a PCH prefix or imported BMI and a member
-  template's substituted `UnresolvedLookupExpr` NTTP default is first used in
-  the consumer, `default_template_arg_in` re-arms its specialization target
-  from the pattern parameter's carried `PatternNode::Expr` and enclosing
-  class specialization (`rearm_carried_member_default_spec`, WP-5037), and
+  (or nested instantiated member class) is already instantiated inside a PCH
+  prefix or imported BMI and a member template's substituted
+  `UnresolvedLookupExpr` NTTP default is used in the consumer,
+  `subst_template_parm` records the exact `written_spec_row()` owner in
+  `WrittenRefs::member_default_spec_owners` (carried in PCH snapshots and
+  recorded live when BMI `image_complete_spec` instantiates the enclosing
+  specialization), `default_template_arg_in` re-arms its specialization
+  target from the pattern parameter's carried `PatternNode::Expr` and that
+  recorded owner (`rearm_carried_member_default_spec`, WP-5037), and
   `maybe_note_expr_spec_miss` suppresses misses during `image_builds != 0`,
   yielding the same `SpecRef` and `DefaultArg` key rows as `-include` and
   module replay. Tests:

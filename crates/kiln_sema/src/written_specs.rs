@@ -2834,21 +2834,16 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
             return None;
         }
-        let mut cur = self.ast.decls.get(tmpl).ctx();
-        let mut owner = None;
-        let explicit = kiln_ast::templates::SpecKind::ExplicitSpecialization;
-        for _ in 0..64 {
-            let Some(c) = cur else { break };
-            let first = self.ast.first(c);
-            let is_inst_class = self.ast.spec_info(first).is_some_and(|(_, s)| s.kind != explicit)
-                || self.ast.member_spec_info(first).is_some_and(|(_, m)| m.kind != explicit);
-            if is_inst_class {
-                owner = Some(first);
-                break;
-            }
-            cur = self.ast.decls.get(c).ctx();
-        }
-        let owner = owner?;
+        let owner = self.ast.written_refs.member_default_spec_owner(p).or_else(|| {
+            let idx = self.ast.template_parm(p)?.index;
+            let first_t = self.ast.first(tmpl);
+            self.ast.redecls_of(first_t).find_map(|r| {
+                let info = self.ast.template_info(r)?;
+                let plist = self.ast.templates.param_list(info.params);
+                let rp = self.ast.lists.iter::<DeclId>(plist.params).nth(idx as usize)?;
+                self.ast.written_refs.member_default_spec_owner(rp)
+            })
+        })?;
         self.ast.written_refs.defer_spec_outcome(sub_ule, w, PendingSpec::Row(owner, None));
         Some(sub_ule)
     }

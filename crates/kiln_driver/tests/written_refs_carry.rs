@@ -13000,9 +13000,25 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
         "inline int use_nested_header() {\n",
         "  return ONested<int>::Mid::touch + ONested<int>::Mid::Deep::touch;\n",
         "}\n",
+        "template <class X> struct OAnon {\n",
+        "  struct {\n",
+        "    template <void (*P)(X, double) = m<X>> struct In { void (*p)(X, double) = P; };\n",
+        "    template <class Sig, Sig P = m<X>> struct InVary { Sig p = P; };\n",
+        "    int touch = 0;\n",
+        "  } s;\n",
+        "  typedef struct {\n",
+        "    template <void (*P)(X, double) = m<X>> struct In { void (*p)(X, double) = P; };\n",
+        "    int touch = 0;\n",
+        "  } S;\n",
+        "  S ts;\n",
+        "};\n",
+        "inline int use_anon_header() {\n",
+        "  OAnon<int> o;\n",
+        "  return o.s.touch + o.ts.touch;\n",
+        "}\n",
     );
     let pch_consumer_body = format!(
-        "{consumer_body}\nvoid use_nested() {{\n  ONested<int>::Mid::In<>::p(1, 2.0);\n  ONested<int>::Mid::v<>(1, 2.0);\n  ONested<int>::Mid::Deep::In<>::p(1, 2.0);\n  (void)use_nested_header();\n}}\n",
+        "{consumer_body}\nvoid use_nested() {{\n  ONested<int>::Mid::In<>::p(1, 2.0);\n  ONested<int>::Mid::v<>(1, 2.0);\n  ONested<int>::Mid::Deep::In<>::p(1, 2.0);\n  (void)decltype(OAnon<int>::s)::In<>{{}}.p;\n  (void)decltype(OAnon<int>::s)::InVary<void(*)(int)>{{}}.p;\n  (void)decltype(OAnon<int>::s)::InVary<void(*)(int, double)>{{}}.p;\n  (void)OAnon<int>::S::In<>{{}}.p;\n  (void)use_nested_header();\n  (void)use_anon_header();\n}}\n",
     );
     std::fs::write(dir.join("h5037.hpp"), format!("#pragma once\n{shared_decls}{pch_extra_decls}"))
         .unwrap();
@@ -13067,9 +13083,15 @@ fn wp5037_member_template_nttp_default_pch_and_bmi_carry() {
                 pch_out.contains("spec=O<int>@")
                     && pch_out.contains("spec=ODep<int>@")
                     && pch_out.contains("spec=ONested<int>::Mid@")
-                    && pch_out.contains("spec=ONested<int>::Mid::Deep@"),
-                "expected spec=O<int>, spec=ODep<int>, spec=ONested<int>::Mid, and \
-                 spec=ONested<int>::Mid::Deep rows in PCH dump:\n{pch_out}"
+                    && pch_out.contains("spec=ONested<int>::Mid::Deep@")
+                    && pch_out.contains("spec=OAnon<int>@"),
+                "expected spec=O<int>, spec=ODep<int>, spec=ONested<int>::Mid, \
+                 spec=ONested<int>::Mid::Deep, and spec=OAnon<int> rows in PCH dump:\n{pch_out}"
+            );
+            assert!(
+                !pch_out.contains("spec=OAnon<int>::(unnamed")
+                    && !pch_out.contains("spec=OAnon<int>::S@"),
+                "unnamed member class must keep enclosing OAnon<int> as spec=:\n{pch_out}"
             );
             if keys {
                 assert!(

@@ -1701,6 +1701,15 @@ pub struct WrittenRefs {
     /// prototype. Empty (0 bytes) when recording is off or no claimed
     /// prototype parameter was recorded.
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners (`(param, owner)`, strictly sorted by `param`)
+    /// recorded when instantiating a member template's dependent NTTP default
+    /// expression (`spec/ast.md` §18.11.1, §18.16, WP-5037). Each key is an
+    /// instantiated `NonTypeTemplateParm` whose default was deferred under
+    /// `owner` (`written_spec_row()` at instantiation time). Carried in PCH
+    /// snapshots (and recorded live when BMI `image_complete_spec` instantiates
+    /// a specialization) so re-arming uses the exact same owner as textual
+    /// instantiation without a second structural walk.
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// Unclaimed function-prototype `ParmVar`s recorded while inside a
     /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
     /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
@@ -3587,6 +3596,35 @@ impl WrittenRefs {
     /// All recorded `(prototype_param, text_owner)` links, sorted by `param`.
     pub fn prototype_param_owners(&self) -> &[(DeclId, DeclId)] {
         &self.proto_param_owners
+    }
+
+    /// Records the specialization row owner `owner` returned by
+    /// `written_spec_row()` when instantiating member template non-type
+    /// parameter `param`'s dependent default expression (WP-5037).
+    pub fn note_member_default_spec_owner(&mut self, param: DeclId, owner: DeclId) {
+        if !self.on || param == owner {
+            return;
+        }
+        if self.member_default_spec_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.member_default_spec_owners.push((param, owner));
+        } else {
+            match self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.member_default_spec_owners[i].1 = owner,
+                Err(i) => self.member_default_spec_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// The specialization row owner recorded for instantiated member template
+    /// non-type parameter `param`, if any (WP-5037).
+    pub fn member_default_spec_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.member_default_spec_owners[at].1)
+    }
+
+    /// All recorded `(member_nttp, spec_owner)` links, sorted by `param`.
+    pub fn member_default_spec_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.member_default_spec_owners
     }
 
     /// The canonical text-owning declaration for `decl`: its
@@ -5964,9 +6002,11 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
-        if !self.proto_param_owners.is_empty() {
-            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
-            self.proto_param_owners.truncate(k);
+        for owners in [&mut self.proto_param_owners, &mut self.member_default_spec_owners] {
+            if !owners.is_empty() {
+                let k = owners.partition_point(|&(p, _)| p.index() <= m.decls);
+                owners.truncate(k);
+            }
         }
         if !self.pending_proto_params.is_empty() {
             let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
@@ -6246,7 +6286,8 @@ impl WrittenRefs {
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr
-                + self.proto_param_owners.len() as u64 * ppo
+                + (self.proto_param_owners.len() + self.member_default_spec_owners.len()) as u64
+                    * ppo
                 + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
@@ -6266,7 +6307,9 @@ impl WrittenRefs {
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
                 + self.friend_head_refs.capacity() as u64 * fhr
-                + self.proto_param_owners.capacity() as u64 * ppo
+                + (self.proto_param_owners.capacity() + self.member_default_spec_owners.capacity())
+                    as u64
+                    * ppo
                 + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }

@@ -21,6 +21,7 @@
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
+//! | `member_default_spec_owners` | state: specialization row owners of instantiated member template NTTP defaults (§18.11.1, §18.16, WP-5037) |
 //! | `pending_proto_params` | transient: parse-time unclaimed function-prototype `ParmVar`s inside non-owning lexical scopes; never carried (§18.3.2) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
@@ -158,6 +159,10 @@ pub struct WrittenRefsSection {
     /// Canonical text-owning declarations for function-prototype `ParmVar`s,
     /// strictly sorted by parameter `DeclId` (§18.3.2, WP-4702).
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners for instantiated member template non-type
+    /// parameters whose default expression was deferred (`(param, owner)`,
+    /// strictly sorted by `param`; §18.11.1, §18.16, WP-5037).
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// The operator name search records (§18.13.10, WP-3849), by
     /// `OperSearchId` index.
     search_pool: Vec<OperSearch>,
@@ -319,6 +324,7 @@ impl WrittenRefs {
             known_divergences: self.known_divergences.clone(),
             friend_head_refs: self.friend_head_refs.clone(),
             proto_param_owners: self.proto_param_owners.clone(),
+            member_default_spec_owners: self.member_default_spec_owners.clone(),
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
@@ -928,6 +934,7 @@ impl WrittenRefs {
             known_divergence_seen,
             friend_head_refs: s.friend_head_refs,
             proto_param_owners: s.proto_param_owners,
+            member_default_spec_owners: s.member_default_spec_owners,
             search,
             spec_misses: s.spec_misses,
             spec_miss_seen,
@@ -1231,6 +1238,7 @@ impl Ast {
             .and_then(|()| self.check_specifier_namespaces(&s))
             .and_then(|()| self.check_qual_path_decls(&s))
             .and_then(|()| self.check_proto_param_owners(&s))
+            .and_then(|()| self.check_member_default_spec_owners(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -1291,6 +1299,23 @@ impl Ast {
                 && WrittenRefs::is_valid_prototype_param_owner_kind(self.decls.get(owner).kind())
         }) {
             return Err("prototype parameter owner link with wrong declaration kind");
+        }
+        Ok(())
+    }
+
+    /// Checks carried member template default specialization-owner links after
+    /// their IDs are range checked: strictly sorted by parameter, every key a
+    /// `NonTypeTemplateParm`, and no self-ownership (WP-5037).
+    fn check_member_default_spec_owners(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if !s.member_default_spec_owners.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("member default spec owners out of order or duplicate");
+        }
+        if !s.member_default_spec_owners.iter().all(|&(param, owner)| {
+            param != owner
+                && owner != self.tu
+                && self.decls.get(param).kind() == DeclKind::NonTypeTemplateParm
+        }) {
+            return Err("member default spec owner link with wrong declaration kind");
         }
         Ok(())
     }
@@ -1537,6 +1562,7 @@ mod tests {
 
         let make_ast = || {
             let mut ast = new_ast();
+            ast.written_refs.set_on(true);
             let tu = ast.tu;
             let ns = AstBuilder::new(&mut ast).namespace(
                 DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
@@ -1636,6 +1662,81 @@ mod tests {
             "out-of-range DeclId",
             vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))],
         );
+    }
+
+    /// WP-5037 (`spec/ast.md` §18.11.1, §18.16): `member_default_spec_owners`
+    /// rolls back with `truncate`, round-trips through snapshots, and rejects
+    /// unsorted, duplicate, self-owned, TU-owned, wrong-kind, or out-of-range
+    /// rows.
+    #[test]
+    fn member_default_spec_owners_follow_rollback_and_validate() {
+        use crate::builder::AstBuilder;
+        use crate::decl::TagKind;
+        use crate::names::DeclName;
+        use crate::{DeclHead, QualType};
+
+        let make_ast = || {
+            let mut ast = new_ast();
+            ast.written_refs.set_on(true);
+            let tu = ast.tu;
+            let owner = AstBuilder::new(&mut ast).record(
+                DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let p1 = AstBuilder::new(&mut ast).non_type_template_parm(
+                DeclHead::new(owner, DeclName::EMPTY, Loc::INVALID),
+                QualType::INT,
+                0,
+                0,
+                false,
+            );
+            let p2 = AstBuilder::new(&mut ast).non_type_template_parm(
+                DeclHead::new(owner, DeclName::EMPTY, Loc::INVALID),
+                QualType::INT,
+                0,
+                1,
+                false,
+            );
+            (ast, owner, p1, p2)
+        };
+
+        let (mut ast, owner, p1, p2) = make_ast();
+        ast.written_refs.note_member_default_spec_owner(p1, owner);
+        let mark = ast.written_refs.mark(p1.index() as usize);
+        ast.written_refs.note_member_default_spec_owner(p2, owner);
+        assert_eq!(ast.written_refs.member_default_spec_owner(p2), Some(owner));
+        ast.written_refs.truncate(mark);
+        assert_eq!(ast.written_refs.member_default_spec_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.member_default_spec_owner(p2), None);
+
+        let bytes = put(&ast);
+        let (mut back, ..) = make_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0)
+            .expect("valid member_default_spec_owners restore");
+        assert_eq!(back.written_refs.member_default_spec_owner(p1), Some(owner));
+        assert_eq!(back.written_refs.member_default_spec_owners(), &[(p1, owner)]);
+
+        let assert_rejected = |label: &str, rows: Vec<(DeclId, DeclId)>| {
+            let mut sec = ast.written_refs.section();
+            sec.member_default_spec_owners = rows;
+            let mut body = Writer::new();
+            body.put(&sec);
+            let mut out = Writer::new();
+            out.length(body.as_bytes().len());
+            out.bytes(body.as_bytes());
+            let (mut b, ..) = make_ast();
+            assert!(
+                b.get_written_refs(&mut Reader::new(&out.into_bytes()), (true, false), 0).is_err(),
+                "expected {label} to be rejected"
+            );
+        };
+        assert_rejected("duplicate keys", vec![(p1, owner), (p1, owner)]);
+        assert_rejected("unordered keys", vec![(p2, owner), (p1, owner)]);
+        assert_rejected("non-NTTP key", vec![(owner, p1)]);
+        assert_rejected("self owner", vec![(p1, p1)]);
+        assert_rejected("TU owner", vec![(p1, ast.tu)]);
+        assert_rejected("out-of-range owner", vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))]);
     }
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
