@@ -1216,7 +1216,15 @@ template specialization it names is implicitly instantiated then
 (the instantiation's "requested here" note), and a class whose
 instantiation failed is derived from nothing. The answer, and
 `__is_convertible`'s, does not depend on whether the class was instantiated
-before (WP-5056). Overload
+before (WP-5056). The single element of a braced list is tested the same
+way (`Sema::derived_from_at`), at the list's `{`: its conversion to a class
+([over.ics.list]/3), the initialization of an aggregate from it
+([dcl.init.list]/3.2, and of any class at `-fclang-compat<22`, DR1467 as
+clang 19 applies it); so is the source of an `_Atomic` class
+initialization (a clang extension), at the source. An invalid class is
+derived from nothing there too: clang's first test of a class whose
+instantiation it is failing still answers by its bases, which kiln does
+not follow (only the recovery after the diagnosed failure differs). Overload
 resolution instantiates only the declaration of a conversion function
 template specialization (deduction and substitution of its type; a
 deduced return type is the one exception that needs the definition,

@@ -972,18 +972,39 @@ impl Sema<'_, '_> {
     }
 
     /// `l`'s only element, if it is an expression of class `c` or a
-    /// class derived from it ([over.ics.list]/3).
+    /// class derived from it ([over.ics.list]/3). Derivation is tested
+    /// at the list's `{` (clang `TryListConversion`'s `IsDerivedFrom`),
+    /// instantiating the element's class ([`Self::derived_from_at`]).
     fn single_elem_of_class(&mut self, l: &InitList, c: DeclId) -> Option<ExprId> {
         let [InitItem { value: InitValue::Expr(e), designator }] = l.items.as_slice() else {
             return None;
         };
+        if !designator.is_empty() {
+            return None;
+        }
         let ty = self.ety(*e);
-        let of_class = designator.is_empty()
-            && self.ast.types.as_record(ty).is_some_and(|f| {
-                same_class(self, f, c)
-                    || (complete_class(self, f).is_some() && is_derived_from(self, f, c))
-            });
-        of_class.then_some(*e)
+        let f = self.ast.types.as_record(ty)?;
+        let cty = self.class_type(c);
+        (same_class(self, f, c) || self.derived_from_at(ty, cty, l.lbrace)).then_some(*e)
+    }
+
+    /// clang `IsDerivedFrom(Loc, Derived, Base)`: whether class type
+    /// `derived` is strictly derived from class type `base`. Derivation
+    /// depends on completeness, so a class template specialization
+    /// `derived` is instantiated at `loc` first ([temp.inst]/2), whatever
+    /// was instantiated before (the answer must not depend on order). A
+    /// class whose definition is invalid (its instantiation failed) is
+    /// derived from nothing.
+    pub(crate) fn derived_from_at(&mut self, derived: QualType, base: QualType, loc: Loc) -> bool {
+        let (Some(d), Some(b)) =
+            (self.ast.types.as_record(derived), self.ast.types.as_record(base))
+        else {
+            return false;
+        };
+        self.require_complete_silent(derived, loc)
+            && !self.is_invalid_class(derived)
+            && !self.is_invalid_class(base)
+            && is_derived_from(self, d, b)
     }
 
     /// The worst conversion of the elements of `l` to `elem`
@@ -2101,12 +2122,11 @@ impl Sema<'_, '_> {
                 // nothing (`IsDerivedFrom`'s `isInvalidDecl`).
                 if same_class(self, rr, tr) {
                     Some(StandardConversion::identity(rty, to, RefBinding::NONE))
-                } else if self
-                    .require_complete_silent(rty, a.expr.map_or(set.loc, |e| self.begin_loc(e)))
-                    && !self.is_invalid_class(rty)
-                    && !self.is_invalid_class(to)
-                    && is_derived_from(self, rr, tr)
-                {
+                } else if self.derived_from_at(
+                    rty,
+                    to,
+                    a.expr.map_or(set.loc, |e| self.begin_loc(e)),
+                ) {
                     Some(derived_to_base(rty, to, RefBinding::NONE))
                 } else {
                     None

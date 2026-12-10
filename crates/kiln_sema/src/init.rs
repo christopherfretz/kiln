@@ -355,7 +355,7 @@ impl Sema<'_, '_> {
             && designator.is_empty()
             && self.clang_compat < 22
             && !self.expr_is_type_dependent(*x)
-            && self.is_class_or_derived(*x, ty)
+            && self.is_class_or_derived_at(*x, ty, l.lbrace)
         {
             // [dcl.init.list]/3.2 as clang 19 applies DR1467 to every class
             // (not only aggregates): a single element of the class or a
@@ -1370,7 +1370,11 @@ impl Sema<'_, '_> {
         let v = self.ast.types.as_atomic(ty)?;
         let vr = self.ast.types.as_record(v)?;
         let er = self.ast.types.as_record(self.ety(e))?;
-        if !self.derived_inclusive(er, vr) {
+        // The source class is instantiated at its begin to decide
+        // (clang's `IsDerivedFrom` there).
+        if !conv::bases::same_class(self, er, vr)
+            && !self.derived_from_at(self.ety(e), v, self.begin_loc(e))
+        {
             return None;
         }
         let v = conv::strip_cv(self, v);
@@ -1978,6 +1982,18 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// As [`Self::is_class_or_derived`], instantiating `e`'s class at
+    /// `loc` to decide ([`Sema::derived_from_at`]).
+    fn is_class_or_derived_at(&mut self, e: ExprId, ty: QualType, loc: Loc) -> bool {
+        let ety = self.ety(e);
+        match (self.ast.types.as_record(ety), self.ast.types.as_record(ty)) {
+            (Some(a), Some(b)) => {
+                conv::bases::same_class(self, a, b) || self.derived_from_at(ety, ty, loc)
+            }
+            _ => false,
+        }
+    }
+
     /// Runs `f` with the outermost constructor call built for a base
     /// subobject (clang `EK_Base`): the base-object variant is called
     /// (Itanium C2; spec/sema-class.md §5.6). `f` must reach a
@@ -2205,7 +2221,8 @@ impl Sema<'_, '_> {
                 && let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
                 && designator.is_empty()
                 && let Some(u) = self.ast.types.as_record(self.ety(*x))
-                && self.derived_inclusive(u, r)
+                && (conv::bases::same_class(self, u, r)
+                    || self.derived_from_at(self.ety(*x), ty, l.lbrace))
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
