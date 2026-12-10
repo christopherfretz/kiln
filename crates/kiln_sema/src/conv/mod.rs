@@ -1003,10 +1003,13 @@ fn bind_reference(
             // template specialization is instantiated here ([temp.inst]/2;
             // clang `isCompleteType(Loc, T2)` in
             // `CompareReferenceRelationship`), so `S<int>& r = d;` binds a
-            // `D<int>` nothing else has completed.
-            let at = s.begin_loc(e);
-            let _ = s.require_complete_silent(f_un, at);
-            find_base(s, d, b)
+            // `D<int>` nothing else has completed, and a class still being
+            // defined or an invalid one binds no base.
+            if s.complete_derived(f_un, r_un, s.begin_loc(e)) {
+                find_base(s, d, b)
+            } else {
+                BaseSearch::NotDerived
+            }
         }
         _ => BaseSearch::NotDerived,
     };
