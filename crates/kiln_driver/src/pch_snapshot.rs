@@ -393,7 +393,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 299 (WP-4987) carries `subst_inst_caller_events` (the attempt
 /// events each instantiation gave its caller, by entity and reach) in
 /// written references.
-pub(crate) const FORMAT_VERSION: u32 = 299;
+/// Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+/// template specializations whose substituted signature evaluated an
+/// operand no written-reference key row records.
+pub(crate) const FORMAT_VERSION: u32 = 300;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

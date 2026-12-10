@@ -12870,10 +12870,15 @@ fn dependent_designator_keyed_and_keys_parity() {
     let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
     assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
     assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
+    // WP-5018 (§18.14.11, default-deny): `PReq`'s default argument is a
+    // requires-expression, which only a Satisfaction key accounts for, so
+    // the DefaultArg key charges one miss. Every other key stays complete.
+    assert_eq!(t.subst_misses(defaults[0].0), 1, "PReq default requires-expression\n{dump_on}");
     for (kid, k) in &keys {
+        let want = u16::from(*kid == defaults[0].0);
         assert_eq!(
             k.unaccounted(),
-            Some(0),
+            Some(want),
             "key {kid:?} had unaccounted={:?}\n{dump_on}",
             k.unaccounted()
         );
@@ -15871,10 +15876,6 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
 
             let mut expected_clean_bases = [
                 ("SizeBase", 0usize),
-                ("EmptyBase", 0),
-                ("FinalBase", 0),
-                ("CtorBase", 0),
-                ("TrivBase", 0),
                 ("ExprBase", 0),
                 ("NestedValBase", 0),
                 ("AliasBase", 0),
@@ -15885,6 +15886,14 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                 ("DecltypeMember", 0),
                 ("DecltypeOp", 0),
             ];
+            // WP-5018 (§18.14.11, default-deny): `__is_empty`, `__is_final`,
+            // `__is_constructible` and `__is_trivially_copyable` are not pure
+            // type traits, so each base-clause key charges one miss. Their
+            // callers still delegate with no miss of their own. WP-5033
+            // (charge non-structural traits only through the class extents
+            // they read) is the precision follow-up that can close them again.
+            let mut expected_trait_bases =
+                [("EmptyBase", 0usize), ("FinalBase", 0), ("CtorBase", 0), ("TrivBase", 0)];
             let mut impure_adl_base = 0usize;
             let mut hold_delegations = [
                 ("HoldSize", "SizeBase", 0usize),
@@ -15920,6 +15929,20 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                         assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
                         assert_eq!(refs.subst_misses(id), 1, "compat {compat}:\n{dump}");
                         impure_adl_base += 1;
+                    } else if let Some((_, count)) =
+                        expected_trait_bases.iter_mut().find(|(n, _)| Some(*n) == name)
+                    {
+                        assert_eq!(
+                            key.unaccounted(),
+                            Some(1),
+                            "BaseClause {name:?} compat {compat}:\n{dump}"
+                        );
+                        assert_eq!(
+                            refs.subst_misses(id),
+                            1,
+                            "BaseClause {name:?} compat {compat}:\n{dump}"
+                        );
+                        *count += 1;
                     } else if let Some((_, count)) =
                         expected_clean_bases.iter_mut().find(|(n, _)| Some(*n) == name)
                     {
@@ -15987,7 +16010,7 @@ fn wp4986_base_clause_keys_account_value_and_decltype_bases() {
                     *count += 1;
                 }
             }
-            for (name, count) in expected_clean_bases {
+            for (name, count) in expected_clean_bases.into_iter().chain(expected_trait_bases) {
                 let want = usize::from(matches!(name, "EmptyBase" | "DecltypeSfinae")) + 1;
                 assert_eq!(count, want, "BaseClause {name} count (compat {compat}):\n{dump}");
             }
@@ -19149,7 +19172,12 @@ static_assert(HasSize<Incomplete>::value);
                             refs.subst_diverged(id),
                             "root-only completion divergence must mark DefaultArg key diverged"
                         );
-                        assert_eq!(key.unaccounted(), Some(1));
+                        // One for the divergence, one for the requires-expression
+                        // operand, which a DefaultArg key charges (WP-5018,
+                        // §18.14.11 default-deny); `sizeof` of the pointer is
+                        // fixed-layout and stays proven.
+                        assert_eq!(key.unaccounted(), Some(2));
+                        assert_eq!(refs.subst_misses(id), 1);
                     }
                 }
                 assert!(saw_has_size);
@@ -34276,18 +34304,18 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                 !dump.contains("spec-miss "),
                 "compat={clang_compat}: unexpected spec-miss\n{dump}"
             );
+            // WP-5018 (§18.14.11, default-deny): `__is_constructible` is not a
+            // pure type trait, so each `is_constructible_impl` Alias key charges
+            // one miss; every other key stays complete. WP-5033 (charge
+            // non-structural traits only through the class extents they read)
+            // is the precision follow-up.
             assert!(
-                !dump.contains("unaccounted-"),
+                dump.lines().filter(|l| l.contains("unaccounted-")).all(|l| {
+                    l.starts_with("keys  key=alias:is_constructible_impl@")
+                        && l.ends_with(" unaccounted-misses=1")
+                }),
                 "compat={clang_compat}: unexpected unaccounted note\n{dump}"
             );
-            for (id, k) in refs.subst_keys() {
-                assert_eq!(
-                    k.unaccounted(),
-                    Some(0),
-                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
-                );
-            }
             let decl_name = |d| {
                 ast.decls
                     .get(d)
@@ -34296,6 +34324,21 @@ fn wp5007_non_dependent_decltype_qualifier_failed_attempts() {
                     .map(|s| ast.symbols().as_str(s).to_owned())
                     .unwrap_or_default()
             };
+            for (id, k) in refs.subst_keys() {
+                let trait_alias =
+                    k.kind == SubstKind::Alias && decl_name(k.template) == "is_constructible_impl";
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(u16::from(trait_alias)),
+                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
+                    k.unaccounted()
+                );
+                assert_eq!(
+                    refs.subst_misses(id),
+                    u16::from(trait_alias),
+                    "compat={clang_compat}: key {id:?} misses\n{dump}"
+                );
+            }
             let keys_for = |kind: SubstKind,
                             name: &str|
              -> Vec<(usize, SubstOutcome, usize, bool)> {

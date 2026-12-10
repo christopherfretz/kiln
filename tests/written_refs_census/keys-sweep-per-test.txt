@@ -697,3 +697,7 @@ tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp u
 tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-atomic.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-partial.cpp unrecorded-selection=8
+tests/conformance/written_refs/unproven-operand-reference.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-signature.cpp unrecorded-selection=2
