@@ -853,14 +853,7 @@ impl Sema<'_, '_> {
                     return Some(self.canonical_written_parm(parm));
                 }
             }
-            cur = self
-                .ast
-                .decls
-                .cold
-                .closure_owner
-                .get(d)
-                .copied()
-                .or_else(|| self.ast.decls.get(d).ctx());
+            cur = self.ast.decls.get(d).ctx();
         }
         None
     }
@@ -875,27 +868,11 @@ impl Sema<'_, '_> {
         if depth > 8 {
             return;
         }
-        let is_out_of_line = self.ast.first(ctx_decl) != ctx_decl
-            || self
-                .ast
-                .decls
-                .lexical_ctx(ctx_decl)
-                .is_some_and(|l| self.ast.decls.get(ctx_decl).ctx().is_some_and(|s| l != s));
         for hit in &col.hits {
             match *hit {
                 PackHit::TemplateParm { depth: pd, index, decl, .. } => {
                     let resolved = match decl {
-                        Some(d) => {
-                            let wd = self.canonical_written_parm(d);
-                            if is_out_of_line
-                                && let Some(sem) =
-                                    self.resolve_written_pack_parm(ctx_decl, pd, index)
-                            {
-                                Some(sem)
-                            } else {
-                                Some(wd)
-                            }
-                        }
+                        Some(d) => Some(self.canonical_written_parm(d)),
                         None => self.resolve_written_pack_parm(ctx_decl, pd, index),
                     };
                     if let Some(parm) = resolved {
@@ -979,10 +956,10 @@ impl Sema<'_, '_> {
     }
 
     /// Maps every type, template name, expression, and source range lying
-    /// inside a `TypeView::PackExpansion`, `ArgView::TemplateExpansion`,
-    /// `PackExpansionExpr`, or `CXXFoldExpr`'s pack-bearing operand within
-    /// written pattern declaration `owner`'s declared type (or bit-width) to
-    /// the specific written parameter packs expanded by that expansion.
+    /// inside a `TypeView::PackExpansion`, `PackExpansionExpr`, or
+    /// `CXXFoldExpr`'s pack-bearing operand within written pattern declaration
+    /// `owner`'s declared type (or bit-width) to the specific written parameter
+    /// packs expanded by that expansion.
     ///
     /// Scanning only written pattern declarations prevents instantiated
     /// member templates (whose parameters are renumbered) from colliding with
@@ -1287,10 +1264,7 @@ impl Sema<'_, '_> {
             ArgView::Type(q) => self.walk_owner_type(owner, q, active, map, d),
             ArgView::Template(tn) => self.walk_owner_template_name(owner, tn, active, map, d),
             ArgView::TemplateExpansion { name, .. } => {
-                let mut added = Vec::new();
-                self.collect_template_name_pack_ids(name, Loc::INVALID, owner, &mut added);
-                let combined = Self::union_packs(active, &added);
-                self.walk_owner_template_name(owner, name, &combined, map, d);
+                self.walk_owner_template_name(owner, name, active, map, d);
             }
             ArgView::Expr { expr, .. } => self.walk_owner_expr(owner, expr, active, map, d),
             ArgView::Profile(pr) => {
