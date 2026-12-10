@@ -297,17 +297,29 @@ fn structure_record_refuses_with_no_record() {
     assert_eq!(report.errors, 0, "{:?}", report.first_error);
 }
 
-/// A record restored from a PCH snapshot lacks the prefix's delivery logs
-/// (the library entry refuses `-include-pch`, so the record is carried
-/// through the snapshot calls a PCH uses).
+/// A `Full` record carried with a PCH snapshot comes with the prefix's
+/// fate logs, so it is not `RESTORED` and requal answers through it exactly
+/// as through the live record (the library entry refuses `-include-pch`, so
+/// the record is carried through the snapshot calls a PCH uses). The live
+/// answer comes from a parse of its own: a unit's placement index is built
+/// for the first record queried.
 #[test]
-fn pch_restored_record_refuses_with_restored() {
+fn pch_carried_record_answers_as_the_live_record() {
     let src = concat!(
         "namespace N { struct C { void f(); }; }\n",
         "#define DEF(K) void K::f() {}\n",
         "namespace N { DEF(C) }\n",
     );
-    parse(src, |fe, _, _| {
+    let answers = |fe: &FrontEnd<'_, '_>, session: &RequalSession<'_, '_>| {
+        let n = NsRef::Real(ns(fe.ast, &["N"]));
+        let [c] = spelled(fe, find(src, "DEF(C)") + 4, RefRole::Nns)[..] else { panic!() };
+        [false, true].map(|rooted| {
+            respell_admissible(session, c, 0, n, rooted).map(|path| spell(fe.ast, &path, rooted))
+        })
+    };
+    let live = parse(src, |fe, _, _| answers(fe, &session(fe)));
+    assert_eq!(live, [Ok("N::".to_owned()), Ok("::N::".to_owned())]);
+    let carried = parse(src, |fe, _, _| {
         // Only the record: the main file is still open here.
         let mut w = kiln_snap::Writer::new();
         fe.pp.snap_put_record(&mut w);
@@ -323,7 +335,39 @@ fn pch_restored_record_refuses_with_restored() {
         let mut r = kiln_snap::Reader::new(&bytes);
         assert_eq!(pp.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::Restored);
         let record = pp.record().unwrap();
+        assert!(!record.gaps().contains(kiln_pp::RecordFlags::RESTORED), "{:?}", record.gaps());
+        assert!(record.restored_why().is_empty(), "{:?}", record.restored_why());
+        answers(fe, &RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE))
+    });
+    assert_eq!(carried, live);
+}
+
+/// A PCH built without recording carries no record: the consumer's record
+/// lacks the prefix's delivery logs, is `RESTORED` (`not-carried`), and
+/// requal refuses with `Restored`.
+#[test]
+fn pch_not_carried_record_refuses_with_restored() {
+    let src = concat!(
+        "namespace N { struct C { void f(); }; }\n",
+        "#define DEF(K) void K::f() {}\n",
+        "namespace N { DEF(C) }\n",
+    );
+    parse(src, |fe, _, _| {
+        // The producer records nothing, so it writes no record.
+        let bytes: Vec<u8> = Vec::new();
+        let mut opts = kiln_pp::PpOptions::new(kiln_lex::Std::Cxx20);
+        opts.pp_record = true;
+        let diags = kiln_diag::DiagEngine::new(
+            fe.sm,
+            &kiln_diag::DiagOptions::default(),
+            kiln_diag::MemorySink::new(),
+        );
+        let mut pp = kiln_pp::Preprocessor::new(fe.sm, &diags, fe.ast.symbols(), opts);
+        let mut r = kiln_snap::Reader::new(&bytes);
+        assert_eq!(pp.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::NotCarried);
+        let record = pp.record().unwrap();
         assert!(record.gaps().contains(kiln_pp::RecordFlags::RESTORED));
+        assert_eq!(record.restored_why(), kiln_pp::RestoredWhy::NOT_CARRIED);
         let session = RequalSession::new(fe.ast, fe.sm, record, &NsCounterfactual::NONE);
         let n = NsRef::Real(ns(fe.ast, &["N"]));
         let [c] = spelled(fe, find(src, "DEF(C)") + 4, RefRole::Nns)[..] else { panic!() };
