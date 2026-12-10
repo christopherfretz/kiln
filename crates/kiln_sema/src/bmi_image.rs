@@ -6535,6 +6535,7 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
+        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7400,7 +7401,11 @@ impl Sema<'_, '_> {
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        // The unit's rows came last: a row of a specialization made again
+        // above that one of them shadows is one replay never records.
+        self.drop_shadowed_token_less(tl_from, tl_to);
         self.module_owner_changed();
     }
 

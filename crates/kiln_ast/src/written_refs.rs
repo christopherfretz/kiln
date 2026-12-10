@@ -5682,15 +5682,26 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
-                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
-                    self.token_less_seen.remove(&r);
-                }
-                self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(&r);
-                self.unindex_token_less_cause(r.cause, i as u32);
-                self.drop_selection_place(SelectionPlace::TokenLess(TokenLessId::from_index(i)));
+                self.drop_token_less_row(TokenLessId::from_index(i));
             }
         }
+    }
+
+    /// Drops live token-less row `id` (and the attempt links of its place);
+    /// a dead or unknown row is left alone.
+    pub fn drop_token_less_row(&mut self, id: TokenLessId) {
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return };
+        if r.flags & TOKEN_LESS_DEAD != 0 {
+            return;
+        }
+        if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+            self.token_less_seen.remove(&r);
+        }
+        self.token_less[i].flags |= TOKEN_LESS_DEAD;
+        self.dec_token_less_pattern(&r);
+        self.unindex_token_less_cause(r.cause, i as u32);
+        self.drop_selection_place(SelectionPlace::TokenLess(id));
     }
 
     /// Drops the token-less rows recorded since `mark` whose specialization

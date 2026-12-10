@@ -129,6 +129,28 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Drops the per-specialization token-less rows recorded between raw
+    /// marks `from` and `to` that a row recorded since shadows, as
+    /// [`Self::has_enclosing_token_less`] would have skipped them had that
+    /// row been there first. A declaration image's importer instantiates
+    /// the unit's specializations before it appends the unit's own rows,
+    /// the pattern's among them (spec/modules.md §11.11, WP-5042); a
+    /// replay records the pattern's rows first.
+    pub(crate) fn drop_shadowed_token_less(&mut self, from: u32, to: u32) {
+        let mut shadowed = Vec::new();
+        for i in from as usize..to as usize {
+            let Some((id, r)) = self.ast.written_refs.token_less_id_at(i) else { continue };
+            if let Some(spec) = r.spec
+                && self.has_enclosing_token_less(spec, r.loc, r.role, r.index, r.entity)
+            {
+                shadowed.push(id);
+            }
+        }
+        for id in shadowed {
+            self.ast.written_refs.drop_token_less_row(id);
+        }
+    }
+
     /// The specialization key (`None` at pattern/top-level, `Some(s)` inside a
     /// live instantiation) that a token-less row built right now would get, or
     /// `None` if recording is off. Used to roll back rows from a discarded

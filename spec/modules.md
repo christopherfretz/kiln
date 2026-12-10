@@ -5079,7 +5079,26 @@ non-inline function body) map to `None` while preserving `loc`, and
 uncarried declarations map to `NONE`. On import, live rows
 repopulate the pattern/enclosing-specialization deduplication index so a
 selection already resolved in a template pattern is not recorded again
-per specialization. A declaration is a word as in a body: a record,
+per specialization. The importer makes some of the unit's
+specializations again while it builds the image, before it appends
+these rows (a static data member's or variable template's initializer,
+a function template specialization's default argument: `static
+constexpr int touch = sizeof(X);` for `G<int>::touch`); a row such an
+instantiation recorded that a row appended later shadows (the
+pattern's, or an enclosing specialization's: the `size_t` to `int`
+conversion has one row, of the pattern) is dropped once the rows are
+appended (`drop_shadowed_token_less`, WP-5042), as replay, which
+records the pattern's rows first, never records it; the importer's
+`spec=G<int>::touch` row was extra. The default arguments that pass
+instantiates are read in a reader frame of their specialization
+(spec/ast.md §4.3.3: with `-fkiln-decl-extents` a `sizeof(X)` default's
+layout answer had no frame, an internal error in a debug build). Tests:
+`image_spec_conversions` (kiln_driver: static data members, variable
+templates, a base specialization, an explicit instantiation, default
+arguments, and integral, boolean, enumeration, pointer and
+floating-integral conversions, at `-fclang-compat=19` and `22`, with
+and without keys); corpus `written_refs/spec-conversion-module-{image,replay}.cpp`
+(one golden). A declaration is a word as in a body: a record,
 `LEX_TU` or `PARAM | g` (a parameter of a function record by its
 global index). Entries are in the unit's recording order; a qualifier
 names an earlier entry (`NONE - 1`: `::`; `NONE - 2`: a `decltype(...)::`
