@@ -351,6 +351,7 @@ impl Sema<'_, '_> {
                 self.maybe_mark_would_be_dependent(id, x);
             }
             if let Some(ule) = early_ule {
+                self.written_walk_prov.early_tid_entries.insert(ule, Some(id));
                 let r = *self.ast.written_refs.get(id);
                 // Inside a template body, an early-resolved overloaded
                 // template-id may still retarget to a different template when
@@ -3365,7 +3366,7 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_routes(id, set);
     }
 
-    fn ule_has_multiple_function_templates(&self, ule: ExprId) -> bool {
+    pub(crate) fn ule_has_multiple_function_templates(&self, ule: ExprId) -> bool {
         if self.ast.exprs.get(ule).kind() != ExprKind::UnresolvedLookupExpr {
             return false;
         }
@@ -3383,6 +3384,60 @@ impl Sema<'_, '_> {
             }
         }
         false
+    }
+
+    /// Whether `expr` (possibly parenthesized and under `&`) is an
+    /// early-resolved function template-id whose original overload set has
+    /// more than one function template and can therefore retarget under
+    /// `[over.over]` (WP-5027).
+    pub(crate) fn is_retargetable_template_id(&self, expr: ExprId) -> bool {
+        self.ovl
+            .template_id_refs
+            .get(&self.addr_operand(expr))
+            .copied()
+            .is_some_and(|u| self.ule_has_multiple_function_templates(u))
+    }
+
+    /// Returns the cached primary `WrittenRefId` for early-resolved template-id
+    /// expression `early` (keyed by its underlying `UnresolvedLookupExpr`),
+    /// checking `early_tid_entries` and `unconfirmed_tid_routes` first and
+    /// falling back to a single `find_entry_with_entity` scan when `search_all`
+    /// is true (WP-5027).
+    pub(crate) fn cached_primary_written_ref_for_early_tid(
+        &mut self,
+        early: ExprId,
+        old: DeclId,
+        search_all: bool,
+    ) -> Option<WrittenRefId> {
+        let lo = self.ast.exprs.get(early).loc();
+        let ule = self.ovl.template_id_refs.get(&early).copied();
+        let cache_key = ule.unwrap_or(early);
+        if let Some(&cached) = self.written_walk_prov.early_tid_entries.get(&cache_key) {
+            match cached {
+                None => return None,
+                Some(id) if id.index() < self.ast.written_refs.len() => {
+                    let r = self.ast.written_refs.get(id);
+                    if r.range.lo == lo || self.ast.written_refs.name_lo(id) == lo {
+                        return Some(id);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(id) =
+            ule.and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
+            && id.index() < self.ast.written_refs.len()
+            && self.ast.written_refs.get(id).entity == Some(old)
+        {
+            self.written_walk_prov.early_tid_entries.insert(cache_key, Some(id));
+            return Some(id);
+        }
+        if search_all {
+            let found = self.ast.written_refs.find_entry_with_entity(lo, old);
+            self.written_walk_prov.early_tid_entries.insert(cache_key, found);
+            return found;
+        }
+        None
     }
 
     fn find_written_name_candidate(
@@ -3436,7 +3491,9 @@ impl Sema<'_, '_> {
     /// fail-closed route set to the proven ordinary routes captured at its
     /// original lookup (WP-4964).
     pub(crate) fn confirm_written_template_id_routes(&mut self, e: ExprId) {
-        if !self.records_written_refs() || self.written_walk_prov.unconfirmed_tid_routes.is_empty()
+        if !self.records_written_refs()
+            || self.ovl.template_id_refs.is_empty()
+            || !self.is_retargetable_template_id(e)
         {
             return;
         }
@@ -3457,22 +3514,42 @@ impl Sema<'_, '_> {
     /// directly (also used when committing a non-dependent default template
     /// argument inside an outer instantiation frame, WP-5027).
     pub(crate) fn confirm_primary_written_template_id_routes(&mut self, e: ExprId) {
-        if !self.records_written_refs() || self.written_walk_prov.unconfirmed_tid_routes.is_empty()
-        {
+        if !self.records_written_refs() || self.ovl.template_id_refs.is_empty() {
             return;
         }
-        let Some(ule) = self.overload_set_of(e) else { return };
-        let Some(id) = self.written_walk_prov.unconfirmed_tid_routes.remove(&ule) else { return };
+        let early = self.addr_operand(e);
+        let Some(&ule) = self.ovl.template_id_refs.get(&early) else { return };
+        let id = if let Some(id) = self.written_walk_prov.unconfirmed_tid_routes.remove(&ule) {
+            self.written_walk_prov.early_tid_entries.insert(ule, Some(id));
+            id
+        } else {
+            let Target::Decl(old, _) = self.written_target(early) else { return };
+            let Some(id) = self.cached_primary_written_ref_for_early_tid(early, old, true) else {
+                return;
+            };
+            if self.ast.written_refs.routes_complete(id) {
+                return;
+            }
+            id
+        };
         let r = *self.ast.written_refs.get(id);
-        let Some(entity) = r.entity else { return };
-        if self.unqualified_function_name(&r, entity).is_none() {
+        if r.flags & REF_DEPENDENT != 0 {
             return;
         }
+        let Some(entity) = r.entity else { return };
+        let Some(name) = self.unqualified_function_name(&r, entity) else { return };
         if let Some(c) = self.find_written_name_candidate(ule, entity, true) {
             self.set_written_udir(id, c.udir);
             if let Some(rs) = c.routes {
                 self.ast.written_refs.set_routes(id, rs);
             }
+        } else {
+            let udir_key = self.ast.first(self.ast.strip_shadow(r.found.unwrap_or(entity)));
+            let terminal = self.ast.written_refs.pattern_udir(id, udir_key);
+            self.ast.written_refs.set_using_directive(id, terminal);
+            let key = self.winner_lookup_key(entity);
+            let rs = self.pattern_function_name_routes(id, key, name);
+            self.ast.written_refs.set_routes(id, rs);
         }
     }
 
@@ -5342,16 +5419,39 @@ impl Sema<'_, '_> {
         };
         let lo = self.ast.exprs.get(early).loc();
         let ule = self.ovl.template_id_refs.get(&early).copied();
-        let id = ule
-            .and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
-            .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
-            .or_else(|| self.ast.written_refs.repoint(lo, old, new, found))
-            .or_else(|| {
-                search_all
-                    .then(|| self.ast.written_refs.find_entry_with_entity(lo, old))
-                    .flatten()
-                    .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
-            });
+        let cache_key = ule.unwrap_or(early);
+        let id = if let Some(&cached) = self.written_walk_prov.early_tid_entries.get(&cache_key) {
+            match cached {
+                None => return,
+                Some(id) if id.index() < self.ast.written_refs.len() => {
+                    let r = self.ast.written_refs.get(id);
+                    if r.range.lo == lo || self.ast.written_refs.name_lo(id) == lo {
+                        if old != new && r.entity == Some(new) {
+                            return;
+                        }
+                        self.ast.written_refs.repoint_id(id, old, new, found)
+                    } else {
+                        None
+                    }
+                }
+                Some(_) => None,
+            }
+        } else {
+            let found_id = ule
+                .and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
+                .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
+                .or_else(|| self.ast.written_refs.repoint(lo, old, new, found))
+                .or_else(|| {
+                    search_all
+                        .then(|| self.ast.written_refs.find_entry_with_entity(lo, old))
+                        .flatten()
+                        .and_then(|id| self.ast.written_refs.repoint_id(id, old, new, found))
+                });
+            if search_all || found_id.is_some() {
+                self.written_walk_prov.early_tid_entries.insert(cache_key, found_id);
+            }
+            found_id
+        };
         let Some(id) = id else {
             return;
         };

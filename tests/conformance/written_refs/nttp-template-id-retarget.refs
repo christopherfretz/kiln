@@ -147,8 +147,95 @@
 99:29-99:35  expr  'cd_dep' -> cd_dep@90:20 in=use@69:6
 99:43-99:46  expr  'vu1' -> vu1@95:24 in=use@69:6
 99:54-99:57  expr  'vu2' -> vu2@96:32 in=use@69:6
+106:38-106:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::v@106:68 routes=ord(::->m@13:40)
+106:72-106:73  expr  'P' -> P@106:20 in=MemberTmpl::v@106:68
+107:38-107:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::A@107:52 routes=ord(::->m@13:40)
+107:58-107:59  expr  'P' -> P@107:20 in=MemberTmpl::A@107:52
+107:56-107:57  template  'C' -> C@16:42 in=MemberTmpl::A@107:52
+108:38-108:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::In@108:53 routes=ord(::->m@13:40)
+109:38-109:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=MemberTmpl::f@109:58 routes=ord(::->m@13:40)
+109:64-109:65  expr  'P' -> P@109:20 in=MemberTmpl::f@109:58
+112:30-112:31  expr  'm' -> m<int>@12:28 found=m@12:28 in=MemberTmplKeep::In@112:45 routes=ord(::->m@12:28)
+115:38-115:39  expr  'm' -> m<int, double>@13:40 found=m@13:40 in=CrossOuter::In@115:53 routes=ord(::->m@13:40)
+118:33-118:34  type  'T' -> T@117:20 in=CrossReach::X@118:9
+118:22-118:32  nns  'CrossOuter' -> CrossOuter@114:30 in=CrossReach::X@118:9
+118:46-118:48  template  'In' -> (dependent) q=118:22 in=CrossReach::X@118:9 dep-lookup=type-member
+118:46-118:48  template  'In' -> CrossOuter<char>::In@115:53 spec=CrossReach<char>@117:30
+121:40-121:41  type  'A' -> A@121:22 in=(anonymous)@121:41
+122:52-122:53  type  'A' -> A@122:22 in=(anonymous)@122:53
+122:55-122:56  type  'B' -> B@122:34 in=(anonymous)@122:56
+123:38-123:40  expr  'sm' -> (dependent) in=MemberDep::v@123:69 def=2
+123:38-123:40  expr  'sm' def=MemberDep::sm@121:37
+123:38-123:40  expr  'sm' def=MemberDep::sm@122:49
+123:38-123:40  expr  'sm' -> MemberDep<char>::sm<int, double>@122:49 found=MemberDep<char>::sm@122:49 spec=MemberDep<char>@120:30 routes=none
+123:73-123:74  expr  'P' -> P@123:20 in=MemberDep::v@123:69
+124:38-124:40  expr  'sm' -> (dependent) in=MemberDep::A@124:53 def=2
+124:38-124:40  expr  'sm' def=MemberDep::sm@121:37
+124:38-124:40  expr  'sm' def=MemberDep::sm@122:49
+124:38-124:40  expr  'sm' -> MemberDep<char>::sm<int, double>@122:49 found=MemberDep<char>::sm@122:49 spec=MemberDep<char>@120:30 routes=none
+124:59-124:60  expr  'P' -> P@124:20 in=MemberDep::A@124:53
+124:57-124:58  template  'C' -> C@16:42 in=MemberDep::A@124:53
+125:38-125:40  expr  'sm' -> (dependent) in=MemberDep::In@125:54 def=2
+125:38-125:40  expr  'sm' def=MemberDep::sm@121:37
+125:38-125:40  expr  'sm' def=MemberDep::sm@122:49
+125:38-125:40  expr  'sm' -> MemberDep<char>::sm<int, double>@122:49 found=MemberDep<char>::sm@122:49 spec=MemberDep<char>@120:30 routes=none
+128:32-128:33  type  'T' -> T@127:20 in=CrossDepReach::X@128:9
+128:22-128:31  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::X@128:9
+128:45-128:47  template  'In' -> (dependent) q=128:22 in=CrossDepReach::X@128:9 dep-lookup=type-member
+128:45-128:47  template  'In' -> MemberDep<char>::In@125:54 spec=CrossDepReach<char>@127:30
+129:40-129:41  type  'T' -> T@127:20 in=CrossDepReach::xv@129:25
+129:30-129:39  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::xv@129:25
+129:53-129:54  expr  'v' -> (dependent) q=129:30 in=CrossDepReach::xv@129:25 dep-lookup=type-member
+129:53-129:54  expr  'v' -> MemberDep<char>::v@123:69 found=MemberDep<char>::v@123:69 spec=CrossDepReach<char>@127:30
+130:33-130:34  type  'T' -> T@127:20 in=CrossDepReach::XA@130:9
+130:23-130:32  nns  'MemberDep' -> MemberDep@120:30 in=CrossDepReach::XA@130:9
+130:46-130:47  template  'A' -> (dependent) q=130:23 in=CrossDepReach::XA@130:9 dep-lookup=type-member
+130:46-130:47  template  'A' -> MemberDep<char>::A@124:53 spec=CrossDepReach<char>@127:30
+136:37-136:38  type  'T' -> T@136:20 in=(anonymous)@136:38
+139:25-139:28  type  'Sig' -> Sig@139:20 in=SingleTidDefault@139:55
+139:33-139:41  expr  'single_f' -> single_f<int>@136:28 found=single_f@136:28 in=SingleTidDefault@139:55 routes=ord(::->single_f@136:28)
+140:25-140:28  type  'Sig' -> Sig@140:20 in=PlainOverloadDefault@140:49
+140:33-140:40  expr  'plain_h' -> (dependent) in=PlainOverloadDefault@140:49 def=2
+140:33-140:40  expr  'plain_h' def=plain_h@137:6
+140:33-140:40  expr  'plain_h' def=plain_h@138:6
+143:13-143:23  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mv@143:8
+143:30-143:31  expr  'v' -> MemberTmpl<int>::v@106:68 found=MemberTmpl<int>::v@106:68 q=143:13 in=mv@143:8
+144:3-144:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=ma@144:24
+144:20-144:21  template  'A' -> MemberTmpl<int>::A@107:52 q=144:3 in=ma@144:24
+145:3-145:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=mi@145:34
+145:29-145:31  template  'In' -> MemberTmpl<int>::In@108:53 q=145:3 in=mi@145:34
+146:3-146:13  nns  'MemberTmpl' -> MemberTmpl@105:30 in=use_member_and_controls@142:6
+146:20-146:21  expr  'f' -> MemberTmpl<int>::f<&m>@109:58 found=MemberTmpl<int>::f@109:58 q=146:3 in=use_member_and_controls@142:6
+147:3-147:17  nns  'MemberTmplKeep' -> MemberTmplKeep@111:30 in=mk@147:38
+147:33-147:35  template  'In' -> MemberTmplKeep<int>::In@112:45 q=147:3 in=mk@147:38
+148:3-148:13  nns  'CrossReach' -> CrossReach@117:30 in=cx@148:23
+148:21-148:22  type  'X' -> CrossReach<char>::X@118:9 q=148:3 in=cx@148:23
+149:3-149:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdx@149:26
+149:24-149:25  type  'X' -> CrossDepReach<char>::X@128:9 q=149:3 in=cdx@149:26
+150:14-150:27  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cdv@150:8
+150:35-150:37  expr  'xv' -> CrossDepReach<char>::xv@129:25 q=150:14 in=cdv@150:8
+151:3-151:16  nns  'CrossDepReach' -> CrossDepReach@127:30 in=cda@151:27
+151:24-151:26  type  'XA' -> CrossDepReach<char>::XA@130:9 q=151:3 in=cda@151:27
+152:3-152:19  template  'SingleTidDefault' -> SingleTidDefault@139:55 in=sw@152:35
+153:3-153:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw1@153:39
+154:3-154:23  template  'PlainOverloadDefault' -> PlainOverloadDefault@140:49 in=pw2@154:42
+155:9-155:11  expr  'mv' -> mv@143:8 in=use_member_and_controls@142:6
+155:19-155:21  expr  'ma' -> ma@144:24 in=use_member_and_controls@142:6
+155:29-155:31  expr  'mi' -> mi@145:34 in=use_member_and_controls@142:6
+155:39-155:41  expr  'mk' -> mk@147:38 in=use_member_and_controls@142:6
+155:49-155:51  expr  'cx' -> cx@148:23 in=use_member_and_controls@142:6
+156:9-156:12  expr  'cdx' -> cdx@149:26 in=use_member_and_controls@142:6
+156:20-156:23  expr  'cdv' -> cdv@150:8 in=use_member_and_controls@142:6
+156:31-156:34  expr  'cda' -> cda@151:27 in=use_member_and_controls@142:6
+156:42-156:44  expr  'sw' -> sw@152:35 in=use_member_and_controls@142:6
+156:52-156:55  expr  'pw1' -> pw1@153:39 in=use_member_and_controls@142:6
+156:63-156:66  expr  'pw2' -> pw2@154:42 in=use_member_and_controls@142:6
 keys  key=alias:Ad@22:50<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
 keys  key=alias:Ad@22:50<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&m>
+keys  key=alias:MemberDep<char>::A@124:53<(void (*)(int, double))&MemberDep<char>::sm<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
+keys  key=alias:MemberDep<char>::A@124:53<(void (*)(int, double))&MemberDep<char>::sm<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&sm>
+keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> rows=0 unaccounted=0
+keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&m>
 keys  key=default:CD_dep_expr@51:59<int>#1 rows=1 unaccounted=0
 keys  key=default:CD_dep_expr@51:59<int>#1 root[0]=&m
 keys  key=default:Vary@44:48<int>#1 rows=1 unaccounted=0 failed

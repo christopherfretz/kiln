@@ -2738,22 +2738,15 @@ impl Sema<'_, '_> {
     }
 
     /// Finds the pattern `WrittenRefId` for an early-resolved template-id
-    /// expression `early` (with early target `old`), checking
-    /// `unconfirmed_tid_routes` first and falling back to scanning `entries`.
+    /// expression `early` (with early target `old`), using the O(1) cache in
+    /// `written_walk_prov.early_tid_entries` before scanning `entries`.
     fn pattern_written_ref_for_early_tid(
-        &self,
+        &mut self,
         early: ExprId,
         old: DeclId,
     ) -> Option<WrittenRefId> {
-        let ule = self.ovl.template_id_refs.get(&early).copied();
-        if let Some(id) =
-            ule.and_then(|u| self.written_walk_prov.unconfirmed_tid_routes.get(&u).copied())
-            && self.ast.written_refs.get(id).entity == Some(old)
-        {
-            return Some(id);
-        }
-        let lo = self.ast.exprs.get(early).loc();
-        self.ast.written_refs.find_entry_with_entity(lo, old)
+        let id = self.cached_primary_written_ref_for_early_tid(early, old, true)?;
+        (self.ast.written_refs.get(id).entity == Some(old)).then_some(id)
     }
 
     fn apply_pattern_udir_to_push(&mut self, w: WrittenRefId, target: DeclId, p: &mut WrittenPush) {

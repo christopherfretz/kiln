@@ -2704,13 +2704,14 @@ impl Sema<'_, '_> {
             .types
             .arg_flags(def)
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
-        // A non-dependent early-resolved function template-id default whose
-        // parameter type is dependent (`template<class Sig, Sig P = m<int>>`)
-        // can retarget to different templates per instantiation, so it needs
-        // its own `DefaultTemplateArg` substitution / key scope (WP-5027).
+        // A non-dependent early-resolved multi-template function template-id
+        // default whose parameter type is dependent
+        // (`template<class Sig, Sig P = m<int>>`) can retarget to different
+        // templates per instantiation, so it needs its own
+        // `DefaultTemplateArg` substitution / key scope (WP-5027).
         let retargetable_default = !dependent
             && param_dep
-            && matches!(def.view(), ArgView::Expr { expr, .. } if self.overload_set_of(expr).is_some());
+            && matches!(def.view(), ArgView::Expr { expr, .. } if self.is_retargetable_template_id(expr));
         let subst_default = dependent || retargetable_default;
         // Errors point into the default argument, as clang's do.
         let at = self.templ.default_locs.get(&p).copied().unwrap_or(loc);
@@ -2971,20 +2972,17 @@ impl Sema<'_, '_> {
                 }
             }
             for (early, to) in cap.repoints {
-                let to_decl = match self.written_target(self.addr_operand(to)) {
-                    crate::written_refs::Target::Decl(d, _) => Some(d),
-                    _ => None,
-                };
-                if self.ast.instantiated_from(tmpl).is_none()
-                    || to_decl.is_none_or(|d| self.ast.instantiated_from(d).is_none())
-                {
-                    self.repoint_primary_written_name(early, to, true);
-                } else {
+                let early_peeled = self.written_target_peeled(early);
+                if self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
                     self.repoint_written_spec(early, to);
+                } else {
+                    self.repoint_primary_written_name(early, to, true);
                 }
             }
             for e in cap.confirms {
-                if self.ast.instantiated_from(tmpl).is_none() {
+                let early = self.addr_operand(e);
+                let early_peeled = self.written_target_peeled(early);
+                if !self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
                     self.confirm_primary_written_template_id_routes(e);
                 }
             }

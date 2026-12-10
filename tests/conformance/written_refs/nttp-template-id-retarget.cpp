@@ -98,3 +98,60 @@ void use() {
   (void)c1; (void)c2; (void)cd; (void)cp; (void)p1; (void)a1;
   (void)v1; (void)v2; (void)cd_dep; (void)vu1; (void)vu2;
 }
+
+// Non-dependent function template-id defaults on member variable, alias,
+// class, and function templates of a class template (direct use and reached
+// through another class template).
+template <typename T> struct MemberTmpl {
+  template <void (*P)(int, double) = m<int>> static constexpr auto v = P;
+  template <void (*P)(int, double) = m<int>> using A = C<P>;
+  template <void (*P)(int, double) = m<int>> struct In {};
+  template <void (*P)(int, double) = m<int>> static void f() { P(1, 2.0); }
+};
+template <typename T> struct MemberTmplKeep {
+  template <void (*P)(int) = m<int>> struct In {};
+};
+template <typename T> struct CrossOuter {
+  template <void (*P)(int, double) = m<int>> struct In {};
+};
+template <typename T> struct CrossReach {
+  using X = typename CrossOuter<T>::template In<>;
+};
+template <typename T> struct MemberDep {
+  template <typename A> static void sm(A) {}
+  template <typename A, typename B> static void sm(A, B) {}
+  template <void (*P)(int, double) = sm<int>> static constexpr auto v = P;
+  template <void (*P)(int, double) = sm<int>> using A = C<P>;
+  template <void (*P)(int, double) = sm<int>> struct In {};
+};
+template <typename T> struct CrossDepReach {
+  using X = typename MemberDep<T>::template In<>;
+  static constexpr auto xv = MemberDep<T>::template v<>;
+  using XA = typename MemberDep<T>::template A<>;
+};
+
+// Controls: a single-template template-id default stays non-dependent with
+// complete routes and no key; a plain overloaded function name default creates
+// no DefaultTemplateArg key.
+template <typename T> void single_f(T) {}
+void plain_h(int) {}
+void plain_h(double) {}
+template <typename Sig, Sig P = single_f<int>> struct SingleTidDefault {};
+template <typename Sig, Sig P = plain_h> struct PlainOverloadDefault {};
+
+void use_member_and_controls() {
+  auto mv = MemberTmpl<int>::v<>;
+  MemberTmpl<int>::A<> ma;
+  MemberTmpl<int>::template In<> mi;
+  MemberTmpl<int>::f<>();
+  MemberTmplKeep<int>::template In<> mk;
+  CrossReach<char>::X cx;
+  CrossDepReach<char>::X cdx;
+  auto cdv = CrossDepReach<char>::xv;
+  CrossDepReach<char>::XA cda;
+  SingleTidDefault<void (*)(int)> sw;
+  PlainOverloadDefault<void (*)(int)> pw1;
+  PlainOverloadDefault<void (*)(double)> pw2;
+  (void)mv; (void)ma; (void)mi; (void)mk; (void)cx;
+  (void)cdx; (void)cdv; (void)cda; (void)sw; (void)pw1; (void)pw2;
+}

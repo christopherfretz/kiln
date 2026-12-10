@@ -1463,7 +1463,7 @@ impl Sema<'_, '_> {
         if self.kind_of(p) == DeclKind::NonTypeTemplateParm
             && self.ast.decls.get(p).ty().is_some_and(|t| self.is_instantiation_dependent_type(t))
             && let ArgView::Expr { expr, .. } = arg.view()
-            && self.overload_set_of(expr).is_some()
+            && self.is_retargetable_template_id(expr)
         {
             self.mark_retargetable_default_dependent(expr);
         }

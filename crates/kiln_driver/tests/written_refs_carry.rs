@@ -12277,6 +12277,15 @@ fn wp5027_nttp_template_id_retarget_pch_carry() {
         "  template <typename T, typename U> static void sm(T, U) {}\n",
         "  template <void (*P)(int, double) = sm<int>> static void k() { P(1, 2.0); }\n",
         "};\n",
+        "template <void (*P)(int, double)> struct C {};\n",
+        "template <typename T> struct O {\n",
+        "  template <void (*P)(int, double) = um<int>> static constexpr auto v = P;\n",
+        "  template <void (*P)(int, double) = um<int>> using A = C<P>;\n",
+        "  template <void (*P)(int, double) = um<int>> struct In {};\n",
+        "};\n",
+        "template <typename T> struct OKeep {\n",
+        "  template <void (*P)(int) = um<int>> struct In {};\n",
+        "};\n",
     );
     let consumer = concat!(
         "void use() {\n",
@@ -12284,7 +12293,11 @@ fn wp5027_nttp_template_id_retarget_pch_carry() {
         "  S::k<>();\n",
         "  VaryU<void (*)(int)> v1;\n",
         "  VaryU<void (*)(int, double)> v2;\n",
-        "  (void)v1; (void)v2;\n",
+        "  auto ov = O<int>::v<>;\n",
+        "  O<int>::A<> oa;\n",
+        "  O<int>::template In<> oi;\n",
+        "  OKeep<int>::template In<> ok;\n",
+        "  (void)v1; (void)v2; (void)ov; (void)oa; (void)oi; (void)ok;\n",
         "}\n",
     );
     std::fs::write(dir.join("h.h"), header).unwrap();
@@ -12330,6 +12343,10 @@ fn wp5027_nttp_template_id_retarget_pch_carry() {
         "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=kud@h.h:5:50 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
         "expr  'sm' -> S::sm<int, double>@h.h:9:49 found=S::sm@h.h:9:49 in=S::k@h.h:10:59 routes=none",
         "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::v@h.h:14:69 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::A@h.h:15:53 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::In@h.h:16:54 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ua::um<int>@h.h:1:43 found=ua::um@h.h:1:43 in=OKeep::In@h.h:19:46 udir=ua@h.h:3:1 routes=ord(::,udir=ua@h.h:3:1->ua::um@h.h:1:43)",
         "keys  key=default:VaryU@h.h:6:49<void (*)(int)>#1 rows=1 unaccounted=0",
         "keys  key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 rows=1 unaccounted=0",
     ] {
