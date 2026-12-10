@@ -1612,11 +1612,15 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             out.nodes.push(match n {
-                PatternNode::Expr(e) => NodeRec::Expr {
-                    entry,
-                    expr: self
-                        .expr_word(e)
-                        .map_err(|_| "a dependent written name outside the image's bodies")?,
+                PatternNode::Expr(e) => match self.expr_word(e) {
+                    Ok(expr) => NodeRec::Expr { entry, expr },
+                    Err(_) => {
+                        if let Some(&decl) = self.bs.nttp_sect_defaults.get(&e) {
+                            NodeRec::Decl { entry, decl }
+                        } else {
+                            return Err("a dependent written name outside the image's bodies");
+                        }
+                    }
                 },
                 PatternNode::Type(q, l) => {
                     let loc = self.ref_loc(l)?;
@@ -3462,7 +3466,17 @@ impl Sema<'_, '_> {
             NodeRec::Type { entry, ty, loc: l } => {
                 (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)), None)
             }
-            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?), None),
+            NodeRec::Decl { entry, decl } => {
+                let d = dec(decl)?;
+                if self.kind_of(d) == kiln_ast::decl::DeclKind::NonTypeTemplateParm
+                    && let Some(kiln_ast::types::ArgView::Expr { expr, .. }) =
+                        self.ast.templates.defaults.get(d).map(TemplateArg::view)
+                {
+                    (entry, PatternNode::Expr(self.addr_operand(expr)), None)
+                } else {
+                    (entry, PatternNode::Decl(d), None)
+                }
+            }
             NodeRec::Oper { entry, expr, slot } => {
                 (entry, PatternNode::Oper(cx.built.expr(expr), slot), None)
             }

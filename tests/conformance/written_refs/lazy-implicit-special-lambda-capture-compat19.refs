@@ -1,0 +1,41 @@
+15:36-15:37  type  'T' -> T@15:17 in=ei@15:27
+15:27-15:29  spec-target  'ei' -> ei@14:42 in=ei@15:27
+15:54-15:55  type  'T' -> T@15:17 in=ei::type@15:47
+16:60-16:61  expr  'B' -> B@16:16 in=ei_t@16:41
+16:63-16:64  type  'T' -> T@16:25 in=ei_t@16:41
+16:57-16:59  nns  'ei' -> ei@14:42 in=ei_t@16:41
+16:67-16:71  type  'type' -> (dependent) q=16:57 in=ei_t@16:41 dep-lookup=type-member
+16:67-16:71  type  'type' -> (unresolved) key=alias:ei_t@16:41<false, SRef> naming=ei<false, SRef>@14:42 failed
+18:35-18:36  type  'A' -> A@18:17 in=is_same@18:27
+18:38-18:39  type  'A' -> A@18:17 in=is_same@18:27
+18:27-18:34  spec-target  'is_same' -> is_same@17:36 in=is_same@18:27
+23:14-23:18  type  'SRef' -> SRef@20:8 in=(anonymous)@23:20 how=injected
+25:16-25:17  type  'T' -> T@24:19 in=SRef::operator=@25:39
+25:19-25:22  type  'Str' -> Str@13:8 in=SRef::operator=@25:39
+25:8-25:15  nns  'is_same' -> is_same@17:36 in=SRef::operator=@25:39
+25:25-25:30  expr  'value' -> (dependent) q=25:8 in=SRef::operator=@25:39 dep-lookup=type-member
+25:25-25:30  expr  'value' -> is_same<const SRef &, Str>::value@17:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 failed
+25:32-25:36  type  'SRef' -> SRef@20:8 in=SRef::operator=@25:39 how=injected
+25:3-25:7  template  'ei_t' -> ei_t@16:41 in=SRef::operator=@25:39
+25:49-25:50  type  'T' -> T@24:19 in=(anonymous)@25:53
+30:3-30:7  type  'Pred' -> Pred@28:17 in=IterPred::p@30:8
+31:21-31:25  type  'Pred' -> Pred@28:17 in=p@31:26
+31:31-31:32  mem-init  'p' -> p@31:26 in=IterPred::IterPred<Pred>@31:12
+31:33-31:34  expr  'p' -> p@31:26 in=IterPred::IterPred<Pred>@31:12
+34:10-34:14  type  'SRef' -> SRef@20:8 in=tag@34:15
+35:15-35:18  expr  'tag' -> tag@34:15 in=lam@35:8
+35:30-35:33  expr  'tag' -> tag@34:15 in=use(SRef)::(lambda)::operator()@35:14
+36:21-36:24  expr  'lam' -> lam@35:8 in=ip@36:27
+36:3-36:11  template  'IterPred' -> IterPred@29:8 in=ip@36:27
+36:30-36:33  expr  'lam' -> lam@35:8 in=ip@36:27
+37:9-37:11  expr  'ip' -> ip@36:27 in=use@34:6
+keys  key=alias:ei_t@16:41<false, SRef> rows=1 unaccounted=0 failed
+keys  key=alias:ei_t@16:41<false, SRef> fail=sema_typename_nested_not_found at=16:67
+keys  key=alias:ei_t@16:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 fail=child child=alias:ei_t@16:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 delegation=alias:ei_t@16:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=tokenless:lambda-capture#0@35:15
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=unplaced reason=unrecorded-selection
+token-less  21:22  builtin-conversion -> (builtin) in=SRef::Data@21:15 how=builtin
+token-less  35:15  lambda-capture[0] -> (none) in=(lambda at lazy-implicit-special-lambda-capture-compat19.cpp:35:14)::@35:15

@@ -1497,12 +1497,35 @@ fn carry(s: &Setup, prefix: &str, main: &str) -> CarryRun {
     assert_eq!(all_locs(&mut pp2), main_toks, "the restored front end read other tokens");
     toks.extend(main_toks);
     let (a, b) = (pp.record().unwrap(), pp2.record().unwrap());
-    assert!(a.is_complete() && b.is_complete());
-    assert!(to_bytes(a) == to_bytes(b), "the restored record differs from the original");
-    assert_eq!(a.dump(&sm, &interner, &[]), b.dump(&sm2, &interner2, &[]));
+    assert!(a.is_complete());
+    assert_same_but_carried_gap(a, b);
+    assert_eq!(
+        without_gaps(&a.dump(&sm, &interner, &[])),
+        without_gaps(&b.dump(&sm2, &interner2, &[]))
+    );
     let cov = check_complete(&sm2, b, &toks);
     let record_snap = snap.bytes[3].len() - snap.pp_len;
     CarryRun { cov, bytes: b.bytes(), record_snap, tokens: toks.len() }
+}
+
+/// A carried `Full` record is the original plus `RESTORED` (WP-5024: the
+/// prefix's fate logs are not carried); a `Structure` one is the original.
+/// `flags` is one byte of the encoding, so the bytes differ by that bit only.
+fn assert_same_but_carried_gap(a: &PpRecord, b: &PpRecord) {
+    let full = b.scope() == PpRecordScope::Full;
+    let want = if full { RecordFlags::RESTORED } else { RecordFlags::default() };
+    assert_eq!(b.gaps(), want);
+    let (x, y) = (to_bytes(a), to_bytes(b));
+    assert_eq!(x.len(), y.len(), "the restored record differs from the original");
+    let diff: Vec<u8> = x.iter().zip(&y).filter(|(p, q)| p != q).map(|(p, q)| p ^ q).collect();
+    let want: &[u8] = if full { &[1] } else { &[] };
+    assert_eq!(diff, want, "the restored record differs from the original");
+}
+
+/// A dump without its last line (`record complete` / `record incomplete: ...`).
+fn without_gaps(dump: &str) -> &str {
+    let body = dump.strip_suffix('\n').unwrap_or(dump);
+    body.rfind('\n').map_or("", |i| &body[..=i])
 }
 
 fn snapshot_with_record(
@@ -1668,7 +1691,8 @@ fn carriage_on_and_off() {
     assert_eq!(consume(&off, false), (RecordCarry::Off, None));
     let (c, dump) = consume(&on, true);
     assert_eq!(c, RecordCarry::Restored);
-    assert!(dump.unwrap().ends_with("record complete\n"));
+    // WP-5024: the prefix's fate logs are not carried.
+    assert!(dump.unwrap().ends_with("record incomplete: restored\n"));
 }
 
 /// A damaged record is refused with an error, never a panic: cut short
@@ -6251,7 +6275,13 @@ fn wp4075_once_macro_locs_survive_snapshot_roundtrip() {
         while !pp2.next().is_eof() {}
 
         let rec = pp2.record().unwrap();
-        assert!(rec.is_complete() && rec.scope() == cons_scope && rec.onces().len() == 4);
+        // A carried `Full` record is `RESTORED` (WP-5024: the prefix's fate logs).
+        let gaps = if cons_scope == PpRecordScope::Full {
+            RecordFlags::RESTORED
+        } else {
+            RecordFlags::default()
+        };
+        assert!(rec.gaps() == gaps && rec.scope() == cons_scope && rec.onces().len() == 4);
         assert_macro_once_loc(&sm2, rec.onces()[0], ("owned.h", 18), ("vh.h", 0));
         assert_macro_once_loc(&sm2, rec.onces()[1], ("vj.h", 11), ("vj.h", 6));
         assert!(!sm2.is_macro_loc(rec.onces()[2]) && !sm2.is_macro_loc(rec.onces()[3]));
