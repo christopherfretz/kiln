@@ -2176,6 +2176,9 @@ impl Sema<'_, '_> {
         args: &MultiLevelArgs,
         outer: &[(DeclId, DeclId)],
     ) {
+        // The reads the pattern's definition made non-dependently
+        // (spec/ast.md §18.14.11).
+        self.note_pattern_extent_miss(def);
         let mut sub = Substituter::new(self, args);
         sub.entity = Some(spec);
         sub.map_contexts(outer);
@@ -3818,7 +3821,12 @@ impl Substituter<'_, '_, '_> {
             } else {
                 let salt = std::mem::replace(&mut sub.sema.inst.stack.member_salt, m.index());
                 let after = sub.sema.decl_count();
+                // Each member's declaration is an extent of its own inside
+                // the class's (spec/ast.md §18.14.11): a member alias
+                // template's keys read its bit, not the class's.
+                let me = sub.sema.begin_inst_member_extent(m, spec);
                 let r = sub.guarded_member(m, spec, |s| s.member(m));
+                sub.sema.end_inst_member_extent(me, r.as_ref().ok().copied().flatten());
                 sub.sema.inst.stack.member_salt = salt;
                 // The member claims the closures of its substituted
                 // declaration (spec/sema-lambda.md §3.6).

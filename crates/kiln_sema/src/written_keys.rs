@@ -989,6 +989,22 @@ pub(crate) struct KeyScopes {
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
+    /// The per-member extents open for the member-declarations of a class
+    /// in a dependent context (spec/ast.md §18.14.11): the extent, the
+    /// class, its last member before the declaration and the written-name
+    /// table's length then. Innermost last.
+    /// Transient.
+    pattern_member_extents: Vec<Option<(MemberExtent, DeclId, Option<DeclId>, usize)>>,
+    /// `extents.len()` at the open of each per-member extent, innermost
+    /// last: a sibling named while one is innermost is read by that
+    /// member ([`Sema::note_sibling_named`]). Transient.
+    member_extent_marks: Vec<u32>,
+    /// The members of instantiated classes whose own declaration extent
+    /// missed, other than member alias templates and members of a
+    /// dependent context (which are in `extent_miss`, carried). Read only
+    /// while the class is being instantiated, by its later members, so
+    /// never carried. Transient.
+    member_miss: FxHashSet<DeclId>,
     /// `extents.len()` at the start of each audited trait read scope
     /// (WP-5055 §3.5; verifier-only, debug builds).
     #[cfg(debug_assertions)]
@@ -4976,8 +4992,14 @@ impl Sema<'_, '_> {
     /// X3 at every completion link and the M2 walk of every trait over it,
     /// or over a class built on it, find it; the holder below is charged
     /// (observed).
+    ///
+    /// A class in a dependent context (a class template's or partial
+    /// specialization's pattern, a member class of one) gets the same
+    /// extent for the reads its definition makes non-dependently: a miss
+    /// puts the pattern in `extent_miss`, and every class instantiated
+    /// from it inherits the miss ([`Self::note_pattern_extent_miss`]).
     pub(crate) fn begin_class_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
-        if !self.extent_events_possible() || self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX) {
+        if !self.extent_events_possible() {
             return None;
         }
         let first = self.ast.first(r);
@@ -5043,25 +5065,181 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(ctx) = self.ast.decls.get(tmpl).ctx() else { return };
-        let declared = match self.ast.spec_info(ctx) {
-            Some((_, i)) => i.kind == SpecKind::ExplicitSpecialization,
-            None => self.ast.instantiated_from(ctx).is_none(),
-        };
-        if !declared
-            || !matches!(
-                self.kind_of(ctx),
-                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
-            )
+        if !matches!(self.kind_of(ctx), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
             || self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
         {
             return;
         }
+        // The member's own bit (an instantiated member alias template):
+        // set by its instantiation's extent, which inherits its pattern's
+        // definition-time bit ([`Self::begin_inst_member_extent`]). A
+        // miss of another member of the class does not charge the key.
+        if self.templ.extent_miss.contains(&self.ast.first(tmpl)) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            return;
+        }
+        let declared = match self.ast.spec_info(ctx) {
+            Some((_, i)) => i.kind == SpecKind::ExplicitSpecialization,
+            None => self.ast.instantiated_from(ctx).is_none(),
+        };
+        if !declared {
+            return;
+        }
         let c = self.ast.first(ctx);
-        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == c) {
-            Some(e) => e.missed,
-            None => self.templ.extent_miss.contains(&c),
+        let mut open = self.key_scopes.extents.iter().filter(|e| e.entity == c).peekable();
+        let missed = if open.peek().is_some() {
+            open.any(|e| e.missed)
+        } else {
+            self.templ.extent_miss.contains(&c)
         };
         if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Opens the per-member extent of pattern member `m` while class
+    /// `class` is instantiated (spec/ast.md §18.14.11): what the
+    /// substitution of the class's arguments into the member's declaration
+    /// reads, the member reads, and so does its pattern's declaration (a
+    /// pattern member in `extent_miss` charges the extent at once) and
+    /// every sibling member it names whose own extent missed
+    /// ([`Self::note_sibling_named`]). The miss is observed: the class's
+    /// own extent misses too, as for any member declaration. Paired with
+    /// [`Self::end_inst_member_extent`].
+    pub(crate) fn begin_inst_member_extent(
+        &mut self,
+        m: DeclId,
+        class: DeclId,
+    ) -> Option<MemberExtent> {
+        if !self.extent_events_recorded() {
+            return None;
+        }
+        let me = self.begin_member_extent(class, true);
+        if !me.active {
+            return None;
+        }
+        self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
+        if self.templ.extent_miss.contains(&self.ast.first(m)) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        Some(me)
+    }
+
+    /// Ends [`Self::begin_inst_member_extent`]'s extent: a miss records the
+    /// instantiated member `made` ([`Self::note_member_miss`]).
+    pub(crate) fn end_inst_member_extent(
+        &mut self,
+        me: Option<MemberExtent>,
+        made: Option<DeclId>,
+    ) {
+        let Some(me) = me else { return };
+        let _ = self.key_scopes.member_extent_marks.pop();
+        if self.end_member_extent_as(me, None)
+            && let Some(d) = made
+        {
+            self.note_member_miss(d);
+        }
+    }
+
+    /// Records that member `d`'s own declaration extent missed: a member
+    /// alias template (read by its alias keys, at any later point) and a
+    /// member of a dependent context (read by the instantiations of its
+    /// class) in `extent_miss`, which is carried; any other member in the
+    /// transient set its later siblings read.
+    fn note_member_miss(&mut self, d: DeclId) {
+        let d = self.ast.first(d);
+        if self.kind_of(d) == DeclKind::TypeAliasTemplate
+            || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+        {
+            let _ = self.insert_extent_miss(d);
+        } else {
+            self.key_scopes.member_miss.insert(d);
+        }
+    }
+
+    /// A member being instantiated names sibling `x` (the instantiation of
+    /// a pattern member its declaration names, spec/ast.md §18.14.11):
+    /// when `x`'s own declaration extent missed, the namer reads the miss.
+    /// Only while a per-member extent is the innermost extent.
+    pub(crate) fn note_sibling_named(&mut self, x: DeclId) {
+        if self.key_scopes.member_extent_marks.last().copied()
+            != Some(self.key_scopes.extents.len() as u32)
+        {
+            return;
+        }
+        let x = self.ast.first(x);
+        if self.key_scopes.member_miss.contains(&x) || self.templ.extent_miss.contains(&x) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Opens the per-member extent of a member-declaration of a class in a
+    /// dependent context (a class template's definition, spec/ast.md
+    /// §18.14.11): what it reads non-dependently is read at the template's
+    /// definition, in no instantiation. A miss puts each member it declares
+    /// in `extent_miss`, inherited by that member's instantiation in every
+    /// instantiation of the class ([`Self::begin_inst_member_extent`]),
+    /// and, observed, the class's pattern. Every call is paired with
+    /// [`Self::act_on_finish_member_declaration`].
+    pub fn act_on_start_member_declaration(&mut self) {
+        let c = self.ctx;
+        let open = matches!(self.kind_of(c), DeclKind::CXXRecord)
+            && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+            && self.key_scopes.extents.last().is_some_and(|e| e.entity == self.ast.first(c))
+            && self.extent_events_possible();
+        let entry = open.then(|| {
+            let last = self.ast.decls.member_list(c).and_then(|m| m.last);
+            let names = self.ast.written_refs.len();
+            let me = self.begin_member_extent(c, true);
+            self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
+            (me, c, last, names)
+        });
+        self.key_scopes.pattern_member_extents.push(entry);
+    }
+
+    /// Ends [`Self::act_on_start_member_declaration`]'s extent.
+    pub fn act_on_finish_member_declaration(&mut self) {
+        let Some(Some((me, c, last, names))) = self.key_scopes.pattern_member_extents.pop() else {
+            return;
+        };
+        // A member of a dependent context the declaration names (a
+        // sibling, or a member of an enclosing class template) whose own
+        // declaration missed is read by it: its type or value is fixed by
+        // the template's definition, so no instantiation substitutes it.
+        // A class is read only through its completion (X3).
+        if self.key_scopes.extents.last().is_some_and(|e| !e.missed) {
+            let named = self.ast.written_refs.iter_from(names).any(|(_, r)| {
+                r.entity.is_some_and(|d| {
+                    let d = self.ast.first(d);
+                    self.templ.extent_miss.contains(&d)
+                        && self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                        && !matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplate)
+                })
+            });
+            if named {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+        let _ = self.key_scopes.member_extent_marks.pop();
+        if self.end_member_extent_as(me, None) {
+            // Rare (a miss): the members it declared follow `last`.
+            let declared: Vec<DeclId> = match last {
+                Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
+                None => self.ast.decls.members(c).collect(),
+            };
+            for d in declared {
+                self.note_member_miss(d);
+            }
+        }
+    }
+
+    /// A class instantiated from pattern definition `def` inherits the
+    /// misses of the pattern's own declaration extent (spec/ast.md
+    /// §18.14.11): the reads its definition made non-dependently are
+    /// read by every instantiation. Called under the instantiation's
+    /// extent.
+    pub(crate) fn note_pattern_extent_miss(&mut self, def: DeclId) {
+        if self.extent_events_recorded() && self.templ.extent_miss.contains(&self.ast.first(def)) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -5078,7 +5256,9 @@ impl Sema<'_, '_> {
     /// unless an exit of an extent's region was missed (verified under
     /// `KILN_VERIFY_WRITTEN_REFS`).
     pub(crate) fn open_extent_count(&self) -> usize {
-        self.key_scopes.extents.len() + self.key_scopes.late_part_extents.len()
+        self.key_scopes.extents.len()
+            + self.key_scopes.late_part_extents.len()
+            + self.key_scopes.pattern_member_extents.len()
     }
 
     /// Whether substitution keys are recorded at all (an extent can open).
@@ -5122,12 +5302,14 @@ impl Sema<'_, '_> {
             // not known here.
             return WalkStep { missed: true, cacheable: false, height: 0 };
         }
-        if let Some(e) = self.key_scopes.extents.iter().find(|e| e.entity == first) {
+        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
             // Being declared or completed under an open extent of its own,
-            // which takes its misses: missed iff that extent already missed
-            // (WP-5055 addendum A4; a read before the miss cannot depend on
-            // it). Not memoized: the extent may still miss.
-            return WalkStep { missed: e.missed, cacheable: false, height: 0 };
+            // which takes its misses: missed iff that extent (or a member's
+            // extent open inside it) already missed (WP-5055 addendum A4; a
+            // read before the miss cannot depend on it). Not memoized: the
+            // extent may still miss.
+            let missed = self.key_scopes.extents.iter().any(|e| e.entity == first && e.missed);
+            return WalkStep { missed, cacheable: false, height: 0 };
         }
         if self.templ.extent_miss.contains(&first) {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
@@ -5212,18 +5394,33 @@ impl Sema<'_, '_> {
         entity: Option<DeclId>,
         fact: MemberFact,
     ) {
+        let _ = self.end_member_extent_as(me, Some((entity, fact)));
+    }
+
+    /// [`Self::end_member_extent`]; with `record` `None`, the miss is only
+    /// observed (charged to the holder below), not recorded in a set.
+    /// Returns whether the extent missed.
+    fn end_member_extent_as(
+        &mut self,
+        me: MemberExtent,
+        record: Option<(Option<DeclId>, MemberFact)>,
+    ) -> bool {
         if !me.active {
-            return;
+            return false;
         }
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
+        let mut missed = false;
         if let Some(e) = self.key_scopes.extents.pop()
             && e.missed
         {
-            let target = entity.map_or(e.entity, |d| self.ast.first(d));
-            let _ = match fact {
-                MemberFact::Declaration => self.insert_extent_miss(target),
-                MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
-            };
+            missed = true;
+            if let Some((entity, fact)) = record {
+                let target = entity.map_or(e.entity, |d| self.ast.first(d));
+                let _ = match fact {
+                    MemberFact::Declaration => self.insert_extent_miss(target),
+                    MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
+                };
+            }
             if me.observed {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
@@ -5231,6 +5428,7 @@ impl Sema<'_, '_> {
         self.maybe_clear_trait_holders();
         #[cfg(debug_assertions)]
         self.sync_read_audit();
+        missed
     }
 
     /// M4 (spec/ast.md §18.14.11, WP-5033): the operation a T2 trait built

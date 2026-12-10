@@ -13254,15 +13254,31 @@ Over-reporting is acceptable; under-reporting is a defect.
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
-  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
-  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
-  charges when the class, one accounted through its declaration extent (a non-template class, an
-  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
-  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
-  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
-  definition (a class template's non-dependent member alias template or typedef), which are in no
-  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
-  linked. A
+  through the completion link (X3) or the walk, a trait or not. A class in a dependent context (a
+  class template's or partial specialization's definition, a member class template, a class nested in
+  one) has the same declaration extent, so the reads its definition makes non-dependently (a member
+  typedef, a static member's type or value, a field, a member function's signature, a conversion
+  function, a base class, an enumerator, a nested class) put the pattern in `extent_miss`; a class
+  instantiated from a pattern in `extent_miss` (a member class template of a non-template class
+  included, `MT::In<int>`) charges its own extent when its instantiation starts (WP-5068). Members are
+  accounted one by one, so that a sibling's miss charges only the members that read it. Each member
+  declaration of a class in a dependent context is a member extent nested in the class's: a miss
+  there (or a written reference in it to a pattern member that missed, as an alias template naming
+  `bad<U>`) puts the members it declares in `extent_miss`. Each member an instantiation declares is
+  also a member extent: the substitution of the class's arguments into it, its pattern being in
+  `extent_miss`, and a sibling member it names (through the instantiation's lookup of an instantiated
+  declaration) whose own extent missed charge it; a member alias template, a member typedef or any
+  member of a dependent context so charged enters `extent_miss`, any other member is remembered for the
+  unit. The class's extent takes every member's miss as before. The aliased type of a member alias
+  template is one of its class's declarations: the alias's key consults the alias template's own bit,
+  and links the class (X3) when it opens, so it charges when the alias template is in `extent_miss`,
+  when the class, one accounted through its declaration extent (a non-template class, an explicit
+  specialization), is, or, under the class's own open extent, when that extent has already missed. An
+  implicit instantiation's class-wide bit is not linked: a member alias template that reads none of the
+  missed members stays complete (a libstdc++ `chrono::duration` or `basic_string` helper alias). Not
+  covered (known gaps): reads made by a declaration at namespace scope (an out-of-line definition of a
+  placeholder member and a namespace-scope alias template's definition included), whose bit, when
+  recorded, composes as a member alias template's own does. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
