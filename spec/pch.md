@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 301)
+u32 FORMAT_VERSION                      little-endian (now 302)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -412,6 +412,12 @@ Version 301 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
 `TemplState::extent_miss` so class, member-class, variable, and function
 specializations carry their entity-extent summary bits across PCH snapshots
 (spec/ast.md §18.14.11).
+
+Version 302 (WP-5033) adds `TemplState::exc_spec_miss`, the functions whose
+computed implicit or defaulted exception specification (a lazy member
+extent) read a part no written proof or key covers (spec/ast.md
+§18.14.11): a trait or key that reads the specification after the prefix
+charges as the first read did.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
