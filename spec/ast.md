@@ -13202,10 +13202,26 @@ Over-reporting is acceptable; under-reporting is a defect.
   since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
   `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
   other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
-  The evaluation charges when an operand class, or transitively a subobject class of it (a base, or
-  the class of a non-static data member, arrays peeled; a pointer or reference member is no subobject),
-  is in `extent_miss`, when that subobject closure is deeper than 16 (unproved, as for `sizeof`), or
-  when a subobject cannot be walked (incomplete, invalid or dependent). Every class is walked, an
+  The evaluation records the classes it reads (WP-5055): its operands; both types of every implicit
+  conversion it computes (an object argument's type included); the class, the lexical class (a friend)
+  and the return type of every function it considers as a candidate; every class whose completion it
+  requests, whose bases it queries, or whose special members or definition bits it reads (an aggregate's
+  class included); and the associated classes of an argument-dependent lookup, whose friends it reads.
+  References, pointers, arrays, member pointers and function types are looked through, template
+  arguments are not, and dependent types are skipped. At its end each read class that has a definition
+  is linked as a completion of the holder (as a requested completion is) and charges when its subobject
+  walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
+  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
+  that subobject closure is deeper than 16 (unproved, as for `sizeof`), or when a class of it cannot be
+  walked (incomplete, invalid, dependent, or a definition still being completed without an open extent
+  of its own). A class read through a conversion function's result, a converting constructor's
+  parameter or a candidate that lost or failed is thus charged although no operand names it, for a
+  `false` answer as for a `true` one. No trait answer is cached: every build of a trait node evaluates
+  it again and records its read set again, so reuse charges as the first evaluation did. Under
+  written-reference verification a build with debug assertions also audits each evaluation: a class
+  definition it looked up outside the subobject closure of its read set, outside the classes being
+  defined and outside the extents it opened is reported (`trait read outside its read set`) and
+  charges. Every class is walked, an
   implicit instantiation included: its own entity extent does not summarize a non-template class or an
   explicit specialization it is built on, whose completion extent opened after its fields' classes were
   complete. The walk is memoized per class for the unit, and its answer is a function of the class's
