@@ -33901,3 +33901,153 @@ fn wp4843_member_template_default_dependent_nns_siblings() {
         });
     }
 }
+
+/// `[temp.arg.nontype]/2`, `[over.over]/1`, `[temp.param]/13` (WP-5027):
+/// function template-ids used as non-type template arguments (explicit with or
+/// without `&`, reference/pack NTTPs, non-dependent defaults on namespace and
+/// member templates, and dependent defaults whose target varies per
+/// instantiation) follow `[over.over]` retargeting in `WrittenRefs` (entity,
+/// `found`, `udir`, routes, `SpecRef`, and `SubstRef` keys) and in the AST
+/// written template argument expressions (§18.11.1 join), leave losing
+/// overload candidates side-effect-free, and repoint non-dependent defaults
+/// declared beyond `REPOINT_WINDOW`.
+#[test]
+fn wp5027_nttp_template_id_retarget_and_ast_join() {
+    use kiln_ast::expr::{ExprKind, UnaryOp};
+    use kiln_ast::types::ArgView;
+    use kiln_ast::written_refs::{RefRole, RouteState};
+
+    let src = include_str!("../../../tests/conformance/written_refs/nttp-template-id-retarget.cpp");
+    for clang_compat in [19u32, 22u32] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let lc = |loc| sm.line_col(loc).map_or((0, 0), |p| (p.line, p.col));
+            let expr_on = |line: u32, want: &str| {
+                refs.iter()
+                    .find(|(_, r)| {
+                        r.role == RefRole::Expr
+                            && lc(r.range.lo).0 == line
+                            && &sm.text(sm.offset_of(r.range.lo).unwrap().0)[sm
+                                .offset_of(r.range.lo)
+                                .unwrap()
+                                .1
+                                as usize
+                                ..sm.offset_of(r.range.hi).unwrap().1 as usize]
+                                == want
+                    })
+                    .unwrap_or_else(|| panic!("compat={clang_compat}: missing '{want}' on {line}"))
+                    .0
+            };
+
+            for line in [15u32, 17, 21, 22, 70, 71, 76, 77] {
+                let id = expr_on(line, "m");
+                let r = refs.get(id);
+                assert_eq!(lc(ast.decls.get(r.entity.unwrap()).loc()).0, 13);
+                assert_eq!(lc(ast.decls.get(r.found.unwrap()).loc()).0, 13);
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                assert!(refs.routes(id).iter().any(|rt| lc(ast.decls.get(rt.found).loc()).0 == 13));
+            }
+            let sm_id = expr_on(27, "sm");
+            assert_eq!(lc(ast.decls.get(refs.get(sm_id).entity.unwrap()).loc()).0, 26);
+            assert_eq!(lc(ast.decls.get(refs.get(sm_id).found.unwrap()).loc()).0, 26);
+            assert_eq!(refs.route_state(sm_id), RouteState::Complete);
+
+            let ovk_m = expr_on(97, "m");
+            assert_eq!(lc(ast.decls.get(refs.get(ovk_m).entity.unwrap()).loc()).0, 12);
+            assert_eq!(refs.route_state(ovk_m), RouteState::Complete);
+
+            for line in [61u32, 92, 93] {
+                let id = expr_on(line, "um");
+                assert_eq!(lc(ast.decls.get(refs.get(id).entity.unwrap()).loc()).0, 57);
+                assert_eq!(lc(ast.decls.get(refs.using_directive(id).unwrap()).loc()).0, 59);
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+            }
+
+            let vary_m = expr_on(44, "m");
+            assert_eq!(refs.route_state(vary_m), RouteState::Incomplete);
+            let mut vary_key_lines = Vec::new();
+            for (k, key) in refs.subst_keys() {
+                assert_eq!(key.unaccounted(), Some(0), "compat={clang_compat}");
+                for row in refs.subst_rows(k) {
+                    if row.entry == vary_m {
+                        assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                        if let Some(ent) = row.entity {
+                            vary_key_lines.push(lc(ast.decls.get(ent).loc()).0);
+                        }
+                    }
+                }
+            }
+            assert!(vary_key_lines.contains(&12) && vary_key_lines.contains(&13));
+
+            let mut checked_ast_join = 0usize;
+            for i in 1..ast.exprs.len() {
+                let eid = kiln_ast::ids::ExprId::new(u32::try_from(i).unwrap());
+                let n = ast.exprs.get(eid);
+                if n.kind() != ExprKind::DeclRefExpr || !matches!(lc(n.loc()).0, 70 | 71) {
+                    continue;
+                }
+                if let Some(targs) = ast.exprs.decl_ref_extra(eid).and_then(|x| x.template_args)
+                    && let [a] = ast.types.args(targs)
+                    && let ArgView::Expr { expr, .. } = a.view()
+                {
+                    let inner = if ast.exprs.get(expr).kind() == ExprKind::UnaryOperator
+                        && ast.exprs.unary_op(expr) == UnaryOp::AddrOf
+                    {
+                        ast.exprs.operand(expr)
+                    } else {
+                        expr
+                    };
+                    assert_eq!(ast.exprs.get(inner).kind(), ExprKind::DeclRefExpr);
+                    assert_eq!(lc(ast.decls.get(ast.exprs.decl(inner)).loc()).0, 13);
+                    checked_ast_join += 1;
+                }
+            }
+            assert_eq!(checked_ast_join, 2);
+        });
+    }
+}
+
+/// `[temp.param]/13`, `[over.over]/1` (WP-5027): repointing a non-dependent
+/// default template argument declared beyond `REPOINT_WINDOW` (4096 entries)
+/// still locates and updates the primary written-reference entry and routes.
+#[test]
+fn wp5027_nttp_default_retarget_beyond_repoint_window() {
+    use kiln_ast::written_refs::{RefRole, RouteState};
+
+    let mut far = String::from(
+        "template <typename T> void m(T) {}\n\
+         template <typename T, typename U> void m(T, U) {}\n\
+         template <void (*P)(int, double) = m<int>> void kd_far() { P(1, 2.0); }\n\
+         struct Pad { int x; };\n\
+         void pad(Pad p) {\n",
+    );
+    for _ in 0..4200 {
+        far.push_str("  (void)p.x;\n");
+    }
+    far.push_str("}\nvoid use() { kd_far<>(); }\n");
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    with_ast_options(&far, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let lc = |loc| sm.line_col(loc).map_or((0, 0), |p| (p.line, p.col));
+        let (id, r) = refs
+            .iter()
+            .find(|(_, r)| r.role == RefRole::Expr && lc(r.range.lo).0 == 3)
+            .expect("default m on line 3");
+        assert_eq!(lc(ast.decls.get(r.entity.unwrap()).loc()).0, 2);
+        assert_eq!(lc(ast.decls.get(r.found.unwrap()).loc()).0, 2);
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+    });
+}

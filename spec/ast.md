@@ -10079,7 +10079,11 @@ tool that reports on a call) finds the entry of its name by location.
   against its target ([over.over]/1, `retarget_template_id`) has its
   entry re-pointed to the specialization the target deduces
   (`WrittenRefs::repoint`, which looks back over the last 4,096
-  entries; before WP-2326 the entry kept the early one).
+  entries, with `WrittenRefs::find_entry_with_entity` falling back across
+  the table for default template arguments declared earlier or carried in
+  a PCH prefix; before WP-2326 the entry kept the early one, and WP-5027
+  extends this through `ExplicitArgSubstitution`, `DefaultArgChecking`,
+  and dependent NTTP default arguments).
   `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
   `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
   early template-id use effects (WP-4832, spec/sema-overload.md);
@@ -14163,11 +14167,14 @@ Non-call names do not perform argument-dependent lookup. Overload sets
 preserve ordinary routes by candidate at the point of lookup. A function
 template specialization uses its primary template's lookup key. An
 explicit-argument function template-id used as a value (`&f<int>`,
-function-to-pointer decay, reference binding, NTTP, `static_cast`,
+function-to-pointer decay, reference binding, NTTP—explicit, pack, or
+default argument—`static_cast`,
 `auto` deduction, operator template-id) carries its original lookup's
 provenance through early single-specialization resolution and through
 `[over.over]` retargeting (both at parse time and on `SpecRef`/`SubstRef`
-rows during template instantiation, WP-4964). When definition-time
+rows during template instantiation, WP-4964, WP-5027; tests:
+`tests/conformance/written_refs/template-id-value-routes.cpp`,
+`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). When definition-time
 routes cannot be proved complete, the set stays fail-closed
 (`Incomplete`): this includes an early-resolved overloaded template-id
 inside a template body whose target type remains dependent and may

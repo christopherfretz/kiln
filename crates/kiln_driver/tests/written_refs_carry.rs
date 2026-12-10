@@ -12257,3 +12257,82 @@ HPack<double> hk_cold;
     );
     assert_eq!(via_image, via_replay);
 }
+
+/// `[temp.arg.nontype]/2`, `[over.over]/1`, `[temp.param]/13` (WP-5027):
+/// non-dependent and dependent NTTP function template-id defaults defined in a
+/// PCH prefix carry their pattern ordinary routes and retarget cleanly in the
+/// consumer, matching `-include`.
+#[test]
+fn wp5027_nttp_template_id_retarget_pch_carry() {
+    let dir = scratch("wp5027-pch");
+    let header = concat!(
+        "namespace ua { template <typename T> void um(T) {} }\n",
+        "namespace ub { template <typename T, typename U> void um(T, U) {} }\n",
+        "using namespace ua;\n",
+        "using namespace ub;\n",
+        "template <void (*P)(int, double) = um<int>> void kud() { P(1, 2.0); }\n",
+        "template <typename Sig, Sig P = um<int>> struct VaryU {};\n",
+        "struct S {\n",
+        "  template <typename T> static void sm(T) {}\n",
+        "  template <typename T, typename U> static void sm(T, U) {}\n",
+        "  template <void (*P)(int, double) = sm<int>> static void k() { P(1, 2.0); }\n",
+        "};\n",
+    );
+    let consumer = concat!(
+        "void use() {\n",
+        "  kud<>();\n",
+        "  S::k<>();\n",
+        "  VaryU<void (*)(int)> v1;\n",
+        "  VaryU<void (*)(int, double)> v2;\n",
+        "  (void)v1; (void)v2;\n",
+        "}\n",
+    );
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("u.cpp"), consumer).unwrap();
+
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    let (live_out, _) = run(&[
+        "-std=c++20",
+        "-fkiln-written-ref-keys",
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "h.h",
+        "u.cpp",
+    ]);
+    let _ =
+        run(&["-std=c++20", "-fkiln-written-ref-keys", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let (pch_out, pch_err) = run(&[
+        "-std=c++20",
+        "-fkiln-written-ref-keys",
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-v",
+        "-include-pch",
+        "h.pch",
+        "u.cpp",
+    ]);
+    assert!(pch_err.contains("snapshot matches; restoring it"), "{pch_err}");
+    assert_eq!(pch_out, live_out, "PCH consumer dump must match -include live dump");
+    for needle in [
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=kud@h.h:5:50 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'sm' -> S::sm<int, double>@h.h:9:49 found=S::sm@h.h:9:49 in=S::k@h.h:10:59 routes=none",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "keys  key=default:VaryU@h.h:6:49<void (*)(int)>#1 rows=1 unaccounted=0",
+        "keys  key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 rows=1 unaccounted=0",
+    ] {
+        assert!(pch_out.contains(needle), "missing {needle:?} in:\n{pch_out}");
+    }
+}
