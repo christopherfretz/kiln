@@ -181,4 +181,27 @@ fate body-into-chain.cpp:933 2 stringized body-into-chain.cpp:931/2:str(b4..b5)
 fate body-into-chain.cpp:933 2 delivered body-into-chain.cpp:931/3:a0@b7[8]<body-into-chain.cpp:931/2:a1@b10[2]<body-into-chain.cpp:931/1:a0@b4[2]<body-into-chain.cpp:931:a0@b4[0]<body-into-chain.cpp:933
 fate body-into-chain.cpp:933 2 stringized body-into-chain.cpp:931/2:str(b7..b8)
 fate body-into-chain.cpp:933 2 delivered body-into-chain.cpp:931/3:a0@b7[13]<body-into-chain.cpp:931/2:a2@b12[2]<body-into-chain.cpp:931/1:a1@b6[2]<body-into-chain.cpp:931:a0@b9[0]<body-into-chain.cpp:933
+carried body-into-chain.cpp:578 t7 exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:a0@b7[0]<body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2 16
+carried body-into-chain.cpp:578 t7 exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:a0@b7[0]<body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2 16
+carried body-into-chain.cpp:578 t12 exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:a1@b12[0]<body-into-chain.cpp:923/2:b15 3
+carried body-into-chain.cpp:578 t12 exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:a1@b12[0]<body-into-chain.cpp:931/2:b15 3
+carried body-into-chain.cpp:697 t2 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2
+carried body-into-chain.cpp:697 t2 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2
+carried body-into-chain.cpp:697 t5 exp body-into-chain.cpp:923/2 stringized body-into-chain.cpp:923/2:str(b4..b5)
+carried body-into-chain.cpp:697 t5 exp body-into-chain.cpp:931/2 stringized body-into-chain.cpp:931/2:str(b4..b5)
+carried body-into-chain.cpp:697 t8 exp body-into-chain.cpp:923/2 stringized body-into-chain.cpp:923/2:str(b7..b8)
+carried body-into-chain.cpp:697 t8 exp body-into-chain.cpp:931/2 stringized body-into-chain.cpp:931/2:str(b7..b8)
+carried body-into-chain.cpp:697 t10 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a1@b10[0]<body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+carried body-into-chain.cpp:697 t10 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a1@b10[0]<body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+carried body-into-chain.cpp:697 t12 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a2@b12[0]<body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+carried body-into-chain.cpp:697 t12 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a2@b12[0]<body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+carried body-into-chain.cpp:808 t4 exp body-into-chain.cpp:923/1 forwarded body-into-chain.cpp:923/2 a1 body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+carried body-into-chain.cpp:808 t4 exp body-into-chain.cpp:931/1 forwarded body-into-chain.cpp:931/2 a1 body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+carried body-into-chain.cpp:808 t6 exp body-into-chain.cpp:923/1 forwarded body-into-chain.cpp:923/2 a2 body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+carried body-into-chain.cpp:808 t6 exp body-into-chain.cpp:931/1 forwarded body-into-chain.cpp:931/2 a2 body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+carried body-into-chain.cpp:883 t4 exp body-into-chain.cpp:923 forwarded body-into-chain.cpp:923/1 a0 body-into-chain.cpp:923:a0@b4[0]<body-into-chain.cpp:925
+carried body-into-chain.cpp:883 t4 exp body-into-chain.cpp:931 forwarded body-into-chain.cpp:931/1 a0 body-into-chain.cpp:931:a0@b4[0]<body-into-chain.cpp:933
+carried body-into-chain.cpp:883 t9 exp body-into-chain.cpp:923 forwarded body-into-chain.cpp:923/1 a1 body-into-chain.cpp:923:a0@b9[0]<body-into-chain.cpp:925
+carried body-into-chain.cpp:883 t9 exp body-into-chain.cpp:931 forwarded body-into-chain.cpp:931/1 a1 body-into-chain.cpp:931:a0@b9[0]<body-into-chain.cpp:933
 fates-check received 120 written 105 unrecorded 0 mismatches 0
+carried-check entries 22 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0
