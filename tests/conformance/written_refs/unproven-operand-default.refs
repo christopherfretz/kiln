@@ -73,29 +73,40 @@
 31:39-31:46  nns  'Derived' -> Derived@26:27 in=static_assert@31:1
 31:52-31:57  expr  'value' -> IC<bool, false>::value@10:56 q=31:39 in=static_assert@31:1
 keys  key=default:N@22:54<No>#1 rows=0 unaccounted=1
+keys  key=default:N@22:54<No>#1 place=written:nns@27:33
+keys  key=default:N@22:54<No>#1 place=unplaced reason=class-definition
 keys  key=default:N@22:54<No>#1 root[0]=false
 keys  key=default:N@22:54<No>#1 unaccounted-misses=1
 keys  key=default:N@22:54<Yes>#1 rows=0 unaccounted=1
+keys  key=default:N@22:54<Yes>#1 place=written:nns@27:15
+keys  key=default:N@22:54<Yes>#1 place=unplaced reason=class-definition
 keys  key=default:N@22:54<Yes>#1 root[0]=true
 keys  key=default:N@22:54<Yes>#1 unaccounted-misses=1
 keys  key=default:N@22:54<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:N@22:54<type-parameter-0-0>#1 place=written:base@26:37
 keys  key=default:N@22:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())
 keys  key=default:Rq@25:60<No>#1 rows=1 unaccounted=1
+keys  key=default:Rq@25:60<No>#1 place=written:nns@30:34
 keys  key=default:Rq@25:60<No>#1 root[0]=false
 keys  key=default:Rq@25:60<No>#1 unaccounted-misses=1
 keys  key=default:Rq@25:60<Yes>#1 rows=1 unaccounted=1
+keys  key=default:Rq@25:60<Yes>#1 place=written:nns@30:15
 keys  key=default:Rq@25:60<Yes>#1 root[0]=true
 keys  key=default:Rq@25:60<Yes>#1 unaccounted-misses=1
 keys  key=default:S@23:56<No>#1 rows=0 unaccounted=1
+keys  key=default:S@23:56<No>#1 place=written:nns@28:47
 keys  key=default:S@23:56<No>#1 root[0]=1
 keys  key=default:S@23:56<No>#1 unaccounted-misses=1
 keys  key=default:S@23:56<Yes>#1 rows=0 unaccounted=1
+keys  key=default:S@23:56<Yes>#1 place=written:nns@28:15
 keys  key=default:S@23:56<Yes>#1 root[0]=4
 keys  key=default:S@23:56<Yes>#1 unaccounted-misses=1
 keys  key=default:Tr@24:64<No>#1 rows=0 unaccounted=1
+keys  key=default:Tr@24:64<No>#1 place=written:nns@29:34
 keys  key=default:Tr@24:64<No>#1 root[0]=false
 keys  key=default:Tr@24:64<No>#1 unaccounted-misses=1
 keys  key=default:Tr@24:64<Yes>#1 rows=0 unaccounted=1
+keys  key=default:Tr@24:64<Yes>#1 place=written:nns@29:15
 keys  key=default:Tr@24:64<Yes>#1 root[0]=true
 keys  key=default:Tr@24:64<Yes>#1 unaccounted-misses=1
 token-less  28:23  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin

@@ -3,7 +3,7 @@ tok "" va-opt-made.cpp:655:str(b1..b7)
 tok nm va-opt-made.cpp:665:paste(b0..b4)
 tok o va-opt-made.cpp:679:a0@b0[0]<va-opt-made.cpp:682
 def va-opt-made.cpp:524 VS(...) file dir va-opt-made.cpp:516..va-opt-made.cpp:563 = # __VA_OPT__ ( a ## __VA_ARGS__ b )
-param va-opt-made.cpp:524 0 __VA_ARGS__ va-opt-made.cpp:527 uses b5:str/va-opt
+param va-opt-made.cpp:524 0 __VA_ARGS__ va-opt-made.cpp:527 uses b5:paste/va-opt
 def va-opt-made.cpp:572 VP(x, ...) file dir va-opt-made.cpp:564..va-opt-made.cpp:611 = x ## __VA_OPT__ ( __VA_ARGS__ )
 param va-opt-made.cpp:572 0 x va-opt-made.cpp:575 uses b0:paste
 param va-opt-made.cpp:572 1 __VA_ARGS__ va-opt-made.cpp:578 uses b4:plain/va-opt

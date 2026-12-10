@@ -62,25 +62,34 @@
 32:15-32:16  nns  'K' -> K@31:79 in=static_assert@32:1
 32:23-32:28  expr  'value' -> IC<unsigned int, 4>::value@9:56 q=32:15 in=static_assert@32:1
 keys  key=alias:A@15:26<char> rows=0 unaccounted=1
+keys  key=alias:A@15:26<char> place=written:nns@24:36
 keys  key=alias:A@15:26<char> root[0]=IC<unsigned int, sizeof(_Atomic(S<char>) &)>
 keys  key=alias:A@15:26<char> unaccounted-misses=1
 keys  key=alias:A@15:26<int> rows=0 unaccounted=1
+keys  key=alias:A@15:26<int> place=written:nns@24:15
 keys  key=alias:A@15:26<int> root[0]=IC<unsigned int, sizeof(_Atomic(S<int>) &)>
 keys  key=alias:A@15:26<int> unaccounted-misses=1
 keys  key=default:D@14:64<char>#1 rows=0 unaccounted=1
+keys  key=default:D@14:64<char>#1 place=written:nns@23:36
 keys  key=default:D@14:64<char>#1 root[0]=1
 keys  key=default:D@14:64<char>#1 unaccounted-misses=1
 keys  key=default:D@14:64<int>#1 rows=0 unaccounted=1
+keys  key=default:D@14:64<int>#1 place=written:nns@23:15
+keys  key=default:D@14:64<int>#1 place=unplaced reason=class-definition
 keys  key=default:D@14:64<int>#1 root[0]=1
 keys  key=default:D@14:64<int>#1 unaccounted-misses=1
 keys  key=default:D@14:64<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:D@14:64<type-parameter-0-0>#1 place=written:base@22:37
 keys  key=default:D@14:64<type-parameter-0-0>#1 root[0]=alignof(_Atomic(S<T>))
 keys  key=default:K@31:79<int>#1 rows=1 unaccounted=0
+keys  key=default:K@31:79<int>#1 place=written:nns@32:15
 keys  key=default:K@31:79<int>#1 root[0]=4
 keys  key=nttp-type:N@16:72<char>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@16:72<char>#1 place=written:nns@25:36
 keys  key=nttp-type:N@16:72<char>#1 root[0]=IC<unsigned int, alignof(_Atomic(S<char>))>
 keys  key=nttp-type:N@16:72<char>#1 unaccounted-misses=1
 keys  key=nttp-type:N@16:72<int>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@16:72<int>#1 place=written:nns@25:15
 keys  key=nttp-type:N@16:72<int>#1 root[0]=IC<unsigned int, alignof(_Atomic(S<int>))>
 keys  key=nttp-type:N@16:72<int>#1 unaccounted-misses=1
 keys  key=partial:P@20:27<char, void> rows=1 unaccounted=1
@@ -96,9 +105,11 @@ keys  key=partial:P@20:27<int, void> root[0]=int
 keys  key=partial:P@20:27<int, void> root[1]=typename En<(alignof(_Atomic(S<int>)) > 0)>::type
 keys  key=partial:P@20:27<int, void> unaccounted-misses=1
 keys  key=sat:C@21:28<char> rows=0 unaccounted=1
+keys  key=sat:C@21:28<char> place=written:concept@27:25
 keys  key=sat:C@21:28<char> root[0]=alignof(_Atomic(S<char>)) > 0
 keys  key=sat:C@21:28<char> unaccounted-misses=1
 keys  key=sat:C@21:28<int> rows=0 unaccounted=1
+keys  key=sat:C@21:28<int> place=written:concept@27:15
 keys  key=sat:C@21:28<int> root[0]=alignof(_Atomic(S<int>)) > 0
 keys  key=sat:C@21:28<int> unaccounted-misses=1
 token-less  15:43  builtin-conversion -> (builtin) in=A@15:26 spec=A@15:26 how=builtin

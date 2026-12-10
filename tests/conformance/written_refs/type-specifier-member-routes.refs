@@ -45,6 +45,8 @@
 45:14-45:15  template  'W' -> W@12:26 in=ordinary_pack@45:22
 45:1-45:13  template  'OrdinaryPack' -> OrdinaryPack@44:29 in=ordinary_pack@45:22
 keys  key=alias:OrdinaryPack@44:29<pack<W<int>>...> rows=1 unaccounted=0
+keys  key=alias:OrdinaryPack@44:29<pack<W<int>>...> place=written:template@45:1
 keys  key=alias:OrdinaryPack@44:29<pack<W<int>>...> root[0]=List<typename W<int>::result>
 keys  key=alias:PackMember@40:7<pack<W<int>, W<long>>...> rows=1 unaccounted=0
+keys  key=alias:PackMember@40:7<pack<W<int>, W<long>>...> place=written:template@41:1
 keys  key=alias:PackMember@40:7<pack<W<int>, W<long>>...> root[0]=typename W<int>::result

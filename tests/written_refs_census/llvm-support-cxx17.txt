@@ -1,23 +1,35 @@
 files=151
-spec-misses=54
-spec-misses by frame:  discarded-no-key 54
-withheld-run=170388
+spec-misses=0
+spec-misses by frame:  none
+withheld-run=219213
 inert-key-commits=5531
 dependent-no-account-commits=0
 failed-run-no-remark=0
-kind=alias keys=75668 complete=75668 no-account=0 rows=48028 unkeyed=914 failed=9818 rejected=0 diverged=0
+place-incomplete:  unplaced 2  unrecorded-selection 30579  unswept:spec-replay 1000
+written-rows-under-declared-performer=1544
+kind=alias keys=75687 complete=75687 no-account=0 rows=48047 unkeyed=914 failed=9837 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 153
+  not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 172
   foreign: 0  expanded: 0
-kind=deduce keys=41512 complete=39560 no-account=0 rows=43748 unkeyed=0 failed=33438 rejected=8074 diverged=1914
+kind=base-clause keys=109796 complete=109523 no-account=0 rows=63524 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 38  delegation:alias 38  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 564  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 58  short-circuit 0
+  foreign: 0  expanded: 0
+kind=constexpr-body keys=586 complete=586 no-account=0 rows=387 unkeyed=0
+  unaccounted by role:   none
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=34655 complete=28059 no-account=0 rows=18739 unkeyed=914 failed=188 rejected=0 diverged=0
+kind=deduce keys=41497 complete=41481 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=16
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 7620  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
+  foreign: 0  expanded: 0
+kind=default keys=34655 complete=33367 no-account=0 rows=18739 unkeyed=914 failed=188 rejected=0 diverged=0
+  unaccounted by role:   none
+  unaccounted by reason: silent 0  miss 1596  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
@@ -25,9 +37,9 @@ kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=45247 complete=43358 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
+kind=partial keys=45243 complete=45181 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1894  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 62  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 80
   foreign: 0  expanded: 0
 kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=0
@@ -35,56 +47,30 @@ kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-spec-misses by template:
-  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::append
-  misses=19 tus=19 frame=discarded-no-key template=llvm::SmallVectorImpl::assign
-  misses=16 tus=3 frame=discarded-no-key template=llvm::function_ref::function_ref
+kind=var-init keys=187 complete=187 no-account=0 rows=187 unkeyed=0
+  unaccounted by role:   none
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 0
+  foreign: 0  expanded: 0
 unaccounted leaves by template family:
-  kind=default unaccounted=1940 no-account=0 tus=116 template=std::__is_destructible_safe
-  kind=deduce unaccounted=1110 no-account=0 tus=126 template=std::pair::pair<_T1, _T2>
-  kind=default unaccounted=971 no-account=0 tus=96 template=std::_Head_base
   kind=default unaccounted=936 no-account=0 tus=39 template=llvm::support::detail::packed_endian_specific_integral
-  kind=partial unaccounted=802 no-account=0 tus=36 template=std::__detail::__disjunction_impl
-  kind=default unaccounted=736 no-account=0 tus=91 template=std::__uniq_ptr_data
-  kind=partial unaccounted=596 no-account=0 tus=126 template=std::__is_invocable_impl
-  kind=deduce unaccounted=493 no-account=0 tus=79 template=std::optional::operator=
-  kind=default unaccounted=486 no-account=0 tus=69 template=std::__is_nt_destructible_safe
-  kind=default unaccounted=356 no-account=0 tus=112 template=llvm::SmallVectorTemplateBase
-  kind=partial unaccounted=332 no-account=0 tus=36 template=llvm::format_provider
   kind=default unaccounted=308 no-account=0 tus=38 template=std::chrono::duration::__divide
-  kind=default unaccounted=263 no-account=0 tus=115 template=std::__is_signed_helper
-  kind=default unaccounted=208 no-account=0 tus=55 template=std::function::_Decay_t
-  kind=deduce unaccounted=164 no-account=0 tus=70 template=__gnu_cxx::__alloc_traits::construct
-  kind=default unaccounted=135 no-account=0 tus=123 template=std::__umap_hashtable
-  kind=default unaccounted=123 no-account=0 tus=123 template=std::__ummap_hashtable
-  kind=deduce unaccounted=86 no-account=0 tus=6 template=llvm::json::Value::Value
-  kind=default unaccounted=83 no-account=0 tus=32 template=std::__shared_ptr_access
+  kind=base-clause unaccounted=105 no-account=0 tus=57 template=std::__call_is_nothrow
+  kind=base-clause unaccounted=64 no-account=0 tus=45 template=llvm::hashing::detail::is_hashable_data
   kind=partial unaccounted=62 no-account=0 tus=11 template=llvm::CastInfo
-  kind=partial unaccounted=54 no-account=0 tus=38 template=std::__duration_common_type
   kind=default unaccounted=44 no-account=0 tus=31 template=llvm::SmallVector
-  kind=partial unaccounted=40 no-account=0 tus=38 template=std::__common_type_fold
-  kind=deduce unaccounted=24 no-account=0 tus=1 template=llvm::yaml::yamlize
-  kind=deduce unaccounted=20 no-account=0 tus=8 template=std::pair::operator=
-  kind=deduce unaccounted=19 no-account=0 tus=19 template=llvm::SmallVectorImpl::append
-  kind=deduce unaccounted=19 no-account=0 tus=19 template=llvm::SmallVectorImpl::assign
+  kind=base-clause unaccounted=24 no-account=0 tus=15 template=std::__is_nothrow_new_constructible_impl
+  kind=base-clause unaccounted=19 no-account=0 tus=9 template=llvm::support::detail::uses_stream_operator
+  kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::missingTraits
+  kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::unvalidatedMappingTraits
+  kind=base-clause unaccounted=19 no-account=0 tus=1 template=llvm::yaml::validatedMappingTraits
   kind=deduce unaccounted=10 no-account=0 tus=4 template=llvm::ErrorOr::ErrorOr<T>
+  kind=base-clause unaccounted=4 no-account=0 tus=1 template=llvm::yaml::has_SequenceTraits
   kind=deduce unaccounted=4 no-account=0 tus=3 template=llvm::Expected::Expected<T>
-  kind=default unaccounted=3 no-account=0 tus=1 template=llvm::iterator_adaptor_base
-  kind=deduce unaccounted=2 no-account=0 tus=1 template=llvm::support::detail::build_format_adapter
-  kind=default unaccounted=2 no-account=0 tus=1 template=std::__enable_if_has_tuple_size
-  kind=partial unaccounted=2 no-account=0 tus=2 template=std::__iterator_traits
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::json::Value::Value
   kind=deduce unaccounted=1 no-account=0 tus=1 template=std::_Optional_base::_Optional_base<_Tp, type-parameter-0-1, type-parameter-0-2>
-  kind=default unaccounted=1 no-account=0 tus=1 template=std::_Mem_fn_base
-  kind=default unaccounted=1 no-account=0 tus=1 template=std::chrono::__common_rep_t
-  kind=partial unaccounted=1 no-account=0 tus=1 template=llvm::FoldingSetTrait
 diverged keys by template:
-  kind=deduce keys=1110 tus=126 template=std::pair::pair<_T1, _T2>
-  kind=deduce keys=493 tus=79 template=std::optional::operator=
-  kind=deduce keys=164 tus=70 template=__gnu_cxx::__alloc_traits::construct
-  kind=deduce keys=86 tus=6 template=llvm::json::Value::Value
-  kind=deduce keys=24 tus=1 template=llvm::yaml::yamlize
-  kind=deduce keys=20 tus=8 template=std::pair::operator=
   kind=deduce keys=10 tus=4 template=llvm::ErrorOr::ErrorOr<T>
   kind=deduce keys=4 tus=3 template=llvm::Expected::Expected<T>
-  kind=deduce keys=2 tus=1 template=llvm::support::detail::build_format_adapter
+  kind=deduce keys=1 tus=1 template=llvm::json::Value::Value
   kind=deduce keys=1 tus=1 template=std::_Optional_base::_Optional_base<_Tp, type-parameter-0-1, type-parameter-0-2>

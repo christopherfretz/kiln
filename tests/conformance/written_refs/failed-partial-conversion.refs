@@ -221,38 +221,50 @@ keys  key=partial:PTmplArg@77:8<X, void> root[0]=X
 keys  key=partial:PTmplArg@77:8<X, void> root[1]=failed
 keys  key=sat:CDepTmpl@99:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CDepTmpl@99:27<X> delegation=partial:PDepTmpl@70:8<X, void>
+keys  key=sat:CDepTmpl@99:27<X> place=written:concept@114:32
 keys  key=sat:CDepTmpl@99:27<X> root[0]=PDepTmpl<X>::v
 keys  key=sat:CFixedQual@101:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CFixedQual@101:27<X> delegation=partial:PFixedQual@84:8<X, void>
+keys  key=sat:CFixedQual@101:27<X> place=written:concept@115:16
 keys  key=sat:CFixedQual@101:27<X> root[0]=PFixedQual<X>::v
 keys  key=sat:CFixedVoid@102:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CFixedVoid@102:27<X> delegation=partial:PFixedVoid@90:8<X, void>
+keys  key=sat:CFixedVoid@102:27<X> place=written:concept@115:34
 keys  key=sat:CFixedVoid@102:27<X> root[0]=PFixedVoid<X>::v
 keys  key=sat:CMemArrow@97:27<TypedefOnly> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CMemArrow@97:27<TypedefOnly> delegation=partial:PMemArrow@56:8<TypedefOnly, void>
+keys  key=sat:CMemArrow@97:27<TypedefOnly> place=written:concept@113:33
 keys  key=sat:CMemArrow@97:27<TypedefOnly> root[0]=PMemArrow<TypedefOnly>::v
 keys  key=sat:CMemArrow@97:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CMemArrow@97:27<X> delegation=partial:PMemArrow@56:8<X, void>
+keys  key=sat:CMemArrow@97:27<X> place=written:concept@113:16
 keys  key=sat:CMemArrow@97:27<X> root[0]=PMemArrow<X>::v
 keys  key=sat:CMemDot@96:27<TypedefOnly> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CMemDot@96:27<TypedefOnly> delegation=partial:PMemDot@49:8<TypedefOnly, void>
+keys  key=sat:CMemDot@96:27<TypedefOnly> place=written:concept@112:31
 keys  key=sat:CMemDot@96:27<TypedefOnly> root[0]=PMemDot<TypedefOnly>::v
 keys  key=sat:CMemDot@96:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CMemDot@96:27<X> delegation=partial:PMemDot@49:8<X, void>
+keys  key=sat:CMemDot@96:27<X> place=written:concept@112:16
 keys  key=sat:CMemDot@96:27<X> root[0]=PMemDot<X>::v
 keys  key=sat:CMemQual@98:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CMemQual@98:27<X> delegation=partial:PMemQual@63:8<X, void>
+keys  key=sat:CMemQual@98:27<X> place=written:concept@114:16
 keys  key=sat:CMemQual@98:27<X> root[0]=PMemQual<X>::v
 keys  key=sat:CQual@94:27<TypedefOnly> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CQual@94:27<TypedefOnly> delegation=partial:PQual@42:8<TypedefOnly, void>
+keys  key=sat:CQual@94:27<TypedefOnly> place=written:concept@111:47
 keys  key=sat:CQual@94:27<TypedefOnly> root[0]=PQual<TypedefOnly>::v
 keys  key=sat:CQual@94:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CQual@94:27<X> delegation=partial:PQual@42:8<X, void>
+keys  key=sat:CQual@94:27<X> place=written:concept@111:16
 keys  key=sat:CQual@94:27<X> root[0]=PQual<X>::v
 keys  key=sat:CQualAgain@95:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CQualAgain@95:27<X> delegation=partial:PQual@42:8<X, void>
+keys  key=sat:CQualAgain@95:27<X> place=written:concept@111:29
 keys  key=sat:CQualAgain@95:27<X> root[0]=PQual<X>::v
 keys  key=sat:CTmplArg@100:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:CTmplArg@100:27<X> delegation=partial:PTmplArg@77:8<X, void>
+keys  key=sat:CTmplArg@100:27<X> place=written:concept@114:48
 keys  key=sat:CTmplArg@100:27<X> root[0]=PTmplArg<X>::v
 token-less  90:48  builtin-conversion -> (builtin) in=PFixedVoid@90:8 how=builtin

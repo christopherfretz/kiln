@@ -1,0 +1,89 @@
+13:72-13:73  expr  'B' -> B@13:16 in=bool_constant::value@13:64
+14:95-14:96  type  'T' -> T@14:17 in=is_constructible_impl@14:38
+14:98-14:99  type  'A' -> A@14:29 in=is_constructible_impl@14:38
+14:62-14:75  template  'bool_constant' -> bool_constant@13:26 in=is_constructible_impl@14:38
+15:80-15:81  type  'T' -> T@15:17 in=is_constructible@15:39
+15:83-15:84  type  'A' -> A@15:29 in=is_constructible@15:39
+15:58-15:79  base  'is_constructible_impl' -> is_constructible_impl@14:38 in=is_constructible@15:39
+18:45-18:46  type  'T' -> T@18:17 in=lib::id::type@18:38
+22:43-22:44  nns  'C' -> C@22:19 in=lib::RU::RU@22:75
+22:46-22:54  type  'iterator' -> (dependent) q=22:43 in=lib::RU::RU@22:75 dep-lookup=type-member
+22:46-22:54  type  'iterator' -> (unresolved) key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0 failed
+22:46-22:54  type  'iterator' -> (unresolved) key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0 naming=lib::AU@24:8 failed
+22:46-22:54  type  'iterator' -> (unresolved) key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 naming=lib::RU@20:8 failed
+22:31-22:33  nns  'id' -> lib::id@18:27 in=lib::RU::RU@22:75
+22:57-22:61  type  'type' -> (dependent) q=22:31 in=lib::RU::RU@22:75 dep-lookup=type-member
+22:78-22:79  type  'C' -> C@22:19 in=(anonymous)@22:82
+25:3-25:5  type  'RU' -> lib::RU@20:8 in=lib::AU::r@25:6
+26:15-26:17  type  'RU' -> lib::RU@20:8 in=x@26:20
+26:25-26:26  mem-init  'r' -> lib::AU::r@25:6 in=lib::AU::AU@26:12
+26:39-26:41  type  'RU' -> lib::RU@20:8 in=lib::AU::AU@26:12
+26:46-26:47  expr  'x' -> x@26:20 in=lib::AU::AU@26:12
+28:32-28:34  type  'AU' -> lib::AU@24:8 in=static_assert@28:1
+28:36-28:38  type  'AU' -> lib::AU@24:8 in=static_assert@28:1
+28:15-28:31  nns  'is_constructible' -> is_constructible@15:39 in=static_assert@28:1
+28:41-28:46  expr  'value' -> bool_constant<true>::value@13:64 q=28:15 in=static_assert@28:1
+32:33-32:36  nns  'lib' -> lib@17:11 q=::32:31 in=lib::RQ::RQ@32:82 routes=qual(::->lib@17:11)
+32:50-32:51  nns  'C' -> C@32:19 in=lib::RQ::RQ@32:82
+32:53-32:61  type  'iterator' -> (dependent) q=32:50 in=lib::RQ::RQ@32:82 dep-lookup=type-member
+32:53-32:61  type  'iterator' -> (unresolved) key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 failed
+32:53-32:61  type  'iterator' -> (unresolved) key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 naming=lib::AQ@34:8 failed
+32:53-32:61  type  'iterator' -> (unresolved) key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 naming=lib::RQ@30:8 failed
+32:38-32:40  nns  'id' -> lib::id@18:27 q=32:33 in=lib::RQ::RQ@32:82 routes=qual(lib@17:11->lib::id@18:27)
+32:64-32:68  type  'type' -> (dependent) q=32:38 in=lib::RQ::RQ@32:82 dep-lookup=type-member
+32:85-32:86  type  'C' -> C@32:19 in=(anonymous)@32:89
+35:3-35:5  type  'RQ' -> lib::RQ@30:8 in=lib::AQ::r@35:6
+36:15-36:17  type  'RQ' -> lib::RQ@30:8 in=x@36:20
+36:25-36:26  mem-init  'r' -> lib::AQ::r@35:6 in=lib::AQ::AQ@36:12
+36:39-36:41  type  'RQ' -> lib::RQ@30:8 in=lib::AQ::AQ@36:12
+36:46-36:47  expr  'x' -> x@36:20 in=lib::AQ::AQ@36:12
+38:32-38:34  type  'AQ' -> lib::AQ@34:8 in=static_assert@38:1
+38:36-38:38  type  'AQ' -> lib::AQ@34:8 in=static_assert@38:1
+38:15-38:31  nns  'is_constructible' -> is_constructible@15:39 in=static_assert@38:1
+38:41-38:46  expr  'value' -> bool_constant<true>::value@13:64 q=38:15 in=static_assert@38:1
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> rows=0 unaccounted=1
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> delegation=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> delegation=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> delegation=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> place=subst:base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...>
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> root[0]=bool_constant<__is_constructible(lib::AQ, lib::AQ)>
+keys  key=alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...> unaccounted-misses=1
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> rows=0 unaccounted=1
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> delegation=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> place=subst:base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...>
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> root[0]=bool_constant<__is_constructible(lib::AU, lib::AU)>
+keys  key=alias:is_constructible_impl@14:38<lib::AU, pack<lib::AU>...> unaccounted-misses=1
+keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> rows=0 unaccounted=0
+keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> place=unplaced reason=class-definition
+keys  key=base-clause:is_constructible@15:39<lib::AQ, pack<lib::AQ>...> root[0]=is_constructible_impl<lib::AQ, lib::AQ>
+keys  key=base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...> rows=0 unaccounted=0
+keys  key=base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...> place=unplaced reason=class-definition
+keys  key=base-clause:is_constructible@15:39<lib::AU, pack<lib::AU>...> root[0]=is_constructible_impl<lib::AU, lib::AU>
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 fail=sema_nested_name_spec_non_tag at=32:53
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RQ &>#default1/e0 place=subst:alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...>
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 fail=sema_typename_nested_not_found at=32:53
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AQ>#default1/e0 place=subst:alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...>
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 fail=sema_typename_nested_not_found at=32:53
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 place=subst:alias:is_constructible_impl@14:38<lib::AQ, pack<lib::AQ>...>
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 place=written:mem-init@36:25
+keys  key=deduce:lib::RQ::RQ(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RQ>#default1/e0 place=written:type@35:3
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0 fail=sema_nested_name_spec_non_tag at=22:46
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0 place=tokenless:type-query@14:76 in=is_constructible_impl@14:38
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><const lib::RU &>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0 fail=sema_typename_nested_not_found at=22:46
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0 place=tokenless:type-query@14:76 in=is_constructible_impl@14:38
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::AU>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 fail=sema_typename_nested_not_found at=22:46
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 place=tokenless:type-query@14:76 in=is_constructible_impl@14:38
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 place=written:mem-init@26:25
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 place=written:type@25:3
+keys  key=deduce:lib::RU::RU(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename lib::id<typename type-parameter-0-0::iterator>::type *)value-parameter-0-1><lib::RU>#default1/e0 place=unplaced reason=unrecorded-selection
+token-less  14:76  type-query -> (none) in=is_constructible_impl@14:38 spec=is_constructible_impl@14:38
