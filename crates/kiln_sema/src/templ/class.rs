@@ -296,7 +296,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
-            if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
+            // Naming the specialization reads none of its contents (the
+            // trait read-set audit skips it, spec/ast.md §18.14.11).
+            if self.ast.definition_unaudited(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
             return Ok(s);
