@@ -2120,7 +2120,15 @@ impl Parser<'_, '_> {
             self.bump();
             let d = self.act_on_member_decl_spec_only(&ds);
             if let Some(level) = self.member_depr.take() {
-                self.s.end_delayed_deprecation_to(level, d);
+                if ds.friend.is_some() && ds.tag.is_some() && tmpl_kind.is_some() {
+                    // clang's `ParseTemplateDeclarationOrSpecialization` never
+                    // completes its `ParsingDeclRAIIObject` for a friend class
+                    // template, so delayed availability diagnostics from its
+                    // template head and qualifier are discarded.
+                    self.s.drop_delayed_deprecations_to(level);
+                } else {
+                    self.s.end_delayed_deprecation_to(level, d);
+                }
             }
             let group = Self::ext_group(&ds, d.as_slice());
             self.ext_finish(&group, begin);

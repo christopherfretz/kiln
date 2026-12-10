@@ -304,26 +304,31 @@ impl Sema<'_, '_> {
     /// One component `name::` of a nested-name-specifier after `prefix`
     /// (its context and specifier): [`Sema::act_on_nested_name_spelled`]
     /// plus the dependent forms (`T::`, `T::X::`, [temp.dep.type]/6).
+    /// Returns `(context, nns, suppress_avail)`.
     pub fn act_on_nested_name_component(
         &mut self,
         prefix: Option<(DeclId, NnsId)>,
         name: Symbol,
         loc: Loc,
+        cc: Loc,
         require_complete: bool,
-    ) -> Option<(DeclId, NnsId)> {
+    ) -> Option<(DeclId, NnsId, bool)> {
         if let Some((p, pn)) = prefix
             && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
             let n = self.ast.types.nns(Nns::Identifier { prefix: Some(pn), name });
             self.note_written_loc(WrittenKey::Nns(n), loc);
+            if cc.is_valid() {
+                self.templ.nns_component_locs.insert((n, loc), cc);
+            }
             let ctx = if self.is_dependent_ctx(p) { p } else { self.decltype_scope_marker() };
-            return Some((ctx, n));
+            return Some((ctx, n, true));
         }
         let scope = self.templ.member_scope.take();
         let chain = self.templ.member_dependent_chain.take();
         if prefix.is_none()
             && let Some(scope) = scope
-            && let Some(r) = self.member_qualifier_first(scope, name, loc)
+            && let Some(r) = self.member_qualifier_first(scope, name, loc, cc)
         {
             return r.ok();
         }
@@ -344,7 +349,10 @@ impl Sema<'_, '_> {
         {
             let n = self.ast.types.nns(Nns::Identifier { prefix: Some(dn), name });
             self.note_written_loc(WrittenKey::Nns(n), loc);
-            return Some((self.decltype_scope_marker(), n));
+            if cc.is_valid() {
+                self.templ.nns_component_locs.insert((n, loc), cc);
+            }
+            return Some((self.decltype_scope_marker(), n, true));
         }
         // `D::X::` with `D` the current instantiation, a dependent base
         // and nothing named `X` found in it: a member of an unknown
@@ -361,9 +369,12 @@ impl Sema<'_, '_> {
         {
             let n = self.ast.types.nns(Nns::Identifier { prefix: Some(un), name });
             self.note_written_loc(WrittenKey::Nns(n), loc);
-            return Some((self.decltype_scope_marker(), n));
+            if cc.is_valid() {
+                self.templ.nns_component_locs.insert((n, loc), cc);
+            }
+            return Some((self.decltype_scope_marker(), n, true));
         }
-        let (ctx, spelled) = self.act_on_nested_name_written(
+        let (ctx, spelled, suppress_avail) = self.act_on_nested_name_written(
             prefix.map(|(p, n)| (p, Some(n))),
             name,
             loc,
@@ -376,7 +387,7 @@ impl Sema<'_, '_> {
         if in_chain {
             self.templ.member_dependent_chain = Some(n);
         }
-        Some((ctx, n))
+        Some((ctx, n, suppress_avail || in_chain))
     }
 
     /// The identifier a resolved nested-name-specifier component was
@@ -476,15 +487,16 @@ impl Sema<'_, '_> {
         scope: MemberScope,
         name: Symbol,
         loc: Loc,
-    ) -> Option<Result<(DeclId, NnsId), ()>> {
+        cc: Loc,
+    ) -> Option<Result<(DeclId, NnsId, bool), ()>> {
         let dependent_class = match scope {
             MemberScope::Class(c) => {
                 let found = self.lookup_in_class(c, name, LookupKind::Nested);
                 if !found.decls.is_empty() {
                     let r = self.nested_name_from_member_found(name, &found, loc).map(
-                        |(ctx, spelled)| {
+                        |(ctx, spelled, suppress_avail)| {
                             let n = self.nns_component(None, ctx, spelled);
-                            (ctx, n)
+                            (ctx, n, suppress_avail)
                         },
                     );
                     return Some(r.ok_or(()));
@@ -500,7 +512,11 @@ impl Sema<'_, '_> {
             return None;
         }
         let n = self.ast.types.nns(Nns::Identifier { prefix: None, name });
-        Some(Ok((self.decltype_scope_marker(), n)))
+        self.note_written_loc(WrittenKey::Nns(n), loc);
+        if cc.is_valid() {
+            self.templ.nns_component_locs.insert((n, loc), cc);
+        }
+        Some(Ok((self.decltype_scope_marker(), n, true)))
     }
 
     /// `decltype(e)::`, the first component of a nested-name-specifier

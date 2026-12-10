@@ -4916,13 +4916,27 @@ instantiation unless stated.
     `BuildMemberReferenceExpr`, WP-203). Unlike clang, a non-dependent
     use in a template is not diagnosed again at instantiation (nor is
     a non-dependent discarded nodiscard call).
-    Type names warn too (WP-297, WP-4855, `deprecated.rs`): a class,
+    Type names warn too (WP-297, WP-4855, WP-4995, `deprecated.rs`): a class,
     enumeration, typedef or alias named as a type (`check_type_name_access`),
+    a class, enumeration, typedef, or type alias named as a
+    nested-name-specifier component (`act_on_nns_component_use`, availability
+    check only without module exposure or unused tracking, at its `::`,
+    both at parse time and when a dependent `Nns::Identifier` component is
+    resolved during template instantiation via `nns_lookup_step` / `member_nns`
+    using the `::` location stored in `nns_component_locs`, suppressed when
+    found via a `UsingShadowDecl`, as an injected-class-name, or as an
+    unqualified qualifier chain on a dependent member-access object),
     a `using enum` declarator's enumeration or alias (`act_on_using_enum`,
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, a template-id
+    elaborated-type-specifier that refers to a class (including a mismatched
+    record class-key reference such as `union P::N*` or `union DS*`, which
+    recovers to the found record and still diagnoses access and availability,
+    while enum mismatches stop early; unqualified friend tag declarations in
+    `act_on_friend_tag` / `act_on_local_friend_tag` and elaborated class
+    template-id references in `act_on_class_template_id_tag` diagnose
+    availability too), a template-id
     naming a class template specialization (`class_template_type`, at
     the template-name, on parse and on substitution, the latter with
     instantiation notes), and at clang compat 22 only a dependent member
@@ -4934,7 +4948,8 @@ instantiation unless stated.
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
     `CheckTypenameType`). The deprecation is the decl's own attribute
     (on any redeclaration), else an undeclared specialization's
-    pattern's (an explicit or partial specialization has its own class-head
+    pattern's or a member class of a class template specialization's pattern's
+    (`avail_pattern`; an explicit or partial specialization has its own class-head
     attributes); a typedef/alias looks through to its class or enum and
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
@@ -4975,7 +4990,10 @@ instantiation unless stated.
     class-head arguments), discarded across the declarator of an explicit
     specialization (and both decl-specifiers and declarator of an explicit
     instantiation or in-class explicit specialization, matching clang's
-    `SuppressAccessChecks`; WP-4866), or discarded when a template head belongs to
+    `SuppressAccessChecks`; WP-4866), discarded for a friend class template
+    declaration (`class.rs`, matching clang's uncompleted
+    `ParsingDeclRAIIObject` in `ParseTemplateDeclarationOrSpecialization`;
+    WP-4995), or discarded when a template head belongs to
     an alias template (`drop_delayed_deprecations_to` /
     `end_delayed_access_drop_deprecation_to`, matching clang's
     `ParseDeclarationStartingWithTemplate` never completing its

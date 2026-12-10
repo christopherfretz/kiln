@@ -933,7 +933,7 @@ impl Sema<'_, '_> {
     /// The class whose injected-class-name `found` is, when it was found
     /// by a lookup in (a class derived from) `naming`: a public member of
     /// that class ([class.pre]/2), not of the class enclosing it.
-    fn injected_class(&self, found: DeclId, naming: DeclId) -> Option<DeclId> {
+    pub(crate) fn injected_class(&self, found: DeclId, naming: DeclId) -> Option<DeclId> {
         if !matches!(
             self.kind_of(found),
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization

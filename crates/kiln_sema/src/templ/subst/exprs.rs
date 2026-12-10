@@ -2962,13 +2962,17 @@ impl Substituter<'_, '_, '_> {
                 };
                 let def = self.sema.ast.definition(rec).unwrap_or(rec);
                 let found = self.sema.lookup_in_class(def, name, crate::lookup::LookupKind::Nested);
-                let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc)
+                let nl = self.written(crate::templ::written::WrittenKey::Nns(n), loc);
+                let Some((c, spelled, suppress_avail)) =
+                    self.sema.nested_name_from_found(None, name, &found, nl)
                 else {
                     return Err(SubstFail);
                 };
-                let n = self.sema.nns_component(None, c, spelled);
-                self.note_relooked(n);
-                Ok((c, n))
+                let rebuilt = self.sema.nns_component(None, c, spelled);
+                let cc = self.nns_cc_loc(n, nl);
+                self.sema.act_on_nns_component_use(rebuilt, cc, suppress_avail);
+                self.note_relooked(rebuilt);
+                Ok((c, rebuilt))
             }
             Nns::Identifier { prefix: Some(p), name } if self.rooted_in_member(p) => {
                 let (pc, pn) = self.member_nns(p, base, arrow, loc, None)?;
@@ -2980,7 +2984,8 @@ impl Substituter<'_, '_, '_> {
                 };
                 self.sema.key_scopes.last_failed_nns_found = None;
                 let trapped = self.sema.sfinae_errors();
-                let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(pc), name, nl)
+                let Some((c, spelled, suppress_avail)) =
+                    self.sema.act_on_nested_name_spelled_avail(Some(pc), name, nl)
                 else {
                     let found_decl = self.sema.key_scopes.last_failed_nns_found.take();
                     self.note_failed_nns_found(pat_nl, Some(pn), found_decl);
@@ -2989,9 +2994,11 @@ impl Substituter<'_, '_, '_> {
                 if self.sema.sfinae_errors() > trapped && !self.guessed(pat_nl) {
                     self.sema.note_written_attempt_failure_at_loc(pat_nl);
                 }
-                let n = self.sema.nns_component(Some(pn), c, spelled);
-                self.note_relooked(n);
-                Ok((c, n))
+                let rebuilt = self.sema.nns_component(Some(pn), c, spelled);
+                let cc = self.nns_cc_loc(n, nl);
+                self.sema.act_on_nns_component_use(rebuilt, cc, suppress_avail);
+                self.note_relooked(rebuilt);
+                Ok((c, rebuilt))
             }
             _ => {
                 let q = self.nns(n, loc)?;
@@ -3147,13 +3154,16 @@ impl Substituter<'_, '_, '_> {
             }
             _ => None,
         };
-        let Some((c, spelled)) = self.sema.nested_name_from_found(None, name, &found, loc) else {
+        let Some((c, spelled, suppress_avail)) =
+            self.sema.nested_name_from_found(None, name, &found, loc)
+        else {
             return Err(SubstFail);
         };
         if was == Some(c) {
             return Ok(None);
         }
         let mut q = (c, self.sema.nns_component(None, c, spelled));
+        self.sema.act_on_nns_component_use(q.1, loc, suppress_avail);
         self.note_relooked(q.1);
         for &comp in &chain[1..] {
             q = self.relook_member_component(q, comp, loc)?;
@@ -3197,14 +3207,18 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<(DeclId, NnsId)> {
         match self.later_component_kind(comp) {
             Some(LaterComponent::Name(name)) => {
-                let Some((c, spelled)) = self.sema.act_on_nested_name_spelled(Some(pc), name, loc)
+                let Some((c, spelled, suppress_avail)) =
+                    self.sema.act_on_nested_name_spelled_avail(Some(pc), name, loc)
                 else {
                     return Err(SubstFail);
                 };
                 if !self.sema.require_complete_nns_ctx(c, loc) {
                     return Err(SubstFail);
                 }
-                Ok((c, self.sema.nns_component(Some(pn), c, spelled)))
+                let rebuilt = self.sema.nns_component(Some(pn), c, spelled);
+                let cc = self.nns_cc_loc(comp, loc);
+                self.sema.act_on_nns_component_use(rebuilt, cc, suppress_avail);
+                Ok((c, rebuilt))
             }
             // `t.acme::template X<int>::f()`.
             Some(LaterComponent::TemplateId(id, args, template_kw)) => {

@@ -492,6 +492,7 @@ impl Sema<'_, '_> {
                     );
                     self.diag_wrong_tag(self.ty_str(t), kw_loc, spec);
                 }
+                self.diagnose_template_id_use(spec, name_loc);
                 let rec = self.tag_type(spec);
                 let t =
                     self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
