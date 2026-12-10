@@ -13458,11 +13458,7 @@ struct D6 : H<long> {};
 struct D6C : HC<long> {};
 struct S { constexpr operator D6 *() const { return nullptr; } };
 struct SC { constexpr operator D6C *() const { return nullptr; } };
-struct X {
-  int v;
-  constexpr X(Meta *) : v(1) {}
-  constexpr X(Other *) : v(2) {}
-};
+struct X { int v; constexpr X(Meta *) : v(1) {} constexpr X(Other *) : v(2) {} };
 struct Hold { using Tgt = X; };
 template <class T> constexpr T v1 = X(S{}).v;
 template <class T> constexpr typename T::Tgt v2{(D6 *)nullptr};
