@@ -3105,8 +3105,8 @@ impl Sema<'_, '_> {
     ) {
         if let Some(cap) = self.nttp_resolve.capture.last_mut()
             && self.inst.stack.len() == cap.inst_depth
-            && self.ast.written_refs.has_pending()
-            && self.ast.written_refs.pending_for(x).is_some()
+            && (self.ast.written_refs.pending_for(x).is_some()
+                || self.ast.written_refs.pattern_entry(PatternNode::Expr(x)).is_some())
         {
             cap.refs.push((x, d, found, naming));
             return;
@@ -3124,16 +3124,31 @@ impl Sema<'_, '_> {
 
     /// Resolves a pending written-ref entry for `x` directly (used when
     /// committing a non-dependent default template argument's overload
-    /// resolution even inside an outer instantiation frame, WP-3826).
+    /// resolution even inside an outer instantiation frame, WP-3826, or after
+    /// BMI import where `pending` is empty and the entry is linked through
+    /// `PatternNode::Expr(x)`, WP-5035).
     pub(crate) fn resolve_pending_written_ref(
         &mut self,
         x: ExprId,
         d: DeclId,
         found: Option<DeclId>,
     ) {
-        if self.ast.written_refs.has_pending()
-            && let Some(id) = self.ast.written_refs.resolve(x, d, found)
-        {
+        let id = if self.ast.written_refs.has_pending() {
+            self.ast.written_refs.resolve(x, d, found)
+        } else {
+            None
+        }
+        .or_else(|| {
+            let id = self.ast.written_refs.pattern_entry(PatternNode::Expr(x))?;
+            let r = *self.ast.written_refs.get(id);
+            if r.entity.is_some() {
+                return None;
+            }
+            let flags = r.flags & !(REF_UNRESOLVED | REF_DEPENDENT);
+            self.ast.written_refs.set_target(id, Some(d), found.filter(|&f| f != d), flags);
+            Some(id)
+        });
+        if let Some(id) = id {
             self.maybe_mark_would_be_dependent(id, x);
             self.finish_written_name_lookup(id, x);
         }
@@ -3391,11 +3406,15 @@ impl Sema<'_, '_> {
     /// more than one function template and can therefore retarget under
     /// `[over.over]` (WP-5027).
     pub(crate) fn is_retargetable_template_id(&self, expr: ExprId) -> bool {
-        self.ovl
-            .template_id_refs
-            .get(&self.addr_operand(expr))
-            .copied()
-            .is_some_and(|u| self.ule_has_multiple_function_templates(u))
+        let x = self.addr_operand(expr);
+        let ule = if self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr
+            && self.ast.templates.expr_targs.get(x).is_some()
+        {
+            Some(x)
+        } else {
+            self.ovl.template_id_refs.get(&x).copied()
+        };
+        ule.is_some_and(|u| self.ule_has_multiple_function_templates(u))
     }
 
     /// Returns the cached primary `WrittenRefId` for early-resolved template-id
@@ -3558,6 +3577,21 @@ impl Sema<'_, '_> {
         let candidate = r.entity.and_then(|d| self.take_written_name_candidate(x, d));
         let udir =
             candidate.as_ref().map(|c| c.udir).or_else(|| self.take_qualified_written_udir(&r, x));
+        let udir = udir.or_else(|| {
+            let d = r.entity?;
+            if self.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr
+                || self.ast.written_refs.pattern_entry(PatternNode::Expr(x)) != Some(id)
+            {
+                return None;
+            }
+            // After PCH/BMI restore `written_walk_prov` is empty; carry
+            // the pattern's using-directive provenance instead of re-walking
+            // in the importer's current scope (WP-5035).
+            let udir_key = self.ast.first(self.ast.strip_shadow(r.found.unwrap_or(d)));
+            let terminal = self.ast.written_refs.pattern_udir(id, udir_key);
+            let path = self.ast.written_refs.pattern_udir_path_status(id, udir_key);
+            Some(WrittenUdir { terminal, path })
+        });
         self.fill_written_provenance_with_udir(id, udir);
         self.note_function_name_routes(id, x, candidate);
     }

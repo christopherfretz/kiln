@@ -2798,6 +2798,38 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records the specialization and keyed rows for a deferred
+    /// `UnresolvedLookupExpr` multi-template function template-id default
+    /// argument (`ule`) whose parameter type is dependent once `[over.over]`
+    /// resolves it to `(d, found)` for a concrete specialization (WP-5035).
+    pub(crate) fn note_retargetable_default_resolved(
+        &mut self,
+        ule: ExprId,
+        d: DeclId,
+        found: Option<DeclId>,
+        naming: Option<DeclId>,
+    ) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(ule)) else {
+            return;
+        };
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(ule)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = naming.or_else(|| {
+            self.ast.templates.expr_nns.get(ule).copied().and_then(|n| self.written_nns_class(n))
+        });
+        let found = found.filter(|&f| f != d);
+        let mut p = self.push_written_spec(w, keys, Some(d), found, naming_class);
+        self.apply_pattern_udir_to_push(w, found.unwrap_or(d), &mut p);
+    }
+
     /// Records the specialization and keyed rows for a non-dependent
     /// early-resolved template-id default argument (`expr`) whose parameter
     /// type is dependent when `[over.over]` kept the early specialization

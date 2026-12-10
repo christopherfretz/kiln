@@ -53,11 +53,16 @@ impl Writer<'_, '_, '_> {
             let mut default = NONE;
             let mut sect = false;
             if let Some(e) = expr {
-                match self.texpr(e) {
-                    Ok(i) => (default, sect) = (i, true),
-                    Err(_) => {
-                        self.bs.roots.push(Root::TemplDefault(self.img.decls.len() as u32, e));
-                    }
+                // Keep an `UnresolvedLookupExpr` default (including `&m<int>`)
+                // in `img.bodies` (`sect = false`) so `ref_nodes` can map its
+                // `PatternNode::Expr` through `expr_word` rather than dropping
+                // the declaration image (WP-5035).
+                let body_only = self.s.ast.exprs.get(self.s.addr_operand(e)).kind()
+                    == kiln_ast::expr::ExprKind::UnresolvedLookupExpr;
+                if !body_only && let Ok(i) = self.texpr(e) {
+                    (default, sect) = (i, true);
+                } else {
+                    self.bs.roots.push(Root::TemplDefault(self.img.decls.len() as u32, e));
                 }
             }
             return Ok(Payload::Nttp {

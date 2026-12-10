@@ -306,6 +306,15 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
+    /// Parsing the default argument expression of a non-type template
+    /// parameter (`parse_non_type_param`). While set, multi-template
+    /// function template-ids stay `UnresolvedLookupExpr` rather than
+    /// resolving early to a provisional `DeclRefExpr`, keeping
+    /// `TemplateTables::defaults` independent of use order and matching
+    /// clang (WP-5035). Not in a snapshot: transient, false at a snapshot
+    /// point.
+    #[snap(skip)]
+    pub(crate) nttp_default_parse: bool,
     /// The instantiation-stack depth of the innermost alias template frame
     /// whose arguments (or template name) are dependent: the aliased type
     /// it substitutes is still a template pattern, so a lambda-expression
@@ -1375,6 +1384,13 @@ impl Sema<'_, '_> {
             .arg(param_sel)
             .with_note(note);
         self.emit(d);
+    }
+
+    /// Sets whether the parser is currently parsing a non-type template
+    /// parameter default argument expression, returning the previous flag
+    /// (WP-5035).
+    pub fn set_parsing_nttp_default(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.templ.nttp_default_parse, on)
     }
 
     /// The default argument `= arg` of parameter `p`
