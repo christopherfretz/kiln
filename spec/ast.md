@@ -13185,8 +13185,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   where it is written (a variable template's or a class template's static data member's pattern
   included, whose non-dependent parts are resolved there once for every specialization) and where it
   is instantiated, and the trait gates below note the classes it reads, through overload resolution
-  and conversions as well as through its operands (a trait evaluated inside it adds its reads; a trait
-  outside the read-set families, such as `__is_class`, reads no class and suspends the gates). When
+  and conversions as well as through its operands (a trait evaluated inside it adds its reads, a T3 trait's
+  reads of its operands' bases and layout included; a structural or qualifier trait, such as
+  `__is_class`, is proved outright, reads no class definition and suspends the gates). When
   the subobject walk of a read class misses, the variable enters `extent_miss` (a key holding the
   initialization, its `VarInit` key, is charged too; an extent is not, since every read of the value
   consults the bit), and its initializer is not proved, whatever its type, for the variable and for

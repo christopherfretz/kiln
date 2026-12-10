@@ -4887,13 +4887,16 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Suspends the gates for the evaluation of trait `t` when it reads no
-    /// class (not [`trait_reads_extents`]) inside a variable's
-    /// initialization read scope (WP-5058): a key over the trait itself
-    /// records nothing, so neither does the variable. Returns the depth to
-    /// hand back to [`Self::resume_class_reads`].
+    /// Suspends the gates for the evaluation of trait `t` when it is a
+    /// structural or qualifier trait ([`is_pure_type_trait`]), which reads
+    /// no class definition, inside a variable's initialization read scope
+    /// (WP-5058): a key over the trait itself is proved outright, so the
+    /// variable records nothing either. Every other trait keeps the gates:
+    /// a T3 trait (`__is_pointer_interconvertible_base_of`, ...) reads its
+    /// operands' bases or layout and is accounted by the variable's read
+    /// set. Returns the depth to hand back to [`Self::resume_class_reads`].
     pub(crate) fn suspend_class_reads_for_trait(&self, t: TypeTrait) -> Option<u32> {
-        if self.key_scopes.var_read_scopes == 0 || trait_reads_extents(t) {
+        if self.key_scopes.var_read_scopes == 0 || !is_pure_type_trait(t) {
             return None;
         }
         Some(self.key_scopes.class_read_depth.replace(0))

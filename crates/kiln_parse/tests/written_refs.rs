@@ -37252,7 +37252,7 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
 /// initialization's read set charges, the clean controls, and the known
 /// gaps (other template definition parts and non-template function
 /// bodies, complete while the value flips).
-const WP5058_VAR_CHARGED: [&str; 10] = [
+const WP5058_VAR_CHARGED: [&str; 13] = [
     "alias:A1<int>",
     "alias:A2<Hold>",
     "alias:A3<int>",
@@ -37263,8 +37263,11 @@ const WP5058_VAR_CHARGED: [&str; 10] = [
     "alias:A8<int>",
     "alias:A9<int>",
     "alias:A10<int>",
+    "alias:A11<int>",
+    "alias:A12<int>",
+    "alias:A13<int>",
 ];
-const WP5058_VAR_COMPLETE: [&str; 8] = [
+const WP5058_VAR_COMPLETE: [&str; 11] = [
     "alias:CA1<int>",
     "alias:CA2<Hold>",
     "alias:CA3<int>",
@@ -37273,6 +37276,9 @@ const WP5058_VAR_COMPLETE: [&str; 8] = [
     "alias:CS<int>",
     "alias:CP<int>",
     "alias:CK<D6>",
+    "alias:CA11<int>",
+    "alias:CA12<int>",
+    "alias:CA13<int>",
 ];
 const WP5058_VAR_GAPS: [&str; 7] = [
     "alias:G11<int>",
@@ -37289,9 +37295,11 @@ const WP5058_VAR_GAPS: [&str; 7] = [
 /// constructor choice made by a base query of a missed class (a conversion
 /// function's pointer result, a cast) charges every key reading the value:
 /// variable templates, static data members of class templates (written and
-/// instantiated), a partial specialization, a trait in the initializer, a
-/// namespace-scope variable and a static data member of a non-template
-/// class. The clean twins stay complete; the known gaps read
+/// instantiated), a partial specialization, a trait in the initializer
+/// (T3 traits reading bases or layout included, in a variable template and
+/// in a namespace-scope variable), a namespace-scope variable and a static
+/// data member of a non-template class. The clean twins and a structural
+/// trait (`__is_class`) stay complete; the known gaps read
 /// `unaccounted=0`. At both compat levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
@@ -37326,6 +37334,8 @@ fn wp5058_var_init_read_sets_value_flip_twins() {
 static_assert(a1::value == {v} && a2::value == {v} && a3::value == {v} && a4::value == {v});
 static_assert(a5::value == {v} && a6::value == {v} && a7::value == ({v} == 1));
 static_assert(a8::value == {v} && a9::value == {v} && a10::value == {v});
+static_assert(a11::value == {v} && a12::value == {v} && a13::value == ({v} == 1));
+static_assert(ca11::value == 1 && ca12::value == 1 && ca13::value);
 static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
 static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *) && ck1::value);
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
