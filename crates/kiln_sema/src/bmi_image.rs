@@ -6535,6 +6535,7 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
+        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7366,7 +7367,13 @@ impl Sema<'_, '_> {
         // pattern's shadows is never recorded (spec/modules.md §11.11,
         // WP-5042, WP-5044).
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        // A section initializer instantiated while the records were read
+        // (a member of placeholder type) came before them: a row of it
+        // one of the unit's rows shadows is one replay never records
+        // (WP-5042; WP-5041 row 16).
+        self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
