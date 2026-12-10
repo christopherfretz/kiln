@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use kiln_snap::{Reader, SnapError, Writer};
-use kiln_source::{FileId, Loc};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
@@ -121,17 +121,13 @@ record_methods! {
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
-    /// logs hold (`FateLog::check`; `one_entry`: whether two locations lie
-    /// in one buffer range or expansion entry).
-    fn check_restored_and_fates(
-        &self,
-        one_entry: &dyn Fn(Loc, Loc) -> bool,
-    ) -> Result<(), &'static str> {
+    /// logs hold against the restored source manager (`FateLog::check`).
+    fn check_restored_and_fates(&self, sm: &SourceManager) -> Result<(), &'static str> {
         let why = self.why();
         if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
             return Err("the restored causes mismatch the RESTORED flag");
         }
-        self.fates.check(self.exps.len(), one_entry)
+        self.fates.check(self.exps.len(), sm)
     }
 
     fn check_structure_empty(&self) -> Result<(), &'static str> {
@@ -359,10 +355,8 @@ impl Preprocessor<'_, '_> {
         let file = |f: FileId| f.index() < nfile;
         let sym = |s: kiln_lex::Symbol| (s.index() as usize) < nsym;
         let def = |m: &MacroDef| self.def_consistent(m);
-        let sm = self.sm;
-        let one_entry = |a: Loc, b: Loc| sm.same_entry_distance(a, b).is_some();
         if let Err(why) =
-            rec.check(&file, &sym, &def).and_then(|()| rec.check_restored_and_fates(&one_entry))
+            rec.check(&file, &sym, &def).and_then(|()| rec.check_restored_and_fates(self.sm))
         {
             return Err(r.invalid::<PpRecord>(why));
         }

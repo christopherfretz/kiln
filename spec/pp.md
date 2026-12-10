@@ -1904,8 +1904,14 @@ first query builds it): a record carried with the snapshot answers
 through the prefix exactly as the compile with the header as `-include`
 (the restore keeps every `Loc`, `FileId`, `Symbol` and row index, so the
 logs need no remapping), and is complete. The restore checks the logs
-(every `ExpIx` in range, a directive line's `#` before its end in one
-file, a run's ends in one buffer range or expansion entry): a damaged
+against the restored source manager: every `ExpIx` in range; every
+carried location (each `(` and `,`, both ends of each directive line and
+of each run, the end of the last delivered token) allocated in it; a
+directive line's `#` a file location at or before its end, both in one
+buffer range (the range the directive was lexed in, a virtual prefix's,
+an overlay's or an included file's alike; `#line` changes presumed
+positions, not locations; the recording logs no other line); and a
+run's ends in one buffer range or expansion entry, in order. A damaged
 log refuses the snapshot, which replays the header. A prefix restored
 without a record is `RESTORED` (cause `not-carried`, "Coverage"), so
 every list ends with `Unrecorded`. The logs add about 21% to a recording

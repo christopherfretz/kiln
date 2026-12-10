@@ -197,25 +197,31 @@ impl FateLog {
     }
 
     /// The invariants the walk relies on, for logs decoded from a snapshot
-    /// (`ne`: the record's expansions; `one_entry`: whether two locations
-    /// lie in one buffer range or expansion entry): every expansion index
-    /// in range, every directive line from its `#` to its end in file
-    /// locations, every run's ends in one range or entry, in order.
-    pub(super) fn check(
-        &self,
-        ne: usize,
-        one_entry: &dyn Fn(Loc, Loc) -> bool,
-    ) -> Result<(), &'static str> {
+    /// (`ne`: the record's expansions; `sm`: the restored source manager):
+    /// every expansion index in range, every carried location (`(` and `,`,
+    /// directive line ends, run ends, the end of the last delivered token)
+    /// allocated in `sm`, every directive line from its `#` to its end in
+    /// one buffer range, every run's ends in one range or entry, in order.
+    pub(super) fn check(&self, ne: usize, sm: &SourceManager) -> Result<(), &'static str> {
         let exp = |e: u32| (e as usize) < ne;
-        if !self.puncts.iter().all(|&(l, e)| l.is_valid() && exp(e))
-            || !self.va_opt.iter().all(|&(e, _)| exp(e))
-        {
+        if !self.puncts.iter().all(|&(_, e)| exp(e)) || !self.va_opt.iter().all(|&(e, _)| exp(e)) {
             return Err("a fate log row names an expansion out of range");
         }
-        if !self.dirs.iter().all(|&(h, end)| h.is_file() && end.is_file() && h <= end) {
-            return Err("a directive line is not a file range");
+        // A line's or run's other end is checked within its first's entry.
+        let allocated = |l: Loc| sm.entry_bounds(l).is_some();
+        if !self.puncts.iter().all(|&(l, _)| allocated(l))
+            || !self.dirs.iter().all(|&(h, _)| allocated(h))
+            || !self.runs.iter().all(|&(a, _, _)| allocated(a))
+            || (self.last_hi.is_valid() && !allocated(self.last_hi))
+        {
+            return Err("a fate log location is not allocated in the source manager");
         }
-        if !self.runs.iter().all(|&(a, b, n)| a.is_valid() && a <= b && n > 0 && one_entry(a, b)) {
+        // `lo <= hi`, both in `lo`'s entry.
+        let one_entry = |lo: Loc, hi: Loc| sm.same_entry_distance(lo, hi).is_some();
+        if !self.dirs.iter().all(|&(h, end)| h.is_file() && one_entry(h, end)) {
+            return Err("a directive line is not in one buffer range");
+        }
+        if !self.runs.iter().all(|&(a, b, n)| n > 0 && one_entry(a, b)) {
             return Err("a delivered run is not in one range or entry");
         }
         Ok(())
@@ -1208,16 +1214,18 @@ mod tests {
     type Damage = Box<dyn Fn(&mut PpRecord)>;
 
     /// WP-5043: the fate logs carried by a snapshot are checked on restore;
-    /// a damaged log (an expansion out of range, a directive line not a
-    /// file range, a run across entries) refuses the record (the driver
-    /// then replays the header), never a panic. An intact copy restores.
+    /// a damaged log (an expansion out of range, a location the source
+    /// manager never allocated, a directive line not in one buffer range, a
+    /// run across entries) refuses the record (the driver then replays the
+    /// header), never a panic. An intact copy restores, its directive lines
+    /// in a virtual buffer and in a `#line`'d region included.
     #[test]
     fn damaged_fate_logs_refuse_the_record() {
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
         let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-        let src =
-            "#define F(a, ...) a __VA_OPT__(+) __VA_ARGS__\nint x = F(1, 2);\nint y = F(3);\n";
+        let src = "#define F(a, ...) a __VA_OPT__(+) __VA_ARGS__\nint x = F(1, 2);\n\
+                   #line 90 \"elsewhere.h\"\n#define G 3\nint y = F(G);\n";
         let main = sm.add_virtual("t.cpp", src.into()).unwrap();
         let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
         let opts = PpOptions { pp_record: true, ..PpOptions::default() };
@@ -1230,7 +1238,7 @@ mod tests {
         let decoded = || -> PpRecord { Reader::new(&bytes).get().unwrap() };
         let d = decoded();
         assert!(!d.fates.runs.is_empty() && !d.fates.puncts.is_empty());
-        assert!(d.fates.va_opt.len() == 2 && !d.fates.dirs.is_empty());
+        assert!(d.fates.va_opt.len() == 2 && d.fates.dirs.len() == 3);
         let restore = |rec: &PpRecord| {
             let mut w = Writer::new();
             w.put(rec);
@@ -1242,18 +1250,36 @@ mod tests {
         };
         assert_eq!(restore(&decoded()).unwrap(), (RecordCarry::Restored, true));
         let (far, elsewhere) = (1 << 20, sm.loc(other, 0));
-        let damaged: [(&str, Damage); 5] = [
-            ("punct", Box::new(move |r| r.fates.puncts[0].1 = far)),
-            ("va_opt", Box::new(move |r| r.fates.va_opt[0].0 = far)),
-            ("dir", Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),
-            ("run", Box::new(move |r| r.fates.runs[0].1 = elsewhere)),
-            ("empty run", Box::new(|r| r.fates.runs[0].2 = 0)),
+        // Never allocated: a file and a macro location past every entry.
+        let (no_file, no_macro) = (Loc::from_raw(0x7fff_0000), Loc::from_raw(0xffff_0000));
+        // (what, the refusal's reason, the damage)
+        let (range, alloc, dir, run) = (
+            "out of range",
+            "not allocated",
+            "not in one buffer range",
+            "not in one range or entry",
+        );
+        let damaged: [(&str, &str, Damage); 10] = [
+            ("punct", range, Box::new(move |r| r.fates.puncts[0].1 = far)),
+            ("punct file loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_file)),
+            ("punct macro loc", alloc, Box::new(move |r| r.fates.puncts[0].0 = no_macro)),
+            (
+                "dir loc",
+                alloc,
+                Box::new(move |r| *r.fates.dirs.last_mut().unwrap() = (no_file, no_file)),
+            ),
+            ("dir across files", dir, Box::new(move |r| r.fates.dirs[0].1 = elsewhere)),
+            ("last_hi", alloc, Box::new(move |r| r.fates.last_hi = no_macro)),
+            ("va_opt", range, Box::new(move |r| r.fates.va_opt[0].0 = far)),
+            ("dir", dir, Box::new(|r| r.fates.dirs[0] = (r.fates.dirs[0].1, r.fates.dirs[0].0))),
+            ("run", run, Box::new(move |r| r.fates.runs[0].1 = elsewhere)),
+            ("empty run", run, Box::new(|r| r.fates.runs[0].2 = 0)),
         ];
-        for (what, damage) in damaged {
+        for (what, why, damage) in damaged {
             let mut rec = decoded();
             damage(&mut rec);
-            let e = restore(&rec).expect_err(what);
-            assert!(format!("{e}").contains("PpRecord"), "{what}: {e}");
+            let e = format!("{}", restore(&rec).expect_err(what));
+            assert!(e.contains("PpRecord") && e.contains(why), "{what}: {e}");
         }
         assert!(!decoded().fates.dirs[0].0.is_macro() && decoded().fates.last_hi != Loc::INVALID);
     }
