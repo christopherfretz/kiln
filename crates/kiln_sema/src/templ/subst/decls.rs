@@ -571,6 +571,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             None
         };
+        let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
@@ -587,6 +588,7 @@ impl Substituter<'_, '_, '_> {
                 None => s.act_on_uninit(v),
             });
             self.sema.written_tl_claimant = claimant;
+            self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
                 let ok = concrete.is_some_and(|c| !self.sema.is_pure_var_init(init, Some(c)));
@@ -606,6 +608,7 @@ impl Substituter<'_, '_, '_> {
             && !self.sema.has_undeduced_type(v)
             && !self.sema.ast.decls.get(v).ty().is_some_and(|t| self.sema.is_ctad_placeholder(t))
         {
+            self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 self.sema.key_scope_close_as(
                     ks,
@@ -636,6 +639,7 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
             Ok(())
         } else {
+            self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 self.sema.key_scope_close_as(
                     ks,

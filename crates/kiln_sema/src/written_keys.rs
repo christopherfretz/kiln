@@ -312,6 +312,14 @@ pub(crate) struct TraitReads {
     audited: bool,
 }
 
+/// An open read scope of a variable's initialization (spec/ast.md
+/// §18.14.11, WP-5058): where its reads start in `KeyScopes::class_reads`.
+/// Its drain is the variable's bit in `extent_miss`.
+#[derive(Debug)]
+pub struct VarInitReads {
+    mark: usize,
+}
+
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -984,8 +992,12 @@ pub(crate) struct KeyScopes {
     /// drains its own suffix. A `RefCell` because several gates only have
     /// `&Sema`. Transient: never carried in a PCH or BMI.
     class_reads: std::cell::RefCell<Vec<DeclId>>,
-    /// The number of open trait read scopes: the gates' one test.
+    /// The number of open read scopes (trait evaluations and variable
+    /// initializations): the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
+    /// The number of open variable initialization read scopes (WP-5058):
+    /// a trait scope closing inside one hands its reads on to it.
+    var_read_scopes: u32,
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
@@ -4762,25 +4774,14 @@ impl Sema<'_, '_> {
             Some(r.holder),
             "a trait read scope drains under the holder it began under"
         );
-        for d in &mut reads {
-            *d = self.ast.first(*d);
-        }
-        reads.sort_unstable();
-        reads.dedup();
-        let mut missed = false;
-        for &c in &reads {
-            let Some(def) = self.ast.definition(c) else { continue };
-            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
-                // A pattern: its specializations are what complete.
-                continue;
-            }
-            self.link_completion(c, None);
-            if !missed {
-                missed = self.operand_walk(c, 0).missed;
-            }
-        }
+        let missed = self.drain_class_reads(&mut reads, true);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        if self.key_scopes.var_read_scopes != 0 {
+            // A variable initialization this evaluation is part of read
+            // the same classes (WP-5058).
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
         }
         #[cfg(debug_assertions)]
         if !audit_log.is_empty() {
@@ -4788,6 +4789,91 @@ impl Sema<'_, '_> {
         }
         #[cfg(not(debug_assertions))]
         let _ = loc;
+    }
+
+    /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
+    /// declarations, once each, and walks every class with a definition
+    /// (a pattern's specializations are what complete); `link` also links
+    /// each as a completion of the holder. Whether a walk missed.
+    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
+        for d in reads.iter_mut() {
+            *d = self.ast.first(*d);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        let mut missed = false;
+        for &c in reads.iter() {
+            let Some(def) = self.ast.definition(c) else { continue };
+            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+                continue;
+            }
+            if link {
+                self.link_completion(c, None);
+            } else if missed {
+                break;
+            }
+            if !missed {
+                missed = self.operand_walk(c, 0).missed;
+            }
+        }
+        missed
+    }
+
+    /// Opens a variable initialization read scope (WP-5058): from here to
+    /// [`Self::end_var_init_reads`] the gates note every class the
+    /// initialization reads, through overload resolution and conversions
+    /// as well as through its operands. Under any holder or none: the
+    /// drain is the variable's own bit.
+    fn begin_var_init_reads(&mut self) -> Option<VarInitReads> {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let mark = self.key_scopes.class_reads.borrow().len();
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth + 1);
+        self.key_scopes.var_read_scopes += 1;
+        Some(VarInitReads { mark })
+    }
+
+    /// Opens the read scope of the initialization of variable `v`, as
+    /// written (the parser) or instantiated (a variable template
+    /// specialization, a static data member of a class specialization),
+    /// unless `v` is local to a function (WP-5058). A written initializer's
+    /// non-dependent parts are resolved once, at the pattern, for every
+    /// specialization: the pattern's bit stands for them
+    /// ([`Self::var_init_read_missed`]).
+    pub fn begin_written_var_init_reads(&mut self, v: Option<DeclId>) -> Option<VarInitReads> {
+        let v = v?;
+        if self.kind_of(v) != DeclKind::Var
+            || self.ast.decls.get(v).ctx().is_some_and(|c| self.kind_of(c).is_function())
+        {
+            return None;
+        }
+        self.begin_var_init_reads()
+    }
+
+    /// Closes a variable initialization read scope (WP-5058): when the
+    /// subobject walk of a class it read misses, `var` enters
+    /// `extent_miss` (its value is not proved by the expression alone,
+    /// [`Self::dependent_object_init_unproved`]) and a key holding the
+    /// initialization (its `VarInit` key) is charged; an extent is not:
+    /// every read of the value consults the bit. The reads stay noted
+    /// for an enclosing scope.
+    pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let Some(r) = r else { return };
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+        self.key_scopes.var_read_scopes = self.key_scopes.var_read_scopes.saturating_sub(1);
+        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
+        if self.drain_class_reads(&mut reads, false) {
+            let _ = self.insert_extent_miss(self.ast.first(var));
+            if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+        if depth > 1 {
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
+        }
     }
 
     /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
@@ -9337,10 +9423,17 @@ impl Sema<'_, '_> {
     /// [`Self::concrete_init_is_proved`] and the concrete class (if any)
     /// passes [`Self::class_value_init_proved`]; there is no key kind for
     /// those parts, so anything else is unproved and charges its reader.
+    /// Whatever its type, a variable whose initialization read a missed
+    /// class ([`Self::end_var_init_reads`], WP-5058) is unproved: the
+    /// expression a static proof walks records the overload resolution's
+    /// choice, not the class definitions that made it.
     fn dependent_object_init_unproved(&self, entity: DeclId, depth: u32) -> bool {
         let ast = &self.ast;
         if ast.decls.var(entity).is_none() {
             return false;
+        }
+        if self.var_init_read_missed(entity) {
+            return true;
         }
         let spec_pattern = ast.spec_info(entity).map(|(_, info)| {
             if info.kind == SpecKind::ExplicitSpecialization {
@@ -9374,6 +9467,35 @@ impl Sema<'_, '_> {
         ast.redecls_of(entity)
             .find_map(|d| ast.decls.var(d)?.init)
             .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+    }
+
+    /// Whether the initialization of variable `entity`, or the written
+    /// initializer of a pattern it is instantiated from, read a missed
+    /// class (its bit in `extent_miss`, WP-5058).
+    fn var_init_read_missed(&self, entity: DeclId) -> bool {
+        let ast = &self.ast;
+        if self.templ.extent_miss.is_empty() {
+            return false;
+        }
+        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
+        if missed(entity) {
+            return true;
+        }
+        if let Some((_, info)) = ast.spec_info(entity)
+            && info.kind != SpecKind::ExplicitSpecialization
+            && (missed(info.from) || self.var_pattern_def(entity).is_some_and(missed))
+        {
+            return true;
+        }
+        let mut cur = entity;
+        for _ in 0..16 {
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else { break };
+            if missed(pattern) {
+                return true;
+            }
+            cur = pattern;
+        }
+        false
     }
 
     /// Whether every default member initializer an initialization of class

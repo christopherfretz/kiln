@@ -13180,7 +13180,21 @@ Over-reporting is acceptable; under-reporting is a defect.
   declared type in its pattern is not dependent either: the value of an object of a dependent type also
   comes from its class's default member initializers, selected constructor and (for a polymorphic class
   template specialization) overriders, and from a conversion function, which are proved only by the same
-  rules, part by part. A scope that closes without a key after it recorded a charge
+  rules, part by part. A variable's initialization has a read set, as a trait's evaluation does
+  (WP-5058): the initializer of a variable that is not local to a function runs under a read scope
+  where it is written (a variable template's or a class template's static data member's pattern
+  included, whose non-dependent parts are resolved there once for every specialization) and where it
+  is instantiated, and the trait gates below note the classes it reads, through overload resolution
+  and conversions as well as through its operands (a trait evaluated inside it adds its reads). When
+  the subobject walk of a read class misses, the variable enters `extent_miss` (a key holding the
+  initialization, its `VarInit` key, is charged too; an extent is not, since every read of the value
+  consults the bit), and its initializer is not proved, whatever its type, for the variable and for
+  every specialization instantiated from it: a constructor chosen by a base query of a missed class
+  (`X(Meta *)` over `X(Other *)` for a `D6 *` argument) charges every reader although the built
+  expression names neither class. Not covered (known gaps): non-dependent reads in the other parts of
+  a template's definition (a function template's body, a default argument, a default member
+  initializer, an enumerator) and the body of a non-template constexpr function or constructor, which
+  their static proofs accept. A scope that closes without a key after it recorded a charge
   charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable

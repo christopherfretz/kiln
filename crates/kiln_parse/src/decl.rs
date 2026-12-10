@@ -6205,6 +6205,7 @@ impl Parser<'_, '_> {
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
         let outer_invalid = std::mem::replace(&mut self.expr_invalid, false);
         let init_wmark = self.s.ast.written_refs.len() as u32;
+        let reads = self.s.begin_written_var_init_reads(v);
         let init = self.parse_initializer(d.init_style, d.is_function_declarator());
         // clang's `ParseDeclarationAfterDeclaratorAndAttributes`: an
         // invalid `= expression` (`ExprError`, `expr_invalid`) skips to
@@ -6228,6 +6229,9 @@ impl Parser<'_, '_> {
             (t, _) => t,
         };
         let r = self.finish_declarator_initializer(d, v, init, ds_place);
+        if let Some(v) = v {
+            self.s.end_var_init_reads(reads, v);
+        }
         if r.is_ok()
             && let Some(v) = v
         {
