@@ -1821,6 +1821,20 @@ answers `Arg` or `Body` for, such as a carried `Forwarded`'s `first`),
 walked from that copy in the stream the expansion's result is read in:
 the written token's fates for that copy alone. Empty for another
 location and on a `Structure` record.
+`delivered_before(sm, at) -> Option<DeliveredBefore>` (WP-5025, KM-3)
+says what the client received just before the token it received at
+`at`, from the delivery log, never from the file: `Run` when `at` is not
+the first token of its delivered run (one buffer range or expansion
+entry, only white space between its tokens, a line end included), so
+the token before it is the one written before it there; `Token(l)` at a
+run's start, `l` the last token of the run delivered just before it
+(`run_prev`), which can be a body token before a parameter use, the
+previous argument's last token past an empty argument (which delivers
+none), a token of another expansion, or the file token before an
+invocation, a directive line between the two being no token; and
+`Start` for the unit's first delivered token. `None` when `at` was not
+delivered (an invocation's name, a parameter, a directive's token) or
+the record is not `Full`. O(log runs) per query, from the index below.
 
 The walk follows a token through the streams preprocessing reads: the
 top level (what the client receives), a directive's line, and the
@@ -1898,8 +1912,10 @@ and each argument-ending `,` of every function-like invocation, whether
 each expansion that tested `__VA_OPT__` took it, and each directive's
 `#` and end of line. The rest comes from the tables above and the
 source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown. Carried by a PCH snapshot with
-the record (WP-5043, `FORMAT_VERSION` 302; the index is not carried, the
+and rebuilt when the record has grown (it keeps, per delivered run, the
+previous run's last token in delivery order: `run_prev`, one location
+per run). Carried by a PCH snapshot with
+the record (WP-5043, `FORMAT_VERSION` 306; the index is not carried, the
 first query builds it): a record carried with the snapshot answers
 through the prefix exactly as the compile with the header as `-include`
 (the restore keeps every `Loc`, `FileId`, `Symbol` and row index, so the
@@ -1915,7 +1931,7 @@ run's ends in one buffer range or expansion entry, in order. A damaged
 log refuses the snapshot, which replays the header. A prefix restored
 without a record is `RESTORED` (cause `not-carried`, "Coverage"), so
 every list ends with `Unrecorded`. The logs add about 21% to a recording
-PCH's record (spec/pch.md version 302).
+PCH's record (spec/pch.md version 306).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -2800,17 +2816,22 @@ lazily from several at once. The contract:
   any set of queries, `bytes()` is the same whatever the threads that made
   them.
 - **Lazy indexes.** The tables a query builds on first use (the
-  written-range tables, the `cond_at` index, the index of `reads`) are
-  each a `OnceLock`. The first query builds the index inside
+  written-range tables, the argument-position index of `origin`, the
+  `cond_at` index, the index of `reads`) are each a `OnceLock`. The first
+  query builds the index inside
   `get_or_init`, which publishes exactly one build. A query racing it
   waits for that build and reads it, and nothing else runs while it
   waits: no client code, and no other index. Recording drops an index
   whenever it grows the tables the index was built from (rows added, the
-  last directive row extended), so a query made while recording
-  (`Preprocessor::record()` between tokens) builds an index of the tables
-  as they are at that point. A debug assertion catches an index used
-  with tables that grew since it was built; a release build then builds
-  one for that query alone, so the answer is never stale.
+  last directive row extended), except that `origin`'s argument-position
+  index is append-only: once built during live recording, `arg()` extends
+  it in place with each new argument row in O(new argument length)
+  instead of discarding and rebuilding it. A query made while recording
+  (`Preprocessor::record()` between tokens) therefore sees an index of
+  the tables as they are at that point without quadratic rebuilds. A
+  debug assertion catches an index used with tables that grew since it
+  was built; a release build then builds one for that query alone, so the
+  answer is never stale.
 - **No interior mutability besides these.** The record's `RecordFlags`
   are an atomic byte and its read counter an atomic `u64`. A
   definition's preprocessor state (disabled while it expands, used, may
@@ -2824,8 +2845,10 @@ lazily from several at once. The contract:
 Cost on the single-threaded path: the work per token is the same. Each
 macro name the preprocessor meets still clones its definition's pointer,
 now an `Arc` (an atomic increment and decrement where an `Rc`'s were
-plain), and recording drops an index (one load) per expansion and per
-directive. `bytes()` is unchanged: an `Arc`'s counts take the room of an
+plain), recording drops an index (one load) per expansion and per
+directive, and `arg()` checks whether `origin`'s argument-position index
+is already built (one load, no work unless live queries built it, in
+which case it appends only the new row). `bytes()` is unchanged: an `Arc`'s counts take the room of an
 `Rc`'s. On `bench/pp/headers.cpp` (`-E`, 15 interleaved runs of each
 build), the median of the paired time ratios is 1.005 wall and 1.004
 user time without the record, and 1.009 wall and 1.021 user time with

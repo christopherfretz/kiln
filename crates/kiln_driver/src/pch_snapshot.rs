@@ -398,10 +398,19 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// operand no written-reference key row records.
 /// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
 /// flag skipped in snapshots that changes only the schema hash.
-/// Version 302 (WP-5043) carries `PpRecord::fates` (the fate logs: runs,
+/// Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity
+/// set with `CallerEvent::Inst` links to nested or reused instantiations.
+/// Version 303 (WP-5037) carries `member_default_spec_owners` (the exact
+/// `written_spec_row()` owner of each deferred member-template NTTP default)
+/// in written references.
+/// Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+/// `TemplState::extent_miss` for general entity-extent summary carry.
+/// Version 305 (WP-5034) adds `PpRecord::arg_pos`, an argument-position
+/// index skipped in snapshots that changes only the schema hash.
+/// Version 306 (WP-5043) carries `PpRecord::fates` (the fate logs: runs,
 /// puncts, `__VA_OPT__` outcomes, directive lines) and
 /// `PpRecord::restored_why`: a carried `Full` record is complete.
-pub(crate) const FORMAT_VERSION: u32 = 302;
+pub(crate) const FORMAT_VERSION: u32 = 306;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

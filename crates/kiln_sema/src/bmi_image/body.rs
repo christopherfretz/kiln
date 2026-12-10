@@ -3477,6 +3477,11 @@ impl Writer<'_, '_, '_> {
                 let spec = bits | super::specinit::INIT_SECT;
                 return Ok(Payload::Var { ty, spec, init: i, eval, local_index });
             }
+            // WP-5041: one the importer cannot have while it instantiates
+            // the specializations (`spec_static_inits`).
+            if self.pattern_static_member(d) {
+                self.pending_static_inits.push((d, rec));
+            }
             self.bs.roots.push(Root::Init(rec, e));
         }
         Ok(Payload::Var { ty, spec: bits, init: NONE, eval, local_index })
