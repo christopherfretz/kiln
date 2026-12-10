@@ -9,7 +9,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::DeclName;
-use kiln_ast::types::Nns;
+use kiln_ast::types::{Nns, TypeFlags};
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecMissFrame, SpecRef,
@@ -633,6 +633,10 @@ impl Sema<'_, '_> {
             return;
         }
         let p = self.push_written_spec(w, keys, Some(d), f, naming);
+        if (p.spec.is_some() || p.key.is_some()) && self.ovl.template_id_refs.contains_key(&peeled)
+        {
+            self.written_walk_prov.spec_repoints.insert(peeled, (w, p, naming));
+        }
         if r.role == RefRole::Expr
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
@@ -705,19 +709,17 @@ impl Sema<'_, '_> {
 
     /// Records the instantiation-time resolution (or failure) of the dependent
     /// field designator at `loc` (WP-4256): a `SpecRef` and/or `SubstRef` row
-    /// when `field` is resolved, an unresolved row (or SFINAE key-scope poison)
-    /// when `field` is `None`, or a `SpecMiss` when the pattern entry is
-    /// missing.
+    /// when `field` is resolved, an unresolved row when `field` is `None` (in
+    /// SFINAE, an unresolved row in the failed attempt's key, so the attempt
+    /// commits rather than being dropped; WP-4979), or a `SpecMiss` when the
+    /// pattern entry is missing.
     pub(crate) fn note_written_spec_designator(
         &mut self,
         loc: Loc,
         field: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) {
-        if !self.records_written_refs()
-            || self.inst.stack.is_empty()
-            || self.key_scopes.image_builds != 0
-        {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
             return;
         }
         let Some(w) = self.ast.written_refs.designator_at(loc) else {
@@ -747,7 +749,7 @@ impl Sema<'_, '_> {
             }
             None if self.inst.stack.is_sfinae() => {
                 if let Some(k) = keys.key {
-                    self.key_scope_poison(k);
+                    let _ = self.key_scope_unresolved_lookup(w, k, naming_class, None);
                 }
             }
             None => {
@@ -759,10 +761,7 @@ impl Sema<'_, '_> {
     /// Marks the dependent field designator at `loc` as still dependent after
     /// substitution (or not-reached during an `EmptySweep`; WP-4256).
     pub(crate) fn note_written_spec_designator_dependent(&mut self, loc: Loc) {
-        if !self.records_written_refs()
-            || self.inst.stack.is_empty()
-            || self.key_scopes.image_builds != 0
-        {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
             return;
         }
         let Some(w) = self.ast.written_refs.designator_at(loc) else { return };
@@ -982,6 +981,16 @@ impl Sema<'_, '_> {
             (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
         };
         let Some(qid) = target else {
+            // The template arguments of a component the definition already
+            // bound failed (`::lib::id<typename C::iterator>::type`,
+            // `O::In<...>::type`, `decltype(mk())::template In<...>::type`):
+            // that component and every one to its left name what they named
+            // at the definition, so the attempt owes no prefix row, and the
+            // failure is the argument's own lookup row. Poisoning here dropped
+            // the attempt's key (WP-4979, WP-5007).
+            if stop_loc.is_some() && !mark_unresolved && self.qualifier_chain_bound(w, prefix) {
+                return;
+            }
             self.poison_failed_lookup_prefix();
             return;
         };
@@ -1008,6 +1017,96 @@ impl Sema<'_, '_> {
             );
         } else if key.is_none() && mark_unresolved {
             self.note_skip_failed_lookup(qid);
+        }
+    }
+
+    /// True when the failing qualifier component (immediately after `prefix`)
+    /// and every component to its left in `w`'s qualifier chain were bound at
+    /// the definition and none of `prefix` was relooked, so
+    /// [`Self::note_written_spec_qualifiers`] owes no row for the failed
+    /// component or its prefix (WP-4979, WP-5007). A `decltype(...)::` or
+    /// splice head is accepted only when the leftmost component of `prefix` is
+    /// a non-dependent, resolved scope specifier.
+    fn qualifier_chain_bound(&self, w: WrittenRefId, prefix: Option<NnsId>) -> bool {
+        let refs = &self.ast.written_refs;
+        let mut entries = [None; 64];
+        let mut n_entries = 0usize;
+        let mut link = refs.get(w).qualifier;
+        while let QualLink::Entry(qid) = link.link() {
+            if n_entries == entries.len() {
+                return false;
+            }
+            entries[n_entries] = Some(qid);
+            n_entries += 1;
+            link = refs.get(qid).qualifier;
+        }
+        let mut cur = prefix;
+        let mut n_prefix = 0usize;
+        let mut prefix_head = None;
+        while let Some(c) = cur {
+            if n_prefix == 64 || self.templ.relooked_nns.contains(&c) {
+                return false;
+            }
+            prefix_head = Some(c);
+            n_prefix += 1;
+            cur = self.ast.types.nns_prefix(c);
+        }
+        let prefix_entries = match link.link() {
+            QualLink::None => {
+                if prefix_head.is_some_and(|h| matches!(self.ast.types.nns_view(h), Nns::Global)) {
+                    return false;
+                }
+                n_prefix
+            }
+            QualLink::Global => {
+                let Some(h) = prefix_head else { return false };
+                if !matches!(self.ast.types.nns_view(h), Nns::Global) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Specifier => {
+                let Some(h) = prefix_head else { return false };
+                if !self.specifier_nns_head_bound(h) {
+                    return false;
+                }
+                n_prefix - 1
+            }
+            QualLink::Entry(_) => return false,
+        };
+        let bound_needed = prefix_entries + 1;
+        if bound_needed > n_entries {
+            return false;
+        }
+        // `entries` is ordered right-to-left, so the leftmost `bound_needed`
+        // entries are the `prefix_entries` components to the left of the
+        // failing template-id plus that failing template-id itself.
+        entries[n_entries - bound_needed..n_entries].iter().all(|slot| {
+            let q = refs.get(slot.expect("populated entry"));
+            q.entity.is_some() && q.flags & REF_DEPENDENT == 0
+        })
+    }
+
+    /// True when `nns` is the leftmost component of a nested-name-specifier
+    /// whose head is a `QualLink::Specifier` (`decltype(...)::` or splice)
+    /// that already resolved to a non-dependent scope at definition time
+    /// (WP-5007).
+    fn specifier_nns_head_bound(&self, nns: NnsId) -> bool {
+        let types = &self.ast.types;
+        let unresolvable = TypeFlags::DEPENDENT_INSTANTIATION
+            | TypeFlags::UNEXPANDED_PACK
+            | TypeFlags::CONTAINS_ERROR
+            | TypeFlags::UNDEDUCED;
+        if types.nns_flags(nns).intersects(unresolvable) {
+            return false;
+        }
+        match types.nns_view(nns) {
+            Nns::Type { prefix: None, ty, .. } => {
+                !types.flags(ty.ty()).intersects(unresolvable)
+                    && (types.as_record(ty).is_some() || types.as_enum(ty).is_some())
+            }
+            Nns::Namespace { prefix: None, .. } | Nns::NamespaceAlias { prefix: None, .. } => true,
+            _ => false,
         }
     }
 
@@ -1040,7 +1139,7 @@ impl Sema<'_, '_> {
     /// subscript `operator[]`) are excluded, as is a failure inside a SFINAE
     /// context (§18.9.3).
     fn maybe_note_expr_spec_miss(&mut self, pattern: ExprId, rebuilt: Option<ExprId>) {
-        if !self.ast.written_refs.records_pattern_nodes() {
+        if !self.ast.written_refs.records_pattern_nodes() || self.key_scopes.image_builds != 0 {
             return;
         }
         let n = *self.ast.exprs.get(pattern);
@@ -1364,7 +1463,10 @@ impl Sema<'_, '_> {
         use kiln_ast::templates::SpecKind;
         use kiln_ast::written_refs::Unrecorded;
 
-        let Some(caller) = self.deduction_caller_mark() else { return };
+        let caller = self.deduction_caller_mark();
+        if caller.is_none() && !self.has_inst_caller_target() {
+            return;
+        }
         let Some((_, info)) = self.ast.spec_info(spec) else { return };
         let ast = &self.ast;
         let refs = &ast.written_refs;
@@ -1425,7 +1527,7 @@ impl Sema<'_, '_> {
             }
         }
         for partial in keys {
-            self.note_partial_attempt_edge(Some(caller), partial, canonical);
+            self.note_partial_attempt_edge(caller, partial, canonical);
         }
         if may_have_missed {
             self.note_cached_deduction_miss(caller);
@@ -2655,26 +2757,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records that pattern entry `w` named `entity` (found as `found`)
-    /// for `keys`.
-    fn push_written_spec(
+    fn spec_routes_for_entity(
         &mut self,
         w: WrittenRefId,
-        keys: RowKeys,
+        r: &kiln_ast::written_refs::WrittenRef,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         naming_class: Option<DeclId>,
-    ) -> WrittenPush {
-        let r = *self.ast.written_refs.get(w);
+    ) -> Option<RouteSetId> {
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
         let routes = match naming_class {
-            Some(class) => self.specifier_member_pattern_routes(&r, class, entity, found),
+            Some(class) => self.specifier_member_pattern_routes(r, class, entity, found),
             None => self.qualified_pattern_routes(w, entity),
         };
-        let routes = routes.or_else(|| {
+        routes.or_else(|| {
             entity.and_then(|d| {
-                if let Some(name) = self.unqualified_function_name(&r, d) {
+                if let Some(name) = self.unqualified_function_name(r, d) {
                     Some(self.pattern_function_name_routes(w, self.winner_lookup_key(d), name))
                 } else if r.role == RefRole::Expr
                     && r.qualifier.link() == QualLink::None
@@ -2691,7 +2790,290 @@ impl Sema<'_, '_> {
                     None
                 }
             })
+        })
+    }
+
+    /// Finds the pattern `WrittenRefId` for an early-resolved template-id
+    /// expression `early` (with early target `old`), using the O(1) cache in
+    /// `written_walk_prov.early_tid_entries` before scanning `entries`.
+    fn pattern_written_ref_for_early_tid(
+        &mut self,
+        early: ExprId,
+        old: DeclId,
+    ) -> Option<WrittenRefId> {
+        let id = self.cached_primary_written_ref_for_early_tid(early, old, true)?;
+        (self.ast.written_refs.get(id).entity == Some(old)).then_some(id)
+    }
+
+    fn apply_pattern_udir_to_push(&mut self, w: WrittenRefId, target: DeclId, p: &mut WrittenPush) {
+        let udir_key = self.ast.first(self.ast.strip_shadow(target));
+        let Some(ud) = self.ast.written_refs.pattern_udir(w, udir_key) else {
+            return;
+        };
+        if let Some(old_id) = p.spec
+            && old_id.index() < self.ast.written_refs.spec_len_raw()
+        {
+            let new_id = self.ast.written_refs.update_spec(old_id, |row| {
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = Some(ud);
+                }
+            });
+            self.rekey_scope_twin(old_id, new_id);
+            self.capture_written_memo_row(new_id);
+            p.spec = Some(new_id);
+        }
+        if let Some((k, i)) = p.key {
+            let _ = self.key_scope_update(k, i, |row| {
+                if matches!(
+                    row.how,
+                    RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                ) {
+                    row.udir = Some(ud);
+                }
+            });
+        }
+    }
+
+    /// Marks the pattern `WrittenRef` entry of an early-resolved function
+    /// template-id default argument `expr` as `REF_DEPENDENT` when attached to
+    /// a dependent-typed non-type template parameter, so its per-instantiation
+    /// `SubstRef` rows satisfy PCH/BMI key invariants (WP-5027).
+    pub(crate) fn mark_retargetable_default_dependent(&mut self, expr: ExprId) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let early = self.addr_operand(expr);
+        let Target::Decl(old, _) = self.written_target(early) else {
+            return;
+        };
+        if let Some(w) = self.pattern_written_ref_for_early_tid(early, old) {
+            self.ast.written_refs.mark_entry_dependent(w);
+        }
+    }
+
+    /// Re-arms `spec_pending` for a substituted `UnresolvedLookupExpr` default
+    /// argument of an instantiated member template parameter `p` (whose
+    /// enclosing class template specialization was instantiated in a PCH
+    /// prefix or imported BMI, where transient `spec_pending` is not carried,
+    /// WP-5037). Returns `Some(sub_ule)` when it armed `spec_pending` so the
+    /// caller can clean up any unconsumed entry on failure.
+    pub(crate) fn rearm_carried_member_default_spec(
+        &mut self,
+        tmpl: DeclId,
+        p: DeclId,
+        orig_p: DeclId,
+        expr: ExprId,
+    ) -> Option<ExprId> {
+        if !self.records_written_refs() || orig_p == p {
+            return None;
+        }
+        let sub_ule = self.addr_operand(expr);
+        if self.ast.exprs.get(sub_ule).kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        if self.ast.written_refs.pending_for(sub_ule).is_some()
+            || self.ast.written_refs.pattern_entry(PatternNode::Expr(sub_ule)).is_some()
+            || self.ast.written_refs.is_spec_pending(sub_ule)
+        {
+            return None;
+        }
+        let kiln_ast::types::ArgView::Expr { expr: pat_expr, .. } =
+            self.ast.templates.defaults.get(orig_p)?.view()
+        else {
+            return None;
+        };
+        let pat_ule = self.addr_operand(pat_expr);
+        let w = self.ast.written_refs.pattern_entry(PatternNode::Expr(pat_ule))?;
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            return None;
+        }
+        let owner = self.ast.written_refs.member_default_spec_owner(p).or_else(|| {
+            let idx = self.ast.template_parm(p)?.index;
+            let first_t = self.ast.first(tmpl);
+            self.ast.redecls_of(first_t).find_map(|r| {
+                let info = self.ast.template_info(r)?;
+                let plist = self.ast.templates.param_list(info.params);
+                let rp = self.ast.lists.iter::<DeclId>(plist.params).nth(idx as usize)?;
+                self.ast.written_refs.member_default_spec_owner(rp)
+            })
+        })?;
+        self.ast.written_refs.defer_spec_outcome(sub_ule, w, PendingSpec::Row(owner, None));
+        Some(sub_ule)
+    }
+
+    /// Records the specialization and keyed rows for a deferred
+    /// `UnresolvedLookupExpr` multi-template function template-id default
+    /// argument (`ule`) whose parameter type is dependent once `[over.over]`
+    /// resolves it to `(d, found)` for a concrete specialization (WP-5035).
+    pub(crate) fn note_retargetable_default_resolved(
+        &mut self,
+        ule: ExprId,
+        d: DeclId,
+        found: Option<DeclId>,
+        naming: Option<DeclId>,
+    ) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(ule)) else {
+            return;
+        };
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(ule)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = naming.or_else(|| {
+            self.ast.templates.expr_nns.get(ule).copied().and_then(|n| self.written_nns_class(n))
         });
+        let found = found.filter(|&f| f != d);
+        let mut p = self.push_written_spec(w, keys, Some(d), found, naming_class);
+        self.apply_pattern_udir_to_push(w, found.unwrap_or(d), &mut p);
+    }
+
+    /// Records the specialization and keyed rows for a non-dependent
+    /// early-resolved template-id default argument (`expr`) whose parameter
+    /// type is dependent when `[over.over]` kept the early specialization
+    /// without retargeting (WP-5027).
+    pub(crate) fn note_retargetable_default_spec(&mut self, expr: ExprId) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let early = self.addr_operand(expr);
+        let Target::Decl(old, found) = self.written_target(early) else {
+            return;
+        };
+        let Some(w) = self.pattern_written_ref_for_early_tid(early, old) else {
+            return;
+        };
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(early)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = self
+            .ast
+            .exprs
+            .decl_ref_extra(early)
+            .and_then(|x| x.qualifier)
+            .and_then(|n| self.written_nns_class(n));
+        let old_found = found.filter(|&f| f != old);
+        let mut p = self.push_written_spec(w, keys, Some(old), old_found, naming_class);
+        self.apply_pattern_udir_to_push(w, old_found.unwrap_or(old), &mut p);
+    }
+
+    /// Updates the specialization and keyed rows recorded for early-resolved
+    /// template-id `early` when [`Self::retarget_template_id`] resolves it
+    /// against its target type to `to` during instantiation (WP-4964, WP-5027).
+    pub(crate) fn repoint_written_spec(&mut self, early: ExprId, to: ExprId) {
+        let early_peeled = self.written_target_peeled(early);
+        let to_operand = self.addr_operand(to);
+        let Target::Decl(new, found) = self.written_target(to_operand) else {
+            return;
+        };
+        let new_found = found.filter(|&f| f != new);
+        if let Some((w, mut p, naming_class)) =
+            self.written_walk_prov.spec_repoints.remove(&early_peeled)
+        {
+            let r = *self.ast.written_refs.get(w);
+            let new_routes = self.spec_routes_for_entity(w, &r, Some(new), new_found, naming_class);
+            let udir_key = self.ast.first(self.ast.strip_shadow(new_found.unwrap_or(new)));
+            let new_udir = self.ast.written_refs.pattern_udir(w, udir_key);
+            if let Some(old_id) = p.spec
+                && old_id.index() < self.ast.written_refs.spec_len_raw()
+            {
+                let new_id = self.ast.written_refs.update_spec(old_id, |row| {
+                    row.entity = Some(new);
+                    row.found = new_found;
+                    row.routes = new_routes;
+                    if matches!(
+                        row.how,
+                        RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                    ) {
+                        row.udir = new_udir;
+                    }
+                });
+                self.rekey_scope_twin(old_id, new_id);
+                self.capture_written_memo_row(new_id);
+                p.spec = Some(new_id);
+            }
+            if let Some((k, i)) = p.key {
+                let _ = self.key_scope_update(k, i, |row| {
+                    row.entity = Some(new);
+                    row.found = new_found;
+                    row.routes = new_routes;
+                    if matches!(
+                        row.how,
+                        RefLookup::Unqualified | RefLookup::Both | RefLookup::Qualified
+                    ) {
+                        row.udir = new_udir;
+                    }
+                });
+            }
+            let to_peeled = self.written_target_peeled(to_operand);
+            if self.ovl.template_id_refs.contains_key(&to_peeled) {
+                self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));
+            }
+            return;
+        }
+        // A shared non-dependent early-resolved template-id inside a template
+        // body retargeted by a dependent target type (e.g. a dependent NTTP
+        // argument or variable initializer) has no prior `spec_repoints` row;
+        // record the specialization / keyed row now when it differs (WP-5027).
+        let Target::Decl(old, _) = self.written_target(early) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        let Some(w) = self.pattern_written_ref_for_early_tid(early, old) else {
+            return;
+        };
+        if let Some(cap) = self.nttp_resolve.capture.last_mut()
+            && self.inst.stack.len() == cap.inst_depth
+        {
+            cap.retargeted_spec = true;
+        }
+        let mut keys = self.written_row_keys(w, Some(PatternNode::Expr(early)));
+        if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
+            keys.key = None;
+        }
+        if keys.spec.is_none() && keys.key.is_none() {
+            return;
+        }
+        let naming_class = self
+            .ast
+            .exprs
+            .decl_ref_extra(early)
+            .and_then(|x| x.qualifier)
+            .and_then(|n| self.written_nns_class(n));
+        let mut p = self.push_written_spec(w, keys, Some(new), new_found, naming_class);
+        self.apply_pattern_udir_to_push(w, new_found.unwrap_or(new), &mut p);
+        let to_peeled = self.written_target_peeled(to_operand);
+        if self.ovl.template_id_refs.contains_key(&to_peeled) {
+            self.written_walk_prov.spec_repoints.insert(to_peeled, (w, p, naming_class));
+        }
+    }
+
+    /// Records that pattern entry `w` named `entity` (found as `found`)
+    /// for `keys`.
+    fn push_written_spec(
+        &mut self,
+        w: WrittenRefId,
+        keys: RowKeys,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        naming_class: Option<DeclId>,
+    ) -> WrittenPush {
+        let r = *self.ast.written_refs.get(w);
+        let routes = self.spec_routes_for_entity(w, &r, entity, found, naming_class);
         self.push_written_spec_with(w, keys, entity, found, 0, None, naming_class, None, routes)
     }
 
@@ -2874,11 +3256,14 @@ impl Sema<'_, '_> {
         self.note_written_spec_still_dependent_nns(w, key, nns);
     }
 
-    /// Walks `(w.qualifier, nns)` from right to left, skipping components that
-    /// remain dependent, and records each dependent qualifier component whose
-    /// substituted NNS component bound during this step: marks it as a reached
-    /// attempt lookup (fail-closed if no key records it) and pushes its keyed
-    /// row when `key` is recording.
+    /// Walks `(w.qualifier, nns)` from right to left and records each dependent
+    /// qualifier component during a still-dependent carry:
+    /// - if the substituted NNS component bound during this step, marks it as a
+    ///   reached attempt lookup (fail-closed if no key records it) and pushes
+    ///   its concrete keyed row when `key` is recording;
+    /// - if the substituted NNS component remains dependent, pushes a
+    ///   `SUBST_DEPENDENT` keyed row when `key` is recording (spec/ast.md
+    ///   §18.14.2, WP-4843).
     pub(crate) fn note_written_spec_still_dependent_nns(
         &mut self,
         w: WrittenRefId,
@@ -2909,16 +3294,25 @@ impl Sema<'_, '_> {
                     Nns::Identifier { .. } | Nns::Splice(_) => None,
                     Nns::Global => Some((None, None)),
                 };
-                if let Some((entity, found)) = bound
-                    && (!relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity)
-                {
-                    self.note_attempted_written_lookup(qid);
-                    self.note_verifier_carried_bound_qual(qid);
-                    if let Some(k) = key {
-                        let qual_keys =
-                            RowKeys { spec: None, key: Some(k), miss: None, template_kind: None };
-                        self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
+                if let Some((entity, found)) = bound {
+                    if !relooked || q.flags & REF_DEPENDENT != 0 || entity != q.entity {
+                        self.note_attempted_written_lookup(qid);
+                        self.note_verifier_carried_bound_qual(qid);
+                        if let Some(k) = key {
+                            let qual_keys = RowKeys {
+                                spec: None,
+                                key: Some(k),
+                                miss: None,
+                                template_kind: None,
+                            };
+                            self.push_written_spec(qid, qual_keys, entity, found, prefix_cls);
+                        }
                     }
+                } else if q.entity.is_none()
+                    && q.flags & REF_DEPENDENT != 0
+                    && let Some(k) = key
+                {
+                    self.push_keyed_still_dependent(qid, k);
                 }
             }
             link = q.qualifier;

@@ -12775,12 +12775,19 @@ impl Sema<'_, '_> {
         {
             let standalone =
                 use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
+            let is_explicit_inst = use_ == TagUse::Declaration
+                && self.at_explicit_head()
+                && self.has_explicit_inst_head();
+            if !is_explicit_inst
+                && let Some((_, at)) = name
+                && self.nns_starts_with_decltype(q.nns)
+            {
+                self.error(DiagId::sema_decltype_in_declarator, at);
+            }
             let template =
                 (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
                     .then_some(DeclKind::ClassTemplate);
-            if !(use_ == TagUse::Declaration
-                && self.at_explicit_head()
-                && self.has_explicit_inst_head())
+            if !is_explicit_inst
                 && let Some((n, at)) = name
                 && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
             {
@@ -13023,7 +13030,14 @@ impl Sema<'_, '_> {
                     // (Not marked referenced: clang `ActOnTag` marks no
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
-                    self.diagnose_type_name_use(p, nloc);
+                    // In clang < 22, elaborated-type-specifier tag lookup
+                    // resolves injected-class-names (own, enclosing, inherited,
+                    // or class-qualified) to the attribute-less implicit record
+                    // and emits no availability diagnostic; clang 22 diagnoses
+                    // the class itself.
+                    let injected = self.clang_compat < 22
+                        && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
                     return p;
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {

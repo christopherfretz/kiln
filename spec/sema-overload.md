@@ -594,12 +594,22 @@ line the class's lookup table gives declaration order. Tests:
 `over.over/implicit-member-note-order.cpp`,
 `tests/codegen/implicit_member_template_address.cpp`, and
 `over.over/implicit-member-static-target.cpp` (libc++ 22 `<format>`
-`__allocating_buffer` passing `__prepare_write` to its base).
+`__allocating_buffer` passing `__prepare_write` to its base), and
+`over.over/class-template-member-template-id-retarget-run.cpp` (WP-4971: a
+non-`&` member template-id whose sole explicit-argument specialization is a
+non-static member beside a static member function template in the same set is
+left as an `UnresolvedLookupExpr` rather than collapsing early to a bound
+member, so `[over.over]/1` can select the static template against a
+pointer-to-function target without capturing `this`).
 
-A function template-id with no call and no target (`&f<2>`, `auto e =
-f<6>`) is resolved at once (`resolve_single_template_id`, [over.over]/3 via
-[temp.arg.explicit]/4), but clang keeps it an overload set until its use, so
-a deleted specialization is not diagnosed at its name (WP-373): it is
+A non-dependent function template-id with no call and no target (`&f<2>`,
+`auto e = f<6>`) is resolved early (`resolve_single_template_id`,
+[over.over]/3 via [temp.arg.explicit]/4) unless it is kept as an
+`UnresolvedLookupExpr` (type-dependent per [temp.dep.expr]/3, a default
+lambda argument, an undeduced placeholder return type, or a non-`&`
+non-static member beside a static member template in the same overload set;
+WP-4971). Because clang keeps it an overload set until its use, a deleted
+specialization is not diagnosed at its name (WP-373): it is
 pending (`defer_deleted_template_id`, qualified or not), widened by each
 enclosing parenthesis (`act_on_paren`) and `&` (`act_on_unary`) to start at
 their location, then reported at the end of the full-expression as "attempt
@@ -1830,11 +1840,46 @@ Where the code differs from (or details) the design above:
   target type prints clang's `address of overloaded function ... does
   not match required type` with the deduction notes.
 - Address of a function template ([temp.deduct.funcaddr]):
-  - `resolve_single_template_id` resolves `&f<int>` when exactly one
-    template accepts the explicit args. The parser calls it for a
+  - `resolve_single_template_id` resolves a non-dependent `&f<int>` when
+    exactly one template accepts the explicit args. The parser calls it for a
     template-id not followed by `(`; template instantiation calls it again
-    for an uncalled template-id whose arguments were dependent
-    (`auto *p = &f<T>;`, [over.over]/3, [temp.arg.explicit]/4; WP-276).
+    for an uncalled template-id once its arguments and enclosing class are
+    substituted (`auto *p = &f<T>;`, [over.over]/3, [temp.arg.explicit]/4;
+    WP-276). Under [temp.param]/13 and [over.over]/1 (WP-5035),
+    `resolve_single_template_id` also leaves a multi-template function
+    template-id (`ule_has_multiple_function_templates`) unresolved as its
+    written `UnresolvedLookupExpr` while parsing a non-type template parameter
+    default argument (`TemplateState::nttp_default_parse`, set in
+    `parse_non_type_param`) or substituting a member template's parameter
+    defaults (`TemplateState::member_head_default`), keeping
+    `TemplateTables::defaults`, `-fdump-ast`, PCH, and BMI independent of use
+    order and written-reference flags; each use converts the stored
+    `UnresolvedLookupExpr` against its target parameter type under
+    `[over.over]/1`, while single-template defaults (`single_f<int>`) still
+    resolve early as before (tests:
+    `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
+    `wp5035_unused_nttp_default_and_temp_param_13_control`,
+    `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`). Under [temp.dep.expr]/3 and [over.over]/1, /3 (WP-4971),
+    `resolve_single_template_id` leaves a type-dependent
+    `UnresolvedLookupExpr` (`QualType::DEPENDENT`, e.g. `m<int>` or
+    `&D::m<int>` naming member function templates of a class template
+    pattern) unresolved until instantiation whenever instantiation or target
+    deduction can still select a different overload (multiple candidates, a
+    static member template, or the operand of unary `&`), while still
+    resolving a sole non-static member template-id not under `&` at
+    definition time so invalid uncalled or no-object uses diagnose there
+    (`dcl.spec.auto/member-template-id-in-template-body.cpp`);
+    `Substituter::qualified_callee`
+    preserves `overload_set_is_dependent` across partial substitution so
+    all member template overloads remain available for target deduction and
+    `[over.over]` retargeting at instantiation. Likewise, in both class
+    templates (after instantiation) and non-template classes, a non-`&`
+    member template-id whose sole explicit-argument specialization is a
+    non-static member (`is_class_member_ref`) is rolled back and kept as an
+    `UnresolvedLookupExpr` when the overload set also contains a static
+    member function template, avoiding premature bound-member rewriting
+    (`this->m<...>`) before `[over.over]/1` can select the static template.
+    Test: `tests/conformance/over.over/class-template-member-template-id-retarget-run.cpp`.
     The same holds for a member template-id of a dependent class
     (`return D<I>::template f<F>;`, a `DependentScopeDeclRefExpr`): once
     substituted it is formed as the parser forms `C::f<A>` (every
@@ -1887,11 +1932,20 @@ Where the code differs from (or details) the design above:
       clang's "no overload of 't' matching 'T' for 1st argument"
       (`bad_conversion_detail` with the argument expression).
   - A function template-id resolved early to its one specialization
-    (`resolve_single_template_id`, the parser's template-id not followed
-    by `(`) is recorded in `ovl.template_id_refs` (the `DeclRefExpr` to
-    its `UnresolvedLookupExpr`); `overload_set_of` sees through it, so
+    (`resolve_single_template_id`, the parser's non-dependent template-id not
+    followed by `(`) is recorded in `ovl.template_id_refs` (the `DeclRefExpr`
+    to its `UnresolvedLookupExpr`); `overload_set_of` sees through it, so
     `o(&t<int>)` and `p = t<long>` read as overload sets in those two
-    diagnostics, as in clang. PCH snapshots carry `ovl.template_id_refs`
+    diagnostics, as in clang. When `Substituter::subst_decl_ref_expr`
+    rebuilds an early-resolved qualified member template-id with a
+    substituted qualifier (e.g. `&ProtDer::pmf<int>` naming an inherited
+    non-dependent base's member templates through a dependent derived class;
+    WP-4971), it rebuilds the backing `UnresolvedLookupExpr` via
+    `rebuild_unresolved_lookup` with the substituted qualifier and
+    instantiated naming class and inserts the rebuilt node into
+    `ovl.template_id_refs`, so `[over.over]/1` retargeting still sees the
+    full overload set (`tests/conformance/over.over/class-template-member-template-id-retarget-run.cpp`).
+    PCH snapshots carry `ovl.template_id_refs`
     automatically; native module declaration images carry it per node via
     `COLD_TEMPLATE_ID_REF` (bit 24, `F::E`, resolved `DeclRefExpr` /
     `MemberExpr` only; `IMAGE_VERSION = 183`, spec/modules.md §11.11,
@@ -1944,12 +1998,15 @@ Where the code differs from (or details) the design above:
     `check_noexcept_expr`, array designators) isolate outer uses via
     `setting_aside_uses_outside`, so trials can neither consume nor leak
     provisional entries while real unevaluated operands (`sizeof`, `decltype`,
-    `noexcept`, `typeid`) still never queue or instantiate. Inside an
-    uninstantiated template definition, skipping eager `note_immediate_ref`
-    for provisional template-ids leaves taking `&c<int>` of a `consteval`
-    template undiagnosed until instantiation (conforming IFNDR under
-    [temp.res.general]/6; clang diagnoses eagerly; pinned by
-    `tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`).
+    `noexcept`, `typeid`) still never queue or instantiate. Inside a template
+    definition (`in_template()`), provisional entries are tagged
+    `in_template: true`: committing one at a concrete non-dependent use point
+    checks immediate escalation and records an immediate-function reference
+    (without marking non-immediate functions odr-used), while entries left
+    uncommitted by dependent contexts are dropped at full-expression end to
+    wait for instantiation, matching clang 19/22
+    (`tests/conformance/over.over/template-id-consteval-uninstantiated-template-kiln.cpp`,
+    `tests/conformance/temp.arg.nontype/immediate-function-arg-in-template-rejected.cpp`).
   - [temp.deduct.funcaddr]/2, [dcl.spec.auto] (WP-4841): when
     `resolve_single_template_id` finds a sole specialization whose return
     type still contains an undeduced placeholder (`auto`, `decltype(auto)`,

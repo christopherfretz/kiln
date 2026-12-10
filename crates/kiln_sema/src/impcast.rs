@@ -604,7 +604,11 @@ impl Sema<'_, '_> {
                 None => 0,
             }
         };
-        if word_len(i) > 0 {
+        // `.*` is one punctuator, not a `.` starting a number (WP-4973: a
+        // dependent `t.*m` was measured as `.`).
+        if text.get(start..start + 2) == Some(b".*") {
+            i += 2;
+        } else if word_len(i) > 0 {
             while let Some(&c) = text.get(i) {
                 // An exponent sign continues a number (`1.5e+3`).
                 let exp_sign = (c == b'+' || c == b'-')
@@ -628,13 +632,21 @@ impl Sema<'_, '_> {
             // the parser split off a `>>` or `>>=` closing a template
             // argument list was measured above (clang measures the split
             // token).
-            const PUNCT: [&[u8]; 24] = [
-                b"<=>", b"<<=", b">>=", b"->*", b"::", b"->", b"++", b"--", b"<<", b">>", b"<=",
-                b">=", b"==", b"!=", b"&&", b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"&=", b"|=",
-                b"^=",
+            // The digraphs are punctuators too ([lex.digraph]; WP-4973:
+            // `v<:i:>` was measured as `<`), except `<:` in `<::` not
+            // followed by `:` or `>`, which is `<` and `::`
+            // ([lex.pptoken]/3.2).
+            const PUNCT: [&[u8]; 30] = [
+                b"%:%:", b"<=>", b"<<=", b">>=", b"->*", b"::", b"->", b"++", b"--", b"<<", b">>",
+                b"<=", b">=", b"==", b"!=", b"&&", b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"&=",
+                b"|=", b"^=", b"<:", b":>", b"<%", b"%>", b"%:",
             ];
             let rest = text.get(i..).unwrap_or_default();
-            i += PUNCT.iter().find(|p| rest.starts_with(p)).map_or(1, |p| p.len());
+            let less_colons = rest.starts_with(b"<::") && !matches!(rest.get(3), Some(b':' | b'>'));
+            i += match PUNCT.iter().find(|p| rest.starts_with(p)) {
+                Some(p) if !less_colons => p.len(),
+                _ => 1,
+            };
         }
         // A backslash in the token, a universal-character-name (`\u00e9`,
         // `\U`, `\N{...}`) or a line splice (`a\<newline>b`), is measured
@@ -720,5 +732,37 @@ mod tests {
         s.note_split_greater(sm.loc(file, 3));
         assert_eq!(len(&s, 2), 1, "split first '>'");
         assert_eq!(len(&s, 3), 1, "split second '>'");
+    }
+
+    /// [lex.operators], [lex.digraph]: `.*` and the digraphs are one
+    /// token each; `<::` not followed by `:` or `>` is `<` then `::`
+    /// ([lex.pptoken]/3.2). A late entry falls back to this measure
+    /// (WP-4973).
+    #[test]
+    fn token_end_measures_member_pointer_access_and_digraphs() {
+        let src = "t.*m v<:i:> <%x%> %:%: %: a<::b c<:::d e<::>f .5 ...";
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+        let s = Sema::for_target(ast, &diags, target);
+        let len = |at: usize| {
+            let end = s.token_end(sm.loc(file, at as u32)).expect("measurable");
+            sm.offset_of(end).expect("file location").1 as usize - at
+        };
+        let at = |needle: &str| src.find(needle).expect("in the source");
+        assert_eq!(len(at(".*")), 2, ".*");
+        assert_eq!(len(at("<:i")), 2, "<:");
+        assert_eq!(len(at(":>")), 2, ":>");
+        assert_eq!(len(at("<%")), 2, "<%");
+        assert_eq!(len(at("%>")), 2, "%>");
+        assert_eq!(len(at("%:%:")), 4, "%:%:");
+        assert_eq!(len(at("%: ")), 2, "%:");
+        assert_eq!(len(at("<::b")), 1, "< of <::b");
+        assert_eq!(len(at("<:::d")), 2, "<: of <:::d");
+        assert_eq!(len(at("<::>")), 2, "<: of <::>");
+        assert_eq!(len(at(".5")), 2, ".5");
+        assert_eq!(len(at("...")), 3, "...");
     }
 }

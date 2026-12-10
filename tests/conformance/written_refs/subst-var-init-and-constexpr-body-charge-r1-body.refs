@@ -1,0 +1,298 @@
+8:20-8:21  type  'T' -> T@8:17 in=IC@9:8
+10:20-10:21  type  'T' -> T@8:17 in=IC::value@10:22
+10:30-10:31  expr  'v' -> v@8:22 in=IC::value@10:22
+16:17-16:18  type  'T' -> T@15:17 in=EI@16:8
+16:8-16:10  spec-target  'EI' -> EI@14:8 in=EI@16:8
+17:16-17:17  type  'T' -> T@15:17 in=EI::type@17:9
+20:20-20:21  type  'T' -> T@20:17 in=SameType@21:8
+24:1-24:2  type  'T' -> T@23:17 in=declval@24:5
+31:25-31:30  expr  'probe' -> (dependent) in=W::W<T>@31:3 def=2+adl
+31:25-31:30  expr  'probe' def=probe@26:6
+31:25-31:30  expr  'probe' def=probe@27:6
+31:25-31:30  expr  'probe' -> probe@26:6 spec=W<int>::W@31:3 adl-ns= routes=ord(::->probe@26:6)
+31:39-31:40  type  'T' -> T@29:17 in=W::W<T>@31:3
+31:31-31:38  expr  'declval' -> (dependent) in=W::W<T>@31:3 def=1+adl
+31:31-31:38  expr  'declval' def=declval@24:5
+31:31-31:38  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=W<int>::W@31:3 adl-ns= routes=ord(::->declval@24:5)
+36:3-36:4  type  'U' -> U@34:17 in=Wrap::x@36:5
+46:34-46:35  type  'U' -> U@45:19 in=(anonymous)@46:42
+46:32-46:33  template  'W' -> W@30:8 in=(anonymous)@46:42
+46:20-46:22  template  'EI' -> EI@14:8 in=(anonymous)@46:42
+49:42-49:43  type  'T' -> T@43:17 in=r1_noexcept_param::value@49:21
+49:37-49:41  expr  'test' -> (dependent) in=r1_noexcept_param::value@49:21 def=2
+49:37-49:41  expr  'test' def=r1_noexcept_param::test@46:15
+49:37-49:41  expr  'test' def=r1_noexcept_param::test@48:17
+49:37-49:41  expr  'test' -> r1_noexcept_param<int>::test<int>@46:15 found=r1_noexcept_param<int>::test@46:15 spec=r1_noexcept_param<int>@44:8 routes=none
+52:54-52:55  type  'T' -> T@51:17 in=u_noexcept_param@52:8
+52:36-52:53  nns  'r1_noexcept_param' -> r1_noexcept_param@44:8 in=u_noexcept_param@52:8
+52:58-52:63  expr  'value' -> (dependent) q=52:36 in=u_noexcept_param@52:8 dep-lookup=type-member
+52:58-52:63  expr  'value' -> r1_noexcept_param<int>::value@49:21 spec=u_noexcept_param<int>@52:8
+52:58-52:63  expr  'value' -> r1_noexcept_param<int>::value@49:21 key=base-clause:u_noexcept_param@52:8<int>
+52:27-52:29  base  'IC' -> IC@9:8 in=u_noexcept_param@52:8
+53:15-53:31  nns  'u_noexcept_param' -> u_noexcept_param@52:8 in=static_assert@53:1
+53:38-53:43  expr  'value' -> IC<bool, true>::value@10:22 q=53:15 in=static_assert@53:1
+59:43-59:44  type  'U' -> U@58:19 in=r1_ret_array::test@59:17
+59:41-59:42  template  'W' -> W@30:8 in=r1_ret_array::test@59:17
+62:42-62:43  type  'T' -> T@56:17 in=r1_ret_array::value@62:21
+62:37-62:41  expr  'test' -> (dependent) in=r1_ret_array::value@62:21 def=2
+62:37-62:41  expr  'test' def=r1_ret_array::test@59:17
+62:37-62:41  expr  'test' def=r1_ret_array::test@61:17
+62:37-62:41  expr  'test' -> r1_ret_array<int>::test<int>@59:17 found=r1_ret_array<int>::test@59:17 spec=r1_ret_array<int>@57:8 routes=none
+65:44-65:45  type  'T' -> T@64:17 in=u_ret_array@65:8
+65:31-65:43  nns  'r1_ret_array' -> r1_ret_array@57:8 in=u_ret_array@65:8
+65:48-65:53  expr  'value' -> (dependent) q=65:31 in=u_ret_array@65:8 dep-lookup=type-member
+65:48-65:53  expr  'value' -> r1_ret_array<int>::value@62:21 spec=u_ret_array<int>@65:8
+65:48-65:53  expr  'value' -> r1_ret_array<int>::value@62:21 key=base-clause:u_ret_array@65:8<int>
+65:22-65:24  base  'IC' -> IC@9:8 in=u_ret_array@65:8
+66:15-66:26  nns  'u_ret_array' -> u_ret_array@65:8 in=static_assert@66:1
+66:33-66:38  expr  'value' -> IC<bool, true>::value@10:22 q=66:15 in=static_assert@66:1
+71:53-71:54  type  'U' -> U@71:19 in=r1_default_targ::test@72:15
+71:51-71:52  template  'W' -> W@30:8 in=r1_default_targ::test@72:15
+71:39-71:41  nns  'EI' -> EI@14:8 in=r1_default_targ::test@72:15
+71:61-71:65  type  'type' -> (dependent) q=71:39 in=r1_default_targ::test@72:15 dep-lookup=type-member
+71:61-71:65  type  'type' -> EI<true>::type@17:9 spec=r1_default_targ<int>::test<int, void>@72:15
+75:42-75:43  type  'T' -> T@69:17 in=r1_default_targ::value@75:21
+75:37-75:41  expr  'test' -> (dependent) in=r1_default_targ::value@75:21 def=2
+75:37-75:41  expr  'test' def=r1_default_targ::test@72:15
+75:37-75:41  expr  'test' def=r1_default_targ::test@74:17
+75:37-75:41  expr  'test' -> r1_default_targ<int>::test<int, void>@72:15 found=r1_default_targ<int>::test@72:15 spec=r1_default_targ<int>@70:8 routes=none
+78:50-78:51  type  'T' -> T@77:17 in=u_default_targ@78:8
+78:34-78:49  nns  'r1_default_targ' -> r1_default_targ@70:8 in=u_default_targ@78:8
+78:54-78:59  expr  'value' -> (dependent) q=78:34 in=u_default_targ@78:8 dep-lookup=type-member
+78:54-78:59  expr  'value' -> r1_default_targ<int>::value@75:21 spec=u_default_targ<int>@78:8
+78:54-78:59  expr  'value' -> r1_default_targ<int>::value@75:21 key=base-clause:u_default_targ@78:8<int>
+78:25-78:27  base  'IC' -> IC@9:8 in=u_default_targ@78:8
+79:15-79:29  nns  'u_default_targ' -> u_default_targ@78:8 in=static_assert@79:1
+79:36-79:41  expr  'value' -> IC<bool, true>::value@10:22 q=79:15 in=static_assert@79:1
+85:25-85:26  type  'U' -> U@84:19 in=(anonymous)@85:27
+85:20-85:24  template  'Wrap' -> Wrap@35:8 in=(anonymous)@85:27
+88:42-88:43  type  'T' -> T@82:17 in=r1_by_value::value@88:21
+88:37-88:41  expr  'test' -> (dependent) in=r1_by_value::value@88:21 def=2
+88:37-88:41  expr  'test' def=r1_by_value::test@85:15
+88:37-88:41  expr  'test' def=r1_by_value::test@87:17
+88:37-88:41  expr  'test' -> r1_by_value<int>::test<int>@87:17 found=r1_by_value<int>::test@87:17 spec=r1_by_value<int>@83:8 routes=none
+91:42-91:43  type  'T' -> T@90:17 in=u_by_value@91:8
+91:30-91:41  nns  'r1_by_value' -> r1_by_value@83:8 in=u_by_value@91:8
+91:46-91:51  expr  'value' -> (dependent) q=91:30 in=u_by_value@91:8 dep-lookup=type-member
+91:46-91:51  expr  'value' -> r1_by_value<int>::value@88:21 spec=u_by_value<int>@91:8
+91:46-91:51  expr  'value' -> r1_by_value<int>::value@88:21 key=base-clause:u_by_value@91:8<int>
+91:21-91:23  base  'IC' -> IC@9:8 in=u_by_value@91:8
+92:16-92:26  nns  'u_by_value' -> u_by_value@91:8 in=static_assert@92:1
+92:33-92:38  expr  'value' -> IC<bool, false>::value@10:22 q=92:16 in=static_assert@92:1
+100:24-100:33  base  'BaseProbe' -> BaseProbe@95:8 in=r1_using_decl@100:8
+101:9-101:18  nns  'BaseProbe' -> BaseProbe@95:8 in=r1_using_decl::test@101:20 how=injected
+101:20-101:24  using-decl  'test' -> BaseProbe::test@97:15 q=101:9 in=r1_using_decl::test@101:20
+104:42-104:43  type  'T' -> T@99:17 in=r1_using_decl::value@104:21
+104:37-104:41  expr  'test' -> (dependent) in=r1_using_decl::value@104:21 def=2
+104:37-104:41  expr  'test' def=BaseProbe::test@97:15 found=r1_using_decl::test@101:20
+104:37-104:41  expr  'test' def=r1_using_decl::test@103:17
+104:37-104:41  expr  'test' -> BaseProbe::test<int>@97:15 found=r1_using_decl<int>::test@101:20 spec=r1_using_decl<int>@100:8 routes=none
+107:46-107:47  type  'T' -> T@106:17 in=u_using_decl@107:8
+107:32-107:45  nns  'r1_using_decl' -> r1_using_decl@100:8 in=u_using_decl@107:8
+107:50-107:55  expr  'value' -> (dependent) q=107:32 in=u_using_decl@107:8 dep-lookup=type-member
+107:50-107:55  expr  'value' -> r1_using_decl<int>::value@104:21 spec=u_using_decl<int>@107:8
+107:50-107:55  expr  'value' -> r1_using_decl<int>::value@104:21 key=base-clause:u_using_decl@107:8<int>
+107:23-107:25  base  'IC' -> IC@9:8 in=u_using_decl@107:8
+108:15-108:27  nns  'u_using_decl' -> u_using_decl@107:8 in=static_assert@108:1
+108:34-108:39  expr  'value' -> IC<bool, true>::value@10:22 q=108:15 in=static_assert@108:1
+114:20-114:21  type  'U' -> U@113:19 in=(anonymous)@114:23
+117:61-117:62  type  'T' -> T@111:17 in=r1_explicit_arg::value@117:21
+117:59-117:60  template  'W' -> W@30:8 in=r1_explicit_arg::value@117:21
+117:42-117:49  template  'TagBool' -> TagBool@40:8 in=r1_explicit_arg::value@117:21
+117:37-117:41  expr  'test' -> (dependent) in=r1_explicit_arg::value@117:21 def=2
+117:37-117:41  expr  'test' def=r1_explicit_arg::test@114:15
+117:37-117:41  expr  'test' def=r1_explicit_arg::test@116:17
+117:37-117:41  expr  'test' -> r1_explicit_arg<int>::test<TagBool<true>>@114:15 found=r1_explicit_arg<int>::test@114:15 spec=r1_explicit_arg<int>@112:8 routes=none
+120:50-120:51  type  'T' -> T@119:17 in=u_explicit_arg@120:8
+120:34-120:49  nns  'r1_explicit_arg' -> r1_explicit_arg@112:8 in=u_explicit_arg@120:8
+120:54-120:59  expr  'value' -> (dependent) q=120:34 in=u_explicit_arg@120:8 dep-lookup=type-member
+120:54-120:59  expr  'value' -> r1_explicit_arg<int>::value@117:21 spec=u_explicit_arg<int>@120:8
+120:54-120:59  expr  'value' -> r1_explicit_arg<int>::value@117:21 key=base-clause:u_explicit_arg@120:8<int>
+120:25-120:27  base  'IC' -> IC@9:8 in=u_explicit_arg@120:8
+121:15-121:29  nns  'u_explicit_arg' -> u_explicit_arg@120:8 in=static_assert@121:1
+121:36-121:41  expr  'value' -> IC<bool, true>::value@10:22 q=121:15 in=static_assert@121:1
+127:20-127:21  type  'U' -> U@126:19 in=(anonymous)@127:23
+134:25-134:26  type  'T' -> T@131:17 in=r1_other_class::value@133:21
+134:15-134:24  nns  'OtherHost' -> OtherHost@125:8 in=r1_other_class::value@133:21
+134:43-134:44  type  'T' -> T@131:17 in=r1_other_class::value@133:21
+134:38-134:42  expr  'test' -> (dependent) q=134:15 in=r1_other_class::value@133:21 dep-lookup=type-member
+134:38-134:42  expr  'test' -> OtherHost<int>::test<int>@127:15 found=OtherHost<int>::test@127:15 spec=r1_other_class<int>@132:8
+137:48-137:49  type  'T' -> T@136:17 in=u_other_class@137:8
+137:33-137:47  nns  'r1_other_class' -> r1_other_class@132:8 in=u_other_class@137:8
+137:52-137:57  expr  'value' -> (dependent) q=137:33 in=u_other_class@137:8 dep-lookup=type-member
+137:52-137:57  expr  'value' -> r1_other_class<int>::value@133:21 spec=u_other_class<int>@137:8
+137:52-137:57  expr  'value' -> r1_other_class<int>::value@133:21 key=base-clause:u_other_class@137:8<int>
+137:24-137:26  base  'IC' -> IC@9:8 in=u_other_class@137:8
+138:15-138:28  nns  'u_other_class' -> u_other_class@137:8 in=static_assert@138:1
+138:35-138:40  expr  'value' -> IC<bool, true>::value@10:22 q=138:15 in=static_assert@138:1
+147:42-147:43  type  'T' -> T@141:17 in=r1_declval_arg::value@147:21
+147:37-147:41  expr  'test' -> (dependent) in=r1_declval_arg::value@147:21 def=2
+147:37-147:41  expr  'test' def=r1_declval_arg::test@144:15
+147:37-147:41  expr  'test' def=r1_declval_arg::test@146:17
+147:37-147:41  expr  'test' -> r1_declval_arg<int>::test<int>@144:15 found=r1_declval_arg<int>::test@144:15 spec=r1_declval_arg<int>@142:8 routes=none
+147:53-147:54  type  'T' -> T@141:17 in=r1_declval_arg::value@147:21
+147:45-147:52  expr  'declval' -> (dependent) in=r1_declval_arg::value@147:21 def=1+adl
+147:45-147:52  expr  'declval' def=declval@24:5
+147:45-147:52  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=r1_declval_arg<int>@142:8 adl-ns= routes=ord(::->declval@24:5)
+150:48-150:49  type  'T' -> T@149:17 in=u_declval_arg@150:8
+150:33-150:47  nns  'r1_declval_arg' -> r1_declval_arg@142:8 in=u_declval_arg@150:8
+150:52-150:57  expr  'value' -> (dependent) q=150:33 in=u_declval_arg@150:8 dep-lookup=type-member
+150:52-150:57  expr  'value' -> r1_declval_arg<int>::value@147:21 spec=u_declval_arg<int>@150:8
+150:52-150:57  expr  'value' -> r1_declval_arg<int>::value@147:21 key=base-clause:u_declval_arg@150:8<int>
+150:24-150:26  base  'IC' -> IC@9:8 in=u_declval_arg@150:8
+151:15-151:28  nns  'u_declval_arg' -> u_declval_arg@150:8 in=static_assert@151:1
+151:35-151:40  expr  'value' -> IC<bool, true>::value@10:22 q=151:15 in=static_assert@151:1
+157:35-157:36  type  'T' -> T@155:17 in=DepStaticFn::f@157:15
+162:51-162:52  nns  'U' -> U@161:19 in=(anonymous)@162:58
+162:54-162:55  expr  'f' -> (dependent) q=162:51 in=(anonymous)@162:58 dep-lookup=type-member
+162:54-162:55  expr  'f' -> DepStaticFn<int>::f@157:15 spec=r1_dep_exc_addr<int>::test<DepStaticFn<int>>@162:15
+162:54-162:55  expr  'f' -> DepStaticFn<char>::f@157:15 key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 failed
+162:50-162:51  operator  '&' -> (dependent) in=(anonymous)@162:58 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+162:50-162:51  operator  '&' -> (builtin) spec=r1_dep_exc_addr<int>::test<DepStaticFn<int>>@162:15 how=builtin routes=none
+162:50-162:51  operator  '&' -> (builtin) key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 how=builtin routes=none failed
+162:20-162:28  template  'SameType' -> SameType@21:8 in=(anonymous)@162:58
+165:54-165:55  type  'T' -> T@159:17 in=r1_dep_exc_addr::value@165:21
+165:42-165:53  template  'DepStaticFn' -> DepStaticFn@156:8 in=r1_dep_exc_addr::value@165:21
+165:37-165:41  expr  'test' -> (dependent) in=r1_dep_exc_addr::value@165:21 def=2
+165:37-165:41  expr  'test' def=r1_dep_exc_addr::test@162:15
+165:37-165:41  expr  'test' def=r1_dep_exc_addr::test@164:17
+165:37-165:41  expr  'test' -> r1_dep_exc_addr<char>::test<DepStaticFn<char>>@164:17 found=r1_dep_exc_addr<char>::test@164:17 spec=r1_dep_exc_addr<char>@160:8 routes=none
+165:37-165:41  expr  'test' -> r1_dep_exc_addr<int>::test<DepStaticFn<int>>@162:15 found=r1_dep_exc_addr<int>::test@162:15 spec=r1_dep_exc_addr<int>@160:8 routes=none
+168:50-168:51  type  'T' -> T@167:17 in=u_dep_exc_addr@168:8
+168:34-168:49  nns  'r1_dep_exc_addr' -> r1_dep_exc_addr@160:8 in=u_dep_exc_addr@168:8
+168:54-168:59  expr  'value' -> (dependent) q=168:34 in=u_dep_exc_addr@168:8 dep-lookup=type-member
+168:54-168:59  expr  'value' -> r1_dep_exc_addr<char>::value@165:21 spec=u_dep_exc_addr<char>@168:8
+168:54-168:59  expr  'value' -> r1_dep_exc_addr<int>::value@165:21 spec=u_dep_exc_addr<int>@168:8
+168:54-168:59  expr  'value' -> r1_dep_exc_addr<char>::value@165:21 key=base-clause:u_dep_exc_addr@168:8<char>
+168:54-168:59  expr  'value' -> r1_dep_exc_addr<int>::value@165:21 key=base-clause:u_dep_exc_addr@168:8<int>
+168:25-168:27  base  'IC' -> IC@9:8 in=u_dep_exc_addr@168:8
+169:15-169:29  nns  'u_dep_exc_addr' -> u_dep_exc_addr@168:8 in=static_assert@169:1
+169:36-169:41  expr  'value' -> IC<bool, true>::value@10:22 q=169:15 in=static_assert@169:1
+170:16-170:30  nns  'u_dep_exc_addr' -> u_dep_exc_addr@168:8 in=static_assert@170:1
+170:38-170:43  expr  'value' -> IC<bool, false>::value@10:22 q=170:16 in=static_assert@170:1
+176:29-176:34  expr  'probe' -> (dependent) in=(anonymous)@176:54 def=2+adl
+176:29-176:34  expr  'probe' def=probe@26:6
+176:29-176:34  expr  'probe' def=probe@27:6
+176:29-176:34  expr  'probe' -> probe@26:6 spec=r1_decltype_probe<int>::test<int>@176:15 adl-ns= routes=ord(::->probe@26:6)
+176:43-176:44  type  'U' -> U@175:19 in=(anonymous)@176:54
+176:35-176:42  expr  'declval' -> (dependent) in=(anonymous)@176:54 def=1+adl
+176:35-176:42  expr  'declval' def=declval@24:5
+176:35-176:42  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=r1_decltype_probe<int>::test<int>@176:15 adl-ns= routes=ord(::->declval@24:5)
+176:48-176:49  operator  ',' -> (dependent) in=(anonymous)@176:54 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+176:48-176:49  operator  ',' -> (builtin) spec=r1_decltype_probe<int>::test<int>@176:15 how=builtin routes=none
+179:42-179:43  type  'T' -> T@173:17 in=r1_decltype_probe::value@179:21
+179:37-179:41  expr  'test' -> (dependent) in=r1_decltype_probe::value@179:21 def=2
+179:37-179:41  expr  'test' def=r1_decltype_probe::test@176:15
+179:37-179:41  expr  'test' def=r1_decltype_probe::test@178:17
+179:37-179:41  expr  'test' -> r1_decltype_probe<int>::test<int>@176:15 found=r1_decltype_probe<int>::test@176:15 spec=r1_decltype_probe<int>@174:8 routes=none
+182:54-182:55  type  'T' -> T@181:17 in=u_decltype_probe@182:8
+182:36-182:53  nns  'r1_decltype_probe' -> r1_decltype_probe@174:8 in=u_decltype_probe@182:8
+182:58-182:63  expr  'value' -> (dependent) q=182:36 in=u_decltype_probe@182:8 dep-lookup=type-member
+182:58-182:63  expr  'value' -> r1_decltype_probe<int>::value@179:21 spec=u_decltype_probe<int>@182:8
+182:58-182:63  expr  'value' -> r1_decltype_probe<int>::value@179:21 key=base-clause:u_decltype_probe@182:8<int>
+182:27-182:29  base  'IC' -> IC@9:8 in=u_decltype_probe@182:8
+183:15-183:31  nns  'u_decltype_probe' -> u_decltype_probe@182:8 in=static_assert@183:1
+183:38-183:43  expr  'value' -> IC<bool, true>::value@10:22 q=183:15 in=static_assert@183:1
+192:27-192:29  type  'Fn' -> Fn@189:17 in=ce_two_stmts@190:16
+192:19-192:26  expr  'declval' -> (dependent) in=ce_two_stmts@190:16 def=1+adl
+192:19-192:26  expr  'declval' def=declval@24:5
+192:19-192:26  expr  'declval' -> declval<PlainNt>@24:5 found=declval@24:5 spec=ce_two_stmts<PlainNt>@190:16 adl-ns= routes=ord(::->declval@24:5)
+192:33-192:34  expr  'x' -> x@191:7 in=ce_two_stmts@190:16
+192:32-192:33  operator  '(' -> (dependent) close=192:34 in=ce_two_stmts@190:16 search=operator():per-instantiation(member,conversions)
+192:32-192:33  operator  '(' -> PlainNt::operator()@187:8 spec=ce_two_stmts<PlainNt>@190:16 how=member routes=none search=operator():member+conversions
+195:44-195:46  type  'Fn' -> Fn@194:17 in=u_two_stmts@195:8
+195:31-195:43  expr  'ce_two_stmts' -> (dependent) in=u_two_stmts@195:8 def=1+adl
+195:31-195:43  expr  'ce_two_stmts' def=ce_two_stmts@190:16
+195:31-195:43  expr  'ce_two_stmts' -> ce_two_stmts<PlainNt>@190:16 found=ce_two_stmts@190:16 spec=u_two_stmts<PlainNt>@195:8 adl-ns= routes=ord(::->ce_two_stmts@190:16)
+195:31-195:43  expr  'ce_two_stmts' -> ce_two_stmts<PlainNt>@190:16 found=ce_two_stmts@190:16 key=base-clause:u_two_stmts@195:8<PlainNt> adl-ns= routes=ord(::->ce_two_stmts@190:16)
+195:22-195:24  base  'IC' -> IC@9:8 in=u_two_stmts@195:8
+196:27-196:34  type  'PlainNt' -> PlainNt@186:8 in=static_assert@196:1
+196:15-196:26  nns  'u_two_stmts' -> u_two_stmts@195:8 in=static_assert@196:1
+196:37-196:42  expr  'value' -> IC<bool, true>::value@10:22 q=196:15 in=static_assert@196:1
+200:29-200:30  type  'T' -> T@199:17 in=p@200:31
+201:10-201:11  expr  'p' -> p@200:31 in=ce_ret_param@200:16
+204:44-204:45  type  'T' -> T@203:17 in=u_ret_param@204:8
+204:31-204:43  expr  'ce_ret_param' -> (dependent) in=u_ret_param@204:8 def=1+adl
+204:31-204:43  expr  'ce_ret_param' def=ce_ret_param@200:16
+204:31-204:43  expr  'ce_ret_param' -> ce_ret_param<bool>@200:16 found=ce_ret_param@200:16 spec=u_ret_param<bool>@204:8 adl-ns= routes=ord(::->ce_ret_param@200:16)
+204:31-204:43  expr  'ce_ret_param' -> ce_ret_param<bool>@200:16 found=ce_ret_param@200:16 key=base-clause:u_ret_param@204:8<bool> adl-ns= routes=ord(::->ce_ret_param@200:16)
+204:22-204:24  base  'IC' -> IC@9:8 in=u_ret_param@204:8
+205:15-205:26  nns  'u_ret_param' -> u_ret_param@204:8 in=static_assert@205:1
+205:34-205:39  expr  'value' -> IC<bool, true>::value@10:22 q=205:15 in=static_assert@205:1
+keys  key=base-clause:u_by_value@91:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_by_value@91:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_by_value@91:8<int> root[0]=IC<bool, r1_by_value<int>::value>
+keys  key=base-clause:u_by_value@91:8<int> unaccounted-misses=1
+keys  key=base-clause:u_decltype_probe@182:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_decltype_probe@182:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_decltype_probe@182:8<int> root[0]=IC<bool, r1_decltype_probe<int>::value>
+keys  key=base-clause:u_decltype_probe@182:8<int> unaccounted-misses=1
+keys  key=base-clause:u_declval_arg@150:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_declval_arg@150:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_declval_arg@150:8<int> root[0]=IC<bool, r1_declval_arg<int>::value>
+keys  key=base-clause:u_declval_arg@150:8<int> unaccounted-misses=1
+keys  key=base-clause:u_default_targ@78:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_default_targ@78:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_default_targ@78:8<int> root[0]=IC<bool, r1_default_targ<int>::value>
+keys  key=base-clause:u_default_targ@78:8<int> unaccounted-misses=1
+keys  key=base-clause:u_dep_exc_addr@168:8<char> rows=1 unaccounted=1
+keys  key=base-clause:u_dep_exc_addr@168:8<char> delegation=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1
+keys  key=base-clause:u_dep_exc_addr@168:8<char> place=unplaced reason=class-definition
+keys  key=base-clause:u_dep_exc_addr@168:8<char> root[0]=IC<bool, r1_dep_exc_addr<char>::value>
+keys  key=base-clause:u_dep_exc_addr@168:8<char> unaccounted-misses=1
+keys  key=base-clause:u_dep_exc_addr@168:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_dep_exc_addr@168:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_dep_exc_addr@168:8<int> root[0]=IC<bool, r1_dep_exc_addr<int>::value>
+keys  key=base-clause:u_dep_exc_addr@168:8<int> unaccounted-misses=1
+keys  key=base-clause:u_explicit_arg@120:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_explicit_arg@120:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_explicit_arg@120:8<int> root[0]=IC<bool, r1_explicit_arg<int>::value>
+keys  key=base-clause:u_explicit_arg@120:8<int> unaccounted-misses=1
+keys  key=base-clause:u_noexcept_param@52:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_noexcept_param@52:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_noexcept_param@52:8<int> root[0]=IC<bool, r1_noexcept_param<int>::value>
+keys  key=base-clause:u_noexcept_param@52:8<int> unaccounted-misses=1
+keys  key=base-clause:u_other_class@137:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_other_class@137:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_other_class@137:8<int> root[0]=IC<bool, r1_other_class<int>::value>
+keys  key=base-clause:u_other_class@137:8<int> unaccounted-misses=1
+keys  key=base-clause:u_ret_array@65:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_ret_array@65:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_ret_array@65:8<int> root[0]=IC<bool, r1_ret_array<int>::value>
+keys  key=base-clause:u_ret_array@65:8<int> unaccounted-misses=1
+keys  key=base-clause:u_ret_param@204:8<bool> rows=1 unaccounted=1
+keys  key=base-clause:u_ret_param@204:8<bool> place=unplaced reason=class-definition
+keys  key=base-clause:u_ret_param@204:8<bool> root[0]=IC<bool, ce_ret_param<bool>(true)>
+keys  key=base-clause:u_ret_param@204:8<bool> unaccounted-misses=1
+keys  key=base-clause:u_two_stmts@195:8<PlainNt> rows=1 unaccounted=1
+keys  key=base-clause:u_two_stmts@195:8<PlainNt> place=unplaced reason=class-definition
+keys  key=base-clause:u_two_stmts@195:8<PlainNt> root[0]=IC<bool, ce_two_stmts<PlainNt>()>
+keys  key=base-clause:u_two_stmts@195:8<PlainNt> unaccounted-misses=1
+keys  key=base-clause:u_using_decl@107:8<int> rows=1 unaccounted=1
+keys  key=base-clause:u_using_decl@107:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:u_using_decl@107:8<int> root[0]=IC<bool, r1_using_decl<int>::value>
+keys  key=base-clause:u_using_decl@107:8<int> unaccounted-misses=1
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 place=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8
+keys  key=partial:EI@16:8<true, void> rows=0 unaccounted=0
+keys  key=partial:EI@16:8<true, void> place=spec:expr@75:37 in=r1_default_targ<int>@70:8
+keys  key=partial:EI@16:8<true, void> root[0]=true
+keys  key=partial:EI@16:8<true, void> root[1]=void
+token-less  49:45  builtin-conversion -> (builtin) in=r1_noexcept_param::value@49:21 spec=r1_noexcept_param<int>@44:8 how=builtin
+token-less  49:58  builtin-conversion -> (builtin) in=r1_noexcept_param::value@49:21 how=builtin
+token-less  59:32  builtin-conversion -> (builtin) in=r1_ret_array::test@59:17 how=builtin
+token-less  62:52  builtin-conversion -> (builtin) in=r1_ret_array::value@62:21 how=builtin
+token-less  75:52  builtin-conversion -> (builtin) in=r1_default_targ::value@75:21 how=builtin
+token-less  88:52  builtin-conversion -> (builtin) in=r1_by_value::value@88:21 how=builtin
+token-less  104:45  builtin-conversion -> (builtin) in=r1_using_decl::value@104:21 spec=r1_using_decl<int>@100:8 how=builtin
+token-less  104:58  builtin-conversion -> (builtin) in=r1_using_decl::value@104:21 how=builtin
+token-less  117:69  builtin-conversion -> (builtin) in=r1_explicit_arg::value@117:21 spec=r1_explicit_arg<int>@112:8 how=builtin
+token-less  117:82  builtin-conversion -> (builtin) in=r1_explicit_arg::value@117:21 how=builtin
+token-less  134:46  builtin-conversion -> (builtin) in=r1_other_class::value@133:21 spec=r1_other_class<int>@132:8 how=builtin
+token-less  134:59  builtin-conversion -> (builtin) in=r1_other_class::value@133:21 how=builtin
+token-less  147:63  builtin-conversion -> (builtin) in=r1_declval_arg::value@147:21 how=builtin
+token-less  165:58  builtin-conversion -> (builtin) in=r1_dep_exc_addr::value@165:21 spec=r1_dep_exc_addr<int>@160:8 how=builtin
+token-less  165:65  builtin-conversion -> (builtin) in=r1_dep_exc_addr::value@165:21 how=builtin
+token-less  179:45  builtin-conversion -> (builtin) in=r1_decltype_probe::value@179:21 spec=r1_decltype_probe<int>@174:8 how=builtin
+token-less  179:58  builtin-conversion -> (builtin) in=r1_decltype_probe::value@179:21 how=builtin
