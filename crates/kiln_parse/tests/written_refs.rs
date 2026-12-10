@@ -37320,6 +37320,168 @@ void use(opt& r) { r = 0; }
     handle.join().expect("join");
 }
 
+/// WP-5039 (`spec/ast.md` §18.9.3, §18.14.11): a constexpr body key that
+/// has a miss before its values are accounted (a keyless rejected attempt) is
+/// withheld without reaching its queued instantiations, but its value
+/// accounting still runs: the accepted partial `HT<T, void_t<...>>` of the
+/// class whose member it reads (H7, selected before the key opened, so no
+/// attempt edge names it) is forwarded to the enclosing base-clause key, as
+/// the eager propagation forwarded it.
+#[test]
+fn wp5039_pre_withheld_body_forwards_value_partial_delegation() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let source = "\
+template<class T, class L = decltype([]{})> auto miss_fn(int) -> typename T::missing;
+template<class T> long miss_fn(...);
+template<class...> using void_t = void;
+template<class T, class = void> struct HT { static constexpr int value = 0; };
+template<class T> struct HT<T, void_t<typename T::type>> { static constexpr int value = 1; };
+struct Tag { using type = int; };
+static_assert(HT<Tag>::value == 1);
+template<class T> constexpr int f() { return HT<T>::value + sizeof(miss_fn<T>(0)); }
+template<int N> struct B {};
+template<class U> struct K : B<f<U>()> {};
+K<Tag> k;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+            let (id, key) = refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::BaseClause)
+                .expect("base-clause key of K<Tag>");
+            assert_eq!(name(key.template), "K");
+            assert_eq!(refs.subst_misses(id), 2);
+            let partials: Vec<_> = refs
+                .subst_delegations(id)
+                .iter()
+                .filter(|d| d.kind == SubstKind::PartialMatch)
+                .collect();
+            let [edge] = partials.as_slice() else {
+                panic!(
+                    "expected the forwarded partial delegation: {:?}",
+                    refs.subst_delegations(id)
+                )
+            };
+            let target = refs.subst_delegation_key(**edge).expect("partial key");
+            assert_eq!(name(refs.subst_key(target).template), "HT");
+        });
+    }
+}
+
+/// WP-5039 (`spec/ast.md` §18.9.3): the fan shape (`S<N>::v = R<N>::v || S<N-1>::v`,
+/// `R<N> : R<N-1>` with `and_fn` SFINAE per level) must scale linearly in
+/// instantiation caller-event propagation work (`kiln_sema::inst_event_work`),
+/// both for pure `static_assert(!S<N>::v)` and when `opt::operator=` reuses
+/// `S<N>` or instantiates `S<N>` directly (4x input -> ~4x work, with
+/// byte-identical delegations between keyless-first and direct-keyed orders).
+#[test]
+fn wp5039_fan_shape_scales_linearly_with_work_counter() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let make_fan = |n: usize, with_opt: bool, with_static_assert: bool| -> String {
+                use std::fmt::Write as _;
+                let mut s = String::from(
+                    "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+",
+                );
+                if with_static_assert {
+                    let _ = writeln!(s, "static_assert(!S<{n}>::v, \"\");");
+                }
+                if with_opt {
+                    let _ = write!(
+                        s,
+                        "\
+struct opt {{
+  opt(int);
+  template<class U>
+  typename enable_if<S<{n} + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+}};
+void use(opt& r) {{ r = 0; }}
+"
+                    );
+                }
+                s
+            };
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx17,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                clang_compat: 19,
+                ..ParseOptions::default()
+            };
+            let measure = |src: &str, expect_opt: Option<usize>| -> (u64, Vec<String>) {
+                kiln_sema::reset_inst_event_work();
+                let mut opt_delegs = Vec::new();
+                with_ast_options(src, &opts, 0, |ast, sm| {
+                    let dump = ast.written_refs.dump(ast, sm, None);
+                    assert!(!dump.contains(" diverged"), "unexpected divergence");
+                    if let Some(n) = expect_opt {
+                        opt_delegs = dump
+                            .lines()
+                            .filter(|l| {
+                                l.starts_with("keys  key=deduce:opt::operator=")
+                                    && l.contains(" delegation=deduce:and_fn(int)")
+                            })
+                            .map(str::to_owned)
+                            .collect();
+                        assert_eq!(opt_delegs.len(), n);
+                    }
+                });
+                (kiln_sema::inst_event_work(), opt_delegs)
+            };
+
+            // (1) Pure fan `static_assert(!S<N>::v)` (4x input -> ~4x work).
+            let (pure_100, _) = measure(&make_fan(100, false, true), None);
+            let (pure_400, _) = measure(&make_fan(400, false, true), None);
+            assert!(pure_100 > 0);
+            assert!(
+                pure_400 <= pure_100 * 5,
+                "pure fan work must scale linearly: N=100 -> {pure_100}, N=400 -> {pure_400}"
+            );
+
+            // (2) Keyless-first fan + `opt::operator=` reuse (4x input -> ~4x work).
+            let (fan_100, _) = measure(&make_fan(100, true, true), Some(100));
+            let (fan_400, fan_delegs_400) = measure(&make_fan(400, true, true), Some(400));
+            assert!(
+                fan_400 <= fan_100 * 5,
+                "fan reuse work must scale linearly: N=100 -> {fan_100}, N=400 -> {fan_400}"
+            );
+
+            // (3) Direct-keyed `opt::operator=` instantiating `S<N>` (4x input -> ~4x work,
+            //     and byte-identical delegations to keyless-first fan).
+            let (dir_100, _) = measure(&make_fan(100, true, false), Some(100));
+            let (dir_400, dir_delegs_400) = measure(&make_fan(400, true, false), Some(400));
+            assert!(
+                dir_400 <= dir_100 * 5,
+                "direct fan work must scale linearly: N=100 -> {dir_100}, N=400 -> {dir_400}"
+            );
+            assert_eq!(
+                fan_delegs_400, dir_delegs_400,
+                "keyless-first and direct-keyed fan delegations must remain byte-identical"
+            );
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}
+
 /// `[temp.arg.nontype]/2`, `[over.over]/1`, `[temp.param]/13` (WP-5027):
 /// function template-ids used as non-type template arguments (explicit with or
 /// without `&`, reference/pack NTTPs, non-dependent defaults on namespace and
