@@ -20,12 +20,16 @@
 15:15-15:17  concept  'KT' -> KT@14:28 in=static_assert@15:1
 16:16-16:18  concept  'KT' -> KT@14:28 in=static_assert@16:1
 keys  key=sat:K@11:28<X> rows=1 unaccounted=0
+keys  key=sat:K@11:28<X> place=written:concept@12:15
 keys  key=sat:K@11:28<X> root[0]=requires { }
 keys  key=sat:K@11:28<int> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:K@11:28<int> place=written:concept@13:16
 keys  key=sat:K@11:28<int> root[0]=requires { }
 keys  key=sat:K@11:28<int> unaccounted-misses=1
 keys  key=sat:KT@14:28<int &> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:KT@14:28<int &> place=written:concept@16:16
 keys  key=sat:KT@14:28<int &> root[0]=requires { }
 keys  key=sat:KT@14:28<int &> unaccounted-misses=1
 keys  key=sat:KT@14:28<int> rows=1 unaccounted=0
+keys  key=sat:KT@14:28<int> place=written:concept@15:15
 keys  key=sat:KT@14:28<int> root[0]=requires { }

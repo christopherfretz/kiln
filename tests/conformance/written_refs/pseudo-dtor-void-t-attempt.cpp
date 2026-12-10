@@ -82,7 +82,11 @@ template <class T> struct PN<T, void_t<decltype(dv<T *>()->N::X::~X())>> { stati
 static_assert(!PN<Z>::v, "");
 static_assert(!PN<int>::v, "");
 
-// `T::~T` on a non-dependent `int &` object.
+// `T::~T` on a non-dependent `int &` object. `QT<long>` and `QT<Z>` commit
+// no key: §18.14.12 commits a `Failed` key only when the substitution
+// reached at least one lookup, delegation or miss, and these reach none (the
+// object is non-dependent and `T` is recorded only on the pattern). With no
+// buffered evidence nothing is lost, and the verifier is silent.
 template <class T, class = void> struct QT { static constexpr bool v = false; };
 template <class T> struct QT<T, void_t<decltype(dv<int &>().T::~T())>> { static constexpr bool v = true; };
 static_assert(QT<int>::v, "");
