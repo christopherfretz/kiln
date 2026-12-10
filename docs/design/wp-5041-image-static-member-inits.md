@@ -95,7 +95,7 @@ with `KILN_VERIFY_WRITTEN_REFS=1`); its dump is byte-equal to the replay's. `D` 
 | 5 | 1 + `int arr[G<T>::lam(2)]` in another template `H<T>`; `G : Bs<X>` naming `Bs<X>::lam` | D |
 | 6 | lambda member of a nested class, of a partial specialization, of an explicitly instantiated `G<int>` | D |
 | 7 | CTAD member `static constexpr W w = W([] ...);`; closure used only in `module_use` (`G<int>::lam(0)`) | D |
-| 8 | `static constexpr int v = [] ...(3);` unit uses `G<int>::v`; unit does not; `static const int w = [] ...(3);` (eager) | D; C; D |
+| 8 | `static constexpr int v = [] ...(3);` unit uses `G<int>::v`; unit does not; `static const int w = [] ...(3);` (eager); `static constexpr auto k = [] { ... }();` unit uses `G<int>::k` (image row `spec=G<int>::k`, replay `spec=G<int>`) | D; C; D; D |
 | 9 | `static constexpr int (*fp)(int) = [] ...;` used; `decltype(G<int>::fp)` only; `int arr[fp(1)]`; unused | D; D; D; C |
 | 10 | `static inline int z = [] ...(1);` odr-used in `module_use` (plus a run test: same exit status) | C |
 | 11 | `static constexpr bool b = requires(X x) { x + 1; };` used | D |
