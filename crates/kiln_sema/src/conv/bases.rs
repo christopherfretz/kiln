@@ -268,7 +268,14 @@ impl Sema<'_, '_> {
         else {
             return false;
         };
-        if same_class(self, d, b) || self.is_invalid_class(derived) || self.is_invalid_class(base) {
+        if same_class(self, d, b) {
+            return false;
+        }
+        // G5 (spec/ast.md §18.14.11, WP-5055): both definitions are read
+        // (an invalid class is derived from nothing and has no bases).
+        self.note_class_read(d);
+        self.note_class_read(b);
+        if self.is_invalid_class(derived) || self.is_invalid_class(base) {
             return false;
         }
         let _ = self.require_complete_silent(derived, loc);
