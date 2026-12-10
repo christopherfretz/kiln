@@ -1,0 +1,351 @@
+spec-miss  65:57 spec=E@65:27 frame=discarded-no-key
+spec-miss  81:58 spec=EL@81:27 frame=discarded-no-key
+spec-miss  89:54 spec=fe@89:25 frame=discarded-no-key
+21:20-21:21  type  'T' -> T@21:17 in=dv@21:24
+23:22-23:23  type  'W' -> W@23:8 in=W::Q@23:18 how=injected
+27:19-27:20  type  'Y' -> Y@26:8 in=ArrowToY::operator->@27:21
+29:22-29:23  type  'X' -> X@25:8 in=ArrowToXPtr::operator->@29:25
+30:22-30:23  type  'Y' -> Y@26:8 in=ArrowToYPtr::operator->@30:25
+31:23-31:34  type  'ArrowToYPtr' -> ArrowToYPtr@30:8 in=Arrow2HopPtr::operator->@31:35
+32:23-32:31  type  'ArrowToY' -> ArrowToY@27:8 in=Arrow2HopBad::operator->@32:32
+33:29-33:30  type  'X' -> X@25:8 in=ArrowPriv::operator->@33:32
+34:19-34:20  type  'X' -> X@25:8 in=ArrowDel::operator->@34:22
+35:20-35:29  type  'ArrowCirc' -> ArrowCirc@35:8 in=ArrowCirc::operator->@35:30 how=injected
+41:29-41:30  type  'T' -> T@41:17 in=L@41:27
+41:51-41:52  type  'T' -> T@41:17 in=L@41:27
+41:48-41:50  expr  'dv' -> (dependent) in=L@41:27 def=1+adl
+41:48-41:50  expr  'dv' def=dv@21:24
+41:48-41:50  expr  'dv' -> dv<Inc &>@21:24 found=dv@21:24 key=partial:L@41:27<Inc, void> adl-ns= routes=ord(::->dv@21:24) failed
+41:48-41:50  expr  'dv' -> dv<W &>@21:24 found=dv@21:24 key=partial:L@41:27<W, void> adl-ns= routes=ord(::->dv@21:24)
+41:48-41:50  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:L@41:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
+41:48-41:50  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:L@41:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
+41:59-41:60  type  'Q' -> (dependent) tilde=41:58 in=L@41:27
+41:59-41:60  type  'Q' -> (unresolved) key=partial:L@41:27<Inc, void> naming=Inc@36:8 failed
+41:59-41:60  type  'Q' -> (unresolved) key=partial:L@41:27<Z, void> naming=Z@24:8 failed
+41:59-41:60  type  'Q' -> (unresolved) key=partial:L@41:27<int, void> failed
+41:59-41:60  type  'Q' -> W::Q@23:18 key=partial:L@41:27<W, void>
+41:32-41:38  template  'void_t' -> void_t@20:27 in=L@41:27
+41:27-41:28  spec-target  'L' -> L@40:41 in=L@41:27
+42:17-42:18  type  'W' -> W@23:8 in=static_assert@42:1
+42:15-42:16  nns  'L' -> L@40:41 in=static_assert@42:1
+42:21-42:22  expr  'v' -> L<W>::v@41:90 q=42:15 in=static_assert@42:1
+43:18-43:19  type  'Z' -> Z@24:8 in=static_assert@43:1
+43:16-43:17  nns  'L' -> L@40:41 in=static_assert@43:1
+43:22-43:23  expr  'v' -> L<Z>::v@40:67 q=43:16 in=static_assert@43:1
+44:16-44:17  nns  'L' -> L@40:41 in=static_assert@44:1
+44:24-44:25  expr  'v' -> L<int>::v@40:67 q=44:16 in=static_assert@44:1
+45:18-45:21  type  'Inc' -> Inc@36:8 in=static_assert@45:1
+45:16-45:17  nns  'L' -> L@40:41 in=static_assert@45:1
+45:24-45:25  expr  'v' -> L<Inc>::v@40:67 q=45:16 in=static_assert@45:1
+49:30-49:31  type  'T' -> T@49:17 in=LT@49:27
+49:52-49:53  type  'T' -> T@49:17 in=LT@49:27
+49:49-49:51  expr  'dv' -> (dependent) in=LT@49:27 def=1+adl
+49:49-49:51  expr  'dv' def=dv@21:24
+49:49-49:51  expr  'dv' -> dv<W &>@21:24 found=dv@21:24 key=partial:LT@49:27<W, void> adl-ns= routes=ord(::->dv@21:24)
+49:49-49:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:LT@49:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
+49:49-49:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:LT@49:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
+49:59-49:60  type  'T' -> T@49:17 in=LT@49:27
+49:63-49:64  type  'Q' -> (dependent) tilde=49:62 in=LT@49:27
+49:63-49:64  type  'Q' -> (unresolved) key=partial:LT@49:27<Z, void> naming=Z@24:8 failed
+49:63-49:64  type  'Q' -> (unresolved) key=partial:LT@49:27<int, void> failed
+49:63-49:64  type  'Q' -> W::Q@23:18 key=partial:LT@49:27<W, void>
+49:33-49:39  template  'void_t' -> void_t@20:27 in=LT@49:27
+49:27-49:29  spec-target  'LT' -> LT@48:41 in=LT@49:27
+50:18-50:19  type  'W' -> W@23:8 in=static_assert@50:1
+50:15-50:17  nns  'LT' -> LT@48:41 in=static_assert@50:1
+50:22-50:23  expr  'v' -> LT<W>::v@49:94 q=50:15 in=static_assert@50:1
+51:19-51:20  type  'Z' -> Z@24:8 in=static_assert@51:1
+51:16-51:18  nns  'LT' -> LT@48:41 in=static_assert@51:1
+51:23-51:24  expr  'v' -> LT<Z>::v@48:68 q=51:16 in=static_assert@51:1
+52:16-52:18  nns  'LT' -> LT@48:41 in=static_assert@52:1
+52:25-52:26  expr  'v' -> LT<int>::v@48:68 q=52:16 in=static_assert@52:1
+56:30-56:31  type  'T' -> T@56:17 in=LC@56:27
+56:52-56:53  type  'T' -> T@56:17 in=LC@56:27
+56:49-56:51  expr  'dv' -> (dependent) in=LC@56:27 def=1+adl
+56:49-56:51  expr  'dv' def=dv@21:24
+56:49-56:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:LC@56:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
+56:49-56:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:LC@56:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
+56:60-56:61  type  'C' -> (dependent) tilde=56:59 in=LC@56:27
+56:60-56:61  type  'C' -> (unresolved) key=partial:LC@56:27<Z, void> naming=Z@24:8 failed
+56:60-56:61  type  'C' -> (unresolved) key=partial:LC@56:27<int, void> failed
+56:33-56:39  template  'void_t' -> void_t@20:27 in=LC@56:27
+56:27-56:29  spec-target  'LC' -> LC@55:41 in=LC@56:27
+57:16-57:18  nns  'LC' -> LC@55:41 in=static_assert@57:1
+57:25-57:26  expr  'v' -> LC<int>::v@55:68 q=57:16 in=static_assert@57:1
+58:19-58:20  type  'Z' -> Z@24:8 in=static_assert@58:1
+58:16-58:18  nns  'LC' -> LC@55:41 in=static_assert@58:1
+58:23-58:24  expr  'v' -> LC<Z>::v@55:68 q=58:16 in=static_assert@58:1
+65:29-65:30  type  'T' -> T@65:17 in=E@65:27
+65:51-65:52  type  'T' -> T@65:17 in=E@65:27
+65:48-65:50  expr  'dv' -> (dependent) in=E@65:27 def=1+adl
+65:48-65:50  expr  'dv' def=dv@21:24
+65:48-65:50  expr  'dv' -> dv<Arrow2HopBad &>@21:24 found=dv@21:24 key=partial:E@65:27<Arrow2HopBad, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<Arrow2HopPtr &>@21:24 found=dv@21:24 key=partial:E@65:27<Arrow2HopPtr, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowCirc &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowCirc, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowDel &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowDel, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowPriv &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowPriv, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowToInt &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowToInt, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowToXPtr &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowToXPtr, void> adl-ns= routes=ord(::->dv@21:24)
+65:48-65:50  expr  'dv' -> dv<ArrowToY &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowToY, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<ArrowToYPtr &>@21:24 found=dv@21:24 key=partial:E@65:27<ArrowToYPtr, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<Inc &>@21:24 found=dv@21:24 key=partial:E@65:27<Inc, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:E@65:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:48-65:50  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:E@65:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
+65:60-65:61  type  'X' -> X@25:8 tilde=65:59 in=E@65:27
+65:57-65:59  operator  '->' -> (dependent) in=E@65:27 search=operator->:per-instantiation(member)
+65:57-65:59  operator  '->' -> Arrow2HopPtr::operator->@31:35 key=partial:E@65:27<Arrow2HopPtr, void> how=member routes=none failed
+65:57-65:59  operator  '->' -> ArrowPriv::operator->@33:32 key=partial:E@65:27<ArrowPriv, void> how=member routes=none failed
+65:57-65:59  operator  '->' -> ArrowToInt::operator->@28:25 key=partial:E@65:27<ArrowToInt, void> how=member routes=none failed
+65:57-65:59  operator  '->' -> ArrowToXPtr::operator->@29:25 key=partial:E@65:27<ArrowToXPtr, void> how=member routes=none
+65:57-65:59  operator  '->' -> ArrowToYPtr::operator->@30:25 key=partial:E@65:27<Arrow2HopPtr, void> how=member routes=none failed
+65:57-65:59  operator  '->' -> ArrowToYPtr::operator->@30:25 key=partial:E@65:27<ArrowToYPtr, void> how=member routes=none failed
+65:32-65:38  template  'void_t' -> void_t@20:27 in=E@65:27
+65:27-65:28  spec-target  'E' -> E@64:41 in=E@65:27
+66:17-66:28  type  'ArrowToXPtr' -> ArrowToXPtr@29:8 in=static_assert@66:1
+66:15-66:16  nns  'E' -> E@64:41 in=static_assert@66:1
+66:31-66:32  expr  'v' -> E<ArrowToXPtr>::v@65:91 q=66:15 in=static_assert@66:1
+67:18-67:29  type  'ArrowToYPtr' -> ArrowToYPtr@30:8 in=static_assert@67:1
+67:16-67:17  nns  'E' -> E@64:41 in=static_assert@67:1
+67:32-67:33  expr  'v' -> E<ArrowToYPtr>::v@64:67 q=67:16 in=static_assert@67:1
+68:18-68:30  type  'Arrow2HopPtr' -> Arrow2HopPtr@31:8 in=static_assert@68:1
+68:16-68:17  nns  'E' -> E@64:41 in=static_assert@68:1
+68:33-68:34  expr  'v' -> E<Arrow2HopPtr>::v@64:67 q=68:16 in=static_assert@68:1
+69:18-69:28  type  'ArrowToInt' -> ArrowToInt@28:8 in=static_assert@69:1
+69:16-69:17  nns  'E' -> E@64:41 in=static_assert@69:1
+69:31-69:32  expr  'v' -> E<ArrowToInt>::v@64:67 q=69:16 in=static_assert@69:1
+70:18-70:27  type  'ArrowPriv' -> ArrowPriv@33:8 in=static_assert@70:1
+70:16-70:17  nns  'E' -> E@64:41 in=static_assert@70:1
+70:30-70:31  expr  'v' -> E<ArrowPriv>::v@64:67 q=70:16 in=static_assert@70:1
+71:18-71:19  type  'Z' -> Z@24:8 in=static_assert@71:1
+71:16-71:17  nns  'E' -> E@64:41 in=static_assert@71:1
+71:22-71:23  expr  'v' -> E<Z>::v@64:67 q=71:16 in=static_assert@71:1
+72:18-72:26  type  'ArrowToY' -> ArrowToY@27:8 in=static_assert@72:1
+72:16-72:17  nns  'E' -> E@64:41 in=static_assert@72:1
+72:29-72:30  expr  'v' -> E<ArrowToY>::v@64:67 q=72:16 in=static_assert@72:1
+73:18-73:30  type  'Arrow2HopBad' -> Arrow2HopBad@32:8 in=static_assert@73:1
+73:16-73:17  nns  'E' -> E@64:41 in=static_assert@73:1
+73:33-73:34  expr  'v' -> E<Arrow2HopBad>::v@64:67 q=73:16 in=static_assert@73:1
+74:18-74:26  type  'ArrowDel' -> ArrowDel@34:8 in=static_assert@74:1
+74:16-74:17  nns  'E' -> E@64:41 in=static_assert@74:1
+74:29-74:30  expr  'v' -> E<ArrowDel>::v@64:67 q=74:16 in=static_assert@74:1
+75:18-75:27  type  'ArrowCirc' -> ArrowCirc@35:8 in=static_assert@75:1
+75:16-75:17  nns  'E' -> E@64:41 in=static_assert@75:1
+75:30-75:31  expr  'v' -> E<ArrowCirc>::v@64:67 q=75:16 in=static_assert@75:1
+76:18-76:21  type  'Inc' -> Inc@36:8 in=static_assert@76:1
+76:16-76:17  nns  'E' -> E@64:41 in=static_assert@76:1
+76:24-76:25  expr  'v' -> E<Inc>::v@64:67 q=76:16 in=static_assert@76:1
+77:16-77:17  nns  'E' -> E@64:41 in=static_assert@77:1
+77:24-77:25  expr  'v' -> E<int>::v@64:67 q=77:16 in=static_assert@77:1
+81:30-81:31  type  'T' -> T@81:17 in=EL@81:27
+81:52-81:53  type  'T' -> T@81:17 in=EL@81:27
+81:49-81:51  expr  'dv' -> (dependent) in=EL@81:27 def=1+adl
+81:49-81:51  expr  'dv' def=dv@21:24
+81:49-81:51  expr  'dv' -> dv<W &>@21:24 found=dv@21:24 key=partial:EL@81:27<W, void> adl-ns= routes=ord(::->dv@21:24) failed
+81:49-81:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:EL@81:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
+81:49-81:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:EL@81:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
+81:61-81:62  type  'Q' -> (dependent) tilde=81:60 in=EL@81:27
+81:61-81:62  type  'Q' -> (unresolved) key=partial:EL@81:27<Z, void> naming=Z@24:8 failed
+81:61-81:62  type  'Q' -> (unresolved) key=partial:EL@81:27<int, void> failed
+81:61-81:62  type  'Q' -> W::Q@23:18 key=partial:EL@81:27<W, void> failed
+81:58-81:60  operator  '->' -> (dependent) in=EL@81:27 search=operator->:per-instantiation(member)
+81:58-81:60  operator  '->' -> (unresolved) key=partial:EL@81:27<W, void> routes=none failed
+81:33-81:39  template  'void_t' -> void_t@20:27 in=EL@81:27
+81:27-81:29  spec-target  'EL' -> EL@80:41 in=EL@81:27
+82:19-82:20  type  'W' -> W@23:8 in=static_assert@82:1
+82:16-82:18  nns  'EL' -> EL@80:41 in=static_assert@82:1
+82:23-82:24  expr  'v' -> EL<W>::v@80:68 q=82:16 in=static_assert@82:1
+83:19-83:20  type  'Z' -> Z@24:8 in=static_assert@83:1
+83:16-83:18  nns  'EL' -> EL@80:41 in=static_assert@83:1
+83:23-83:24  expr  'v' -> EL<Z>::v@80:68 q=83:16 in=static_assert@83:1
+84:16-84:18  nns  'EL' -> EL@80:41 in=static_assert@84:1
+84:25-84:26  expr  'v' -> EL<int>::v@80:68 q=84:16 in=static_assert@84:1
+87:48-87:49  type  'T' -> T@87:17 in=fl@87:25
+87:45-87:47  expr  'dv' -> (dependent) in=fl@87:25 def=1+adl
+87:45-87:47  expr  'dv' def=dv@21:24
+87:45-87:47  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+87:56-87:57  type  'Q' -> (dependent) tilde=87:55 in=fl@87:25
+87:56-87:57  type  'Q' -> (unresolved) key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 failed
+87:59-87:60  operator  ',' -> (dependent) in=fl@87:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+89:48-89:49  type  'T' -> T@89:17 in=fe@89:25
+89:45-89:47  expr  'dv' -> (dependent) in=fe@89:25 def=1+adl
+89:45-89:47  expr  'dv' def=dv@21:24
+89:45-89:47  expr  'dv' -> dv<ArrowToY &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+89:45-89:47  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+89:57-89:58  type  'X' -> X@25:8 tilde=89:56 in=fe@89:25
+89:54-89:56  operator  '->' -> (dependent) in=fe@89:25 search=operator->:per-instantiation(member)
+89:60-89:61  operator  ',' -> (dependent) in=fe@89:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+91:27-91:29  expr  'fl' -> fl<int>@88:24 found=fl@88:24 in=use_deduce@91:5 adl-ns= routes=ord(::->fl@88:24)
+91:43-91:44  type  'Z' -> Z@24:8 in=use_deduce@91:5
+91:40-91:42  expr  'fe' -> fe<Z>@90:24 found=fe@90:24 in=use_deduce@91:5 adl-ns= routes=ord(::->fe@90:24)
+91:54-91:62  type  'ArrowToY' -> ArrowToY@27:8 in=use_deduce@91:5
+91:51-91:53  expr  'fe' -> fe<ArrowToY>@90:24 found=fe@90:24 in=use_deduce@91:5 adl-ns= routes=ord(::->fe@90:24)
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 fail=sema_operator_arrow_not_pointer
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 place=written:expr@91:51
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 unaccounted-reach-short=89:54 operator '->'
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 fail=sema_member_reference_suggestion
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 place=written:expr@91:40
+keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 unaccounted-reach-short=89:54 operator '->'
+keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 fail=sema_dtor_name_undeclared at=87:56
+keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 place=written:expr@91:27
+keys  key=partial:E@65:27<Arrow2HopBad, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<Arrow2HopBad, void> fail=sema_operator_arrow_not_pointer
+keys  key=partial:E@65:27<Arrow2HopBad, void> place=written:nns@73:16
+keys  key=partial:E@65:27<Arrow2HopBad, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<Arrow2HopBad, void> root[0]=Arrow2HopBad
+keys  key=partial:E@65:27<Arrow2HopBad, void> root[1]=failed
+keys  key=partial:E@65:27<Arrow2HopBad, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<Arrow2HopBad, void> unaccounted-misses=1
+keys  key=partial:E@65:27<Arrow2HopPtr, void> rows=3 unaccounted=0 failed
+keys  key=partial:E@65:27<Arrow2HopPtr, void> fail=sema_dtor_type_mismatch
+keys  key=partial:E@65:27<Arrow2HopPtr, void> place=written:nns@68:16
+keys  key=partial:E@65:27<Arrow2HopPtr, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<Arrow2HopPtr, void> root[0]=Arrow2HopPtr
+keys  key=partial:E@65:27<Arrow2HopPtr, void> root[1]=failed
+keys  key=partial:E@65:27<ArrowCirc, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<ArrowCirc, void> fail=sema_circular_arrow
+keys  key=partial:E@65:27<ArrowCirc, void> place=written:nns@75:16
+keys  key=partial:E@65:27<ArrowCirc, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowCirc, void> root[0]=ArrowCirc
+keys  key=partial:E@65:27<ArrowCirc, void> root[1]=failed
+keys  key=partial:E@65:27<ArrowCirc, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<ArrowCirc, void> unaccounted-misses=1
+keys  key=partial:E@65:27<ArrowDel, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<ArrowDel, void> fail=sema_ovl_deleted_oper
+keys  key=partial:E@65:27<ArrowDel, void> place=written:nns@74:16
+keys  key=partial:E@65:27<ArrowDel, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowDel, void> root[0]=ArrowDel
+keys  key=partial:E@65:27<ArrowDel, void> root[1]=failed
+keys  key=partial:E@65:27<ArrowDel, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<ArrowDel, void> unaccounted-misses=1
+keys  key=partial:E@65:27<ArrowPriv, void> rows=2 unaccounted=0 failed
+keys  key=partial:E@65:27<ArrowPriv, void> fail=sema_access_member
+keys  key=partial:E@65:27<ArrowPriv, void> place=written:nns@70:16
+keys  key=partial:E@65:27<ArrowPriv, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowPriv, void> root[0]=ArrowPriv
+keys  key=partial:E@65:27<ArrowPriv, void> root[1]=void_t<decltype(dv<ArrowPriv &>()->->~X())>
+keys  key=partial:E@65:27<ArrowToInt, void> rows=2 unaccounted=0 failed
+keys  key=partial:E@65:27<ArrowToInt, void> fail=sema_member_reference_suggestion
+keys  key=partial:E@65:27<ArrowToInt, void> place=written:nns@69:16
+keys  key=partial:E@65:27<ArrowToInt, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowToInt, void> root[0]=ArrowToInt
+keys  key=partial:E@65:27<ArrowToInt, void> root[1]=failed
+keys  key=partial:E@65:27<ArrowToXPtr, void> rows=2 unaccounted=0
+keys  key=partial:E@65:27<ArrowToXPtr, void> place=written:nns@66:15
+keys  key=partial:E@65:27<ArrowToXPtr, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowToXPtr, void> root[0]=ArrowToXPtr
+keys  key=partial:E@65:27<ArrowToXPtr, void> root[1]=void_t<decltype(dv<ArrowToXPtr &>()->->~X())>
+keys  key=partial:E@65:27<ArrowToY, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<ArrowToY, void> fail=sema_operator_arrow_not_pointer
+keys  key=partial:E@65:27<ArrowToY, void> place=written:nns@72:16
+keys  key=partial:E@65:27<ArrowToY, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowToY, void> root[0]=ArrowToY
+keys  key=partial:E@65:27<ArrowToY, void> root[1]=failed
+keys  key=partial:E@65:27<ArrowToY, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<ArrowToY, void> unaccounted-misses=1
+keys  key=partial:E@65:27<ArrowToYPtr, void> rows=2 unaccounted=0 failed
+keys  key=partial:E@65:27<ArrowToYPtr, void> fail=sema_dtor_type_mismatch
+keys  key=partial:E@65:27<ArrowToYPtr, void> place=written:nns@67:16
+keys  key=partial:E@65:27<ArrowToYPtr, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<ArrowToYPtr, void> root[0]=ArrowToYPtr
+keys  key=partial:E@65:27<ArrowToYPtr, void> root[1]=failed
+keys  key=partial:E@65:27<Inc, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<Inc, void> fail=sema_member_reference_suggestion
+keys  key=partial:E@65:27<Inc, void> place=written:nns@76:16
+keys  key=partial:E@65:27<Inc, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<Inc, void> root[0]=Inc
+keys  key=partial:E@65:27<Inc, void> root[1]=failed
+keys  key=partial:E@65:27<Inc, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<Inc, void> unaccounted-misses=1
+keys  key=partial:E@65:27<Z, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<Z, void> fail=sema_member_reference_suggestion
+keys  key=partial:E@65:27<Z, void> place=written:nns@71:16
+keys  key=partial:E@65:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<Z, void> root[0]=Z
+keys  key=partial:E@65:27<Z, void> root[1]=failed
+keys  key=partial:E@65:27<Z, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<Z, void> unaccounted-misses=1
+keys  key=partial:E@65:27<int, void> rows=1 unaccounted=2 failed
+keys  key=partial:E@65:27<int, void> fail=sema_member_reference_suggestion
+keys  key=partial:E@65:27<int, void> place=written:nns@77:16
+keys  key=partial:E@65:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:E@65:27<int, void> root[0]=int
+keys  key=partial:E@65:27<int, void> root[1]=failed
+keys  key=partial:E@65:27<int, void> unaccounted-silent=65:57 operator '->'
+keys  key=partial:E@65:27<int, void> unaccounted-misses=1
+keys  key=partial:EL@81:27<W, void> rows=3 unaccounted=0 failed
+keys  key=partial:EL@81:27<W, void> fail=sema_member_reference_suggestion at=81:58
+keys  key=partial:EL@81:27<W, void> place=written:nns@82:16
+keys  key=partial:EL@81:27<W, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:EL@81:27<W, void> root[0]=W
+keys  key=partial:EL@81:27<W, void> root[1]=void_t<decltype(dv<W &>().~W())>
+keys  key=partial:EL@81:27<Z, void> rows=2 unaccounted=2 failed
+keys  key=partial:EL@81:27<Z, void> fail=sema_member_reference_suggestion at=81:61
+keys  key=partial:EL@81:27<Z, void> place=written:nns@83:16
+keys  key=partial:EL@81:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:EL@81:27<Z, void> root[0]=Z
+keys  key=partial:EL@81:27<Z, void> root[1]=failed
+keys  key=partial:EL@81:27<Z, void> unaccounted-silent=81:58 operator '->'
+keys  key=partial:EL@81:27<Z, void> unaccounted-misses=1
+keys  key=partial:EL@81:27<int, void> rows=2 unaccounted=2 failed
+keys  key=partial:EL@81:27<int, void> fail=sema_member_reference_suggestion at=81:61
+keys  key=partial:EL@81:27<int, void> place=written:nns@84:16
+keys  key=partial:EL@81:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:EL@81:27<int, void> root[0]=int
+keys  key=partial:EL@81:27<int, void> root[1]=failed
+keys  key=partial:EL@81:27<int, void> unaccounted-silent=81:58 operator '->'
+keys  key=partial:EL@81:27<int, void> unaccounted-misses=1
+keys  key=partial:L@41:27<Inc, void> rows=2 unaccounted=0 failed
+keys  key=partial:L@41:27<Inc, void> fail=sema_member_reference_incomplete at=41:59
+keys  key=partial:L@41:27<Inc, void> place=written:nns@45:16
+keys  key=partial:L@41:27<Inc, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:L@41:27<Inc, void> root[0]=Inc
+keys  key=partial:L@41:27<Inc, void> root[1]=failed
+keys  key=partial:L@41:27<W, void> rows=2 unaccounted=0
+keys  key=partial:L@41:27<W, void> place=written:nns@42:15
+keys  key=partial:L@41:27<W, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:L@41:27<W, void> root[0]=W
+keys  key=partial:L@41:27<W, void> root[1]=void_t<decltype(dv<W &>().~W())>
+keys  key=partial:L@41:27<Z, void> rows=2 unaccounted=0 failed
+keys  key=partial:L@41:27<Z, void> fail=sema_dtor_name_undeclared at=41:59
+keys  key=partial:L@41:27<Z, void> place=written:nns@43:16
+keys  key=partial:L@41:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:L@41:27<Z, void> root[0]=Z
+keys  key=partial:L@41:27<Z, void> root[1]=failed
+keys  key=partial:L@41:27<int, void> rows=2 unaccounted=0 failed
+keys  key=partial:L@41:27<int, void> fail=sema_dtor_name_undeclared at=41:59
+keys  key=partial:L@41:27<int, void> place=written:nns@44:16
+keys  key=partial:L@41:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:L@41:27<int, void> root[0]=int
+keys  key=partial:L@41:27<int, void> root[1]=failed
+keys  key=partial:LC@56:27<Z, void> rows=2 unaccounted=0 failed
+keys  key=partial:LC@56:27<Z, void> fail=sema_no_member at=56:60
+keys  key=partial:LC@56:27<Z, void> place=written:nns@58:16
+keys  key=partial:LC@56:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:LC@56:27<Z, void> root[0]=Z
+keys  key=partial:LC@56:27<Z, void> root[1]=failed
+keys  key=partial:LC@56:27<int, void> rows=2 unaccounted=0 failed
+keys  key=partial:LC@56:27<int, void> fail=sema_undeclared_use at=56:60
+keys  key=partial:LC@56:27<int, void> place=written:nns@57:16
+keys  key=partial:LC@56:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:LC@56:27<int, void> root[0]=int
+keys  key=partial:LC@56:27<int, void> root[1]=failed
+keys  key=partial:LT@49:27<W, void> rows=2 unaccounted=0
+keys  key=partial:LT@49:27<W, void> place=written:nns@50:15
+keys  key=partial:LT@49:27<W, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:LT@49:27<W, void> root[0]=W
+keys  key=partial:LT@49:27<W, void> root[1]=void_t<decltype(dv<W &>().~W())>
+keys  key=partial:LT@49:27<Z, void> rows=2 unaccounted=0 failed
+keys  key=partial:LT@49:27<Z, void> fail=sema_dtor_name_undeclared at=49:63
+keys  key=partial:LT@49:27<Z, void> place=written:nns@51:16
+keys  key=partial:LT@49:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:LT@49:27<Z, void> root[0]=Z
+keys  key=partial:LT@49:27<Z, void> root[1]=failed
+keys  key=partial:LT@49:27<int, void> rows=2 unaccounted=0 failed
+keys  key=partial:LT@49:27<int, void> fail=sema_dtor_name_undeclared at=49:63
+keys  key=partial:LT@49:27<int, void> place=written:nns@52:16
+keys  key=partial:LT@49:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:LT@49:27<int, void> root[0]=int
+keys  key=partial:LT@49:27<int, void> root[1]=failed

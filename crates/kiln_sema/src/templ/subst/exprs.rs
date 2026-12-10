@@ -990,7 +990,7 @@ impl Substituter<'_, '_, '_> {
                     Ok(x) if self.sema.is_err_expr(x) => {
                         let nns = self.subst_expr_nns.filter(|(p, _)| *p == e).map(|(_, n)| n);
                         if self.sema.has_unresolved_expr_evidence(e, x, nns)
-                            || self.pseudo_destructor_check_only(e, base, arrow)
+                            || self.pseudo_destructor_failed_attempt_accounted(e, base, arrow)
                         {
                             self.poison_req_only_key();
                         } else {
@@ -3517,21 +3517,56 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Whether a failed rebuild of pseudo-destructor `e` on the substituted
-    /// object `base` was a check that looks up no written name at the
-    /// instantiation (WP-5029): the destroyed and first type-names were
-    /// bound at the definition or substituted (their own sites account
-    /// a failure), so the diagnostic is a type or destructor check
-    /// (`dv<int &>().~X()`) whose failed attempt commits a key with no
-    /// failing entry (spec/ast.md §18.14.12). A late `~Q` looked up in the
-    /// object's class, or an `operator->` chain applied to a class object
-    /// (no row records it here), stays with the fail-closed backstop.
-    fn pseudo_destructor_check_only(&self, e: ExprId, base: ExprId, arrow: bool) -> bool {
-        if self.sema.ast.templates.pseudo_dtor_name.contains(e) {
-            return false;
-        }
+    /// object `base` can safely commit its failed attempt key instead of
+    /// hitting the fail-closed poison backstop (WP-5029, WP-5030;
+    /// spec/ast.md §18.14.12):
+    ///
+    /// - Non-late forms (`!pseudo_dtor_name`): the destroyed and first
+    ///   type-names were bound at the definition or substituted, so with `.`
+    ///   the failure is a type/destructor check and the `Failed` key is
+    ///   complete; with `->` on a class object (`arrow_base` searched
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
+    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
+    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
+    ///   non-class object with `.`, no class exists or is read and
+    ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
+    ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
+    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
+    fn pseudo_destructor_failed_attempt_accounted(
+        &self,
+        e: ExprId,
+        base: ExprId,
+        arrow: bool,
+    ) -> bool {
         let bt = self.sema.ety(base);
         let types = &self.sema.ast.types;
-        !(types.is_dependent(bt) || arrow && types.as_record(bt).is_some())
+        if types.is_dependent(bt) {
+            return false;
+        }
+        let late = self.sema.ast.templates.pseudo_dtor_name.contains(e);
+        if arrow {
+            if types.as_record(bt).is_some() || late {
+                return self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::Oper(e, 0))
+                    .is_some();
+            }
+            return true;
+        }
+        if !late {
+            return true;
+        }
+        types.as_record(bt).is_none()
+            && self
+                .sema
+                .ast
+                .written_refs
+                .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
+                .is_some()
     }
 
     /// Substitutes a `CXXPseudoDestructorExpr` on the substituted object

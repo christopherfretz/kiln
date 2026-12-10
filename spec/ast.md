@@ -13301,11 +13301,22 @@ commits its `Failed` key with the diagnostic as its reason and no failing
 entry, as for a deleted destructor. A failure in a pseudo-destructor's object
 expression is accounted by that expression's own sites, as for any member
 access (WP-5029). Through the builtin `->` on a pointer
-(`dv<T *>()->~X()` with `T` = `int`) the `Failed` key is committed but
-charged: the `->` row is recorded only when the check succeeds, so the key
-holds it as unaccounted and the attempt keeps that occurrence's
-`discarded-no-key` spec-miss. A late `~Q`, an `operator->` chain on a class
-object, and any failure inside a requirement still poison the scope. A failed `Deduction` or
+(`dv<T *>()->~X()` with `T` = `int`), or through `->` on a class object whose
+`operator->` lookup fails (`dv<T &>()->~X()` with `T` a class with no
+`operator->`, or whose `operator->` returns another class without `operator->`,
+is deleted, or is circular; WP-5030), the `Failed` key is committed when the
+expression carries its dependent `operator '->'` pattern node and stays
+charged: no `->` row is recorded on the error expression, so the key holds
+`->` as unaccounted and keeps its `discarded-no-key` spec-miss (when the
+`operator->` chain selects concrete `operator->` calls before a later type or
+access check fails, those `operator->` rows are recorded and the `Failed` key
+is complete). A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object
+(`dv<T &>().~Q()` with `T` = `int`, WP-5030) reads no class and commits a
+complete `Failed` key with an `(unresolved)` row for `Q` (on a class object,
+including an incomplete class, `naming=<class>` is recorded via
+`has_unresolved_expr_evidence`). Any pseudo-destructor failure inside a
+`requires`-expression requirement (or on a still-dependent object or without
+its pattern node) still poisons the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key

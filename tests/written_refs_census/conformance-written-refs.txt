@@ -1,13 +1,13 @@
-files=421
-spec-misses=18
-spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 9  discarded-no-key 4
+files=422
+spec-misses=21
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 9  discarded-no-key 7
 withheld-run=495
 inert-key-commits=12
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unrecorded-selection 288
+place-incomplete:  unrecorded-selection 312
 written-rows-under-declared-performer=38
-kind=alias keys=136 complete=135 no-account=0 rows=145 unkeyed=9 failed=33 rejected=0 diverged=1
+kind=alias keys=136 complete=135 no-account=0 rows=145 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -22,9 +22,9 @@ kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=188 complete=161 no-account=0 rows=216 unkeyed=0 failed=185 rejected=3 diverged=25
-  unaccounted by role:   expr 3
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 3
+kind=deduce keys=191 complete=162 no-account=0 rows=220 unkeyed=0 failed=188 rejected=3 diverged=25
+  unaccounted by role:   expr 3  operator 2
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=215 complete=199 no-account=0 rows=217 unkeyed=18 failed=16 rejected=0 diverged=4
@@ -37,9 +37,9 @@ kind=nttp-type keys=53 complete=52 no-account=0 rows=80 unkeyed=1 failed=4 rejec
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=433 complete=391 no-account=0 rows=492 unkeyed=0 failed=119 rejected=0 diverged=0
-  unaccounted by role:   expr 16  member 1  nns 3  operator 5  template 2  type 13
-  unaccounted by reason: silent 39  miss 13  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
+kind=partial keys=457 complete=406 no-account=0 rows=535 unkeyed=0 failed=140 rejected=0 diverged=0
+  unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
+  unaccounted by reason: silent 48  miss 22  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
   foreign: 0  expanded: 0
 kind=sat keys=517 complete=375 no-account=16 rows=471 unkeyed=0
@@ -55,11 +55,14 @@ kind=var-init keys=10 complete=10 no-account=0 rows=10 unkeyed=0
 spec-misses by template:
   misses=2 tus=2 frame=keyless-frame template=Outer::Inner
   misses=2 tus=1 frame=instantiation template=k
+  misses=1 tus=1 frame=discarded-no-key template=E
+  misses=1 tus=1 frame=discarded-no-key template=EL
   misses=1 tus=1 frame=discarded-no-key template=HasTargetFnTmpl::test
   misses=1 tus=1 frame=discarded-no-key template=HasTargetPlainPlusTmpl::test
   misses=1 tus=1 frame=discarded-no-key template=PN
   misses=1 tus=1 frame=discarded-no-key template=PX
   misses=1 tus=1 frame=instantiation template=R
+  misses=1 tus=1 frame=discarded-no-key template=fe
   misses=1 tus=1 frame=committed-repeat template=n9::Val::Val
   misses=1 tus=1 frame=committed-repeat template=probe
   misses=1 tus=1 frame=committed-repeat template=q1
@@ -70,6 +73,7 @@ spec-misses by template:
   misses=1 tus=1 frame=committed-repeat template=q6n::V::V
   misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
+  kind=partial unaccounted=7 no-account=0 tus=1 template=E
   kind=base-clause unaccounted=4 no-account=0 tus=1 template=use_call
   kind=partial unaccounted=4 no-account=0 tus=2 template=PP
   kind=sat unaccounted=4 no-account=0 tus=2 template=LocalDestructible
@@ -135,6 +139,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_pm
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_pnew
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_tmpl_def
+  kind=deduce unaccounted=2 no-account=0 tus=1 template=fe
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q1
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q2
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q3
@@ -144,6 +149,7 @@ unaccounted leaves by template family:
   kind=default unaccounted=2 no-account=0 tus=2 template=Direct
   kind=default unaccounted=2 no-account=0 tus=2 template=Parent
   kind=default unaccounted=2 no-account=0 tus=2 template=Sel
+  kind=partial unaccounted=2 no-account=0 tus=1 template=EL
   kind=partial unaccounted=2 no-account=0 tus=2 template=Owner::Member
   kind=partial unaccounted=2 no-account=0 tus=2 template=P
   kind=partial unaccounted=2 no-account=0 tus=2 template=PMArgExpr
