@@ -4896,6 +4896,7 @@ impl Sema<'_, '_> {
     /// complete Alias key ([`Self::dependent_member_alias_recorded`]); and
     /// `Elaborated` with at most a namespace qualifier, `Paren`, pointers and
     /// references around those. Every other form is `false`.
+    #[allow(clippy::too_many_lines, reason = "one arm per form of the closed grammar")]
     fn typedef_type_recorded(
         &self,
         b: &std::cell::Cell<u32>,

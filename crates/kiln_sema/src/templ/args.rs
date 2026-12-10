@@ -2683,11 +2683,6 @@ impl Sema<'_, '_> {
         r
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "mirrors default_template_arg with delegation and substitution"
-    )]
     /// Whether default argument `def` of parameter `p` of `tmpl` is
     /// substituted at each use: `(dependent, retargetable)`. A
     /// non-dependent early-resolved multi-template function template-id
@@ -2717,6 +2712,11 @@ impl Sema<'_, '_> {
         (dependent, retargetable)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "mirrors default_template_arg with delegation and substitution"
+    )]
     fn default_template_arg_in(
         &mut self,
         tmpl: DeclId,
