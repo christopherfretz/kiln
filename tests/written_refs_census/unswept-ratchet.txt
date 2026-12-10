@@ -14,7 +14,7 @@ unswept:hook = 3
 unrecorded-selection = 50624
 
 [conformance-written-refs]
-unrecorded-selection = 290
+unrecorded-selection = 292
 
 [libcxx-cxx20]
 unswept:spec-replay = 5
@@ -27,12 +27,12 @@ unrecorded-selection = 151
 [libstdcxx-cxx20]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 628
+unrecorded-selection = 577
 
 [libstdcxx-cxx23]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 673
+unrecorded-selection = 611
 
 [llvm-support-cxx17]
 unswept:spec-replay = 1000
