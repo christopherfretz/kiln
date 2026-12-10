@@ -10390,11 +10390,18 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   `check_immediate_invocation`; the instantiated call is the immediate
   invocation (WP-533,
   `expr.const/consteval-qualified-dependent-call-{run,neg}.cpp`).
-  The Oven also rejects a constant result (or a subobject of one) that
-  is a pointer, reference or member pointer to an immediate function:
+  The Oven also rejects a constant result (or a subobject of one, including
+  a member pointer inside an aggregate, base, array, or active union member)
+  that is a pointer, reference or member pointer to an immediate function:
   `pointer|reference to a consteval declaration is not a constant
-  expression` at the invocation's callee, then `declared here`
-  ([expr.const]/22; WP-137).
+  expression` at the invocation's callee or argument, then `declared here`
+  ([expr.const]/22; WP-137, WP-4872). Before querying `escalated()`,
+  `check_not_immediate` instantiates an uninstantiated immediate-escalating
+  specialization via `SemaBridge::ensure_body` (so non-dependent NTTPs and
+  `constexpr` initializers inside template definitions observe escalation),
+  reference NTTPs rewrite the note from `pointer` to `reference`, and
+  `invalid_immediate_template_arg` rechecks the defining-class member-pointer
+  fast path and cached `ArgView::Value` template arguments.
 - **Escalation** (P2564, [expr.const]/18-20). Immediate-escalating:
   a lambda call operator, a defaulted special member, a `constexpr`
   function instantiated from a templated entity, and a `constexpr`
@@ -14707,9 +14714,13 @@ build their fix-its as clang does, as edits of the file:
   the end of the outermost invocation. Without it the silencing note is
   not emitted and the removal fix-it is not attached.
 - `Sema::file_fixits` maps a note's fix-its (clang `edit::Commit`,
-  `Lexer::makeFileCharRange`) with the source manager's editable-range
-  query (`SourceManager::editable_range`, spec/source.md "Editable file
-  ranges", WP-2150; the same function tooling clients call): an
+  `Lexer::makeFileCharRange`) with `SourceManager::editable_range_raw`
+  (spec/source.md "Editable file ranges" rules 1–5, WP-2150, WP-4976),
+  intentionally skipping rule 6's volatile `_Pragma` / `__COUNTER__`
+  refusal because clang's `makeFileCharRange` and `edit::Commit` do not
+  refuse spans taking in `_Pragma` or `__COUNTER__` (refactoring/tooling
+  clients use `SourceManager::editable_range` / `editable_file_range`,
+  which enforce rule 6): an
   insertion at the start of every
   expansion it is in moves to the invocation, and a macro-argument
   location to where the argument is written; a range keeps a file end,
@@ -14726,8 +14737,10 @@ build their fix-its as clang does, as edits of the file:
   `Parser::split_greater` calls `Sema::note_split_greater`) measures
   one character, as clang measures the split token. Unit test:
   `impcast::tests::token_end_measures_shift_tokens_and_split_greaters`.
-- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` (stderr of
-  clang 19 and 22), `expr.log.and/constant-operand-macro-fixits.cpp`.
+- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` and
+  `fixits_over_counter_like_clang` (stderr of clang 19 and 22),
+  `expr.log.and/constant-operand-macro-fixits.cpp`,
+  `expr.log.and/constant-operand-counter-fixit.cpp`.
 
 ### 7.11 `-Wfor-loop-analysis` (`for_loop_analysis.rs`, WP-234)
 clang 19's `CheckForLoopConditionalStatement` and

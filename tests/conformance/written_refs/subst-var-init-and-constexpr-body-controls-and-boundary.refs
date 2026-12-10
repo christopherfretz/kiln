@@ -1,0 +1,366 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@12:8
+13:20-13:21  type  'T' -> T@11:17 in=IC::value@13:22
+13:30-13:31  expr  'v' -> v@11:22 in=IC::value@13:22
+17:1-17:2  type  'T' -> T@16:17 in=declval@17:5
+25:17-25:18  type  'T' -> T@24:17 in=EI@25:8
+25:8-25:10  spec-target  'EI' -> EI@23:8 in=EI@25:8
+26:16-26:17  type  'T' -> T@24:17 in=EI::type@26:9
+31:16-31:17  type  'A' -> A@29:25 in=CondT::type@31:9
+34:21-34:22  type  'A' -> A@33:17 in=CondT@34:8
+34:24-34:25  type  'C' -> C@33:26 in=CondT@34:8
+34:8-34:13  spec-target  'CondT' -> CondT@30:8 in=CondT@34:8
+35:16-35:17  type  'C' -> C@33:26 in=CondT::type@35:9
+40:23-40:24  type  'T' -> T@38:17 in=InnerCtor::InnerCtor<T>@41:3
+41:33-41:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=2+adl
+41:33-41:41  expr  'probe_fn' def=probe_fn@19:6
+41:33-41:41  expr  'probe_fn' def=probe_fn@20:6
+41:33-41:41  expr  'probe_fn' -> probe_fn@19:6 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->probe_fn@19:6)
+41:33-41:41  expr  'probe_fn' -> probe_fn@20:6 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->probe_fn@20:6)
+41:50-41:51  type  'U' -> U@40:19 in=InnerCtor::InnerCtor<T>@41:3
+41:42-41:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=1+adl
+41:42-41:49  expr  'declval' def=declval@17:5
+41:42-41:49  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->declval@17:5)
+41:42-41:49  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->declval@17:5)
+45:13-45:14  type  'T' -> T@43:17 in=WrapCtor::m@45:16
+45:3-45:12  template  'InnerCtor' -> InnerCtor@39:8 in=WrapCtor::m@45:16
+50:16-50:17  type  'T' -> T@48:17 in=remove_ref::type@50:9
+53:19-53:20  type  'T' -> T@52:17 in=remove_ref@53:8
+53:8-53:18  spec-target  'remove_ref' -> remove_ref@49:8 in=remove_ref@53:8
+54:16-54:17  type  'T' -> T@52:17 in=remove_ref::type@54:9
+58:16-58:17  type  'T' -> T@56:17 in=remove_cv::type@58:9
+61:24-61:25  type  'T' -> T@60:17 in=remove_cv@61:8
+61:8-61:17  spec-target  'remove_cv' -> remove_cv@57:8 in=remove_cv@61:8
+62:16-62:17  type  'T' -> T@60:17 in=remove_cv::type@62:9
+65:56-65:57  type  'T' -> T@64:17 in=decay_t@65:7
+65:45-65:55  nns  'remove_ref' -> remove_ref@49:8 in=decay_t@65:7
+65:60-65:64  type  'type' -> (dependent) q=65:45 in=decay_t@65:7 dep-lookup=type-member
+65:60-65:64  type  'type' -> remove_ref<char *const &>::type@54:9 spec=decay_t@65:7
+65:60-65:64  type  'type' -> remove_ref<const int &>::type@54:9 spec=decay_t@65:7
+65:60-65:64  type  'type' -> remove_ref<long>::type@50:9 spec=decay_t@65:7
+65:60-65:64  type  'type' -> remove_ref<char *const &>::type@54:9 key=alias:decay_t@65:7<char *const &>
+65:60-65:64  type  'type' -> remove_ref<const int &>::type@54:9 key=alias:decay_t@65:7<const int &>
+65:60-65:64  type  'type' -> remove_ref<long>::type@50:9 key=alias:decay_t@65:7<long>
+65:26-65:35  nns  'remove_cv' -> remove_cv@57:8 in=decay_t@65:7
+65:67-65:71  type  'type' -> (dependent) q=65:26 in=decay_t@65:7 dep-lookup=type-member
+65:67-65:71  type  'type' -> remove_cv<char *const>::type@62:9 spec=decay_t@65:7
+65:67-65:71  type  'type' -> remove_cv<const int>::type@62:9 spec=decay_t@65:7
+65:67-65:71  type  'type' -> remove_cv<long>::type@58:9 spec=decay_t@65:7
+65:67-65:71  type  'type' -> remove_cv<char *const>::type@62:9 key=alias:decay_t@65:7<char *const &>
+65:67-65:71  type  'type' -> remove_cv<const int>::type@62:9 key=alias:decay_t@65:7<const int &>
+65:67-65:71  type  'type' -> remove_cv<long>::type@58:9 key=alias:decay_t@65:7<long>
+72:20-72:21  type  'S' -> S@72:17 in=SameDecl@73:8
+78:8-78:29  spec-target  'MultiOverloadProvider' -> MultiOverloadProvider@76:8 in=MultiOverloadProvider@78:8
+79:35-79:44  type  'OutStream' -> OutStream@69:8 in=(anonymous)@79:46
+79:48-79:55  type  'StrView' -> StrView@70:8 in=(anonymous)@79:55
+82:30-82:31  type  'P' -> P@81:17 in=MultiOverloadProvider@82:8
+82:8-82:29  spec-target  'MultiOverloadProvider' -> MultiOverloadProvider@76:8 in=MultiOverloadProvider@82:8
+83:22-83:23  type  'P' -> P@81:17 in=(anonymous)@83:32
+83:34-83:43  type  'OutStream' -> OutStream@69:8 in=(anonymous)@83:45
+83:47-83:54  type  'StrView' -> StrView@70:8 in=(anonymous)@83:54
+89:27-89:28  type  'T' -> T@87:17 in=HasMultiProvider::Decayed@89:9
+89:19-89:26  template  'decay_t' -> decay_t@65:7 in=HasMultiProvider::Decayed@89:9
+90:29-90:36  type  'Decayed' -> HasMultiProvider::Decayed@89:9 in=(anonymous)@90:38
+90:40-90:49  type  'OutStream' -> OutStream@69:8 in=(anonymous)@90:51
+90:53-90:60  type  'StrView' -> StrView@70:8 in=(anonymous)@90:60
+92:29-92:32  type  'Sig' -> HasMultiProvider::Sig@90:18 in=(anonymous)@92:47
+92:35-92:36  nns  'U' -> U@91:19 in=(anonymous)@92:47
+92:38-92:44  expr  'format' -> (dependent) q=92:35 in=(anonymous)@92:47 dep-lookup=type-member
+92:38-92:44  expr  'format' -> MultiOverloadProvider<char *>::format@83:15 spec=HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15
+92:38-92:44  expr  'format' -> MultiOverloadProvider<int>::format@79:15 spec=HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15
+92:38-92:44  expr  'format' -> (unresolved) key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 naming=MultiOverloadProvider<long>@76:8 failed
+92:34-92:35  operator  '&' -> (dependent) in=(anonymous)@92:47 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+92:34-92:35  operator  '&' -> (builtin) spec=HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15 how=builtin routes=none
+92:34-92:35  operator  '&' -> (builtin) spec=HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15 how=builtin routes=none
+92:20-92:28  template  'SameDecl' -> SameDecl@73:8 in=(anonymous)@92:47
+96:42-96:49  type  'Decayed' -> HasMultiProvider::Decayed@89:9 in=HasMultiProvider::value@95:21
+96:20-96:41  template  'MultiOverloadProvider' -> MultiOverloadProvider@76:8 in=HasMultiProvider::value@95:21
+96:15-96:19  expr  'test' -> (dependent) in=HasMultiProvider::value@95:21 def=2
+96:15-96:19  expr  'test' def=HasMultiProvider::test@92:15
+96:15-96:19  expr  'test' def=HasMultiProvider::test@94:17
+96:15-96:19  expr  'test' -> HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15 found=HasMultiProvider<char *const &>::test@92:15 spec=HasMultiProvider<char *const &>@88:8 routes=none
+96:15-96:19  expr  'test' -> HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15 found=HasMultiProvider<const int &>::test@92:15 spec=HasMultiProvider<const int &>@88:8 routes=none
+96:15-96:19  expr  'test' -> HasMultiProvider<long>::test<MultiOverloadProvider<long>>@94:17 found=HasMultiProvider<long>::test@94:17 spec=HasMultiProvider<long>@88:8 routes=none
+96:15-96:19  expr  'test' -> HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15 found=HasMultiProvider<char *const &>::test@92:15 key=var-init:HasMultiProvider::value@95:21<char *const &> routes=none
+96:15-96:19  expr  'test' -> HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15 found=HasMultiProvider<const int &>::test@92:15 key=var-init:HasMultiProvider::value@95:21<const int &> routes=none
+96:15-96:19  expr  'test' -> HasMultiProvider<long>::test<MultiOverloadProvider<long>>@94:17 found=HasMultiProvider<long>::test@94:17 key=var-init:HasMultiProvider::value@95:21<long> routes=none
+99:53-99:54  type  'T' -> T@98:17 in=UseMultiProvider@99:8
+99:36-99:52  nns  'HasMultiProvider' -> HasMultiProvider@88:8 in=UseMultiProvider@99:8
+99:57-99:62  expr  'value' -> (dependent) q=99:36 in=UseMultiProvider@99:8 dep-lookup=type-member
+99:57-99:62  expr  'value' -> HasMultiProvider<char *const &>::value@95:21 spec=UseMultiProvider<char *const &>@99:8
+99:57-99:62  expr  'value' -> HasMultiProvider<const int &>::value@95:21 spec=UseMultiProvider<const int &>@99:8
+99:57-99:62  expr  'value' -> HasMultiProvider<long>::value@95:21 spec=UseMultiProvider<long>@99:8
+99:57-99:62  expr  'value' -> HasMultiProvider<char *const &>::value@95:21 key=base-clause:UseMultiProvider@99:8<char *const &>
+99:57-99:62  expr  'value' -> HasMultiProvider<const int &>::value@95:21 key=base-clause:UseMultiProvider@99:8<const int &>
+99:57-99:62  expr  'value' -> HasMultiProvider<long>::value@95:21 key=base-clause:UseMultiProvider@99:8<long>
+99:27-99:29  base  'IC' -> IC@12:8 in=UseMultiProvider@99:8
+100:15-100:31  nns  'UseMultiProvider' -> UseMultiProvider@99:8 in=static_assert@100:1
+100:46-100:51  expr  'value' -> IC<bool, true>::value@13:22 q=100:15 in=static_assert@100:1
+101:15-101:31  nns  'UseMultiProvider' -> UseMultiProvider@99:8 in=static_assert@101:1
+101:48-101:53  expr  'value' -> IC<bool, true>::value@13:22 q=101:15 in=static_assert@101:1
+102:16-102:32  nns  'UseMultiProvider' -> UseMultiProvider@99:8 in=static_assert@102:1
+102:40-102:45  expr  'value' -> IC<bool, false>::value@13:22 q=102:16 in=static_assert@102:1
+108:8-108:14  spec-target  'NtProv' -> NtProv@106:8 in=NtProv@108:8
+112:8-112:14  spec-target  'NtProv' -> NtProv@106:8 in=NtProv@112:8
+119:29-119:32  type  'Sig' -> HasNtMember::Sig@117:9 in=(anonymous)@119:42
+119:35-119:36  nns  'U' -> U@118:19 in=(anonymous)@119:42
+119:38-119:39  expr  'f' -> (dependent) q=119:35 in=(anonymous)@119:42 dep-lookup=type-member
+119:38-119:39  expr  'f' -> NtProv<int>::f@109:15 spec=HasNtMember<int>::test<NtProv<int>>@119:15
+119:38-119:39  expr  'f' -> NtProv<long>::f@113:15 key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 failed
+119:34-119:35  operator  '&' -> (dependent) in=(anonymous)@119:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+119:34-119:35  operator  '&' -> (builtin) spec=HasNtMember<int>::test<NtProv<int>>@119:15 how=builtin routes=none
+119:34-119:35  operator  '&' -> (builtin) key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 how=builtin routes=none failed
+119:20-119:28  template  'SameDecl' -> SameDecl@73:8 in=(anonymous)@119:42
+122:49-122:50  type  'T' -> T@115:17 in=HasNtMember::value@122:21
+122:42-122:48  template  'NtProv' -> NtProv@106:8 in=HasNtMember::value@122:21
+122:37-122:41  expr  'test' -> (dependent) in=HasNtMember::value@122:21 def=2
+122:37-122:41  expr  'test' def=HasNtMember::test@119:15
+122:37-122:41  expr  'test' def=HasNtMember::test@121:17
+122:37-122:41  expr  'test' -> HasNtMember<int>::test<NtProv<int>>@119:15 found=HasNtMember<int>::test@119:15 spec=HasNtMember<int>@116:8 routes=none
+122:37-122:41  expr  'test' -> HasNtMember<long>::test<NtProv<long>>@121:17 found=HasNtMember<long>::test@121:17 spec=HasNtMember<long>@116:8 routes=none
+122:37-122:41  expr  'test' -> HasNtMember<int>::test<NtProv<int>>@119:15 found=HasNtMember<int>::test@119:15 key=var-init:HasNtMember::value@122:21<int> routes=none
+122:37-122:41  expr  'test' -> HasNtMember<long>::test<NtProv<long>>@121:17 found=HasNtMember<long>::test@121:17 key=var-init:HasNtMember::value@122:21<long> routes=none
+125:43-125:44  type  'T' -> T@124:17 in=UseNtMember@125:8
+125:31-125:42  nns  'HasNtMember' -> HasNtMember@116:8 in=UseNtMember@125:8
+125:47-125:52  expr  'value' -> (dependent) q=125:31 in=UseNtMember@125:8 dep-lookup=type-member
+125:47-125:52  expr  'value' -> HasNtMember<int>::value@122:21 spec=UseNtMember<int>@125:8
+125:47-125:52  expr  'value' -> HasNtMember<long>::value@122:21 spec=UseNtMember<long>@125:8
+125:47-125:52  expr  'value' -> HasNtMember<int>::value@122:21 key=base-clause:UseNtMember@125:8<int>
+125:47-125:52  expr  'value' -> HasNtMember<long>::value@122:21 key=base-clause:UseNtMember@125:8<long>
+125:22-125:24  base  'IC' -> IC@12:8 in=UseNtMember@125:8
+126:15-126:26  nns  'UseNtMember' -> UseNtMember@125:8 in=static_assert@126:1
+126:33-126:38  expr  'value' -> IC<bool, true>::value@13:22 q=126:15 in=static_assert@126:1
+127:16-127:27  nns  'UseNtMember' -> UseNtMember@125:8 in=static_assert@127:1
+127:35-127:40  expr  'value' -> IC<bool, false>::value@13:22 q=127:16 in=static_assert@127:1
+134:30-134:31  type  'T' -> T@134:17 in=dv_helper@135:3
+135:1-135:2  type  'U' -> U@134:26 in=dv_helper@135:3
+137:1-137:2  type  'T' -> T@136:17 in=dv_helper@137:3
+139:49-139:50  type  'T' -> T@138:17 in=libstd_dv@139:6
+139:39-139:48  expr  'dv_helper' -> (dependent) in=libstd_dv@139:6 def=2+adl
+139:39-139:48  expr  'dv_helper' def=dv_helper@135:3
+139:39-139:48  expr  'dv_helper' def=dv_helper@137:3
+139:39-139:48  expr  'dv_helper' -> dv_helper<const NtFunctor &, const NtFunctor &>@135:3 found=dv_helper@135:3 spec=libstd_dv<const NtFunctor &>@139:6 adl-ns= routes=ord(::->dv_helper@135:3)
+139:39-139:48  expr  'dv_helper' -> dv_helper<const ThrowFunctor &, const ThrowFunctor &>@135:3 found=dv_helper@135:3 spec=libstd_dv<const ThrowFunctor &>@139:6 adl-ns= routes=ord(::->dv_helper@135:3)
+139:39-139:48  expr  'dv_helper' -> dv_helper<const int &, const int &>@135:3 found=dv_helper@135:3 spec=libstd_dv<const int &>@139:6 adl-ns= routes=ord(::->dv_helper@135:3)
+139:39-139:48  expr  'dv_helper' -> dv_helper<const long &, const long &>@135:3 found=dv_helper@135:3 spec=libstd_dv<const long &>@139:6 adl-ns= routes=ord(::->dv_helper@135:3)
+149:31-149:34  type  'Tag' -> Tag@131:8 in=(anonymous)@149:34
+150:29-150:30  type  'F' -> F@148:17 in=call_nt_libstd@149:16
+150:19-150:28  expr  'libstd_dv' -> (dependent) in=call_nt_libstd@149:16 def=1+adl
+150:19-150:28  expr  'libstd_dv' def=libstd_dv@139:6
+150:19-150:28  expr  'libstd_dv' -> libstd_dv<const NtFunctor &>@139:6 found=libstd_dv@139:6 spec=call_nt_libstd<const NtFunctor &, const int &>@149:16 adl-ns= routes=ord(::->libstd_dv@139:6)
+150:19-150:28  expr  'libstd_dv' -> libstd_dv<const ThrowFunctor &>@139:6 found=libstd_dv@139:6 spec=call_nt_libstd<const ThrowFunctor &, const long &>@149:16 adl-ns= routes=ord(::->libstd_dv@139:6)
+150:19-150:28  expr  'libstd_dv' -> libstd_dv<const NtFunctor &>@139:6 found=libstd_dv@139:6 key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> adl-ns= routes=ord(::->libstd_dv@139:6)
+150:19-150:28  expr  'libstd_dv' -> libstd_dv<const ThrowFunctor &>@139:6 found=libstd_dv@139:6 key=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...> adl-ns= routes=ord(::->libstd_dv@139:6)
+150:44-150:45  type  'A' -> A@148:29 in=call_nt_libstd@149:16
+150:34-150:43  expr  'libstd_dv' -> (dependent) in=call_nt_libstd@149:16 def=1+adl
+150:34-150:43  expr  'libstd_dv' def=libstd_dv@139:6
+150:34-150:43  expr  'libstd_dv' -> libstd_dv<const int &>@139:6 found=libstd_dv@139:6 spec=call_nt_libstd<const NtFunctor &, const int &>@149:16 adl-ns= routes=ord(::->libstd_dv@139:6)
+150:34-150:43  expr  'libstd_dv' -> libstd_dv<const long &>@139:6 found=libstd_dv@139:6 spec=call_nt_libstd<const ThrowFunctor &, const long &>@149:16 adl-ns= routes=ord(::->libstd_dv@139:6)
+150:34-150:43  expr  'libstd_dv' -> libstd_dv<const int &>@139:6 found=libstd_dv@139:6 key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> adl-ns= routes=ord(::->libstd_dv@139:6)
+150:34-150:43  expr  'libstd_dv' -> libstd_dv<const long &>@139:6 found=libstd_dv@139:6 key=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...> adl-ns= routes=ord(::->libstd_dv@139:6)
+150:33-150:34  operator  '(' -> (dependent) close=150:51 in=call_nt_libstd@149:16 search=operator():per-instantiation(member,conversions)
+150:33-150:34  operator  '(' -> NtFunctor::operator()@142:17 spec=call_nt_libstd<const NtFunctor &, const int &>@149:16 how=member routes=none search=operator():member+conversions
+150:33-150:34  operator  '(' -> ThrowFunctor::operator()@145:17 spec=call_nt_libstd<const ThrowFunctor &, const long &>@149:16 how=member routes=none search=operator():member+conversions
+150:33-150:34  operator  '(' -> NtFunctor::operator()@142:17 key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> how=member routes=none
+150:33-150:34  operator  '(' -> ThrowFunctor::operator()@145:17 key=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...> how=member routes=none
+153:50-153:51  type  'F' -> F@152:17 in=UseLibstdCallNt@153:8
+153:53-153:54  type  'A' -> A@152:29 in=UseLibstdCallNt@153:8
+153:35-153:49  expr  'call_nt_libstd' -> (dependent) in=UseLibstdCallNt@153:8 def=1+adl
+153:35-153:49  expr  'call_nt_libstd' def=call_nt_libstd@149:16
+153:35-153:49  expr  'call_nt_libstd' -> call_nt_libstd<const NtFunctor &, const int &>@149:16 found=call_nt_libstd@149:16 spec=UseLibstdCallNt<const NtFunctor &, const int &>@153:8 how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_libstd@149:16),adl-ns(::->call_nt_libstd@149:16)
+153:35-153:49  expr  'call_nt_libstd' -> call_nt_libstd<const ThrowFunctor &, const long &>@149:16 found=call_nt_libstd@149:16 spec=UseLibstdCallNt<const ThrowFunctor &, const long &>@153:8 how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_libstd@149:16),adl-ns(::->call_nt_libstd@149:16)
+153:35-153:49  expr  'call_nt_libstd' -> call_nt_libstd<const NtFunctor &, const int &>@149:16 found=call_nt_libstd@149:16 key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_libstd@149:16),adl-ns(::->call_nt_libstd@149:16)
+153:35-153:49  expr  'call_nt_libstd' -> call_nt_libstd<const ThrowFunctor &, const long &>@149:16 found=call_nt_libstd@149:16 key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_libstd@149:16),adl-ns(::->call_nt_libstd@149:16)
+153:59-153:62  type  'Tag' -> Tag@131:8 in=UseLibstdCallNt@153:8
+153:26-153:28  base  'IC' -> IC@12:8 in=UseLibstdCallNt@153:8
+154:37-154:46  type  'NtFunctor' -> NtFunctor@141:8 in=static_assert@154:1
+154:15-154:30  nns  'UseLibstdCallNt' -> UseLibstdCallNt@153:8 in=static_assert@154:1
+154:64-154:69  expr  'value' -> IC<bool, true>::value@13:22 q=154:15 in=static_assert@154:1
+155:38-155:50  type  'ThrowFunctor' -> ThrowFunctor@144:8 in=static_assert@155:1
+155:16-155:31  nns  'UseLibstdCallNt' -> UseLibstdCallNt@153:8 in=static_assert@155:1
+155:69-155:74  expr  'value' -> IC<bool, false>::value@13:22 q=155:16 in=static_assert@155:1
+159:64-159:65  type  'T' -> T@158:17 in=single_g@159:6
+159:55-159:57  nns  'EI' -> EI@23:8 in=single_g@159:6
+159:68-159:72  type  'type' -> (dependent) q=159:55 in=single_g@159:6 dep-lookup=type-member
+159:68-159:72  type  'type' -> EI<true, int>::type@26:9 spec=single_g<int>@159:6
+159:68-159:72  type  'type' -> EI<true, long>::type@26:9 spec=single_g<long>@159:6
+159:38-159:45  expr  'declval' -> (dependent) in=single_g@159:6 def=1+adl
+159:38-159:45  expr  'declval' def=declval@17:5
+159:38-159:45  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=single_g<int>@159:6 adl-ns= routes=ord(::->declval@17:5)
+159:38-159:45  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=single_g<long>@159:6 adl-ns= routes=ord(::->declval@17:5)
+165:33-165:36  type  'Tag' -> Tag@131:8 in=(anonymous)@165:36
+166:27-166:28  type  'F' -> F@164:17 in=call_nt_single_g@165:16
+166:19-166:26  expr  'declval' -> (dependent) in=call_nt_single_g@165:16 def=1+adl
+166:19-166:26  expr  'declval' def=declval@17:5
+166:19-166:26  expr  'declval' -> declval<const BothFunctor &>@17:5 found=declval@17:5 spec=call_nt_single_g<const BothFunctor &, int>@165:16 adl-ns= routes=ord(::->declval@17:5)
+166:19-166:26  expr  'declval' -> declval<const BothFunctor &>@17:5 found=declval@17:5 spec=call_nt_single_g<const BothFunctor &, long>@165:16 adl-ns= routes=ord(::->declval@17:5)
+166:19-166:26  expr  'declval' -> declval<const BothFunctor &>@17:5 found=declval@17:5 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> adl-ns= routes=ord(::->declval@17:5)
+166:19-166:26  expr  'declval' -> declval<const BothFunctor &>@17:5 found=declval@17:5 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> adl-ns= routes=ord(::->declval@17:5)
+166:41-166:42  type  'T' -> T@164:26 in=call_nt_single_g@165:16
+166:32-166:40  expr  'single_g' -> (dependent) in=call_nt_single_g@165:16 def=1+adl
+166:32-166:40  expr  'single_g' def=single_g@159:6
+166:32-166:40  expr  'single_g' -> single_g<int>@159:6 found=single_g@159:6 spec=call_nt_single_g<const BothFunctor &, int>@165:16 adl-ns= routes=ord(::->single_g@159:6)
+166:32-166:40  expr  'single_g' -> single_g<long>@159:6 found=single_g@159:6 spec=call_nt_single_g<const BothFunctor &, long>@165:16 adl-ns= routes=ord(::->single_g@159:6)
+166:32-166:40  expr  'single_g' -> single_g<int>@159:6 found=single_g@159:6 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> adl-ns= routes=ord(::->single_g@159:6)
+166:32-166:40  expr  'single_g' -> single_g<long>@159:6 found=single_g@159:6 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> adl-ns= routes=ord(::->single_g@159:6)
+166:31-166:32  operator  '(' -> (dependent) close=166:45 in=call_nt_single_g@165:16 search=operator():per-instantiation(member,conversions)
+166:31-166:32  operator  '(' -> BothFunctor::operator()@161:8 spec=call_nt_single_g<const BothFunctor &, int>@165:16 how=member routes=none search=operator():member+conversions
+166:31-166:32  operator  '(' -> BothFunctor::operator()@162:8 spec=call_nt_single_g<const BothFunctor &, long>@165:16 how=member routes=none search=operator():member+conversions
+166:31-166:32  operator  '(' -> BothFunctor::operator()@161:8 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> how=member routes=none
+166:31-166:32  operator  '(' -> BothFunctor::operator()@162:8 key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> how=member routes=none
+169:53-169:64  type  'BothFunctor' -> BothFunctor@160:8 in=UseSingleG@169:8
+169:68-169:69  type  'T' -> T@168:17 in=UseSingleG@169:8
+169:30-169:46  expr  'call_nt_single_g' -> (dependent) in=UseSingleG@169:8 def=1+adl
+169:30-169:46  expr  'call_nt_single_g' def=call_nt_single_g@165:16
+169:30-169:46  expr  'call_nt_single_g' -> call_nt_single_g<const BothFunctor &, int>@165:16 found=call_nt_single_g@165:16 spec=UseSingleG<int>@169:8 how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_single_g@165:16),adl-ns(::->call_nt_single_g@165:16)
+169:30-169:46  expr  'call_nt_single_g' -> call_nt_single_g<const BothFunctor &, long>@165:16 found=call_nt_single_g@165:16 spec=UseSingleG<long>@169:8 how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_single_g@165:16),adl-ns(::->call_nt_single_g@165:16)
+169:30-169:46  expr  'call_nt_single_g' -> call_nt_single_g<const BothFunctor &, int>@165:16 found=call_nt_single_g@165:16 key=base-clause:UseSingleG@169:8<int> how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_single_g@165:16),adl-ns(::->call_nt_single_g@165:16)
+169:30-169:46  expr  'call_nt_single_g' -> call_nt_single_g<const BothFunctor &, long>@165:16 found=call_nt_single_g@165:16 key=base-clause:UseSingleG@169:8<long> how=both adl-ns=:: adl-cls=Tag@131:8 adl-bring=::<-Tag@131:8 routes=ord(::->call_nt_single_g@165:16),adl-ns(::->call_nt_single_g@165:16)
+169:71-169:74  type  'Tag' -> Tag@131:8 in=UseSingleG@169:8
+169:21-169:23  base  'IC' -> IC@12:8 in=UseSingleG@169:8
+170:15-170:25  nns  'UseSingleG' -> UseSingleG@169:8 in=static_assert@170:1
+170:32-170:37  expr  'value' -> IC<bool, true>::value@13:22 q=170:15 in=static_assert@170:1
+171:15-171:25  nns  'UseSingleG' -> UseSingleG@169:8 in=static_assert@171:1
+171:33-171:38  expr  'value' -> IC<bool, true>::value@13:22 q=171:15 in=static_assert@171:1
+178:48-178:49  type  'T' -> T@176:17 in=BoundaryProv::sel@178:9
+178:39-178:47  template  'WrapCtor' -> WrapCtor@44:8 in=BoundaryProv::sel@178:9
+178:24-178:29  nns  'CondT' -> CondT@30:8 in=BoundaryProv::sel@178:9
+178:67-178:71  type  'type' -> (dependent) q=178:24 in=BoundaryProv::sel@178:9 dep-lookup=type-member
+178:67-178:71  type  'type' -> CondT<false, int, long>::type@35:9 spec=BoundaryProv<long>@177:8
+178:67-178:71  type  'type' -> CondT<true, int, long>::type@31:9 spec=BoundaryProv<int>@177:8
+182:42-182:43  type  'T' -> T@180:17 in=(anonymous)@182:51
+182:29-182:41  nns  'BoundaryProv' -> BoundaryProv@177:8 in=(anonymous)@182:51
+182:46-182:49  type  'sel' -> (dependent) q=182:29 in=(anonymous)@182:51 dep-lookup=type-member
+182:46-182:49  type  'sel' -> BoundaryProv<int>::sel@178:9 spec=HasBoundaryTypedef<int>@181:8
+182:46-182:49  type  'sel' -> BoundaryProv<long>::sel@178:9 spec=HasBoundaryTypedef<long>@181:8
+184:36-184:40  expr  'test' -> (dependent) in=HasBoundaryTypedef::value@184:21 def=2
+184:36-184:40  expr  'test' def=HasBoundaryTypedef::test@182:15
+184:36-184:40  expr  'test' def=HasBoundaryTypedef::test@183:17
+184:36-184:40  expr  'test' -> HasBoundaryTypedef<int>::test@182:15 spec=HasBoundaryTypedef<int>@181:8 routes=none
+184:36-184:40  expr  'test' -> HasBoundaryTypedef<long>::test@183:17 spec=HasBoundaryTypedef<long>@181:8 routes=none
+184:36-184:40  expr  'test' -> HasBoundaryTypedef<int>::test@182:15 key=var-init:HasBoundaryTypedef::value@184:21<int> routes=none
+184:36-184:40  expr  'test' -> HasBoundaryTypedef<long>::test@183:17 key=var-init:HasBoundaryTypedef::value@184:21<long> routes=none
+187:57-187:58  type  'T' -> T@186:17 in=UseBoundaryTypedef@187:8
+187:38-187:56  nns  'HasBoundaryTypedef' -> HasBoundaryTypedef@181:8 in=UseBoundaryTypedef@187:8
+187:61-187:66  expr  'value' -> (dependent) q=187:38 in=UseBoundaryTypedef@187:8 dep-lookup=type-member
+187:61-187:66  expr  'value' -> HasBoundaryTypedef<int>::value@184:21 spec=UseBoundaryTypedef<int>@187:8
+187:61-187:66  expr  'value' -> HasBoundaryTypedef<long>::value@184:21 spec=UseBoundaryTypedef<long>@187:8
+187:61-187:66  expr  'value' -> HasBoundaryTypedef<int>::value@184:21 key=base-clause:UseBoundaryTypedef@187:8<int>
+187:61-187:66  expr  'value' -> HasBoundaryTypedef<long>::value@184:21 key=base-clause:UseBoundaryTypedef@187:8<long>
+187:29-187:31  base  'IC' -> IC@12:8 in=UseBoundaryTypedef@187:8
+188:15-188:33  nns  'UseBoundaryTypedef' -> UseBoundaryTypedef@187:8 in=static_assert@188:1
+188:40-188:45  expr  'value' -> IC<bool, true>::value@13:22 q=188:15 in=static_assert@188:1
+189:16-189:34  nns  'UseBoundaryTypedef' -> UseBoundaryTypedef@187:8 in=static_assert@189:1
+189:42-189:47  expr  'value' -> IC<bool, false>::value@13:22 q=189:16 in=static_assert@189:1
+keys  key=alias:decay_t@65:7<char *const &> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<char *const &> place=unplaced reason=class-definition
+keys  key=alias:decay_t@65:7<char *const &> root[0]=typename remove_cv<remove_ref<char *const &>::type>::type
+keys  key=alias:decay_t@65:7<const int &> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<const int &> place=unplaced reason=class-definition
+keys  key=alias:decay_t@65:7<const int &> root[0]=typename remove_cv<remove_ref<const int &>::type>::type
+keys  key=alias:decay_t@65:7<long> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<long> place=unplaced reason=class-definition
+keys  key=alias:decay_t@65:7<long> root[0]=typename remove_cv<remove_ref<long>::type>::type
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> root[0]=IC<bool, HasBoundaryTypedef<int>::value>
+keys  key=base-clause:UseBoundaryTypedef@187:8<int> unaccounted-misses=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> root[0]=IC<bool, HasBoundaryTypedef<long>::value>
+keys  key=base-clause:UseBoundaryTypedef@187:8<long> unaccounted-misses=1
+keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> rows=1 unaccounted=0
+keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> place=unplaced reason=class-definition
+keys  key=base-clause:UseLibstdCallNt@153:8<const NtFunctor &, pack<const int &>...> root[0]=IC<bool, call_nt_libstd<const NtFunctor &, const int &>(Tag{})>
+keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> rows=1 unaccounted=0
+keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> place=unplaced reason=class-definition
+keys  key=base-clause:UseLibstdCallNt@153:8<const ThrowFunctor &, pack<const long &>...> root[0]=IC<bool, call_nt_libstd<const ThrowFunctor &, const long &>(Tag{})>
+keys  key=base-clause:UseMultiProvider@99:8<char *const &> rows=1 unaccounted=0
+keys  key=base-clause:UseMultiProvider@99:8<char *const &> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<char *const &> root[0]=IC<bool, HasMultiProvider<char *const &>::value>
+keys  key=base-clause:UseMultiProvider@99:8<const int &> rows=1 unaccounted=0
+keys  key=base-clause:UseMultiProvider@99:8<const int &> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<const int &> root[0]=IC<bool, HasMultiProvider<const int &>::value>
+keys  key=base-clause:UseMultiProvider@99:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseMultiProvider@99:8<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
+keys  key=base-clause:UseMultiProvider@99:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseMultiProvider@99:8<long> root[0]=IC<bool, HasMultiProvider<long>::value>
+keys  key=base-clause:UseNtMember@125:8<int> rows=1 unaccounted=0
+keys  key=base-clause:UseNtMember@125:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseNtMember@125:8<int> root[0]=IC<bool, HasNtMember<int>::value>
+keys  key=base-clause:UseNtMember@125:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseNtMember@125:8<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
+keys  key=base-clause:UseNtMember@125:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseNtMember@125:8<long> root[0]=IC<bool, HasNtMember<long>::value>
+keys  key=base-clause:UseSingleG@169:8<int> rows=1 unaccounted=0
+keys  key=base-clause:UseSingleG@169:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseSingleG@169:8<int> root[0]=IC<bool, call_nt_single_g<const BothFunctor &, int>(Tag{})>
+keys  key=base-clause:UseSingleG@169:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseSingleG@169:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseSingleG@169:8<long> root[0]=IC<bool, call_nt_single_g<const BothFunctor &, long>(Tag{})>
+keys  key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> rows=3 unaccounted=0
+keys  key=constexpr-body:call_nt_libstd@149:16<const NtFunctor &, pack<const int &>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...> rows=3 unaccounted=0
+keys  key=constexpr-body:call_nt_libstd@149:16<const ThrowFunctor &, pack<const long &>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> rows=3 unaccounted=0
+keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> rows=3 unaccounted=0
+keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> place=unplaced reason=unswept:spec-replay
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 fail=sema_no_member at=92:38
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 place=spec:expr@96:15 in=HasMultiProvider<long>@88:8
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 place=spec:expr@122:37 in=HasNtMember<long>@116:8
+keys  key=partial:CondT@34:8<false, int, long> rows=0 unaccounted=0
+keys  key=partial:CondT@34:8<false, int, long> place=spec-entry:nns@178:24 in=BoundaryProv<long>@177:8
+keys  key=partial:CondT@34:8<false, int, long> place=unplaced reason=unrecorded-selection
+keys  key=partial:CondT@34:8<false, int, long> root[0]=false
+keys  key=partial:CondT@34:8<false, int, long> root[1]=int
+keys  key=partial:CondT@34:8<false, int, long> root[2]=long
+keys  key=partial:EI@25:8<true, int> rows=0 unaccounted=0
+keys  key=partial:EI@25:8<true, int> place=spec:expr@166:32 in=call_nt_single_g<const BothFunctor &, int>@165:16
+keys  key=partial:EI@25:8<true, int> root[0]=true
+keys  key=partial:EI@25:8<true, int> root[1]=int
+keys  key=partial:EI@25:8<true, long> rows=0 unaccounted=0
+keys  key=partial:EI@25:8<true, long> place=spec:expr@166:32 in=call_nt_single_g<const BothFunctor &, long>@165:16
+keys  key=partial:EI@25:8<true, long> root[0]=true
+keys  key=partial:EI@25:8<true, long> root[1]=long
+keys  key=partial:MultiOverloadProvider@82:8<char *, void> rows=0 unaccounted=0
+keys  key=partial:MultiOverloadProvider@82:8<char *, void> place=spec:expr@96:15 in=HasMultiProvider<char *const &>@88:8
+keys  key=partial:MultiOverloadProvider@82:8<char *, void> root[0]=char *
+keys  key=partial:MultiOverloadProvider@82:8<char *, void> root[1]=void
+keys  key=partial:remove_cv@61:8<char *const> rows=0 unaccounted=0
+keys  key=partial:remove_cv@61:8<char *const> place=subst:alias:decay_t@65:7<char *const &>
+keys  key=partial:remove_cv@61:8<char *const> root[0]=char *const
+keys  key=partial:remove_cv@61:8<const int> rows=0 unaccounted=0
+keys  key=partial:remove_cv@61:8<const int> place=subst:alias:decay_t@65:7<const int &>
+keys  key=partial:remove_cv@61:8<const int> root[0]=const int
+keys  key=partial:remove_ref@53:8<char *const &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@53:8<char *const &> place=subst:alias:decay_t@65:7<char *const &>
+keys  key=partial:remove_ref@53:8<char *const &> root[0]=char *const &
+keys  key=partial:remove_ref@53:8<const int &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@53:8<const int &> place=subst:alias:decay_t@65:7<const int &>
+keys  key=partial:remove_ref@53:8<const int &> root[0]=const int &
+keys  key=var-init:HasBoundaryTypedef::value@184:21<int> rows=1 unaccounted=0
+keys  key=var-init:HasBoundaryTypedef::value@184:21<int> place=unplaced reason=class-definition
+keys  key=var-init:HasBoundaryTypedef::value@184:21<long> rows=1 unaccounted=0
+keys  key=var-init:HasBoundaryTypedef::value@184:21<long> place=unplaced reason=class-definition
+keys  key=var-init:HasMultiProvider::value@95:21<char *const &> rows=1 unaccounted=0
+keys  key=var-init:HasMultiProvider::value@95:21<char *const &> place=unplaced reason=class-definition
+keys  key=var-init:HasMultiProvider::value@95:21<const int &> rows=1 unaccounted=0
+keys  key=var-init:HasMultiProvider::value@95:21<const int &> place=unplaced reason=class-definition
+keys  key=var-init:HasMultiProvider::value@95:21<long> rows=1 unaccounted=0
+keys  key=var-init:HasMultiProvider::value@95:21<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
+keys  key=var-init:HasMultiProvider::value@95:21<long> place=unplaced reason=class-definition
+keys  key=var-init:HasNtMember::value@122:21<int> rows=1 unaccounted=0
+keys  key=var-init:HasNtMember::value@122:21<int> place=unplaced reason=class-definition
+keys  key=var-init:HasNtMember::value@122:21<long> rows=1 unaccounted=0
+keys  key=var-init:HasNtMember::value@122:21<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
+keys  key=var-init:HasNtMember::value@122:21<long> place=unplaced reason=class-definition
+token-less  96:52  builtin-conversion -> (builtin) in=HasMultiProvider::value@95:21 spec=HasMultiProvider<char *const &>@88:8 how=builtin
+token-less  96:52  builtin-conversion -> (builtin) in=HasMultiProvider::value@95:21 spec=HasMultiProvider<const int &>@88:8 how=builtin
+token-less  96:59  builtin-conversion -> (builtin) in=HasMultiProvider::value@95:21 how=builtin
+token-less  122:53  builtin-conversion -> (builtin) in=HasNtMember::value@122:21 spec=HasNtMember<int>@116:8 how=builtin
+token-less  122:60  builtin-conversion -> (builtin) in=HasNtMember::value@122:21 how=builtin
+token-less  184:60  builtin-conversion -> (builtin) in=HasBoundaryTypedef::value@184:21 how=builtin
+token-less  184:74  builtin-conversion -> (builtin) in=HasBoundaryTypedef::value@184:21 how=builtin

@@ -1135,6 +1135,12 @@ impl Parser<'_, '_> {
                 return out;
             };
             let n_hi = self.prev_end();
+            // Measured before the attributes after it, which may be long
+            // (spec/ast.md §18.2.1, WP-4973).
+            let name_at = self
+                .s
+                .records_written_refs()
+                .then(|| self.s.measure_written_name(Span::new(nl, n_hi)));
             let ellipsis = self.eat(Punct::Ellipsis);
             let mut attrs = Vec::new();
             if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
@@ -1152,9 +1158,8 @@ impl Parser<'_, '_> {
             } else {
                 self.s.act_on_using_declarator(using_loc, qual, name, nl, if_exists, ellipsis)
             };
-            if self.s.records_written_refs() {
-                let range = Span::new(nl, n_hi);
-                self.s.note_written_using_declarator(range, d, qual.map(|q| q.ctx), name, link);
+            if let Some(at) = name_at {
+                self.s.note_written_using_declarator(at, d, qual.map(|q| q.ctx), name, link);
                 self.s.claim_written_refs(wmark, d);
             }
             if let Some(d) = d {
@@ -2721,7 +2726,7 @@ impl Parser<'_, '_> {
         if !(self.at(Punct::ColonColon)
             || (self.ident().is_some() && self.peek_is(1, Punct::ColonColon))
             || template_id_qual()
-            || (self.at_splice() && self.decltype_scope_end(self.pos()).is_some()))
+            || self.decltype_scope_end(self.pos()).is_some())
         {
             return None;
         }
@@ -2730,6 +2735,7 @@ impl Parser<'_, '_> {
         self.s.set_entering_context(saved);
         q.unwrap_or_else(|()| {
             ds.invalid = true;
+            self.skip_nested_name_rest();
             None
         })
     }
@@ -2996,14 +3002,16 @@ impl Parser<'_, '_> {
         ds: &DeclSpec,
         keyword: TagKeyword,
         qual_loc: Loc,
-    ) {
+    ) -> bool {
         if ds.friend.is_none()
             && ds.storage.is_none()
             && self.incomplete_scope_name(self.pos())
             && let Some((end, ..)) = self.scan_name_qual_at(self.pos())
             && Self::punct_of(self.tok_at(end)) == Some(Punct::Semi)
         {
-            self.s.check_standalone_tag_qualifier(keyword, qual_loc);
+            self.s.check_standalone_tag_qualifier(keyword, qual_loc)
+        } else {
+            false
         }
     }
 
@@ -3245,7 +3253,7 @@ impl Parser<'_, '_> {
             self.revert_trait_keyword(s);
         }
         let qual_loc = self.tok().span.lo;
-        self.incomplete_standalone_tag_qualifier(ds, keyword, qual_loc);
+        let incomplete_standalone = self.incomplete_standalone_tag_qualifier(ds, keyword, qual_loc);
         let splice_qual = self.at_splice().then_some(qual_loc);
         let qual_pos = self.pos();
         // The tag's qualifier and name are claimed by the tag it declares
@@ -3272,6 +3280,24 @@ impl Parser<'_, '_> {
             && self.parse_tag_template_kw(ds, q, keyword, kw_loc)
         {
             ds.keyword = keyword;
+            return;
+        }
+        if qual_failed
+            && keyword != TagKeyword::Enum
+            && self.at_kw(Kw::Template)
+            && self.ident_of(self.peek(1)).is_some()
+        {
+            self.bump();
+            self.bump();
+            if self.at(Punct::Less)
+                && let Some((close, false)) = self.skip_template_args(self.pos())
+            {
+                while self.pos() <= close && self.tok().kind != TokKind::Eof {
+                    self.bump();
+                }
+            }
+            ds.invalid = true;
+            let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         }
         let name = self.ident().map(|n| (n, self.bump().span.lo));
@@ -3420,6 +3446,9 @@ impl Parser<'_, '_> {
         if qual_failed && use_ != TagUse::Definition {
             // The qualifier named nothing (diagnosed): no tag is declared
             // or found (clang's invalid `CXXScopeSpec` recovery).
+            if use_ == TagUse::Declaration && !incomplete_standalone {
+                self.s.check_standalone_tag_qualifier(keyword, qual_loc);
+            }
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         }
@@ -4649,7 +4678,7 @@ impl Parser<'_, '_> {
                 d.invalid = true;
             }
             if self.loc() != id_lo {
-                d.id_span = Span::new(id_lo, self.prev_end());
+                self.set_declarator_id_span(d, Span::new(id_lo, self.prev_end()));
             }
             self.parse_declarator_id_attrs(d);
         } else if self.at(Punct::LParen)
@@ -4690,7 +4719,7 @@ impl Parser<'_, '_> {
         {
             let id_lo = self.loc();
             self.parse_declarator_special_id(d);
-            d.id_span = Span::new(id_lo, self.prev_end());
+            self.set_declarator_id_span(d, Span::new(id_lo, self.prev_end()));
             self.parse_declarator_id_attrs(d);
         } else if abstract_ok && d.abstract_at.is_none() {
             d.abstract_at = Some(self.loc());
@@ -4707,6 +4736,16 @@ impl Parser<'_, '_> {
         }
         self.parse_declarator_suffixes(d, abstract_ok);
         self.s.act_on_exit_declarator_scope_for(entered, d);
+    }
+
+    /// The declarator-id of `d` was written at `span`, its last token the
+    /// last one consumed: measured for its written-reference entry now,
+    /// while the parser's recent-token window holds all of it (the entry
+    /// is made with the declaration, after the parameters, trailing parts
+    /// and body; spec/ast.md §18.2.1, WP-4973).
+    fn set_declarator_id_span(&mut self, d: &mut Declarator, span: Span) {
+        d.id_span = span;
+        d.id_written = self.s.records_written_refs().then(|| self.s.measure_written_name(span));
     }
 
     /// `declarator-id attribute-specifier-seq(opt)` ([dcl.decl.general]/4,
@@ -6201,6 +6240,7 @@ impl Parser<'_, '_> {
         // WP-399).
         let typos = (self.s.clang_compat < 22).then(|| self.s.begin_delayed_typos());
         let outer_invalid = std::mem::replace(&mut self.expr_invalid, false);
+        let init_wmark = self.s.ast.written_refs.len() as u32;
         let init = self.parse_initializer(d.init_style, d.is_function_declarator());
         // clang's `ParseDeclarationAfterDeclaratorAndAttributes`: an
         // invalid `= expression` (`ExprError`, `expr_invalid`) skips to
@@ -6224,6 +6264,11 @@ impl Parser<'_, '_> {
             (t, _) => t,
         };
         let r = self.finish_declarator_initializer(d, v, init, ds_place);
+        if r.is_ok()
+            && let Some(v) = v
+        {
+            self.s.note_var_init_region(v, init_wmark);
+        }
         if let Some(m) = typos {
             self.s.end_delayed_typos(m);
         }
@@ -6652,15 +6697,28 @@ impl Parser<'_, '_> {
             if v.is_none()
                 && tmpl_kind == Some(TemplateDeclKind::ExplicitInstantiation)
                 && let Some(m) = wmark
-                && self.s.records_written_refs()
             {
-                // An explicit instantiation of a function or variable
-                // declares nothing: its names are enclosed by the context
-                // around it, whose scope the declarator-id's qualifier
-                // entered (spec/ast.md §18.3). Prototype parameters inside it
-                // stay unowned (§18.3.2).
-                let ctx = self.s.context();
-                self.s.ast.written_refs.claim(m, ctx);
+                if let Some(x) = inst_named {
+                    // An explicit instantiation of a function or variable that
+                    // matches a specialization or member holds its written
+                    // names (decl-specifiers, qualifier, template arguments,
+                    // declarator-id, trailing return type, exception
+                    // specification, attributes) and adopts its declarator
+                    // parameters onto the directive's written declaration
+                    // (spec/ast.md §18.3, §18.3.2, WP-5011).
+                    self.s.adopt_explicit_inst_params(&d, x);
+                    self.s.claim_written_names(Some(m), Some(x));
+                } else {
+                    // An ill-formed explicit instantiation that matched no
+                    // declaration falls back to the lexically enclosing
+                    // context (never the qualifier scope), leaving prototype
+                    // parameters unowned (spec/ast.md §18.3, §18.3.2).
+                    let ctx = self.s.context();
+                    self.s.adopt_explicit_inst_params(&d, ctx);
+                    if self.s.records_written_refs() {
+                        self.s.ast.written_refs.claim(m, ctx);
+                    }
+                }
             }
             self.end_declaration_with_contracts(v, &d, contracts);
             // A declarator without a type is invalid too (`static y, z;`).

@@ -55,7 +55,10 @@ pub use designator::{
     DesignatorError, DesignatorOptions, DesignatorSession, with_designator_session,
 };
 pub use expr_extents::ExprExtents;
-pub use kiln_ast::assoc::{AssocSet, associated_entities, associated_entities_with_bringers};
+pub use kiln_ast::assoc::{
+    AssocIncompleteReason, AssocIncompleteReasons, AssocSet, associated_entities,
+    associated_entities_with_bringers,
+};
 pub use kiln_ast::side_effects::has_side_effects;
 pub use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 pub use kiln_sema::session::{

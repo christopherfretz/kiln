@@ -22,7 +22,7 @@ use kiln_sema::{
     BaseSpecInfo, Chunk, DeclSpec, Declarator, DeclaratorContext, Initializer, MemInitId,
     MemInitInfo, NameClass, SpecialName, StorageSpec, TypeSpecKind,
 };
-use kiln_sema::{ContractDeclKind, DeclSite};
+use kiln_sema::{ContractDeclKind, DeclSite, MeasuredName};
 use kiln_source::symbol::Symbol;
 use kiln_source::trace;
 use kiln_source::{Loc, Span};
@@ -721,7 +721,9 @@ impl Parser<'_, '_> {
         let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
             base_colon = self.loc();
+            let base_wmark = self.s.ast.written_refs.len() as u32;
             self.parse_base_clause(r, &mut bases, record_clauses.then_some(&mut base_items));
+            self.s.note_base_clause_region(r, base_wmark);
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
@@ -1105,6 +1107,10 @@ impl Parser<'_, '_> {
     /// The function-body of the function definition `f` ([dcl.fct.def.general],
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses function body with constructor init, try block, and ConstexprBody region"
+    )]
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
@@ -1189,6 +1195,7 @@ impl Parser<'_, '_> {
             return;
         }
         if let Some(try_loc) = fn_try {
+            let body_wmark = self.s.ast.written_refs.len() as u32;
             let (body, end) = self.fn_body_fp(|p| match p.parse_try_block_common(try_loc, true) {
                 Some(t) => {
                     // The `}` of the last handler ends the definition.
@@ -1202,12 +1209,19 @@ impl Parser<'_, '_> {
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
+            if !ctor {
+                self.s.note_constexpr_body_region(f, body_wmark);
+            }
             return;
         }
+        let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);
+        if !ctor {
+            self.s.note_constexpr_body_region(f, body_wmark);
+        }
     }
 
     /// mem-initializer ([class.base.init]): the initializer (when sema can
@@ -1809,6 +1823,7 @@ impl Parser<'_, '_> {
         }
         let saved_depr = self.s.enter_member_depr_init(var);
         let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
+        let init_wmark = self.s.ast.written_refs.len() as u32;
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1819,6 +1834,7 @@ impl Parser<'_, '_> {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
                     self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
+                    self.s.note_var_init_region(v, init_wmark);
                 }
             }
             None => {
@@ -3176,7 +3192,9 @@ impl Parser<'_, '_> {
         if !self.at(Punct::Less) {
             return;
         }
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments, which may push the
+        // name out of the parser's recent-token window (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
             let t = self.s.friend_spec_template(name, d.qualifier);
@@ -3188,16 +3206,16 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(t) = t {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(t),
                         RefRole::Elaborated,
                         d.id_link,
                         false,
                     );
                     // The head is the `operator` token, where the row starts.
-                    d.id_ref_loc = op_span.lo;
+                    d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, l, r);
@@ -3232,16 +3250,16 @@ impl Parser<'_, '_> {
             };
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
-            if has_head && self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            if has_head && let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(t),
                     RefRole::SpecTarget,
                     d.id_link,
                     false,
                 );
                 // The head is the `operator` token, where the row starts.
-                d.id_ref_loc = op_span.lo;
+                d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = l;
@@ -3348,11 +3366,22 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The operator-function-id or literal-operator-id from `operator` at
+    /// `loc` to the last token consumed, measured for its
+    /// written-reference entry while the parser's recent-token window
+    /// holds all of it (spec/ast.md §18.2.1, WP-4973); `None` when not
+    /// recording.
+    fn measure_declarator_op_name(&self, loc: Loc) -> Option<MeasuredName> {
+        let span = Span::new(loc, self.prev_end());
+        self.s.records_written_refs().then(|| self.s.measure_written_name(span))
+    }
+
     /// Template arguments following a `literal-operator-id` in a declarator
     /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
     /// [temp.friend]/1.3, [over.literal]).
     fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
             let arg_lo = self.s.written_ref_len();
@@ -3363,16 +3392,16 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(tmpl) = tmpl {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(tmpl),
                         RefRole::Elaborated,
                         d.id_link,
                         false,
                     );
                     // The head is the `operator` token, where the row starts.
-                    d.id_ref_loc = op_span.lo;
+                    d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, langle, rangle);
@@ -3414,16 +3443,16 @@ impl Parser<'_, '_> {
         if let Some(tmpl) = self.s.literal_operator_function_template(suffix, d.qualifier) {
             if !has_head {
                 d.missing_spec_header = true;
-            } else if self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            } else if let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(tmpl),
                     RefRole::SpecTarget,
                     d.id_link,
                     false,
                 );
                 // The head is the `operator` token, where the row starts.
-                d.id_ref_loc = op_span.lo;
+                d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = langle;
