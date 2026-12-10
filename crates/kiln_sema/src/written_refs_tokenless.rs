@@ -238,7 +238,7 @@ impl Sema<'_, '_> {
     /// declaration `pattern` (a local variable, a decomposition, a
     /// closure or its call operator; spec/ast.md §18.15.1).
     pub(crate) fn note_written_tl_pattern(&mut self, inst: DeclId, pattern: DeclId) {
-        if self.records_written_refs() && inst != pattern {
+        if (self.records_written_refs() || self.image_texprs.late_patterns) && inst != pattern {
             self.written_tl_patterns.insert(inst, pattern);
         }
     }

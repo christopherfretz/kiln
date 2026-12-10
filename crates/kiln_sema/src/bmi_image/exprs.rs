@@ -613,6 +613,16 @@ pub(crate) struct TexprState {
     pub(super) params: Vec<DeclId>,
     /// The requires-expression parameters, once declared (WP-1343).
     pub(super) req_params: Vec<DeclId>,
+    /// WP-5041: the static data members of class template patterns whose
+    /// in-class initializer comes with the bodies ([`super::specinit`]).
+    pub(crate) pending_inits: kiln_source::fx::FxHashSet<DeclId>,
+    /// WP-5041: the members with a placeholder type that the
+    /// specializations instantiated meanwhile declared without their
+    /// initializer, and where ([`super::specinit`]).
+    pub(crate) late_inits: Vec<(DeclId, kiln_source::Loc)>,
+    /// WP-5041: while those initializers are instantiated (recording
+    /// off), instantiated declarations are still linked to their patterns.
+    pub(crate) late_patterns: bool,
     /// WP-1358: the partial specialization each class specialization the
     /// image completes was instantiated from ([`super::psel`]).
     pub(super) partial_sels: kiln_source::fx::FxHashMap<DeclId, super::psel::PartialChoice>,
@@ -629,6 +639,9 @@ impl Sema<'_, '_> {
             built: vec![Sec::Unbuilt; img.texprs.len()],
             params: Vec::new(),
             req_params: Vec::new(),
+            pending_inits: kiln_source::fx::FxHashSet::default(),
+            late_inits: Vec::new(),
+            late_patterns: false,
             partial_sels: kiln_source::fx::FxHashMap::default(),
             aligned: super::alignfix::AlignedFixups::default(),
         };

@@ -523,6 +523,23 @@ impl Substituter<'_, '_, '_> {
                 p.is_placed().then_some(p)
             });
         let Some(init) = data.init else {
+            // A declaration image's pattern member whose initializer comes
+            // with the image's bodies (WP-5041, `bmi_image/specinit.rs`):
+            // a placeholder type is deduced once it is in, not left invalid.
+            if self.sema.image_texprs.pending_inits.contains(&d)
+                && (self.sema.has_undeduced_type(v)
+                    || self
+                        .sema
+                        .ast
+                        .decls
+                        .get(v)
+                        .ty()
+                        .is_some_and(|t| self.sema.is_ctad_placeholder(t)))
+            {
+                let poi = self.sema.inst.stack.frames.last().map_or(Loc::INVALID, |f| f.poi);
+                self.sema.image_texprs.late_inits.push((v, poi));
+                return Ok(());
+            }
             if self.sema.undeduced_var_spec_without_init(v) {
                 return Ok(());
             }

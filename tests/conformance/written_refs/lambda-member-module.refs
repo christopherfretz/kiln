@@ -1,0 +1,54 @@
+lambda_member_mod.cppm:2:33-2:34  type  'T' -> T@lambda_member_mod.cppm:2:24 in=(anonymous)@lambda_member_mod.cppm:2:34
+lambda_member_mod.cppm:4:56-4:57  expr  'x' -> x@lambda_member_mod.cppm:4:39 in=G::(lambda)::operator()@lambda_member_mod.cppm:4:31
+lambda_member_mod.cppm:5:52-5:53  expr  'x' -> x@lambda_member_mod.cppm:5:40 in=G::(lambda)::operator()@lambda_member_mod.cppm:5:33
+lambda_member_mod.cppm:5:56-5:57  expr  'h' -> (dependent) in=G::(lambda)::operator()@lambda_member_mod.cppm:5:33 def=1+adl
+lambda_member_mod.cppm:5:56-5:57  expr  'h' def=h@lambda_member_mod.cppm:2:31
+lambda_member_mod.cppm:5:56-5:57  expr  'h' -> h<char>@lambda_member_mod.cppm:2:31 found=h@lambda_member_mod.cppm:2:31 spec=G<char>@lambda_member_mod.cppm:3:34 adl-ns= routes=ord(::->h@lambda_member_mod.cppm:2:31)
+lambda_member_mod.cppm:5:56-5:57  expr  'h' -> h<int>@lambda_member_mod.cppm:2:31 found=h@lambda_member_mod.cppm:2:31 spec=G<int>@lambda_member_mod.cppm:3:34 adl-ns= routes=ord(::->h@lambda_member_mod.cppm:2:31)
+lambda_member_mod.cppm:5:58-5:59  type  'X' -> X@lambda_member_mod.cppm:3:24 in=G::(lambda)::operator()@lambda_member_mod.cppm:5:33
+lambda_member_mod.cppm:5:54-5:55  operator  '+' -> (dependent) in=G::(lambda)::operator()@lambda_member_mod.cppm:5:33 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+lambda_member_mod.cppm:5:54-5:55  operator  '+' -> (builtin) spec=G<char>@lambda_member_mod.cppm:3:34 how=builtin routes=none
+lambda_member_mod.cppm:5:54-5:55  operator  '+' -> (builtin) spec=G<int>@lambda_member_mod.cppm:3:34 how=builtin routes=none
+lambda_member_mod.cppm:6:34-6:35  type  'X' -> X@lambda_member_mod.cppm:3:24 in=x@lambda_member_mod.cppm:6:36
+lambda_member_mod.cppm:6:53-6:54  expr  'x' -> x@lambda_member_mod.cppm:6:36 in=G::(lambda)::operator()@lambda_member_mod.cppm:6:31
+lambda_member_mod.cppm:6:69-6:70  type  'X' -> X@lambda_member_mod.cppm:3:24 in=G::(lambda)::operator()@lambda_member_mod.cppm:6:31
+lambda_member_mod.cppm:7:52-7:53  type  'Y' -> Y@lambda_member_mod.cppm:7:19 in=y@lambda_member_mod.cppm:7:54
+lambda_member_mod.cppm:7:71-7:72  expr  'y' -> y@lambda_member_mod.cppm:7:54 in=G::(lambda)::operator()@lambda_member_mod.cppm:7:49
+lambda_member_mod.cppm:10:60-10:61  expr  'x' -> x@lambda_member_mod.cppm:10:43 in=(lambda)::operator()@lambda_member_mod.cppm:10:35
+lambda_member_mod.cppm:11:97-11:99  expr  'nl' -> nl@lambda_member_mod.cppm:10:30 in=C::call@lambda_member_mod.cppm:11:81
+lambda_member_mod.cppm:11:100-11:101  type  'X' -> X@lambda_member_mod.cppm:11:24 in=C::call@lambda_member_mod.cppm:11:81
+lambda_member_mod.cppm:11:99-11:100  operator  '(' -> (dependent) close=lambda_member_mod.cppm:11:103 in=C::call@lambda_member_mod.cppm:11:81 search=operator():per-instantiation(member,conversions)
+lambda_member_mod.cppm:11:99-11:100  operator  '(' -> (lambda)::operator()<int>@lambda_member_mod.cppm:10:35 found=(lambda)::operator()@lambda_member_mod.cppm:10:35 spec=C<int>::call@lambda_member_mod.cppm:11:81 how=member routes=none search=operator():member+conversions
+lambda_member_mod.cppm:12:41-12:42  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:49-12:54  expr  'touch' -> G<int>::touch@lambda_member_mod.cppm:8:24 q=lambda_member_mod.cppm:12:41 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:57-12:58  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:66-12:71  expr  'touch' -> G<char>::touch@lambda_member_mod.cppm:8:24 q=lambda_member_mod.cppm:12:57 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:74-12:75  nns  'C' -> C@lambda_member_mod.cppm:11:34 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:82-12:87  expr  'touch' -> C<int>::touch@lambda_member_mod.cppm:11:59 q=lambda_member_mod.cppm:12:74 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:90-12:91  nns  'C' -> C@lambda_member_mod.cppm:11:34 in=module_use@lambda_member_mod.cppm:12:19
+lambda_member_mod.cppm:12:98-12:102  expr  'call' -> C<int>::call@lambda_member_mod.cppm:11:81 q=lambda_member_mod.cppm:12:90 in=module_use@lambda_member_mod.cppm:12:19
+16:9-16:10  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=a@16:5
+16:17-16:20  expr  'lam' -> G<int>::lam@lambda_member_mod.cppm:4:25 q=16:9 in=a@16:5
+16:20-16:21  operator  '(' -> G<int>::(lambda)::operator()<int>@lambda_member_mod.cppm:4:31 found=G<int>::(lambda)::operator()@lambda_member_mod.cppm:4:31 close=16:22 in=a@16:5 how=member routes=none search=operator():member+conversions
+16:26-16:27  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=a@16:5
+16:35-16:38  expr  'lam' -> G<char>::lam@lambda_member_mod.cppm:4:25 q=16:26 in=a@16:5
+16:38-16:39  operator  '(' -> G<char>::(lambda)::operator()<long>@lambda_member_mod.cppm:4:31 found=G<char>::(lambda)::operator()@lambda_member_mod.cppm:4:31 close=16:41 in=a@16:5 how=member routes=none search=operator():member+conversions
+16:45-16:46  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=a@16:5
+16:53-16:58  expr  'plain' -> G<int>::plain@lambda_member_mod.cppm:5:25 q=16:45 in=a@16:5
+16:58-16:59  operator  '(' -> G<int>::(lambda)::operator()@lambda_member_mod.cppm:5:33 close=16:60 in=a@16:5 how=member routes=none search=operator():member+conversions
+16:64-16:65  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=a@16:5
+16:73-16:76  expr  'dep' -> G<char>::dep@lambda_member_mod.cppm:6:25 q=16:64 in=a@16:5
+16:76-16:77  operator  '(' -> G<char>::(lambda)::operator()@lambda_member_mod.cppm:6:31 close=16:80 in=a@16:5 how=member routes=none search=operator():member+conversions
+17:9-17:10  nns  'G' -> G@lambda_member_mod.cppm:3:34 in=b@17:5
+17:17-17:19  expr  'vl' -> G<int>::vl@lambda_member_mod.cppm:7:44 found=G<int>::vl@lambda_member_mod.cppm:7:44 q=17:9 in=b@17:5
+17:25-17:26  operator  '(' -> G<int>::(lambda)::operator()@lambda_member_mod.cppm:7:49 close=17:27 in=b@17:5 how=member routes=none search=operator():member+conversions
+17:31-17:33  expr  'nl' -> nl@lambda_member_mod.cppm:10:30 in=b@17:5
+17:33-17:34  operator  '(' -> (lambda)::operator()<int>@lambda_member_mod.cppm:10:35 found=(lambda)::operator()@lambda_member_mod.cppm:10:35 close=17:35 in=b@17:5 how=member routes=none search=operator():member+conversions
+17:39-17:40  nns  'C' -> C@lambda_member_mod.cppm:11:34 in=b@17:5
+17:47-17:51  expr  'call' -> C<int>::call@lambda_member_mod.cppm:11:81 q=17:39 in=b@17:5
+17:56-17:66  expr  'module_use' -> module_use@lambda_member_mod.cppm:12:19 in=b@17:5 adl-ns= routes=ord(::->module_use@lambda_member_mod.cppm:12:19)
+token-less  17:26  builtin-conversion -> (builtin) in=b@17:5 how=builtin
+token-less  lambda_member_mod.cppm:4:56  builtin-conversion -> (builtin) in=G::(lambda)::operator()@lambda_member_mod.cppm:4:31 spec=G<char>::(lambda)::operator()<long>@lambda_member_mod.cppm:4:31 how=builtin
+token-less  lambda_member_mod.cppm:6:53  builtin-conversion -> (builtin) in=G::(lambda)::operator()@lambda_member_mod.cppm:6:31 spec=G<char>@lambda_member_mod.cppm:3:34 how=builtin
+token-less  lambda_member_mod.cppm:6:62  builtin-conversion -> (builtin) in=G::(lambda)::operator()@lambda_member_mod.cppm:6:31 how=builtin
+token-less  lambda_member_mod.cppm:7:71  builtin-conversion -> (builtin) in=G::(lambda)::operator()@lambda_member_mod.cppm:7:49 spec=G<int>::vl<long>@lambda_member_mod.cppm:7:44 how=builtin

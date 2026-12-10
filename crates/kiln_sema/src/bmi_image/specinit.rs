@@ -11,6 +11,17 @@
 //! ([`super::exprs`]) built with the member's record, as the parser sets
 //! it, rather than in the image's bodies. An initializer a section
 //! cannot hold stays in the bodies.
+//!
+//! Such a member with a placeholder type (`static constexpr auto lam =
+//! [](auto x) { .. };`, a lambda never being a section, WP-5041) cannot
+//! be declared by an instantiation made before the bodies: its type is
+//! deduced from the initializer ([dcl.spec.auto.general]/4), and without
+//! one the instantiation made it invalid, so the importer's
+//! `G<int>::lam` named nothing. The reader notes each pattern variable
+//! whose initializer comes with the bodies (`TexprState::pending_inits`);
+//! an instantiation meanwhile declares the member as replay's does but
+//! leaves its initializer, and with it the type, to
+//! [`Sema::image_late_member_inits`], once the bodies are in.
 
 use kiln_ast::{DeclId, ExprId, QualType};
 
@@ -70,6 +81,40 @@ impl Sema<'_, '_> {
         if let Some(e) = self.image_record_section(img, tys, ids, i) {
             let _ = self.builder().set_var_init(v, e);
         }
+    }
+
+    /// The initializers of the members [`specinit`](self) left to after
+    /// the bodies, instantiated as the class's instantiation would have
+    /// (at its point of instantiation), before the unit's uses are marked
+    /// (a `constexpr` function the unit used may name the member). The
+    /// unit's instantiation recorded their written references, which the
+    /// image carries (spec/ast.md §18.10.2): this one, part of the
+    /// importer's instantiation of the class from its record, records
+    /// none, as the rest of that instantiation does not. It still links
+    /// the closure and call operator it instantiates to their patterns
+    /// (`written_tl_patterns`), as the class's instantiation would: the
+    /// importer's rows of the call operator's specializations are held by
+    /// the pattern's operator (spec/ast.md §18.15.1).
+    pub(super) fn image_late_member_inits(&mut self) {
+        let late = std::mem::take(&mut self.image_texprs.late_inits);
+        if late.is_empty() {
+            return;
+        }
+        self.key_scope_suspend();
+        let nodes = self.ast.written_refs.set_pattern_nodes(false);
+        let on = self.ast.written_refs.is_on();
+        self.ast.written_refs.set_on(false);
+        self.image_texprs.late_patterns = on;
+        for (v, poi) in late {
+            if self.ast.decls.var(v).is_some_and(|x| x.init.is_none()) {
+                let poi = if poi.is_valid() { poi } else { self.ast.decls.get(v).loc() };
+                self.instantiate_missing_static_member_init(v, poi);
+            }
+        }
+        self.image_texprs.late_patterns = false;
+        self.ast.written_refs.set_on(on);
+        self.ast.written_refs.set_pattern_nodes(nodes);
+        self.key_scope_resume();
     }
 
     /// Builds section `i` while the records are built: the types it

@@ -875,6 +875,7 @@ impl Sema<'_, '_> {
     /// at once, any other queued for the end of the translation unit, as
     /// replay's own use does.
     pub(super) fn image_mark_specs(&mut self, img: &Image, ids: &[DeclId], main: &super::Locs) {
+        self.image_late_member_inits();
         for (i, r) in img.decls.iter().enumerate() {
             if !matches!(r.payload, Payload::Spec { .. } | Payload::Member { .. }) {
                 continue;

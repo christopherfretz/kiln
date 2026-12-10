@@ -4374,6 +4374,75 @@ pairs `cpp.include/pch-lambda-forms-{run,errors}.cpp`,
 `cpp.include/pch-wp1350-forms-{run,errors}.cpp`,
 `module.interface/image-lambda-forms-run.cpp`,
 `module.interface/image-wp1350-forms-run.cpp`.
+
+**Forms carried by WP-5041 (lambda-initialized static members of
+instantiated specializations).** A static data member of a class
+template whose in-class initializer is a lambda-expression
+([expr.prim.lambda]) has no expression section (`F::LB` is refused in
+one): its initializer comes with the bodies. A class specialization the
+unit instantiated (`G<int>`, by naming `G<int>::touch`) is instantiated
+again with its `Spec` record, before them. A member whose type is a
+placeholder (`static constexpr auto lam = [](auto x) { .. };`,
+`static inline auto`, or a deduced class template `static constexpr W
+w{[](int x) { .. }};`) cannot be declared without its initializer
+([dcl.spec.auto.general]/4, [dcl.type.class.deduct]): the specialization's
+member was invalid, so the importer's `G<int>::lam` named nothing (an
+`(unresolved)` row without the call operator's
+`G<int>::(lambda)::operator()<int>` row, and an internal error or a
+"requires an initializer" error once the unit was compiled), where
+replay resolves both.
+
+The reader now notes each such pattern member while the bodies are
+pending (`TexprState::pending_inits`, cleared once the
+initializers are set). The instantiation of a specialization's member
+whose pattern is pending and whose type is a placeholder leaves it
+without an initializer and undeduced, as instantiating it from the
+pattern's declaration alone would not be valid, and lists it
+(`late_inits`). `image_late_member_inits`, the first step of
+`image_mark_specs` (after the bodies and the lambda bodies, before the
+unit's uses are marked, since a `constexpr` function the unit used may
+name the member), instantiates each listed initializer at the
+specialization's point of instantiation, deducing the type
+([temp.inst]/3, [class.static.data]). It records no written reference
+and no substitution key: the unit's instantiation of the class made
+the member's rows and keys, and the image carries them (spec/ast.md
+§18.10.2). It does link the instantiated closure and call operator to
+their patterns (`written_tl_patterns`, as the substitution does when
+recording), so a row of a call operator specialization the importer
+makes itself (a conversion in `G<int>::lam(2L)`'s body) is held by the
+pattern's operator, as in replay (spec/ast.md §18.15.1). A member with
+a written type (`static constexpr int (*fp)(int) = [](int x) { .. };`)
+was already declared with the class and initialized after the bodies
+(`image_spec_member_inits`). No format change: the image carried the
+initializers already. The closure types keep replay's mangled names
+([basic.def.odr]).
+
+The siblings are carried as well: a lambda in a static `constexpr`
+variable template member (`template <class Y> static constexpr auto vl
+= [](Y y) { .. };`, instantiated when the importer names
+`G<int>::vl<long>`), and lambdas in inline variables and variable
+templates at namespace scope that a member of the specialization calls.
+Still not carried (each a census reason, unchanged): a lambda in a
+default member initializer of a specialization the interface completes
+("a specialization of a class template with a bit-field or a default
+member initializer"), and a closure a carried body names (`return
+G<int>::lam(0);` in an inline function: "a closure or local class named
+before its context is recorded"). Two gaps found while auditing are
+independent of lambdas and left as they were: a `constexpr` function
+template specialization the unit instantiated whose body names a
+specialization's static member gets a `spec-miss` row in the importer
+instead of the unit's `spec=call<int>` row, and a member of another
+class template specialization (`Box<X>::get()`) named in a
+specialization's member is resolved without the `spec=G<int>` row
+replay has (for a member alias, the importer's
+`KILN_VERIFY_WRITTEN_REFS` check fails).
+
+Tests: `crates/kiln_driver/tests/image_lambda_members.rs` (each form
+at `-fclang-compat=19` and `22`, with and without keys and the table:
+the image's importer is accepted with replay's dump; the declined forms
+name their reason), the corpus pair
+`written_refs/lambda-member-module-{image,replay}.cpp` (one golden) and
+`module.interface/image-lambda-members-run.cpp`.
 **Forms carried by WP-1360.** The writer's additions are in the new
 `bmi_image/outside.rs` and in `selfbase.rs`, `body.rs`, `requires.rs`
 and `exprs.rs`. No record tag, type tag or cold-annotation number is

@@ -6770,6 +6770,11 @@ impl Sema<'_, '_> {
                         self.image_init_section(img, &mut tys, &ids, v, *init);
                         inits.push((v, NONE, *eval));
                     } else {
+                        // A pattern member's initializer, for the
+                        // specializations instantiated meanwhile (WP-5041).
+                        if *init != NONE {
+                            self.image_texprs.pending_inits.insert(v);
+                        }
                         inits.push((v, *init, *eval));
                     }
                     v
@@ -7330,6 +7335,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.finish_eval(v, value);
             }
         }
+        self.image_texprs.pending_inits.clear();
         for &(rec, bits) in &img.eval_rejected_decls {
             self.ast.note_var_eval_rejected(ids[rec as usize], bits);
         }
