@@ -4867,7 +4867,11 @@ impl Sema<'_, '_> {
         let (Some(p), Some(c)) = (ast.decls.get(m).ctx(), ast.decls.get(mc).ctx()) else {
             return false;
         };
-        if self.kind_of(p) != DeclKind::CXXRecord || self.kind_of(c) != DeclKind::CXXRecord {
+        if !matches!(
+            self.kind_of(p),
+            DeclKind::CXXRecord | DeclKind::ClassTemplatePartialSpecialization
+        ) || self.kind_of(c) != DeclKind::CXXRecord
+        {
             return false;
         }
         let (Some(w), Some(x)) = (ast.decls.typedef(m), ast.decls.typedef(mc)) else {
@@ -4881,14 +4885,17 @@ impl Sema<'_, '_> {
     /// in concrete class `pc.1` where the concrete counterpart sits at a
     /// fixed position (`None` where it does not). Accepted: a non-dependent
     /// type; a non-pack template type parameter; another member typedef of
-    /// `pc.0`, recursively, with its instantiation in `pc.1`; a class
+    /// `pc.0` or an enclosing class, recursively, with its instantiation in
+    /// the paired concrete class ([`Self::owner_member_instance`]); a class
     /// template-id whose arguments pass; an alias template-id only where
     /// paired, with a complete Alias key for the concrete arguments
     /// ([`Self::alias_key_complete`]); a dependent member name `typename Q::n`
     /// only where paired, read back as a member typedef of the class `Q`
-    /// names ([`Self::dependent_member_recorded`]); and `Elaborated` with at most a
-    /// namespace qualifier, `Paren`, pointers and references around those. Every other
-    /// form is `false`, including a dependent template name used as a type.
+    /// names ([`Self::dependent_member_recorded`]); `typename Q::template
+    /// t<A...>` only where paired, as a member alias template with a
+    /// complete Alias key ([`Self::dependent_member_alias_recorded`]); and
+    /// `Elaborated` with at most a namespace qualifier, `Paren`, pointers and
+    /// references around those. Every other form is `false`.
     fn typedef_type_recorded(
         &self,
         b: &std::cell::Cell<u32>,
@@ -4944,6 +4951,11 @@ impl Sema<'_, '_> {
             TypeView::DependentName { nns, name, .. } => {
                 x.is_some_and(|x| self.dependent_member_recorded(b, nns, name, x, pc, depth + 1))
             }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
+                x.is_some_and(|x| {
+                    self.dependent_member_alias_recorded(b, nns, name, args, x, pc, depth + 1)
+                })
+            }
             TypeView::Elaborated { nns, named, .. }
                 if nns.is_none_or(|n| self.is_namespace_only_nns(n, 0)) =>
             {
@@ -4985,14 +4997,40 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The member of concrete class `pc.1` instantiated from member `m` of
-    /// pattern class `pc.0` (a direct member of each; `None` otherwise).
+    /// The pattern/concrete class pairs of R3 from `pc` outwards: `pc`
+    /// itself, then each enclosing pair `(ctx(p), ctx(c))` while `c`'s
+    /// enclosing class is a concrete class instantiated from `p`'s enclosing
+    /// class (a member class of a class template). At most 8 levels.
+    fn enclosing_pairs(&self, pc: (DeclId, DeclId)) -> Vec<(DeclId, DeclId)> {
+        let ast = &self.ast;
+        let mut out = vec![pc];
+        let (mut p, mut c) = pc;
+        for _ in 0..8 {
+            let (Some(p2), Some(c2)) = (ast.decls.get(p).ctx(), ast.decls.get(c).ctx()) else {
+                break;
+            };
+            if self.kind_of(p2) != DeclKind::CXXRecord
+                || self.kind_of(c2) != DeclKind::CXXRecord
+                || ast.decls.get(c2).has(DeclFlags::DEPENDENT_CTX)
+                || ast.instantiated_from(c2) != Some(p2)
+            {
+                break;
+            }
+            (p, c) = (p2, c2);
+            out.push((p, c));
+        }
+        out
+    }
+
+    /// The member of concrete class `c` instantiated from member `m` of
+    /// pattern class `p`, for the pair `(p, c)` of `pc` or an enclosing pair
+    /// ([`Self::enclosing_pairs`]) whose pattern class declares `m` (`None`
+    /// otherwise).
     fn owner_member_instance(&self, m: DeclId, pc: (DeclId, DeclId)) -> Option<DeclId> {
         let ast = &self.ast;
-        if ast.decls.get(m).ctx() != Some(pc.0) {
-            return None;
-        }
-        ast.members(pc.1).find(|&d| ast.instantiated_from(d) == Some(m))
+        let owner = ast.decls.get(m).ctx()?;
+        let (_, c) = self.enclosing_pairs(pc).into_iter().find(|&(p, _)| p == owner)?;
+        ast.members(c).find(|&d| ast.instantiated_from(d) == Some(m))
     }
 
     /// WP-5061 R3 for a dependent member name `typename Q::n` (qualifier
@@ -5000,7 +5038,8 @@ impl Sema<'_, '_> {
     /// through `Elaborated` sugar, is a member typedef `f` named `n` of a class `K`
     /// (not a dependent context) and `Q` names `K` itself
     /// ([`Self::qualifier_names_class`]), so `n` was found directly in the
-    /// class the qualifier names, not through a base clause or an alias.
+    /// class the qualifier names, not through a base clause or an alias; and
+    /// `f`'s own substitution passes ([`Self::member_typedef_recorded`]).
     fn dependent_member_recorded(
         &self,
         b: &std::cell::Cell<u32>,
@@ -5029,7 +5068,63 @@ impl Sema<'_, '_> {
             return false;
         }
         let Some(k) = ast.decls.get(f).ctx() else { return false };
-        self.kind_of(k) == DeclKind::CXXRecord && self.nns_names_class(b, nns, k, pc, depth + 1)
+        self.kind_of(k) == DeclKind::CXXRecord
+            && self.nns_names_class(b, nns, k, pc, depth + 1)
+            && self.member_typedef_recorded(b, f, depth + 1)
+    }
+
+    /// WP-5061 R3 for `typename Q::template t<A...>` used as a type, whose
+    /// substituted type `x` sits at a fixed position: `x`, through
+    /// `Elaborated` sugar, is the alias template-id of a member alias
+    /// template named `t` of a class `K` that `Q` names itself
+    /// ([`Self::nns_names_class`]), with a complete Alias key for the
+    /// concrete arguments ([`Self::alias_key_complete`]) and arguments that
+    /// pass ([`Self::template_args_recorded`]).
+    #[allow(clippy::too_many_arguments, reason = "R3 walk state plus the written template-id")]
+    fn dependent_member_alias_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        name: Symbol,
+        args: ArgListId,
+        x: QualType,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let mut x = x;
+        for _ in 0..8 {
+            match ast.types.view(x.ty()) {
+                TypeView::Elaborated { named, .. } => x = named,
+                _ => break,
+            }
+        }
+        let TypeView::TemplateSpecialization { name: xn, args: xa, alias: true, .. } =
+            ast.types.view(x.ty())
+        else {
+            return false;
+        };
+        let Some(t) = ast.types.template_decl(xn) else { return false };
+        let Some(k) = ast.decls.get(t).ctx() else { return false };
+        self.kind_of(t) == DeclKind::TypeAliasTemplate
+            && ast.decls.get(t).name() == DeclName::ident(name)
+            && self.kind_of(k) == DeclKind::CXXRecord
+            && !ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
+            && self.nns_names_class(b, nns, k, pc, depth + 1)
+            && self.alias_key_complete(ast.first(t), ast.types.canonical_args(xa))
+            && self.template_args_recorded(b, args, Some(xa), pc, depth + 1)
+    }
+
+    /// The member typedef `f` of another class specialization, reached by
+    /// R3, has its own substitution recorded by the same grammar: written
+    /// directly (no pattern) it substituted nothing; instantiated from
+    /// pattern member `m`, `m`'s written type must pass
+    /// [`Self::owner_typedef_recorded`] against `f`'s class.
+    fn member_typedef_recorded(&self, b: &std::cell::Cell<u32>, f: DeclId, depth: u32) -> bool {
+        match self.ast.instantiated_from(f).filter(|&m| m != f) {
+            None => true,
+            Some(m) => self.owner_typedef_recorded(b, m, f, depth),
+        }
     }
 
     /// A dependent qualifier `nns` that is one type component (after a
@@ -5135,27 +5230,29 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The concrete type argument of `pc.1` for non-pack type parameter `d`
-    /// of the primary class template whose pattern is `pc.0` (`None` for a
-    /// parameter of an enclosing template, a partial specialization's
-    /// pattern, or a non-type argument).
+    /// The concrete type argument of `c` for non-pack type parameter `d` of
+    /// the primary class template whose pattern is `p`, for the pair `pc` or
+    /// an enclosing pair ([`Self::enclosing_pairs`]); `None` for a partial
+    /// specialization's pattern, a non-type argument, or no matching level.
     fn own_type_param_arg(&self, d: DeclId, pc: (DeclId, DeclId)) -> Option<QualType> {
         let ast = &self.ast;
         let parm = ast.template_parm(d)?;
         if parm.pack || self.kind_of(d) != DeclKind::TemplateTypeParm {
             return None;
         }
-        let (_, info) = ast.spec_info(pc.1)?;
-        let t = ast.template_info(info.template)?;
-        if t.pattern.map(|p| ast.first(p)) != Some(ast.first(pc.0))
-            || ast.templates.param_list(t.params).depth != parm.depth
-        {
-            return None;
-        }
-        match ast.types.args(info.args).get(usize::from(parm.index))?.view() {
-            ArgView::Type(t) => Some(t),
-            _ => None,
-        }
+        self.enclosing_pairs(pc).into_iter().find_map(|(p, c)| {
+            let (_, info) = ast.spec_info(c)?;
+            let t = ast.template_info(info.template)?;
+            if t.pattern.map(|q| ast.first(q)) != Some(ast.first(p))
+                || ast.templates.param_list(t.params).depth != parm.depth
+            {
+                return None;
+            }
+            match ast.types.args(info.args).get(usize::from(parm.index))?.view() {
+                ArgView::Type(t) => Some(t),
+                _ => None,
+            }
+        })
     }
 
     /// The arguments of a template-id in WP-5061 R3, paired by position with

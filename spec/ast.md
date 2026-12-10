@@ -13004,11 +13004,15 @@ Over-reporting is acceptable; under-reporting is a defect.
     bounded by depth 32 and 1024 steps; anything else fails closed):
     - a non-instantiation-dependent type, or a non-pack template type
       parameter;
-    - another member typedef of `P`, recursively, paired with its
-      instantiation in `C`;
+    - another member typedef of `P` or of a class enclosing `P` (a member
+      class of a class template), recursively, paired with its
+      instantiation in `C` or in the concrete class enclosing `C` that was
+      instantiated from it;
     - a class template-id whose arguments pass (types by this grammar,
       expressions that are not value-dependent or name a non-pack
-      non-type template parameter, values of non-dependent type);
+      non-type template parameter, values of non-dependent type); a type
+      parameter reads its argument from `C` or from an enclosing concrete
+      class paired as above;
     - an alias template-id, only when paired with the concrete alias
       template-id of the same template, whose `Alias` key for the concrete
       canonical arguments has outcome `Substituted`, account `0`, and
@@ -13027,13 +13031,24 @@ Over-reporting is acceptable; under-reporting is a defect.
       names on the way) must not rest on a partial match with a miss:
       neither the accepted partial's `PartialMatch` key nor any rejected
       partial's committed key for `K`'s arguments may be uncounted or
-      have a miss. A member found in a base of the named class, an alias
-      template in a qualifier, and a dependent template name used as a
-      type fail closed;
+      have a miss. The member typedef `f` is itself held to this grammar:
+      written directly in `K` (an explicit or non-template class, no
+      pattern) its type substituted nothing; instantiated from member `m`
+      of `K`'s pattern (the primary's or a partial specialization's
+      class), `m`'s written type paired with `f`'s type must pass it with
+      `(pattern of K, K)` in place of `(P, C)`, so a typedef in another
+      specialization whose own substitution charges (an alias key with a
+      miss, a missed partial match) charges the cast too. A member found
+      in a base of the named class and an alias template in a qualifier
+      fail closed;
+    - `typename Q::template t<A...>` used as a type, only when paired: the
+      concrete type (through `Elaborated`) is the alias template-id of a
+      member alias template named `t` of a class `K` as above that `Q`
+      names, with a complete `Alias` key for the concrete canonical
+      arguments (as for alias template-ids) and passing arguments; any
+      other dependent template name used as a type fails closed;
     - `Elaborated` with at most a namespace-only qualifier, `Paren`,
       pointers, and references around these.
-    The member typedef `f` of another class is that class's declaration
-    and is held at the base bar (P2); R3 proves only how `P` reaches it.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an

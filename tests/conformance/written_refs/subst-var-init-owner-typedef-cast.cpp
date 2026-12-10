@@ -7,7 +7,9 @@
 // proved when that typedef's substitution is recorded. Each `Use*` base
 // clause reads one `npos`; its BaseClause key is complete (`unaccounted=0`)
 // only where the rule proves the read, and every value-flip twin and hunt
-// case below still charges (`unaccounted=1`), except the P2 boundary.
+// case below still charges (`unaccounted=1`). A member typedef of another
+// class specialization is not taken on trust: its own substitution must pass
+// the same rule.
 
 template <bool B, class A, class C> struct Cond { typedef A type; };
 template <class A, class C> struct Cond<false, A, C> { typedef C type; };
@@ -88,7 +90,8 @@ template <class T> struct UseByQualAlias : Probe<T, ByQualAlias<T>::npos> {};
 UseByQualAlias<unsigned long> by_qual_alias1;
 UseByQualAlias<unsigned char> by_qual_alias2;
 
-// Hunt, charges: a member alias template named through `template`.
+// Proved: a member alias template named through `template` whose Alias key
+// (`Outer<T>::m_t<T>`) is complete.
 template <class A> struct Outer { template <class U> using m_t = typename Cond<true, U, U>::type; };
 template <class T> struct ByMemberAlias {
   typedef typename Outer<T>::template m_t<T> size_type;
@@ -97,6 +100,17 @@ template <class T> struct ByMemberAlias {
 template <class T> struct UseByMemberAlias : Probe<T, ByMemberAlias<T>::npos> {};
 UseByMemberAlias<unsigned long> by_member_alias1;
 UseByMemberAlias<unsigned char> by_member_alias2;
+// Twin, charges: the member alias's substitution misses (`noexcept`).
+template <class A> struct OuterN {
+  template <class U> using m_t = typename Cond<noexcept(U()), unsigned char, unsigned long>::type;
+};
+template <class T> struct ByMemberMiss {
+  typedef typename OuterN<T>::template m_t<T> size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByMemberMiss : Probe<T, ByMemberMiss<T>::npos> {};
+UseByMemberMiss<Thrower> by_member_miss1;
+UseByMemberMiss<NoThrow> by_member_miss2;
 
 // Hunt, charges: the partial match misses (`noexcept` in the match), whether
 // the partial is accepted (NoThrow) or rejected (Thrower, primary used).
@@ -145,9 +159,8 @@ template <class T> struct ByEnum {
 template <class T> struct UseByEnum : Probe<T, (unsigned long)ByEnum<T>::npos> {};
 UseByEnum<Small> by_enum;
 
-// P2 boundary, proved: a member typedef of another class specialization is
-// that class's declaration, held at the base bar (WP-4996 P2), even where
-// its own substitution evaluated `noexcept`.
+// Hunt, charges: a member typedef of another class specialization whose own
+// substitution misses (`nx_t<T>`, `noexcept`); the value flips with it.
 template <class T> struct Prov { typedef nx_t<T> size_type; };
 template <class T> struct ByForeign {
   typedef typename Prov<T>::size_type size_type;
@@ -156,3 +169,52 @@ template <class T> struct ByForeign {
 template <class T> struct UseByForeign : Probe<T, ByForeign<T>::npos> {};
 UseByForeign<Thrower> by_foreign1;
 UseByForeign<NoThrow> by_foreign2;
+
+// Twin, proved: the other class's member typedef substitutes through an
+// alias with a complete Alias key.
+template <class T> struct ProvOk { typedef id_t<T> size_type; };
+template <class T> struct ByForeignOk {
+  typedef typename ProvOk<T>::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByForeignOk : Probe<T, ByForeignOk<T>::npos> {};
+UseByForeignOk<unsigned long> by_foreign_ok1;
+UseByForeignOk<unsigned char> by_foreign_ok2;
+
+// Proved: the library shape through other classes' members. The traits
+// class reads a partial specialization's typedef, and its member class reads
+// the enclosing class's typedef and a member alias template through
+// `template`.
+template <class A> struct BTraits;
+template <class T> struct BTraits<Alloc<T>> {
+  typedef unsigned long size_type;
+  template <class U> using rebind_alloc = Alloc<U>;
+};
+template <class A> struct XTraits {
+  typedef BTraits<A> Base;
+  typedef typename Base::size_type size_type;
+  template <class U> struct rebind { typedef typename Base::template rebind_alloc<U> other; };
+};
+template <class C> struct StrB {
+  typedef typename XTraits<Alloc<C>>::template rebind<C>::other CharAlloc;
+  typedef XTraits<CharAlloc> Traits;
+  typedef typename Traits::size_type size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseStrB : Probe<T, StrB<T>::npos> {};
+UseStrB<char> str_b1;
+UseStrB<wchar_t> str_b2;
+
+// Hunt, charges: a member class reads its enclosing class's typedef whose
+// substitution misses (`noexcept`).
+template <class A> struct XN {
+  typedef nx_t<A> sz;
+  template <class U> struct rebind { typedef sz other; };
+};
+template <class T> struct ByNested {
+  typedef typename XN<T>::template rebind<T>::other size_type;
+  static const size_type npos = static_cast<size_type>(-1);
+};
+template <class T> struct UseByNested : Probe<T, ByNested<T>::npos> {};
+UseByNested<Thrower> by_nested1;
+UseByNested<NoThrow> by_nested2;
