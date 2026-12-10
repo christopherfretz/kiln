@@ -1,0 +1,269 @@
+10:20-10:21  type  'T' -> T@10:17 in=IC@11:8
+12:20-12:21  type  'T' -> T@10:17 in=IC::value@12:22
+12:30-12:31  expr  'v' -> v@10:22 in=IC::value@12:22
+17:16-17:17  type  'T' -> T@15:17 in=remove_ref::type@17:9
+20:19-20:20  type  'T' -> T@19:17 in=remove_ref@20:8
+20:8-20:18  spec-target  'remove_ref' -> remove_ref@16:8 in=remove_ref@20:8
+21:16-21:17  type  'T' -> T@19:17 in=remove_ref::type@21:9
+24:19-24:20  type  'T' -> T@23:17 in=remove_ref@24:8
+24:8-24:18  spec-target  'remove_ref' -> remove_ref@16:8 in=remove_ref@24:8
+25:16-25:17  type  'T' -> T@23:17 in=remove_ref::type@25:9
+29:16-29:17  type  'T' -> T@27:17 in=remove_cv::type@29:9
+32:24-32:25  type  'T' -> T@31:17 in=remove_cv@32:8
+32:8-32:17  spec-target  'remove_cv' -> remove_cv@28:8 in=remove_cv@32:8
+33:16-33:17  type  'T' -> T@31:17 in=remove_cv::type@33:9
+36:56-36:57  type  'T' -> T@35:17 in=decay_t@36:7
+36:45-36:55  nns  'remove_ref' -> remove_ref@16:8 in=decay_t@36:7
+36:60-36:64  type  'type' -> (dependent) q=36:45 in=decay_t@36:7 dep-lookup=type-member
+36:60-36:64  type  'type' -> remove_ref<const Missing &>::type@21:9 spec=decay_t@36:7
+36:60-36:64  type  'type' -> remove_ref<const char *const &>::type@21:9 spec=decay_t@36:7
+36:60-36:64  type  'type' -> remove_ref<const int &>::type@21:9 spec=decay_t@36:7
+36:60-36:64  type  'type' -> remove_ref<const Missing &>::type@21:9 key=alias:decay_t@36:7<const Missing &>
+36:60-36:64  type  'type' -> remove_ref<const char *const &>::type@21:9 key=alias:decay_t@36:7<const char *const &>
+36:60-36:64  type  'type' -> remove_ref<const int &>::type@21:9 key=alias:decay_t@36:7<const int &>
+36:26-36:35  nns  'remove_cv' -> remove_cv@28:8 in=decay_t@36:7
+36:67-36:71  type  'type' -> (dependent) q=36:26 in=decay_t@36:7 dep-lookup=type-member
+36:67-36:71  type  'type' -> remove_cv<const Missing>::type@33:9 spec=decay_t@36:7
+36:67-36:71  type  'type' -> remove_cv<const char *const>::type@33:9 spec=decay_t@36:7
+36:67-36:71  type  'type' -> remove_cv<const int>::type@33:9 spec=decay_t@36:7
+36:67-36:71  type  'type' -> remove_cv<const Missing>::type@33:9 key=alias:decay_t@36:7<const Missing &>
+36:67-36:71  type  'type' -> remove_cv<const char *const>::type@33:9 key=alias:decay_t@36:7<const char *const &>
+36:67-36:71  type  'type' -> remove_cv<const int>::type@33:9 key=alias:decay_t@36:7<const int &>
+39:1-39:2  type  'T' -> T@38:17 in=declval@39:5
+42:20-42:21  type  'T' -> T@42:17 in=SameType@43:8
+52:8-52:23  spec-target  'format_provider' -> format_provider@49:8 in=format_provider@52:8
+53:35-53:44  type  'OutStream' -> OutStream@45:8 in=(anonymous)@53:46
+53:48-53:55  type  'StrView' -> StrView@46:8 in=(anonymous)@53:55
+57:24-57:25  type  'P' -> P@56:17 in=format_provider@57:8
+57:8-57:23  spec-target  'format_provider' -> format_provider@49:8 in=format_provider@57:8
+58:22-58:23  type  'P' -> P@56:17 in=(anonymous)@58:32
+58:34-58:43  type  'OutStream' -> OutStream@45:8 in=(anonymous)@58:45
+58:47-58:54  type  'StrView' -> StrView@46:8 in=(anonymous)@58:54
+66:27-66:28  type  'T' -> T@63:17 in=has_format_provider::Decayed@66:9
+66:19-66:26  template  'decay_t' -> decay_t@36:7 in=has_format_provider::Decayed@66:9
+67:29-67:36  type  'Decayed' -> has_format_provider::Decayed@66:9 in=(anonymous)@67:38
+67:40-67:49  type  'OutStream' -> OutStream@45:8 in=(anonymous)@67:51
+67:53-67:60  type  'StrView' -> StrView@46:8 in=(anonymous)@67:60
+70:29-70:32  type  'Sig' -> has_format_provider::Sig@67:18 in=(anonymous)@70:47
+70:35-70:36  nns  'U' -> U@69:19 in=(anonymous)@70:47
+70:38-70:44  expr  'format' -> (dependent) q=70:35 in=(anonymous)@70:47 dep-lookup=type-member
+70:38-70:44  expr  'format' -> format_provider<const char *>::format@58:15 spec=has_format_provider<const char *const &>::test<format_provider<const char *>>@70:15
+70:38-70:44  expr  'format' -> format_provider<int>::format@53:15 spec=has_format_provider<const int &>::test<format_provider<int>>@70:15
+70:38-70:44  expr  'format' -> (unresolved) key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 naming=format_provider<Missing>@49:8 failed
+70:34-70:35  operator  '&' -> (dependent) in=(anonymous)@70:47 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+70:34-70:35  operator  '&' -> (builtin) spec=has_format_provider<const char *const &>::test<format_provider<const char *>>@70:15 how=builtin routes=none
+70:34-70:35  operator  '&' -> (builtin) spec=has_format_provider<const int &>::test<format_provider<int>>@70:15 how=builtin routes=none
+70:20-70:28  template  'SameType' -> SameType@43:8 in=(anonymous)@70:47
+75:36-75:43  type  'Decayed' -> has_format_provider::Decayed@66:9 in=has_format_provider::value@74:21
+75:20-75:35  template  'format_provider' -> format_provider@49:8 in=has_format_provider::value@74:21
+75:15-75:19  expr  'test' -> (dependent) in=has_format_provider::value@74:21 def=2
+75:15-75:19  expr  'test' def=has_format_provider::test@70:15
+75:15-75:19  expr  'test' def=has_format_provider::test@72:17
+75:15-75:19  expr  'test' -> has_format_provider<const Missing &>::test<format_provider<Missing>>@72:17 found=has_format_provider<const Missing &>::test@72:17 spec=has_format_provider<const Missing &>@64:7 routes=none
+75:15-75:19  expr  'test' -> has_format_provider<const char *const &>::test<format_provider<const char *>>@70:15 found=has_format_provider<const char *const &>::test@70:15 spec=has_format_provider<const char *const &>@64:7 routes=none
+75:15-75:19  expr  'test' -> has_format_provider<const int &>::test<format_provider<int>>@70:15 found=has_format_provider<const int &>::test@70:15 spec=has_format_provider<const int &>@64:7 routes=none
+75:15-75:19  expr  'test' -> has_format_provider<const Missing &>::test<format_provider<Missing>>@72:17 found=has_format_provider<const Missing &>::test@72:17 key=var-init:has_format_provider::value@74:21<const Missing &> routes=none
+75:15-75:19  expr  'test' -> has_format_provider<const char *const &>::test<format_provider<const char *>>@70:15 found=has_format_provider<const char *const &>::test@70:15 key=var-init:has_format_provider::value@74:21<const char *const &> routes=none
+75:15-75:19  expr  'test' -> has_format_provider<const int &>::test<format_provider<int>>@70:15 found=has_format_provider<const int &>::test@70:15 key=var-init:has_format_provider::value@74:21<const int &> routes=none
+79:60-79:61  type  'T' -> T@78:17 in=uses_format_provider@79:8
+79:40-79:59  nns  'has_format_provider' -> has_format_provider@64:7 in=uses_format_provider@79:8
+79:64-79:69  expr  'value' -> (dependent) q=79:40 in=uses_format_provider@79:8 dep-lookup=type-member
+79:64-79:69  expr  'value' -> has_format_provider<const Missing &>::value@74:21 spec=uses_format_provider<const Missing &>@79:8
+79:64-79:69  expr  'value' -> has_format_provider<const char *const &>::value@74:21 spec=uses_format_provider<const char *const &>@79:8
+79:64-79:69  expr  'value' -> has_format_provider<const int &>::value@74:21 spec=uses_format_provider<const int &>@79:8
+79:64-79:69  expr  'value' -> has_format_provider<const Missing &>::value@74:21 key=base-clause:uses_format_provider@79:8<const Missing &>
+79:64-79:69  expr  'value' -> has_format_provider<const char *const &>::value@74:21 key=base-clause:uses_format_provider@79:8<const char *const &>
+79:64-79:69  expr  'value' -> has_format_provider<const int &>::value@74:21 key=base-clause:uses_format_provider@79:8<const int &>
+79:31-79:33  base  'IC' -> IC@11:8 in=uses_format_provider@79:8
+82:61-82:62  type  'T' -> T@81:17 in=uses_format_provider2@82:8
+82:41-82:60  nns  'has_format_provider' -> has_format_provider@64:7 in=uses_format_provider2@82:8
+82:65-82:70  expr  'value' -> (dependent) q=82:41 in=uses_format_provider2@82:8 dep-lookup=type-member
+82:65-82:70  expr  'value' -> has_format_provider<const Missing &>::value@74:21 spec=uses_format_provider2<const Missing &>@82:8
+82:65-82:70  expr  'value' -> has_format_provider<const char *const &>::value@74:21 spec=uses_format_provider2<const char *const &>@82:8
+82:65-82:70  expr  'value' -> has_format_provider<const int &>::value@74:21 spec=uses_format_provider2<const int &>@82:8
+82:65-82:70  expr  'value' -> has_format_provider<const Missing &>::value@74:21 key=base-clause:uses_format_provider2@82:8<const Missing &>
+82:65-82:70  expr  'value' -> has_format_provider<const char *const &>::value@74:21 key=base-clause:uses_format_provider2@82:8<const char *const &>
+82:65-82:70  expr  'value' -> has_format_provider<const int &>::value@74:21 key=base-clause:uses_format_provider2@82:8<const int &>
+82:32-82:34  base  'IC' -> IC@11:8 in=uses_format_provider2@82:8
+87:14-87:33  nns  'has_format_provider' -> has_format_provider@64:7 in=PreFormedTest@86:7
+88:14-88:29  template  'format_provider' -> format_provider@49:8 in=PreFormedTest@86:7
+87:57-87:61  expr  'test' -> has_format_provider<const int &>::test<format_provider<Decayed>>@70:15 found=has_format_provider<const int &>::test@70:15 q=87:14 in=PreFormedTest@86:7
+92:15-92:35  nns  'uses_format_provider' -> uses_format_provider@79:8 in=static_assert@92:1
+92:58-92:63  expr  'value' -> IC<bool, true>::value@12:22 q=92:15 in=static_assert@92:1
+93:15-93:35  nns  'uses_format_provider' -> uses_format_provider@79:8 in=static_assert@93:1
+93:50-93:55  expr  'value' -> IC<bool, true>::value@12:22 q=93:15 in=static_assert@93:1
+94:43-94:50  type  'Missing' -> Missing@61:8 in=static_assert@94:1
+94:16-94:36  nns  'uses_format_provider' -> uses_format_provider@79:8 in=static_assert@94:1
+94:55-94:60  expr  'value' -> IC<bool, false>::value@12:22 q=94:16 in=static_assert@94:1
+97:15-97:36  nns  'uses_format_provider2' -> uses_format_provider2@82:8 in=static_assert@97:1
+97:59-97:64  expr  'value' -> IC<bool, true>::value@12:22 q=97:15 in=static_assert@97:1
+98:15-98:36  nns  'uses_format_provider2' -> uses_format_provider2@82:8 in=static_assert@98:1
+98:51-98:56  expr  'value' -> IC<bool, true>::value@12:22 q=98:15 in=static_assert@98:1
+99:44-99:51  type  'Missing' -> Missing@61:8 in=static_assert@99:1
+99:16-99:37  nns  'uses_format_provider2' -> uses_format_provider2@82:8 in=static_assert@99:1
+99:56-99:61  expr  'value' -> IC<bool, false>::value@12:22 q=99:16 in=static_assert@99:1
+105:27-105:38  type  'InvokeOther' -> InvokeOther@102:8 in=(anonymous)@105:38
+106:27-106:29  type  'Fn' -> Fn@104:17 in=call_is_nt@105:16
+106:19-106:26  expr  'declval' -> (dependent) in=call_is_nt@105:16 def=1+adl
+106:19-106:26  expr  'declval' def=declval@39:5
+106:19-106:26  expr  'declval' -> declval<TwoArgNt>@39:5 found=declval@39:5 spec=call_is_nt<TwoArgNt, int, double>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<ZeroArgNt>@39:5 found=declval@39:5 spec=call_is_nt<ZeroArgNt>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<const Hash<int> &>@39:5 found=declval@39:5 spec=call_is_nt<const Hash<int> &, const int &>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<const Hash<long> &>@39:5 found=declval@39:5 spec=call_is_nt<const Hash<long> &, const long &>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<TwoArgNt>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<ZeroArgNt>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<const Hash<int> &>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> adl-ns= routes=ord(::->declval@39:5)
+106:19-106:26  expr  'declval' -> declval<const Hash<long> &>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> adl-ns= routes=ord(::->declval@39:5)
+106:41-106:45  type  'Args' -> Args@104:30 in=call_is_nt@105:16
+106:33-106:40  expr  'declval' -> (dependent) in=call_is_nt@105:16 def=1+adl
+106:33-106:40  expr  'declval' def=declval@39:5
+106:33-106:40  expr  'declval' -> declval<const int &>@39:5 found=declval@39:5 spec=call_is_nt<const Hash<int> &, const int &>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<const long &>@39:5 found=declval@39:5 spec=call_is_nt<const Hash<long> &, const long &>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<double>@39:5 found=declval@39:5 spec=call_is_nt<TwoArgNt, int, double>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<int>@39:5 found=declval@39:5 spec=call_is_nt<TwoArgNt, int, double>@105:16 adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<const int &>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<const long &>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<double>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> adl-ns= routes=ord(::->declval@39:5)
+106:33-106:40  expr  'declval' -> declval<int>@39:5 found=declval@39:5 key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> adl-ns= routes=ord(::->declval@39:5)
+106:32-106:33  operator  '(' -> (dependent) close=106:51 in=call_is_nt@105:16 search=operator():per-instantiation(member,conversions)
+106:32-106:33  operator  '(' -> Hash<int>::operator()@120:17 spec=call_is_nt<const Hash<int> &, const int &>@105:16 how=member routes=none search=operator():member+conversions
+106:32-106:33  operator  '(' -> Hash<long>::operator()@125:17 spec=call_is_nt<const Hash<long> &, const long &>@105:16 how=member routes=none search=operator():member+conversions
+106:32-106:33  operator  '(' -> TwoArgNt::operator()@133:7 spec=call_is_nt<TwoArgNt, int, double>@105:16 how=member routes=none search=operator():member+conversions
+106:32-106:33  operator  '(' -> ZeroArgNt::operator()@129:8 spec=call_is_nt<ZeroArgNt>@105:16 how=member routes=none search=operator():member+conversions
+106:32-106:33  operator  '(' -> Hash<int>::operator()@120:17 key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> how=member routes=none
+106:32-106:33  operator  '(' -> Hash<long>::operator()@125:17 key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> how=member routes=none
+106:32-106:33  operator  '(' -> TwoArgNt::operator()@133:7 key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> how=member routes=none
+106:32-106:33  operator  '(' -> ZeroArgNt::operator()@129:8 key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> how=member routes=none
+110:46-110:48  type  'Fn' -> Fn@109:17 in=call_is_nothrow@110:8
+110:50-110:54  type  'Args' -> Args@109:30 in=call_is_nothrow@110:8
+110:35-110:45  expr  'call_is_nt' -> (dependent) in=call_is_nothrow@110:8 def=1+adl
+110:35-110:45  expr  'call_is_nt' def=call_is_nt@105:16
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<TwoArgNt, int, double>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<TwoArgNt, int, double>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<ZeroArgNt>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<ZeroArgNt>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<const Hash<int> &, const int &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<const Hash<int> &, const int &>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<const Hash<long> &, const long &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<const Hash<long> &, const long &>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<TwoArgNt, int, double>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow@110:8<TwoArgNt, pack<int, double>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<ZeroArgNt>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow@110:8<ZeroArgNt, pack<>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<const Hash<int> &, const int &>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow@110:8<const Hash<int> &, pack<const int &>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:35-110:45  expr  'call_is_nt' -> call_is_nt<const Hash<long> &, const long &>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+110:59-110:70  type  'InvokeOther' -> InvokeOther@102:8 in=call_is_nothrow@110:8
+110:26-110:28  base  'IC' -> IC@11:8 in=call_is_nothrow@110:8
+113:47-113:49  type  'Fn' -> Fn@112:17 in=call_is_nothrow2@113:8
+113:51-113:55  type  'Args' -> Args@112:30 in=call_is_nothrow2@113:8
+113:36-113:46  expr  'call_is_nt' -> (dependent) in=call_is_nothrow2@113:8 def=1+adl
+113:36-113:46  expr  'call_is_nt' def=call_is_nt@105:16
+113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<int> &, const int &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow2<const Hash<int> &, const int &>@113:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<long> &, const long &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow2<const Hash<long> &, const long &>@113:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<int> &, const int &>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow2@113:8<const Hash<int> &, pack<const int &>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<long> &, const long &>@105:16 found=call_is_nt@105:16 key=base-clause:call_is_nothrow2@113:8<const Hash<long> &, pack<const long &>...> how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
+113:60-113:71  type  'InvokeOther' -> InvokeOther@102:8 in=call_is_nothrow2@113:8
+113:27-113:29  base  'IC' -> IC@11:8 in=call_is_nothrow2@113:8
+119:8-119:12  spec-target  'Hash' -> Hash@116:8 in=Hash@119:8
+124:8-124:12  spec-target  'Hash' -> Hash@116:8 in=Hash@124:8
+136:37-136:41  template  'Hash' -> Hash@116:8 in=static_assert@136:1
+136:15-136:30  nns  'call_is_nothrow' -> call_is_nothrow@110:8 in=static_assert@136:1
+136:64-136:69  expr  'value' -> IC<bool, true>::value@12:22 q=136:15 in=static_assert@136:1
+137:38-137:42  template  'Hash' -> Hash@116:8 in=static_assert@137:1
+137:16-137:31  nns  'call_is_nothrow' -> call_is_nothrow@110:8 in=static_assert@137:1
+137:67-137:72  expr  'value' -> IC<bool, false>::value@12:22 q=137:16 in=static_assert@137:1
+138:31-138:40  type  'ZeroArgNt' -> ZeroArgNt@128:8 in=static_assert@138:1
+138:15-138:30  nns  'call_is_nothrow' -> call_is_nothrow@110:8 in=static_assert@138:1
+138:43-138:48  expr  'value' -> IC<bool, true>::value@12:22 q=138:15 in=static_assert@138:1
+139:31-139:39  type  'TwoArgNt' -> TwoArgNt@132:8 in=static_assert@139:1
+139:15-139:30  nns  'call_is_nothrow' -> call_is_nothrow@110:8 in=static_assert@139:1
+139:55-139:60  expr  'value' -> IC<bool, true>::value@12:22 q=139:15 in=static_assert@139:1
+142:38-142:42  template  'Hash' -> Hash@116:8 in=static_assert@142:1
+142:15-142:31  nns  'call_is_nothrow2' -> call_is_nothrow2@113:8 in=static_assert@142:1
+142:65-142:70  expr  'value' -> IC<bool, true>::value@12:22 q=142:15 in=static_assert@142:1
+143:39-143:43  template  'Hash' -> Hash@116:8 in=static_assert@143:1
+143:16-143:32  nns  'call_is_nothrow2' -> call_is_nothrow2@113:8 in=static_assert@143:1
+143:68-143:73  expr  'value' -> IC<bool, false>::value@12:22 q=143:16 in=static_assert@143:1
+keys  key=alias:decay_t@36:7<const Missing &> rows=2 unaccounted=0
+keys  key=alias:decay_t@36:7<const Missing &> place=unplaced reason=class-definition
+keys  key=alias:decay_t@36:7<const Missing &> root[0]=typename remove_cv<remove_ref<const Missing &>::type>::type
+keys  key=alias:decay_t@36:7<const char *const &> rows=2 unaccounted=0
+keys  key=alias:decay_t@36:7<const char *const &> place=unplaced reason=class-definition
+keys  key=alias:decay_t@36:7<const char *const &> root[0]=typename remove_cv<remove_ref<const char *const &>::type>::type
+keys  key=alias:decay_t@36:7<const int &> rows=2 unaccounted=0
+keys  key=alias:decay_t@36:7<const int &> place=unplaced reason=class-definition
+keys  key=alias:decay_t@36:7<const int &> root[0]=typename remove_cv<remove_ref<const int &>::type>::type
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<int> &, pack<const int &>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<int> &, pack<const int &>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<int> &, pack<const int &>...> root[0]=IC<bool, call_is_nt<const Hash<int> &, const int &>(InvokeOther{})>
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<long> &, pack<const long &>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<long> &, pack<const long &>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow2@113:8<const Hash<long> &, pack<const long &>...> root[0]=IC<bool, call_is_nt<const Hash<long> &, const long &>(InvokeOther{})>
+keys  key=base-clause:call_is_nothrow@110:8<TwoArgNt, pack<int, double>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow@110:8<TwoArgNt, pack<int, double>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow@110:8<TwoArgNt, pack<int, double>...> root[0]=IC<bool, call_is_nt<TwoArgNt, int, double>(InvokeOther{})>
+keys  key=base-clause:call_is_nothrow@110:8<ZeroArgNt, pack<>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow@110:8<ZeroArgNt, pack<>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow@110:8<ZeroArgNt, pack<>...> root[0]=IC<bool, call_is_nt<ZeroArgNt>(InvokeOther{})>
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<int> &, pack<const int &>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<int> &, pack<const int &>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<int> &, pack<const int &>...> root[0]=IC<bool, call_is_nt<const Hash<int> &, const int &>(InvokeOther{})>
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> rows=1 unaccounted=0
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> place=unplaced reason=class-definition
+keys  key=base-clause:call_is_nothrow@110:8<const Hash<long> &, pack<const long &>...> root[0]=IC<bool, call_is_nt<const Hash<long> &, const long &>(InvokeOther{})>
+keys  key=base-clause:uses_format_provider2@82:8<const Missing &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider2@82:8<const Missing &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider2@82:8<const Missing &> root[0]=IC<bool, has_format_provider<const Missing &>::value>
+keys  key=base-clause:uses_format_provider2@82:8<const char *const &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider2@82:8<const char *const &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider2@82:8<const char *const &> root[0]=IC<bool, has_format_provider<const char *const &>::value>
+keys  key=base-clause:uses_format_provider2@82:8<const int &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider2@82:8<const int &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider2@82:8<const int &> root[0]=IC<bool, has_format_provider<const int &>::value>
+keys  key=base-clause:uses_format_provider@79:8<const Missing &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider@79:8<const Missing &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider@79:8<const Missing &> root[0]=IC<bool, has_format_provider<const Missing &>::value>
+keys  key=base-clause:uses_format_provider@79:8<const char *const &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider@79:8<const char *const &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider@79:8<const char *const &> root[0]=IC<bool, has_format_provider<const char *const &>::value>
+keys  key=base-clause:uses_format_provider@79:8<const int &> rows=1 unaccounted=0
+keys  key=base-clause:uses_format_provider@79:8<const int &> place=unplaced reason=class-definition
+keys  key=base-clause:uses_format_provider@79:8<const int &> root[0]=IC<bool, has_format_provider<const int &>::value>
+keys  key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> rows=4 unaccounted=0
+keys  key=constexpr-body:call_is_nt@105:16<TwoArgNt, pack<int, double>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> rows=2 unaccounted=0
+keys  key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> rows=3 unaccounted=0
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<int> &, pack<const int &>...> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> rows=3 unaccounted=0
+keys  key=constexpr-body:call_is_nt@105:16<const Hash<long> &, pack<const long &>...> place=unplaced reason=unswept:spec-replay
+keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 fail=sema_template_implicit_instantiate_undefined at=70:38
+keys  key=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1 place=spec:expr@75:15 in=has_format_provider<const Missing &>@64:7
+keys  key=partial:format_provider@57:8<const char *, void> rows=0 unaccounted=0
+keys  key=partial:format_provider@57:8<const char *, void> place=spec:expr@75:15 in=has_format_provider<const char *const &>@64:7
+keys  key=partial:format_provider@57:8<const char *, void> root[0]=const char *
+keys  key=partial:format_provider@57:8<const char *, void> root[1]=void
+keys  key=partial:remove_cv@32:8<const Missing> rows=0 unaccounted=0
+keys  key=partial:remove_cv@32:8<const Missing> place=subst:alias:decay_t@36:7<const Missing &>
+keys  key=partial:remove_cv@32:8<const Missing> root[0]=const Missing
+keys  key=partial:remove_cv@32:8<const char *const> rows=0 unaccounted=0
+keys  key=partial:remove_cv@32:8<const char *const> place=subst:alias:decay_t@36:7<const char *const &>
+keys  key=partial:remove_cv@32:8<const char *const> root[0]=const char *const
+keys  key=partial:remove_cv@32:8<const int> rows=0 unaccounted=0
+keys  key=partial:remove_cv@32:8<const int> place=subst:alias:decay_t@36:7<const int &>
+keys  key=partial:remove_cv@32:8<const int> root[0]=const int
+keys  key=partial:remove_ref@20:8<const Missing &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@20:8<const Missing &> place=subst:alias:decay_t@36:7<const Missing &>
+keys  key=partial:remove_ref@20:8<const Missing &> root[0]=const Missing &
+keys  key=partial:remove_ref@20:8<const char *const &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@20:8<const char *const &> place=subst:alias:decay_t@36:7<const char *const &>
+keys  key=partial:remove_ref@20:8<const char *const &> root[0]=const char *const &
+keys  key=partial:remove_ref@20:8<const int &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@20:8<const int &> place=subst:alias:decay_t@36:7<const int &>
+keys  key=partial:remove_ref@20:8<const int &> root[0]=const int &
+keys  key=var-init:has_format_provider::value@74:21<const Missing &> rows=1 unaccounted=0
+keys  key=var-init:has_format_provider::value@74:21<const Missing &> delegation=deduce:has_format_provider<const Missing &>::test(SameType<void (*)(const Missing &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::test(SameType<void (*)(const int &, OutStream &, StrView), (<dependent type>)&has_format_provider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><format_provider<Missing, void>>#deduce/e1
+keys  key=var-init:has_format_provider::value@74:21<const Missing &> place=unplaced reason=class-definition
+keys  key=var-init:has_format_provider::value@74:21<const char *const &> rows=1 unaccounted=0
+keys  key=var-init:has_format_provider::value@74:21<const char *const &> place=unplaced reason=class-definition
+keys  key=var-init:has_format_provider::value@74:21<const int &> rows=1 unaccounted=0
+keys  key=var-init:has_format_provider::value@74:21<const int &> place=unplaced reason=class-definition
+token-less  75:46  builtin-conversion -> (builtin) in=has_format_provider::value@74:21 spec=has_format_provider<const char *const &>@64:7 how=builtin
+token-less  75:46  builtin-conversion -> (builtin) in=has_format_provider::value@74:21 spec=has_format_provider<const int &>@64:7 how=builtin
+token-less  75:53  builtin-conversion -> (builtin) in=has_format_provider::value@74:21 how=builtin
+token-less  88:36  builtin-conversion -> (builtin) in=PreFormedTest@86:7 how=builtin

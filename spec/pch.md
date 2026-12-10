@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 297)
+u32 FORMAT_VERSION                      little-endian (now 298)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -394,6 +394,11 @@ locations where a `_Pragma` ran or a `__COUNTER__` expanded), so
 `SourceManager::editable_range` and `editable_file_range` refuse non-empty
 spans taking them in across PCH snapshot restores too (even without
 `-fkiln-pp-record`).
+
+Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
+`WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
+to `"14"`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
