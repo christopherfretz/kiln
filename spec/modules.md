@@ -4102,10 +4102,33 @@ function entries).
   with `get_var_spec`; the initializer comes with the bodies and is
   instantiated in `image_mark_specs`, a constant one at once. A body's
   `DeclRefExpr` naming it names that record (`dc_ok` accepts template
-  kind 3). Still refused ("a variable template specialization"): a
-  placeholder type. (A template with partial specializations or
-  constraints was refused until WP-1358: the selection is kept in
-  `psels`.)
+  kind 3). (A template with partial specializations or constraints was
+  refused until WP-1358: the selection is kept in `psels`.) Still
+  refused (WP-5051), because `get_var_spec` deduces such a
+  specialization's type from its initializer at once
+  ([dcl.spec.auto.general]/11, [dcl.type.class.deduct]/1), while the
+  reader reads the records, before the pattern's initializer comes with
+  the bodies (it was rejected as not constant, or zero-initialized):
+  - "a variable template specialization of a placeholder type": the
+    pattern's declared type has a placeholder (`auto`, `auto&`,
+    `const auto*`, `decltype(auto)`, a constrained `auto`; a static data
+    member template's too), deduced by the pattern already or not (its
+    canonical type is then no placeholder, but its `VarSpec` placeholder
+    kind, which the specialization takes, is set), or the specialization's
+    placeholder kind is set;
+  - "a variable template specialization of a deduced class type": the
+    pattern's declared type is a class template placeholder still to
+    deduce or deduced as dependent (`template <class X> constexpr W v =
+    W(X{});`). One the pattern deduced (`W(sizeof(X))`) is a class type,
+    named as a written one, and carried.
+  The pattern is the one the unit selected, as the reader's
+  specialization takes its specifiers and type from that pattern (the
+  image keeps the selection): a placeholder partial specialization makes
+  only its own specializations refused, and one of a placeholder primary
+  selected for a typed partial specialization is carried. An explicit
+  specialization is a declaration of its own, deduced as any variable,
+  and carried (`tests/conformance/module.interface/image-var-placeholder-run.cpp`,
+  `modules_bmi.rs` `kind2_declaration_image_placeholder_var_specs`).
 - *Declaration order*. Implicit variable and function template
   specializations at namespace scope are written where the walk meets
   them (`var_spec_at`), so the importer makes them in replay's order
@@ -5088,7 +5111,13 @@ the record of the module interface's compile, recorded with the same
 130 bytes per expansion of its interface whether or not any importer
 records, for rows of a preprocessing the importer never does; the
 `ImageUnit` answer leaves no imported location without an origin or an
-explicit "not recorded". A module whose capsule is replayed (no image,
+explicit "not recorded". Unlike a PCH (whose record carries the prefix's
+fate logs, spec/pch.md version 306), an image carries none of the
+purview's macro records (fates, written ranges, carried fates, body
+tokens, WP-5043): an importer never preprocesses the purview, so no
+expansion of it is the importer's to answer, and a client reads the
+interface compile's record, whose rows a replay of the capsule
+reproduces key for key. A module whose capsule is replayed (no image,
 or an image that falls back) is recorded as source. Header units have
 no image; their exported macros keep the unit's keys (§11.13 "Header
 units").

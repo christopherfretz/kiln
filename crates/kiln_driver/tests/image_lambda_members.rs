@@ -362,6 +362,16 @@ fn row08_constant_member() {
         MAIN,
         Decision::D,
     );
+    // Placeholder type, a called lambda (predicate (a)): the importer's
+    // `operator '('` row had `spec=G<int>::k`, replay's `spec=G<int>`
+    // (WP-5050 review F2; the same on WP-5044's head).
+    row(
+        "r08d",
+        "export template <class X> struct G { static constexpr auto k = [] { return sizeof(X) + 1; }(); };\n\
+         export inline int module_use() { return (int)G<int>::k - 5; }\n",
+        MAIN,
+        Decision::D,
+    );
 }
 
 /// Row 9: a constant function pointer member converted from a lambda:
@@ -502,7 +512,7 @@ fn row14_existing_reasons() {
         "export template <class X> inline constexpr auto vl = [](X x) { return (int)x; };\n\
          export inline int module_use() { return vl<int>(0); }\n",
         MAIN,
-        Decision::Other("a variable template specialization"),
+        Decision::Other("a variable template specialization of a placeholder type"),
     );
 }
 
