@@ -143,12 +143,14 @@ pub(super) struct LandingState {
     depth: Cell<u32>,
     certificates:
         std::cell::RefCell<HashMap<CertKey, Option<Result<PlacementCertificate, RequalReason>>>>,
-    queries: std::cell::RefCell<HashMap<(WrittenRefId, u8, NsRef, bool, bool), QueryResult>>,
+    queries: std::cell::RefCell<HashMap<QueryKey, QueryResult>>,
     /// Rows by the received location their written name starts at.
     starts: std::cell::OnceCell<HashMap<Loc, Vec<(WrittenRefId, usize)>>>,
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
+/// A landing row's query: row, replaced, target, rooted, declarative.
+type QueryKey = (WrittenRefId, u8, NsRef, bool, bool);
 
 impl LandingState {
     pub(super) fn active(&self) -> bool {
@@ -418,7 +420,7 @@ fn check_site(
         match site.place {
             Place::Arg { .. } => check_root_boundary(session, w, w, adding)?,
             Place::Body { def, toks: (first, _) } => {
-                body_boundary(session, def, first, base, adding)?
+                body_boundary(session, def, first, base, adding)?;
             }
             Place::File => return Err(R::InsideMacroInvocation),
         }
@@ -690,6 +692,7 @@ mod tests {
 
     #[test]
     fn forwarded_answers_are_followed_to_their_ends() {
+        use LandingReason as L;
         let x = ExpIx::from_index(1);
         let fwd = Carried::Forwarded { exp: x, arg: 0 };
         let mut out = Vec::new();
@@ -722,7 +725,6 @@ mod tests {
         ] {
             follow_carried(c, &|_, _| Vec::new(), &mut out);
         }
-        use LandingReason as L;
         assert_eq!(
             out,
             [L::Empty, L::Dropped, L::Stringized, L::Invoked, L::Directive, L::Unrecorded].map(Err)
