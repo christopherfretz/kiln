@@ -58,14 +58,16 @@ macro_rules! record_methods {
     };
 }
 
+mod carried;
 mod carry;
 mod fates;
 mod lazy;
 mod shadow;
 mod stage3;
 mod written;
+pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
-pub use fates::{Fate, FateCheck};
+pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
@@ -1643,6 +1645,9 @@ record_methods! {
                 | RecordFlags::SHADOW_INCOMPLETE.0)
                 == 0
         );
+        if f.0 & RecordFlags::RESTORED.0 != 0 {
+            self.fates.restored_other();
+        }
         self.flags.insert(f);
     }
 
@@ -1656,6 +1661,9 @@ record_methods! {
             && f & (RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0) != 0
         {
             f |= RecordFlags::SHADOW_INCOMPLETE.0;
+        }
+        if f & RecordFlags::RESTORED.0 != 0 {
+            self.fates.restored_other();
         }
         let was = self.flags.get();
         self.flags.set(RecordFlags(was.0 | f));

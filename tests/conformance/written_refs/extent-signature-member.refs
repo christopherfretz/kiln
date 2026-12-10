@@ -1,0 +1,349 @@
+8:20-8:21  type  'T' -> T@8:17 in=IC@8:32
+8:54-8:55  type  'T' -> T@8:17 in=IC::value@8:56
+8:64-8:65  expr  'V' -> V@8:22 in=IC::value@8:56
+9:51-9:52  type  'T' -> T@9:17 in=W::W<T>@9:31
+12:44-12:45  type  'T' -> T@11:17 in=Holder::value@12:25
+12:42-12:43  template  'W' -> W@9:27 in=Holder::value@12:25
+13:30-13:31  type  'T' -> T@11:17 in=Holder::flag@13:12
+13:28-13:29  template  'W' -> W@9:27 in=Holder::flag@13:12
+16:36-16:37  type  'T' -> T@16:17 in=sig_member@16:47
+16:29-16:35  nns  'Holder' -> Holder@11:27 in=sig_member@16:47
+16:40-16:45  expr  'value' -> (dependent) q=16:29 in=sig_member@16:47 dep-lookup=type-member
+16:40-16:45  expr  'value' -> Holder<int>::value@12:25 spec=sig_member<int>@16:47
+16:40-16:45  expr  'value' -> Holder<long>::value@12:25 spec=sig_member<long>@16:47
+16:20-16:22  template  'IC' -> IC@8:32 in=sig_member@16:47
+16:58-16:59  type  'T' -> T@16:17 in=(anonymous)@16:59
+17:35-17:36  type  'T' -> T@17:17 in=sig_enum@17:45
+17:28-17:34  nns  'Holder' -> Holder@11:27 in=sig_enum@17:45
+17:39-17:43  expr  'flag' -> (dependent) q=17:28 in=sig_enum@17:45 dep-lookup=type-member
+17:39-17:43  expr  'flag' -> Holder<int>::flag@13:12 spec=sig_enum<int>@17:45 naming=Holder<int>@11:27
+17:39-17:43  expr  'flag' -> Holder<long>::flag@13:12 spec=sig_enum<long>@17:45 naming=Holder<long>@11:27
+17:20-17:22  template  'IC' -> IC@8:32 in=sig_enum@17:45
+17:54-17:55  type  'T' -> T@17:17 in=(anonymous)@17:55
+20:24-20:34  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 in=Warm1@20:7 adl-ns= routes=ord(::->sig_member@16:47)
+21:24-21:32  expr  'sig_enum' -> sig_enum<int>@17:45 found=sig_enum@17:45 in=Warm2@21:7 adl-ns= routes=ord(::->sig_enum@17:45)
+24:38-24:48  expr  'sig_member' -> (dependent) in=DefSig@24:70 def=1+adl
+24:38-24:48  expr  'sig_member' def=sig_member@16:47
+24:38-24:48  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=DefSig@24:70 adl-ns= routes=ord(::->sig_member@16:47)
+24:38-24:48  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=DefSig@24:70 adl-ns= routes=ord(::->sig_member@16:47)
+24:38-24:48  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=default:DefSig@24:70<int>#1 adl-ns= routes=ord(::->sig_member@16:47)
+24:38-24:48  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=default:DefSig@24:70<long>#1 adl-ns= routes=ord(::->sig_member@16:47)
+24:49-24:50  type  'T' -> T@24:17 in=DefSig@24:70
+24:56-24:61  expr  'value' -> (dependent) q=specifier:24:29 in=DefSig@24:70 dep-lookup=type-member
+24:56-24:61  expr  'value' -> IC<bool, false>::value@8:56 spec=DefSig@24:70 routes=member(IC<bool, false>@8:32->IC<bool, false>::value@8:56)
+24:56-24:61  expr  'value' -> IC<bool, true>::value@8:56 spec=DefSig@24:70 routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
+24:56-24:61  expr  'value' -> IC<bool, false>::value@8:56 key=default:DefSig@24:70<long>#1 routes=member(IC<bool, false>@8:32->IC<bool, false>::value@8:56)
+24:56-24:61  expr  'value' -> IC<bool, true>::value@8:56 key=default:DefSig@24:70<int>#1 routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
+25:33-25:34  expr  'V' -> V@24:25 in=DefSig::value@25:25
+27:36-27:37  type  'T' -> T@27:17 in=DefDirect@27:54
+27:29-27:35  nns  'Holder' -> Holder@11:27 in=DefDirect@27:54
+27:40-27:45  expr  'value' -> (dependent) q=27:29 in=DefDirect@27:54 dep-lookup=type-member
+27:40-27:45  expr  'value' -> Holder<int>::value@12:25 spec=DefDirect@27:54
+27:40-27:45  expr  'value' -> Holder<long>::value@12:25 spec=DefDirect@27:54
+27:40-27:45  expr  'value' -> Holder<int>::value@12:25 key=default:DefDirect@27:54<int>#1
+27:40-27:45  expr  'value' -> Holder<long>::value@12:25 key=default:DefDirect@27:54<long>#1
+28:33-28:34  expr  'V' -> V@27:25 in=DefDirect::value@28:25
+30:37-30:45  expr  'sig_enum' -> (dependent) in=DefEnumSig@30:67 def=1+adl
+30:37-30:45  expr  'sig_enum' def=sig_enum@17:45
+30:37-30:45  expr  'sig_enum' -> sig_enum<int>@17:45 found=sig_enum@17:45 spec=DefEnumSig@30:67 adl-ns= routes=ord(::->sig_enum@17:45)
+30:37-30:45  expr  'sig_enum' -> sig_enum<long>@17:45 found=sig_enum@17:45 spec=DefEnumSig@30:67 adl-ns= routes=ord(::->sig_enum@17:45)
+30:37-30:45  expr  'sig_enum' -> sig_enum<int>@17:45 found=sig_enum@17:45 key=default:DefEnumSig@30:67<int>#1 adl-ns= routes=ord(::->sig_enum@17:45)
+30:37-30:45  expr  'sig_enum' -> sig_enum<long>@17:45 found=sig_enum@17:45 key=default:DefEnumSig@30:67<long>#1 adl-ns= routes=ord(::->sig_enum@17:45)
+30:46-30:47  type  'T' -> T@30:17 in=DefEnumSig@30:67
+30:53-30:58  expr  'value' -> (dependent) q=specifier:30:28 in=DefEnumSig@30:67 dep-lookup=type-member
+30:53-30:58  expr  'value' -> IC<int, 0>::value@8:56 spec=DefEnumSig@30:67 routes=member(IC<int, 0>@8:32->IC<int, 0>::value@8:56)
+30:53-30:58  expr  'value' -> IC<int, 1>::value@8:56 spec=DefEnumSig@30:67 routes=member(IC<int, 1>@8:32->IC<int, 1>::value@8:56)
+30:53-30:58  expr  'value' -> IC<int, 0>::value@8:56 key=default:DefEnumSig@30:67<long>#1 routes=member(IC<int, 0>@8:32->IC<int, 0>::value@8:56)
+30:53-30:58  expr  'value' -> IC<int, 1>::value@8:56 key=default:DefEnumSig@30:67<int>#1 routes=member(IC<int, 1>@8:32->IC<int, 1>::value@8:56)
+31:32-31:33  expr  'V' -> V@30:24 in=DefEnumSig::value@31:24
+33:35-33:36  type  'T' -> T@33:17 in=DefEnumDirect@33:52
+33:28-33:34  nns  'Holder' -> Holder@11:27 in=DefEnumDirect@33:52
+33:39-33:43  expr  'flag' -> (dependent) q=33:28 in=DefEnumDirect@33:52 dep-lookup=type-member
+33:39-33:43  expr  'flag' -> Holder<int>::flag@13:12 spec=DefEnumDirect@33:52 naming=Holder<int>@11:27
+33:39-33:43  expr  'flag' -> Holder<long>::flag@13:12 spec=DefEnumDirect@33:52 naming=Holder<long>@11:27
+33:39-33:43  expr  'flag' -> Holder<int>::flag@13:12 key=default:DefEnumDirect@33:52<int>#1 naming=Holder<int>@11:27
+33:39-33:43  expr  'flag' -> Holder<long>::flag@13:12 key=default:DefEnumDirect@33:52<long>#1 naming=Holder<long>@11:27
+34:32-34:33  expr  'V' -> V@33:24 in=DefEnumDirect::value@34:24
+38:56-38:57  type  'T' -> T@38:17 in=AliasDirect@38:26
+38:49-38:55  nns  'Holder' -> Holder@11:27 in=AliasDirect@38:26
+38:60-38:65  expr  'value' -> (dependent) q=38:49 in=AliasDirect@38:26 dep-lookup=type-member
+38:60-38:65  expr  'value' -> Holder<int>::value@12:25 spec=AliasDirect@38:26
+38:60-38:65  expr  'value' -> Holder<long>::value@12:25 spec=AliasDirect@38:26
+38:60-38:65  expr  'value' -> Holder<int>::value@12:25 key=alias:AliasDirect@38:26<int>
+38:60-38:65  expr  'value' -> Holder<long>::value@12:25 key=alias:AliasDirect@38:26<long>
+38:40-38:42  template  'IC' -> IC@8:32 in=AliasDirect@38:26
+39:46-39:56  expr  'sig_member' -> (dependent) in=AliasSig@39:26 def=1+adl
+39:46-39:56  expr  'sig_member' def=sig_member@16:47
+39:46-39:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=AliasSig@39:26 adl-ns= routes=ord(::->sig_member@16:47)
+39:46-39:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=AliasSig@39:26 adl-ns= routes=ord(::->sig_member@16:47)
+39:46-39:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=alias:AliasSig@39:26<int> adl-ns= routes=ord(::->sig_member@16:47)
+39:46-39:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=alias:AliasSig@39:26<long> adl-ns= routes=ord(::->sig_member@16:47)
+39:57-39:58  type  'T' -> T@39:17 in=AliasSig@39:26
+40:53-40:54  type  'T' -> T@40:17 in=AliasEnum@40:26
+40:46-40:52  nns  'Holder' -> Holder@11:27 in=AliasEnum@40:26
+40:57-40:61  expr  'flag' -> (dependent) q=40:46 in=AliasEnum@40:26 dep-lookup=type-member
+40:57-40:61  expr  'flag' -> Holder<int>::flag@13:12 spec=AliasEnum@40:26 naming=Holder<int>@11:27
+40:57-40:61  expr  'flag' -> Holder<long>::flag@13:12 spec=AliasEnum@40:26 naming=Holder<long>@11:27
+40:57-40:61  expr  'flag' -> Holder<int>::flag@13:12 key=alias:AliasEnum@40:26<int> naming=Holder<int>@11:27
+40:57-40:61  expr  'flag' -> Holder<long>::flag@13:12 key=alias:AliasEnum@40:26<long> naming=Holder<long>@11:27
+40:38-40:40  template  'IC' -> IC@8:32 in=AliasEnum@40:26
+43:46-43:56  expr  'sig_member' -> (dependent) in=BaseSig@43:27 def=1+adl
+43:46-43:56  expr  'sig_member' def=sig_member@16:47
+43:46-43:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=BaseSig<int>@43:27 adl-ns= routes=ord(::->sig_member@16:47)
+43:46-43:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=BaseSig<long>@43:27 adl-ns= routes=ord(::->sig_member@16:47)
+43:46-43:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=base-clause:BaseSig@43:27<int> adl-ns= routes=ord(::->sig_member@16:47)
+43:46-43:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=base-clause:BaseSig@43:27<long> adl-ns= routes=ord(::->sig_member@16:47)
+43:57-43:58  type  'T' -> T@43:17 in=BaseSig@43:27
+44:56-44:57  type  'T' -> T@44:17 in=BaseDirect@44:27
+44:49-44:55  nns  'Holder' -> Holder@11:27 in=BaseDirect@44:27
+44:60-44:65  expr  'value' -> (dependent) q=44:49 in=BaseDirect@44:27 dep-lookup=type-member
+44:60-44:65  expr  'value' -> Holder<int>::value@12:25 spec=BaseDirect<int>@44:27
+44:60-44:65  expr  'value' -> Holder<long>::value@12:25 spec=BaseDirect<long>@44:27
+44:60-44:65  expr  'value' -> Holder<int>::value@12:25 key=base-clause:BaseDirect@44:27<int>
+44:60-44:65  expr  'value' -> Holder<long>::value@12:25 key=base-clause:BaseDirect@44:27<long>
+44:40-44:42  base  'IC' -> IC@8:32 in=BaseDirect@44:27
+45:53-45:54  type  'T' -> T@45:17 in=BaseEnum@45:27
+45:46-45:52  nns  'Holder' -> Holder@11:27 in=BaseEnum@45:27
+45:57-45:61  expr  'flag' -> (dependent) q=45:46 in=BaseEnum@45:27 dep-lookup=type-member
+45:57-45:61  expr  'flag' -> Holder<int>::flag@13:12 spec=BaseEnum<int>@45:27 naming=Holder<int>@11:27
+45:57-45:61  expr  'flag' -> Holder<long>::flag@13:12 spec=BaseEnum<long>@45:27 naming=Holder<long>@11:27
+45:57-45:61  expr  'flag' -> Holder<int>::flag@13:12 key=base-clause:BaseEnum@45:27<int> naming=Holder<int>@11:27
+45:57-45:61  expr  'flag' -> Holder<long>::flag@13:12 key=base-clause:BaseEnum@45:27<long> naming=Holder<long>@11:27
+45:38-45:40  base  'IC' -> IC@8:32 in=BaseEnum@45:27
+48:29-48:39  expr  'sig_member' -> (dependent) in=NttpSig@48:61 def=1+adl
+48:29-48:39  expr  'sig_member' def=sig_member@16:47
+48:29-48:39  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=NttpSig@48:61 adl-ns= routes=ord(::->sig_member@16:47)
+48:29-48:39  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=NttpSig@48:61 adl-ns= routes=ord(::->sig_member@16:47)
+48:29-48:39  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=nttp-type:NttpSig@48:61<int>#1 adl-ns= routes=ord(::->sig_member@16:47)
+48:29-48:39  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=nttp-type:NttpSig@48:61<long>#1 adl-ns= routes=ord(::->sig_member@16:47)
+48:40-48:41  type  'T' -> T@48:17 in=NttpSig@48:61
+49:42-49:43  expr  'X' -> X@48:46 in=NttpSig::value@49:25
+49:46-49:51  expr  'value' -> (dependent) q=specifier:49:33 in=NttpSig::value@49:25 dep-lookup=type-member
+49:46-49:51  expr  'value' -> IC<bool, false>::value@8:56 spec=NttpSig<long>::value@49:25 routes=member(IC<bool, false>@8:32->IC<bool, false>::value@8:56)
+49:46-49:51  expr  'value' -> IC<bool, true>::value@8:56 spec=NttpSig<int>::value@49:25 routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
+53:28-53:30  template  'IC' -> IC@8:32 in=PartSig@53:51
+56:35-56:36  type  'T' -> T@56:17 in=PartSig@56:27
+56:47-56:57  expr  'sig_member' -> (dependent) in=PartSig@56:27 def=1+adl
+56:47-56:57  expr  'sig_member' def=sig_member@16:47
+56:47-56:57  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=partial:PartSig@56:27<int, IC<bool, true>> adl-ns= routes=ord(::->sig_member@16:47)
+56:47-56:57  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=partial:PartSig@56:27<long, IC<bool, true>> adl-ns= routes=ord(::->sig_member@16:47) failed
+56:58-56:59  type  'T' -> T@56:17 in=PartSig@56:27
+56:27-56:34  spec-target  'PartSig' -> PartSig@53:51 in=PartSig@56:27
+61:46-61:56  expr  'sig_member' -> (dependent) in=SatSig@61:28 def=1+adl
+61:46-61:56  expr  'sig_member' def=sig_member@16:47
+61:46-61:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=SatSig@61:28 adl-ns= routes=ord(::->sig_member@16:47)
+61:46-61:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=SatSig@61:28 adl-ns= routes=ord(::->sig_member@16:47)
+61:46-61:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=sat:SatSig@61:28<int> adl-ns= routes=ord(::->sig_member@16:47)
+61:46-61:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=sat:SatSig@61:28<long> adl-ns= routes=ord(::->sig_member@16:47) unsatisfied
+61:57-61:58  type  'T' -> T@61:17 in=SatSig@61:28
+61:64-61:69  expr  'value' -> (dependent) q=specifier:61:37 in=SatSig@61:28 dep-lookup=type-member
+61:64-61:69  expr  'value' -> IC<bool, false>::value@8:56 spec=SatSig@61:28 routes=member(IC<bool, false>@8:32->IC<bool, false>::value@8:56)
+61:64-61:69  expr  'value' -> IC<bool, true>::value@8:56 spec=SatSig@61:28 routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
+61:64-61:69  expr  'value' -> IC<bool, false>::value@8:56 key=sat:SatSig@61:28<long> routes=member(IC<bool, false>@8:32->IC<bool, false>::value@8:56) unsatisfied
+61:64-61:69  expr  'value' -> IC<bool, true>::value@8:56 key=sat:SatSig@61:28<int> routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
+62:47-62:48  type  'T' -> T@62:17 in=SatDirect@62:28
+62:40-62:46  nns  'Holder' -> Holder@11:27 in=SatDirect@62:28
+62:51-62:56  expr  'value' -> (dependent) q=62:40 in=SatDirect@62:28 dep-lookup=type-member
+62:51-62:56  expr  'value' -> Holder<int>::value@12:25 spec=SatDirect@62:28
+62:51-62:56  expr  'value' -> Holder<long>::value@12:25 spec=SatDirect@62:28
+62:51-62:56  expr  'value' -> Holder<int>::value@12:25 key=sat:SatDirect@62:28<int>
+62:51-62:56  expr  'value' -> Holder<long>::value@12:25 key=sat:SatDirect@62:28<long> unsatisfied
+63:46-63:47  type  'T' -> T@63:17 in=SatEnum@63:28
+63:39-63:45  nns  'Holder' -> Holder@11:27 in=SatEnum@63:28
+63:50-63:54  expr  'flag' -> (dependent) q=63:39 in=SatEnum@63:28 dep-lookup=type-member
+63:50-63:54  expr  'flag' -> Holder<int>::flag@13:12 spec=SatEnum@63:28 naming=Holder<int>@11:27
+63:50-63:54  expr  'flag' -> Holder<long>::flag@13:12 spec=SatEnum@63:28 naming=Holder<long>@11:27
+63:50-63:54  expr  'flag' -> Holder<int>::flag@13:12 key=sat:SatEnum@63:28<int> naming=Holder<int>@11:27
+63:50-63:54  expr  'flag' -> Holder<long>::flag@13:12 key=sat:SatEnum@63:28<long> naming=Holder<long>@11:27 unsatisfied
+63:55-63:57  operator  '!=' -> (dependent) in=SatEnum@63:28 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+63:55-63:57  operator  '!=' -> (builtin) spec=SatEnum@63:28 how=builtin adl-ns=:: adl-cls=Holder@11:27 adl-enum=Holder<int>::E@13:8 adl-bring=::<-Holder@11:27,Holder<int>::E@13:8 names=operator!=,operator== routes=none search=operator!=:unqualified+adl() search=operator==:unqualified+adl()
+63:55-63:57  operator  '!=' -> (builtin) spec=SatEnum@63:28 how=builtin adl-ns=:: adl-cls=Holder@11:27 adl-enum=Holder<long>::E@13:8 adl-bring=::<-Holder@11:27,Holder<long>::E@13:8 names=operator!=,operator== routes=none search=operator!=:unqualified+adl() search=operator==:unqualified+adl()
+63:55-63:57  operator  '!=' -> (builtin) key=sat:SatEnum@63:28<int> how=builtin adl-ns=:: adl-cls=Holder@11:27 adl-enum=Holder<int>::E@13:8 adl-bring=::<-Holder@11:27,Holder<int>::E@13:8 names=operator!=,operator== routes=none
+63:55-63:57  operator  '!=' -> (builtin) key=sat:SatEnum@63:28<long> how=builtin adl-ns=:: adl-cls=Holder@11:27 adl-enum=Holder<long>::E@13:8 adl-bring=::<-Holder@11:27,Holder<long>::E@13:8 names=operator!=,operator== routes=none unsatisfied
+65:15-65:21  nns  'DefSig' -> DefSig@24:70 in=static_assert@65:1
+65:28-65:33  expr  'value' -> DefSig<int>::value@25:25 q=65:15 in=static_assert@65:1
+65:38-65:44  nns  'DefSig' -> DefSig@24:70 in=static_assert@65:1
+65:52-65:57  expr  'value' -> DefSig<long>::value@25:25 q=65:38 in=static_assert@65:1
+66:15-66:24  nns  'DefDirect' -> DefDirect@27:54 in=static_assert@66:1
+66:31-66:36  expr  'value' -> DefDirect<int>::value@28:25 q=66:15 in=static_assert@66:1
+66:41-66:50  nns  'DefDirect' -> DefDirect@27:54 in=static_assert@66:1
+66:58-66:63  expr  'value' -> DefDirect<long>::value@28:25 q=66:41 in=static_assert@66:1
+67:15-67:25  nns  'DefEnumSig' -> DefEnumSig@30:67 in=static_assert@67:1
+67:32-67:37  expr  'value' -> DefEnumSig<int>::value@31:24 q=67:15 in=static_assert@67:1
+67:46-67:56  nns  'DefEnumSig' -> DefEnumSig@30:67 in=static_assert@67:1
+67:64-67:69  expr  'value' -> DefEnumSig<long>::value@31:24 q=67:46 in=static_assert@67:1
+68:15-68:28  nns  'DefEnumDirect' -> DefEnumDirect@33:52 in=static_assert@68:1
+68:35-68:40  expr  'value' -> DefEnumDirect<int>::value@34:24 q=68:15 in=static_assert@68:1
+68:49-68:62  nns  'DefEnumDirect' -> DefEnumDirect@33:52 in=static_assert@68:1
+68:70-68:75  expr  'value' -> DefEnumDirect<long>::value@34:24 q=68:49 in=static_assert@68:1
+69:15-69:26  nns  'AliasDirect' -> AliasDirect@38:26 in=static_assert@69:1
+69:33-69:38  expr  'value' -> IC<bool, true>::value@8:56 q=69:15 in=static_assert@69:1
+69:43-69:54  nns  'AliasDirect' -> AliasDirect@38:26 in=static_assert@69:1
+69:62-69:67  expr  'value' -> IC<bool, false>::value@8:56 q=69:43 in=static_assert@69:1
+70:15-70:23  nns  'AliasSig' -> AliasSig@39:26 in=static_assert@70:1
+70:30-70:35  expr  'value' -> IC<bool, true>::value@8:56 q=70:15 in=static_assert@70:1
+70:40-70:48  nns  'AliasSig' -> AliasSig@39:26 in=static_assert@70:1
+70:56-70:61  expr  'value' -> IC<bool, false>::value@8:56 q=70:40 in=static_assert@70:1
+71:15-71:24  nns  'AliasEnum' -> AliasEnum@40:26 in=static_assert@71:1
+71:31-71:36  expr  'value' -> IC<int, 1>::value@8:56 q=71:15 in=static_assert@71:1
+71:45-71:54  nns  'AliasEnum' -> AliasEnum@40:26 in=static_assert@71:1
+71:62-71:67  expr  'value' -> IC<int, 0>::value@8:56 q=71:45 in=static_assert@71:1
+72:15-72:22  nns  'BaseSig' -> BaseSig@43:27 in=static_assert@72:1
+72:29-72:34  expr  'value' -> IC<bool, true>::value@8:56 q=72:15 in=static_assert@72:1
+72:39-72:46  nns  'BaseSig' -> BaseSig@43:27 in=static_assert@72:1
+72:54-72:59  expr  'value' -> IC<bool, false>::value@8:56 q=72:39 in=static_assert@72:1
+73:15-73:25  nns  'BaseDirect' -> BaseDirect@44:27 in=static_assert@73:1
+73:32-73:37  expr  'value' -> IC<bool, true>::value@8:56 q=73:15 in=static_assert@73:1
+73:42-73:52  nns  'BaseDirect' -> BaseDirect@44:27 in=static_assert@73:1
+73:60-73:65  expr  'value' -> IC<bool, false>::value@8:56 q=73:42 in=static_assert@73:1
+74:15-74:23  nns  'BaseEnum' -> BaseEnum@45:27 in=static_assert@74:1
+74:30-74:35  expr  'value' -> IC<int, 1>::value@8:56 q=74:15 in=static_assert@74:1
+74:44-74:52  nns  'BaseEnum' -> BaseEnum@45:27 in=static_assert@74:1
+74:60-74:65  expr  'value' -> IC<int, 0>::value@8:56 q=74:44 in=static_assert@74:1
+75:15-75:22  nns  'NttpSig' -> NttpSig@48:61 in=static_assert@75:1
+75:29-75:34  expr  'value' -> NttpSig<int>::value@49:25 q=75:15 in=static_assert@75:1
+75:39-75:46  nns  'NttpSig' -> NttpSig@48:61 in=static_assert@75:1
+75:54-75:59  expr  'value' -> NttpSig<long>::value@49:25 q=75:39 in=static_assert@75:1
+76:15-76:22  nns  'PartSig' -> PartSig@53:51 in=static_assert@76:1
+76:29-76:34  expr  'value' -> PartSig<int>::value@57:25 q=76:15 in=static_assert@76:1
+76:39-76:46  nns  'PartSig' -> PartSig@53:51 in=static_assert@76:1
+76:54-76:59  expr  'value' -> PartSig<long>::value@54:25 q=76:39 in=static_assert@76:1
+77:15-77:21  concept  'SatSig' -> SatSig@61:28 in=static_assert@77:1
+77:31-77:37  concept  'SatSig' -> SatSig@61:28 in=static_assert@77:1
+78:15-78:24  concept  'SatDirect' -> SatDirect@62:28 in=static_assert@78:1
+78:34-78:43  concept  'SatDirect' -> SatDirect@62:28 in=static_assert@78:1
+79:15-79:22  concept  'SatEnum' -> SatEnum@63:28 in=static_assert@79:1
+79:32-79:39  concept  'SatEnum' -> SatEnum@63:28 in=static_assert@79:1
+keys  key=alias:AliasDirect@38:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasDirect@38:26<int> place=written:nns@69:15
+keys  key=alias:AliasDirect@38:26<int> root[0]=IC<bool, Holder<int>::value>
+keys  key=alias:AliasDirect@38:26<int> unaccounted-misses=1
+keys  key=alias:AliasDirect@38:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasDirect@38:26<long> place=written:nns@69:43
+keys  key=alias:AliasDirect@38:26<long> root[0]=IC<bool, Holder<long>::value>
+keys  key=alias:AliasDirect@38:26<long> unaccounted-misses=1
+keys  key=alias:AliasEnum@40:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasEnum@40:26<int> place=written:nns@71:15
+keys  key=alias:AliasEnum@40:26<int> root[0]=IC<int, Holder<int>::flag>
+keys  key=alias:AliasEnum@40:26<int> unaccounted-misses=1
+keys  key=alias:AliasEnum@40:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasEnum@40:26<long> place=written:nns@71:45
+keys  key=alias:AliasEnum@40:26<long> root[0]=IC<int, Holder<long>::flag>
+keys  key=alias:AliasEnum@40:26<long> unaccounted-misses=1
+keys  key=alias:AliasSig@39:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasSig@39:26<int> place=written:nns@70:15
+keys  key=alias:AliasSig@39:26<int> root[0]=decltype(sig_member(int{}))
+keys  key=alias:AliasSig@39:26<int> unaccounted-misses=1
+keys  key=alias:AliasSig@39:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasSig@39:26<long> place=written:nns@70:40
+keys  key=alias:AliasSig@39:26<long> root[0]=decltype(sig_member(long{}))
+keys  key=alias:AliasSig@39:26<long> unaccounted-misses=1
+keys  key=base-clause:BaseDirect@44:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseDirect@44:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseDirect@44:27<int> root[0]=IC<bool, Holder<int>::value>
+keys  key=base-clause:BaseDirect@44:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseDirect@44:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseDirect@44:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseDirect@44:27<long> root[0]=IC<bool, Holder<long>::value>
+keys  key=base-clause:BaseDirect@44:27<long> unaccounted-misses=1
+keys  key=base-clause:BaseEnum@45:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseEnum@45:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseEnum@45:27<int> root[0]=IC<int, Holder<int>::flag>
+keys  key=base-clause:BaseEnum@45:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseEnum@45:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseEnum@45:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseEnum@45:27<long> root[0]=IC<int, Holder<long>::flag>
+keys  key=base-clause:BaseEnum@45:27<long> unaccounted-misses=1
+keys  key=base-clause:BaseSig@43:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseSig@43:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:BaseSig@43:27<int> root[0]=decltype(sig_member(int{}))
+keys  key=base-clause:BaseSig@43:27<int> unaccounted-misses=1
+keys  key=base-clause:BaseSig@43:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseSig@43:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:BaseSig@43:27<long> root[0]=decltype(sig_member(long{}))
+keys  key=base-clause:BaseSig@43:27<long> unaccounted-misses=1
+keys  key=default:DefDirect@27:54<int>#1 rows=1 unaccounted=1
+keys  key=default:DefDirect@27:54<int>#1 place=written:nns@66:15
+keys  key=default:DefDirect@27:54<int>#1 root[0]=true
+keys  key=default:DefDirect@27:54<int>#1 unaccounted-misses=1
+keys  key=default:DefDirect@27:54<long>#1 rows=1 unaccounted=1
+keys  key=default:DefDirect@27:54<long>#1 place=written:nns@66:41
+keys  key=default:DefDirect@27:54<long>#1 root[0]=false
+keys  key=default:DefDirect@27:54<long>#1 unaccounted-misses=1
+keys  key=default:DefEnumDirect@33:52<int>#1 rows=1 unaccounted=1
+keys  key=default:DefEnumDirect@33:52<int>#1 place=written:nns@68:15
+keys  key=default:DefEnumDirect@33:52<int>#1 root[0]=1
+keys  key=default:DefEnumDirect@33:52<int>#1 unaccounted-misses=1
+keys  key=default:DefEnumDirect@33:52<long>#1 rows=1 unaccounted=1
+keys  key=default:DefEnumDirect@33:52<long>#1 place=written:nns@68:49
+keys  key=default:DefEnumDirect@33:52<long>#1 root[0]=0
+keys  key=default:DefEnumDirect@33:52<long>#1 unaccounted-misses=1
+keys  key=default:DefEnumSig@30:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefEnumSig@30:67<int>#1 place=written:nns@67:15
+keys  key=default:DefEnumSig@30:67<int>#1 root[0]=1
+keys  key=default:DefEnumSig@30:67<int>#1 unaccounted-misses=1
+keys  key=default:DefEnumSig@30:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefEnumSig@30:67<long>#1 place=written:nns@67:46
+keys  key=default:DefEnumSig@30:67<long>#1 root[0]=0
+keys  key=default:DefEnumSig@30:67<long>#1 unaccounted-misses=1
+keys  key=default:DefSig@24:70<int>#1 rows=2 unaccounted=1
+keys  key=default:DefSig@24:70<int>#1 place=written:nns@65:15
+keys  key=default:DefSig@24:70<int>#1 root[0]=true
+keys  key=default:DefSig@24:70<int>#1 unaccounted-misses=1
+keys  key=default:DefSig@24:70<long>#1 rows=2 unaccounted=1
+keys  key=default:DefSig@24:70<long>#1 place=written:nns@65:38
+keys  key=default:DefSig@24:70<long>#1 root[0]=false
+keys  key=default:DefSig@24:70<long>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpSig@48:61<int>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpSig@48:61<int>#1 place=written:nns@75:15
+keys  key=nttp-type:NttpSig@48:61<int>#1 root[0]=decltype(sig_member(int{}))
+keys  key=nttp-type:NttpSig@48:61<int>#1 unaccounted-misses=1
+keys  key=nttp-type:NttpSig@48:61<long>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpSig@48:61<long>#1 place=written:nns@75:39
+keys  key=nttp-type:NttpSig@48:61<long>#1 root[0]=decltype(sig_member(long{}))
+keys  key=nttp-type:NttpSig@48:61<long>#1 unaccounted-misses=1
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> rows=1 unaccounted=1
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> place=written:nns@76:15
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> root[0]=int
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> root[1]=decltype(sig_member(int{}))
+keys  key=partial:PartSig@56:27<int, IC<bool, true>> unaccounted-misses=1
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> rows=1 unaccounted=1 failed
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> fail=mismatch
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> place=written:nns@76:39
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> place=unplaced reason=unrecorded-selection
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> root[0]=long
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> root[1]=decltype(sig_member(long{}))
+keys  key=partial:PartSig@56:27<long, IC<bool, true>> unaccounted-misses=1
+keys  key=sat:SatDirect@62:28<int> rows=1 unaccounted=1
+keys  key=sat:SatDirect@62:28<int> place=written:concept@78:15
+keys  key=sat:SatDirect@62:28<int> root[0]=Holder<int>::value
+keys  key=sat:SatDirect@62:28<int> unaccounted-misses=1
+keys  key=sat:SatDirect@62:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatDirect@62:28<long> place=written:concept@78:34
+keys  key=sat:SatDirect@62:28<long> root[0]=Holder<long>::value
+keys  key=sat:SatDirect@62:28<long> unaccounted-misses=1
+keys  key=sat:SatEnum@63:28<int> rows=2 unaccounted=1
+keys  key=sat:SatEnum@63:28<int> place=written:concept@79:15
+keys  key=sat:SatEnum@63:28<int> root[0]=Holder<int>::flag != 0
+keys  key=sat:SatEnum@63:28<int> unaccounted-misses=1
+keys  key=sat:SatEnum@63:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatEnum@63:28<long> place=written:concept@79:32
+keys  key=sat:SatEnum@63:28<long> root[0]=Holder<long>::flag != 0
+keys  key=sat:SatEnum@63:28<long> unaccounted-misses=1
+keys  key=sat:SatSig@61:28<int> rows=2 unaccounted=1
+keys  key=sat:SatSig@61:28<int> place=written:concept@77:15
+keys  key=sat:SatSig@61:28<int> root[0]=decltype(sig_member(int{}))::value
+keys  key=sat:SatSig@61:28<int> unaccounted-misses=1
+keys  key=sat:SatSig@61:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatSig@61:28<long> place=written:concept@77:31
+keys  key=sat:SatSig@61:28<long> root[0]=decltype(sig_member(long{}))::value
+keys  key=sat:SatSig@61:28<long> unaccounted-misses=1
+token-less  13:36  builtin-conversion -> (builtin) in=Holder@11:27 spec=Holder<int>@11:27 how=builtin
+token-less  13:36  builtin-conversion -> (builtin) in=Holder@11:27 spec=Holder<long>@11:27 how=builtin
+token-less  17:39  builtin-conversion -> (builtin) in=sig_enum@17:45 spec=sig_enum<int>@17:45 how=builtin
+token-less  17:39  builtin-conversion -> (builtin) in=sig_enum@17:45 spec=sig_enum<long>@17:45 how=builtin
+token-less  40:57  builtin-conversion -> (builtin) in=AliasEnum@40:26 spec=AliasEnum@40:26 how=builtin
+token-less  45:57  builtin-conversion -> (builtin) in=BaseEnum@45:27 spec=BaseEnum<int>@45:27 how=builtin
+token-less  45:57  builtin-conversion -> (builtin) in=BaseEnum@45:27 spec=BaseEnum<long>@45:27 how=builtin
+token-less  63:50  builtin-conversion -> (builtin) in=SatEnum@63:28 spec=SatEnum@63:28 how=builtin

@@ -45,9 +45,10 @@ keys  key=partial:traits@17:8<char *> root[0]=char *
 keys  key=sat:impl@26:8@26:8<char *, inc<char *>> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:impl@26:8@26:8<char *, inc<char *>> place=written:template@30:11
 keys  key=sat:impl@26:8@26:8<char *, inc<char *>> root[0]=primary<char *>
-keys  key=sat:primary@22:9<char *> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:primary@22:9<char *> rows=0 unaccounted=1 unsatisfied
 keys  key=sat:primary@22:9<char *> place=subst:sat:impl@26:8@26:8<char *, inc<char *>>
 keys  key=sat:primary@22:9<char *> root[0]=__is_base_of(base_traits<char *, void>, traits<char *>)
+keys  key=sat:primary@22:9<char *> unaccounted-misses=1
 keys  key=sat:traits@17:8@17:8<char> rows=0 unaccounted=0
 keys  key=sat:traits@17:8@17:8<char> place=unplaced reason=unswept:ambient
 keys  key=sat:traits@17:8@17:8<char> root[0]=is_obj

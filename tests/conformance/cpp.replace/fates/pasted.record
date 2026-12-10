@@ -16,4 +16,8 @@ fate pasted.cpp:371 ( exp pasted.cpp:408 delivered pasted.cpp:408:b3
 fate pasted.cpp:372 ) exp pasted.cpp:408 delivered pasted.cpp:408:b4
 fate pasted.cpp:413 L pasted pasted.cpp:408:paste(b0..b2)
 fate pasted.cpp:431 L delivered pasted.cpp:427:a0@b0[0]<pasted.cpp:431
+carried pasted.cpp:353 t0 exp pasted.cpp:408 pasted pasted.cpp:408:paste(b0..b2)
+carried pasted.cpp:382 t0 exp pasted.cpp:427 delivered pasted.cpp:427:a0@b0[0]<pasted.cpp:431 1
+carried pasted.cpp:382 t2 exp pasted.cpp:427 empty
 fates-check received 22 written 24 unrecorded 0 mismatches 0
+carried-check entries 3 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0
