@@ -34,6 +34,8 @@ Rule X (extent accounting). A key is complete only if every extent its computati
  X2. Reaching an on-demand part charges the reaching holder unless a closed static proof shows the part cannot
      depend on template arguments, or the part has a committed key of its own that the reacher records as a
      delegation (VarInit, ConstexprBody). The answer does not depend on whether the part is instantiated now.
+     An initializer proves the value of the object it initializes only if it is not value-dependent (or is
+     pure) AND the object's declared type in its pattern is not dependent (r2 amendment, H4).
      Events inside an on-demand part are not attributed: X2 already decided for the whole part.
  X3. Reaching an entity extent charges the reaching holder iff its summary bit is set; applied when a first
      instantiation ends and at every reuse.
@@ -86,7 +88,19 @@ H4 on-demand parts (X2). `reach_part(kind, entity)`: `if !part_proved(kind, enti
 Proofs (closed; anything else is unproved): the entity is not instantiated from a template; body:
 `!has_dependent_constexpr_definition`'s pattern test (`body_may_need_dependent_lookup`, 4258) or a linked
 ConstexprBody key; initializer: `!has_dependent_initializer` (4900), the concept delegation of 3704, or a linked
-VarInit key; default argument: the pattern parameter's default is not value-dependent
+VarInit key, where `has_dependent_initializer` also holds when the variable's pattern type is dependent and
+`dependent_object_init_unproved` does not prove the object (r2 amendment: a written initializer that is not
+value-dependent proves only itself; the value of an object of a dependent class type also comes from that class's
+default member initializers, the selected constructor and, for a polymorphic class, its overriders, and a conversion
+to a dependent type can select a conversion function template). Such an object is proved only by the extent rules:
+the concrete class and, transitively, its bases and class-typed fields are not polymorphic template
+specializations, have no summary bit (X3) and have proved default member initializers
+(`class_value_init_proved`), and every node of the concrete initializer is transparent (H5's list) or a
+construction, call, default argument or default member initializer whose part is proved
+(`concrete_init_is_proved`). No key kind exists for a constructor or a default member initializer, so there is no
+delegation: anything else charges (event (b)). The test applies wherever the initializer proof is used: the root
+walk's variable arm (`var_template_init_account`, both the specialization and the static member branch), X2's
+`reach_part`, the binding delegation of a row's entity and the purity of a variable read; default argument: the pattern parameter's default is not value-dependent
 (`initializer_may_need_dependent_lookup`); default member initializer: `!has_dependent_default_member_init`
 (4368); exception specification: the pattern declares none, `noexcept`, `throw()`, or a non-value-dependent
 operand, and the function is not an implicitly declared or defaulted member of a templated class; enumeration:
@@ -132,6 +146,14 @@ H7 partial selection. `accepted_partial_has_miss` (3268) becomes `partial_select
 any key in `spec_partial_keys[spec]` (accepted or failed; `record_spec_partial_attempt`, 2722) has
 `subst_misses != 0`, or the template has partial specializations and no attempt key is cached. The early
 return at 3271 goes; `binding_uses_incomplete_partial` (3254) is otherwise unchanged.
+A variable template specialization gets the same accounting (r2): before its initializer is proved, a read in the
+root walk's variable arm and X2's initializer reach call `var_partial_selection_charges`. With a clean selection
+the holder records the accepted partial's delegation (when that key has rows or delegations), as a row's entity
+does for a class. With `partial_selection_missed` a DefaultArg, BaseClause, NttpType, PartialMatch, Satisfaction,
+VarInit or ConstexprBody key, an entity extent and a deduction attempt charge, for the accepted partial and for
+the primary after a failed attempt alike; an Alias key records an attempt edge to every attempt key instead
+(WP-4649), as a class reader carries them through its row. A variable template-id makes no row, so the edge is the
+reader's only record of the selection.
 
 ## 4. Closed list of events
 (a) a value-producing unevaluated form without proof (`unevaluated_operand_is_proven`, 3570, unchanged);
@@ -214,6 +236,13 @@ Charge, each for DefaultArg, BaseClause, Alias, NttpType, PartialMatch and Satis
    direct (pinned), through a callee signature and through a member typedef; an exception specification through
    `decltype(&X<T>::f)`; `apply(&g<T>)`; a virtual call on a templated object; a lambda in the root; a
    charging child scope that fails softly after an event.
+ - `extent-dependent-object` (r2, F1): a variable template and a static data member of a dependent class type
+   with a non-value-dependent initializer, whose value comes from a default member initializer, a constructor
+   initializer or a virtual overrider; a nested aggregate member, a private default member initializer and a
+   conversion function template; read by every kind. Controls: a dependent class type with proved parts.
+ - `extent-var-partial` (r2, F2): the accepted partial and the primary after a failed attempt of a variable
+   template read by each kind (an Alias carries edges; `wp5026_r2_var_template_partial_selection_edges_and_charges`
+   checks the edge to the accepted key, which the dump does not print). Controls: a pure partial condition.
 Complete:
  - `extent-controls`: pure member typedefs; the `Bc<T>::value` pin of §5; a non-dependent default argument; a
    non-templated and a non-dependent-bodied callee with deduced return type; `static_assert` with an unproven

@@ -66,6 +66,58 @@ fn charges_constant_evaluation(kind: SubstKind) -> bool {
     accounts_for_dependent_values(kind) || kind == SubstKind::Alias
 }
 
+/// The closed transparent whitelist of the constant-evaluation root walk
+/// (H5, spec/ast.md §18.14.11, WP-5026): node kinds descended without a
+/// charge. Every other kind is listed with its own rule or charges.
+fn is_transparent_eval_kind(kind: ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::IntegerLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CharacterLiteral
+            | ExprKind::StringLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CXXNullPtrLiteralExpr
+            | ExprKind::ImaginaryLiteral
+            | ExprKind::EmbedExpr
+            | ExprKind::GNUNullExpr
+            | ExprKind::ParenExpr
+            | ExprKind::ParenListExpr
+            | ExprKind::UnaryOperator
+            | ExprKind::BinaryOperator
+            | ExprKind::CompoundAssignOperator
+            | ExprKind::ConditionalOperator
+            | ExprKind::BinaryConditionalOperator
+            | ExprKind::ArraySubscriptExpr
+            | ExprKind::CXXRewrittenBinaryOperator
+            | ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXConstCastExpr
+            | ExprKind::InitListExpr
+            | ExprKind::ImplicitValueInitExpr
+            | ExprKind::DesignatedInitExpr
+            | ExprKind::DesignatedInitUpdateExpr
+            | ExprKind::NoInitExpr
+            | ExprKind::CXXScalarValueInitExpr
+            | ExprKind::CXXParenListInitExpr
+            | ExprKind::ArrayInitLoopExpr
+            | ExprKind::ArrayInitIndexExpr
+            | ExprKind::CXXStdInitializerListExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::ExprWithCleanups
+            | ExprKind::OpaqueValueExpr
+            | ExprKind::ConstantExpr
+            | ExprKind::SubstNonTypeTemplateParmExpr
+            | ExprKind::SizeOfPackExpr
+            | ExprKind::ConceptSpecializationExpr
+            | ExprKind::CXXThisExpr
+            | ExprKind::ChooseExpr
+            | ExprKind::GenericSelectionExpr
+    )
+}
+
 /// How a key accounts for an evaluated read of a variable template
 /// specialization's initializer.
 enum VarInitAccount {
@@ -3280,13 +3332,14 @@ impl Sema<'_, '_> {
         }
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
-        let being_defined = self
-            .defining
-            .iter()
-            .chain(&self.suspended_defining)
-            .any(|&x| self.ast.first(x) == spec)
-            || self.key_scopes.extents.iter().any(|e| self.ast.first(e.entity) == spec);
-        if !being_defined && self.templ.extent_miss.contains(&spec) {
+        if self.templ.extent_miss.contains(&spec)
+            && !self
+                .defining
+                .iter()
+                .chain(&self.suspended_defining)
+                .any(|&x| self.ast.first(x) == spec)
+            && !self.key_scopes.extents.iter().any(|e| self.ast.first(e.entity) == spec)
+        {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
@@ -3930,6 +3983,53 @@ impl Sema<'_, '_> {
         Ok(())
     }
 
+    /// H7 for a variable template specialization `var` read by `holder`
+    /// (WP-5026 r2): the class-template accounting of partial selection.
+    /// A clean selection gives the holder the accepted partial's delegation
+    /// (when its key has rows or delegations). A missed selection
+    /// ([`Self::partial_selection_missed`]) charges, except that an Alias
+    /// key carries attempt edges to every attempt key (WP-4649), as it does
+    /// for a class specialization through its rows. True = charge.
+    fn var_partial_selection_charges(&mut self, var: DeclId, holder: ExtentHolder) -> bool {
+        let Some((_, info)) = self.ast.spec_info(var) else { return false };
+        if self.kind_of(var) != DeclKind::Var
+            || info.kind == SpecKind::ExplicitSpecialization
+            || self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
+        {
+            return false;
+        }
+        let mut delegs = Vec::new();
+        if self.collect_accepted_partial_delegation(var, &mut delegs).is_ok() {
+            for d in delegs {
+                self.record_delegation_on_holder(holder, d);
+            }
+            return false;
+        }
+        let ExtentHolder::Key(id) = holder else { return true };
+        if self.key_scopes.scopes[id.0 as usize].kind != SubstKind::Alias {
+            return true;
+        }
+        let spec = self.ast.first(var);
+        self.ensure_spec_partial_keys_cached(spec);
+        let Some(keys) = self.key_scopes.spec_partial_keys.get(&spec).cloned() else {
+            return true;
+        };
+        if keys.is_empty() {
+            return true;
+        }
+        for key in keys {
+            let k = *self.ast.written_refs.subst_key(key);
+            let d = SubstDelegation {
+                kind: SubstKind::PartialMatch,
+                template: k.template,
+                args: k.args,
+                extra: 0,
+            };
+            self.record_delegation_on_holder(holder, d);
+        }
+        false
+    }
+
     fn partial_selection_missed(&self, spec: DeclId) -> bool {
         self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
@@ -4317,16 +4417,23 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether [`Self::reach_part`] can charge at all: keys on, recording,
+    /// and a key scope, extent or deduction attempt open. Call sites test it
+    /// before computing whether a part is reached (keys-off hygiene).
+    pub(crate) fn reach_part_active(&self) -> bool {
+        self.ast.written_refs.subst_keys_on()
+            && self.records_written_refs()
+            && !(self.key_scopes.scopes.is_empty()
+                && self.key_scopes.extents.is_empty()
+                && self.key_scopes.deduced_default_attempts.is_empty())
+    }
+
     /// Reaches an on-demand part `kind` of `entity` (H4, X2, §18.14.11,
     /// WP-5026): charges the innermost open holder unless a closed static
     /// proof covers the part or a committed key of the part is delegated to.
     pub(crate) fn reach_part(&mut self, kind: OnDemandPart, entity: DeclId) {
         if (kind == OnDemandPart::ExceptionSpec && self.key_scopes.unobservable_exc_depth != 0)
-            || !self.records_written_refs()
-            || !self.ast.written_refs.subst_keys_on()
-            || (self.key_scopes.scopes.is_empty()
-                && self.key_scopes.extents.is_empty()
-                && self.key_scopes.deduced_default_attempts.is_empty())
+            || !self.reach_part_active()
         {
             return;
         }
@@ -4392,11 +4499,15 @@ impl Sema<'_, '_> {
                 false
             }
             OnDemandPart::Initializer | OnDemandPart::VarTypeDeduction => {
+                if self.var_partial_selection_charges(entity, holder) {
+                    return false;
+                }
                 if !self.has_dependent_initializer(entity) {
                     return true;
                 }
                 if let Some((_, info)) = self.ast.spec_info(entity)
                     && self.kind_of(entity) == DeclKind::Var
+                    && !self.dependent_object_init_unproved(entity, 0)
                     && info.kind != SpecKind::ExplicitSpecialization
                     && info.from_args.is_none()
                     && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
@@ -4829,6 +4940,8 @@ impl Sema<'_, '_> {
                                 charge = Some(ExtentChargeEvent::FunctionBody);
                             }
                         }
+                    } else if self.var_partial_selection_charges(decl, holder) {
+                        charge = Some(ExtentChargeEvent::VarInit);
                     } else {
                         match self.var_template_init_account(e, key_args) {
                             VarInitAccount::Complete => {}
@@ -4904,49 +5017,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 // Closed transparent whitelist (descended without charge, H5).
-                ExprKind::IntegerLiteral
-                | ExprKind::FloatingLiteral
-                | ExprKind::CharacterLiteral
-                | ExprKind::StringLiteral
-                | ExprKind::CXXBoolLiteralExpr
-                | ExprKind::CXXNullPtrLiteralExpr
-                | ExprKind::ImaginaryLiteral
-                | ExprKind::EmbedExpr
-                | ExprKind::GNUNullExpr
-                | ExprKind::ParenExpr
-                | ExprKind::ParenListExpr
-                | ExprKind::UnaryOperator
-                | ExprKind::BinaryOperator
-                | ExprKind::CompoundAssignOperator
-                | ExprKind::ConditionalOperator
-                | ExprKind::BinaryConditionalOperator
-                | ExprKind::ArraySubscriptExpr
-                | ExprKind::CXXRewrittenBinaryOperator
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::CStyleCastExpr
-                | ExprKind::CXXFunctionalCastExpr
-                | ExprKind::CXXStaticCastExpr
-                | ExprKind::CXXConstCastExpr
-                | ExprKind::InitListExpr
-                | ExprKind::ImplicitValueInitExpr
-                | ExprKind::DesignatedInitExpr
-                | ExprKind::DesignatedInitUpdateExpr
-                | ExprKind::NoInitExpr
-                | ExprKind::CXXScalarValueInitExpr
-                | ExprKind::CXXParenListInitExpr
-                | ExprKind::ArrayInitLoopExpr
-                | ExprKind::ArrayInitIndexExpr
-                | ExprKind::CXXStdInitializerListExpr
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::ExprWithCleanups
-                | ExprKind::OpaqueValueExpr
-                | ExprKind::ConstantExpr
-                | ExprKind::SubstNonTypeTemplateParmExpr
-                | ExprKind::SizeOfPackExpr
-                | ExprKind::ConceptSpecializationExpr
-                | ExprKind::CXXThisExpr
-                | ExprKind::ChooseExpr
-                | ExprKind::GenericSelectionExpr => {}
+                k if is_transparent_eval_kind(k) => {}
                 // (f) Everything else charges (default-deny).
                 _ => {
                     charge = Some(ExtentChargeEvent::NodeKind);
@@ -4976,10 +5047,16 @@ impl Sema<'_, '_> {
             let pattern = self.var_pattern_def(var).unwrap_or(info.from);
             let source = self.written_var_initializer(pattern);
             let concrete = self.written_var_initializer(var);
-            if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
+            // Amended H4 (WP-5026 r2): the initializer proves the value only
+            // when the initialized object's type is not dependent either.
+            let object_unproved = self.dependent_object_init_unproved(var, 0);
+            if !object_unproved
+                && source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init))
+            {
                 return VarInitAccount::Complete;
             }
-            if let Some(key_args) = key_args
+            if !object_unproved
+                && let Some(key_args) = key_args
                 && let Some((source, concrete)) = source.zip(concrete)
             {
                 if let Some(delegation) = self.initializer_concept_account(source, concrete) {
@@ -8216,6 +8293,9 @@ impl Sema<'_, '_> {
         if decls.var(entity).is_none() && decls.enumerator(entity).is_none() {
             return false;
         }
+        if self.dependent_object_init_unproved(entity, 0) {
+            return true;
+        }
         let concrete = self.ast.redecls_of(entity).find_map(|d| decls.var(d)?.init);
         let mut cur = entity;
         while let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) {
@@ -8230,6 +8310,181 @@ impl Sema<'_, '_> {
             cur = pattern;
         }
         false
+    }
+
+    /// Whether variable `entity` (a variable template specialization or a
+    /// static data member of a class specialization) initializes an object
+    /// whose type is dependent in its pattern without a proof that the
+    /// object's value is independent of template arguments (amended H4/X2,
+    /// spec/ast.md §18.14.11, WP-5026). A written initializer that is not
+    /// value-dependent proves only itself: the value of an object of a
+    /// dependent class type also comes from that class's default member
+    /// initializers, the selected constructor and (for a polymorphic class)
+    /// its overriders, and a conversion to a dependent type can select a
+    /// conversion function. Proved when the concrete initializer passes
+    /// [`Self::concrete_init_is_proved`] and the concrete class (if any)
+    /// passes [`Self::class_value_init_proved`]; there is no key kind for
+    /// those parts, so anything else is unproved and charges its reader.
+    fn dependent_object_init_unproved(&self, entity: DeclId, depth: u32) -> bool {
+        let ast = &self.ast;
+        if ast.decls.var(entity).is_none() {
+            return false;
+        }
+        let spec_pattern = ast.spec_info(entity).map(|(_, info)| {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                entity
+            } else {
+                self.var_pattern_def(entity).unwrap_or(info.from)
+            }
+        });
+        let dependent_type = |d: DeclId| {
+            d != entity
+                && ast.decls.get(d).ty().is_some_and(|t| self.is_instantiation_dependent_type(t))
+        };
+        let mut dependent = spec_pattern.is_some_and(dependent_type);
+        let mut cur = entity;
+        while !dependent && let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) {
+            dependent = dependent_type(pattern);
+            cur = pattern;
+        }
+        if !dependent {
+            return false;
+        }
+        if depth > 8 {
+            return true;
+        }
+        let Some(ty) = ast.decls.get(entity).ty() else { return true };
+        if let Some(record) = ast.types.as_record(self.base_element(ty))
+            && !self.class_value_init_proved(record, &mut FxHashSet::default())
+        {
+            return true;
+        }
+        ast.redecls_of(entity)
+            .find_map(|d| ast.decls.var(d)?.init)
+            .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+    }
+
+    /// Whether every default member initializer an initialization of class
+    /// `record` can use (its own fields, its bases' and its class-typed
+    /// fields', transitively) is proved, the class is not a polymorphic
+    /// template specialization (a virtual call reaches an overrider no key
+    /// records) and its completion has no extent summary bit (X3). Amended
+    /// H4 (WP-5026).
+    fn class_value_init_proved(&self, record: DeclId, seen: &mut FxHashSet<DeclId>) -> bool {
+        let ast = &self.ast;
+        let first = ast.first(record);
+        if !seen.insert(first) {
+            return true;
+        }
+        if seen.len() > 64 || self.templ.extent_miss.contains(&first) {
+            return false;
+        }
+        let Some(def) = ast.definition(first) else { return true };
+        let templated = ast.spec_info(first).is_some() || ast.instantiated_from(first).is_some();
+        if templated
+            && ast
+                .decls
+                .record(def)
+                .is_some_and(|rec| rec.defn.contains(DefinitionBits::POLYMORPHIC))
+        {
+            return false;
+        }
+        for base in ast.decls.bases(def, &ast.lists) {
+            if let Some(b) = ast.types.as_record(base.ty)
+                && !self.class_value_init_proved(b, seen)
+            {
+                return false;
+            }
+        }
+        for member in ast.decls.members(def) {
+            if ast.decls.field(member).is_none() {
+                continue;
+            }
+            if !self.field_nsdmi_is_proved(member) {
+                return false;
+            }
+            if let Some(fty) = ast.decls.get(member).ty()
+                && let Some(r) = ast.types.as_record(self.base_element(fty))
+                && !self.class_value_init_proved(r, seen)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Closed walk of the concrete initializer of a variable whose pattern
+    /// type is dependent (amended H4, WP-5026): every node is transparent
+    /// (the H5 list) or a construction, call, default argument, default
+    /// member initializer or variable read whose part is proved. The
+    /// written initializer itself was already proved (not value-dependent,
+    /// or pure), so unevaluated operands are fixed.
+    fn concrete_init_is_proved(&self, init: ExprId, depth: u32) -> bool {
+        let ex = &self.ast.exprs;
+        let mut pending = vec![init];
+        while let Some(e) = pending.pop() {
+            let mut descend = true;
+            match ex.get(e).kind() {
+                ExprKind::RequiresExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::OffsetOfExpr => descend = false,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    let d = ex.decl(e);
+                    if self.ast.decls.var(d).is_some()
+                        && self.dependent_object_init_unproved(d, depth + 1)
+                    {
+                        return false;
+                    }
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral => {
+                    if self
+                        .callee_decl(e)
+                        .is_none_or(|f| self.has_dependent_constexpr_definition(f))
+                    {
+                        return false;
+                    }
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    if self.has_dependent_constexpr_definition(ex.constructor(e))
+                        || self.is_polymorphic_template_spec_type(ex.get(e).ty())
+                    {
+                        return false;
+                    }
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    if self.has_dependent_constexpr_definition(ex.bound_destructor(e)) {
+                        return false;
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    descend = false;
+                    if !self.default_arg_is_proved(ex.default_arg_param(e)) {
+                        return false;
+                    }
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    descend = false;
+                    if self.has_dependent_default_member_init(e) {
+                        return false;
+                    }
+                }
+                k if is_transparent_eval_kind(k) => {}
+                _ => return false,
+            }
+            if descend {
+                ex.children_into(e, &self.ast.lists, &mut pending);
+            }
+        }
+        true
     }
 
     /// An implicit enumerator counts up from the last explicit initializer.

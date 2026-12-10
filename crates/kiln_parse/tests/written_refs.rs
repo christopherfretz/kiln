@@ -36189,3 +36189,68 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
         assert_eq!(def_read_keyed_base, 1, "compat {compat}:\n{dump}");
     }
 }
+
+/// WP-5026 r2 F2 (H7 for variable templates): a read of a variable template
+/// specialization whose partial selection has a missed attempt key charges a
+/// `DefaultArg` reader for the accepted partial and for the primary after a
+/// failed attempt, while an Alias reader carries attempt edges to the attempt
+/// keys: the accepted one (not printed by the dump, which shows delegations to
+/// failed keys only) and the failed one.
+#[test]
+fn wp5026_r2_var_template_partial_selection_edges_and_charges() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = "\
+template <class T, T v> struct IC { static constexpr T value = v; };
+template <class T> T &&declval() noexcept;
+void probe(int) noexcept;
+void probe(long);
+template <class T> struct Inner {
+  template <class U = T> Inner() noexcept(noexcept(probe(declval<U>())));
+};
+template <class T> struct W { Inner<T> m; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, class = void> constexpr bool vs = false;
+template <class T> constexpr bool vs<T, typename EI<noexcept(W<T>()), void>::type> = true;
+template <class T> using A = IC<bool, vs<T>>;
+template <class T, bool V = vs<T>> struct D : IC<bool, V> {};
+static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::value);
+";
+    for compat in [19, 22] {
+        let (tu, _, dump) = parse_written_refs_checked("var_partial_edges.cpp", src, compat, true);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let name_of =
+            |d| ast.decls.get(d).name().as_ident().map_or("", |n| ast.symbols().as_str(n));
+        let (mut accepted_edges, mut failed_edges, mut aliases, mut defaults) = (0, 0, 0, 0);
+        for (id, key) in refs.subst_keys() {
+            match (key.kind, name_of(key.template)) {
+                (SubstKind::Alias, "A") => {
+                    aliases += 1;
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    for &d in refs.subst_delegations(id) {
+                        if d.kind != SubstKind::PartialMatch {
+                            continue;
+                        }
+                        let Some(other) = refs.subst_delegation_key(d) else { continue };
+                        let other = refs.subst_key(other);
+                        assert_eq!(other.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        if other.outcome == SubstOutcome::Failed {
+                            failed_edges += 1;
+                        } else {
+                            accepted_edges += 1;
+                        }
+                    }
+                }
+                (SubstKind::DefaultArg, "D") => {
+                    defaults += 1;
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((aliases, defaults), (2, 2), "compat {compat}:\n{dump}");
+        assert_eq!((accepted_edges, failed_edges), (1, 1), "compat {compat}:\n{dump}");
+    }
+}
