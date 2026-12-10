@@ -1968,6 +1968,14 @@ impl Ast {
     /// The definition of `d`'s entity, once seen.
     #[inline]
     pub fn definition(&self, d: DeclId) -> Option<DeclId> {
+        #[cfg(debug_assertions)]
+        if matches!(
+            self.decls.get(d).kind(),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
+            // The read-set audit (spec/ast.md §18.14.11, WP-5055).
+            crate::trait_read_audit::note(d);
+        }
         if self.decls.get(d).misc().is_definition() {
             debug_assert_eq!(self.definition_slow(d), Some(d), "stale definition bit");
             return Some(d);
