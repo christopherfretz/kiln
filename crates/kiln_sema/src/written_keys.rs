@@ -17214,7 +17214,10 @@ mod tests {
     /// Main 436457b7 gives 2 in every case: `X` given before the mark, then
     /// `Y` adds no miss (`X` was visited), so the attempt charges; `Y` linking
     /// a new `Z` adds one and the attempt does not charge; a discarded probe
-    /// that gave `Z` leaves `Z` to `Y` again.
+    /// that gave `Z` leaves `Z` to `Y` again. Case 4 pins the probe's
+    /// truncation of the miss walk: the probe gave `Z` and is discarded, then
+    /// `Y` links only `X`, so the attempt charges (a stale walk entry for `Z`
+    /// would decline it).
     #[test]
     fn wp5039_rejected_root_rule_counts_queued_misses_like_main() {
         use kiln_ast::QualType;
@@ -17250,16 +17253,17 @@ mod tests {
                 (SubstKind::VarInit, FrameKind::StaticDataMember),
                 (SubstKind::ConstexprBody, FrameKind::FunctionSpec),
             ] {
-                // (Y links X, Y links Z, probe gives Z first, Y links nothing)
-                for case in 0..4 {
+                // (Y links X, Y links Z, probe gives Z first, Y links nothing,
+                // probe gives Z first and Y links X only)
+                for case in 0..5 {
                     let x = build(s, &[], true);
                     let z = build(s, &[], true);
                     let y = match case {
-                        0 => build(s, &[x], false),
+                        0 | 4 => build(s, &[x], false),
                         1 | 2 => build(s, &[x, z], false),
                         _ => build(s, &[], false),
                     };
-                    if case < 3 {
+                    if case != 3 {
                         let ev = s.ast.written_refs.inst_caller_events(y, R::Definition);
                         assert_eq!(ev[1], E::Inst(x, R::Definition));
                     }
@@ -17269,7 +17273,7 @@ mod tests {
                     s.replay_inst_caller_events(x, R::Definition);
                     let mark = s.deduction_caller_mark();
                     assert_eq!(mark.map(|m| m.index), Some(ks.0));
-                    if case == 2 {
+                    if case == 2 || case == 4 {
                         // A probe gives `Z`, a rejected attempt inside it does
                         // not charge (`Z` is new), and the probe is discarded.
                         let probe = s.key_scope_mark();
