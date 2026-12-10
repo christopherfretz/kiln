@@ -125,8 +125,8 @@ fn carried_full(plain: &str) -> String {
 
 /// A PCH built recording carries the header's record: the consumer's
 /// record is the record of the same compile with `-include h.h`, entry
-/// for entry, and complete. Built with `-fkiln-dump-pp-record` it is the
-/// same.
+/// for entry, except that it is `RESTORED` where that compile is complete
+/// (WP-5024). Built with `-fkiln-dump-pp-record` it is the same.
 #[test]
 fn pch_snapshot_carries_the_record() {
     let d = tree("on", &[("h.h", H), ("t.cpp", MAIN)]);
@@ -139,6 +139,9 @@ fn pch_snapshot_carries_the_record() {
         let (snap, plain) = dumps(&d);
         assert!(!snap.stderr.contains("preprocessing record"), "{}", snap.stderr);
         assert_eq!(snap.stdout, carried_full(&plain.stdout), "{flag}");
+        // Stage-4 contract change (WP-5024): the PCH side is `RESTORED` (the
+        // prefix's fate logs are not carried) where `-include` is complete.
+        assert!(snap.stdout.ends_with("\nrecord incomplete: restored\n"), "{}", snap.stdout);
         assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
         // The header's rows are there: its conditionals, its push/pop,
         // the main file's expansion of its macro and the skipped include.

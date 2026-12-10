@@ -1867,6 +1867,12 @@ Invariants (checked by `check_fates` and the tests below):
   entered, uses in replacement-list order). Recording changes no token,
   diagnostic or `Loc`; the logs and the index count in `bytes()`.
 
+A `_Pragma` operand substituted from a parameter (`#define PR(x)
+_Pragma(x)`) is found through its argument entry, so its written token is
+`Directive { the _Pragma }` (WP-5024; it was `Unrecorded`). The literal
+that `#x` makes for `_Pragma(#x)` is not yet found that way:
+`fates_of_made` gives `Unrecorded` for it.
+
 No fates: a location that is no written token's start, text in a
 skipped group, a definition's operators and parameters, a macro
 location (use `fates_of_made`), a `Structure` record. `Unrecorded`
@@ -2159,10 +2165,13 @@ place of the PCH, table for table and index for index (definitions and
 their parameters, expansions, arguments, entries, `#undef`s,
 conditionals, inclusions, skipped inclusions, instances, once marks, made rows, reads,
 queries, stack events, nesting): the producer reads the same
-predefines and `-include`s in the same order. One flag differs: a carried
-`Full` record is `RESTORED` (WP-5024), because the prefix's fate logs are
-not carried, so the dump's last line is `record incomplete: restored`
-where the `-include` compile's is `record complete`; a carried
+predefines and `-include`s in the same order. Contract change (WP-5024):
+a `Full` record restored from a PCH prefix was complete and identical to
+the `-include` compile; it is now `RESTORED`, because the prefix's fate
+logs are not carried (known limit: fates through a PCH prefix, "Carried
+fates"). Its tables are still those of the `-include` compile, but
+`is_complete()` is false and the dump's last line is `record incomplete:
+restored` where the `-include` compile's is `record complete`. A carried
 `Structure` record (fates are `Full` only) stays complete. What differs is the
 `Loc` values (the producer laid the prefix out after an empty main
 file, the consumer's own run after its main file), so the equality is
