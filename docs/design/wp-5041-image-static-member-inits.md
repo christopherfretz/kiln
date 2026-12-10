@@ -77,7 +77,7 @@ Writer only (`crates/kiln_sema/src/bmi_image*`); no format change, no importer c
   time, so no row of one is carried, lost or shadowed. With both applied every decision of §4 is the same;
   row 16 needs WP-5042. Build on main after it has landed. WP-5044 removed WP-5042's drop as never reached; a
   section initializer of placeholder type (row 16) is instantiated in the record window, before `image_refs`,
-  so the drop is kept for the rows recorded before `image_refs`.
+  so the drop is kept for the rows recorded before `image_refs` (WP-5050, below WP-5041).
 - `IMAGE_VERSION` stays: same wire layout, and the importer reads what it read before.
 
 ## 4. Test matrix
