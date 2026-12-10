@@ -3581,13 +3581,24 @@ impl Sema<'_, '_> {
         self.note_class_read(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
+        // An open extent of a variable `spec` takes its misses (A4). A
+        // class already in `extent_miss` with an open extent of its own is
+        // under a re-opened extent (A2, F6): the earlier miss precedes the
+        // read, so it charges (r4 F9).
+        let excuses = |e: &Extent| {
+            self.ast.first(e.entity) == spec
+                && !matches!(
+                    self.kind_of(spec),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                )
+        };
         if self.templ.extent_miss.contains(&spec)
             && !self
                 .defining
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&x| self.ast.first(x) == spec)
-            && !self.key_scopes.extents.iter().any(|e| self.ast.first(e.entity) == spec)
+            && !self.key_scopes.extents.iter().any(excuses)
         {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -5089,10 +5100,10 @@ impl Sema<'_, '_> {
             return;
         }
         let c = self.ast.first(ctx);
-        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == c) {
-            Some(e) => e.missed,
-            None => self.templ.extent_miss.contains(&c),
-        };
+        // Under the class's own open extent (A4), or a re-opened one that
+        // keeps an earlier miss (r4 F9).
+        let missed = self.templ.extent_miss.contains(&c)
+            || self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -5158,8 +5169,11 @@ impl Sema<'_, '_> {
             // Being declared or completed under an open extent of its own,
             // which takes its misses: missed iff that extent already missed
             // (WP-5055 addendum A4; a read before the miss cannot depend on
-            // it). Not memoized: the extent may still miss.
-            return WalkStep { missed: e.missed, cacheable: false, height: 0 };
+            // it), or, for a re-opened class extent (A2, F6), iff an earlier
+            // extent of the class missed (r4 F9). Not memoized: the extent
+            // may still miss.
+            let missed = e.missed || self.templ.extent_miss.contains(&first);
+            return WalkStep { missed, cacheable: false, height: 0 };
         }
         if self.templ.extent_miss.contains(&first) {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);

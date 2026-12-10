@@ -7,10 +7,10 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 298
 written-rows-under-declared-performer=38
-extent-charges: a=222 b=124 c=197 d=239 e=45 f=5 g=540 h=89
-kind=alias keys=484 complete=292 no-account=0 rows=319 unkeyed=8 failed=33 rejected=0 diverged=1
+extent-charges: a=222 b=124 c=197 d=239 e=45 f=5 g=567 h=89
+kind=alias keys=503 complete=302 no-account=0 rows=327 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 191  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 200  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=276 complete=91 no-account=0 rows=230 unkeyed=0
@@ -70,10 +70,10 @@ spec-misses by template:
   misses=1 tus=1 frame=committed-repeat template=q6n::V::V
   misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
-  kind=alias unaccounted=15 no-account=0 tus=2 template=Ret
+  kind=alias unaccounted=19 no-account=0 tus=2 template=Ret
+  kind=alias unaccounted=17 no-account=0 tus=3 template=Conv
   kind=nttp-type unaccounted=14 no-account=0 tus=7 template=N
   kind=alias unaccounted=13 no-account=0 tus=7 template=A
-  kind=alias unaccounted=12 no-account=0 tus=3 template=Conv
   kind=partial unaccounted=12 no-account=0 tus=7 template=P
   kind=sat unaccounted=12 no-account=0 tus=6 template=C
   kind=alias unaccounted=10 no-account=0 tus=2 template=Empty
