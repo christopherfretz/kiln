@@ -67,6 +67,7 @@
 70:36-70:41  expr  'value' -> CanConstructBox<X>::value@59:48 q=70:16 in=static_assert@70:1
 keys  key=alias:PrivTypeOf@31:25<X> rows=1 unaccounted=0 failed
 keys  key=alias:PrivTypeOf@31:25<X> fail=sema_access_member at=31:50
+keys  key=alias:PrivTypeOf@31:25<X> place=subst:partial:HasPrivAlias@35:8<X, void>
 keys  key=partial:CanCallSecret@40:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:CanCallSecret@40:8<X, void> fail=sema_access_member at=40:44
 keys  key=partial:CanCallSecret@40:8<X, void> place=written:nns@67:16

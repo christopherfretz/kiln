@@ -22,11 +22,15 @@
 18:45-18:46  type  'L' -> L@18:31 in=use@18:48
 18:37-18:44  template  'TypeKey' -> TypeKey@6:71 in=use@18:48
 keys  key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 place=written:template@11:52
 keys  key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2 place=written:template@12:37
 keys  key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 place=written:template@17:52
 keys  key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2 place=written:template@18:37
 keys  key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2 root[0]=typename Fixed::type
 token-less  7:45  builtin-conversion -> (builtin) in=Big@7:27 how=builtin

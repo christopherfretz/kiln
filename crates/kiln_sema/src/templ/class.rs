@@ -676,6 +676,9 @@ impl Sema<'_, '_> {
             if !self.is_errored_written_substitution(deleg) {
                 self.note_completed_alias_substitution(deleg, dependent_args);
             }
+            if let Some(d) = deleg {
+                self.note_subst_key_use(d);
+            }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };

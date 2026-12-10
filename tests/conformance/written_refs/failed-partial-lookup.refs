@@ -34,7 +34,9 @@ keys  key=partial:S@18:8<X, void, void> root[1]=failed
 keys  key=partial:S@18:8<X, void, void> root[2]=-
 keys  key=sat:Selects@21:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Selects@21:27<X> delegation=partial:S@18:8<X, void, void>
+keys  key=sat:Selects@21:27<X> place=written:concept@26:16
 keys  key=sat:Selects@21:27<X> root[0]=S<X>::selected
 keys  key=sat:SelectsAgain@22:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:SelectsAgain@22:27<X> delegation=partial:S@18:8<X, void, void>
+keys  key=sat:SelectsAgain@22:27<X> place=written:concept@26:31
 keys  key=sat:SelectsAgain@22:27<X> root[0]=S<X>::selected

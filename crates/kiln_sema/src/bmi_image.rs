@@ -201,9 +201,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
 /// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 /// `RegionPart::BaseClause` region spans for dependent class base-clauses.
-/// Version 190 (WP-4987) carries each carried instantiation's caller events
+/// Version 190 (WP-4981) carries `place_attempts` links and `place_incomplete`
+/// flags for every key kind (`Alias`, `DefaultArg`, `Satisfaction`,
+/// `NttpType` too) and the `place_incomplete` tag 8 (`ClassDefinition`).
+/// Version 191 (WP-4987) carries each carried instantiation's caller events
 /// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 190;
+pub(crate) const IMAGE_VERSION: u32 = 191;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
