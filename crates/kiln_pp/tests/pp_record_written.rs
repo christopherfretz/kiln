@@ -772,25 +772,29 @@ fn refused_pragma_ran() {
     let tail = "#undef X\n#define X 2\n#pragma pop_macro(\"X\")\nint w = X;\n";
     let head = "#define X 1\n#define PU _Pragma(\"push_macro(\\\"X\\\")\")\n\
                 #define ID(x) x\n#define DROP(x)\nint a, b;\n";
-    for (body, want) in [
-        ("int v[] = {a PU , b};\n", "Directive"),
-        ("int v[] = {a _Pragma(\"push_macro(\\\"X\\\")\") , b};\n", "Directive"),
-        ("int v[] = {ID(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "Directive"),
+    for (body, want, want_edit) in [
+        ("int v[] = {a PU , b};\n", "Directive", None),
+        ("int v[] = {a _Pragma(\"push_macro(\\\"X\\\")\") , b};\n", "Directive", None),
+        ("int v[] = {ID(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "Directive", None),
         (
             "int v[] = {a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b};\n",
             "file `a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b`",
+            Some("a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b"),
         ),
     ] {
         let src = format!("{head}{body}{tail}");
         with_record(&src, |r| {
             assert_eq!(r.written("a", 1, 3), want, "{body}");
+            assert_eq!(r.editable("a", 1, 3), want_edit, "editable {body}");
             r.every_span_decodes();
         });
     }
     let src = "#define M a _Pragma(\"message(\\\"m\\\")\") , b + 1\nint a, b;\nint v[] = {M};\n";
     with_record(src, |r| {
         assert_eq!(r.written("a", 1, 3), "Mixed");
+        assert_eq!(r.editable("a", 1, 3), None);
         assert_eq!(r.written("a", 1, 5), "Directive");
+        assert_eq!(r.editable("a", 1, 5), None);
         r.every_span_decodes();
     });
 }
@@ -818,22 +822,36 @@ int w = __COUNTER__;
 ";
     with_record(src, |r| {
         assert_eq!(r.written("a", 1, 5), "Made");
+        assert_eq!(r.editable("a", 1, 5), None);
         assert_eq!(r.written("0", 0, 1), "Made");
+        assert_eq!(r.editable("0", 0, 1), None);
         assert_eq!(r.written("a", 2, 5), "Made");
+        assert_eq!(r.editable("a", 2, 5), None);
         assert_eq!(r.written("1", 0, 1), "Made");
+        assert_eq!(r.editable("1", 0, 1), None);
         assert_eq!(r.written("a", 3, 5), "Made");
+        assert_eq!(r.editable("a", 3, 5), None);
+        assert_eq!(r.editable("0", 1, 1), None);
         assert_eq!(r.written("a", 4, 3), "file `a, DROP(__COUNTER__) b`");
+        assert_eq!(r.editable("a", 4, 3), Some("a, DROP(__COUNTER__) b"));
         assert_eq!(r.written("a", 5, 5), "Mixed");
+        assert_eq!(r.editable("a", 5, 5), None);
         assert_eq!(r.written("a", 5, 7), "Made");
+        assert_eq!(r.editable("a", 5, 7), None);
         // The values: 0, 1, 2 (`USE`), 3 (`M`), 4; none for `DROP`.
         assert_eq!(r.written("4", 0, 1), "Made");
+        assert_eq!(r.editable("4", 0, 1), None);
         assert_eq!(r.written("w", 0, 1), "file `w`");
+        assert_eq!(r.editable("w", 0, 1), Some("w"));
         assert_eq!(r.written("b", 1, 1), "file `b`");
+        assert_eq!(r.editable("b", 1, 1), Some("b"));
         r.every_span_decodes();
     });
-    // A tooling client's case: `(NEXT + 0)` is `Made` live and decoded.
+    // A tooling client's case: `(NEXT + 0)` is `Made` live and decoded, and
+    // refused by `editable_file_range`.
     with_record("#define NEXT __COUNTER__\nint v = (NEXT + 0);\n", |r| {
         assert_eq!(r.written("(", 0, 5), "Made");
+        assert_eq!(r.editable("(", 0, 5), None);
         r.every_span_decodes();
     });
 }
@@ -923,6 +941,14 @@ int g = a + b;
                 && prefix
                 && got == Err(NoWritten::Unknown);
             assert!(got == want || unknown, "{span:?}: {got:?} restored, {want:?} live");
+            assert_eq!(
+                sm2.editable_file_range(span),
+                sm.editable_file_range(span),
+                "editable_file_range {span:?}"
+            );
+            if matches!(want, Err(NoWritten::Made | NoWritten::Directive)) {
+                assert_eq!(sm.editable_file_range(span), None, "volatile editable {span:?}");
+            }
         }
     }
     assert!(volatile[0] > 0 && volatile[1] > 0, "{volatile:?}");

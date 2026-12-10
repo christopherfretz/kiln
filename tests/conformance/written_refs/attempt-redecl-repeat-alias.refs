@@ -41,8 +41,12 @@
 keys  key=alias:A@14:26<n::K> rows=2 unaccounted=0 failed
 keys  key=alias:A@14:26<n::K> fail=sema_undeclared_var_use at=14:64
 keys  key=alias:A@14:26<n::K> not-reached=after-failure at=14:62
+keys  key=alias:A@14:26<n::K> place=subst:deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1
+keys  key=alias:A@14:26<n::K> place=subst:deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1
 keys  key=alias:B@25:26<m::K> rows=1 unaccounted=1 diverged failed
 keys  key=alias:B@25:26<m::K> fail=sema_ovl_no_viable_function_in_call at=25:39
+keys  key=alias:B@25:26<m::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1
+keys  key=alias:B@25:26<m::K> place=written:expr@30:11
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>

@@ -2400,10 +2400,12 @@ or `Place::Body { def, toks: (first, last) }`.
      a::b::c` gives `a::b::c`).
   2. Failing that, *the file bytes `editable_file_range` gives* (rules
      1-3) for the ends at the innermost level of step 1 that has some:
-     the query calls `SourceManager::editable_range` on each level's
-     ends, the last level first (it moves no further there, as step 1
-     did not). The bytes take in whole invocations, whose results are
-     their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
+     the query maps each level's ends by `editable_range`'s rules 1-5
+     (without its volatile-event refusal so step 2's file-byte checks
+     still distinguish `Directive` for `_Pragma` vs `Made` for
+     `__COUNTER__`), the last level first (it moves no further there, as
+     step 1 did not). The bytes take in whole invocations, whose results
+     are their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
      `#define NS a`; the whole expansion of `TWICE(x) x + x`;
      `{a, USE(__LINE__), b}` whatever `USE` made or dropped, unless it
      used `__COUNTER__` or ran a `_Pragma`, W2). A whole expansion of
@@ -2519,19 +2521,26 @@ record or the restored one: the predefines, the command line and
 declaration images are `NotAFile`, and a prefix whose record was not
 carried is `Unknown`.
 
-**Volatile events.** When a `_Pragma` runs or a `__COUNTER__` is
-expanded while recording (`Full`), the preprocessor keeps every file
-location where it is written or taken in: from its token's location, a
-replacement list steps to its invocation's name, an argument both to
-where it is written and to its parameter's use, until file locations
-(at most 256 steps; the outermost invocation is always kept). A span's
-file bytes take in the event exactly when they hold one of them: the
-bytes take in an invocation by holding its name. For a `_Pragma` the
-first byte of each is a row of the directive bytes; for a `__COUNTER__`
-each is kept in a sorted table. Both are carried by a snapshot (spec/pch.md
-version 295) and by the record's own encoding, so a span taking in an
-event of a restored prefix is `Directive` or `Made` as it is live, never
-`Unknown` or `Ok`; restoring checks the table is sorted file locations.
+**Volatile events.** Whenever a `_Pragma` runs or a `__COUNTER__` is
+expanded, the preprocessor collects every file location where it is
+written or taken in: from its token's location, a replacement list steps
+to its invocation's name, an argument both to where it is written and to
+its parameter's use, deduplicating visited macro locations until file
+locations (at most 4096 unique steps; the outermost invocation is always
+kept). A span's file bytes take in the event exactly when they hold one
+of them: the bytes take in an invocation by holding its name. Every such
+file location is recorded on `SourceManager` (`record_volatile_locs`,
+carried by snapshots, spec/pch.md version 297, WP-4976), so
+`SourceManager::editable_range` and `editable_file_range` also refuse
+non-empty spans taking in a running `_Pragma` or an expanded
+`__COUNTER__` across rules 1–4 even when the preprocessing record is off.
+While recording (`Full`), for a `_Pragma` the first byte of each is also
+a row of the record's directive bytes, and for a `__COUNTER__` each is
+also kept in its sorted `counter_at` table. Both are carried by a
+snapshot (spec/pch.md version 295) and by the record's own encoding, so a
+span taking in an event of a restored prefix is `Directive` or `Made` as
+it is live, never `Unknown` or `Ok`; restoring checks the table is sorted
+file locations.
 
 Cost: one entry lookup per end and move of rule 4, and, when step 1
 gives no place, one `editable_range` per level; per directive read, one
