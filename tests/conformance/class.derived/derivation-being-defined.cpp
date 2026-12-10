@@ -8,7 +8,7 @@
 // `CompareReferenceRelationship` needs it complete) (WP-5056). Pointer and
 // pointer-to-member conversions to a base work. Matches clang 19 and 22,
 // except that kiln reports `rt(self())`'s error at the call's `(` (clang:
-// the argument's begin); the test pins kiln's column (63:29, clang 63:25).
+// the argument's begin); derivation-being-defined-column.cpp pins it.
 //@ expect: compile-fail
 //@ std: c++11
 //@ strict-diags
@@ -16,7 +16,7 @@
 //@ diag: 38:30 error "no viable conversion from 'D3' to 'Meta'"
 //@ diag: 44:28 error "no viable conversion from 'D5' to 'Meta5'"
 //@ diag: 62:27 error "no viable conversion from 'D' to 'Meta'"
-//@ diag: 63:29 error "no viable conversion from 'D' to 'const Meta'"
+//@ diag: 63 error "no viable conversion from 'D' to 'const Meta'"
 //@ diag: 52:30 note "passing argument to parameter here"
 //@ diag: 64:27 error "no viable conversion from 'D' to 'Meta'"
 //@ diag: 65:26 error "no viable conversion from 'D' to 'Meta'"
