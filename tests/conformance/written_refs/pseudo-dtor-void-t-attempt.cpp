@@ -36,3 +36,35 @@ static_assert(!Q<void>::v, "");
 template <class T> auto f(int) -> decltype(dv<T &>().~T(), 1) { return 1; }
 template <class T> int f(...) { return 2; }
 int uf() { return f<int>(0) + f<int &>(0); }
+
+// Qualified and first-type-name forms: `N::X::~X` on an unrelated class or a
+// scalar, `B0::~B0` (a virtual destructor) on an unrelated class with a
+// private destructor or a scalar, and `I::~I` with `I` a scalar alias on
+// another scalar. Every name is bound before the check fails.
+namespace N { struct X { ~X(); }; }
+using I = int;
+struct B0 { virtual ~B0(); };
+struct Priv { private: ~Priv(); };
+template <class T, class = void> struct QN { static constexpr bool v = false; };
+template <class T> struct QN<T, void_t<decltype(dv<T &>().N::X::~X())>> { static constexpr bool v = true; };
+static_assert(!QN<int>::v, "");
+static_assert(!QN<Z>::v, "");
+template <class T, class = void> struct QB { static constexpr bool v = false; };
+template <class T> struct QB<T, void_t<decltype(dv<T &>().B0::~B0())>> { static constexpr bool v = true; };
+static_assert(QB<B0>::v, "");
+static_assert(!QB<Priv>::v, "");
+static_assert(!QB<int>::v, "");
+template <class T, class = void> struct QI { static constexpr bool v = false; };
+template <class T> struct QI<T, void_t<decltype(dv<T &>().I::~I())>> { static constexpr bool v = true; };
+static_assert(QI<int>::v, "");
+static_assert(!QI<long>::v, "");
+// A private destructor fails its access check.
+static_assert(!Q<Priv>::v, "");
+
+// `->~T` on a pointer. With `T` = `int &` the object expression forms
+// `int &*` and fails before the check: no key, as for `Q<void>`.
+template <class T, class = void> struct PT { static constexpr bool v = false; };
+template <class T> struct PT<T, void_t<decltype(dv<T *>()->~T())>> { static constexpr bool v = true; };
+static_assert(PT<int>::v, "");
+static_assert(PT<Z>::v, "");
+static_assert(!PT<int &>::v, "");

@@ -39,7 +39,7 @@ kind=partial keys=381 complete=343 no-account=0 rows=467 unkeyed=0 failed=104 re
   foreign: 0  expanded: 0
 kind=sat keys=502 complete=363 no-account=15 rows=466 unkeyed=0
   unaccounted by role:   expr 13  type 2
-  unaccounted by reason: silent 15  miss 109  delegation:alias 0  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 15  miss 111  delegation:alias 0  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6
   foreign: 0  expanded: 0
 spec-misses by template:
