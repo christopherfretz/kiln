@@ -5091,8 +5091,15 @@ pattern's rows recorded: an instantiation then finds the pattern's
 token-less row and records none of its own (the `size_t` to `int`
 conversion has one row, of the pattern; the extra
 `spec=G<int>::touch` row WP-5042 dropped once the rows were appended,
-by `drop_shadowed_token_less`, is no longer recorded, and that pass is
-gone), and a
+by `drop_shadowed_token_less`, is no longer recorded). One
+instantiation still comes before these rows: a section initializer of
+placeholder type, instantiated to declare the member while the
+records are read (`static constexpr auto k = sizeof(X) + 1;` in a
+completed `G<int>`); a token-less row it records that one of the
+unit's rows shadows is dropped once they are appended
+(`drop_shadowed_token_less` over the rows recorded before
+`image_refs`; WP-5042, kept by WP-5050 after WP-5044 had removed it:
+the importer's extra `spec=G<int>::k` row). A
 specialization the image does not carry that such an instantiation
 reaches, at any depth, has its rows made again (`vt<int>`'s and
 `vt<int *>`'s `typename T<X>::type`; before WP-5044 they found no
