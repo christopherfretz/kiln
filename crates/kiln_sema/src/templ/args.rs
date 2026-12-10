@@ -2846,14 +2846,19 @@ impl Sema<'_, '_> {
                             .push(crate::templ::NttpCapture::for_expr(expr, inst_depth, false));
                     }
                     let res = self.check_template_arg(tmpl, depth, p, a, at, prior);
-                    let retargeted = cap_expr
-                        .and_then(|_| self.nttp_resolve.capture.pop())
-                        .is_some_and(|c| c.retargeted_spec);
-                    if retargetable_default
-                        && !retargeted
-                        && let Some(expr) = cap_expr
-                    {
-                        self.note_retargetable_default_spec(expr);
+                    let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
+                    if retargetable_default {
+                        if let Some(cap) = popped_cap.as_ref()
+                            && !cap.refs.is_empty()
+                        {
+                            for &(x, d, found, naming) in &cap.refs {
+                                self.note_retargetable_default_resolved(x, d, found, naming);
+                            }
+                        } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                            && let Some(expr) = cap_expr
+                        {
+                            self.note_retargetable_default_spec(expr);
+                        }
                     }
                     res
                 });
@@ -2934,11 +2939,18 @@ impl Sema<'_, '_> {
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
         let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
-        if retargetable_default
-            && !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
-            && let Some(expr) = cap_expr
-        {
-            self.note_retargetable_default_spec(expr);
+        if retargetable_default {
+            if let Some(cap) = popped_cap.as_ref()
+                && !cap.refs.is_empty()
+            {
+                for &(x, d, found, naming) in &cap.refs {
+                    self.note_retargetable_default_resolved(x, d, found, naming);
+                }
+            } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                && let Some(expr) = cap_expr
+            {
+                self.note_retargetable_default_spec(expr);
+            }
         }
         if checking.is_some() {
             self.pop_inst_frame();
@@ -2966,7 +2978,7 @@ impl Sema<'_, '_> {
             // independent of use order), and patch only `written_refs`.
             for (x, d, found, _) in cap.refs {
                 if self.ast.instantiated_from(tmpl).is_none()
-                    || self.ast.instantiated_from(d).is_none()
+                    || self.ast.instantiated_from(self.winner_lookup_key(d)).is_none()
                 {
                     self.resolve_pending_written_ref(x, d, found);
                 }

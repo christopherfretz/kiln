@@ -306,6 +306,15 @@ pub struct TemplState {
     /// Not in a snapshot: transient, false at a snapshot point.
     #[snap(skip)]
     pub(crate) member_head_default: bool,
+    /// Parsing the default argument expression of a non-type template
+    /// parameter (`parse_non_type_param`). While set, multi-template
+    /// function template-ids stay `UnresolvedLookupExpr` rather than
+    /// resolving early to a provisional `DeclRefExpr`, keeping
+    /// `TemplateTables::defaults` independent of use order and matching
+    /// clang (WP-5035). Not in a snapshot: transient, false at a snapshot
+    /// point.
+    #[snap(skip)]
+    pub(crate) nttp_default_parse: bool,
     /// The instantiation-stack depth of the innermost alias template frame
     /// whose arguments (or template name) are dependent: the aliased type
     /// it substitutes is still a template pattern, so a lambda-expression
@@ -429,6 +438,12 @@ pub struct TemplState {
     /// a formed invalid declaration, a later deduction's substitution
     /// failure without a reason (WP-1857).
     pub(crate) fn_spec_unformed: kiln_source::fx::FxHashSet<DeclId>,
+    /// Function template specializations whose substituted signature
+    /// (or explicit-specifier) evaluated an operand no written proof
+    /// covers, with written-reference keys on (spec/ast.md §18.14.11,
+    /// WP-5018): a deduction in a key's region that forms or finds one
+    /// charges the key. Carried in PCH snapshots.
+    pub(crate) fn_spec_eval_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
@@ -1375,6 +1390,13 @@ impl Sema<'_, '_> {
             .arg(param_sel)
             .with_note(note);
         self.emit(d);
+    }
+
+    /// Sets whether the parser is currently parsing a non-type template
+    /// parameter default argument expression, returning the previous flag
+    /// (WP-5035).
+    pub fn set_parsing_nttp_default(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.templ.nttp_default_parse, on)
     }
 
     /// The default argument `= arg` of parameter `p`

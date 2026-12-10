@@ -144,6 +144,11 @@ fn closed_world_on_a_mixed_unit() {
         assert!(c.mismatches.is_empty(), "{c:?}");
         assert_eq!(c.unrecorded, 0, "{c:?}");
         assert!(c.received > 60 && c.written > 40, "{c:?}");
+        // KM-4: `carried` on the same unit (C1-C3, forward chains).
+        let k = &c.carried;
+        assert!(k.mismatches.is_empty(), "{k:?}");
+        assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
+        assert!(k.entries > 60, "{k:?}");
     });
 }
 
@@ -162,6 +167,9 @@ fn closed_world_per_line() {
         with(&src, |sm, rec, seen| {
             let c = rec.check_fates(sm, seen);
             assert!(c.mismatches.is_empty(), "{line}: {c:?}");
+            let k = &c.carried;
+            assert!(k.mismatches.is_empty(), "{line}: {k:?}");
+            assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{line}");
         });
     }
 }
@@ -354,6 +362,50 @@ fn builtin_names_parens_and_operands() {
     });
 }
 
+/// WP-5024 (a change to `fates()`): a `_Pragma` operand substituted from a
+/// parameter (`#define PR(x) _Pragma(x)`) is consumed by the pragma, so
+/// its written token is `Directive { the _Pragma }`. Until WP-5024 it was
+/// `Unrecorded`: the builtin's operand was looked for only in the body
+/// entry, not in the argument entry its copy lives in. `PS(x) _Pragma(#x)`
+/// differs and is unchanged: the written token is `Stringized`, and the
+/// made literal's `fates_of_made` is still `Unrecorded` (a known KM-1 gap:
+/// a made operand is not found as the builtin's).
+#[test]
+fn pragma_operand_from_a_parameter() {
+    let src = "#define PR(x) _Pragma(x)\n#define PS(x) _Pragma(#x)\n\
+               PR(\"once\") int a;\nPS(GCC diagnostic push) int b;\n";
+    with(src, |sm, rec, seen| {
+        let one = |needle: &str, n: usize| fates(sm, rec, at(sm, src, needle, n));
+        let invoked = |v: &[(Option<ExpIx>, Fate)]| match v {
+            [(_, Fate::Invoked { exp })] => *exp,
+            _ => panic!("not one invoked: {v:?}"),
+        };
+        // `PR`: the body's `_Pragma` is the invocation; the argument's
+        // written `"once"` is consumed by it.
+        let pr = invoked(&one("_Pragma", 0));
+        let v = one("\"once\"", 0);
+        assert_eq!(v, [(None, Fate::Directive { exp: Some(pr) })]);
+        // `PS`: `#x` makes the literal, which the pragma consumes; the made
+        // token's own fate is the known gap (not a written token's fate).
+        let ps = invoked(&one("_Pragma", 1));
+        assert_ne!(pr, ps);
+        let v = one("GCC", 0);
+        let [(None, Fate::Stringized { made })] = v[..] else { panic!("{v:?}") };
+        let m: Vec<Fate> = rec.fates_of_made(sm, made).collect();
+        assert_eq!(m, [Fate::Unrecorded], "the gap is closed: expect Directive {{ {ps:?} }}");
+        // Nothing is unrecorded, and the closed world holds.
+        for needle in ["\"once\"", "GCC", "diagnostic", "push", "_Pragma"] {
+            for n in 0..src.matches(needle).count() {
+                let v = one(needle, n);
+                assert!(!v.iter().any(|f| f.1 == Fate::Unrecorded), "{needle} #{n}: {v:?}");
+            }
+        }
+        let c = rec.check_fates(sm, seen);
+        assert!(c.mismatches.is_empty(), "{c:?}");
+        assert_eq!(c.unrecorded, 0, "{c:?}");
+    });
+}
+
 /// Skipped groups hold no tokens: no fates.
 #[test]
 fn skipped_group_has_none() {
@@ -514,6 +566,17 @@ fn closed_world_on_a_real_tu() {
     );
     assert!(c.mismatches.is_empty(), "{:?}", &c.mismatches[..c.mismatches.len().min(20)]);
     assert!(c.received > 100_000, "{c:?}");
+    let k = &c.carried;
+    println!(
+        "carried entries {} unrecorded {} mismatches {} forward dangling {} cycles {}",
+        k.entries,
+        k.unrecorded,
+        k.mismatches.len(),
+        k.forward_dangling,
+        k.forward_cycles
+    );
+    assert!(k.mismatches.is_empty(), "{:?}", &k.mismatches[..k.mismatches.len().min(20)]);
+    assert_eq!((k.unrecorded, k.forward_dangling, k.forward_cycles), (0, 0, 0), "{k:?}");
 }
 
 /// Parameters next to `##` (or `%:%:`) inside `#__VA_OPT__(...)` are

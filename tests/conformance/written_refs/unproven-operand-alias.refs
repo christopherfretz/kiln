@@ -1,0 +1,97 @@
+10:20-10:21  type  'T' -> T@10:17 in=IC@10:32
+10:54-10:55  type  'T' -> T@10:17 in=IC::value@10:56
+10:64-10:65  expr  'v' -> v@10:22 in=IC::value@10:56
+11:20-11:21  type  'T' -> T@11:17 in=declval@11:24
+13:14-13:18  base  'Base' -> Base@12:8 in=Yes@13:8
+15:12-15:15  type  'Yes' -> Yes@13:8 in=(anonymous)@15:15
+16:12-16:14  type  'No' -> No@14:8 in=(anonymous)@16:14
+18:23-18:24  type  'T' -> T@17:17 in=Inner::Inner<T>@18:26
+18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 def=2+adl
+18:52-18:57  expr  'probe' def=probe@15:6
+18:52-18:57  expr  'probe' def=probe@16:6
+18:52-18:57  expr  'probe' -> probe@15:6 spec=Inner<Yes>::Inner<Yes>@18:26 how=both adl-ns=:: adl-cls=Yes@13:8,Base@12:8 adl-bring=::<-Yes@13:8,Base@12:8 routes=ord(::->probe@15:6),adl-ns(::->probe@15:6)
+18:52-18:57  expr  'probe' -> probe@16:6 spec=Inner<No>::Inner<No>@18:26 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+18:66-18:67  type  'U' -> U@18:19 in=Inner::Inner<T>@18:26
+18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 def=1+adl
+18:58-18:65  expr  'declval' def=declval@11:24
+18:58-18:65  expr  'declval' -> declval<No>@11:24 found=declval@11:24 spec=Inner<No>::Inner<No>@18:26 adl-ns= routes=ord(::->declval@11:24)
+18:58-18:65  expr  'declval' -> declval<Yes>@11:24 found=declval@11:24 spec=Inner<Yes>::Inner<Yes>@18:26 adl-ns= routes=ord(::->declval@11:24)
+20:37-20:38  type  'T' -> T@20:17 in=W::m@20:40
+20:31-20:36  template  'Inner' -> Inner@17:27 in=W::m@20:40
+21:33-21:34  base  'T' -> T@21:17 in=Box@21:27
+22:50-22:51  type  'T' -> T@22:17 in=N@22:26
+22:48-22:49  template  'W' -> W@20:27 in=N@22:26
+22:30-22:32  template  'IC' -> IC@10:32 in=N@22:26
+23:54-23:55  type  'T' -> T@23:17 in=S@23:26
+23:50-23:53  template  'Box' -> Box@21:27 in=S@23:26
+23:30-23:32  template  'IC' -> IC@10:32 in=S@23:26
+24:53-24:57  type  'Base' -> Base@12:8 in=Tr@24:26
+24:63-24:64  type  'T' -> T@24:17 in=Tr@24:26
+24:59-24:62  template  'Box' -> Box@21:27 in=Tr@24:26
+24:31-24:33  template  'IC' -> IC@10:32 in=Tr@24:26
+25:49-25:50  type  'T' -> T@25:17 in=Rq@25:26
+25:56-25:57  expr  't' -> t@25:51 in=Rq@25:26
+25:58-25:59  member  'v' -> (dependent) in=Rq@25:26
+25:58-25:59  member  'v' -> Yes::v@13:25 spec=Rq@25:26
+25:58-25:59  member  'v' -> (unresolved) key=alias:Rq@25:26<No>
+25:58-25:59  member  'v' -> Yes::v@13:25 key=alias:Rq@25:26<Yes>
+25:31-25:33  template  'IC' -> IC@10:32 in=Rq@25:26
+26:17-26:20  type  'Yes' -> Yes@13:8 in=static_assert@26:1
+26:15-26:16  nns  'N' -> N@22:26 in=static_assert@26:1
+26:23-26:28  expr  'value' -> IC<bool, true>::value@10:56 q=26:15 in=static_assert@26:1
+26:35-26:37  type  'No' -> No@14:8 in=static_assert@26:1
+26:33-26:34  nns  'N' -> N@22:26 in=static_assert@26:1
+26:40-26:45  expr  'value' -> IC<bool, false>::value@10:56 q=26:33 in=static_assert@26:1
+27:17-27:20  type  'Yes' -> Yes@13:8 in=static_assert@27:1
+27:15-27:16  nns  'S' -> S@23:26 in=static_assert@27:1
+27:23-27:28  expr  'value' -> IC<unsigned int, 4>::value@10:56 q=27:15 in=static_assert@27:1
+27:49-27:51  type  'No' -> No@14:8 in=static_assert@27:1
+27:47-27:48  nns  'S' -> S@23:26 in=static_assert@27:1
+27:54-27:59  expr  'value' -> IC<unsigned int, 1>::value@10:56 q=27:47 in=static_assert@27:1
+28:18-28:21  type  'Yes' -> Yes@13:8 in=static_assert@28:1
+28:15-28:17  nns  'Tr' -> Tr@24:26 in=static_assert@28:1
+28:24-28:29  expr  'value' -> IC<bool, true>::value@10:56 q=28:15 in=static_assert@28:1
+28:37-28:39  type  'No' -> No@14:8 in=static_assert@28:1
+28:34-28:36  nns  'Tr' -> Tr@24:26 in=static_assert@28:1
+28:42-28:47  expr  'value' -> IC<bool, false>::value@10:56 q=28:34 in=static_assert@28:1
+29:18-29:21  type  'Yes' -> Yes@13:8 in=static_assert@29:1
+29:15-29:17  nns  'Rq' -> Rq@25:26 in=static_assert@29:1
+29:24-29:29  expr  'value' -> IC<bool, true>::value@10:56 q=29:15 in=static_assert@29:1
+29:37-29:39  type  'No' -> No@14:8 in=static_assert@29:1
+29:34-29:36  nns  'Rq' -> Rq@25:26 in=static_assert@29:1
+29:42-29:47  expr  'value' -> IC<bool, false>::value@10:56 q=29:34 in=static_assert@29:1
+keys  key=alias:N@22:26<No> rows=0 unaccounted=1
+keys  key=alias:N@22:26<No> place=written:nns@26:33
+keys  key=alias:N@22:26<No> root[0]=IC<bool, noexcept(W<No>())>
+keys  key=alias:N@22:26<No> unaccounted-misses=1
+keys  key=alias:N@22:26<Yes> rows=0 unaccounted=1
+keys  key=alias:N@22:26<Yes> place=written:nns@26:15
+keys  key=alias:N@22:26<Yes> root[0]=IC<bool, noexcept(W<Yes>())>
+keys  key=alias:N@22:26<Yes> unaccounted-misses=1
+keys  key=alias:Rq@25:26<No> rows=1 unaccounted=1
+keys  key=alias:Rq@25:26<No> place=written:nns@29:34
+keys  key=alias:Rq@25:26<No> root[0]=IC<bool, requires (No t) { }>
+keys  key=alias:Rq@25:26<No> unaccounted-misses=1
+keys  key=alias:Rq@25:26<Yes> rows=1 unaccounted=1
+keys  key=alias:Rq@25:26<Yes> place=written:nns@29:15
+keys  key=alias:Rq@25:26<Yes> root[0]=IC<bool, requires (Yes t) { }>
+keys  key=alias:Rq@25:26<Yes> unaccounted-misses=1
+keys  key=alias:S@23:26<No> rows=0 unaccounted=1
+keys  key=alias:S@23:26<No> place=written:nns@27:47
+keys  key=alias:S@23:26<No> root[0]=IC<unsigned int, sizeof(Box<No>)>
+keys  key=alias:S@23:26<No> unaccounted-misses=1
+keys  key=alias:S@23:26<Yes> rows=0 unaccounted=1
+keys  key=alias:S@23:26<Yes> place=written:nns@27:15
+keys  key=alias:S@23:26<Yes> root[0]=IC<unsigned int, sizeof(Box<Yes>)>
+keys  key=alias:S@23:26<Yes> unaccounted-misses=1
+keys  key=alias:Tr@24:26<No> rows=0 unaccounted=1
+keys  key=alias:Tr@24:26<No> place=written:nns@28:34
+keys  key=alias:Tr@24:26<No> root[0]=IC<bool, __is_base_of(Base, Box<No>)>
+keys  key=alias:Tr@24:26<No> unaccounted-misses=1
+keys  key=alias:Tr@24:26<Yes> rows=0 unaccounted=1
+keys  key=alias:Tr@24:26<Yes> place=written:nns@28:15
+keys  key=alias:Tr@24:26<Yes> root[0]=IC<bool, __is_base_of(Base, Box<Yes>)>
+keys  key=alias:Tr@24:26<Yes> unaccounted-misses=1
+token-less  23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
+token-less  27:23  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin
+token-less  27:63  builtin-conversion -> (builtin) in=static_assert@27:1 how=builtin

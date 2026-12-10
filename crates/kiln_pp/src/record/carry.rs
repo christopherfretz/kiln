@@ -356,6 +356,14 @@ impl Preprocessor<'_, '_> {
             (PpRecordScope::Full, PpRecordScope::Full)
             | (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
+        if rec.is_full() {
+            // The prefix's fate logs are not carried (spec/pp.md "Fates"):
+            // its tokens' fates, and `carried` for its expansions, end in
+            // `Unrecorded`, which the gap flag makes visible.
+            let only = !rec.gaps().contains(RecordFlags::RESTORED);
+            rec.set_plain_flag(RecordFlags::RESTORED);
+            rec.fates.restored_by_carry(only);
+        }
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));

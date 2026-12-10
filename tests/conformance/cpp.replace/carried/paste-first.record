@@ -1,0 +1,61 @@
+tok int paste-first.cpp:426:b0
+tok m_x paste-first.cpp:426:paste(b1..b3)
+tok ; paste-first.cpp:426:b4
+tok int paste-first.cpp:435:b0
+tok m_y paste-first.cpp:435:paste(b1..b3)
+tok ; paste-first.cpp:435:b4
+tok g1 paste-first.cpp:451:paste(b0..b2)
+tok g2 paste-first.cpp:470:paste(b0..b2)
+tok h paste-first.cpp:483:a0@b0[0]<paste-first.cpp:487
+tok k paste-first.cpp:501:a1@b2[0]<paste-first.cpp:507
+tok + paste-first.cpp:523:a0@b0[0]<paste-first.cpp:527
+tok g1 paste-first.cpp:523:a0@b0[1]<paste-first.cpp:529
+def paste-first.cpp:349 CAT(a, b) file dir paste-first.cpp:341..paste-first.cpp:365 = a ## b
+param paste-first.cpp:349 0 a paste-first.cpp:353 uses b0:paste
+param paste-first.cpp:349 1 b paste-first.cpp:356 uses b2:paste
+def paste-first.cpp:374 FIELD(n) file dir paste-first.cpp:366..paste-first.cpp:395 = int m_ ## n ;
+param paste-first.cpp:374 0 n paste-first.cpp:380 uses b3:paste
+def paste-first.cpp:404 OBJ file dir paste-first.cpp:396..paste-first.cpp:414 = g ## 2
+exp paste-first.cpp:426 FIELD def paste-first.cpp:374 end paste-first.cpp:433 args a0=paste-first.cpp:432..paste-first.cpp:433/1
+exp paste-first.cpp:435 FIELD def paste-first.cpp:374 end paste-first.cpp:442 args a0=paste-first.cpp:441..paste-first.cpp:442/1
+exp paste-first.cpp:451 CAT def paste-first.cpp:349 end paste-first.cpp:459 args a0=paste-first.cpp:455..paste-first.cpp:456/1 a1=paste-first.cpp:458..paste-first.cpp:459/1
+exp paste-first.cpp:470 OBJ def paste-first.cpp:404 end paste-first.cpp:470
+exp paste-first.cpp:483 CAT def paste-first.cpp:349 end paste-first.cpp:490 args a0=paste-first.cpp:487..paste-first.cpp:488/1 a1=paste-first.cpp:490..paste-first.cpp:490/0
+exp paste-first.cpp:501 CAT def paste-first.cpp:349 end paste-first.cpp:508 args a0=paste-first.cpp:505..paste-first.cpp:505/0 a1=paste-first.cpp:507..paste-first.cpp:508/1
+exp paste-first.cpp:523 CAT def paste-first.cpp:349 end paste-first.cpp:533 args a0=paste-first.cpp:527..paste-first.cpp:531/2 a1=paste-first.cpp:533..paste-first.cpp:533/0
+made paste-first.cpp:426:paste(b1..b3) m_x = paste-first.cpp:426:b1 ## paste-first.cpp:426:a0@b3[0]<paste-first.cpp:432
+made paste-first.cpp:435:paste(b1..b3) m_y = paste-first.cpp:435:b1 ## paste-first.cpp:435:a0@b3[0]<paste-first.cpp:441
+made paste-first.cpp:451:paste(b0..b2) g1 = paste-first.cpp:451:a0@b0[0]<paste-first.cpp:455 ## paste-first.cpp:451:a1@b2[0]<paste-first.cpp:458
+made paste-first.cpp:470:paste(b0..b2) g2 = paste-first.cpp:470:b0 ## paste-first.cpp:470:b2
+record complete
+fate paste-first.cpp:383 int exp paste-first.cpp:426 delivered paste-first.cpp:426:b0
+fate paste-first.cpp:383 int exp paste-first.cpp:435 delivered paste-first.cpp:435:b0
+fate paste-first.cpp:387 m_ exp paste-first.cpp:426 pasted paste-first.cpp:426:paste(b1..b3)
+fate paste-first.cpp:387 m_ exp paste-first.cpp:435 pasted paste-first.cpp:435:paste(b1..b3)
+fate paste-first.cpp:394 ; exp paste-first.cpp:426 delivered paste-first.cpp:426:b4
+fate paste-first.cpp:394 ; exp paste-first.cpp:435 delivered paste-first.cpp:435:b4
+fate paste-first.cpp:408 g exp paste-first.cpp:470 pasted paste-first.cpp:470:paste(b0..b2)
+fate paste-first.cpp:413 2 exp paste-first.cpp:470 pasted paste-first.cpp:470:paste(b0..b2)
+fate paste-first.cpp:432 x pasted paste-first.cpp:426:paste(b1..b3)
+fate paste-first.cpp:441 y pasted paste-first.cpp:435:paste(b1..b3)
+fate paste-first.cpp:455 g pasted paste-first.cpp:451:paste(b0..b2)
+fate paste-first.cpp:458 1 pasted paste-first.cpp:451:paste(b0..b2)
+fate paste-first.cpp:487 h delivered paste-first.cpp:483:a0@b0[0]<paste-first.cpp:487
+fate paste-first.cpp:507 k delivered paste-first.cpp:501:a1@b2[0]<paste-first.cpp:507
+fate paste-first.cpp:527 + delivered paste-first.cpp:523:a0@b0[0]<paste-first.cpp:527
+fate paste-first.cpp:529 g1 delivered paste-first.cpp:523:a0@b0[1]<paste-first.cpp:529
+carried paste-first.cpp:349 t0 exp paste-first.cpp:451 pasted paste-first.cpp:451:paste(b0..b2)
+carried paste-first.cpp:349 t0 exp paste-first.cpp:483 delivered paste-first.cpp:483:a0@b0[0]<paste-first.cpp:487 1
+carried paste-first.cpp:349 t0 exp paste-first.cpp:501 empty
+carried paste-first.cpp:349 t0 exp paste-first.cpp:523 delivered paste-first.cpp:523:a0@b0[0]<paste-first.cpp:527 2
+carried paste-first.cpp:349 t2 exp paste-first.cpp:451 pasted paste-first.cpp:451:paste(b0..b2)
+carried paste-first.cpp:349 t2 exp paste-first.cpp:483 empty
+carried paste-first.cpp:349 t2 exp paste-first.cpp:501 delivered paste-first.cpp:501:a1@b2[0]<paste-first.cpp:507 1
+carried paste-first.cpp:349 t2 exp paste-first.cpp:523 empty
+carried paste-first.cpp:374 t1 exp paste-first.cpp:426 pasted paste-first.cpp:426:paste(b1..b3)
+carried paste-first.cpp:374 t1 exp paste-first.cpp:435 pasted paste-first.cpp:435:paste(b1..b3)
+carried paste-first.cpp:374 t3 exp paste-first.cpp:426 pasted paste-first.cpp:426:paste(b1..b3)
+carried paste-first.cpp:374 t3 exp paste-first.cpp:435 pasted paste-first.cpp:435:paste(b1..b3)
+carried paste-first.cpp:404 t0 exp paste-first.cpp:470 pasted paste-first.cpp:470:paste(b0..b2)
+fates-check received 33 written 38 unrecorded 0 mismatches 0
+carried-check entries 13 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

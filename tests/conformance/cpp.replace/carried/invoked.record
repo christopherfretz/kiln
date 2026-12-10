@@ -1,0 +1,43 @@
+tok 1 invoked.cpp:536/1:a0@b0[0]<invoked.cpp:536:a1@b2[0]<invoked.cpp:546
+tok 2 invoked.cpp:558/1:a0@b0[0]<invoked.cpp:558:a0@b0[2]<invoked.cpp:565
+tok - invoked.cpp:579:a0@b0[0]<invoked.cpp:583
+tok 3 invoked.cpp:579/1:a0@b0[0]<invoked.cpp:579:a0@b0[3]<invoked.cpp:588
+def invoked.cpp:470 ID(x) file dir invoked.cpp:462..invoked.cpp:477 = x
+param invoked.cpp:470 0 x invoked.cpp:473 uses b0:plain
+def invoked.cpp:486 APPLY(f, v) file dir invoked.cpp:478..invoked.cpp:502 = f ( v )
+param invoked.cpp:486 0 f invoked.cpp:492 uses b0:plain
+param invoked.cpp:486 1 v invoked.cpp:495 uses b2:plain
+def invoked.cpp:511 RAW(x, y) file dir invoked.cpp:503..invoked.cpp:527 = x ## y
+param invoked.cpp:511 0 x invoked.cpp:515 uses b0:paste
+param invoked.cpp:511 1 y invoked.cpp:518 uses b2:paste
+exp invoked.cpp:536 APPLY def invoked.cpp:486 end invoked.cpp:547 args a0=invoked.cpp:542..invoked.cpp:544/1 a1=invoked.cpp:546..invoked.cpp:547/1
+exp invoked.cpp:536/1 ID def invoked.cpp:470 name invoked.cpp:536:a0@b0[0]<invoked.cpp:542 parent invoked.cpp:536 end invoked.cpp:536:b3 args a0=invoked.cpp:536:a1@b2[0]<invoked.cpp:546..invoked.cpp:536:a1@b2<invoked.cpp:547/1
+exp invoked.cpp:558 RAW def invoked.cpp:511 end invoked.cpp:568 args a0=invoked.cpp:562..invoked.cpp:567/4 a1=invoked.cpp:568..invoked.cpp:568/0
+exp invoked.cpp:558/1 ID def invoked.cpp:470 name invoked.cpp:558:a0@b0[0]<invoked.cpp:562 parent invoked.cpp:558 end invoked.cpp:558:a0@b0[3]<invoked.cpp:566 args a0=invoked.cpp:558:a0@b0[2]<invoked.cpp:565..invoked.cpp:558:a0@b0[3]<invoked.cpp:566/1
+exp invoked.cpp:579 RAW def invoked.cpp:511 end invoked.cpp:591 args a0=invoked.cpp:583..invoked.cpp:590/5 a1=invoked.cpp:591..invoked.cpp:591/0
+exp invoked.cpp:579/1 ID def invoked.cpp:470 name invoked.cpp:579:a0@b0[1]<invoked.cpp:585 parent invoked.cpp:579 end invoked.cpp:579:a0@b0[4]<invoked.cpp:589 args a0=invoked.cpp:579:a0@b0[3]<invoked.cpp:588..invoked.cpp:579:a0@b0[4]<invoked.cpp:589/1
+record complete
+fate invoked.cpp:499 ( exp invoked.cpp:536 invoked invoked.cpp:536/1
+fate invoked.cpp:501 ) exp invoked.cpp:536 invoked invoked.cpp:536/1
+fate invoked.cpp:542 ID invoked invoked.cpp:536/1
+fate invoked.cpp:546 1 delivered invoked.cpp:536/1:a0@b0[0]<invoked.cpp:536:a1@b2[0]<invoked.cpp:546
+fate invoked.cpp:562 ID invoked invoked.cpp:558/1
+fate invoked.cpp:564 ( invoked invoked.cpp:558/1
+fate invoked.cpp:565 2 delivered invoked.cpp:558/1:a0@b0[0]<invoked.cpp:558:a0@b0[2]<invoked.cpp:565
+fate invoked.cpp:566 ) invoked invoked.cpp:558/1
+fate invoked.cpp:583 - delivered invoked.cpp:579:a0@b0[0]<invoked.cpp:583
+fate invoked.cpp:585 ID invoked invoked.cpp:579/1
+fate invoked.cpp:587 ( invoked invoked.cpp:579/1
+fate invoked.cpp:588 3 delivered invoked.cpp:579/1:a0@b0[0]<invoked.cpp:579:a0@b0[3]<invoked.cpp:588
+fate invoked.cpp:589 ) invoked invoked.cpp:579/1
+carried invoked.cpp:470 t0 exp invoked.cpp:536/1 delivered invoked.cpp:536/1:a0@b0[0]<invoked.cpp:536:a1@b2[0]<invoked.cpp:546 1
+carried invoked.cpp:470 t0 exp invoked.cpp:558/1 delivered invoked.cpp:558/1:a0@b0[0]<invoked.cpp:558:a0@b0[2]<invoked.cpp:565 1
+carried invoked.cpp:470 t0 exp invoked.cpp:579/1 delivered invoked.cpp:579/1:a0@b0[0]<invoked.cpp:579:a0@b0[3]<invoked.cpp:588 1
+carried invoked.cpp:486 t0 exp invoked.cpp:536 invoked invoked.cpp:536/1
+carried invoked.cpp:486 t2 exp invoked.cpp:536 forwarded invoked.cpp:536/1 a0 invoked.cpp:536:a1@b2[0]<invoked.cpp:546
+carried invoked.cpp:511 t0 exp invoked.cpp:558 invoked invoked.cpp:558/1
+carried invoked.cpp:511 t0 exp invoked.cpp:579 delivered invoked.cpp:579:a0@b0[0]<invoked.cpp:583 2
+carried invoked.cpp:511 t2 exp invoked.cpp:558 empty
+carried invoked.cpp:511 t2 exp invoked.cpp:579 empty
+fates-check received 16 written 25 unrecorded 0 mismatches 0
+carried-check entries 9 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0
