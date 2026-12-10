@@ -27,7 +27,8 @@
    arguments are not entered. At the end each read class with a definition is linked (`link_completion`: X3 on its own bit, R3
    partial-match keys) and walked: it charges if `extent_miss` holds it or any subobject class (bases, fields, arrays peeled;
    every class incl. implicit instantiations), past height 16, or at an unwalkable one (incl. a definition being completed
-   with no open extent of its own; a class under its own open extent reads as missed iff that extent already missed). Walks
+   with no open extent of its own; a class under its own open extent reads as missed iff that extent already missed, or,
+   under a re-opened class extent, iff the class is already in `extent_miss`). Walks
    memoized per class (pure in subobjects + `extent_miss`; none under an open extent; a memoized clean class entering
    `extent_miss` drops all clean answers). A class no extent of its own covers is accounted like a specialization with no
    arguments: a declaration extent from its head (before the base clause) through its completion at `}`, re-opened for its

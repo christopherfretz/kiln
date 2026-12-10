@@ -13265,7 +13265,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
   consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
   (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read
-  before the miss cannot depend on it) and is not memoized, a missed answer is kept, and a class with a
+  before the miss cannot depend on it) or the class is already in `extent_miss` (a re-opened class
+  extent, below: the earlier miss precedes the read; WP-5055 r4) and is not memoized, a missed answer is kept, and a class with a
   memoized clean answer entering `extent_miss` drops every clean answer. A class no extent of its own
   covers (a non-template class, an explicit or member specialization, a local class) is accounted like a
   specialization with no arguments, through its declaration extent (WP-5055): the extent opens at the
@@ -13276,7 +13277,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   member or hidden friend declared with a placeholder return type (`auto`, `decltype(auto)`, `-> auto`,
   `operator auto`, a member function template's included), whose deduction decides the member's
   declared type: each such body replays under the re-opened extent (WP-5055 r3), and a body of a
-  member whose return type is written stays outside it. A class with no parsed head (a
+  member whose return type is written stays outside it. A re-opened extent keeps the class's earlier
+  miss: under it, the walk, the completion link (X3) and a member alias template's key read the class
+  as missed when it is already in `extent_miss`. Re-opening happens only at the end of the class's own
+  definition, after every earlier extent of the class has ended, in every unit that parses the class,
+  so the answer does not depend on reading order, and a PCH or module image (which records
+  `extent_miss`) never re-opens it. A class with no parsed head (a
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
