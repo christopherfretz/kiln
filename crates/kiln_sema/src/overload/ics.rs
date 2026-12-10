@@ -1951,14 +1951,20 @@ impl Sema<'_, '_> {
     /// Conversion rank, through a constructor). Such a candidate is not
     /// viable whatever its result type (clang `AddConversionCandidate`,
     /// `ovl_fail_trivial_conversion`), so it never competes with the copy
-    /// or move constructor and is never called.
-    fn is_trivial_class_conversion(&mut self, from: QualType, to: QualType) -> bool {
+    /// or move constructor and is never called. As for the result
+    /// ([`Self::add_conversion_candidate`]), a class template
+    /// specialization `from` is instantiated first ([temp.inst]/2; clang's
+    /// `IsDerivedFrom` at the set's location). An invalid `from` keeps
+    /// counting as derived here: clang never reaches this check for one
+    /// (its initialization from an invalid class fails quietly earlier),
+    /// and letting its conversion functions compete would add errors.
+    fn is_trivial_class_conversion(&mut self, from: QualType, to: QualType, loc: Loc) -> bool {
         let (Some(fr), Some(tr)) = (self.ast.types.as_record(from), self.ast.types.as_record(to))
         else {
             return false;
         };
         same_class(self, fr, tr)
-            || complete_class(self, fr).is_some() && is_derived_from(self, fr, tr)
+            || self.require_complete_silent(from, loc) && is_derived_from(self, fr, tr)
     }
 
     /// Adds conversion function `f` (found as `found`) for converting the
@@ -2028,7 +2034,7 @@ impl Sema<'_, '_> {
         if explicit && !opts.contains(IcsOptions::ALLOW_EXPLICIT) {
             return set.push_non_viable(cand, CandidateFailure::Explicit);
         }
-        if self.is_trivial_class_conversion(a.ty, to) {
+        if self.is_trivial_class_conversion(a.ty, to, set.loc) {
             return set.push_non_viable(cand, CandidateFailure::TrivialConversion);
         }
         // The call's result: a glvalue of the referenced type or a
