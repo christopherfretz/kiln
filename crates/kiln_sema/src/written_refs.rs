@@ -54,6 +54,24 @@ struct OrdinaryUdirPath {
     dirs: Vec<DeclId>,
 }
 
+/// Where a name is recorded: the range the parser read it at
+/// (`written`), the range its entry gets (`range`, mapped into one
+/// location space) and whether that is exact (spec/ast.md §18.2.1). A
+/// name the parser records only later (a declarator-id, recorded once
+/// its declaration is made, after its parameters and body) is measured
+/// with [`Sema::measure_written_name`] when the parser finishes it,
+/// while its tokens are still the newest the window holds (WP-4973).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeasuredName {
+    /// The name's tokens as the parser read them, first to last.
+    pub written: Span,
+    /// The entry's range.
+    pub range: Span,
+    /// The range is the name's text; otherwise it is the name's first
+    /// token and the entry is [`REF_INEXACT`].
+    pub exact: bool,
+}
+
 /// How many consumed tokens [`RecentTokens`] keeps: more than the
 /// tokens of any operator-function-id and of a usual conversion-type-id
 /// (a longer name is not checked).
@@ -163,9 +181,11 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the expression or member name written at `range`, which
-    /// built `e` (`None`: nothing was built), with qualifier `q`; `member`
-    /// when it was written after `.` or `->`.
+    /// Records the expression or member name the parser read at
+    /// `at.written` (measured when it finished the name,
+    /// [`Sema::measure_written_name`]), which built `e` (`None`: nothing
+    /// was built), with qualifier `q`; `member` when it was written after
+    /// `.` or `->`.
     #[allow(
         clippy::too_many_lines,
         reason = "records written name reference and drains stashed attempts"
@@ -173,7 +193,7 @@ impl Sema<'_, '_> {
     pub fn note_written_name(
         &mut self,
         e: Option<ExprId>,
-        range: Span,
+        at: MeasuredName,
         role: RefRole,
         q: RefQualifier,
         member: bool,
@@ -181,6 +201,7 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return None;
         }
+        let range = at.written;
         let target = e.map_or(Target::Unresolved, |e| self.written_target(e));
         // A variable template-id with dependent arguments (`n::v<T>`):
         // lookup resolved the template name, and a variable template is
@@ -255,7 +276,7 @@ impl Sema<'_, '_> {
         } else {
             flags
         };
-        let id = self.push_written_ref_row(range, entity, found, role, q, flags)?;
+        let id = self.push_written_ref_row(at, entity, found, role, q, flags)?;
         self.finish_written_name_row(id, e, peeled_expr, entity, pending, q, flags);
         self.note_written_name_pattern_node(
             id,
@@ -442,7 +463,7 @@ impl Sema<'_, '_> {
         &mut self,
         e: Option<ExprId>,
         member_id: WrittenRefId,
-        range: Span,
+        at: MeasuredName,
         q: RefQualifier,
         tilde: Loc,
     ) {
@@ -488,7 +509,7 @@ impl Sema<'_, '_> {
             crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
         };
         let Some(type_id) =
-            self.push_written_ref(range, entity, found, RefRole::Type, type_q, type_flags)
+            self.push_written_ref_at(at, entity, found, RefRole::Type, type_q, type_flags)
         else {
             return;
         };
@@ -1518,12 +1539,30 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return None;
         }
+        let at = self.measure_written_name(range);
+        self.note_written_decl_name_at(at, entity, role, q, dependent)
+    }
+
+    /// [`note_written_decl_name`](Self::note_written_decl_name) for a
+    /// name measured when the parser finished it
+    /// ([`Sema::measure_written_name`], WP-4973).
+    pub fn note_written_decl_name_at(
+        &mut self,
+        at: MeasuredName,
+        entity: Option<DeclId>,
+        role: RefRole,
+        q: RefQualifier,
+        dependent: bool,
+    ) -> Option<WrittenRefId> {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return None;
+        }
         let flags = match entity {
             _ if dependent => REF_DEPENDENT,
             Some(_) => 0,
             None => REF_UNRESOLVED,
         };
-        self.push_written_ref(range, entity, None, role, q, flags)
+        self.push_written_ref_at(at, entity, None, role, q, flags)
     }
 
     /// The dependent entry `id` names the dependent type `t` written at
@@ -1635,8 +1674,10 @@ impl Sema<'_, '_> {
         refs.note_pattern_node(PatternNode::Decl(fd), id);
     }
 
-    /// Records the name of the using-declarator at `range` that declared
-    /// `d` (spec/ast.md §18.4): one entry whose entity is the first
+    /// Records the name of the using-declarator the parser read at
+    /// `at.written` (measured before the attributes after it,
+    /// [`Sema::measure_written_name`]) that declared `d` (spec/ast.md
+    /// §18.4): one entry whose entity is the first
     /// declaration it introduced (an inherited constructor for `using
     /// B::B;`), or, when it introduced none (all were introduced before),
     /// the first that qualified lookup of `name` in `qual` finds; a
@@ -1644,7 +1685,7 @@ impl Sema<'_, '_> {
     /// using-declaration is the declaration.
     pub fn note_written_using_declarator(
         &mut self,
-        range: Span,
+        at: MeasuredName,
         d: Option<DeclId>,
         qual: Option<DeclId>,
         name: DeclName,
@@ -1667,7 +1708,7 @@ impl Sema<'_, '_> {
             }
             None => (None, qual.is_some_and(|c| self.is_dependent_ctx(c))),
         };
-        let id = self.note_written_decl_name(range, entity, RefRole::UsingDecl, q, dependent);
+        let id = self.note_written_decl_name_at(at, entity, RefRole::UsingDecl, q, dependent);
         // The class template's instantiation redoes the declarator
         // (stage 4, spec/ast.md §18.9.4).
         if let (true, Some(id), Some(d)) = (dependent, id, d) {
@@ -2348,7 +2389,9 @@ impl Sema<'_, '_> {
                 // `Deduction` keys always have a numeric account.
                 if k.kind == SubstKind::Deduction {
                     emit_err(at, format!("deduction key {} has unaccounted=?", id.index()));
-                } else if has_region && k.kind == SubstKind::PartialMatch {
+                } else if has_region
+                    && matches!(k.kind, SubstKind::PartialMatch | SubstKind::BaseClause)
+                {
                     emit_err(
                         at,
                         format!(
@@ -2679,6 +2722,31 @@ impl Sema<'_, '_> {
         }
         self.verify_partial_match_miss_consistency();
         self.verify_failed_attempt_evidence();
+        self.verify_dropped_attempts();
+    }
+
+    /// WP-4979: a failed function template deduction or partial
+    /// specialization match whose scope buffered evidence and whose key was
+    /// lost only to a recording gap ([`Sema::key_scope_droppable`]) charges
+    /// the key whose answer depended on it. One that did neither is lost: no
+    /// key, no miss on an enclosing key, and the unit's keys still claim to be
+    /// complete.
+    fn verify_dropped_attempts(&self) {
+        let Some(dropped) = &self.key_scopes.dropped_attempts else { return };
+        let sm = self.diags.sm();
+        for d in dropped {
+            let name = self.decl_name(d.template);
+            let what = match d.kind {
+                kiln_ast::written_refs::SubstKind::PartialMatch => "partial specialization match",
+                _ => "deduction",
+            };
+            let msg = format!(
+                "failed {what} attempt of '{name}' buffered evidence but committed no key and charged no enclosing key"
+            );
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(d.loc))
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// WP-4670 PR 5 verifier checks for discarded attempts:
@@ -5483,7 +5551,23 @@ impl Sema<'_, '_> {
         qualifier: RefQualifier,
         flags: u8,
     ) -> Option<WrittenRefId> {
-        let id = self.push_written_ref_row(range, entity, found, role, qualifier, flags)?;
+        let at = self.measure_written_name(range);
+        self.push_written_ref_at(at, entity, found, role, qualifier, flags)
+    }
+
+    /// [`push_written_ref`](Self::push_written_ref) for a name measured
+    /// already ([`Sema::measure_written_name`]).
+    pub(crate) fn push_written_ref_at(
+        &mut self,
+        at: MeasuredName,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        role: RefRole,
+        qualifier: RefQualifier,
+        flags: u8,
+    ) -> Option<WrittenRefId> {
+        let range = at.written;
+        let id = self.push_written_ref_row(at, entity, found, role, qualifier, flags)?;
         let ns = self.written_namespace_qualifier(id, self.ast.written_refs.get(id));
         let captured = self.written_walk_prov.declarators.remove(&range.lo);
         if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
@@ -5509,7 +5593,7 @@ impl Sema<'_, '_> {
 
     fn push_written_ref_row(
         &mut self,
-        range: Span,
+        at: MeasuredName,
         entity: Option<DeclId>,
         found: Option<DeclId>,
         role: RefRole,
@@ -5517,9 +5601,8 @@ impl Sema<'_, '_> {
         flags: u8,
     ) -> Option<WrittenRefId> {
         let enclosing = Some(self.written_holder_ctx());
-        let written = range;
+        let MeasuredName { written, range, exact } = at;
         let written_lo = written.lo;
-        let (range, exact) = self.written_range(range);
         let flags = if exact { flags } else { flags | REF_INEXACT };
         let extra_flags = if flags & REF_DEPENDENT != 0
             && entity.is_none()
@@ -5600,6 +5683,18 @@ impl Sema<'_, '_> {
     /// the range is the name's first token, flagged [`REF_INEXACT`]:
     /// still a valid range, and never one that takes in text of other
     /// tokens.
+    ///
+    /// Measured when the name is recorded, or earlier, when the parser
+    /// finishes a name it records only later (a declarator-id, WP-4973):
+    /// then a long parameter list, attribute, trailing return type,
+    /// requires-clause, exception specification or body after the name
+    /// leaves its entry exact.
+    pub fn measure_written_name(&self, range: Span) -> MeasuredName {
+        let (mapped, exact) = self.written_range(range);
+        MeasuredName { written: range, range: mapped, exact }
+    }
+
+    /// [`Self::measure_written_name`]'s range and exactness.
     fn written_range(&self, range: Span) -> (Span, bool) {
         let sm = self.diags.sm();
         let ring = &self.recent_toks;

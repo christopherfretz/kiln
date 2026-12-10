@@ -819,7 +819,7 @@ impl OpeningSplit {
             let sm = lookup.view.exact.as_ref()?.sm;
             return starts.iter().copied().find_map(|start| {
                 let op = start.opening_decl();
-                if ast.module_visible_redecl(op, &lookup.module_visibility) != Some(op) {
+                if ast.module_visible_redecl(op, lookup.module_visibility()) != Some(op) {
                     return None;
                 }
                 let before = match start {
@@ -836,7 +836,7 @@ impl OpeningSplit {
             });
         }
         ast.redecls_of(primary).find(|&opening| {
-            ast.module_visible_redecl(opening, &lookup.module_visibility) == Some(opening)
+            ast.module_visible_redecl(opening, lookup.module_visibility()) == Some(opening)
                 && lookup.view.before_limit(opening, limit)
         })
     }
@@ -929,7 +929,7 @@ impl OpeningSplit {
                     continue;
                 }
                 if visible.is_none()
-                    && ast.module_visible_redecl(raw, &lookup.module_visibility) == Some(raw)
+                    && ast.module_visible_redecl(raw, lookup.module_visibility()) == Some(raw)
                     && view.before_limit(raw, limit)
                 {
                     visible = Some(raw);

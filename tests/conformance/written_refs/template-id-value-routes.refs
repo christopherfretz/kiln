@@ -255,5 +255,20 @@
 233:3-233:15  template  'DepBaseMixed' -> DepBaseMixed@161:30 in=dm@233:27
 234:3-234:5  expr  'dm' -> dm@233:27 in=instantiate_all@225:6
 234:6-234:10  member  'test' -> DepBaseMixed<EmptyBase>::test@162:8 in=instantiate_all@225:6
+242:39-242:40  type  'T' -> T@242:22 in=(anonymous)@242:40
+243:51-243:52  type  'T' -> T@243:22 in=(anonymous)@243:52
+243:54-243:55  type  'U' -> U@243:34 in=(anonymous)@243:55
+245:30-245:31  expr  'm' -> MemberRetarget::m<int, double>@243:49 found=MemberRetarget::m@243:49 in=MemberRetarget::b@245:12 routes=none
+246:31-246:32  expr  'm' -> MemberRetarget::m<int, double>@243:49 found=MemberRetarget::m@243:49 in=MemberRetarget::c@246:12 routes=none
+250:40-250:41  type  'U' -> U@250:22 in=(anonymous)@250:41
+251:52-251:53  type  'U' -> U@251:22 in=(anonymous)@251:53
+251:55-251:56  type  'V' -> V@251:34 in=(anonymous)@251:56
+253:35-253:40  base  'Base2' -> Base2@249:8 in=DM@253:30
+253:42-253:43  base  'B' -> B@253:20 in=DM@253:30
+255:30-255:32  expr  'bm' -> Base2::bm<int, double>@251:49 found=Base2::bm@251:49 in=DM::p@255:12 would-be-dep routes=incomplete
+259:6-259:15  type  'EmptyBase' -> EmptyBase@160:8 in=dm2@259:17
+259:3-259:5  template  'DM' -> DM@253:30 in=dm2@259:17
+260:3-260:6  expr  'dm2' -> dm2@259:17 in=instantiate_member_retarget@258:6
+260:7-260:8  member  'g' -> DM<EmptyBase>::g@254:8 in=instantiate_member_retarget@258:6
 token-less  124:44  operator-delete -> operator delete@? in=algo::cleanup@124:28 spec=algo::cleanup<algo::Item>@124:28 how=qualified
 token-less  124:44  destructor -> algo::Item::~Item@126:8 in=algo::cleanup@124:28 spec=algo::cleanup<algo::Item>@124:28 how=member

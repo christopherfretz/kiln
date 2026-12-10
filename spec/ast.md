@@ -1809,7 +1809,25 @@ pub enum MacroState { Undefined, Defined(u32) }
     namespace, or adds or removes an alias, a type, a using-declaration
     or a using-directive. A lookup that walks a directive whose written
     name may change is `NsViewError::Unanswerable(directive)`; a
-    using-declaration's set is `NotRecomputed`. Moving functions and
+    using-declaration's set is `NotRecomputed`. Under an exact-site view
+    (`NamespaceLookupAt`, without an in-place rename, WP-4969), when the
+    coarse name-touch check flags a `UsingDirective`, `NamespaceAlias`,
+    or namespace-qualified `Using` declaration, kiln verifies its written
+    namespace path at its exact point of declaration (or paste site when
+    added via `add`) under the counterfactual view itself
+    (`[namespace.udir]`, `[basic.lookup.unqual]`, `[basic.lookup.qual]`,
+    using `LookupKind::Namespace` for the terminal component of a
+    using-directive or namespace alias and `LookupKind::Nested` for
+    qualifier components): if the path still unambiguously denotes the
+    original target namespace (for example, `using namespace llvm; using
+    namespace detail;` when a second root holding `acme::detail` is
+    unnominated in `new_ns` or nominated only after `using namespace
+    detail;`), the directive/alias/qualifier is certified safe so later
+    lookups at queried points report real ambiguities (`Ambiguous` /
+    `QualifierUnstable`) rather than `Unanswerable`; if the written
+    path is ambiguous, names another namespace or nothing, encounters an
+    unplaced edit, or cycles, it is refused (`Unanswerable(decl)` /
+    `NotRecomputed`). Moving functions and
     variables refuses only as stated above: a possible conflict or
     redeclaration in the new namespace (with a friend a moved class
     carries there too), a partial move, a variable moved apart from the
@@ -6910,7 +6928,32 @@ all of these hold, and inexact otherwise (it fails closed):
 - **All its tokens are kept.** A name of more than one token that is
   no longer all in the window (longer than 32 tokens, `operator
   decltype(1+1+...)`, or recorded after 32 more were consumed) is
-  inexact whatever its text; one token is exact.
+  inexact whatever its text; one token is exact. A declarator-id's
+  entry is made only with its declaration, after the parameters,
+  attributes, exception specification, trailing return type,
+  requires-clause and body, so the parser measures an
+  operator-function-id, literal-operator-id or conversion-function-id
+  declarator-id when it finishes the name (`Declarator::id_written`,
+  `Sema::measure_written_name`, WP-4973), and an operator or literal
+  operator template-id's name before its template arguments: what
+  follows the name never makes its entry inexact (`Big
+  detail::operator+(const Big &a, long b) { ... }` with any body
+  covers `operator+`, `written_refs/declarator-id-long-tail.cpp`).
+  Every other declarator-id entry is one token. The same holds for
+  every other name recorded after the parser reads past it: an
+  expression or member name is measured when the parser notes it
+  (`Parser::note_wname`), before an operator or literal-operator
+  template-id's template arguments (`d::operator^<T>(a, b)`,
+  `s.operator()<T>(x)`, `p->template operator()<T>()`,
+  `&d::operator^<T>`, `d::operator""_t<'1'>()`); a using-declarator
+  before the attributes after it (`using d::B::operator/
+  __attribute__((...))`); `delete[]` before its operand
+  (`written_refs/expression-name-long-tail.cpp`). An operator recorded
+  after its right operand or its arguments is one token, measured by
+  `Sema::token_end` (`.*` and the digraphs `<:`, `:>`, `<%`, `%>`, `%:`,
+  `%:%:` are one token each, [lex.digraph]). A GNU attribute after a
+  conversion-type-id belongs to its type-specifier-seq, so it is part
+  of the name (`using B::operator int __attribute__((unused))`).
 - **Each gap is blank.** Between two neighbouring tokens,
   `SourceManager::gap_range` (spec/source.md "Ranges in one location
   space") must find one space holding both, in order, and the text
@@ -11751,11 +11794,11 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6) |
-| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5), `NttpType` (6), `BaseClause` (7) |
+| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on `PartialMatch`, `DefaultArg`, `Alias`, `Deduction`, or `NttpType`; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default or non-type parameter type; the alias template; the function template; or for `BaseClause`, the class template (including an instantiated member class template) or depth-0 member class pattern whose base-clause was substituted |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted or non-type parameter (holes permitted for partial concept-id mappings); the alias template's converted arguments; the arguments known at the deduction step; or for `BaseClause`, the class specialization's (or enclosing depth-0 specialization's) canonical arguments |
 | `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg` and `NttpType`: the written parameter declaration (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
@@ -12746,10 +12789,36 @@ Over-reporting is acceptable; under-reporting is a defect.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
-  earlier dependent initializer. An inherited declaration contributes a
-  miss when the naming class or any reachable concrete base has a
-  dependent instantiation pattern with a pack-expansion base-specifier
-  or a dependent base-specifier type that is not provably pure (WP-4696).
+  earlier dependent initializer. For `BaseClause` (WP-4986), when a concrete
+  class template specialization (primary, partial, or member class template)
+  or depth-0 member class of a class template specialization instantiates a
+  pattern base-clause (`Substituter::class_bases`, `RegionPart::BaseClause`
+  recorded by `Sema::note_base_clause_region`) that has a pack-expansion
+  base-specifier or a dependent base-specifier type that is not provably
+  pure (such as a value-dependent base template argument, `decltype(...)`
+  base, base selected by a `void_t`/SFINAE partial specialization directly or
+  through an alias template, pack-expansion base argument or base-specifier,
+  or non-pure alias/member base; WP-4986, WP-4994), it commits a
+  `SubstKind::BaseClause`
+  key (outcome `Substituted`, `region_decl` = the pattern definition, root
+  slots = one `RootTag::Type` per substituted base class) capturing all
+  base-clause lookup rows, sub-substitutions (`Alias`, `DefaultArg`,
+  `PartialMatch`, `Satisfaction`, `Deduction`, `NttpType`, nested
+  `BaseClause`), and dependent-value evaluations under
+  `accounts_for_dependent_values`. When an enclosing `Satisfaction`,
+  `PartialMatch`, `DefaultArg`, `NttpType`, or `BaseClause` key reads an
+  inherited declaration through a naming class whose reachable base chain
+  contains a non-pure dependent or pack-expansion base-clause, it records a
+  `SubstDelegation` to each such class's committed `BaseClause` key (which
+  is never treated as `linked-trivial`) rather than charging a spurious miss
+  on the caller; if any such class lacks a committed `BaseClause` key with a
+  numeric account (for example, a local class inside a function template, an
+  unkeyable nested member class, or a class instantiated from a keys-off
+  prefix/BMI), has an incomplete partial-specialization match in its base
+  chain, or hits a walk/completeness limit, the caller fails closed with a
+  miss, and impure dependent constexpr calls or initializers inside the
+  base-clause itself charge misses on the `BaseClause` key. Pure dependent
+  base-specifier chains (WP-4696) need no `BaseClause` key or delegation.
   A dependent base-specifier type is pure when it is
   non-instantiation-dependent, a non-pack type parameter, or built from
   pure types through transparent wrappers (`Paren`, `Typedef`, `Using`,
@@ -12995,7 +13064,25 @@ replay failure on a semantically completed alias, dependent arguments, a
 `SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
 per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
 `1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
-prevent committing an attempt key. A `Failed` key carries its reached rows
+prevent committing an attempt key. A failed nested-name-specifier component
+whose qualifier chain up to and including the failing template-id was fully
+bound at the definition (every component recorded with its entity and none
+dependent, including a non-dependent `decltype(e)::` or splice head resolved to
+a concrete class, enumeration, or namespace, such as `::lib::id<...>`,
+`lib::O::In<...>`, `decltype(mk())::template In<...>`, or
+`decltype(mk())::Nested::template In<...>` wrapping a failed
+`typename C::iterator`, as well as an unreached trailing dependent component
+after a bound outer template-id such as `O::template Mid<...>::Deep::type`) is
+not an unsupported lookup: the failure was recorded at the inner entry, so the
+attempt keeps its scope and commits the same key as the unqualified spelling
+(WP-4979, WP-5007). A dependent field designator that fails in SFINAE
+(a non-aggregate, or no such field) records an unresolved designator row in
+the attempt's key rather than poisoning it. A failed `Deduction` or
+`PartialMatch` attempt whose scope buffered evidence (a row, delegation or
+miss) but commits no key although none of a new closure, a diagnosed error,
+the depth limit, dependent arguments, a shadow replay or the attempt-key
+table limit applies — that is, it lost its key to a recording gap such as a
+poisoned scope — charges one miss to its recording enclosing key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field records the
@@ -13057,8 +13144,72 @@ root (or `PartialMatch` canonical deduced arguments), and failure point
 uncovered bindings, canonical root mismatches, and their first failed
 lookup entry and child delegation, and shadow / `Deduction` repeats
 compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged (WP-4665). When a
-replayed written-lookup memo carries a miss covered by the committed
+committed key as diverged (WP-4665).
+
+These comparisons name a found function or function template modulo
+redeclaration identity (WP-4985). A run after a redeclaration of what its
+lookup finds records the declaration visible at that point, in a row's
+`entity` or `found` or in a route's `found`, while the first run recorded
+an earlier one. Two such declarations compare equal when both are
+functions or function templates with the same `Ast::first`, one precedes
+the other in the redeclaration chain, and the later one carries the same
+substitution-relevant state as the earlier one:
+- the same default argument (or pending one) on each function parameter,
+  as merged into each declaration ([dcl.fct.default]/4);
+- the same owner of each template parameter's visible default template
+  argument ([temp.param]/12);
+- no attribute on a redeclaration after the earlier one up to the later
+  one (an added `unavailable`, `enable_if` or `diagnose_if` attribute can
+  change a use; kiln does not tell such attributes apart from others);
+- for a function with a deduced return type, a `constexpr` or `consteval`
+  function, or an explicitly defaulted one, the same answer to whether the
+  definition is among the declarations up to each.
+
+A redeclaration cannot change the exception specification, `= delete`,
+`constexpr`, `consteval`, `explicit`, a requires-clause, or a return type
+other than a placeholder: each must agree across declarations or may
+appear only on the first. So a plain redeclaration, and a definition of any
+other function, compare equal, and a redeclaration that adds a default
+argument compares unequal whatever the default changes. The recorded
+failure reason is not evidence here: one reason can be recorded for runs
+that failed for different causes. A using-shadow, and every other kind of
+declaration, compares by identity. A row's other fields, a route's kind,
+the looked-up names and the route flags compare exactly. A row's routes
+compare as a multiset, because a redeclaration can move a candidate in the
+newest-first order (§18.12.3).
+
+The rule applies to the `Deduction` repeat, to the memoized-replay row
+check, to the failed-key and `Skip` binding coverage, to the coverage test
+for `SpecUnkeyedKind` marks, and to the verifier's shadow repeat. The
+committed key keeps the rows of its first run, and nothing recorded,
+dumped, or carried in snapshots and images changes. A repeat in a PCH
+consumer or an importer compares with the rows the snapshot or
+declaration image carries the same way (`Ast::first` of an imported
+redeclaration is the imported first declaration).
+
+The comparison is fail-closed for a repeat that fails again. A
+redeclaration that changes the failing run's rows, failure point or
+failure reason, adds a route (a new overload or using-declaration),
+changes a route's kind (a hidden friend redeclared at namespace scope:
+`adl-friend` to `adl-ns`), adds a using-shadow, or changes the state
+above, marks the key diverged. A redeclaration that turns a failed
+attempt into a successful substitution (an `auto` or `constexpr` function
+defined, or a default argument that makes the only candidate viable,
+between the runs) is not covered: the committed key stays `failed` and is
+not marked diverged. That gap predates this rule and is left to a
+follow-up.
+
+Tests: `tests/conformance/written_refs/attempt-redecl-repeat*.cpp`. The
+`Deduction` repeat, also across a PCH and a module image, is covered by the
+plain, `-rev`, `-kinds`, `-diverge`, `-pch*` and `-module*` files; the
+failed `Alias` repeat's binding coverage and the verifier's shadow repeat by
+`-alias`; the `Skip` binding coverage and the `SpecUnkeyedKind` coverage
+test by `-default`. No small test reaches the memoized-replay row check,
+the failed-key binding coverage of `finish_failed_key`, or the
+`SpecUnkeyedKind` marking of a repeat's twin rows with a row that names
+another redeclaration; they apply the same comparison.
+
+When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of
 the miss; absent or non-matching identities retain the ordinary miss.
@@ -13178,7 +13329,10 @@ from the row store (committed `WrittenRefs` rows and open committing `KeyScope`
 buffers) rather than reading `recorded_lookups` or `charged_lookups`—and actual
 `WrittenRefs` rows/`SpecMiss` entries without consulting `kept_reached`); rejects spurious `SpecMiss` rows at occurrences
 covered by failed keys when no uncovered attempt or non-attempt miss justifies
-them; and shadow-compares `Skip` repeats of committed failed `PartialMatch`,
+them; reports such a key-less failed `Deduction` or `PartialMatch` attempt
+(evidence buffered, withheld only by a recording gap) that charged no
+recording enclosing key, since at top level nothing reads it (WP-4979); and
+shadow-compares `Skip` repeats of committed failed `PartialMatch`,
 `Alias`, `DefaultArg`, and `NttpType` identities, reporting row mismatches,
 repeat-only or reordered delegations, or omitted non-`Deduction` delegations
 (e.g. `census-shadow-repeat-mismatches` under `-fkiln-dump-written-ref-census`;
@@ -13605,9 +13759,12 @@ special-member, type-trait, and partial-specialization match attempts:
   `tests/written_refs_census/unswept-ratchet.txt` and enforced by both
   `cargo xtask written-refs census --check` and
   `cargo xtask test --written-ref-keys-sweep tests/conformance` (suite
-  `conformance-keys-sweep`): a count may only fall, an unlisted reason with
+  `conformance-keys-sweep <arch>`, one per host architecture): a count may only fall, an unlisted reason with
   count > 0 fails, and a listed reason that reaches zero fails a full check so
-  it must be removed.
+  it must be removed. The keys sweep also holds each conformance test to
+  its own ceilings in `tests/written_refs_census/keys-sweep-per-test.txt`
+  (WP-4965), which a CI shard can check exactly (spec/harness.md
+  "Keys-sweep ratchet").
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
@@ -15996,13 +16153,16 @@ This section is the promise kiln makes, and where it makes none.
   (`ovl.template_id_refs`, BMI `COLD_TEMPLATE_ID_REF`) to `MemberExpr`
   template-ids through an explicit object (`&s.sf<args>`, `&sp->sf<args>`,
   `&s.S::sf<args>`, `&this->S::sf<args>`): early resolution records the
-  synthetic `UnresolvedLookupExpr` (with `expr_begin` and template-id
-  end preserved via `keep_template_id_end` and pattern written-ref nodes
-  moved via `retarget_written_ref`), mixed static/non-static sets whose
-  explicit arguments select a non-static specialization (`&s.mix2<int>`)
-  stay as a `UnaryOperator(AddrOf)` over the `QualType::OVERLOAD` member
-  access (`member_overload_operand`), retargeting preserves the base
-  `MemberExpr` and refuses pointer-to-member targets, and
+  synthetic `UnresolvedLookupExpr` (with `expr_targs` and any qualifier
+  `expr_begin`, deliberately without a template-id `end_loc` so the unattached
+  carrier—and any transient `DeclRefExpr` rebuilt during `retarget_template_id`—
+  carries no orphan partial written extent, while the live `MemberExpr`
+  preserves the full `base.sf<args>` extent via `keep_template_id_end` and
+  pattern written-ref nodes move via `retarget_written_ref`, WP-4993), mixed
+  static/non-static sets whose explicit arguments select a non-static
+  specialization (`&s.mix2<int>`) stay as a `UnaryOperator(AddrOf)` over the
+  `QualType::OVERLOAD` member access (`member_overload_operand`), retargeting
+  preserves the base `MemberExpr` and refuses pointer-to-member targets, and
   `member_overload_as_lookup` / qualified `member_refs` tracking apply
   only to implicit-`this` accesses (so explicit-object qualified forms
   keep their object extent and base evaluation rather than converting to
@@ -17607,7 +17767,8 @@ Three rules that used to be reachable only through a live `Sema` or the
 code generator are answered on the finished `Ast`. Each is the one
 implementation: sema, the constant evaluator and code generation call it,
 so a tooling client gets the compiler's own answer. Re-exported from
-`kiln_parse` (`associated_entities`, `AssocSet`, `visibility`,
+`kiln_parse` (`associated_entities`, `associated_entities_with_bringers`,
+`AssocSet`, `AssocIncompleteReason`, `AssocIncompleteReasons`, `visibility`,
 `Visibility`, `VisibilityOptions`).
 
 ### 29.1 Is a variable declaration a definition ([basic.def]/2)
@@ -17734,14 +17895,19 @@ contributions guaranteed across every specialization:
   is a known class template adds the innermost enclosing namespace (with the
   nested member and its enclosing class/template as bringers, without
   expanding `Outer`'s template arguments; `[basic.lookup.argdep]/3.3–/3.4`,
-  C++23 /3.2–/3.3) only when the primary path declares the leaf as a nested
-  class or enumeration (not a `typedef` or alias) and no partial
+  C++23 /3.2–/3.3) only when the primary path declares the leaf directly as a
+  nested class or enumeration (`lookup_local`, not a `typedef`/alias/`using`-
+  declaration, inherited member, or injected-class-name) and no partial
   specialization, explicit specialization, explicit member-class
   specialization, or member class template specialization visible in the unit
   redefines (or leaves undefined/base-inherited) any segment along the path;
-  similarly, `typename Outer<T>::template Nested<U>` for a member class
-  template adds `Nested`'s namespace (bringer `Nested`) and `Nested`'s own
-  template arguments.
+  similarly, `typename Outer<T>::template Nested<U>` for a directly declared
+  member class template adds `Nested`'s namespace (bringer `Nested`) and
+  `Nested`'s own template arguments. Every other dependent member on a known
+  class template — or any visible partial or explicit specialization that
+  redeclares the member (conflict or not) — fails closed by marking
+  `AssocIncompleteReason::UnresolvedDependentMember` (or `IncompleteClass` when
+  a pattern or specialization lacks a definition).
 - Bare template parameters (`T`, `Ts...`, `Ts...[0]`), nested unexpanded pack
   expansions (`Outer<Box<Ts>...>`, `int (*)(Box<Ts>...)`,
   `WTPack<Outer<Ts>::template Nested...>`), dependent names on unknown types
@@ -17753,19 +17919,108 @@ The type recursion stops past depth `MAX_ASSOC_DEPTH` (64).
 `add_type_associated(ast, t, out, depth, meta)` adds to an existing set with
 a caller-supplied `std::meta` resolver.
 
+**Incomplete / truncated set reporting (WP-5009).** Whenever the walker stops
+early or lacks a definition or lookup needed to compute the complete set (in
+either concrete or dependent mode), `AssocSet` records every triggered
+`AssocIncompleteReason` in a bitset (`AssocIncompleteReasons`), queried via
+`AssocSet::is_incomplete()`, `AssocSet::is_complete()`, and
+`AssocSet::incomplete_reasons()` (`AssocIncompleteReasons::NONE` when complete;
+multiple reasons in one walk are all preserved):
+
+- `AssocIncompleteReason::DepthLimit`: type, template-argument, pack,
+  nested-name-specifier, dependent-member conflict-check, or enclosing-context
+  recursion exceeded `MAX_ASSOC_DEPTH` (64). For C++26 pack indexing
+  (`Ts...[I]`), an element's incomplete reasons propagate into the result
+  unless another element's complete associated set is empty (making the
+  intersection exact and empty).
+- `AssocIncompleteReason::MissingStdMeta`: `std::meta::info` was reached
+  (`[basic.lookup.argdep]/3.1`), but `std::meta` was not found by the resolver
+  (not declared in the unit, or only reachable via a using-directive not
+  followed by `std_meta`). When `std::meta` is found (with or without
+  `std::meta::operators`), the walk is complete.
+- `AssocIncompleteReason::UninstantiatedSpecialization`: an associated
+  non-explicit concrete class template specialization (or member class of a
+  specialization) had no definition in the AST because it was never
+  instantiated, so its base classes and what they associate are missing.
+- `AssocIncompleteReason::IncompleteClass`: an undefined primary class
+  template, member class pattern, partial specialization, or explicit
+  specialization prevented dependent-member lookup or specialization-conflict
+  checking. Plain never-defined non-template classes (`p::Impl*`,
+  `p::UP<p::Impl>`) and forward-declared explicit specializations
+  (`fx::S<int>*`) queried directly as associated classes have no base classes
+  anywhere in the finished unit (`[basic.lookup.argdep]/3.2`), so their
+  associated set is exact and unmarked (`AssocIncompleteReasons::NONE`).
+- `AssocIncompleteReason::InvalidType`: an invalid or error-recovery type
+  (`TypeView::Invalid` or `BuiltinType::Error`) was reached while walking the
+  type, its dependent qualifiers, or its concrete base specifiers.
+- `AssocIncompleteReason::UnresolvedDependentMember`: a dependent member name
+  or member template (`typename O<T>::I`, `typename O<T>::template M<...>`, a
+  dependent type template template argument, or an intermediate dependent
+  qualifier segment) on a known class template could not be proven directly
+  from the primary pattern alone — including members not declared directly via
+  `lookup_local` (inherited members, injected-class-names such as
+  `typename O<T>::Base` or `typename O<T>::O`, aliases/`typedef`s/`using`-
+  declarations, alias templates, or absent names), any visible partial or
+  explicit specialization that redeclares the member (whether conflicting or
+  matching kind, or inheriting from a base without declaring the member
+  locally), any dependent member template-id (leaf or intermediate) whose
+  written arguments omit default template arguments or involve parameter packs
+  or pack expansions, and any dependent class template-id whose canonical
+  arguments omit a non-pack parameter (for example because a pack expansion or
+  unsubstitutable default prevented default materialization).
+- `AssocIncompleteReason::DependentBases`: a class template pattern, member
+  class pattern, member class template pattern, or enclosing class template
+  pattern reached through a dependent type has one or more base specifiers
+  (dependent or non-dependent).
+- `AssocIncompleteReason::SpecializedTemplate`: a class template, member class,
+  member class template, or enclosing class template along a dependent type's
+  path has a visible partial specialization, explicit specialization, or
+  explicit member / member-template specialization in the unit (including
+  `template<> struct E<int>::I`, `template<> template<class U> struct D<int>::M`,
+  and `template<> template<> struct DM<int>::M<long>`). Ordinary implicit
+  instantiations with no explicit member specializations inside them do not set
+  this reason.
+
+**Allow-list for unmarked dependent classes (`is_complete() == true`):** a
+class reached through a dependent type (`const O<T>&`, `typename D<T>::I`,
+`typename D<T>::template M<U>`, a templated pattern/member record inside a
+class template, or anything nested in one) is left unmarked **ONLY** when ALL
+FOUR hold for that class's pattern AND every enclosing class template / member
+class along its path: (a) every pattern is defined and has zero base specifiers
+(dependent or non-dependent); (b) the unit contains no partial specialization,
+explicit specialization, or explicit member / member-template specialization of
+that template, member, or any enclosing template along the path (ordinary
+implicit instantiations are permitted); (c) every dependent member name is
+resolved via direct `lookup_local` on the pattern (direct nested class/enum,
+excluding injected-class-names, or direct member class template); and (d) every
+dependent member template-id (at the leaf or an intermediate qualifier step)
+explicitly supplies every parameter of the resolved member template with no
+parameter packs and no pack-expansion arguments (so no default template
+argument is omitted), and every top-level dependent class template-id has every
+non-pack parameter materialized in its canonical arguments. Outside
+dependent classes, a walk is unmarked for concrete walks whose associated
+non-explicit specializations are defined (including plain never-defined
+non-template classes, forward-declared explicit specializations, and opaque
+enumerations), `std::meta::info` when `std::meta` is found, bare template
+parameters (`T`), non-type/variable/concept template arguments, nested
+unexpanded pack expansions, dependent `decltype`/`typeof(expr)`, and
+unknown-root dependent names (`typename T::Inner`), provided recursion stays
+within `MAX_ASSOC_DEPTH` and no invalid/error type is reached.
+
 Sema's argument-dependent lookup (`Sema::adl_associated_set`) calls
 `add_type_associated_concrete` (the concrete-type subset, matching clang's
 `[basic.lookup.argdep]/3.8` treatment of function templates in overload-set
 arguments) after instantiating each associated class template
 specialization that has no definition, then recomputes. What the
-finished unit cannot answer:
+finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
 
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
-  definition, so its bases, and what they associate, are missing.
+  definition, so its bases, and what they associate, are missing
+  (`AssocIncompleteReason::UninstantiatedSpecialization`).
 - `std::meta` is found through the unit's lookup tables (which include
   inline namespaces' members) but not through using-directives, which
-  sema's qualified lookup follows.
+  sema's qualified lookup follows (`AssocIncompleteReason::MissingStdMeta`).
 
 ### 29.3 Symbol visibility of a declaration
 
@@ -17860,6 +18115,16 @@ results.
 `associated_entities_pack_indexing_and_partial_subst_packs`,
 `associated_entities_pack_expansion_concrete_mode_and_pch_roundtrip`,
 `associated_entities_pack_expansion_bmi_roundtrip`,
+`associated_entities_incomplete_depth_truncation`,
+`associated_entities_incomplete_missing_std_meta`,
+`associated_entities_incomplete_uninstantiated_specializations`,
+`associated_entities_incomplete_classes_and_dependent_members`,
+`associated_entities_dependent_member_fail_closed_repros`,
+`associated_entities_dependent_allowlist_bases_and_specializations`,
+`associated_entities_dependent_allowlist_member_specializations`,
+`associated_entities_dependent_allowlist_member_template_defaults_and_packs`,
+`associated_entities_dependent_member_direct_positive_controls`,
+`associated_entities_incomplete_combined_reasons_and_complete_controls`,
 `visibility_default_hidden_class_member`
 (default, `-fvisibility=hidden`, class against member attribute,
 anonymous namespace, `-fvisibility-ms-compat`),
