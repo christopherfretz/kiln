@@ -9189,6 +9189,40 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   deduction. The caller delegates to existing keys of unselected partials
   that fit the argument shapes and counts a miss for compatible partials
   whose evidence is missing or came from unrecorded source.
+  Reusing an instantiated class (or member class) or variable template
+  specialization, the initializer of a variable template specialization
+  or static data member, or the definition of a function template
+  specialization or member function, also bypasses the attempts its
+  instantiation ran (WP-4987): the caller's key receives the delegations
+  and misses that the instantiation gave the key of the substitution that
+  first required it, once per caller key, where the caller requires the
+  entity again (completion linking, `link_completion`, for a class and for
+  a variable template specialization's declaration; for an initializer, a
+  reference that would instantiate it, or a repeated request for its
+  definition; for a function's definition, a repeated request for it or an
+  odr-use that would instantiate it at the use: constexpr, or a deduced
+  return type).
+  An attempt event given to a `BaseClause` key (WP-4986), or to a
+  `VarInit` or `ConstexprBody` key (WP-4996), is also given to that key's
+  own caller, the key whose substitution required the class, the variable
+  initializer or the constexpr body (`nested_key_caller_mark`, the caller
+  found with the inner scope not open; repeated up a chain of such nested
+  keys): the caller's answer depends on the inner substitution, so it
+  records the delegations and misses it records without the inner key, and
+  a reuse of the entity gives its own caller the same events, once per
+  caller key and once more to each such caller's caller.
+  These caller events are kept per entity (its first declaration) and
+  reach for the translation unit, in the order given (an edge once, each
+  miss counted), only while keys are recorded, and are carried
+  (WP-4987): a PCH snapshot writes them all with the substitution keys
+  (`subst_inst_caller_events`, §18.10.1, `FORMAT_VERSION` 299), so an
+  entity the prefix instantiated gives its reuse after the restore what
+  it gives with the prefix as `-include`; a module image writes those of
+  the instantiations it carries as records (`inst_caller_events` in
+  `refs`, §18.10.2, `IMAGE_VERSION` 192; one with an event the image or
+  the importer cannot map is left out whole, and its reuse gives none). A
+  rollback drops the events of an entity, or naming a delegation target,
+  declared after its mark.
   A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
@@ -9883,7 +9917,9 @@ names to be carried.
   the shared entries (`groups`, `group_decls`, §18.3.1, WP-3144); the
   substitution keys, their rows and their roots (one span per key and
   the slots) and the expanded nodes (§18.14.5, WP-3540, WP-3541): a key
-  is carried with its rows and its root, or not at all; the token-less
+  is carried with its rows and its root, or not at all; with keys on, the
+  caller events of each instantiation (`subst_inst_caller_events`,
+  §18.9.3, WP-4987, PCH `FORMAT_VERSION` 299); the token-less
   selections (§18.15, WP-3706); and the friend template-head written-ref
   ranges (`friend_head_refs`: sorted `(TemplateParamListId, start, len)`,
   §23.4, WP-3782, PCH `FORMAT_VERSION` 208); and the operator search
@@ -9941,7 +9977,9 @@ names to be carried.
   pattern nodes of its dependent entries and their found sets
   (§18.12.6), and, with keys on, the substitution keys with their rows
   and roots (§18.14.5): a key is carried with its rows and its root, or
-  not at all (left out and counted), the token-less selections (§18.15),
+  not at all (left out and counted), the caller events of the
+  instantiations it carries as records (`inst_caller_events`, §18.9.3,
+  WP-4987, `IMAGE_VERSION` 192), the token-less selections (§18.15),
   and the friend template-head written-ref ranges (`friend_head_refs`:
   sorted `[friend_rec, head_idx, start, len]` for carried `Friend`
   declarations whose own heads have recorded refs, §23.4, WP-3782, BMI
@@ -13358,7 +13396,13 @@ root (or `PartialMatch` canonical deduced arguments), and failure point
 uncovered bindings, canonical root mismatches, and their first failed
 lookup entry and child delegation, and shadow / `Deduction` repeats
 compare buffered rows and delegations). Any disagreement marks the
-committed key as diverged (WP-4665).
+committed key as diverged (WP-4665). A repeat that reuses a class or
+variable template specialization, an initializer, or a function definition
+its first run instantiated receives that instantiation's delegations and
+misses from the reuse (§18.9.3, WP-4987), so it records the same
+delegations in the same order, the same failure point and outcome, and is
+not diverged for that reuse alone; a repeat whose own substitution differs
+still is.
 
 These comparisons name a found function or function template modulo
 redeclaration identity (WP-4985). A run after a redeclaration of what its

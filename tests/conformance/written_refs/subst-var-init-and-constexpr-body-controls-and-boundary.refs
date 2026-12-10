@@ -279,12 +279,14 @@ keys  key=base-clause:UseMultiProvider@99:8<const int &> rows=1 unaccounted=0
 keys  key=base-clause:UseMultiProvider@99:8<const int &> place=unplaced reason=class-definition
 keys  key=base-clause:UseMultiProvider@99:8<const int &> root[0]=IC<bool, HasMultiProvider<const int &>::value>
 keys  key=base-clause:UseMultiProvider@99:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseMultiProvider@99:8<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
 keys  key=base-clause:UseMultiProvider@99:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseMultiProvider@99:8<long> root[0]=IC<bool, HasMultiProvider<long>::value>
 keys  key=base-clause:UseNtMember@125:8<int> rows=1 unaccounted=0
 keys  key=base-clause:UseNtMember@125:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseNtMember@125:8<int> root[0]=IC<bool, HasNtMember<int>::value>
 keys  key=base-clause:UseNtMember@125:8<long> rows=1 unaccounted=0
+keys  key=base-clause:UseNtMember@125:8<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
 keys  key=base-clause:UseNtMember@125:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseNtMember@125:8<long> root[0]=IC<bool, HasNtMember<long>::value>
 keys  key=base-clause:UseSingleG@169:8<int> rows=1 unaccounted=0

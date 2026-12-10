@@ -390,7 +390,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// taking them in across PCH snapshot restores too.
 /// Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys and
 /// `RegionPart::{VarInit, ConstexprBody}` spans.
-pub(crate) const FORMAT_VERSION: u32 = 298;
+/// Version 299 (WP-4987) carries `subst_inst_caller_events` (the attempt
+/// events each instantiation gave its caller, by entity and reach) in
+/// written references.
+pub(crate) const FORMAT_VERSION: u32 = 299;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

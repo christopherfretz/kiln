@@ -632,6 +632,7 @@ tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selectio
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
+tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8

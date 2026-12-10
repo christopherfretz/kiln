@@ -28,12 +28,13 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE,
-    RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    AttemptOwner, CallerEvent, DeductionExtra, DeductionStep, DependentLookupKind, FailReason,
+    InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
+    REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
+    SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId,
+    WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -275,6 +276,21 @@ pub(crate) struct KeyScopeMark {
     pending_len: usize,
     call_args_len: usize,
     misses: u16,
+    given_len: usize,
+}
+
+/// The reach of an instantiation frame whose caller events a reuse replays
+/// (§18.9.3, WP-4987): a class (or member class) or variable template
+/// specialization's definition, an initializer, or a function definition.
+fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
+    match kind {
+        FrameKind::ClassInstantiation
+        | FrameKind::MemberClass
+        | FrameKind::VarTemplateInstantiation => Some(InstReach::Definition),
+        FrameKind::VarTemplateInit | FrameKind::StaticDataMember => Some(InstReach::Initializer),
+        FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(InstReach::Body),
+        _ => None,
+    }
 }
 
 /// Evidence from an omitted function-template default that has no key of
@@ -450,6 +466,10 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// The instantiated entities whose caller events
+    /// ([`WrittenRefs::inst_caller_events`]) this scope already received, live
+    /// or replayed (WP-4987).
+    inst_given: Vec<(DeclId, InstReach)>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -1373,6 +1393,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -1447,6 +1468,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -3141,6 +3163,7 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
@@ -8271,6 +8294,7 @@ impl Sema<'_, '_> {
             pending_len: s.pending_exprs.len(),
             call_args_len: s.call_args.len(),
             misses: s.misses,
+            given_len: s.inst_given.len(),
         }
     }
 
@@ -8346,14 +8370,47 @@ impl Sema<'_, '_> {
 
     /// The rejected deduction's evidence cannot commit with its own key.
     /// Charge its caller once unless another miss already reached that key.
+    /// A `BaseClause`, `VarInit` or `ConstexprBody` caller passes the miss
+    /// on to its own caller ([`Self::nested_key_caller_mark`]).
     pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
         let Some(mark) = mark else { return };
-        if self.key_scope_records(KeyScopeId(mark.index)) {
+        let id = KeyScopeId(mark.index);
+        if self.key_scope_records(id) {
             let scope = &mut self.key_scopes.scopes[mark.index as usize];
             if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
                 scope.misses = scope.misses.saturating_add(1);
+                self.capture_inst_caller_event(id, CallerEvent::Miss);
+                if let Some(outer) = self.nested_key_caller_mark(id) {
+                    self.note_rejected_deduction_miss(Some(outer));
+                }
             }
         }
+    }
+
+    /// For a `BaseClause`, `VarInit` or `ConstexprBody` scope `id`, the key
+    /// that receives the attempt events of its substitution as well (§18.9.3,
+    /// WP-4987): the caller [`Self::deduction_caller_mark`] finds when `id` is
+    /// not open, the key whose substitution required the class, variable
+    /// initializer or constexpr body. The inner key records the events too,
+    /// but the caller's answer depends on them all the same, so it receives
+    /// them as it did before those keys existed (WP-4986, WP-4996); a reuse of
+    /// the entity then gives its caller the same events. `None` for other kinds.
+    fn nested_key_caller_mark(&self, id: KeyScopeId) -> Option<KeyScopeMark> {
+        let s = self.key_scopes.scopes.get(id.0 as usize)?;
+        if !matches!(s.kind, SubstKind::BaseClause | SubstKind::VarInit | SubstKind::ConstexprBody)
+        {
+            return None;
+        }
+        let (index, _) =
+            self.key_scopes.scopes[..id.0 as usize].iter().enumerate().rev().find(|&(i, s)| {
+                self.inst
+                    .stack
+                    .frames
+                    .get(s.frame as usize)
+                    .is_some_and(|f| f.key_scope as usize == i + 1)
+            })?;
+        let outer = KeyScopeId(u32::try_from(index).ok()?);
+        self.key_scope_records(outer).then(|| self.key_scope_mark_for(outer))
     }
 
     pub(crate) fn note_partial_attempt_edge(
@@ -8374,9 +8431,115 @@ impl Sema<'_, '_> {
         extra: u32,
     ) {
         let Some(mark) = mark else { return };
-        if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
+        let id = KeyScopeId(mark.index);
+        if self.give_attempt_edge(mark, kind, template, args, extra)
+            && let Some(outer) = self.nested_key_caller_mark(id)
         {
-            self.key_scope_delegate_to(KeyScopeId(mark.index), kind, template, args, extra);
+            self.note_attempt_edge(Some(outer), kind, template, args, extra);
+        }
+    }
+
+    /// Gives caller `mark` the delegation to an attempt's key and records it
+    /// as a caller event of the instantiations crossed; false when `mark` is
+    /// stale or does not record.
+    fn give_attempt_edge(
+        &mut self,
+        mark: KeyScopeMark,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        let id = KeyScopeId(mark.index);
+        if !(self
+            .key_scopes
+            .scopes
+            .get(mark.index as usize)
+            .is_some_and(|s| s.serial == mark.serial)
+            && self.key_scope_records(id))
+        {
+            return false;
+        }
+        self.key_scope_delegate_to(id, kind, template, args, extra);
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType) {
+                extra
+            } else {
+                0
+            };
+        let edge = SubstDelegation { kind, template, args, extra };
+        self.capture_inst_caller_event(id, CallerEvent::Edge(edge));
+        true
+    }
+
+    /// Records `event`, just given to caller scope `caller`, on every class,
+    /// variable or function instantiation ([`inst_reach_of`]) between that
+    /// scope's frame and the innermost frame, so a later reuse of the
+    /// instantiated entity gives its own caller the same event (§18.14.12,
+    /// WP-4987). Nested instantiations each keep it: a reuse can reach any of
+    /// them.
+    fn capture_inst_caller_event(&mut self, caller: KeyScopeId, event: CallerEvent) {
+        let Some(s) = self.key_scopes.scopes.get(caller.0 as usize) else { return };
+        let floor = if s.frame == u32::MAX { 0 } else { s.frame as usize + 1 };
+        let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
+        let crossed: Vec<(DeclId, InstReach)> = frames
+            .iter()
+            .filter_map(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .collect();
+        for key in crossed {
+            self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
+            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+            if !given.contains(&key) {
+                given.push(key);
+            }
+        }
+    }
+
+    /// A reuse of `entity`, already instantiated, at `reach`: gives the
+    /// current caller key the attempt events the instantiation gave its own
+    /// caller, once per caller scope (§18.14.12, WP-4987). The first run's
+    /// caller received them live; a repeated attempt that reuses the entity
+    /// thus records the same delegations, in the same place, and misses.
+    pub(crate) fn replay_inst_caller_events(&mut self, entity: DeclId, reach: InstReach) {
+        if !self.ast.written_refs.has_inst_caller_events() || self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let key = (self.ast.first(entity), reach);
+        if self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty()
+            || self
+                .inst
+                .stack
+                .frames
+                .iter()
+                .any(|f| inst_reach_of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
+        {
+            return;
+        }
+        let Some(mut mark) = self.deduction_caller_mark() else { return };
+        let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
+        loop {
+            let caller = KeyScopeId(mark.index);
+            if !self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+                for &event in &events {
+                    match event {
+                        CallerEvent::Edge(d) => {
+                            self.give_attempt_edge(mark, d.kind, d.template, d.args, d.extra);
+                        }
+                        CallerEvent::Miss => {
+                            let scope = &mut self.key_scopes.scopes[caller.0 as usize];
+                            scope.misses = scope.misses.saturating_add(1);
+                            self.capture_inst_caller_event(caller, CallerEvent::Miss);
+                        }
+                    }
+                }
+                let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+                if !given.contains(&key) {
+                    given.push(key);
+                }
+            }
+            // A base-clause key's caller receives them too, once.
+            let Some(outer) = self.nested_key_caller_mark(caller) else { break };
+            mark = outer;
         }
     }
 
@@ -8448,6 +8611,7 @@ impl Sema<'_, '_> {
         s.delegations.truncate(m.delegations_len);
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
+        s.inst_given.truncate(m.given_len);
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
             self.ast.written_refs.prune_subst_pending(&s.pending_exprs[m.pending_len..], scope);

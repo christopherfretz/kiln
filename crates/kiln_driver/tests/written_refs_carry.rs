@@ -240,6 +240,13 @@ fn code(line: &str) -> String {
 /// or `}`, the line itself starting a declaration. `None` for a file
 /// with no such line after its first declaration.
 fn split_point(src: &str) -> Option<usize> {
+    let mid = src.lines().count() / 2;
+    split_points(src).into_iter().min_by_key(|&i| i.abs_diff(mid))
+}
+
+/// Every line index at which a top-level declaration starts, as
+/// [`split_point`] chooses among them.
+fn split_points(src: &str) -> Vec<usize> {
     let lines: Vec<&str> = src.lines().collect();
     let mut depth = 0i32;
     let mut last_code = String::new();
@@ -272,8 +279,7 @@ fn split_point(src: &str) -> Option<usize> {
             c.trim().clone_into(&mut last_code);
         }
     }
-    let mid = lines.len() / 2;
-    cands.into_iter().min_by_key(|&i| i.abs_diff(mid))
+    cands
 }
 
 /// Whether the corpus file is one this test splits: it compiles, and
@@ -11841,6 +11847,119 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
         for (tmpl, arg, want) in cases {
             let got = places_for(tmpl, arg);
             assert_eq!(got, want, "{label}: {tmpl}{arg} places mismatch:\n{out}");
+        }
+    }
+}
+
+/// WP-4987 (spec/ast.md §18.9.3, §18.10.1, §18.10.2): the attempt events an
+/// instantiation gave its caller are carried, so a deduction that reuses an
+/// instantiation made before the snapshot records the same delegations
+/// through the PCH as with the prefix as `-include`: at every top-level
+/// split of the corpus case, and for a class instantiated by a header
+/// function and reused by the main file's repeat (`opt`) and by a new
+/// deduction (`box`), also through a module image.
+#[test]
+#[allow(clippy::too_many_lines, reason = "every split, then the header and module shapes")]
+fn failed_deduction_reuse_carries_caller_events() {
+    let dir = scratch("wp4987-reuse-carry");
+    let src = std::fs::read_to_string(corpus().join("failed-deduction-reused-instantiation.cpp"))
+        .unwrap();
+    let fl = flags(&src);
+    let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    let lines: Vec<&str> = src.lines().collect();
+    let splits = split_points(&src);
+    assert!(splits.len() >= 10, "only {} splits", splits.len());
+    let mut failures = String::new();
+    for &k in &splits {
+        let mut prefix = lines[..k].join("\n");
+        prefix.push('\n');
+        let mut rest = "\n".repeat(k);
+        rest.push_str(&lines[k..].join("\n"));
+        rest.push('\n');
+        let (h, main, pch) = (format!("s{k}.h"), format!("s{k}.cpp"), format!("s{k}.pch"));
+        std::fs::write(dir.join(&h), prefix).unwrap();
+        std::fs::write(dir.join(&main), rest).unwrap();
+        let plain = kiln(&dir, &[&fl[..], &dump, &["-include", &h, &main]].concat());
+        let made = kiln(
+            &dir,
+            &[&fl[..], &["-fkiln-written-refs", "-x", "c++-header", &h, "-o", &pch]].concat(),
+        );
+        let used = kiln(&dir, &[&fl[..], &dump, &["-include-pch", &pch, &main]].concat());
+        if plain.code != 0 || made.code != 0 || used.code != 0 {
+            let _ = writeln!(failures, "split at line {}: {}{}", k + 1, made.stderr, used.stderr);
+        } else if !used.stderr.contains("snapshot-timing: restore") {
+            let _ = writeln!(failures, "split at line {}: not restored", k + 1);
+        } else if used.stdout != plain.stdout {
+            let _ = writeln!(
+                failures,
+                "split at line {}: the dump through the PCH differs\n--- plain\n{}--- pch\n{}",
+                k + 1,
+                plain.stdout,
+                used.stdout
+            );
+        }
+        // Only `neg::probe`, whose own substitution changes, is diverged.
+        let diverged = plain.stdout.lines().filter(|l| l.contains(" diverged")).collect::<Vec<_>>();
+        if diverged.len() != 1 || !diverged[0].contains("key=deduce:neg::probe(") {
+            let _ = writeln!(failures, "split at line {}: diverged {diverged:#?}", k + 1);
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+
+    // The header instantiates `and_<is_int<const char *&>>` in `a`; the
+    // main file's repeat in `b` and the new deduction in `c` reuse it.
+    let mut prelude = lines
+        .iter()
+        .skip_while(|l| !l.starts_with("template<bool B"))
+        .take_while(|l| !l.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    prelude.push('\n');
+    let header = format!(
+        "{prelude}struct opt {{
+  opt(const char *);
+  template<class U> typename enable_if<and_<is_int<U>>::value, opt &>::type operator=(U &&);
+}};
+inline void a(opt &r, const char *v) {{ r = v; }}
+"
+    );
+    let main = "void b(opt &r, const char *v) { r = v; }
+struct box {
+  box(const char *);
+  template<class U> typename enable_if<and_<is_int<U>>::value, box &>::type operator=(U &&);
+};
+void c(box &r, const char *v) { r = v; }
+";
+    std::fs::write(dir.join("h.hpp"), &header).unwrap();
+    std::fs::write(dir.join("m.cpp"), main).unwrap();
+    std::fs::write(dir.join("rm.cppm"), format!("export module rm;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import rm;\n{main}")).unwrap();
+    let keys = ["-fclang-compat=19", "-fkiln-written-ref-keys"];
+    let run = |std: &str, args: &[&str]| {
+        let out = kiln_verified(&dir, &[&[std][..], &keys, args].concat());
+        assert_eq!(out.code, 0, "args={args:?}\n{}", out.stderr);
+        out
+    };
+    let text = run("-std=c++17", &[&dump[..], &["-include", "h.hpp", "m.cpp"]].concat());
+    run("-std=c++17", &["-fkiln-written-refs", "-x", "c++-header", "h.hpp", "-o", "p.pch"]);
+    let pch = run("-std=c++17", &[&dump[..], &["-include-pch", "p.pch", "m.cpp"]].concat());
+    assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+    assert_eq!(pch.stdout, text.stdout, "the dump through the PCH differs");
+    let std20 = "-std=c++20";
+    let image = ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+    run(std20, &[&image[..], &["rm.cppm", "-o", "rm.pcm"]].concat());
+    let bmi = run(std20, &[&dump[..], &["-fmodule-file=rm=rm.pcm", "imp.cpp"]].concat());
+    for (label, out) in [("text", &text.stdout), ("pch", &pch.stdout), ("bmi", &bmi.stdout)] {
+        assert!(!out.contains(" diverged"), "{label}: a key is diverged:\n{out}");
+        for class in ["opt", "box"] {
+            assert!(
+                out.lines().any(|l| l.starts_with(&format!("keys  key=deduce:{class}::operator="))
+                    && l.contains(" delegation=deduce:and_fn(int)")),
+                "{label}: the `{class}::operator=` deduction lacks its delegation:\n{out}"
+            );
         }
     }
 }

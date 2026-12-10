@@ -206,7 +206,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `NttpType` too) and the `place_incomplete` tag 8 (`ClassDefinition`).
 /// Version 191 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
 /// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
-pub(crate) const IMAGE_VERSION: u32 = 191;
+/// Version 192 (WP-4987) carries each carried instantiation's caller events
+/// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 192;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
