@@ -489,6 +489,10 @@ impl Substituter<'_, '_, '_> {
         self.var_init_with_place(d, v, None)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes variable initializer with optional VarInit key scope"
+    )]
     fn var_init_with_place(
         &mut self,
         d: DeclId,
@@ -536,6 +540,37 @@ impl Substituter<'_, '_, '_> {
         let outer = self.sema.note_var_init_subst(Some(v));
         let recovery = self.sema.call_recovery.take();
         let last = self.recovered_call.take();
+        let var_init_key_scope = if self.sema.ast.written_refs.subst_keys_on()
+            && self.sema.inst.stack.frames.last().is_some_and(|f| {
+                f.key_scope == 0
+                    && matches!(
+                        f.kind,
+                        FrameKind::ClassInstantiation
+                            | FrameKind::MemberClass
+                            | FrameKind::StaticDataMember
+                            | FrameKind::VarTemplateInit
+                    )
+            })
+            && self
+                .sema
+                .ast
+                .written_refs
+                .has_subst_region_for(d, kiln_ast::written_refs::SubstKind::VarInit)
+            && self.sema.expr_is_value_dependent(init)
+            && !self.sema.is_pure_var_init(init, None)
+            && let Some((template, args)) = self.sema.var_init_key_identity_with_pattern(v, Some(d))
+        {
+            self.sema.key_scope_open_with_region(
+                kiln_ast::written_refs::SubstKind::VarInit,
+                template,
+                d,
+                args,
+                0,
+                None,
+            )
+        } else {
+            None
+        };
         let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
@@ -552,6 +587,18 @@ impl Substituter<'_, '_, '_> {
                 None => s.act_on_uninit(v),
             });
             self.sema.written_tl_claimant = claimant;
+            if let Some(ks) = var_init_key_scope {
+                let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
+                let ok = concrete.is_some_and(|c| !self.sema.is_pure_var_init(init, Some(c)));
+                if ok && let Some(c) = concrete {
+                    self.sema.close_var_init_scope(ks, v, init, c);
+                }
+                self.sema.key_scope_close_as(
+                    ks,
+                    ok,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             Ok(())
         } else if let Some((d, ty)) = recovered
             && d == depth
@@ -559,6 +606,13 @@ impl Substituter<'_, '_, '_> {
             && !self.sema.has_undeduced_type(v)
             && !self.sema.ast.decls.get(v).ty().is_some_and(|t| self.sema.is_ctad_placeholder(t))
         {
+            if let Some(ks) = var_init_key_scope {
+                self.sema.key_scope_close_as(
+                    ks,
+                    false,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             // A call of the initializer failed where clang builds a
             // `RecoveryExpr` (an overloaded call, a member function call;
             // never under SFINAE): its initializer still substitutes, and
@@ -582,6 +636,13 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
             Ok(())
         } else {
+            if let Some(ks) = var_init_key_scope {
+                self.sema.key_scope_close_as(
+                    ks,
+                    false,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             // clang marks the declaration invalid: no follow-up
             // "must be initialized" diagnostic.
             self.sema.invalidate(v);
@@ -2065,6 +2126,10 @@ impl Substituter<'_, '_, '_> {
             } else if self.sema.unparsed_default_args.contains_key(&a) {
                 // A member template can be matched against its explicit
                 // specialization before class completion replays its default.
+                (pat, a)
+            } else if self.sema.image_texprs.pending_defaults.contains(&a) {
+                // A declaration image's parameter whose default comes with
+                // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
                 (pat, a)
             } else {
                 match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {

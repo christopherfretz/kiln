@@ -1,0 +1,28 @@
+def directive.cpp:292 P2(x) file dir directive.cpp:284..directive.cpp:299 = x
+param directive.cpp:292 0 x directive.cpp:295 uses b0:plain
+def directive.cpp:308 PR(x) file dir directive.cpp:300..directive.cpp:324 = _Pragma ( x )
+param directive.cpp:308 0 x directive.cpp:311 uses b2:plain
+def builtin:_Pragma _Pragma builtin
+exp directive.cpp:329 P2 def directive.cpp:292 end directive.cpp:333 in-directive args a0=directive.cpp:332..directive.cpp:333/1
+exp directive.cpp:349 PR def directive.cpp:308 end directive.cpp:373 args a0=directive.cpp:352..directive.cpp:373/1
+exp directive.cpp:349/1 _Pragma def builtin:_Pragma name directive.cpp:349:b0 parent directive.cpp:349 end directive.cpp:349:b3 empty
+exp directive.cpp:375 PR def directive.cpp:308 end directive.cpp:398 args a0=directive.cpp:378..directive.cpp:398/1
+exp directive.cpp:375/1 _Pragma def builtin:_Pragma name directive.cpp:375:b0 parent directive.cpp:375 end directive.cpp:375:b3 empty
+cond directive.cpp:325 if taken cond directive.cpp:328..directive.cpp:334 group directive.cpp:334..directive.cpp:342
+read directive.cpp:325 expanded P2 directive.cpp:292 at directive.cpp:329 exp directive.cpp:329
+cond directive.cpp:342 endif closes open directive.cpp:325 cond directive.cpp:348..directive.cpp:348
+record complete
+fate directive.cpp:314 _Pragma exp directive.cpp:349 invoked directive.cpp:349/1
+fate directive.cpp:314 _Pragma exp directive.cpp:375 invoked directive.cpp:375/1
+fate directive.cpp:321 ( exp directive.cpp:349 invoked directive.cpp:349/1
+fate directive.cpp:321 ( exp directive.cpp:375 invoked directive.cpp:375/1
+fate directive.cpp:323 ) exp directive.cpp:349 invoked directive.cpp:349/1
+fate directive.cpp:323 ) exp directive.cpp:375 invoked directive.cpp:375/1
+fate directive.cpp:332 1 directive directive.cpp:329
+fate directive.cpp:352 "GCC diagnostic push" directive directive.cpp:349/1
+fate directive.cpp:378 "GCC diagnostic pop" directive directive.cpp:375/1
+carried directive.cpp:292 t0 exp directive.cpp:329 directive directive.cpp:329
+carried directive.cpp:308 t2 exp directive.cpp:349 directive directive.cpp:349/1
+carried directive.cpp:308 t2 exp directive.cpp:375 directive directive.cpp:375/1
+fates-check received 3 written 9 unrecorded 0 mismatches 0
+carried-check entries 3 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

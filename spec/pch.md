@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 297)
+u32 FORMAT_VERSION                      little-endian (now 303)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -389,7 +389,31 @@ Version 296 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 `RegionPart::BaseClause` spans in `WrittenRefsSection` (spec/ast.md §18.14)
 and bumps `SATISFACTION_KEY_POLICY` to `"13"`.
 
-Version 297 (WP-5037) carries `member_default_spec_owners` in
+Version 297 (WP-4976) adds `SourceManager::volatile_locs` (sorted file
+locations where a `_Pragma` ran or a `__COUNTER__` expanded), so
+`SourceManager::editable_range` and `editable_file_range` refuse non-empty
+spans taking them in across PCH snapshot restores too (even without
+`-fkiln-pp-record`).
+
+Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
+`WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
+to `"14"`.
+
+Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+template specializations whose substituted signature evaluated an operand
+no written-reference key row records (spec/ast.md §18.14.11); a deduction
+in a key's region that finds one formed charges the key as the first did.
+
+Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient flag
+set while a non-type template parameter's default argument is parsed; it is
+skipped in snapshots and changes only the schema hash.
+
+Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity set
+with `CallerEvent::Inst` links to nested or reused instantiations
+(spec/ast.md §18.9.3).
+
+Version 303 (WP-5037) carries `member_default_spec_owners` in
 `WrittenRefsSection` (`(param, owner)` pairs recording the exact
 `written_spec_row()` owner of each deferred member-template NTTP default;
 spec/ast.md §18.11.1, §18.16).
@@ -512,7 +536,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots |
+| written-reference attempt evidence | `4` since WP-4981 (`1` added failed partial matches, `2` added failed aliases and defaults, `3` WP-4670) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots; since WP-4981 (policy `4`, same `FORMAT_VERSION` and schema, with `PlaceIncomplete::ClassDefinition`) for keys of every kind (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType` as well as `Deduction` and `PartialMatch`) |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

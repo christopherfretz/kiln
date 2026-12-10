@@ -620,7 +620,6 @@ tests/conformance/templates/var/temp.var-array-extent.cpp unrecorded-selection=3
 tests/conformance/templates/var/temp.var-compose.cpp unrecorded-selection=2
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved-libcxx.cpp unswept:spec-replay=10 unrecorded-selection=329
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:spec-replay=5 unrecorded-selection=588
-tests/conformance/written_refs/constraint-dependent-trait-proof.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
@@ -632,12 +631,15 @@ tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selectio
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
+tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/inst-verify-partial-empty-pack.cpp unrecorded-selection=3
+tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
@@ -650,6 +652,7 @@ tests/conformance/written_refs/subst-account-delegations.cpp unrecorded-selectio
 tests/conformance/written_refs/subst-account-empty-pack-order.cpp unrecorded-selection=4
 tests/conformance/written_refs/subst-account-member-partial.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-account-surface.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-member-delegated-default.cpp unrecorded-selection=1
@@ -690,6 +693,12 @@ tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp unrecorded-selection=1
 tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-atomic.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-partial.cpp unrecorded-selection=8
+tests/conformance/written_refs/unproven-operand-reference.cpp unrecorded-selection=2
+tests/conformance/written_refs/unproven-operand-signature.cpp unrecorded-selection=2
