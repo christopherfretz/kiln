@@ -21,8 +21,8 @@ use kiln_pp::{
     ClangFeatures, CondIx, CondKind, CondOutcome, DefSource, DirGroup, ExpFlags, ExpIx,
     HeaderSearch, IncContext, IncIx, IncKind, IncOutcome, IncludeResolver, LineDirective, MadeKind,
     MemoryResolver, ModuleOptions, Origin, ParamUse, PpOptions, PpRecord, PpRecordScope,
-    Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags,
-    RestoredWhy, SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
+    Preprocessor, PrintOptions, ReadKind, ReadOwner, RealFs, RecordCarry, RecordFlags, RestoredWhy,
+    SearchDirSpec, SearchList, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution,
     SpelledIn, StackEvent, StackKind,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
@@ -788,7 +788,9 @@ fn restored_state_is_a_gap() {
     let rec = pp.record().unwrap();
     assert!(!rec.is_complete());
     assert_eq!(rec.restored_why(), RestoredWhy::STATE_RECORD);
-    assert!(rec.dump(&sm, &interner, &[]).ends_with("record incomplete: restored (state-record)\n"));
+    assert!(
+        rec.dump(&sm, &interner, &[]).ends_with("record incomplete: restored (state-record)\n")
+    );
 }
 
 /// Recording off: no record.

@@ -1898,16 +1898,18 @@ and each argument-ending `,` of every function-like invocation, whether
 each expansion that tested `__VA_OPT__` took it, and each directive's
 `#` and end of line. The rest comes from the tables above and the
 source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown. Not carried by a PCH snapshot
-(the field is `#[snap(skip)]`, `FORMAT_VERSION` 294 for the schema): a
-prefix restored without a record is `RESTORED`, so every list ends with
-`Unrecorded`; a record carried with the snapshot keeps its tables but
-not the prefix's logs, so a walk through the prefix's delivered tokens,
-punctuation or `__VA_OPT__` ends in `Unrecorded` (the prefix's tokens are
-not received in the consuming run). Since WP-5024 such a carried `Full`
-record is `RESTORED` too (never silent; "Carried fates"), but that cause
-alone does not append `Unrecorded` to every list: only the walks through
-the prefix end in it, as before.
+and rebuilt when the record has grown. Carried by a PCH snapshot with
+the record (WP-5043, `FORMAT_VERSION` 302; the index is not carried, the
+first query builds it): a record carried with the snapshot answers
+through the prefix exactly as the compile with the header as `-include`
+(the restore keeps every `Loc`, `FileId`, `Symbol` and row index, so the
+logs need no remapping), and is complete. The restore checks the logs
+(every `ExpIx` in range, a directive line's `#` before its end in one
+file, a run's ends in one buffer range or expansion entry): a damaged
+log refuses the snapshot, which replays the header. A prefix restored
+without a record is `RESTORED` (cause `not-carried`, "Coverage"), so
+every list ends with `Unrecorded`. The logs add about 21% to a recording
+PCH's record (spec/pch.md version 302).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -2017,14 +2019,18 @@ range, a parameter with no use, or a re-query without an entry for the
 invocation counts as `forward_dangling`, a revisit as `forward_cycles`.
 `entries` and `unrecorded` count the answers.
 
-PCH: nothing new is carried and the snapshot format is unchanged. A
-carried `Full` record is `RESTORED` ("Coverage"); made rows, restored
-argument entries and the carried tables still answer `Pasted`,
-`Stringized`, `Empty`, `Forwarded` and `Invoked`, but an expansion in the
-prefix whose first token was delivered at PCH build answers `Unrecorded`.
-*Known limit: fates through a PCH prefix* are not recovered (the prefix's
-logs are not carried); the flag makes it visible. BMI: header units are
-replayed as source, so their expansions answer as the main file's.
+PCH: the fate logs are carried with the record (WP-5043, "Fates"), so
+an expansion in the prefix answers as in the compile with the header as
+`-include`, its delivered first tokens included, and the carried `Full`
+record is complete. `check_fates` counts a delivery in one of the
+prefix's runs (the runs carried, counted at the restore) as received:
+those tokens were received when the PCH was built, not in this run. A
+delivery whose `spelled_in` is not a written place (`File`, `Arg`,
+`Body`; e.g. a virtual prefix's text, which a restored source manager
+cannot verify) is not checked, as such a received token is not. BMI:
+header units are replayed as source, so their expansions answer as the
+main file's; a named module's purview is not preprocessed by an importer
+(spec/modules.md §11.11).
 
 Dump: `-fkiln-dump-pp-record=fates` adds, after the `fate` lines, `carried
 <def-key> t<tok> exp <exp-key> <carried>` for every position of every
@@ -2139,10 +2145,21 @@ skipped conditional group, and the include context of every location.
 Gaps are never silent:
 `gaps()` (`is_complete()`) has `RESTORED` when a PCH snapshot without
 a record (stage 4) or a preprocessor-state record was installed, a
-`Full` record was carried with a PCH snapshot (its prefix's fate logs
-are not carried, WP-5024; its tables are all present), or a
+`Full` consumer restored a `Structure` record, or a
 definition was met that the record did not see made (registered when
-first met, source `Restored`), `IMPORTED` when a module's unit was built
+first met, source `Restored`); a `Full` record carried with a PCH
+snapshot is complete (its fate logs are carried, WP-5043).
+`PpRecord::restored_why()` (a `RestoredWhy`, WP-5043) names each cause,
+empty exactly when `RESTORED` is not set: `NOT_CARRIED` (`not-carried`:
+a snapshot restored without its record, the prefix's rows absent),
+`STRUCTURE_PREFIX` (`structure-prefix`: a `Full` consumer of a
+`Structure` PCH, the prefix's macro tables absent), `STATE_RECORD`
+(`state-record`: `install_state`, its macros without rows) and
+`UNSEEN_DEFINITION` (`unseen-definition`: a definition met unseen); the
+dump's last line names them, `record incomplete: restored (<name>,
+...)`, in that order. The causes are carried with the record and checked
+on restore (a cause without `RESTORED`, or `RESTORED` without one,
+refuses the snapshot). `IMPORTED` when a module's unit was built
 from its declaration image, or a header unit's macros were met that the
 record did not see made (stage 4),
 `SHADOW_INCOMPLETE` (shadow preprocessing could not follow part of the
@@ -2189,20 +2206,18 @@ place of the PCH, table for table and index for index (definitions and
 their parameters, expansions, arguments, entries, `#undef`s,
 conditionals, inclusions, skipped inclusions, instances, once marks, made rows, reads,
 queries, stack events, nesting): the producer reads the same
-predefines and `-include`s in the same order. Contract change (WP-5024):
-a `Full` record restored from a PCH prefix was complete and identical to
-the `-include` compile; it is now `RESTORED`, because the prefix's fate
-logs are not carried (known limit: fates through a PCH prefix, "Carried
-fates"). Its tables are still those of the `-include` compile, but
-`is_complete()` is false and the dump's last line is `record incomplete:
-restored` where the `-include` compile's is `record complete`. A carried
-`Structure` record (fates are `Full` only) stays complete. What differs is the
+predefines and `-include`s in the same order, and the prefix's fate logs
+are carried too (WP-5043, undoing WP-5024's contract change, which had
+made such a carried `Full` record `RESTORED` because they were not): the
+record is complete and its dump ends `record complete`, as the
+`-include` compile's does. A carried `Structure` record (fates are
+`Full` only) is complete too. What differs is the
 `Loc` values (the producer laid the prefix out after an empty main
 file, the consumer's own run after its main file), so the equality is
 the dump's, whose keys are `file:offset`. Recording is not part of a
 PCH's identity (spec/pch.md): a recording consumer of a snapshot built
 without the record restores it all the same, its record is `RESTORED`
-(the prefix's rows absent), and `-v` notes `snapshot restored without
+(cause `not-carried`: the prefix's rows absent), and `-v` notes `snapshot restored without
 its preprocessing record`; a consumer that does not record skips the
 record's bytes. Shadow preprocessing's tables are not carried
 (`FORMAT_VERSION` 217 for the skipped field): a consumer with it on
@@ -2502,7 +2517,18 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `Unrecorded` on a regrouped invocation and a restored state, structure
 scope, and `qualifiers_in_paste_and_forwarding_macros` for WP-5022) and
 the goldens under `tests/conformance/cpp.replace/fates` (one per KM-1
-case).
+case). Carried through a PCH (WP-5043): `crates/kiln_pp/tests/pp_record.rs`
+(`carry` compares the restored record byte for byte with the producer's
+and every fate and F1 answer; `damaged_record_refused` takes a damaged
+fate log; each `RestoredWhy` cause), `crates/kiln_pp/src/record/fates.rs`
+(`damaged_fate_logs_refuse_the_record`),
+`crates/kiln_driver/src/pch_record_carry_tests.rs` (every KM-1, KM-2,
+KM-4 and KM-5 query keyed by `file:offset`, equal between `-include h.h`
+and `-include-pch h.pch`: nested expansions, argument copies, `#`, `##`,
+`__VA_OPT__`, the GNU comma, `#undef` and redefinition, `push_macro` and
+`pop_macro`, the prefix's last run) and
+`crates/kiln_driver/tests/pp_record_carry.rs`
+(`purview_rows_are_the_interface_compiles`).
 
 #### Written ranges (WP-4966)
 
@@ -2588,9 +2614,10 @@ or `Place::Body { def, toks: (first, last) }`.
     `REGROUPED`.
   - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
     a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
-    a restored snapshot prefix (that is not `Directive` or `Made`: the
-    events of a prefix refuse a span after the restore as they do in the
-    compile without it); a macro entry
+    a restored snapshot prefix under `RESTORED` (that is not `Directive`
+    or `Made`: the events of a prefix refuse a span after the restore as
+    they do in the compile without it; a prefix whose `Full` record was
+    carried answers as the compile without the snapshot, WP-5043); a macro entry
     the record did not see made.
 
   Order: `Unknown` for the record and span. Then step 1: move by move,
@@ -2598,7 +2625,8 @@ or `Place::Body { def, toks: (first, last) }`.
   not tried); at an end in a macro entry, `Made` (an `#embed` or made
   entry) or `Unknown`; for file text `Made` (scratch space), `Mixed` (two
   file entries), `Directive` (directive bytes, a `_Pragma` that ran),
-  `Made` (a `__COUNTER__` used), `Unknown` (snapshot prefix), `NotAFile`,
+  `Made` (a `__COUNTER__` used), `Unknown` (snapshot prefix under
+`RESTORED`), `NotAFile`,
   `Unknown` (offsets); for a body range `Unknown`, `Regrouped`/`Directive`,
   `NotAFile`, `Mixed`, then `Directive` for a newline. Any other refusal
   of step 1 goes on to step 2, whose bytes get the checks of file text,
@@ -2651,7 +2679,7 @@ meeting them is `Directive`; one that does not is `Unknown`). Every
 source file whose text a `File` or `Arg` answer gives was read by this
 record or the restored one: the predefines, the command line and
 declaration images are `NotAFile`, and a prefix whose record was not
-carried is `Unknown`.
+carried (or not whole: `RESTORED`) is `Unknown`.
 
 **Volatile events.** Whenever a `_Pragma` runs or a `__COUNTER__` is
 expanded, the preprocessor collects every file location where it is

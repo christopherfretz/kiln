@@ -398,7 +398,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// operand no written-reference key row records.
 /// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
 /// flag skipped in snapshots that changes only the schema hash.
-pub(crate) const FORMAT_VERSION: u32 = 301;
+/// Version 302 (WP-5043) carries `PpRecord::fates` (the fate logs: runs,
+/// puncts, `__VA_OPT__` outcomes, directive lines) and
+/// `PpRecord::restored_why`: a carried `Full` record is complete.
+pub(crate) const FORMAT_VERSION: u32 = 302;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

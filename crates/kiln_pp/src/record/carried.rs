@@ -524,7 +524,10 @@ impl PpRecord {
                     // Received when the PCH was built: this run's tokens
                     // cannot show it.
                     Carried::Delivered { first, .. }
-                        if at_build(first) && !first_at.contains_key(&p) => true,
+                        if at_build(first) && !first_at.contains_key(&p) =>
+                    {
+                        true
+                    }
                     Carried::Delivered { first, count } => {
                         first_at.get(&p) == Some(&first) && count_at.get(&p).copied() == Some(count)
                     }

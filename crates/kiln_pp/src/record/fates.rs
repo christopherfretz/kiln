@@ -1214,7 +1214,8 @@ mod tests {
         let sm = SourceManager::new();
         let interner = kiln_lex::Interner::new();
         let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-        let src = "#define F(a, ...) a __VA_OPT__(+) __VA_ARGS__\nint x = F(1, 2);\nint y = F(3);\n";
+        let src =
+            "#define F(a, ...) a __VA_OPT__(+) __VA_ARGS__\nint x = F(1, 2);\nint y = F(3);\n";
         let main = sm.add_virtual("t.cpp", src.into()).unwrap();
         let other = sm.add_virtual("o.h", "int o;\n".into()).unwrap();
         let opts = PpOptions { pp_record: true, ..PpOptions::default() };

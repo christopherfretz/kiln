@@ -5002,7 +5002,13 @@ the record of the module interface's compile, recorded with the same
 130 bytes per expansion of its interface whether or not any importer
 records, for rows of a preprocessing the importer never does; the
 `ImageUnit` answer leaves no imported location without an origin or an
-explicit "not recorded". A module whose capsule is replayed (no image,
+explicit "not recorded". Unlike a PCH (whose record carries the prefix's
+fate logs, spec/pch.md version 302), an image carries none of the
+purview's macro records (fates, written ranges, carried fates, body
+tokens, WP-5043): an importer never preprocesses the purview, so no
+expansion of it is the importer's to answer, and a client reads the
+interface compile's record, whose rows a replay of the capsule
+reproduces key for key. A module whose capsule is replayed (no image,
 or an image that falls back) is recorded as source. Header units have
 no image; their exported macros keep the unit's keys (§11.13 "Header
 units").

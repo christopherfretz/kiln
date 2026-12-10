@@ -18,7 +18,7 @@ use crate::SharedWriter;
 /// are copied (twice, or not at all), `#` and `##`, `__VA_OPT__` taken and
 /// not, the GNU comma, `#undef` and redefinition, `push_macro` /
 /// `pop_macro`, a condition reading macros, and expansions in its last
-/// line (the prefix's last delivered run).
+/// line, the last from an argument (the prefix's last delivered run).
 const H: &str = "\
 #define ID(x) x
 #define TWICE(x) x + x
@@ -45,12 +45,11 @@ int h4 = K;
 #if K == 2 && defined(TWICE)
 int h5 = ID(K) + TWICE(ID(K));
 #endif
-int h6 = ID(TWICE(K))
+int h6 = ID(TWICE(K)) ID(;)
 ";
 
-/// The main file: the prefix's macros expanded again, its last line ended.
+/// The main file: the prefix's macros expanded again.
 const USE: &str = "\
-;
 int m1 = OUTER(K) + ID(h5) + DROP(m1);
 const char *m2 = STR(K) ;
 int m3 = V(add, ID(1)) + CAT(h, 3) + G(add1);
@@ -68,7 +67,8 @@ fn base(name: &str) -> &str {
 
 impl Keys<'_> {
     /// `file:offset` for a file location; a macro location by its
-    /// immediate spelling and its entry's expansion point.
+    /// immediate spelling and its entry's expansion point. Scratch space
+    /// is keyed without its offset: each compile fills it in its own order.
     fn loc(&self, l: Loc) -> String {
         if !l.is_valid() {
             return "-".into();
@@ -76,7 +76,10 @@ impl Keys<'_> {
         if l.is_file() {
             return self.sm.offset_of(l).map_or_else(
                 || format!("?{}", l.to_raw()),
-                |(f, off)| format!("{}:{off}", base(self.sm.file_name(f))),
+                |(f, off)| match base(self.sm.file_name(f)) {
+                    "<scratch space>" => "<scratch>".into(),
+                    name => format!("{name}:{off}"),
+                },
             );
         }
         match self.sm.expansion_info(l) {
@@ -200,9 +203,13 @@ fn answers(sm: &SourceManager, interner: &Interner, rec: &PpRecord, got: &[Loc])
             pos += sm.same_entry_distance(lo, hi).unwrap() as usize;
         }
     }
-    // The copies: every delivered one (prefix and main), and what this
-    // run received from expansions.
-    copies.extend(got.iter().copied().filter(|l| l.is_macro()));
+    // The copies: every delivered one (prefix and main), and what the
+    // main file's expansions gave (a made token is no file token's
+    // delivery; the prefix's were received when the PCH was built).
+    let in_use = |l: &Loc| {
+        sm.offset_of(sm.expansion_loc(*l)).is_some_and(|(f, _)| base(sm.file_name(f)) == "use.cpp")
+    };
+    copies.extend(got.iter().copied().filter(|l| l.is_macro() && in_use(l)));
     let mut keyed: Vec<(String, Loc)> = copies.iter().map(|&l| (k.loc(l), l)).collect();
     keyed.sort();
     keyed.dedup_by(|a, b| a.0 == b.0);
@@ -218,7 +225,12 @@ fn answers(sm: &SourceManager, interner: &Interner, rec: &PpRecord, got: &[Loc])
         for tok in rec.carried_positions(di) {
             for (e, c) in rec.carried(sm, di, tok) {
                 assert_eq!(rec.carried_at(sm, di, tok, e), Some(c));
-                out.push(format!("carried {name} {} t{tok} {} {}", k.def(di), k.exp(e), k.carried(c)));
+                out.push(format!(
+                    "carried {name} {} t{tok} {} {}",
+                    k.def(di),
+                    k.exp(e),
+                    k.carried(c)
+                ));
             }
         }
         let n = u32::try_from(d.def.body().len()).unwrap();
@@ -258,7 +270,8 @@ fn with_job<R>(
     path: &str,
     f: impl FnOnce(&crate::syntax_cmd::SyntaxJob<'_>, &crate::args::Args, &Capture) -> R,
 ) -> R {
-    let args = crate::args::Args::parse_as("kiln++", &argv.iter().map(|&s| s.into()).collect::<Vec<_>>());
+    let args =
+        crate::args::Args::parse_as("kiln++", &argv.iter().map(|&s| s.into()).collect::<Vec<_>>());
     let drv_sm = SourceManager::new();
     let diag_opts = crate::diag_options(&args);
     let err = Capture::default();
@@ -266,7 +279,7 @@ fn with_job<R>(
     let tc = crate::toolchain_of(&args, &drv);
     let std = crate::input_std(&args, crate::args::Lang::Cxx).unwrap();
     let in_refs: Vec<&crate::args::Input> = args.inputs.iter().collect();
-    let args = if args.pch.include_pch.is_empty() {
+    let args = if !argv.contains(&"-include-pch") {
         args
     } else {
         crate::pch::consumer(&args, &tc, &in_refs, &diag_opts, &SharedWriter::new(err.clone()))
@@ -359,9 +372,23 @@ fn macro_records_through_a_real_pch_prefix_answer_as_include() {
     assert_eq!(live[0], "gaps RecordFlags(0) why RestoredWhy(0)");
     // Every kind of answer is exercised, through the prefix and after it.
     for what in [
-        "fate h.h:", " delivered (", " stringized ", " pasted ", " dropped ", " invoked ",
-        " directive ", "written h.h:", "written use.cpp:", "copy (", "carried TWICE ",
-        "carried CAT ", "carried V ", "carried G ", "body OUTER ", "forwarded ", " empty",
+        "fate h.h:",
+        " delivered (",
+        " stringized ",
+        " pasted ",
+        " dropped ",
+        " invoked ",
+        " directive ",
+        "written h.h:",
+        "written use.cpp:",
+        "copy (",
+        "carried TWICE ",
+        "carried CAT ",
+        "carried V ",
+        "carried G ",
+        "body OUTER ",
+        "forwarded ",
+        " empty",
     ] {
         assert!(live.iter().any(|l| l.contains(what)), "{what}:\n{}", live.join("\n"));
     }
