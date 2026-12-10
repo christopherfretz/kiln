@@ -13448,10 +13448,14 @@ template <bool B, class A, class B2> struct Pick { using type = A; };
 template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
 struct Meta {};
 struct Other {};
-template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
-template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
-struct D6 : TrB<long>::type {};
-struct D6C : TrBC<long>::type {};
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {
+  Dt<noexcept(W<T>())> d;
+};
+template <class T> struct HC : Pick<__is_same(T, long), Meta, Other>::type {};
+struct D6 : H<long> {};
+struct D6C : HC<long> {};
 struct S { constexpr operator D6 *() const { return nullptr; } };
 struct SC { constexpr operator D6C *() const { return nullptr; } };
 struct X {
