@@ -4887,6 +4887,25 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Suspends the gates for the evaluation of trait `t` when it reads no
+    /// class (not [`trait_reads_extents`]) inside a variable's
+    /// initialization read scope (WP-5058): a key over the trait itself
+    /// records nothing, so neither does the variable. Returns the depth to
+    /// hand back to [`Self::resume_class_reads`].
+    pub(crate) fn suspend_class_reads_for_trait(&self, t: TypeTrait) -> Option<u32> {
+        if self.key_scopes.var_read_scopes == 0 || trait_reads_extents(t) {
+            return None;
+        }
+        Some(self.key_scopes.class_read_depth.replace(0))
+    }
+
+    /// Ends a [`Self::suspend_class_reads_for_trait`] suspension.
+    pub(crate) fn resume_class_reads(&self, saved: Option<u32>) {
+        if let Some(depth) = saved {
+            self.key_scopes.class_read_depth.set(depth);
+        }
+    }
+
     /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
     /// one `Cell` load when none is open.
     #[inline]

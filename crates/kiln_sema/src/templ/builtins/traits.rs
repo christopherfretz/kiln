@@ -224,7 +224,9 @@ impl Sema<'_, '_> {
                 self.note_type_read(q);
             }
         }
+        let suspended = self.suspend_class_reads_for_trait(t);
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        self.resume_class_reads(suspended);
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
         }

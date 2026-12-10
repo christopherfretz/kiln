@@ -13,8 +13,8 @@
 // specialization, an `int` variable template, a trait in the initializer,
 // a namespace-scope variable, a static data member of a non-template class
 // and a variable template reading one of those charge; the same shapes
-// over a clean class, a sibling variable and a pointer's size stay
-// complete. Known gaps (`unaccounted=0` while the value flips): the
+// over a clean class, a sibling variable, a pointer's size and a trait
+// that reads no class definition (`__is_class(D6)`) stay complete. Known gaps (`unaccounted=0` while the value flips): the
 // non-dependent parts of other template definition parts (a function
 // template's body, a default argument, a default member initializer, an
 // enumerator) and a non-template constexpr function or constructor body.
@@ -99,6 +99,9 @@ using cs1 = CS<int>;
 template <class T> constexpr int cp = sizeof(D6 *);
 template <class T> using CP = IC<int, cp<T>>;
 using cp1 = CP<int>;
+template <class T> constexpr bool ck = __is_class(T);
+template <class T> using CK = IC<bool, ck<T>>;
+using ck1 = CK<D6>;
 
 // 3. Known gaps (`unaccounted=0` while the value flips).
 template <class T> constexpr int f11() { return X(S{}).v; }

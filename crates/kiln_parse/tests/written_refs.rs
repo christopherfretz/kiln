@@ -37264,7 +37264,7 @@ const WP5058_VAR_CHARGED: [&str; 10] = [
     "alias:A9<int>",
     "alias:A10<int>",
 ];
-const WP5058_VAR_COMPLETE: [&str; 7] = [
+const WP5058_VAR_COMPLETE: [&str; 8] = [
     "alias:CA1<int>",
     "alias:CA2<Hold>",
     "alias:CA3<int>",
@@ -37272,6 +37272,7 @@ const WP5058_VAR_COMPLETE: [&str; 7] = [
     "alias:CA9<int>",
     "alias:CS<int>",
     "alias:CP<int>",
+    "alias:CK<D6>",
 ];
 const WP5058_VAR_GAPS: [&str; 7] = [
     "alias:G11<int>",
@@ -37326,7 +37327,7 @@ static_assert(a1::value == {v} && a2::value == {v} && a3::value == {v} && a4::va
 static_assert(a5::value == {v} && a6::value == {v} && a7::value == ({v} == 1));
 static_assert(a8::value == {v} && a9::value == {v} && a10::value == {v});
 static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
-static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *));
+static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *) && ck1::value);
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
 static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 "
