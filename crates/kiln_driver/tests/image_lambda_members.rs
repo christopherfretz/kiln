@@ -512,7 +512,7 @@ fn row14_existing_reasons() {
         "export template <class X> inline constexpr auto vl = [](X x) { return (int)x; };\n\
          export inline int module_use() { return vl<int>(0); }\n",
         MAIN,
-        Decision::Other("a variable template specialization"),
+        Decision::Other("a variable template specialization of a placeholder type"),
     );
 }
 

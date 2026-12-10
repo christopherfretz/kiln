@@ -2025,6 +2025,11 @@ pub(super) struct BodyState {
     /// How many expression sections of types or template arguments are
     /// being walked (WP-1300, [`Writer::texpr_section`]).
     pub(super) texpr: u32,
+    /// `addr_operand(default_expr) -> decl_record_word` for `Payload::Nttp`
+    /// defaults stored in `img.texprs` (`sect = true`), so `ref_nodes` can
+    /// carry `PatternNode::Expr` through `NodeRec::Decl` without moving
+    /// NTTP defaults out of `img.texprs` (WP-5035).
+    pub(super) nttp_sect_defaults: FxHashMap<ExprId, u32>,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,

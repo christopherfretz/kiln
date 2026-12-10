@@ -252,6 +252,12 @@ pub(crate) struct WrittenWalkScratch {
     /// route sets stay fail-closed until a non-dependent use confirms or
     /// retargets them at parse time (WP-4964).
     pub unconfirmed_tid_routes: FxHashMap<kiln_ast::ExprId, kiln_ast::written_refs::WrittenRefId>,
+    /// Cached primary `WrittenRefId` (or `None` when none exists) for an
+    /// early-resolved function template-id's underlying `UnresolvedLookupExpr`,
+    /// avoiding repeated full-table scans across many uses or instantiations
+    /// (WP-5027).
+    pub early_tid_entries:
+        FxHashMap<kiln_ast::ExprId, Option<kiln_ast::written_refs::WrittenRefId>>,
     /// Per-specialization and keyed written-reference rows pushed for an
     /// early-resolved template-id during instantiation, so
     /// `repoint_written_name` can update them if a target type retargets the
