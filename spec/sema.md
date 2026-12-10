@@ -12915,7 +12915,13 @@ evaluated and emitted to nearest.
   - aggregates, with brace elision, designators (C++20, in order) and
     unions (first member, or the designated one); an aggregate class
     whose list holds one undesignated element of the same or a derived
-    class type is initialized from that element ([dcl.init.list]/3.2)
+    class type is initialized from that element ([dcl.init.list]/3.2,
+    C++11 and later: DR1467). The derivation test instantiates the
+    element's class at the list's `{` (`Sema::derived_from_at`,
+    spec/sema-overload.md). In C++03 the element initializes the first
+    member instead (`Meta m = {d};` is an error, as in clang and GCC), and
+    so does clang 19's DR1467 path for a non-aggregate (spec/sema-class.md)
+    (WP-5056; `dcl.init.list/single-element-derived-cxx{03,11}.cpp`)
   - brace elision never enters an aggregate with no elements
     ([dcl.init.aggr]/2: no direct bases and no members but unnamed
     bit-fields, or an array of bound 0; `aggregate_has_no_elements`).

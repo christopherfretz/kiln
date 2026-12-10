@@ -354,8 +354,9 @@ impl Sema<'_, '_> {
         if let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
             && designator.is_empty()
             && self.clang_compat < 22
+            && self.std >= kiln_lex::Std::Cxx11
             && !self.expr_is_type_dependent(*x)
-            && self.is_class_or_derived(*x, ty)
+            && self.is_class_or_derived_at(*x, ty, l.lbrace)
         {
             // [dcl.init.list]/3.2 as clang 19 applies DR1467 to every class
             // (not only aggregates): a single element of the class or a
@@ -364,7 +365,8 @@ impl Sema<'_, '_> {
             // candidates) and direct-initialized for direct-list; no
             // initializer-list constructor is considered. clang 20+
             // (CWG2137) keeps it to aggregates: a non-aggregate goes through
-            // [over.match.list] like any other list.
+            // [over.match.list] like any other list. A C++11 rule: C++03
+            // has no list-initialization of a non-aggregate.
             let ctx = if style == InitStyle::DirectList {
                 ConvCtx::DirectInitialization
             } else {
@@ -1370,7 +1372,11 @@ impl Sema<'_, '_> {
         let v = self.ast.types.as_atomic(ty)?;
         let vr = self.ast.types.as_record(v)?;
         let er = self.ast.types.as_record(self.ety(e))?;
-        if !self.derived_inclusive(er, vr) {
+        // The source class is instantiated at its begin to decide
+        // (clang's `IsDerivedFrom` there).
+        if !conv::bases::same_class(self, er, vr)
+            && !self.derived_from_at(self.ety(e), v, self.begin_loc(e))
+        {
             return None;
         }
         let v = conv::strip_cv(self, v);
@@ -1978,6 +1984,18 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// As [`Self::is_class_or_derived`], instantiating `e`'s class at
+    /// `loc` to decide ([`Sema::derived_from_at`]).
+    fn is_class_or_derived_at(&mut self, e: ExprId, ty: QualType, loc: Loc) -> bool {
+        let ety = self.ety(e);
+        match (self.ast.types.as_record(ety), self.ast.types.as_record(ty)) {
+            (Some(a), Some(b)) => {
+                conv::bases::same_class(self, a, b) || self.derived_from_at(ety, ty, loc)
+            }
+            _ => false,
+        }
+    }
+
     /// Runs `f` with the outermost constructor call built for a base
     /// subobject (clang `EK_Base`): the base-object variant is called
     /// (Itanium C2; spec/sema-class.md §5.6). `f` must reach a
@@ -2200,12 +2218,16 @@ impl Sema<'_, '_> {
         if self.is_list_aggregate(ty) {
             // [dcl.init.list]/3.2: an aggregate class initialized from a
             // single element of the same or a derived class type is
-            // initialized from that element.
+            // initialized from that element. A C++11 rule (DR1467; clang
+            // `TryListInitialization`): in C++03 the element initializes
+            // the first member, `Meta m = {d};` is an error.
             if let Some(r) = self.ast.types.as_record(ty)
                 && let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
                 && designator.is_empty()
+                && self.std >= kiln_lex::Std::Cxx11
                 && let Some(u) = self.ast.types.as_record(self.ety(*x))
-                && self.derived_inclusive(u, r)
+                && (conv::bases::same_class(self, u, r)
+                    || self.derived_from_at(self.ety(*x), ty, l.lbrace))
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
@@ -2467,7 +2489,7 @@ impl Sema<'_, '_> {
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
             if self.expr_is_type_dependent(e)
-                || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
+                || (self.ref_related(cr, ce, self.begin_loc(e)).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp
