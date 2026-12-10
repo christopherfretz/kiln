@@ -13146,7 +13146,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   the `Constraint` region, so it does not charge as a whole; a compound
   requirement with `noexcept` charges one miss where it is checked,
   in every key kind, as does a deduced default of a function template
-  accepted for a call in the key's region.
+  accepted for a call in the key's region. In a VarInit or
+  ConstexprBody key the key's closing proof (pure forms plus the closed
+  rules R1/R2 over the written initializer or return operand,
+  default-deny, WP-4996) decides these forms instead: it charges the
+  key unless every such operand in it is proven. A specialization
+  signature substituted in its region still keeps the miss.
   A call in the key's region whose deduction substitutes the callee's
   signature (return and parameter types, explicitly specified or
   deduced, and a pending explicit-specifier) charges the key one miss
@@ -13161,9 +13166,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   The specialization keeps the answer (`fn_spec_eval_miss`, recorded
   whenever its signature is substituted with keys on and carried in PCH
   snapshots), so a deduction that finds it already formed, or memoized
-  as failed, charges exactly as the first did. An evaluation inside a
-  class instantiation or another key's scope reached from the signature
-  belongs to that instantiation or key, as in the key's own region.
+  as failed, charges exactly as the first did. An evaluation inside another key's scope reached
+  from the signature belongs to that key. Not yet charged to the key
+  (WP-5026): a class template's static member (or another class
+  instantiation) reached from a deduced callee's signature, a callee
+  body's return-type deduction, and a constexpr function's default
+  argument.
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,
