@@ -262,7 +262,7 @@ pub(crate) fn trait_reads_extents(t: TypeTrait) -> bool {
 /// The holder a non-dependent T1 / T2 trait was evaluated under (WP-5033
 /// M1): a recording key scope (index, serial), an entity extent (serial) or
 /// a deduction attempt (serial, default-argument part).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum HolderStamp {
     Key(u32, u32),
     Extent(u32),
@@ -898,44 +898,143 @@ struct TraitInitializer {
     value: bool,
 }
 
-/// The nesting depth past which a trait-form initializer read charges
-/// instead of evaluating its trait again (WP-5059).
-const TRAIT_INIT_REEVAL_CAP: usize = 16;
+/// The nesting depth a trait-form initializer re-evaluation may not reach
+/// (WP-5059): an outermost one whose chain of nested ones would read a
+/// variable this deep is exhausted (r3).
+const TRAIT_INIT_REEVAL_CAP: u32 = 16;
 
-/// What a nested re-evaluation of a trait-form initializer is memoized by
-/// (WP-5059 r2): the variable, and everything about the reader its account
-/// depends on: the holder instance its charges, links and delegations go
-/// to, whether written references are recorded, the two flags that drop
-/// charges under that holder, and whether its selection home is exempt.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct TraitInitReader {
-    var: DeclId,
-    holder: HolderStamp,
-    charges: ReaderCharges,
-    exempt_home: bool,
+/// The work budget of one outermost trait-form initializer re-evaluation
+/// (WP-5059 r3): the number of distinct nested re-evaluations its read
+/// graph may hold. Past it the outermost one is exhausted.
+const TRAIT_INIT_BUDGET: usize = 64;
+
+/// The kind of holder a trait-form initializer read charges (WP-5059 r3):
+/// what a read decides differently by holder kind (a delegation needs a key
+/// or an attempt; an alias key takes partial-match delegations; an attempt
+/// charges its default-argument or its signature part).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum ReaderKind {
+    Key(SubstKind),
+    Extent,
+    Attempt(bool),
+}
+
+/// The selection home of a trait-form initializer read, up to what its
+/// evaluation decides by it (WP-5059 r3): exempt or not, and the entity of
+/// an entity home (a completion link skips the home's own enclosing
+/// classes). Key and unit homes only stamp the attempts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum HomeClass {
+    Exempt,
+    Unit,
+    Key,
+    Entity { entity: DeclId, synth_class: Option<DeclId> },
 }
 
 /// Which charges reach a reader's holder (WP-5059 r2): whether written
 /// references are recorded at all, and whether a non-value `static_assert`
 /// or an unobservable exception specification drops some of them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct ReaderCharges {
     recording: bool,
     no_value: bool,
     unobservable_exc: bool,
 }
 
-/// One memoized nested re-evaluation (WP-5059 r2): valid while the miss
-/// sets are at `generation`, which they kept for the whole evaluation.
+/// A read of a trait-form variable, apart from its holder instance (WP-5059
+/// r3): the variable and everything about the reader its evaluation decides
+/// by, so two reads with the same `TraitInitRead` under one generation of
+/// the miss sets evaluate the same way.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct TraitInitRead {
+    var: DeclId,
+    kind: ReaderKind,
+    charges: ReaderCharges,
+    home: HomeClass,
+}
+
+/// What a trait-form re-evaluation is memoized by (WP-5059 r2, r3): the
+/// read, and the holder instance its charges, links and delegations went to
+/// (`None` for an entry any holder may take: a charged one, or a lower
+/// bound).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct TraitInitKey {
+    read: TraitInitRead,
+    holder: Option<HolderStamp>,
+}
+
+/// How a memoized charged read charges its reader again (WP-5059 r3): as
+/// the event that first charged the reader, or without counting an event
+/// (the reader's flag was set by a nested attempt's close).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReaderCharge {
+    Event(ExtentChargeEvent),
+    Silent,
+}
+
+/// One memoized trait-form re-evaluation (WP-5059 r2, r3), valid while the
+/// miss sets keep the generation it ran under.
 #[derive(Debug)]
 struct TraitInitMemo {
-    reader: TraitInitReader,
-    generation: u32,
+    /// The serial of the one outermost evaluation the entry is valid in, or
+    /// `None` for the whole holder nest.
+    outer: Option<u32>,
+    /// The evaluation ran to its end. Otherwise it was cut by an exhaustion
+    /// and the entry only bounds its read graph from below.
+    complete: bool,
     value: bool,
+    /// The deepest nesting of the reads below it, and the reads its graph
+    /// holds under the same holder (sorted; at most one past the budget).
+    height: u32,
+    closure: Vec<TraitInitRead>,
+    /// A holder-free entry: the charge and delegations it gave its reader.
+    charge: Option<ReaderCharge>,
+    delegations: Vec<SubstDelegation>,
     /// The selection home the evaluation ran in, and the attempts it
     /// propagated there.
     home: Option<NotedHome>,
     attempts: AttemptBuf,
+}
+
+/// An open trait-form re-evaluation (WP-5059 r3).
+#[derive(Debug)]
+struct TraitInitFrame {
+    var: DeclId,
+    key: Option<TraitInitKey>,
+    depth: u32,
+    /// The deepest nesting a read below it reached or is known to reach.
+    deepest: u32,
+    /// The reads below it under its own holder instance.
+    closure: Vec<TraitInitRead>,
+    /// A read below it ran under another holder instance.
+    inner: bool,
+    /// An exhaustion cut it; a cycle did.
+    truncated: bool,
+    cycle: bool,
+    /// The first charge its evaluation raised on its reader's holder.
+    charge: Option<ReaderCharge>,
+    /// The reader's charge flag and delegation count when it began.
+    flag: bool,
+    delegations: usize,
+    /// `KeyScopes::trait_init_ctx` when it began.
+    ctx: u32,
+}
+
+/// The state of the open outermost trait-form re-evaluation (WP-5059 r3).
+#[derive(Debug, Default)]
+struct TraitInitOuter {
+    serial: u32,
+    /// The reads its graph holds so far; `true` while being evaluated.
+    visited: FxHashMap<TraitInitKey, bool>,
+    /// Reads under no recording holder (never memoized).
+    unkeyed: usize,
+    exhausted: bool,
+}
+
+/// Removes repeated reads from a trait-form evaluation's closure (WP-5059 r3).
+fn dedup_trait_init_reads(reads: &mut Vec<TraitInitRead>) {
+    let mut seen = FxHashSet::default();
+    reads.retain(|r| seen.insert(*r));
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -1036,13 +1135,22 @@ pub(crate) struct KeyScopes {
     class_reads: std::cell::RefCell<Vec<DeclId>>,
     /// The number of open trait read scopes: the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
-    /// The variable template specializations whose trait initializer is
-    /// being evaluated again for a reader (WP-5059): a read of one of them
-    /// inside its own evaluation charges instead of recursing. Transient.
-    trait_init_reevals: Vec<DeclId>,
-    /// The nested re-evaluations of the open outermost one (WP-5059 r2),
-    /// cleared when it ends. Transient.
-    trait_init_memo: Vec<TraitInitMemo>,
+    /// The open trait-form initializer re-evaluations (WP-5059), outermost
+    /// first. Transient.
+    trait_init_frames: Vec<TraitInitFrame>,
+    /// The open outermost one's read graph and budget (WP-5059 r3).
+    /// Transient.
+    trait_init_outer: TraitInitOuter,
+    /// The memoized re-evaluations of the open holder nest (WP-5059 r2,
+    /// r3), all of generation `trait_init_memo_gen`; cleared when no holder
+    /// is open, so never carried. Transient.
+    trait_init_memo: FxHashMap<TraitInitKey, TraitInitMemo>,
+    trait_init_memo_gen: u32,
+    /// Counts the reads whose answer depends on the reader's context (an
+    /// open extent, a class being defined or completed, the holder's own
+    /// arguments; WP-5059 r3): an evaluation that made one is memoized for
+    /// its own holder in its own outermost evaluation only. Transient.
+    trait_init_ctx: u32,
     /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
     /// changes, or an open extent records its first miss: the generation
     /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
@@ -1149,8 +1257,9 @@ impl KeyScopes {
             && self.extents.is_empty()
             && self.no_value_extents.is_empty()
             && self.unobservable_exc_depth == 0
-            && self.trait_init_reevals.is_empty()
+            && self.trait_init_frames.is_empty()
             && self.trait_init_memo.is_empty()
+            && self.trait_init_outer.visited.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -3628,24 +3737,26 @@ impl Sema<'_, '_> {
                     DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
                 )
         };
-        if self.templ.extent_miss.contains(&spec)
-            && !self
-                .defining
-                .iter()
-                .chain(&self.suspended_defining)
-                .any(|&x| self.ast.first(x) == spec)
-            && !self.key_scopes.extents.iter().any(excuses)
-        {
-            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        let being_defined = self
+            .defining
+            .iter()
+            .chain(&self.suspended_defining)
+            .any(|&x| self.ast.first(x) == spec);
+        if self.templ.extent_miss.contains(&spec) {
+            if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            } else {
+                // Excused by the reader's context (WP-5059 r3).
+                self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+            }
         }
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
-            || self
-                .defining
-                .iter()
-                .chain(&self.suspended_defining)
-                .any(|&x| self.ast.first(x) == spec)
         {
+            return;
+        }
+        if being_defined {
+            self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             return;
         }
         if let SelectionHome::Entity { entity, .. } = self.selection_home() {
@@ -4532,6 +4643,11 @@ impl Sema<'_, '_> {
         if self.is_no_value_suppressed(holder) {
             return;
         }
+        if !self.key_scopes.trait_init_frames.is_empty()
+            && (expr.is_none() || !matches!(holder, ExtentHolder::Key(_)))
+        {
+            self.watch_trait_init_charge(holder, ReaderCharge::Event(event));
+        }
         let charged = match holder {
             ExtentHolder::Key(id) => {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
@@ -4742,9 +4858,14 @@ impl Sema<'_, '_> {
     }
 
     /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
+    /// Also ends the trait-form memo's holder nest (WP-5059 r3).
     fn maybe_clear_trait_holders(&mut self) {
-        if !self.key_scopes.trait_holders.is_empty() && self.no_extent_holder_open() {
+        if (!self.key_scopes.trait_holders.is_empty()
+            || !self.key_scopes.trait_init_memo.is_empty())
+            && self.no_extent_holder_open()
+        {
             self.key_scopes.trait_holders.clear();
+            self.key_scopes.trait_init_memo.clear();
         }
     }
 
@@ -4813,10 +4934,12 @@ impl Sema<'_, '_> {
             return;
         }
         let first = self.ast.first(f);
-        if self.templ.extent_miss.contains(&first)
-            && !self.key_scopes.extents.iter().any(|e| e.entity == first)
-        {
-            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        if self.templ.extent_miss.contains(&first) {
+            if self.key_scopes.extents.iter().any(|e| e.entity == first) {
+                self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+            } else {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
         }
     }
 
@@ -4885,7 +5008,13 @@ impl Sema<'_, '_> {
             }
             self.link_completion(c, None);
             if !missed {
-                missed = self.operand_walk(c, 0).missed;
+                let walk = self.operand_walk(c, 0);
+                missed = walk.missed;
+                if !walk.cacheable {
+                    // It read an open extent or a class not yet complete
+                    // (WP-5059 r3).
+                    self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+                }
             }
         }
         if missed {
@@ -5619,6 +5748,14 @@ impl Sema<'_, '_> {
                     {
                         return true;
                     }
+                    if self.trait_form_initializer(entity).is_none() {
+                        // The proof by the holder's own arguments failed; a
+                        // holder with other arguments may prove the part
+                        // (WP-5059 r3). A trait-form initializer is never
+                        // pure: no holder proves it this way.
+                        self.key_scopes.trait_init_ctx =
+                            self.key_scopes.trait_init_ctx.wrapping_add(1);
+                    }
                 }
                 if let Some(d) = self.collect_var_init_delegation(entity)
                     && self.record_delegation_on_holder(holder, d)
@@ -5651,84 +5788,435 @@ impl Sema<'_, '_> {
     /// receives every charge of that evaluation's read set (WP-5055) as if
     /// the trait were written in the reader. True when the evaluation gives
     /// the variable's value; false (the read charges) otherwise: it fails,
-    /// gives another answer, re-enters a variable being evaluated this way,
-    /// or is nested [`TRAIT_INIT_REEVAL_CAP`] deep.
+    /// gives another answer, or its outermost evaluation is exhausted.
     ///
-    /// The bound (WP-5059 r2): the trait an evaluation runs can read the
-    /// next trait-form variable several times (each candidate, conversion
-    /// and walk arm), so a chain of them would be evaluated a number of
-    /// times exponential in its length. Within one outermost evaluation a
-    /// nested one is memoized per [`TraitInitReader`], and only when the
-    /// miss sets kept one generation throughout it; it is reused while they
-    /// still have it. A reuse is the same computation: the same trait on
-    /// the same operands, reading the same `extent_miss` / `exc_spec_miss`
-    /// and the same open extents with the same `missed` flags (the holder
-    /// is the same innermost instance, so no extent opened above it),
-    /// so it reads the same classes with the same answers and its charges,
-    /// completion links and delegations are those the first evaluation
-    /// already gave the same holder instance (a holder's charge is a flag,
-    /// its links and delegations sets). The trait read scopes open around
-    /// the reuse are those of the first evaluation (the ones opened under
-    /// that holder drain to it, the ones below it are the same scopes,
-    /// still holding what it noted), so only its selection attempts, which
-    /// go to the innermost collector, are replayed (stamped in the current
-    /// home when they were stamped in the first evaluation's). A nested
-    /// evaluation cut by the cap or a re-entry charged its holder when it
-    /// ran; a reuse adds no charge to it. Every part of the key is a
-    /// function of the program and the miss sets, so the outcome is the same
-    /// in every build, order, PCH or module consumer; the memo is never
-    /// carried.
+    /// The bound (WP-5059 r2, r3). The reads of trait-form variables an
+    /// outermost evaluation makes, directly or through nested ones, form
+    /// its read graph: a read is a [`TraitInitRead`] under a holder
+    /// instance, and its edges are the reads its own evaluation makes. The
+    /// outermost one is exhausted when its graph has a cycle (a variable
+    /// read inside its own evaluation), a read [`TRAIT_INIT_REEVAL_CAP`]
+    /// deep, or more than [`TRAIT_INIT_BUDGET`] reads besides its own: it
+    /// stops evaluating (every later nested read charges at once) and its
+    /// own read charges. The three are properties of the graph, which is a
+    /// function of the program and the miss sets, not of the order the
+    /// reads are made in or of what the memo holds: each read is either
+    /// evaluated, adding its own edges, or reused from the memo, adding the
+    /// height and the reads the memoized evaluation recorded; so the same
+    /// outermost read is exhausted in every build, order, PCH or module
+    /// consumer.
+    ///
+    /// The memo lives while a holder is open (one holder nest, which a PCH
+    /// or module boundary never splits) and holds one generation of the
+    /// miss sets; an evaluation during which they changed is not memoized.
+    /// A complete evaluation is memoized for its holder instance, and is
+    /// reused as round 2 argued: the same trait on the same operands, the
+    /// same miss sets and open extents, so the same reads, charges, links
+    /// and delegations, which the same holder already has; only its
+    /// selection attempts are replayed. An evaluation that read through its
+    /// context (an open extent, a class being defined or completed, its
+    /// holder's own arguments, or another holder instance) is reused only
+    /// in its own outermost evaluation. One that read through none and
+    /// charged its reader is also memoized for any holder with the same
+    /// [`TraitInitRead`]: under it the evaluation decides every read the
+    /// same way and charges that holder too, so a reuse charges it (as the
+    /// event that first charged it), records the delegations and replays
+    /// the attempts it gave. What else the evaluation would add to that
+    /// holder cannot make its account complete: a charged holder stays
+    /// unaccounted. An evaluation cut by an exhaustion is memoized, for any
+    /// holder, only as a lower bound of its graph, which may prove a later
+    /// outermost one exhausted and is otherwise evaluated again.
     fn reevaluate_trait_initializer(&mut self, var: DeclId) -> bool {
-        let Some(TraitInitializer { trait_kind, args, loc, value }) =
-            self.trait_form_initializer(var)
-        else {
+        let Some(init) = self.trait_form_initializer(var) else {
             return false;
         };
         let first = self.ast.first(var);
-        if self.key_scopes.trait_init_reevals.contains(&first)
-            || self.key_scopes.trait_init_reevals.len() >= TRAIT_INIT_REEVAL_CAP
-        {
+        let outermost = self.key_scopes.trait_init_frames.is_empty();
+        if outermost {
+            let outer = &mut self.key_scopes.trait_init_outer;
+            outer.serial = outer.serial.wrapping_add(1);
+            outer.exhausted = false;
+        } else if self.key_scopes.trait_init_outer.exhausted {
             return false;
         }
-        let nested = !self.key_scopes.trait_init_reevals.is_empty();
-        let reader = if nested { self.trait_init_reader(first) } else { None };
-        let generation = self.key_scopes.miss_gen;
-        if let Some(reader) = reader
-            && let Some(m) = self
-                .key_scopes
-                .trait_init_memo
-                .iter()
-                .find(|m| m.reader == reader && m.generation == generation)
-        {
-            let value = m.value;
-            if !m.attempts.is_empty() {
-                let (home, attempts) = (m.home, m.attempts.clone());
-                self.replay_trait_init_attempts(home, attempts);
-            }
-            return value;
+        if !outermost {
+            return self.read_trait_initializer(first, init);
         }
-        self.key_scopes.trait_init_reevals.push(first);
+        let collecting = self.push_attempt_collector();
+        let answer = self.read_trait_initializer(first, init);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.place_trait_init_attempts(attempts);
+        }
+        let outer = &mut self.key_scopes.trait_init_outer;
+        outer.visited.clear();
+        outer.unkeyed = 0;
+        answer && !std::mem::take(&mut outer.exhausted)
+    }
+
+    /// Places the selection attempts an outermost trait-form re-evaluation
+    /// propagated (WP-5059 r3). It runs for a constant evaluation, in the
+    /// reader's home: where a site there sweeps them (a collector or a
+    /// declared performer) they go to it; where none does (a member
+    /// `static_assert` of a class), the `Deduction` and `PartialMatch` keys
+    /// are the D3 exemption, attempts made during a constant evaluation
+    /// outside any instantiation frame, rather than unplaced.
+    fn place_trait_init_attempts(&mut self, attempts: AttemptBuf) {
+        let placed = match self.selection_home() {
+            SelectionHome::Exempt(_) | SelectionHome::Key(_) => true,
+            SelectionHome::Unit | SelectionHome::Entity { .. } => {
+                self.key_scopes
+                    .attempt_collectors
+                    .last()
+                    .is_some_and(|c| !self.has_boundary_since(c.stamp))
+                    || self.current_declared_performer().is_some()
+                    || self.in_template_substitution()
+            }
+        };
+        if placed {
+            self.propagate_selection_attempts(attempts);
+            return;
+        }
+        let mut rest = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        for &a in &attempts {
+            if self.is_attempt_key(a.key) {
+                self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::ConstEval);
+            } else {
+                push_attempt(&mut rest, a);
+            }
+        }
+        self.recycle_attempt_vec(attempts);
+        self.propagate_selection_attempts(rest);
+    }
+
+    /// One read of trait-form variable `first` in an open outermost
+    /// re-evaluation (WP-5059 r3): reused from the memo, or evaluated.
+    fn read_trait_initializer(&mut self, first: DeclId, init: TraitInitializer) -> bool {
+        let depth = self.key_scopes.trait_init_frames.len() as u32;
+        if self.key_scopes.trait_init_frames.iter().any(|f| f.var == first) {
+            self.exhaust_trait_init(true);
+            return false;
+        }
+        if self.key_scopes.trait_init_memo_gen != self.key_scopes.miss_gen {
+            self.key_scopes.trait_init_memo.clear();
+            self.key_scopes.trait_init_memo_gen = self.key_scopes.miss_gen;
+        }
+        let key = self.trait_init_key(first);
+        if let Some(key) = key
+            && let Some(answer) = self.reuse_trait_init(key, depth)
+        {
+            return answer;
+        }
+        self.account_trait_init_read(key, depth, 0, &[]);
+        if self.key_scopes.trait_init_outer.exhausted {
+            return false;
+        }
+        if let Some(k) = key {
+            let _ = self.key_scopes.trait_init_outer.visited.insert(k, true);
+        }
+        let generation = self.key_scopes.miss_gen;
+        let (flag, delegations) = self.trait_init_reader_state();
+        self.key_scopes.trait_init_frames.push(TraitInitFrame {
+            var: first,
+            key,
+            depth,
+            deepest: depth,
+            closure: Vec::new(),
+            inner: false,
+            truncated: false,
+            cycle: false,
+            charge: None,
+            flag,
+            delegations,
+            ctx: self.key_scopes.trait_init_ctx,
+        });
         let mut attempts = AttemptBuf::new();
         let (res, failure) = self.quiet_trait(|s| {
-            s.eval_type_trait_reads_keeping(trait_kind, &args, loc, loc, Some(&mut attempts))
+            s.eval_type_trait_reads_keeping(
+                init.trait_kind,
+                &init.args,
+                init.loc,
+                init.loc,
+                Some(&mut attempts),
+            )
         });
-        let _ = self.key_scopes.trait_init_reevals.pop();
-        let answer = failure.is_none() && res == Some(value);
-        if !nested {
-            self.key_scopes.trait_init_memo.clear();
-        } else if let Some(reader) = reader
-            && self.key_scopes.miss_gen == generation
+        let Some(frame) = self.key_scopes.trait_init_frames.pop() else {
+            return false;
+        };
+        if let Some(k) = key
+            && let Some(open) = self.key_scopes.trait_init_outer.visited.get_mut(&k)
         {
-            let home = self.current_noted_home();
-            self.key_scopes.trait_init_memo.push(TraitInitMemo {
-                reader,
-                generation,
-                value: answer,
-                home,
-                attempts,
-            });
+            *open = false;
         }
-        answer
+        let answer = failure.is_none() && res == Some(init.value);
+        if let Some(parent) = self.key_scopes.trait_init_frames.last_mut() {
+            parent.deepest = parent.deepest.max(frame.deepest);
+            parent.inner |= frame.inner;
+            if key.is_some() && parent.key.map(|p| p.holder) == key.map(|k| k.holder) {
+                parent.closure.extend_from_slice(&frame.closure);
+            }
+        }
+        let truncated = frame.truncated;
+        if self.key_scopes.miss_gen == generation
+            && let Some(key) = key
+        {
+            self.memoize_trait_init(key, frame, answer, attempts);
+        }
+        answer && !truncated
+    }
+
+    /// Reuses the memoized evaluation of `key` read at `depth` (WP-5059 r3),
+    /// taking its graph into the open outermost one's: the answer, or
+    /// `None` when there is no entry or only a lower bound that does not
+    /// prove the outermost one exhausted.
+    fn reuse_trait_init(&mut self, key: TraitInitKey, depth: u32) -> Option<bool> {
+        let serial = self.key_scopes.trait_init_outer.serial;
+        let free = TraitInitKey { holder: None, ..key };
+        let memo = &self.key_scopes.trait_init_memo;
+        let found = [key, free]
+            .into_iter()
+            .find(|k| memo.get(k).is_some_and(|m| m.outer.is_none_or(|o| o == serial)))?;
+        let m = &memo[&found];
+        let (complete, value, height, charge) = (m.complete, m.value, m.height, m.charge);
+        let closure = m.closure.clone();
+        if closure.iter().any(|r| self.key_scopes.trait_init_frames.iter().any(|f| f.var == r.var))
+        {
+            // Its graph reaches a variable being evaluated: a cycle.
+            self.exhaust_trait_init(true);
+            return Some(false);
+        }
+        self.account_trait_init_read(Some(key), depth, height, &closure);
+        if self.key_scopes.trait_init_outer.exhausted {
+            return Some(false);
+        }
+        if !complete {
+            return None;
+        }
+        let m = &self.key_scopes.trait_init_memo[&found];
+        let (delegations, home, attempts) = (m.delegations.clone(), m.home, m.attempts.clone());
+        if let Some(c) = charge {
+            self.replay_reader_charge(c);
+        }
+        if !delegations.is_empty() {
+            let holder = self.extent_holder();
+            for d in delegations {
+                let _ = self.record_delegation_on_holder(holder, d);
+            }
+        }
+        if !attempts.is_empty() {
+            self.replay_trait_init_attempts(home, attempts);
+        }
+        Some(value)
+    }
+
+    /// Takes a read at `depth` whose evaluation reaches `height` levels
+    /// below it and holds `closure` (under the read's holder instance) into
+    /// the open outermost evaluation's graph (WP-5059 r3), exhausting it
+    /// past the cap or the budget.
+    fn account_trait_init_read(
+        &mut self,
+        key: Option<TraitInitKey>,
+        depth: u32,
+        height: u32,
+        closure: &[TraitInitRead],
+    ) {
+        let ks = &mut self.key_scopes;
+        if let Some(parent) = ks.trait_init_frames.last_mut() {
+            parent.deepest = parent.deepest.max(depth + height);
+            match key {
+                Some(k) if parent.key.is_some_and(|p| p.holder == k.holder) => {
+                    parent.closure.push(k.read);
+                    parent.closure.extend_from_slice(closure);
+                    if parent.closure.len() > 4 * TRAIT_INIT_BUDGET {
+                        dedup_trait_init_reads(&mut parent.closure);
+                    }
+                }
+                _ => parent.inner = true,
+            }
+        }
+        let outer = &mut ks.trait_init_outer;
+        match key {
+            Some(k) => {
+                let _ = outer.visited.entry(k).or_insert(false);
+                for &read in closure {
+                    let _ = outer
+                        .visited
+                        .entry(TraitInitKey { read, holder: k.holder })
+                        .or_insert(false);
+                }
+            }
+            None => outer.unkeyed += 1,
+        }
+        let reads = (outer.visited.len() + outer.unkeyed).saturating_sub(1);
+        if depth + height >= TRAIT_INIT_REEVAL_CAP || reads > TRAIT_INIT_BUDGET {
+            self.exhaust_trait_init(false);
+        }
+    }
+
+    /// Exhausts the open outermost trait-form re-evaluation (WP-5059 r3):
+    /// every open one is cut; `cycle`: by a cycle, so none is memoized.
+    fn exhaust_trait_init(&mut self, cycle: bool) {
+        self.key_scopes.trait_init_outer.exhausted = true;
+        for f in &mut self.key_scopes.trait_init_frames {
+            f.truncated = true;
+            f.cycle |= cycle;
+        }
+    }
+
+    /// Memoizes the evaluation `frame` of read `key` (WP-5059 r3), which
+    /// kept one generation of the miss sets.
+    fn memoize_trait_init(
+        &mut self,
+        key: TraitInitKey,
+        frame: TraitInitFrame,
+        answer: bool,
+        attempts: AttemptBuf,
+    ) {
+        if frame.cycle {
+            return;
+        }
+        let local = frame.inner || !answer || self.key_scopes.trait_init_ctx != frame.ctx;
+        let mut closure = frame.closure;
+        dedup_trait_init_reads(&mut closure);
+        closure.truncate(TRAIT_INIT_BUDGET + 1);
+        let height = frame.deepest - frame.depth;
+        let home = self.current_noted_home();
+        let free = TraitInitKey { holder: None, ..key };
+        if frame.truncated {
+            if !local {
+                let bound = TraitInitMemo {
+                    outer: None,
+                    complete: false,
+                    value: false,
+                    height,
+                    closure,
+                    charge: None,
+                    delegations: Vec::new(),
+                    home: None,
+                    attempts: AttemptBuf::new(),
+                };
+                let _ = self.key_scopes.trait_init_memo.insert(free, bound);
+            }
+            return;
+        }
+        let charge = frame.charge.or_else(|| {
+            (!frame.flag && self.trait_init_reader_state().0).then_some(ReaderCharge::Silent)
+        });
+        if !local && charge.is_some() && attempts.iter().all(|a| Some(a.home) == home) {
+            let delegations = self.trait_init_reader_delegations(frame.delegations);
+            let charged = TraitInitMemo {
+                outer: None,
+                complete: true,
+                value: answer,
+                height,
+                closure: closure.clone(),
+                charge,
+                delegations,
+                home,
+                attempts: attempts.clone(),
+            };
+            let _ = self.key_scopes.trait_init_memo.insert(free, charged);
+        }
+        let serial = self.key_scopes.trait_init_outer.serial;
+        let own = TraitInitMemo {
+            outer: local.then_some(serial),
+            complete: true,
+            value: answer,
+            height,
+            closure,
+            charge: None,
+            delegations: Vec::new(),
+            home,
+            attempts,
+        };
+        let _ = self.key_scopes.trait_init_memo.insert(key, own);
+    }
+
+    /// Notes a charge an open trait-form re-evaluation's evaluation raised
+    /// on `holder` (WP-5059 r3): the first one each evaluation read under
+    /// it raised.
+    fn watch_trait_init_charge(&mut self, holder: ExtentHolder, charge: ReaderCharge) {
+        let Some(stamp) = self.holder_stamp(holder) else { return };
+        for f in &mut self.key_scopes.trait_init_frames {
+            if f.charge.is_none() && f.key.is_some_and(|k| k.holder == Some(stamp)) {
+                f.charge = Some(charge);
+            }
+        }
+    }
+
+    /// Charges the innermost holder again as a memoized charged read did
+    /// (WP-5059 r3).
+    fn replay_reader_charge(&mut self, charge: ReaderCharge) {
+        match charge {
+            ReaderCharge::Event(event) => self.note_extent_miss(None, event),
+            ReaderCharge::Silent => {
+                if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+                    return;
+                }
+                let holder = self.extent_holder();
+                if self.is_no_value_suppressed(holder) {
+                    return;
+                }
+                if !self.key_scopes.trait_init_frames.is_empty() {
+                    self.watch_trait_init_charge(holder, charge);
+                }
+                match holder {
+                    ExtentHolder::Key(id) => {
+                        let s = &mut self.key_scopes.scopes[id.0 as usize];
+                        if s.misses == 0 {
+                            s.misses = 1;
+                        }
+                    }
+                    ExtentHolder::Extent => {
+                        self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary)
+                    }
+                    ExtentHolder::Attempt => {
+                        let in_default = self.in_deduced_default_attempt();
+                        if let Some(a) = self.key_scopes.deduced_default_attempts.last_mut() {
+                            if in_default {
+                                a.missed = true;
+                            } else {
+                                a.signature_missed = true;
+                            }
+                        }
+                    }
+                    ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => {}
+                }
+            }
+        }
+    }
+
+    /// The innermost holder's charge flag (the one a charge now would set)
+    /// and its delegation count (WP-5059 r3).
+    fn trait_init_reader_state(&self) -> (bool, usize) {
+        match self.extent_holder() {
+            ExtentHolder::Key(id) => {
+                let s = &self.key_scopes.scopes[id.0 as usize];
+                (s.misses != 0, s.delegations.len())
+            }
+            ExtentHolder::Extent => (self.key_scopes.extents.last().is_some_and(|e| e.missed), 0),
+            ExtentHolder::Attempt => {
+                let in_default = self.in_deduced_default_attempt();
+                self.key_scopes.deduced_default_attempts.last().map_or((false, 0), |a| {
+                    (if in_default { a.missed } else { a.signature_missed }, a.delegations.len())
+                })
+            }
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => (false, 0),
+        }
+    }
+
+    /// The delegations the innermost holder recorded since it had `since`
+    /// (WP-5059 r3).
+    fn trait_init_reader_delegations(&self, since: usize) -> Vec<SubstDelegation> {
+        let list = match self.extent_holder() {
+            ExtentHolder::Key(id) => &self.key_scopes.scopes[id.0 as usize].delegations,
+            ExtentHolder::Attempt => match self.key_scopes.deduced_default_attempts.last() {
+                Some(a) => &a.delegations,
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        list.get(since..).map(<[_]>::to_vec).unwrap_or_default()
     }
 
     /// Replays the selection attempts a memoized trait-form re-evaluation
@@ -5751,20 +6239,31 @@ impl Sema<'_, '_> {
         self.propagate_selection_attempts(out);
     }
 
-    /// The reader a nested trait-form re-evaluation of `var` would be
-    /// memoized for (WP-5059 r2); `None` when no recording holder is open.
-    fn trait_init_reader(&self, var: DeclId) -> Option<TraitInitReader> {
+    /// The read a trait-form re-evaluation of `var` would be memoized for
+    /// (WP-5059 r2, r3); `None` when no recording holder is open.
+    fn trait_init_key(&self, var: DeclId) -> Option<TraitInitKey> {
         let holder = self.extent_holder();
-        Some(TraitInitReader {
-            var,
-            holder: self.holder_stamp(holder)?,
-            charges: ReaderCharges {
-                recording: self.extent_events_recorded(),
-                no_value: self.is_no_value_suppressed(holder),
-                unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
-            },
-            exempt_home: self.current_noted_home().is_none(),
-        })
+        let stamp = self.holder_stamp(holder)?;
+        let kind = match holder {
+            ExtentHolder::Key(id) => ReaderKind::Key(self.key_scopes.scopes[id.0 as usize].kind),
+            ExtentHolder::Extent => ReaderKind::Extent,
+            ExtentHolder::Attempt => ReaderKind::Attempt(self.in_deduced_default_attempt()),
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => return None,
+        };
+        let home = match self.current_noted_home() {
+            None => HomeClass::Exempt,
+            Some(NotedHome::Unit) => HomeClass::Unit,
+            Some(NotedHome::Key { .. }) => HomeClass::Key,
+            Some(NotedHome::Entity { entity, synth_class }) => {
+                HomeClass::Entity { entity, synth_class }
+            }
+        };
+        let charges = ReaderCharges {
+            recording: self.extent_events_recorded(),
+            no_value: self.is_no_value_suppressed(holder),
+            unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
+        };
+        Some(TraitInitKey { read: TraitInitRead { var, kind, charges, home }, holder: Some(stamp) })
     }
 
     /// The trait, concrete operands, location and value of variable
