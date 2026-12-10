@@ -36975,6 +36975,37 @@ const WP5055_DECL_CHARGED: [&str; 18] = [
     "alias:NtDef<LE>",
     "alias:TC<LN>",
 ];
+/// r3 F6 / F7: a placeholder member's inline body and a member alias
+/// template's class.
+const WP5055_DECL_CHARGED_R3: [&str; 11] = [
+    "alias:Conv<DC, Meta>",
+    "alias:Ret<DR>",
+    "alias:Ret<DD2>",
+    "alias:Ret<DTA>",
+    "alias:AdlH<HF>",
+    "alias:RetG<DTm>",
+    "alias:Ret<IN2>",
+    "alias:Ret<LD>",
+    "alias:mty<int>",
+    "alias:MAT<MA>",
+    "alias:mdty<int>",
+];
+const WP5055_DECL_COMPLETE_R3: [&str; 14] = [
+    "alias:Conv<DCC, Meta>",
+    "alias:Ret<DRC>",
+    "alias:Ret<DD2C>",
+    "alias:Ret<DTAC>",
+    "alias:AdlH<HFC>",
+    "alias:RetG<DTmC>",
+    "alias:Ret<IN2C>",
+    "alias:Ret<LDC>",
+    "alias:mtyc<int>",
+    "alias:MATC<MAC>",
+    "alias:mdtyc<int>",
+    "alias:Ret<DN>",
+    "alias:Ret<DTN>",
+    "alias:Ret<DLm>",
+];
 const WP5055_DECL_COMPLETE: [&str; 19] = [
     "alias:Ctor<T6C, Src2>",
     "alias:Conv<S5C, Meta>",
@@ -37001,6 +37032,12 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
 /// base query, WP-5058).
 const WP5055_DECL_GAPS: [&str; 4] =
     ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
+/// r3 known gaps: an out-of-line placeholder member and a namespace-scope
+/// alias template (namespace-scope declarations); a class template's
+/// non-dependent member alias template and member typedef (read at the
+/// template's definition).
+const WP5055_DECL_GAPS_R3: [&str; 4] =
+    ["alias:Ret<DS>", "alias:NG<int>", "alias:mtq<int>", "alias:MemT<MX<int>>"];
 
 /// The account of the key over the namespace-scope lambda's closure type
 /// (a known gap), whose label spells the closure.
@@ -37018,16 +37055,23 @@ fn wp5055_lambda_gap(accounts: &std::collections::BTreeMap<String, Option<u16>>)
 /// every key reading the class, trait or not; the same shapes over clean
 /// classes and an inline member body stay complete; the known gaps read
 /// `unaccounted=0`. At both compat levels, under the verifier and the
-/// read-set audit.
+/// read-set audit. r3: the inline body of a member with a placeholder
+/// return type replays under the class's extent (F6) and a member alias
+/// template's key consults its class (F7).
 #[test]
 fn wp5055_class_declaration_extents_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
-        for label in WP5055_DECL_CHARGED {
-            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        for label in WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3) {
+            assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in WP5055_DECL_COMPLETE.iter().chain(&WP5055_DECL_GAPS) {
+        for label in WP5055_DECL_COMPLETE
+            .iter()
+            .chain(&WP5055_DECL_COMPLETE_R3)
+            .chain(&WP5055_DECL_GAPS)
+            .chain(&WP5055_DECL_GAPS_R3)
+        {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
         assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "compat {compat}:\n{dump}");
@@ -37038,9 +37082,10 @@ fn wp5055_class_declaration_extents_charge() {
 /// `sizeof(int)` and over `sizeof(long)`, the converting-constructor
 /// parameter (`T6`, and `T7<long>`), the conversion result (`S5`), the field
 /// (`S8`), the member return type read by a non-trait key (`Ret<S5b>`), the
-/// static member and the nested class forms flip their values (clang 19's
-/// and 22's, checked by the static assertions) and charge both ways; so do
-/// the known gaps' values, which stay complete.
+/// static member and the nested class forms, and the r3 placeholder-body and
+/// member-alias-template forms flip their values (clang 19's and 22's,
+/// checked by the static assertions) and charge both ways; so do the known
+/// gaps' values, which stay complete.
 #[test]
 fn wp5055_class_declaration_extents_value_flip_twins() {
     use std::fmt::Write as _;
@@ -37070,24 +37115,112 @@ static_assert(cs1::value && __is_same(cn1, Meta) && __is_same(cn2, Meta));
 static_assert(__is_same(g1, Meta) == {yes} && __is_same(g2, Meta) == {yes});
 static_assert(__is_same(g3, Meta) == {yes});
 static_assert(g4::value == ({yes} ? 1 : 2) && g5::value == ({yes} ? 1 : 2));
+static_assert(q1::value == {yes} && __is_same(q2, Meta) == {yes} && __is_same(q3, Meta) == {yes});
+static_assert(__is_same(q4, Meta) == {yes} && __is_same(q5, Meta) == {yes});
+static_assert(__is_same(q6, Meta) == {yes} && __is_same(q7, Meta) == {yes});
+static_assert(__is_same(q8, Meta) == {yes} && __is_same(q9, Meta) == {yes});
+static_assert(__is_same(q10, Meta) == {yes} && __is_same(q11, Meta) == {yes});
+static_assert(cq1::value && __is_same(cq2, Meta) && __is_same(cq3, Meta) && __is_same(cq4, Meta));
+static_assert(__is_same(cq5, Meta) && __is_same(cq6, Meta) && __is_same(cq7, Meta));
+static_assert(__is_same(cq8, Meta) && __is_same(cq9, Meta) && __is_same(cq10, Meta));
+static_assert(__is_same(cq11, Meta) && __is_same(cq12, Meta) && __is_same(cq13, Meta));
+static_assert(__is_same(gq1, Meta) == {yes} && __is_same(gq2, Meta) == {yes});
+static_assert(__is_same(gq3, Meta) == {yes} && __is_same(gq4, Meta) == {yes});
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
-            for label in flips {
+            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3) {
                 assert_eq!(
-                    accounts.get(label),
+                    accounts.get(*label),
                     Some(&Some(1)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5055_DECL_GAPS {
+            for label in WP5055_DECL_GAPS.iter().chain(&WP5055_DECL_GAPS_R3) {
                 assert_eq!(
-                    accounts.get(label),
+                    accounts.get(*label),
                     Some(&Some(0)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "sizeof({size}) compat {compat}");
+        }
+    }
+}
+
+/// WP-5055 r3 F6: the extent re-opened for a placeholder member's body is
+/// ended whatever the body does: a deduction that fails (recursion, an
+/// undeclared name, a braced list, conflicting returns), a body cut short,
+/// and a nested class left open inside it. The verifier reports no extent
+/// open at the end of the unit and the keys that follow keep their
+/// accounts.
+#[test]
+fn wp5055_ill_formed_placeholder_body_keeps_the_extent_stack_balanced() {
+    let head = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Src2 {};
+template <class T> struct Tr { using type = typename Pick<noexcept(W<T>()), Src2, int>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Src2, int>::type; };
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+";
+    let tail = "\
+struct T6C { T6C(TrC<long>::type); };
+using c6 = Ctor<T6C, Src2>;
+struct T6 { T6(Tr<long>::type); };
+using u6 = Ctor<T6, Src2>;
+";
+    let bodies = [
+        "struct B { auto f() { return f(); } };\n",
+        "struct B { auto f() { return Undecl{}; } };\n",
+        "struct B { auto f() { return {1}; } };\n",
+        "struct B { auto f() { if (true) return 1; return 1.0; } };\n",
+        "struct B { auto f() { return Tr<long>::type{} } };\n",
+        "struct B { auto f() { return (Tr<long>::type{}; } };\n",
+        "struct B { auto f() { struct { auto g() { return Tr<long>::type{};\n",
+        "struct B { auto f() { return Tr<long>::type{}; } auto g() { return f( } };\n",
+    ];
+    for body in bodies {
+        let src = format!("{head}{body}{tail}");
+        for compat in [19, 22] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs: true,
+                clang_compat: compat,
+                std: kiln_lex::Std::Cxx20,
+                ..ParseOptions::default()
+            };
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("bad.cpp", src.clone()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            drop(engine);
+            let diags = sink.take();
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(!diags.is_empty(), "{body:?} compat {compat}: ill-formed");
+            let verify: Vec<_> = diags
+                .iter()
+                .filter(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+                .collect();
+            assert!(verify.is_empty(), "{body:?} compat {compat}: {verify:?}\n{dump}");
+            let account = |ty: &str| {
+                dump.lines()
+                    .find(|l| {
+                        l.starts_with("keys  key=alias:Ctor@")
+                            && l.contains(&format!("{ty}, Src2> rows="))
+                    })
+                    .and_then(|l| l.rsplit_once(" unaccounted="))
+                    .map(|(_, a)| a.to_owned())
+            };
+            assert_eq!(account("T6").as_deref(), Some("1"), "{body:?} {compat}:\n{dump}");
+            assert_eq!(account("T6C").as_deref(), Some("0"), "{body:?} {compat}:\n{dump}");
         }
     }
 }
