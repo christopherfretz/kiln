@@ -188,10 +188,12 @@ fn expr_init_delayed_access_lambda_requires_deprecation_order() {
 
 /// [class.local], [class.access]/7 (GNU statement expressions): a local
 /// declaration inside a statement expression in a local class's default member
-/// initializer (parented to the enclosing function by `block_decl_ctx`) keeps
-/// the local class's access context when flushing delayed initializer and
-/// decl-specifier access checks, while still rejecting private members of
-/// unrelated classes (and preserving arity-before-access ordering).
+/// initializer, member default argument, nested class default member
+/// initializer, or nested statement expression (parented to the enclosing
+/// function by `block_decl_ctx`) keeps the local class's access context when
+/// flushing delayed initializer and decl-specifier access checks, while still
+/// rejecting private members of unrelated classes (and preserving
+/// arity-before-access ordering).
 #[test]
 fn expr_stmt_expr_local_in_default_member_init_keeps_class_access() {
     let p = parse(
@@ -204,8 +206,11 @@ fn expr_stmt_expr_local_in_default_member_init_keeps_class_access() {
            public:\n\
              int f1 = ({ int tf = p + sp() + PN{}.v; tf; });\n\
              int f2 = ({ PN pn = PN{}; using A = PN; A a{}; pn.v + a.v; });\n\
+             int m(int a = ({ PN y{6}; int t = sp() + y.v; t; })) { return a; }\n\
+             struct M { int g = ({ PN y{6}; int z = sp(); y.v + z; }); };\n\
+             int f4 = ({ int o = ({ PN w{6}; int u = sp(); w.v + u; }); o; });\n\
            };\n\
-           return L{}.f1 + L{}.f2;\n\
+           return L{}.f1 + L{}.f2 + L{}.m() + L::M{}.g + L{}.f4;\n\
          }\n\
          template <class T> T in_template() {\n\
            struct L {\n\
@@ -215,8 +220,12 @@ fn expr_stmt_expr_local_in_default_member_init_keeps_class_access() {
              struct PN { T v = 6; };\n\
            public:\n\
              T f1 = ({ PN x{}; T tf = p + sp() + x.v; tf; });\n\
+             T m(T a = ({ PN y{6}; T t = sp() + y.v; t; })) { return a; }\n\
+             struct M { T g = ({ PN y{6}; T z = sp(); y.v + z; }); };\n\
+             T f4 = ({ T o = ({ PN w{6}; T u = sp(); w.v + u; }); o; });\n\
            };\n\
-           return L{}.f1;\n\
+           typename L::M lm;\n\
+           return L{}.f1 + L{}.m() + lm.g + L{}.f4;\n\
          }\n\
          int inst() { return in_template<int>(); }",
     );
