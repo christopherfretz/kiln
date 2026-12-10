@@ -6889,7 +6889,7 @@ field `Ast::written_refs`. Built in stages:
 |---|---|---|
 | `range` | `Span` (8) | the name as written: `lo` the start of its first token, `hi` the end of its last token, as kiln token locations (macro provenance intact, §18.5). The name only: `a::b::f` is three entries. An operator-function-id (`operator==`, `operator""_x`, `operator new[]`) is one entry over all its tokens; a destructor name `~T` has the range of `T`; an operator use is its operator token (`[` or `(` of a subscript or call, the closing token in the leads, §18.11.2) and a ud-suffix the suffix within its literal token (§18.13) |
 | `entity` | `Option<DeclId>` (4) | the declaration the name denotes after resolution: for an overloaded name, the function overload resolution selected (a function template specialization when it selected one); through a using-shadow, the underlying declaration. `None` for a dependent name in a template pattern and for a name whose resolution failed (flags tell which) |
-| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (and the base class whose injected-class-name lookup found, below): the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty. A name class-scope lookup found as the injected-class-name of a base class or base specialization ([class.pre]/2, [temp.local]/1; `how` is `Injected`, §18.7.2) records that base in `found` (WP-5069): kiln has no declaration for an injected-class-name apart from its class, so `found` is the base class, also when it is the entity (`friend TO;`, the class-key friends `friend class TO;` and `friend class D::TO;` whose lookup searches only class scopes ([dcl.type.elab]/4), `using TO::f;`, `TO *p;`, `TO::f()`, `TO()` as a mem-initializer-id or a base-specifier, `D::TO` qualified by the derived class, in a class derived from `TO<D, short>`: entity and `found` both `TO<D, short>`), and the specialization, never the template, when the name is used as the template name (`TO<int, int>`, `friend class TO<int, int>;`: entity the template `TO`, `found` `TO<D, short>`; with two base specializations of the template, [temp.local]/4, the first base lookup found). A class's own injected-class-name, a name a member hides, and a dependent base (not searched) record none (tests: `tests/conformance/written_refs/injected-base-found.cpp`, `crates/kiln_parse/tests/written_refs.rs` `base_injected_class_name_records_the_base_as_found`, `crates/kiln_driver/tests/written_refs_carry.rs` `base_injected_class_name_found_round_trips_through_pch` and `..._through_module_image`) |
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
@@ -8070,8 +8070,11 @@ The rule, per role that stages 1 and 2 fill:
   `Unqualified` or `Qualified`, `Injected` when what was found is the
   injected-class-name of the class whose scope the walk stopped in or of
   one of its bases (`S` inside `S`'s members, `S<T>` inside the class
-  template `S`, `B` inside a class derived from `B`), or, after a
-  qualifier naming class `C`, `C` itself or a base of `C`. A
+  template `S`, `B` inside a class derived from `B`, `TO<int, int>`
+  inside a class derived from `TO<C, short>`, a class-key friend's
+  `friend class B;` or `friend class S;`), or, after a
+  qualifier naming class `C`, `C` itself or a base of `C`. A base's
+  records the base in `found` (§18.2, WP-5069). A
   pseudo-destructor's type name (`p->~T()`) is looked up as a type
   ([expr.prim.id.dtor]): `Unqualified` or `Qualified`.
 - **`Base`**: the type-only lookup of [class.derived.general]/2 from the
@@ -9641,8 +9644,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `WrittenRefs::designator_at(loc)` (registered at parse time by
   `defer_designator` and repopulated on BMI declaration-image import in
   `bmi_image/refs.rs` for imported `REF_DEPENDENT` `Designator` entries,
-  without a `PatternNode` variant). During instantiation
-  (`!inst.stack.is_empty()` and `key_scopes.image_builds == 0`),
+  without a `PatternNode` variant; a declaration image's importer
+  repopulates them before it makes the unit's specializations again,
+  spec/modules.md §11.11, WP-5044). During instantiation
+  (`!inst.stack.is_empty()`, also while an image is built),
   `init.rs` calls `resolve_written_designator` (`written_refs.rs`),
   which delegates to `note_written_spec_designator` (`written_specs.rs`)
   only when `direct` is true so an anonymous union/struct member path
@@ -10124,7 +10129,12 @@ names to be carried.
   fails the image, and the importer replays the unit: correctness
   first. A per-specialization row whose specialization or entity is
   not a record is left out (the importer makes the row again when it
-  instantiates that specialization). A unit whose own table has
+  instantiates that specialization). That holds for the instantiations
+  the importer makes after it has built the image's records; the ones
+  it makes while it builds them are of section initializers (their
+  rows a carried row shadows are dropped, WP-5042) or the unit makes
+  no image (a static data member initializer the image carries in its
+  bodies, spec/modules.md §11.11, WP-5041). A unit whose own table has
   unrecorded rows (§18.10.3) fails the image too.
 - **Imported, recording on: merged.** The importer appends the unit's
   entries to its own main table when it builds the unit's records, in
@@ -13278,8 +13288,6 @@ Over-reporting is acceptable; under-reporting is a defect.
   follows its instantiated initializers for dependent default member
   initializers. The evaluated construction counts one miss even if several
   subobject initializations need dependent lookup (WP-4647).
-  Transitive dependence through non-templated callee code, virtual
-  dispatch, or a function pointer is outside this check (WP-4641).
   The walk does not enter the operand of an unevaluated operand form,
   so such a form charges by default-deny (WP-5018): a `noexcept`
   expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
@@ -13319,15 +13327,33 @@ Over-reporting is acceptable; under-reporting is a defect.
   evaluations, so no other key holds that evidence. This applies to
   every key kind with a constant-evaluation account (Alias included),
   and through nested deductions (a call in the callee's signature).
-  The specialization keeps the answer (`fn_spec_eval_miss`, recorded
-  whenever its signature is substituted with keys on and carried in PCH
-  snapshots), so a deduction that finds it already formed, or memoized
-  as failed, charges exactly as the first did. An evaluation inside another key's scope reached
-  from the signature belongs to that key. Not yet charged to the key
-  (WP-5026): a class template's static member (or another class
-  instantiation) reached from a deduced callee's signature, a callee
-  body's return-type deduction, and a constexpr function's default
-  argument.
+  The specialization keeps the answer (`extent_miss`, recorded whenever an
+  entity extent raises a charge with keys on and carried in PCH snapshots and
+  module declaration images), so a deduction or completion request that finds
+  it already formed, or memoized as failed, charges exactly as the first did.
+  **Extents.** The computation of a key's value is accounted by extent (WP-5026;
+  `docs/design/wp-5026-extent-accounting.md`). An extent is a key scope, an entity
+  extent (the completion of a class specialization: partial selection, base clause and member declarations;
+  the declaration of a function or variable specialization) or an on-demand part (a function body and a
+  return type deduced from it, an exception specification, a default argument, a default member initializer,
+  a variable initializer and a type deduced from it, a member enumeration's definition). A charge belongs to
+  the innermost open extent; no instantiation frame ends the search for it. A key scope records it in its
+  account. An entity extent records it in a summary kept with the entity, and every substitution that
+  reaches the entity, at its first instantiation or later, is charged once while the summary is set. An
+  on-demand part is charged to whatever reaches it, at every reach, unless its pattern is proved independent
+  of template arguments or it has a committed key of its own that the reacher records as a delegation;
+  charges inside it are not attributed again. A variable's initializer is proved only if the variable's
+  declared type in its pattern is not dependent either: the value of an object of a dependent type also
+  comes from its class's default member initializers, selected constructor and (for a polymorphic class
+  template specialization) overriders, and from a conversion function, which are proved only by the same
+  rules, part by part. A scope that closes without a key after it recorded a charge
+  charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
+  every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
+  selection only if every attempt key, accepted or failed, exists with account zero, for a variable
+  template specialization as for a class specialization (an Alias key records an attempt edge to each
+  attempt key instead, WP-4649). In a constant evaluation
+  every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
+  static assertion computes no value and raises no charge.
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,
@@ -13543,7 +13569,32 @@ not an unsupported lookup: the failure was recorded at the inner entry, so the
 attempt keeps its scope and commits the same key as the unqualified spelling
 (WP-4979, WP-5007). A dependent field designator that fails in SFINAE
 (a non-aggregate, or no such field) records an unresolved designator row in
-the attempt's key rather than poisoning it. A failed `Deduction` or
+the attempt's key rather than poisoning it. A pseudo-destructor whose
+rebuild fails in SFINAE after every name in it resolved (the destroyed and
+any first type-name bound at the definition or substituted, no late `~Q`
+looked up in the object's class, and no `operator->` applied to a class
+object: `dv<int &>().~X()`, or `dv<T &>().~T()` with `T` = `int &`) failed a
+type or destructor check, not a lookup: outside a requirement the attempt
+commits its `Failed` key with the diagnostic as its reason and no failing
+entry, as for a deleted destructor. A failure in a pseudo-destructor's object
+expression is accounted by that expression's own sites, as for any member
+access (WP-5029). Through the builtin `->` on a pointer
+(`dv<T *>()->~X()` with `T` = `int`), or through `->` on a class object whose
+`operator->` lookup fails (`dv<T &>()->~X()` with `T` a class with no
+`operator->`, or whose `operator->` returns another class without `operator->`,
+is deleted, or is circular; WP-5030), the `Failed` key is committed when the
+expression carries its dependent `operator '->'` pattern node and stays
+charged: no `->` row is recorded on the error expression, so the key holds
+`->` as unaccounted and keeps its `discarded-no-key` spec-miss (when the
+`operator->` chain selects concrete `operator->` calls before a later type or
+access check fails, those `operator->` rows are recorded and the `Failed` key
+is complete). A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object
+(`dv<T &>().~Q()` with `T` = `int`, WP-5030) reads no class and commits a
+complete `Failed` key with an `(unresolved)` row for `Q` (on a class object,
+including an incomplete class, `naming=<class>` is recorded via
+`has_unresolved_expr_evidence`). Any pseudo-destructor failure inside a
+`requires`-expression requirement (or on a still-dependent object or without
+its pattern node) still poisons the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key

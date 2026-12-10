@@ -1913,7 +1913,22 @@ impl Sema<'_, '_> {
         if self.ast.spec_info(spec).is_none() {
             return self.instantiate_member_class(spec, poi);
         }
-        let Some((tmpl, mut args)) = self.spec_args(spec) else { return false };
+        let Some((tmpl, args)) = self.spec_args(spec) else { return false };
+        let extent = self.begin_extent(spec);
+        let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
+        self.end_extent(extent, Some(spec));
+        ok
+    }
+
+    fn instantiate_class_spec_extent(
+        &mut self,
+        spec: DeclId,
+        tmpl: DeclId,
+        mut args: MultiLevelArgs,
+        poi: Loc,
+        diagnose: bool,
+        implicit: bool,
+    ) -> bool {
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
         let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
             self.link_completion(spec, None);
@@ -1950,6 +1965,11 @@ impl Sema<'_, '_> {
         }
         let was_undeclared =
             self.ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::Undeclared);
+        let had_plain_avail = self.clang_compat >= 22
+            && implicit
+            && was_undeclared
+            && (self.own_avail(spec, kiln_ast::attr::AttrKind::DEPRECATED).is_some()
+                || self.own_avail(spec, kiln_ast::attr::AttrKind::UNAVAILABLE).is_some());
         if let Some((i, _)) = self.ast.spec_info(spec) {
             let from_args = matched.map(|m| m.args);
             self.ast.templates.update_spec(i, |s| {
@@ -1978,6 +1998,9 @@ impl Sema<'_, '_> {
                 self.builder().relocate_spec(spec, at);
             }
         }
+        if matched.is_none() {
+            self.inherit_primary_avail_attrs(spec, tmpl);
+        }
         // The primary's attributes are instantiated onto the
         // specialization (clang `InstantiateClass` `InstantiateAttrs`):
         // from here it prints by its `preferred_name` typedef.
@@ -2004,10 +2027,52 @@ impl Sema<'_, '_> {
             return false;
         }
         let defined = self.ast.definition(spec).is_some();
-        if defined && implicit && was_undeclared {
+        if defined && implicit && was_undeclared && !had_plain_avail {
             self.diagnose_instantiated_availability(spec, poi);
         }
         defined
+    }
+
+    /// Preserves `deprecated`/`unavailable` from `tmpl`'s primary template
+    /// redeclaration chain onto `spec` (clang `CheckTemplateIdType`
+    /// `InstantiateAttrsForDecl` for an undeclared specialization, and
+    /// `InstantiateClass` when instantiating from the primary template), so a
+    /// forward-declared deprecated primary keeps its attribute on `spec`.
+    pub(crate) fn inherit_primary_avail_attrs(&mut self, spec: DeclId, tmpl: DeclId) {
+        let Some(primary_pat) = self.pattern_of(tmpl) else { return };
+        let latest_pat = self.ast.latest(primary_pat);
+        let mut inherited = Vec::new();
+        for kind in [kiln_ast::attr::AttrKind::DEPRECATED, kiln_ast::attr::AttrKind::UNAVAILABLE] {
+            if self.find_attr(self.ast.latest(spec), kind).is_none()
+                && let Some(a) = self.find_attr(latest_pat, kind)
+            {
+                let node = *self.ast.attrs.get(a);
+                inherited.push(self.ast.attrs.push(node));
+            }
+        }
+        if !inherited.is_empty() {
+            self.builder().append_attrs(spec, &inherited);
+        }
+    }
+
+    /// Drops `deprecated`/`unavailable` attributes inherited onto `spec` while
+    /// it was `SpecKind::Undeclared`, before turning it into an explicit
+    /// specialization (which carries only its own class-head attributes).
+    pub(crate) fn drop_inherited_avail_attrs(&mut self, spec: DeclId) {
+        let inherited: Vec<kiln_ast::AttrId> = self
+            .ast
+            .lists
+            .iter::<kiln_ast::AttrId>(self.ast.attrs.of_decl(spec))
+            .filter(|&a| {
+                matches!(
+                    self.ast.attrs.get(a).kind,
+                    kiln_ast::attr::AttrKind::DEPRECATED | kiln_ast::attr::AttrKind::UNAVAILABLE
+                )
+            })
+            .collect();
+        for a in inherited {
+            self.builder().remove_attr(spec, a);
+        }
     }
 
     /// The member function templates of class template specialization
@@ -2085,12 +2150,14 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::MemberClass, r, pattern, poi) {
             return false;
         }
+        let extent = self.begin_extent(r);
         let unit = self.sess_unit_begin();
         let parent = self.ast.decls.get(r).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(parent, |s| s.instantiate_class_body(r, def, &args, &outer));
         self.replay_dependent_access(def, r);
         self.sess_window_end(crate::session::Key::Class(first), unit);
         self.pop_inst_frame();
+        self.end_extent(extent, Some(r));
         // As for a specialization: an instantiation that failed leaves
         // the class complete but invalid ([`Sema::instantiation_fails`]).
         self.ast.definition(r).is_some() && !self.ast.decls.get(r).has(DeclFlags::INVALID)
@@ -2495,6 +2562,9 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if self.reach_part_active() && self.var_pattern_deduces_type(v) {
+            self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
+        }
         if self.inst.anon_window.tracking
             && !decl_only
             && (odr || self.might_be_constant_var(v))
@@ -3645,7 +3715,7 @@ impl Substituter<'_, '_, '_> {
             let loc = self.sema.ast.decls.get(def).loc();
             self.sema.act_on_class_final(spec, loc);
         }
-        self.class_attrs(spec, def);
+        self.class_body_attrs(spec, def);
     }
 
     /// Instantiates member `m` of a class template (`templ`; not a local
@@ -3927,7 +3997,10 @@ impl Substituter<'_, '_, '_> {
             Some(TagKind::Union) => TagKeyword::Union,
             _ => TagKeyword::Struct,
         };
-        Ok(self.sema.act_on_tag(kw, Some((name, loc)), None, TagUse::Declaration, 0, None, loc))
+        let r =
+            self.sema.act_on_tag(kw, Some((name, loc)), None, TagUse::Declaration, 0, None, loc);
+        self.member_class_decl_attrs(r, m);
+        Ok(r)
     }
 
     /// A class-scope using-declaration of the pattern (`using B<T>::f;`,

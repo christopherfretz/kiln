@@ -387,13 +387,18 @@ the target:
    recovered value. clang recovers it as `unsigned long long` 0.
 3. Implicit-conversion warnings (`impcast.rs`, clang
    `CheckImplicitConversion`) cover `-Wliteral-conversion` (floating
-   constants) and, since WP-217, `-Wconstant-conversion` (on by default,
+   constants: value-changing conversions print the target through
+   `TypeContext::unqualified`, peeling qualifier-carrying sugar while
+   keeping unqualified sugar as clang's `DiagnoseFloatingImpCast` does,
+   whereas out-of-range conversions keep qualifiers and sugar; WP-4978)
+   and, since WP-217, `-Wconstant-conversion` (on by default,
    `implicit conversion from 'int' to 'const signed char' changes value
    from 300 to 44`): an integral constant whose value needs more bits
    than the target (significant bits when negative, active bits
    otherwise), or a non-negative signed value of exactly the target's
    width that becomes negative unless spelled as a hex, octal or binary
-   literal. The target type prints with its qualifiers. The second range
+   literal. The target type prints with its qualifiers (including
+   through reference-binding temporaries and ext-vector splats). The second range
    is the context token (an operator), measured as a whole punctuator
    (`&&` underlines two columns; `>>` is measured as `>`, the half a
    template argument list may close with; WP-410). Not for a `bool`

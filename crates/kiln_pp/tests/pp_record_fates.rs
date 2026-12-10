@@ -766,10 +766,9 @@ OUTER(a) OUTER(a,) OUTER(a, ns::b) WRAP(F(a)) WRAP(F(a, b))
 }
 
 /// PCH snapshot round-trip with `__VA_OPT__` and `#__VA_OPT__(... ## ...)`:
-/// macros defined in the prefix keep exact fates for every consumer expansion
-/// (0 mismatches; unexpanded-in-prefix macros have 0 unrecorded), while a
-/// prefix expansion's uncarried `__VA_OPT__` outcome degrades cleanly to
-/// `Unrecorded`.
+/// macros defined in the prefix keep exact fates for every expansion, the
+/// prefix's included (0 mismatches, 0 unrecorded: a prefix expansion's
+/// `__VA_OPT__` outcome is carried with the fate logs, WP-5043).
 #[test]
 fn va_opt_pch_snapshot_round_trip() {
     let prefix = "\
@@ -831,15 +830,15 @@ F(p)
     let rec2 = pp2.record().unwrap();
 
     let c = rec2.check_fates(&sm2, &seen2);
-    assert!(c.mismatches.is_empty(), "{c:?}");
+    assert!(c.mismatches.is_empty() && c.unrecorded == 0, "{c:?}");
 
     let pf_sm = Sm { sm: &sm2, main: pf1 };
     let mf_sm = Sm { sm: &sm2, main: mf2 };
 
-    // `F`'s `,` has 1 prefix expansion (`Unrecorded` because `FateLog` is not
-    // carried in a snapshot) followed by 3 exact consumer expansions.
+    // `F`'s `,` has 1 prefix expansion (exact: the `FateLog` is carried with
+    // the record, WP-5043) followed by 3 exact consumer expansions.
     let comma = fates(&sm2, rec2, at(&pf_sm, prefix, ",)", 0));
-    assert_eq!(kinds(&comma), ["unrecorded", "dropped", "dropped", "delivered"], "{comma:?}");
+    assert_eq!(kinds(&comma), ["dropped", "dropped", "dropped", "delivered"], "{comma:?}");
 
     // `SP` was not expanded in the prefix: its consumer expansion `SP(X)` is
     // completely exact (0 `Unrecorded`).

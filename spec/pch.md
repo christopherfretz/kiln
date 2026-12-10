@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 303)
+u32 FORMAT_VERSION                      little-endian (now 306)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -400,6 +400,9 @@ delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
 `WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
 to `"14"`.
 
+Version 299 (WP-4987) carries `subst_inst_caller_events` in
+`WrittenRefsSection` (spec/ast.md §18.9.3).
+
 Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 template specializations whose substituted signature evaluated an operand
 no written-reference key row records (spec/ast.md §18.14.11); a deduction
@@ -417,6 +420,31 @@ Version 303 (WP-5037) carries `member_default_spec_owners` in
 `WrittenRefsSection` (`(param, owner)` pairs recording the exact
 `written_spec_row()` owner of each deferred member-template NTTP default;
 spec/ast.md §18.11.1, §18.16).
+
+Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+`TemplState::extent_miss` so class, member-class, variable, and function
+specializations carry their entity-extent summary bits across PCH snapshots
+(spec/ast.md §18.14.11).
+
+Version 305 (WP-5034) adds `PpRecord::arg_pos`, the incremental
+argument-position index of `PpRecord::origin`; it is skipped in snapshots
+(rebuilt on the first lookup) and changes only the schema hash.
+
+Version 306 (WP-5043) carries `PpRecord::fates`, the preprocessing
+record's fate logs (delivered runs, the `(` and argument-ending `,` of
+each invocation, `__VA_OPT__` outcomes, directive lines; their index
+stays skipped and is rebuilt on the first query), and
+`PpRecord::restored_why`, the named causes of `RESTORED`: a `Full` record
+carried with the snapshot is complete, its fates, written ranges and
+carried fates answering through the prefix as with the header as
+`-include` (spec/pp.md "Fates", "Carried fates"). Only a recording PCH
+grows: on `<bits/stdc++.h>` (bench/pch `gnu`, `-std=c++26`, release) the
+PCH built with `-fkiln-pp-record` grows from 47,520,169 to 49,928,535
+bytes (+5.07%; its record from 8.84 to 11.25 MB, 60% of the added bytes
+the directive lines), its record's decode by about 1.5 ms within a
+175-260 ms restore, the consumer's peak RSS by about 2%. A PCH built
+without recording writes no record byte and is the same size as before
+(38,677,292 bytes): bench/pch, which does not record, is unchanged.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
@@ -584,7 +612,7 @@ change the state at the end of the prefix:
 | `-fdump-*`, `-fkiln-dump-cfg`, `-fkiln-cfg-stats`, `-fkiln-memory-report`, `-ftime-trace*`, `-fkiln-bmi-image-census*` | reports about the main file's compile |
 | `-fkiln-written-refs` (and the recording part of `-fkiln-dump-written-refs`) | the snapshot carries the written-reference table when the producer recorded it and the consumer reads it when it records; a consumer that records and restores a snapshot without the table lists the prefix as unrecorded (spec/ast.md §18.10.1) |
 | `-fkiln-written-ref-keys` | the snapshot carries the table's substitution keys when the producer recorded them; a consumer that records keys and restores a snapshot made with the table but without keys lists the prefix as `PrefixKeys` (spec/ast.md §18.14.5); a consumer without keys drops them |
-| `-fkiln-pp-record` (and the recording part of `-fkiln-dump-pp-record`) | the snapshot carries the preprocessing record when the producer recorded it (written last, after every root; nothing when off) and the consumer goes on from it when it records; a consumer that records and restores a snapshot without the record is `RESTORED`, with a `-v` note (spec/pp.md "Preprocessing record", stage 4) |
+| `-fkiln-pp-record` (and the recording part of `-fkiln-dump-pp-record`) | the snapshot carries the preprocessing record when the producer recorded it (written last, after every root; nothing when off) and the consumer goes on from it when it records, complete (the fate logs included, version 302); a consumer that records and restores a snapshot without the record is `RESTORED` (cause `not-carried`), with a `-v` note (spec/pp.md "Preprocessing record", stage 4) |
 | `-fkiln-pp-shadow-volatile=`, `-fkiln-pp-shadow-havoc=`, `-fkiln-pp-shadow-params` | shadow preprocessing's tables are not carried (snapshot format 224): a consumer with it on marks its record `SHADOW_INCOMPLETE` after the restore, and the producer's header pass runs without it (spec/pp.md "Shadow preprocessing") |
 | `-fkiln-static-init-facts` | a prefix records no static-initialization facts (spec/ast.md §25.2), so a snapshot holds none whatever the option; a consumer that records them records its own at the end of its unit |
 | `-verify`, `-verify=`, `-verify-ignore-unexpected` | they check the diagnostics the job emits; when a `-verify` consumer restores is in "Consumer" |

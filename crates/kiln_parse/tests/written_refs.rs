@@ -3045,8 +3045,7 @@ fn dependent_construction_misses_are_reachable_from_callers() {
                                 stable += 1;
                                 continue;
                             }
-                            "Nest" => 2,
-                            "Init" | "Body" | "Aggr" | "Dmi" | "Closure" => 1,
+                            "Nest" | "Init" | "Body" | "Aggr" | "Dmi" | "Closure" => 1,
                             _ => continue,
                         };
                         let [edge] = refs.subst_delegations(id) else {
@@ -3286,15 +3285,21 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
-                                if name == "LocalDestructible"
-                                    && key.outcome == SubstOutcome::Unsatisfied
-                                {
+                                if name == "LocalDestructible" {
+                                    // The failed partial's attempt edge, or (WP-5026 r2,
+                                    // H7 for variable templates) the accepted partial's
+                                    // delegation of the clean selection.
                                     let [edge] = refs.subst_delegations(id) else {
-                                        panic!("failed partial edge")
+                                        panic!("partial edge")
                                     };
                                     let child = refs.subst_delegation_key(*edge).unwrap();
                                     assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
-                                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
+                                    let expected = if key.outcome == SubstOutcome::Unsatisfied {
+                                        SubstOutcome::Failed
+                                    } else {
+                                        SubstOutcome::Substituted
+                                    };
+                                    assert_eq!(refs.subst_key(child).outcome, expected);
                                 } else {
                                     assert!(refs.subst_delegations(id).is_empty(), "{name}");
                                 }
@@ -15600,12 +15605,20 @@ static_assert(!CanAdd<legacy::WithAdl>);
     }
 }
 
-/// WP-4704: late unqualified destructor-name failures record `naming` and
-/// `found` for found-but-unusable and ambiguous lookups across `Alias`,
-/// `DefaultArg`, and `PartialMatch` keys, while the fail-closed backstop
-/// poisons pseudo-destructor failures whose row lacks evidence (scalar `~Q()`
-/// or mismatched `~decltype(typename T::D{})()`).
+/// WP-4704, WP-5029, WP-5030 (`[expr.prim.id.dtor]/2`, `[over.ref]/1`): late
+/// unqualified destructor-name failures record `naming` and `found` for
+/// found-but-unusable and ambiguous lookups across `Alias`, `DefaultArg`, and
+/// `PartialMatch` keys; a late `~Q()` on a scalar reads no class and commits a
+/// complete `Failed` key with an `(unresolved)` row for `Q` (WP-5030); a
+/// mismatched `~decltype(typename T::D{})()` resolved every name before its
+/// destructor check failed and commits a complete `Failed` key (WP-5029); and
+/// `->~X()` on a class without `operator->` commits a charged `Failed` key
+/// (`unaccounted > 0`, fail-closed, WP-5030).
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers late ~Q, decltype dtor, arrow dtor, and requires backstops"
+)]
 fn late_unqualified_destructor_failed_evidence_and_backstop() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -15619,6 +15632,8 @@ struct AmbBase1 { using Q = char; };
 struct AmbBase2 { using Q = int; };
 struct AmbBases : AmbBase1, AmbBase2 {};
 struct WrongD { using D = int; };
+struct NoArrow { ~NoArrow(); };
+struct X { ~X(); };
 
 template<class T> using ADtor = decltype((*(T*)0).~Q());
 template<class T, class U = decltype((*(T*)0).~Q())> struct WDtor {};
@@ -15627,16 +15642,22 @@ template<class T> struct PDtor<T, void_t<decltype((*(T*)0).~Q())>> {
   static constexpr bool v = true;
 };
 template<class T> using ADtorDecltype = decltype(((T*)0)->~decltype(typename T::D{})());
+template<class T> using AArrowDtor = decltype((*(T*)0)->~X());
 
 template<class T> concept CADtor = requires { typename ADtor<T>; };
 template<class T> concept CWDtor = requires { typename WDtor<T>; };
 template<class T> concept CPDtor = PDtor<T>::v;
 template<class T> concept CADtorDecltype = requires { typename ADtorDecltype<T>; };
+template<class T> concept CAArrowDtor = requires { typename AArrowDtor<T>; };
+template<class T> concept CReqLate = requires(T &t) { t.~Q(); };
+template<class T> concept CReqArrow = requires(T &t) { t->~X(); };
 
 static_assert(!CADtor<WrongType> && !CWDtor<WrongType> && !CPDtor<WrongType>);
 static_assert(!CADtor<SameBases> && !CADtor<AmbBases>);
 static_assert(!CADtor<int>);
 static_assert(!CADtorDecltype<WrongD>);
+static_assert(!CAArrowDtor<NoArrow>);
+static_assert(!CReqLate<int> && !CReqArrow<NoArrow>);
 ";
 
     let sm = SourceManager::new();
@@ -15661,8 +15682,11 @@ static_assert(!CADtorDecltype<WrongD>);
     let mut wrong_kinds = Vec::new();
     let mut same_bases_ok = false;
     let mut amb_bases_ok = false;
+    let mut scalar_late_ok = false;
     for (kid, k) in refs.subst_keys() {
-        if k.outcome != SubstOutcome::Failed {
+        if k.outcome != SubstOutcome::Failed
+            || matches!(qname(k.template).as_str(), "ADtorDecltype" | "AArrowDtor")
+        {
             continue;
         }
         let rows = refs.subst_rows(kid);
@@ -15674,6 +15698,7 @@ static_assert(!CADtorDecltype<WrongD>);
             (Some("WrongType"), Some("WrongType::Q")) => wrong_kinds.push(k.kind),
             (Some("SameBases"), Some("SameBase1::Q")) => same_bases_ok = true,
             (Some("AmbBases"), None) => amb_bases_ok = true,
+            (None, None) if qname(k.template) == "ADtor" => scalar_late_ok = true,
             other => panic!("unexpected failed key row {other:?} for {kid:?}:\n{dump}"),
         }
     }
@@ -15685,24 +15710,58 @@ static_assert(!CADtorDecltype<WrongD>);
     );
     assert!(same_bases_ok, "missing SameBases failed row with found=SameBase1::Q:\n{dump}");
     assert!(amb_bases_ok, "missing AmbBases failed row with naming=AmbBases:\n{dump}");
+    assert!(scalar_late_ok, "missing ADtor<int> unresolved row without naming:\n{dump}");
 
-    // Fail-closed backstop: ADtor<int> and ADtorDecltype<WrongD> must NOT commit
-    // Failed keys; their caller Satisfaction keys must report unaccounted > 0.
+    // ADtor<int> (a late `~Q` on a scalar) reads no object class and commits a
+    // complete Failed key with its `(unresolved)` row for `Q` (WP-5030).
     assert!(
-        !dump.contains("key=alias:ADtor@11:25<int>"),
-        "ADtor<int> must fail closed (poisoned):\n{dump}"
+        dump.contains("keys  key=alias:ADtor@13:25<int> rows=1 unaccounted=0 failed"),
+        "ADtor<int> must commit a complete Failed key:\n{dump}"
     );
     assert!(
-        !dump.contains("key=alias:ADtorDecltype@17:25<WrongD>"),
-        "ADtorDecltype<WrongD> must fail closed (poisoned):\n{dump}"
+        dump.contains("keys  key=alias:ADtor@13:25<int> fail=sema_dtor_name_undeclared at=13:52"),
+        "ADtor<int> fails at late ~Q:\n{dump}"
     );
     assert!(
-        dump.contains("unaccounted-delegation=alias:ADtor@11:25<int>"),
-        "CADtor<int> must surface unaccounted delegation:\n{dump}"
+        !dump.contains("unaccounted-delegation=alias:ADtor@13:25<int>"),
+        "CADtor<int> must link to the committed ADtor<int> key:\n{dump}"
+    );
+    // ADtorDecltype<WrongD> bound `T::D` and then failed the destructor type
+    // check (`WrongD` is not `int`): a complete Failed key with its `D` row,
+    // which its caller links (WP-5029).
+    assert!(
+        dump.contains("keys  key=alias:ADtorDecltype@19:25<WrongD> rows=1 unaccounted=0 failed"),
+        "ADtorDecltype<WrongD> must commit a complete Failed key:\n{dump}"
     );
     assert!(
-        dump.contains("unaccounted-delegation=alias:ADtorDecltype@17:25<WrongD>"),
-        "CADtorDecltype<WrongD> must surface unaccounted delegation:\n{dump}"
+        dump.contains("keys  key=alias:ADtorDecltype@19:25<WrongD> fail=sema_dtor_type_mismatch"),
+        "ADtorDecltype<WrongD> fails at the destructor type check:\n{dump}"
+    );
+    assert!(
+        !dump.contains("unaccounted-delegation=alias:ADtorDecltype@19:25<WrongD>"),
+        "CADtorDecltype<WrongD> must not charge a committed key:\n{dump}"
+    );
+    // AArrowDtor<NoArrow> (`(*(T*)0)->~X()` on a class with no `operator->`)
+    // has no prior lookup row (only the unrecorded `operator '->'`), so it
+    // commits no key (§18.14.12) and its caller Satisfaction key stays charged
+    // via `unaccounted-delegation` (fail-closed, WP-5030).
+    assert!(
+        dump.contains("keys  key=sat:CAArrowDtor@26:27<NoArrow> rows=0 unaccounted=1 unsatisfied"),
+        "CAArrowDtor<NoArrow> must stay charged:\n{dump}"
+    );
+    assert!(
+        dump.contains("unaccounted-delegation=alias:AArrowDtor@20:25<NoArrow>"),
+        "CAArrowDtor<NoArrow> must surface unaccounted-delegation:\n{dump}"
+    );
+    // Inside a `requires`-expression requirement, both forms still poison their
+    // Satisfaction keys (fail-closed, WP-4254 / WP-5029 / WP-5030).
+    assert!(
+        dump.contains("keys  key=sat:CReqLate@27:27<int> rows=1 unaccounted=1 unsatisfied"),
+        "CReqLate<int> must stay charged:\n{dump}"
+    );
+    assert!(
+        dump.contains("keys  key=sat:CReqArrow@28:27<NoArrow> rows=0 unaccounted=2 unsatisfied"),
+        "CReqArrow<NoArrow> must stay charged:\n{dump}"
     );
 }
 
@@ -36111,9 +36170,10 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                 let name = decl_name(key.template);
                 match key.kind {
                     SubstKind::BaseClause if name.is_some_and(|n| n.starts_with("Use")) => {
+                        let expected = u16::from(name == Some("UseBoundaryTypedef"));
                         assert_eq!(
                             key.unaccounted(),
-                            Some(0),
+                            Some(expected),
                             "controls-and-boundary compat {compat} {name:?}:\n{dump}"
                         );
                         assert!(
@@ -36397,6 +36457,359 @@ static_assert(u_plain<int>::value);
             assert_eq!(u_nsdmi_misses, 2, "compat {compat}:\n{dump}");
             assert_eq!(u_plain_misses, 1, "compat {compat}:\n{dump}");
         });
+    }
+}
+
+/// WP-5026: verifies the three extent-accounting contract invariants:
+/// 1. Every charged key surfaces solely as `SubstKey::unaccounted() == Some(n)`
+///    with `n > 0`, never as `None` or an invalid outcome for its kind.
+/// 2. Charges are deterministic and invariant under root namespace renaming
+///    (identical key count, kinds, outcomes, row counts, accounts, misses,
+///    delegation counts, and `extent_charges`).
+/// 3. Program-level facts are invariant between keys-off and keys-on (dumped
+///    written-reference rows outside `keys ` lines are byte-identical).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks surface, rename invariance, and program invariance"
+)]
+fn wp5026_extent_accounting_surface_rename_and_program_invariance() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+    type Sig = (SubstKind, SubstOutcome, usize, Option<u16>, u16, usize);
+
+    let body = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct S { char a[sizeof(T)]; };
+
+template <class T> auto ret_noexcept(T) { return IC<bool, noexcept(W<T>())>{}; }
+template <class T> struct Holder { static constexpr bool value = noexcept(W<T>()); };
+template <class T> IC<bool, Holder<T>::value> sig_member(T);
+template <class T> constexpr bool fn_def(bool b = noexcept(W<T>())) { return b; }
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, class = void> struct Prov { static constexpr bool v = false; };
+template <class T> struct Prov<T, typename EI<noexcept(W<T>()), void>::type> {
+  static constexpr bool v = true;
+};
+template <class T> struct TdHolder { using type = IC<bool, noexcept(W<T>())>; };
+template <class T> struct Bc : IC<bool, noexcept(W<T>())> {};
+template <class T> struct WithAssert {
+  static_assert(noexcept(W<T>()) || !noexcept(W<T>()));
+  using type = T;
+};
+
+template <class T, bool V = decltype(ret_noexcept(T{}))::value> struct KRet { static constexpr bool value = V; };
+template <class T, bool V = decltype(sig_member(T{}))::value> struct KSig { static constexpr bool value = V; };
+template <class T, bool V = fn_def<T>()> struct KDef { static constexpr bool value = V; };
+template <class T, bool V = Prov<T>::v> struct KPart { static constexpr bool value = V; };
+template <class T> using KClass = typename TdHolder<T>::type;
+template <class T, bool V = Bc<T>::value> struct KBcCtrl { static constexpr bool value = V; };
+template <class T> using KAssertCtrl = typename WithAssert<T>::type;
+
+static_assert(KRet<int>::value && !KRet<long>::value);
+static_assert(KSig<int>::value && !KSig<long>::value);
+static_assert(KDef<int>::value && !KDef<long>::value);
+static_assert(KPart<int>::value && !KPart<long>::value);
+static_assert(KClass<int>::value && !KClass<long>::value);
+static_assert(KBcCtrl<int>::value && !KBcCtrl<long>::value);
+static_assert(__is_same(KAssertCtrl<int>, int) && __is_same(KAssertCtrl<long>, long));
+";
+
+    let outcome_valid_for_kind = |kind: SubstKind, outcome: SubstOutcome| match kind {
+        SubstKind::Satisfaction => {
+            matches!(outcome, SubstOutcome::Substituted | SubstOutcome::Unsatisfied)
+        }
+        SubstKind::Deduction => {
+            matches!(outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        }
+        SubstKind::Alias
+        | SubstKind::DefaultArg
+        | SubstKind::PartialMatch
+        | SubstKind::NttpType => {
+            matches!(outcome, SubstOutcome::Substituted | SubstOutcome::Failed)
+        }
+        SubstKind::BaseClause | SubstKind::VarInit | SubstKind::ConstexprBody => {
+            matches!(outcome, SubstOutcome::Substituted)
+        }
+    };
+
+    let run_ns = |ns: &str, compat: u32| -> (Vec<Sig>, [u64; 8]) {
+        let src = format!("namespace {ns} {{\n{body}}}\n");
+        // Program-level invariance: keys-off and keys-on dumps (excluding `keys ` lines) match.
+        let (_, _, dump_off) = parse_written_refs_checked("rename.cpp", &src, compat, false);
+        let (tu_on, _, dump_on) = parse_written_refs_checked("rename.cpp", &src, compat, true);
+        let strip_keys = |d: &str| -> String {
+            d.lines().filter(|l| !l.starts_with("keys  ")).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(
+            strip_keys(&dump_off),
+            strip_keys(&dump_on),
+            "program-level dump drifted under -fkiln-written-ref-keys ({ns}, compat {compat})"
+        );
+        let refs = &tu_on.ast.written_refs;
+        let mut sigs = Vec::new();
+        let mut saw_charged = 0usize;
+        let mut saw_clean = 0usize;
+        for (id, key) in refs.subst_keys() {
+            assert!(
+                outcome_valid_for_kind(key.kind, key.outcome),
+                "invalid outcome {:?} for kind {:?} ({ns}, compat {compat})",
+                key.outcome,
+                key.kind
+            );
+            let unacc = key.unaccounted();
+            assert!(
+                unacc.is_some(),
+                "charged/complete key must not have account None ({ns}, compat {compat})"
+            );
+            if unacc.unwrap() > 0 {
+                saw_charged += 1;
+            } else {
+                saw_clean += 1;
+            }
+            sigs.push((
+                key.kind,
+                key.outcome,
+                refs.subst_rows(id).len(),
+                unacc,
+                refs.subst_misses(id),
+                refs.subst_delegations(id).len(),
+            ));
+        }
+        assert!(saw_charged >= 12, "expected charged keys, got {saw_charged}");
+        assert!(saw_clean >= 4, "expected clean control keys, got {saw_clean}");
+        (sigs, refs.extent_charges())
+    };
+
+    for compat in [19, 22] {
+        let a = run_ns("ns_alpha", compat);
+        let b = run_ns("ns_omega", compat);
+        assert_eq!(
+            a, b,
+            "extent charges and accounts must be invariant under renaming (compat {compat})"
+        );
+    }
+}
+
+/// WP-5026: deep template recursion (depth 64) and wide fan-out (200 readers
+/// each of a charged class specialization and a clean class specialization)
+/// stay linear and preserve exact accounts on first use and cached reuse.
+#[test]
+fn wp5026_extent_accounting_deep_and_fanout_linear() {
+    use kiln_ast::written_refs::SubstKind;
+    use std::fmt::Write as _;
+
+    let mut src = String::from(
+        "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <int N, class T> struct Deep : Deep<N - 1, T> {};
+template <class T> struct Deep<0, T> { using type = IC<bool, noexcept(W<T>())>; };
+template <int N, class T> struct DeepClean : DeepClean<N - 1, T> {};
+template <class T> struct DeepClean<0, T> { using type = T; };
+
+template <class T> struct SharedCharged { using type = IC<bool, noexcept(W<T>())>; };
+template <class T> struct SharedClean { using type = T *; };
+
+template <class T> using ReadDeep = typename Deep<64, T>::type;
+template <class T> using ReadDeepClean = typename DeepClean<64, T>::type;
+static_assert(ReadDeep<int>::value);
+static_assert(__is_same(ReadDeepClean<int>, int));
+",
+    );
+    for i in 0..200 {
+        let _ =
+            writeln!(src, "template <class T> using FanC{i} = typename SharedCharged<T>::type;");
+        let _ = writeln!(src, "template <class T> using FanP{i} = typename SharedClean<T>::type;");
+        let _ = writeln!(src, "static_assert(FanC{i}<int>::value);");
+        let _ = writeln!(src, "static_assert(__is_same(FanP{i}<int>, int *));");
+    }
+
+    with_keys_in_compat(&src, 22, |ast, _| {
+        let refs = &ast.written_refs;
+        let mut charged_aliases = 0usize;
+        let mut clean_aliases = 0usize;
+        for (_, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias) {
+            let name = ast
+                .decls
+                .get(key.template)
+                .name()
+                .as_ident()
+                .map_or("", |n| ast.symbols().as_str(n));
+            if name.starts_with("FanC") || name == "ReadDeep" {
+                assert_eq!(key.unaccounted(), Some(1), "expected charged alias {name}");
+                charged_aliases += 1;
+            } else if name.starts_with("FanP") || name == "ReadDeepClean" {
+                assert_eq!(key.unaccounted(), Some(0), "expected clean alias {name}");
+                clean_aliases += 1;
+            }
+        }
+        assert_eq!(charged_aliases, 201);
+        assert_eq!(clean_aliases, 201);
+    });
+}
+
+/// WP-5026 (D2, spec/ast.md §18.14.11):
+/// - An entity whose completion evaluates an unkeyed member declaration
+///   (`Unkeyed<int>`) sets its extent summary bit and charges readers
+///   (`ReadUnkeyed<int>`).
+/// - An entity whose only completion evaluation is held by a key of that
+///   entity (`KeyedBase<int>` via `BaseClause`) does not set its extent
+///   summary bit: `base-clause:KeyedBase<int>` holds `unaccounted=1` while
+///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) stays
+///   complete (`unaccounted=0`), and a pure builtin trait (`__is_same`) on
+///   a clean fixed class stays complete (`unaccounted=0`).
+/// - A non-pure builtin type trait (`__is_constructible`) charges
+///   (`unaccounted=1`) on every fixed class (unkeyed, keyed-base, clean
+///   template, and non-template) because `unevaluated_operand_is_proven`
+///   covers only pure structural/qualifier traits.
+#[test]
+fn wp5026_extent_d2_keyed_vs_unkeyed_and_non_pure_builtin_trait() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+
+template <class T> struct Unkeyed {
+  using tag = IC<bool, noexcept(W<T>())>;
+  Unkeyed(int);
+};
+template <class T> struct KeyedBase : IC<bool, noexcept(W<T>())> {
+  KeyedBase(int);
+};
+template <class T> struct CleanBox {
+  T x;
+  CleanBox(T);
+};
+struct Plain { Plain(int); };
+
+template <class T, class A> using TraitAlias = IC<bool, __is_constructible(T, A)>;
+template <class T, class U> using PureAlias = IC<bool, __is_same(T, U)>;
+template <class T> using ReadUnkeyed = typename Unkeyed<T>::tag;
+template <class T, bool V = KeyedBase<T>::value> struct DefReadKeyedBase {
+  static constexpr bool v = V;
+};
+
+using a_trait = TraitAlias<Unkeyed<int>, int>;
+using b1_trait = TraitAlias<KeyedBase<int>, int>;
+using b2_trait = TraitAlias<CleanBox<int>, int>;
+using b3_trait = TraitAlias<Plain, int>;
+using b2_pure = PureAlias<CleanBox<int>, CleanBox<int>>;
+using a_read = ReadUnkeyed<int>;
+constexpr bool b1_read = DefReadKeyedBase<int>::v;
+";
+    for compat in [19, 22] {
+        let (tu, _, dump) = parse_written_refs_checked("d2_trait_probe.cpp", src, compat, true);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let mut trait_aliases = 0usize;
+        let mut pure_aliases = 0usize;
+        let mut read_unkeyed = 0usize;
+        let mut keyed_base = 0usize;
+        let mut def_read_keyed_base = 0usize;
+        for (_, key) in refs.subst_keys() {
+            let name = ast
+                .decls
+                .get(key.template)
+                .name()
+                .as_ident()
+                .map_or("", |n| ast.symbols().as_str(n));
+            match (key.kind, name) {
+                (SubstKind::Alias, "TraitAlias") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    trait_aliases += 1;
+                }
+                (SubstKind::Alias, "PureAlias") => {
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    pure_aliases += 1;
+                }
+                (SubstKind::Alias, "ReadUnkeyed") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    read_unkeyed += 1;
+                }
+                (SubstKind::BaseClause, "KeyedBase") => {
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                    keyed_base += 1;
+                }
+                (SubstKind::DefaultArg, "DefReadKeyedBase") => {
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    def_read_keyed_base += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(trait_aliases, 4, "compat {compat}:\n{dump}");
+        assert_eq!(pure_aliases, 1, "compat {compat}:\n{dump}");
+        assert_eq!(read_unkeyed, 1, "compat {compat}:\n{dump}");
+        assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");
+        assert_eq!(def_read_keyed_base, 1, "compat {compat}:\n{dump}");
+    }
+}
+
+/// WP-5026 r2 F2 (H7 for variable templates): a read of a variable template
+/// specialization whose partial selection has a missed attempt key charges a
+/// `DefaultArg` reader for the accepted partial and for the primary after a
+/// failed attempt, while an Alias reader carries attempt edges to the attempt
+/// keys: the accepted one (not printed by the dump, which shows delegations to
+/// failed keys only) and the failed one.
+#[test]
+fn wp5026_r2_var_template_partial_selection_edges_and_charges() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let src = "\
+template <class T, T v> struct IC { static constexpr T value = v; };
+template <class T> T &&declval() noexcept;
+void probe(int) noexcept;
+void probe(long);
+template <class T> struct Inner {
+  template <class U = T> Inner() noexcept(noexcept(probe(declval<U>())));
+};
+template <class T> struct W { Inner<T> m; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, class = void> constexpr bool vs = false;
+template <class T> constexpr bool vs<T, typename EI<noexcept(W<T>()), void>::type> = true;
+template <class T> using A = IC<bool, vs<T>>;
+template <class T, bool V = vs<T>> struct D : IC<bool, V> {};
+static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::value);
+";
+    for compat in [19, 22] {
+        let (tu, _, dump) = parse_written_refs_checked("var_partial_edges.cpp", src, compat, true);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let name_of =
+            |d| ast.decls.get(d).name().as_ident().map_or("", |n| ast.symbols().as_str(n));
+        let (mut accepted_edges, mut failed_edges, mut aliases, mut defaults) = (0, 0, 0, 0);
+        for (id, key) in refs.subst_keys() {
+            match (key.kind, name_of(key.template)) {
+                (SubstKind::Alias, "A") => {
+                    aliases += 1;
+                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    for &d in refs.subst_delegations(id) {
+                        if d.kind != SubstKind::PartialMatch {
+                            continue;
+                        }
+                        let Some(other) = refs.subst_delegation_key(d) else { continue };
+                        let other = refs.subst_key(other);
+                        assert_eq!(other.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                        if other.outcome == SubstOutcome::Failed {
+                            failed_edges += 1;
+                        } else {
+                            accepted_edges += 1;
+                        }
+                    }
+                }
+                (SubstKind::DefaultArg, "D") => {
+                    defaults += 1;
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((aliases, defaults), (2, 2), "compat {compat}:\n{dump}");
+        assert_eq!((accepted_edges, failed_edges), (1, 1), "compat {compat}:\n{dump}");
     }
 }
 
@@ -36901,6 +37314,168 @@ void use(opt& r) { r = 0; }
             assert_eq!(
                 fan_delegs, direct_delegs,
                 "fan keyless S<400> delegations must match direct keyed S<400> byte-for-byte"
+            );
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}
+
+/// WP-5039 (`spec/ast.md` §18.9.3, §18.14.11): a constexpr body key that
+/// has a miss before its values are accounted (a keyless rejected attempt) is
+/// withheld without reaching its queued instantiations, but its value
+/// accounting still runs: the accepted partial `HT<T, void_t<...>>` of the
+/// class whose member it reads (H7, selected before the key opened, so no
+/// attempt edge names it) is forwarded to the enclosing base-clause key, as
+/// the eager propagation forwarded it.
+#[test]
+fn wp5039_pre_withheld_body_forwards_value_partial_delegation() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let source = "\
+template<class T, class L = decltype([]{})> auto miss_fn(int) -> typename T::missing;
+template<class T> long miss_fn(...);
+template<class...> using void_t = void;
+template<class T, class = void> struct HT { static constexpr int value = 0; };
+template<class T> struct HT<T, void_t<typename T::type>> { static constexpr int value = 1; };
+struct Tag { using type = int; };
+static_assert(HT<Tag>::value == 1);
+template<class T> constexpr int f() { return HT<T>::value + sizeof(miss_fn<T>(0)); }
+template<int N> struct B {};
+template<class U> struct K : B<f<U>()> {};
+K<Tag> k;
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+            let (id, key) = refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::BaseClause)
+                .expect("base-clause key of K<Tag>");
+            assert_eq!(name(key.template), "K");
+            assert_eq!(refs.subst_misses(id), 2);
+            let partials: Vec<_> = refs
+                .subst_delegations(id)
+                .iter()
+                .filter(|d| d.kind == SubstKind::PartialMatch)
+                .collect();
+            let [edge] = partials.as_slice() else {
+                panic!(
+                    "expected the forwarded partial delegation: {:?}",
+                    refs.subst_delegations(id)
+                )
+            };
+            let target = refs.subst_delegation_key(**edge).expect("partial key");
+            assert_eq!(name(refs.subst_key(target).template), "HT");
+        });
+    }
+}
+
+/// WP-5039 (`spec/ast.md` §18.9.3): the fan shape (`S<N>::v = R<N>::v || S<N-1>::v`,
+/// `R<N> : R<N-1>` with `and_fn` SFINAE per level) must scale linearly in
+/// instantiation caller-event propagation work (`kiln_sema::inst_event_work`),
+/// both for pure `static_assert(!S<N>::v)` and when `opt::operator=` reuses
+/// `S<N>` or instantiates `S<N>` directly (4x input -> ~4x work, with
+/// byte-identical delegations between keyless-first and direct-keyed orders).
+#[test]
+fn wp5039_fan_shape_scales_linearly_with_work_counter() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let make_fan = |n: usize, with_opt: bool, with_static_assert: bool| -> String {
+                use std::fmt::Write as _;
+                let mut s = String::from(
+                    "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class T> struct is_int : bool_c<false> {};
+template<int N> struct R : R<N-1> {
+  using t = decltype(and_fn<is_int<R>>(0));
+  static constexpr bool v = t::value;
+};
+template<> struct R<0> {};
+template<int N> struct S { static constexpr bool v = R<N>::v || S<N-1>::v; };
+template<> struct S<0> { static constexpr bool v = false; };
+",
+                );
+                if with_static_assert {
+                    let _ = writeln!(s, "static_assert(!S<{n}>::v, \"\");");
+                }
+                if with_opt {
+                    let _ = write!(
+                        s,
+                        "\
+struct opt {{
+  opt(int);
+  template<class U>
+  typename enable_if<S<{n} + (sizeof(U) - sizeof(U))>::v, opt&>::type operator=(U);
+}};
+void use(opt& r) {{ r = 0; }}
+"
+                    );
+                }
+                s
+            };
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx17,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                clang_compat: 19,
+                ..ParseOptions::default()
+            };
+            let measure = |src: &str, expect_opt: Option<usize>| -> (u64, Vec<String>) {
+                kiln_sema::reset_inst_event_work();
+                let mut opt_delegs = Vec::new();
+                with_ast_options(src, &opts, 0, |ast, sm| {
+                    let dump = ast.written_refs.dump(ast, sm, None);
+                    assert!(!dump.contains(" diverged"), "unexpected divergence");
+                    if let Some(n) = expect_opt {
+                        opt_delegs = dump
+                            .lines()
+                            .filter(|l| {
+                                l.starts_with("keys  key=deduce:opt::operator=")
+                                    && l.contains(" delegation=deduce:and_fn(int)")
+                            })
+                            .map(str::to_owned)
+                            .collect();
+                        assert_eq!(opt_delegs.len(), n);
+                    }
+                });
+                (kiln_sema::inst_event_work(), opt_delegs)
+            };
+
+            // (1) Pure fan `static_assert(!S<N>::v)` (4x input -> ~4x work).
+            let (pure_100, _) = measure(&make_fan(100, false, true), None);
+            let (pure_400, _) = measure(&make_fan(400, false, true), None);
+            assert!(pure_100 > 0);
+            assert!(
+                pure_400 <= pure_100 * 5,
+                "pure fan work must scale linearly: N=100 -> {pure_100}, N=400 -> {pure_400}"
+            );
+
+            // (2) Keyless-first fan + `opt::operator=` reuse (4x input -> ~4x work).
+            let (fan_100, _) = measure(&make_fan(100, true, true), Some(100));
+            let (fan_400, fan_delegs_400) = measure(&make_fan(400, true, true), Some(400));
+            assert!(
+                fan_400 <= fan_100 * 5,
+                "fan reuse work must scale linearly: N=100 -> {fan_100}, N=400 -> {fan_400}"
+            );
+
+            // (3) Direct-keyed `opt::operator=` instantiating `S<N>` (4x input -> ~4x work,
+            //     and byte-identical delegations to keyless-first fan).
+            let (dir_100, _) = measure(&make_fan(100, true, false), Some(100));
+            let (dir_400, dir_delegs_400) = measure(&make_fan(400, true, false), Some(400));
+            assert!(
+                dir_400 <= dir_100 * 5,
+                "direct fan work must scale linearly: N=100 -> {dir_100}, N=400 -> {dir_400}"
+            );
+            assert_eq!(
+                fan_delegs_400, dir_delegs_400,
+                "keyless-first and direct-keyed fan delegations must remain byte-identical"
             );
         })
         .expect("spawn");
@@ -37556,6 +38131,89 @@ void use(X<int> h) {
                 saw_x_spec_entry,
                 "expected SpecEntry owned by explicit spec X<int> (compat {compat}):\n{dump}"
             );
+        });
+    }
+}
+
+/// spec/ast.md §18.2 (WP-5069): a name class-scope lookup finds as the
+/// injected-class-name of a base class or base specialization records that
+/// base in `found` ([class.pre]/2, [temp.local]/1): the specialization (not
+/// the template) when the name denotes it, and also when it is used as the
+/// template name (`TO<int, int>`, entity the template); with two base
+/// specializations of one template ([temp.local]/4), the first base. A
+/// class's own injected-class-name and a namespace-scope use record none.
+/// Class-key friends (`friend class TO;`, `friend class TO<int, int>;`,
+/// `friend class B;`) find it the same way ([dcl.type.elab]/4; WP-5069 r2).
+#[test]
+fn base_injected_class_name_records_the_base_as_found() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::RefLookup;
+    let src = "\
+namespace legacy {
+template <class D, class T> struct TO { static int f() { return 0; } };
+struct B {};
+}
+using namespace legacy;
+struct C : TO<C, short> {
+  friend TO;
+  using TO::f;
+  TO *p;
+  TO<int, int> *q;
+};
+struct D : B { B *b; };
+struct E : TO<E, int>, TO<E, short> { TO<E, long> *e; };
+struct S : TO<S, int> { S *own; };
+TO<C, short> *r;
+struct K : TO<K, int> { friend class TO; friend class TO<int, int>; };
+struct M : B { friend class B; };
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let t = &ast.written_refs;
+            let first = |d: kiln_ast::DeclId| ast.first(d);
+            let base = |class: (u32, u32), i: usize| {
+                let c = decl_at(ast, sm, class);
+                let def = ast.definition(c).unwrap_or(c);
+                let spec = ast.decls.bases(def, &ast.lists).nth(i).expect("a base");
+                first(ast.types.as_record(spec.ty).expect("a class base"))
+            };
+            let c_base = base((6, 8), 0);
+            for at in [(7, 10), (8, 9), (9, 3)] {
+                let r = t.get(entry_at(t, sm, at));
+                assert_eq!(r.entity.map(first), Some(c_base), "entity at {at:?}");
+                assert_eq!(r.found.map(first), Some(c_base), "found at {at:?}");
+            }
+            let tid = t.get(entry_at(t, sm, (10, 3)));
+            let tmpl = tid.entity.expect("the template");
+            assert_eq!(ast.decls.get(tmpl).kind(), DeclKind::ClassTemplate);
+            let spec_of = |d| ast.spec_info(d).map(|(_, s)| ast.first(s.template));
+            assert_eq!(spec_of(c_base), Some(ast.first(tmpl)), "the base is a specialization");
+            assert_eq!(tid.found.map(first), Some(c_base), "TO<int, int> found");
+            let b = t.get(entry_at(t, sm, (12, 16)));
+            assert_eq!(b.found.map(first), Some(base((12, 8), 0)), "non-template base");
+            let e = t.get(entry_at(t, sm, (13, 39)));
+            assert_eq!(e.entity, Some(tmpl), "TO<E, long> names the template");
+            assert_eq!(e.found.map(first), Some(base((13, 8), 0)), "the first base");
+            assert_ne!(base((13, 8), 0), base((13, 8), 1));
+            for at in [(14, 25), (15, 1)] {
+                let r = t.get(entry_at(t, sm, at));
+                assert!(r.entity.is_some(), "resolved at {at:?}");
+                assert_eq!(r.found, None, "no found at {at:?}");
+            }
+            let k_base = base((16, 8), 0);
+            let friend = t.get(entry_at(t, sm, (16, 38)));
+            assert_eq!(friend.entity.map(first), Some(k_base), "friend class TO");
+            assert_eq!(friend.found.map(first), Some(k_base), "friend class TO found");
+            assert_eq!(friend.how, RefLookup::Injected);
+            let other = t.get(entry_at(t, sm, (16, 55)));
+            assert_eq!(other.entity, Some(tmpl), "friend class TO<int, int> names the template");
+            assert_eq!(other.found.map(first), Some(k_base), "friend class TO<int, int> found");
+            assert_eq!(other.how, RefLookup::Injected);
+            let m = t.get(entry_at(t, sm, (17, 29)));
+            let m_base = base((17, 8), 0);
+            assert_eq!(m.entity.map(first), Some(m_base), "friend class B");
+            assert_eq!(m.found.map(first), Some(m_base), "friend class B found");
+            assert_eq!(m.how, RefLookup::Injected);
         });
     }
 }

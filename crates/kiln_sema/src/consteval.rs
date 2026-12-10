@@ -1962,9 +1962,14 @@ impl Sema<'_, '_> {
             }
             let d = self.ast.exprs.decl(r);
             if let Some(g) = escalating {
-                // Do not mutate a shared pattern node: other instantiations
-                // of the same template share it and must escalate too (WP-4844).
-                if !shared_refs.contains(&r) {
+                // Do not mutate a shared pattern node, or a template-id pattern
+                // node at definition: instantiations share the node and must
+                // escalate too (while plain non-template-id refs in a pattern
+                // keep the flag for clang 19's `recheck_shared_ref` quirk;
+                // WP-4844, WP-4872).
+                let keep_unmarked = shared_refs.contains(&r)
+                    || (self.in_template() && self.ovl.template_id_refs.contains_key(&r));
+                if !keep_unmarked {
                     self.ast.exprs.set_immediate_escalating(r);
                 }
                 let (loc, default_init, written) = match member_init {
@@ -1984,7 +1989,7 @@ impl Sema<'_, '_> {
                 );
                 continue;
             }
-            self.report_immediate_ref(r, false);
+            self.report_immediate_ref(r, shared_refs.contains(&r));
         }
     }
 

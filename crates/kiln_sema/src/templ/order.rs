@@ -268,17 +268,22 @@ impl Sema<'_, '_> {
             });
             self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
         });
-        if self.ast.written_refs.subst_keys_on()
-            && let Some(ak) = key.or_else(|| {
+        if self.ast.written_refs.subst_keys_on() {
+            if let Some(ak) = key.or_else(|| {
                 self.ast.written_refs.subst_key_of(
                     kiln_ast::written_refs::SubstKind::PartialMatch,
                     self.ast.first(partial),
                     canonical,
                     0,
                 )
-            })
-        {
-            self.record_spec_partial_attempt(who, ak);
+            }) {
+                self.record_spec_partial_attempt(who, ak);
+            } else if r.is_some() {
+                self.note_extent_miss(
+                    None,
+                    kiln_ast::written_refs::ExtentChargeEvent::UncommittedScope,
+                );
+            }
         }
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
