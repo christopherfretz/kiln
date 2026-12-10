@@ -352,6 +352,11 @@ struct NsDecl {
     /// The extent while a function body that is not part of the
     /// declaration is parsed.
     suspended: Option<Extent>,
+    /// The lambda-expressions in the current declarator's initializer
+    /// whose bodies, under a written return type, missed while the
+    /// extent had not: read by the declarator unless the lambda-expression
+    /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
+    lambda_bodies: Vec<ExprId>,
 }
 
 /// An open lazy member extent ([`Sema::begin_member_extent`]).
@@ -12180,6 +12185,7 @@ impl Sema<'_, '_> {
             declarator_missed: false,
             declarators: Vec::new(),
             suspended: None,
+            lambda_bodies: Vec::new(),
         });
     }
 
@@ -12236,8 +12242,11 @@ impl Sema<'_, '_> {
         let Some(i) = self.ns_decl_innermost() else { return };
         let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
         let at_init = self.key_scopes.ns_decls[i].at_init.take();
+        let bodies = std::mem::take(&mut self.key_scopes.ns_decls[i].lambda_bodies);
+        let whole = v.and_then(|v| self.whole_lambda_initializer(v));
+        let bodies_missed = bodies.iter().any(|&l| Some(l) != whole);
         let Some(e) = self.key_scopes.extents.last_mut() else { return };
-        let mut missed = std::mem::replace(&mut e.missed, head);
+        let mut missed = std::mem::replace(&mut e.missed, head) || bodies_missed;
         if let Some((before, false)) = at_init {
             missed = before;
         }
@@ -12269,7 +12278,7 @@ impl Sema<'_, '_> {
             self.key_scopes.extents.remove(depth - 1).missed
         } else {
             false
-        };
+        } || !n.lambda_bodies.is_empty();
         if missed || n.declarator_missed {
             let targets: Vec<DeclId> = self
                 .ast
@@ -12308,6 +12317,62 @@ impl Sema<'_, '_> {
         #[cfg(debug_assertions)]
         self.sync_read_audit();
         true
+    }
+
+    /// The start of the body of a lambda whose call operator's return type
+    /// is written: the body is not the closure's declaration, so it is
+    /// held out of the innermost namespace-scope declaration's extent, as
+    /// a function body is. Returns whether that extent had missed, for
+    /// [`Self::ns_decl_release_lambda_body`]; `None` when no such extent is
+    /// the innermost open one.
+    pub(crate) fn ns_decl_hold_lambda_body(&self) -> Option<bool> {
+        let i = self.ns_decl_innermost()?;
+        debug_assert_eq!(self.key_scopes.extents.len(), self.key_scopes.ns_decls[i].depth as usize);
+        self.key_scopes.extents.last().map(|e| e.missed)
+    }
+
+    /// The end of the lambda-expression `lambda` (`None` when its body
+    /// failed) whose body [`Self::ns_decl_hold_lambda_body`] held, the
+    /// extent having missed (`before`) at its start. A miss of the body
+    /// alone is kept aside: the declarator whose whole initializer the
+    /// lambda-expression is (a variable holding the closure) does not read
+    /// it, since its type is the closure's and its value the closure
+    /// object; any other declarator reads it (the body may be called in a
+    /// constant evaluation inside the declaration, an immediately invoked
+    /// lambda), and so does the declaration when the lambda is not in a
+    /// declarator's initializer.
+    pub(crate) fn ns_decl_release_lambda_body(&mut self, before: bool, lambda: Option<ExprId>) {
+        let Some(i) = self.ns_decl_innermost() else { return };
+        let in_init = self.key_scopes.ns_decls[i].at_init.is_some();
+        let Some(lambda) = lambda.filter(|_| in_init && !before) else { return };
+        let Some(e) = self.key_scopes.extents.last_mut() else { return };
+        if e.missed {
+            e.missed = false;
+            self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
+        }
+    }
+
+    /// The lambda-expression that is variable `v`'s whole initializer,
+    /// through parentheses, implicit conversions and the closure's own
+    /// copy or move (not another class's constructor, which may call it).
+    fn whole_lambda_initializer(&self, v: DeclId) -> Option<ExprId> {
+        let mut e = self.ast.decls.var(v)?.init?;
+        let mut closure = None;
+        for _ in 0..16 {
+            e = self.ignore_implicit(self.ignore_parens(e));
+            let ty = self.ast.types.canonical(self.ast.exprs.get(e).ty()).ty();
+            match self.ast.exprs.get(e).kind() {
+                ExprKind::LambdaExpr => return closure.is_none_or(|c| c == ty).then_some(e),
+                ExprKind::CXXConstructExpr if closure.is_none_or(|c| c == ty) => {
+                    let mut args = self.ast.lists.iter::<ExprId>(self.ast.exprs.construct_args(e));
+                    let (Some(a), None) = (args.next(), args.next()) else { return None };
+                    closure = Some(ty);
+                    e = a;
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Resumes the extent [`Self::act_on_start_definition_body`]
@@ -12392,6 +12457,16 @@ impl Sema<'_, '_> {
         if !missed && let Some((_, i)) = self.ast.spec_info(d) {
             missed = i.kind != SpecKind::ExplicitSpecialization
                 && self.named_extent_missed(self.ast.first(i.template));
+        }
+        // A structured binding reads its decomposition's declaration: the
+        // binding's type and referent come from the decomposition
+        // variable's initializer (and, tuple-like, the `tuple_element` and
+        // `get` it names), whose bit carries the miss.
+        if !missed
+            && k == DeclKind::Binding
+            && let Some(v) = self.ast.decls.binding_decomp(d)
+        {
+            missed = self.named_extent_missed(self.ast.first(v));
         }
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
