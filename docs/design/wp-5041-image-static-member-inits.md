@@ -20,6 +20,15 @@ own rows are in the written-refs table. The image importer keeps neither conditi
    writer leaves out a row whose entity is not a record (spec/ast.md §18.10.2); a closure of a specialization
    never is one (F2).
 
+   *On the WP-5044 base* (`image_refs` now runs before `image_mark_specs`), the mark pass no longer precedes the
+   unit's rows, but (b) is still needed: it instantiates the initializer as a lone member, from the bodies, where
+   replay instantiated it with the class or from an earlier use. With (a) alone (the base's behaviour for these
+   rows): row 8's eager `static const int w = [] ...(3);` gives `spec=G<int>::w` on the call operator's row where
+   replay gives `spec=G<int>`; row 9's `decltype(G<int>::fp)` gives an extra token-less `conversion-function` row
+   `spec=G<int>::fp`; row 9's `int arr[fp(1)];` is rejected by the importer ("constexpr variable 'fp' must be
+   initialized by a constant expression"), all at compat 19 and 22. Rows 8 and 9 named (`G<int>::v`,
+   `G<int>::fp(1)`) gave image == replay on that base; (b) declines them too, as §4 says.
+
 ## 2. Decision: B, decline at `--precompile`
 No image for a unit that instantiated a static data member whose pattern initializer the image keeps in its
 bodies, where the importer would have to instantiate it while it builds the image. Two existing rules have the
@@ -66,7 +75,9 @@ Writer only (`crates/kiln_sema/src/bmi_image*`); no format change, no importer c
 - WP-5042 (importer-made token-less rows a carried row shadows are dropped) is disjoint: it covers build-time
   instantiation of *section* initializers; after this rule no non-section initializer is instantiated at build
   time, so no row of one is carried, lost or shadowed. With both applied every decision of §4 is the same;
-  row 16 needs WP-5042. Build on main after it has landed.
+  row 16 needs WP-5042. Build on main after it has landed. WP-5044 removed WP-5042's drop as never reached; a
+  section initializer of placeholder type (row 16) is instantiated in the record window, before `image_refs`,
+  so the drop is kept for the rows recorded before `image_refs`.
 - `IMAGE_VERSION` stays: same wire layout, and the importer reads what it read before.
 
 ## 4. Test matrix

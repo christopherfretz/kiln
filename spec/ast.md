@@ -10011,7 +10011,12 @@ names to be carried.
   fails the image, and the importer replays the unit: correctness
   first. A per-specialization row whose specialization or entity is
   not a record is left out (the importer makes the row again when it
-  instantiates that specialization). A unit whose own table has
+  instantiates that specialization). That holds for the instantiations
+  the importer makes after it has built the image's records; the ones
+  it makes while it builds them are of section initializers (their
+  rows a carried row shadows are dropped, WP-5042) or the unit makes
+  no image (a static data member initializer the image carries in its
+  bodies, spec/modules.md §11.11, WP-5041). A unit whose own table has
   unrecorded rows (§18.10.3) fails the image too.
 - **Imported, recording on: merged.** The importer appends the unit's
   entries to its own main table when it builds the unit's records, in

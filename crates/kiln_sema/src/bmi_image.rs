@@ -4047,6 +4047,10 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// WP-5041: the static data members of carried class template
+    /// patterns whose initializers go to the bodies, with their records
+    /// ([`specinit`]).
+    pending_static_inits: Vec<(DeclId, u32)>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -5565,6 +5569,8 @@ impl Writer<'_, '_, '_> {
         self.friend_lists()?;
         self.decl_locs()?;
         self.spec_implicit_members()?;
+        // WP-5041: every record exists now (the implicit members' too).
+        self.spec_static_inits()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
             let Some(&r) = self.recs.get(&f) else {
                 self.miss(i, "a ctor-initializer of a field outside the image")?;
@@ -5727,6 +5733,7 @@ impl Writer<'_, '_, '_> {
         let k = self.img.explinsts_len() as u32;
         self.img.attrs.insts.retain(|r| r.decl < k);
         self.img.defcmps.truncate(n);
+        self.pending_static_inits.retain(|&(_, r)| r < n);
         self.lam_rollback();
     }
 
@@ -6275,6 +6282,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            pending_static_inits: Vec::new(),
         })
     }
 }

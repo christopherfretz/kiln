@@ -3117,6 +3117,44 @@ instantiated at once even when the unit's body only names it without
 odr-using it (`B<2>::v`, [basic.def.odr]/4), as replay's reference
 does.
 
+A static data member of a class template pattern (a partial
+specialization's, a class nested in one, a member class template's)
+whose initializer is not an expression section (a lambda-expression, a
+requires-expression with parameters: it comes with the bodies) has no
+initializer while the records are read. A unit that instantiated such
+a member is not carried ("a specialization of a class template with an
+instantiated static data member initializer the image carries in its
+bodies", WP-5041) when the importer would instantiate the initializer
+while it builds the image: the pattern member's type contains a
+placeholder or is a class template placeholder (`static constexpr
+auto lam = [](auto x) {...};`, `static constexpr W w = W([]...)`: the
+member cannot be declared without its initializer, and what is
+instantiated with the class sees that: an alias `decltype(lam)`, an
+enumerator `lam(3)`, another template's array bound, a derived class),
+or the instantiated member may be usable in constant expressions
+(`might_be_constant_var`) and the unit instantiated its initializer
+or named it (`USED`, `REFERENCED`): the pass above instantiates it
+again, from the bodies, where the replay instantiated it with the
+class (a row keyed to the member rather than the class, an extra
+token-less conversion row, an array bound of the class rejected). The
+writer notes those pattern members (`var_payload`) and, once every
+record exists (after `spec_implicit_members`), looks them up in the
+unit's instantiated members (`member_insts`, so a base or a nested
+class completed without a record of its own counts); a unit with no
+noted member pays nothing. Still carried: a member the unit never
+named (the importer's own use instantiates it after the image is
+built, as after a replay), a non-constant `static inline` member
+(queued to the end of the importer's unit), a pattern the unit never
+instantiated, a class that is not a template, a member variable
+template, and a section initializer (WP-1344). No format change. Tests:
+`image_lambda_members` (kiln_driver: the design's matrix,
+docs/design/wp-5041-image-static-member-inits.md §4, at
+`-fclang-compat=19` and `22`, written references on, with keys and
+off, the importer's dump byte-equal to the replay's),
+`kind2_declaration_image_fallback` (`modules_bmi`), corpus
+`written_refs/lambda-member-module-{image,replay}.cpp` (one golden: the
+image variant replays) and `module.interface/image-lambda-members-run.cpp`.
+
 *Second slice (WP-1139): class templates.* Template kind 1 is a class
 template. The parser's order is kept: the template parameters, the
 pattern (a class record with `DEPENDENT_CTX`, rebuilt after
@@ -4374,6 +4412,7 @@ pairs `cpp.include/pch-lambda-forms-{run,errors}.cpp`,
 `cpp.include/pch-wp1350-forms-{run,errors}.cpp`,
 `module.interface/image-lambda-forms-run.cpp`,
 `module.interface/image-wp1350-forms-run.cpp`.
+
 **Forms carried by WP-1360.** The writer's additions are in the new
 `bmi_image/outside.rs` and in `selfbase.rs`, `body.rs`, `requires.rs`
 and `exprs.rs`. No record tag, type tag or cold-annotation number is
@@ -5091,8 +5130,15 @@ pattern's rows recorded: an instantiation then finds the pattern's
 token-less row and records none of its own (the `size_t` to `int`
 conversion has one row, of the pattern; the extra
 `spec=G<int>::touch` row WP-5042 dropped once the rows were appended,
-by `drop_shadowed_token_less`, is no longer recorded, and that pass is
-gone), and a
+by `drop_shadowed_token_less`, is no longer recorded). One
+instantiation still comes before these rows: a section initializer of
+placeholder type, instantiated to declare the member while the
+records are read (`static constexpr auto k = sizeof(X) + 1;` in a
+completed `G<int>`); a token-less row it records that one of the
+unit's rows shadows is dropped once they are appended
+(`drop_shadowed_token_less` over the rows recorded before
+`image_refs`; WP-5042, kept by WP-5041 after WP-5044 had removed it:
+the importer's extra `spec=G<int>::k` row). A
 specialization the image does not carry that such an instantiation
 reaches, at any depth, has its rows made again (`vt<int>`'s and
 `vt<int *>`'s `typename T<X>::type`; before WP-5044 they found no
