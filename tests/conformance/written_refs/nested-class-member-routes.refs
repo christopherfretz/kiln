@@ -1,0 +1,116 @@
+15:40-15:41  type  'U' -> U@15:22 in=(anonymous)@15:41
+16:52-16:53  type  'U' -> U@16:22 in=(anonymous)@16:53
+16:55-16:56  type  'V' -> V@16:34 in=(anonymous)@16:56
+20:14-20:19  base  'Base1' -> Base1@14:8 in=Mid@20:8
+21:20-21:25  type  'Base1' -> Base1@14:8 in=Base1Alias@21:7
+24:18-24:23  base  'Base1' -> Base1@14:8 in=NsScope@24:8
+26:30-26:32  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=NsScope::p@26:12 routes=none
+27:11-27:12  expr  'p' -> NsScope::p@26:12 in=NsScope::g@25:8
+28:5-28:7  expr  'sm' -> Base1::sm@17:15 in=NsScope::g@25:8 routes=none
+29:5-29:7  expr  'nm' -> Base1::nm@18:8 in=NsScope::g@25:8 routes=none
+34:34-34:35  base  'B' -> B@34:20 in=O@34:30
+35:14-35:19  base  'Base1' -> Base1@14:8 in=O::I@35:10
+37:32-37:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=O::I::p@37:14 would-be-dep routes=none
+38:13-38:14  expr  'p' -> O::I::p@37:14 in=O::I::g@36:10
+39:7-39:9  expr  'sm' -> Base1::sm@17:15 in=O::I::g@36:10 would-be-dep routes=none
+40:7-40:9  expr  'nm' -> Base1::nm@18:8 in=O::I::g@36:10 would-be-dep routes=none
+46:34-46:39  base  'Base1' -> Base1@14:8 in=L@46:30
+46:41-46:42  base  'B' -> B@46:20 in=L@46:30
+48:18-48:23  base  'Base1' -> Base1@14:8 in=Loc@48:12 how=injected
+58:33-58:35  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=L::Loc::mp@58:14 would-be-dep routes=none
+50:34-50:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=L::Loc::p@50:16 would-be-dep routes=none
+51:15-51:16  expr  'p' -> L::Loc::p@50:16 in=L::g()::Loc::h@49:12
+52:9-52:11  expr  'sm' -> Base1::sm@17:15 in=L::g()::Loc::h@49:12 would-be-dep routes=none
+55:34-55:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=L::Loc::p@55:16 would-be-dep routes=none
+56:15-56:16  expr  'p' -> L::Loc::p@55:16 in=L::g()::Loc::sh@54:19
+60:5-60:8  type  'Loc' -> Loc@48:12 in=L::loc@60:9
+61:5-61:8  expr  'loc' -> L::loc@60:9 in=L::g@47:8
+61:9-61:10  member  'h' -> L::g()::Loc::h@49:12 in=L::g@47:8 would-be-dep
+62:5-62:8  nns  'Loc' -> Loc@48:12 in=L::g@47:8
+62:10-62:12  expr  'sh' -> L::g()::Loc::sh@54:19 q=62:5 in=L::g@47:8 would-be-dep
+68:38-68:43  base  'Base1' -> Base1@14:8 in=Trans@68:30
+68:45-68:46  base  'B' -> B@68:20 in=Trans@68:30
+69:15-69:18  base  'Mid' -> Mid@20:8 in=Trans::I1@69:10
+75:15-75:25  base  'Base1Alias' -> Base1Alias@21:7 in=Trans::I2@75:10
+81:15-81:20  base  'Base1' -> Base1@14:8 in=Trans::I3@81:10 how=injected
+71:32-71:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=Trans::I1::p@71:14 would-be-dep routes=none
+72:13-72:14  expr  'p' -> Trans::I1::p@71:14 in=Trans::I1::g@70:10
+77:32-77:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=Trans::I2::p@77:14 would-be-dep routes=none
+78:13-78:14  expr  'p' -> Trans::I2::p@77:14 in=Trans::I2::g@76:10
+85:36-85:38  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=Trans::I3::Loc::p@85:18 would-be-dep routes=none
+86:17-86:18  expr  'p' -> Trans::I3::Loc::p@85:18 in=Trans::I3::g()::Loc::h@84:14
+89:7-89:10  type  'Loc' -> Loc@83:14 in=Trans::I3::g@82:10
+89:13-89:14  member  'h' -> Trans::I3::g()::Loc::h@84:14 in=Trans::I3::g@82:10 would-be-dep
+96:46-96:51  base  'Base1' -> Base1@14:8 in=CtrlOuterOnly@96:30
+96:53-96:54  base  'B' -> B@96:20 in=CtrlOuterOnly@96:30
+99:32-99:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlOuterOnly::I::p@99:14 would-be-dep routes=incomplete
+100:13-100:14  expr  'p' -> CtrlOuterOnly::I::p@99:14 in=CtrlOuterOnly::I::g@98:10
+106:34-106:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlOuterOnly::Loc::p@106:16 would-be-dep routes=incomplete
+107:15-107:16  expr  'p' -> CtrlOuterOnly::Loc::p@106:16 in=CtrlOuterOnly::f()::Loc::h@105:12
+110:5-110:8  type  'Loc' -> Loc@104:12 in=CtrlOuterOnly::f@103:8
+110:11-110:12  member  'h' -> CtrlOuterOnly::f()::Loc::h@105:12 in=CtrlOuterOnly::f@103:8 would-be-dep
+116:49-116:50  base  'B' -> B@116:20 in=CtrlInnerDepBase@116:30
+117:14-117:19  base  'Base1' -> Base1@14:8 in=CtrlInnerDepBase::I@117:10
+117:21-117:22  base  'B' -> B@116:20 in=CtrlInnerDepBase::I@117:10
+119:32-119:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlInnerDepBase::I::p@119:14 would-be-dep routes=incomplete
+120:13-120:14  expr  'p' -> CtrlInnerDepBase::I::p@119:14 in=CtrlInnerDepBase::I::g@118:10
+124:18-124:23  base  'Base1' -> Base1@14:8 in=Loc@124:12
+124:25-124:26  base  'B' -> B@116:20 in=Loc@124:12
+126:34-126:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlInnerDepBase::Loc::p@126:16 would-be-dep routes=incomplete
+127:15-127:16  expr  'p' -> CtrlInnerDepBase::Loc::p@126:16 in=CtrlInnerDepBase::f()::Loc::h@125:12
+130:5-130:8  type  'Loc' -> Loc@124:12 in=CtrlInnerDepBase::f@123:8
+130:11-130:12  member  'h' -> CtrlInnerDepBase::f()::Loc::h@125:12 in=CtrlInnerDepBase::f@123:8 would-be-dep
+136:49-136:54  base  'Base1' -> Base1@14:8 in=CtrlDepInnerBase@136:30
+136:56-136:57  base  'B' -> B@136:20 in=CtrlDepInnerBase@136:30
+137:19-137:24  base  'Base1' -> Base1@14:8 in=CtrlDepInnerBase::DepMid@137:10 how=injected
+138:14-138:20  base  'DepMid' -> CtrlDepInnerBase::DepMid@137:10 in=CtrlDepInnerBase::I@138:10
+140:32-140:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlDepInnerBase::I::p@140:14 would-be-dep routes=incomplete
+141:13-141:14  expr  'p' -> CtrlDepInnerBase::I::p@140:14 in=CtrlDepInnerBase::I::g@139:10
+145:23-145:28  base  'Base1' -> Base1@14:8 in=LocalMid@145:12 how=injected
+146:18-146:26  base  'LocalMid' -> LocalMid@145:12 in=Loc@146:12
+148:34-148:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlDepInnerBase::Loc::p@148:16 would-be-dep routes=incomplete
+149:15-149:16  expr  'p' -> CtrlDepInnerBase::Loc::p@148:16 in=CtrlDepInnerBase::f()::Loc::h@147:12
+152:5-152:8  type  'Loc' -> Loc@146:12 in=CtrlDepInnerBase::f@144:8
+152:11-152:12  member  'h' -> CtrlDepInnerBase::f()::Loc::h@147:12 in=CtrlDepInnerBase::f@144:8 would-be-dep
+158:3-158:10  type  'NsScope' -> NsScope@24:8 in=instantiate@157:6
+158:13-158:14  member  'g' -> NsScope::g@25:8 in=instantiate@157:6
+159:5-159:10  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+159:3-159:4  nns  'O' -> O@34:30 in=instantiate@157:6
+159:13-159:14  type  'I' -> O<Empty>::I@35:10 q=159:3 in=instantiate@157:6
+159:17-159:18  member  'g' -> O<Empty>::I::g@36:10 in=instantiate@157:6
+160:5-160:10  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+160:3-160:4  template  'L' -> L@46:30 in=instantiate@157:6
+160:14-160:15  member  'g' -> L<Empty>::g@47:8 in=instantiate@157:6
+161:9-161:14  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+161:3-161:8  nns  'Trans' -> Trans@68:30 in=instantiate@157:6
+161:17-161:19  type  'I1' -> Trans<Empty>::I1@69:10 q=161:3 in=instantiate@157:6
+161:22-161:23  member  'g' -> Trans<Empty>::I1::g@70:10 in=instantiate@157:6
+162:9-162:14  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+162:3-162:8  nns  'Trans' -> Trans@68:30 in=instantiate@157:6
+162:17-162:19  type  'I2' -> Trans<Empty>::I2@75:10 q=162:3 in=instantiate@157:6
+162:22-162:23  member  'g' -> Trans<Empty>::I2::g@76:10 in=instantiate@157:6
+163:9-163:14  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+163:3-163:8  nns  'Trans' -> Trans@68:30 in=instantiate@157:6
+163:17-163:19  type  'I3' -> Trans<Empty>::I3@81:10 q=163:3 in=instantiate@157:6
+163:22-163:23  member  'g' -> Trans<Empty>::I3::g@82:10 in=instantiate@157:6
+164:17-164:22  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+164:3-164:16  nns  'CtrlOuterOnly' -> CtrlOuterOnly@96:30 in=instantiate@157:6
+164:25-164:26  type  'I' -> CtrlOuterOnly<Empty>::I@97:10 q=164:3 in=instantiate@157:6
+164:29-164:30  member  'g' -> CtrlOuterOnly<Empty>::I::g@98:10 in=instantiate@157:6
+165:17-165:22  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+165:3-165:16  template  'CtrlOuterOnly' -> CtrlOuterOnly@96:30 in=instantiate@157:6
+165:26-165:27  member  'f' -> CtrlOuterOnly<Empty>::f@103:8 in=instantiate@157:6
+166:20-166:25  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+166:3-166:19  nns  'CtrlInnerDepBase' -> CtrlInnerDepBase@116:30 in=instantiate@157:6
+166:28-166:29  type  'I' -> CtrlInnerDepBase<Empty>::I@117:10 q=166:3 in=instantiate@157:6
+166:32-166:33  member  'g' -> CtrlInnerDepBase<Empty>::I::g@118:10 in=instantiate@157:6
+167:20-167:25  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+167:3-167:19  template  'CtrlInnerDepBase' -> CtrlInnerDepBase@116:30 in=instantiate@157:6
+167:29-167:30  member  'f' -> CtrlInnerDepBase<Empty>::f@123:8 in=instantiate@157:6
+168:20-168:25  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+168:3-168:19  nns  'CtrlDepInnerBase' -> CtrlDepInnerBase@136:30 in=instantiate@157:6
+168:28-168:29  type  'I' -> CtrlDepInnerBase<Empty>::I@138:10 q=168:3 in=instantiate@157:6
+168:32-168:33  member  'g' -> CtrlDepInnerBase<Empty>::I::g@139:10 in=instantiate@157:6
+169:20-169:25  type  'Empty' -> Empty@156:8 in=instantiate@157:6
+169:3-169:19  template  'CtrlDepInnerBase' -> CtrlDepInnerBase@136:30 in=instantiate@157:6
+169:29-169:30  member  'f' -> CtrlDepInnerBase<Empty>::f@144:8 in=instantiate@157:6
