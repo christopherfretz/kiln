@@ -1,0 +1,404 @@
+diff --git a/crates/kiln_ast/src/trait_read_audit.rs b/crates/kiln_ast/src/trait_read_audit.rs
+index 7b481482c..ade2d7939 100644
+--- a/crates/kiln_ast/src/trait_read_audit.rs
++++ b/crates/kiln_ast/src/trait_read_audit.rs
+@@ -43,6 +43,11 @@ pub(crate) fn note(d: DeclId) {
+             && a.quiet == 0
+         {
+             a.log.push(d);
++            if std::env::var_os("KILN_AUDIT_BT").is_some() {
++                let bt = std::backtrace::Backtrace::force_capture().to_string();
++                let lines: Vec<&str> = bt.lines().filter(|l| l.contains("kiln_") && !l.contains("trait_read_audit")).take(14).collect();
++                eprintln!("AUDITNOTE {d:?}\n{}", lines.join("\n"));
++            }
+         }
+     });
+ }
+diff --git a/crates/kiln_parse/src/class.rs b/crates/kiln_parse/src/class.rs
+index b39cb9970..aa8e4c8b0 100644
+--- a/crates/kiln_parse/src/class.rs
++++ b/crates/kiln_parse/src/class.rs
+@@ -824,6 +824,9 @@ impl Parser<'_, '_> {
+         let heads = self.s.act_on_reenter_template_scopes(r);
+         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
+         let prev_ctx = self.s.act_on_start_delayed_class(r);
++        if ph != Phase::Body {
++            self.s.act_on_start_late_member_parts(r);
++        }
+         for item in &mut class.items {
+             match item {
+                 LateItem::Method { f, parts } if ph == Phase::Method => {
+@@ -877,6 +880,9 @@ impl Parser<'_, '_> {
+                 _ => {}
+             }
+         }
++        if ph != Phase::Body {
++            self.s.act_on_finish_late_member_parts(r);
++        }
+         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
+         self.s.act_on_finish_delayed_class(r, prev_ctx);
+         self.s.act_on_exit_reentered_template_scopes(heads);
+diff --git a/crates/kiln_sema/src/class/mod.rs b/crates/kiln_sema/src/class/mod.rs
+index ce3acbd8f..9c644b423 100644
+--- a/crates/kiln_sema/src/class/mod.rs
++++ b/crates/kiln_sema/src/class/mod.rs
+@@ -128,6 +128,8 @@ pub struct ClassBuild {
+     /// own invented head is above them; those below belong to enclosing
+     /// declarations (a generic lambda around a local class).
+     pub heads: usize,
++    /// PROTOTYPE: the declaration extent.
++    pub(crate) decl_extent: Option<crate::written_keys::MemberExtent>,
+ }
+ 
+ /// The function being defined when a nested function definition starts
+@@ -161,6 +163,7 @@ impl ClassBuild {
+             friends: Vec::new(),
+             outer,
+             heads: 0,
++            decl_extent: None,
+         }
+     }
+ }
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index db2124518..43f259fc7 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -14017,6 +14017,7 @@ impl Sema<'_, '_> {
+         let tag = self.ast.decls.record(r).map_or(TagKind::Struct, |x| x.tag);
+         let mut build = ClassBuild::new(r, tag, self.ctx);
+         build.heads = self.templ.heads.len();
++        build.decl_extent = self.begin_declaration_extent(r);
+         self.classes.push(build);
+         self.defining.push(r);
+         self.scopes.push(Scope::new(ScopeKind::Record, Some(r)));
+@@ -14200,7 +14201,10 @@ impl Sema<'_, '_> {
+         // and the eligible other special members (§4.7.2). A class no
+         // instantiation extent is open for reads them in a completion
+         // extent of its own (spec/ast.md §18.14.11, WP-5033 r2).
+-        let completion = self.begin_completion_extent(r);
++        let completion = match build.as_mut().and_then(|b| b.decl_extent.take()) {
++            Some(me) => Some(me),
++            None => self.begin_completion_extent(r),
++        };
+         self.select_destructor(r);
+         self.select_eligible_special_members(r);
+         let bits = self.special_member_bits(r, bits);
+diff --git a/crates/kiln_sema/src/except.rs b/crates/kiln_sema/src/except.rs
+index 39a5ea872..0ff8ab655 100644
+--- a/crates/kiln_sema/src/except.rs
++++ b/crates/kiln_sema/src/except.rs
+@@ -504,7 +504,12 @@ impl Sema<'_, '_> {
+                     return true;
+                 }
+                 ExprKind::CXXBindTemporaryExpr
+-                    if self
++                    if {
++                        if crate::written_keys::proto_on("g10") {
++                            self.note_type_read(n.ty());
++                        }
++                        true
++                    } && self
+                         .ast
+                         .types
+                         .as_record(n.ty())
+@@ -575,6 +580,9 @@ impl Sema<'_, '_> {
+         while let Some(el) = t.element(dt) {
+             dt = el;
+         }
++        if crate::written_keys::proto_on("g10") {
++            self.note_type_read(dt);
++        }
+         // A trivial destructor is implicit and non-throwing ([except.spec]/8)
+         // whether or not its specification was resolved.
+         t.as_record(dt)
+diff --git a/crates/kiln_sema/src/overload/ics.rs b/crates/kiln_sema/src/overload/ics.rs
+index a89596a11..05b389f05 100644
+--- a/crates/kiln_sema/src/overload/ics.rs
++++ b/crates/kiln_sema/src/overload/ics.rs
+@@ -320,8 +320,10 @@ impl Sema<'_, '_> {
+         self.ovl.stats.ics += 1;
+         // G1 (spec/ast.md §18.14.11, WP-5055): both types of a conversion
+         // are read.
+-        self.note_type_read(a.ty);
+-        self.note_type_read(to);
++        if !crate::written_keys::proto_on("udc") || a.list.is_some() {
++            self.note_type_read(a.ty);
++            self.note_type_read(to);
++        }
+         if let Some(i) = a.list {
+             return self.list_ics_at(i, to, opts);
+         }
+@@ -1680,6 +1682,10 @@ impl Sema<'_, '_> {
+     ) {
+         set.args.push(*a);
+         set.target = to;
++        if crate::written_keys::proto_on("udc") {
++            self.note_type_read(a.ty);
++            self.note_type_read(to);
++        }
+         if let Some(t) = self.ast.types.as_record(to)
+             && self.require_complete_silent(to, Loc::INVALID)
+         {
+diff --git a/crates/kiln_sema/src/templ/builtins/traits.rs b/crates/kiln_sema/src/templ/builtins/traits.rs
+index 58d9feca0..fee679bf1 100644
+--- a/crates/kiln_sema/src/templ/builtins/traits.rs
++++ b/crates/kiln_sema/src/templ/builtins/traits.rs
+@@ -226,7 +226,8 @@ impl Sema<'_, '_> {
+         }
+         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+         if let Some(r) = reads {
+-            self.end_trait_reads(r, loc);
++            let tys: Vec<QualType> = args.iter().map(|&(q, _)| q).collect();
++            self.end_trait_reads(r, loc, &tys);
+         }
+         let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+         if collecting {
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 6dc3ae285..a872c94fb 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -301,6 +301,17 @@ struct WalkStep {
+     height: u32,
+ }
+ 
++pub(crate) fn proto_on(name: &str) -> bool {
++    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    let v = V.get_or_init(|| std::env::var("KILN_P").unwrap_or_default());
++    v.split(',').any(|x| x == name)
++}
++
++fn trace_on() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("KILN_TRAIT_TRACE").is_some())
++}
++
+ /// An open trait read scope (spec/ast.md §18.14.11, WP-5055 §3.2): where
+ /// its reads start in `KeyScopes::class_reads`, the holder it drains to,
+ /// and whether the debug-only audit is armed for it.
+@@ -984,6 +995,8 @@ pub(crate) struct KeyScopes {
+     /// drains its own suffix. A `RefCell` because several gates only have
+     /// `&Sema`. Transient: never carried in a PCH or BMI.
+     class_reads: std::cell::RefCell<Vec<DeclId>>,
++    late_part_extents: Vec<Option<MemberExtent>>,
++    class_read_sites: std::cell::RefCell<Vec<&'static std::panic::Location<'static>>>,
+     /// The number of open trait read scopes: the gates' one test.
+     class_read_depth: std::cell::Cell<u32>,
+     /// `extents.len()` at the start of each audited trait read scope
+@@ -4442,11 +4455,17 @@ impl Sema<'_, '_> {
+     /// Applies an extent-accounting charge to the innermost open holder (H1,
+     /// §18.14.11, WP-5026). Suppressed for the class extent owning an active
+     /// `static_assert`.
++    #[track_caller]
+     pub(crate) fn note_extent_miss(&mut self, expr: Option<ExprId>, event: ExtentChargeEvent) {
+         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+             return;
+         }
+         let holder = self.extent_holder();
++        if trace_on() && matches!(holder, ExtentHolder::Extent) {
++            let l = std::panic::Location::caller();
++            let en = self.key_scopes.extents.last().map(|e| e.entity);
++            eprintln!("EXTMISS\t{}:{}\t{:?}\t{}", l.file().rsplit('/').next().unwrap_or(""), l.line(), event, en.map_or(String::new(), |d| self.decl_name(d)));
++        }
+         if self.is_no_value_suppressed(holder) {
+             return;
+         }
+@@ -4743,10 +4762,16 @@ impl Sema<'_, '_> {
+     /// miss charges the holder once. A class without a definition read no
+     /// completion (reading one needs an instantiation, which G4 notes).
+     /// Runs before the node is stamped, under the holder of the begin.
+-    pub(crate) fn end_trait_reads(&mut self, r: TraitReads, loc: Loc) {
++    pub(crate) fn end_trait_reads(&mut self, r: TraitReads, loc: Loc, targs: &[QualType]) {
+         let depth = self.key_scopes.class_read_depth.get();
+         self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
++        let sites = self.key_scopes.class_read_sites.borrow_mut().split_off(r.mark);
++        let traced: Vec<(DeclId, &'static std::panic::Location<'static>)> = if trace_on() {
++            reads.iter().map(|&d| self.ast.first(d)).zip(sites.iter().copied()).collect()
++        } else {
++            Vec::new()
++        };
+         #[cfg(debug_assertions)]
+         let audit_log = if r.audited {
+             let _ = self.key_scopes.audit_bases.pop();
+@@ -4776,6 +4801,33 @@ impl Sema<'_, '_> {
+                 missed = self.operand_walk(c, 0).missed;
+             }
+         }
++        if missed && trace_on() {
++            // what the pre-WP-5055 operand rule would have said
++            let mut base_missed = false;
++            for &q in targs {
++                let mut ty = self.ast.types.canonical(q);
++                if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = self.ast.types.view(ty.ty()) {
++                    ty = self.ast.types.canonical(t);
++                }
++                if let Some(rr) = self.subobject_class(ty)
++                    && self.ast.definition(rr).is_some()
++                    && self.operand_walk(rr, 0).missed
++                {
++                    base_missed = true;
++                }
++            }
++            if !base_missed {
++                for &c in &reads {
++                    if self.ast.definition(c).is_some() && self.operand_walk(c, 0).missed {
++                        let site = traced.iter().find(|(d, _)| *d == c).map(|(_, l)| format!("{}:{}", l.file().rsplit('/').next().unwrap_or(""), l.line())).unwrap_or_default();
++                        let complete = self.ast.definition(c).and_then(|d| self.ast.decls.record(d)).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE));
++                        let is_op = targs.iter().any(|&q| self.ast.types.as_record(self.ast.types.canonical(q)).map(|x| self.ast.first(x)) == Some(c));
++                        eprintln!("TRAITRISE\t{}\t{}\tcomplete={}\tinmiss={}\tdirectop={}", site, self.decl_name(c), complete, self.templ.extent_miss.contains(&c), is_op);
++                        break;
++                    }
++                }
++            }
++        }
+         if missed {
+             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+         }
+@@ -4790,15 +4842,18 @@ impl Sema<'_, '_> {
+     /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
+     /// one `Cell` load when none is open.
+     #[inline]
++    #[track_caller]
+     pub(crate) fn note_class_read(&self, d: DeclId) {
+         if self.key_scopes.class_read_depth.get() != 0 {
+             self.push_class_read(d);
+         }
+     }
+ 
++    #[track_caller]
+     fn push_class_read(&self, d: DeclId) {
+         if matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
+             self.key_scopes.class_reads.borrow_mut().push(d);
++            self.key_scopes.class_read_sites.borrow_mut().push(std::panic::Location::caller());
+         }
+     }
+ 
+@@ -4807,6 +4862,7 @@ impl Sema<'_, '_> {
+     /// (class and pointee) and function types (return and parameters) are
+     /// peeled; template arguments are not entered; dependent types are
+     /// skipped.
++    #[track_caller]
+     pub(crate) fn note_type_read(&self, q: QualType) {
+         if self.key_scopes.class_read_depth.get() == 0 {
+             return;
+@@ -4823,6 +4879,14 @@ impl Sema<'_, '_> {
+             if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
+                 continue;
+             }
++            if proto_on("noptr")
++                && matches!(
++                    t.view(c.ty()),
++                    TypeView::Pointer(_) | TypeView::MemberPointer { .. } | TypeView::Function(_)
++                )
++            {
++                continue;
++            }
+             match t.view(c.ty()) {
+                 TypeView::Pointer(x)
+                 | TypeView::LValueRef(x)
+@@ -4854,6 +4918,7 @@ impl Sema<'_, '_> {
+     /// Notes the classes function `f` makes a trait evaluation read as a
+     /// candidate (WP-5055 G2): its semantic class, its lexical class (a
+     /// friend) and its return type.
++    #[track_caller]
+     pub(crate) fn note_function_read(&self, f: DeclId) {
+         if self.key_scopes.class_read_depth.get() == 0 {
+             return;
+@@ -4862,7 +4927,8 @@ impl Sema<'_, '_> {
+         for c in [d.ctx(), self.ast.decls.lexical_ctx(f)].into_iter().flatten() {
+             self.push_class_read(c);
+         }
+-        if let Some(fty) = d.ty()
++        if !proto_on("noret")
++            && let Some(fty) = d.ty()
+             && let Some(p) = self.ast.types.proto(fty)
+         {
+             self.note_type_read(p.ret());
+@@ -4926,7 +4992,7 @@ impl Sema<'_, '_> {
+     pub(crate) fn report_stray_trait_reads(&self) {
+         let sm = self.diags.sm();
+         for &(at, c) in &self.key_scopes.stray_trait_reads {
+-            let msg = format!("trait read outside its read set: '{}'", self.decl_name(c));
++            let msg = format!("trait read outside its read set: '{}' {c:?}", self.decl_name(c));
+             self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                 .arg(msg)
+                 .emit(self.diags);
+@@ -4984,6 +5050,35 @@ impl Sema<'_, '_> {
+         Some(self.begin_member_extent(r, true))
+     }
+ 
++    /// PROTOTYPE: the declaration extent of a class no instantiation extent
++    /// covers, from its head.
++    pub(crate) fn begin_declaration_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
++        if !proto_on("declext") {
++            return None;
++        }
++        if !self.extent_events_possible() || self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX) {
++            return None;
++        }
++        let first = self.ast.first(r);
++        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
++            return None;
++        }
++        Some(self.begin_member_extent(r, proto_on("observed")))
++    }
++
++    /// PROTOTYPE: late-parsed default arguments, exception specifications
++    /// and default member initializers of class `r`.
++    pub fn act_on_start_late_member_parts(&mut self, r: DeclId) {
++        let me = if proto_on("declext") && proto_on("late") { self.begin_completion_extent(r) } else { None };
++        self.key_scopes.late_part_extents.push(me);
++    }
++
++    pub fn act_on_finish_late_member_parts(&mut self, r: DeclId) {
++        if let Some(me) = self.key_scopes.late_part_extents.pop() {
++            self.end_completion_extent(me, r);
++        }
++    }
++
+     /// Ends a completion extent begun by [`Self::begin_completion_extent`].
+     pub(crate) fn end_completion_extent(&mut self, me: Option<MemberExtent>, r: DeclId) {
+         if let Some(me) = me {
+@@ -5032,9 +5127,10 @@ impl Sema<'_, '_> {
+             // not known here.
+             return WalkStep { missed: true, cacheable: false, height: 0 };
+         }
+-        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
++        if let Some(e) = self.key_scopes.extents.iter().find(|e| e.entity == first) {
+             // Being completed under an open extent, which takes its misses.
+-            return WalkStep { missed: false, cacheable: false, height: 0 };
++            let m = proto_on("openmiss") && e.missed;
++            return WalkStep { missed: m, cacheable: false, height: 0 };
+         }
+         if self.templ.extent_miss.contains(&first) {
+             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+@@ -5127,6 +5223,9 @@ impl Sema<'_, '_> {
+             && e.missed
+         {
+             let target = entity.map_or(e.entity, |d| self.ast.first(d));
++            if trace_on() && matches!(self.kind_of(target), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) && !self.templ.extent_miss.contains(&target) {
++                eprintln!("DECLMISS\t{}", self.decl_name(target));
++            }
+             let _ = match fact {
+                 MemberFact::Declaration => self.insert_extent_miss(target),
+                 MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
+@@ -5194,6 +5293,9 @@ impl Sema<'_, '_> {
+                     named[0] = Some(ex.constructor(x));
+                 }
+                 ExprKind::CXXBindTemporaryExpr => {
++                    if proto_on("g10") {
++                        self.note_type_read(ex.get(x).ty());
++                    }
+                     named[0] = self
+                         .ast
+                         .types
+@@ -5212,6 +5314,9 @@ impl Sema<'_, '_> {
+                     while let Some(el) = dt.and_then(|d| t.element(d)) {
+                         dt = Some(el);
+                     }
++                    if proto_on("g10") && let Some(d) = dt {
++                        self.note_type_read(d);
++                    }
+                     named[1] = dt
+                         .and_then(|d| t.as_record(d))
+                         .and_then(|r| self.ast.definition(r))
