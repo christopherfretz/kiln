@@ -13080,39 +13080,57 @@ void wb(wopt &r, const char *v) { r = v; }
 /// produces identical `Consumer` key lines across `-include`, PCH, and BMI at
 /// compat 19 and 22.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests order matrix, PCH and BMI carry across compat 19/22"
+)]
 fn inst_miss_links_carry_through_pch_and_bmi() {
     fn consumer_keys(s: &str) -> Vec<&str> {
         s.lines().filter(|l| l.starts_with("keys  key=alias:Consumer")).collect()
     }
     let dir = scratch("wp4999-inst-miss-carry");
-    let header = "\
+    let prelude = "\
 template<bool B, class T = void> struct enable_if {};
 template<class T> struct enable_if<true, T> { using type = T; };
 template<class T> auto edge_fn(int) -> typename enable_if<T::ok, char>::type;
 template<class T> long edge_fn(...);
 template<class T, class L = decltype([]{})> auto miss_fn(int) -> typename T::missing;
 template<class T> long miss_fn(...);
+template<class T> auto edge2_fn(int) -> typename enable_if<T::ok2, char>::type;
+template<class T> long edge2_fn(...);
+template<class T, class L = decltype([]{})> auto miss2_fn(int) -> typename T::missing2;
+template<class T> long miss2_fn(...);
 template<class T> struct M {
   static constexpr bool value = sizeof(edge_fn<T>(0)) == 1 && sizeof(miss_fn<T>(0)) == 1;
 };
-template<class T> struct K : M<T> {
-  static constexpr bool kval = M<T>::value;
+template<class T> struct J : M<T> {
+  static constexpr bool jval =
+      M<T>::value || (sizeof(edge2_fn<T>(0)) == 1 && sizeof(miss2_fn<T>(0)) == 1);
+};
+template<class T> struct K : J<T> {
+  static constexpr bool kval = J<T>::jval;
 };
 struct Tag {};
 template<bool B> struct BoolBox { using type = int; };
-static_assert(!K<Tag>::kval);
-static_assert(!M<Tag>::value);
 ";
+    // Consumer names only K<U>::kval, so J and M's delegations and misses can
+    // only be reached through carried `CallerEvent::Inst` links (K -> J -> M).
     let main = "\
-template<class U> using Consumer = typename BoolBox<K<U>::kval || M<U>::value>::type;
+template<class U> using Consumer = typename BoolBox<K<U>::kval>::type;
 Consumer<Tag> x1 = 0;
 Consumer<Tag> x2 = 0;
 ";
-    std::fs::write(dir.join("h.hpp"), header).unwrap();
-    std::fs::write(dir.join("m.cpp"), format!("\n{main}")).unwrap();
-    std::fs::write(dir.join("km.cppm"), format!("export module km;\nexport {{\n{header}}}\n"))
-        .unwrap();
-    std::fs::write(dir.join("imp.cpp"), format!("import km;\n{main}")).unwrap();
+    // Every instantiation order (none, M-only, J-only, K-only, M+J, J+M) must
+    // yield byte-identical Consumer keys (`unaccounted=2`, `unaccounted-misses=2`,
+    // both `edge_fn` and `edge2_fn` delegations).
+    let orders: &[(&str, &str)] = &[
+        ("none", "\n\n"),
+        ("m_only", "static_assert(!M<Tag>::value);\n\n"),
+        ("j_only", "static_assert(!J<Tag>::jval);\n\n"),
+        ("k_only", "static_assert(!K<Tag>::kval);\n\n"),
+        ("m_j", "static_assert(!M<Tag>::value);\nstatic_assert(!J<Tag>::jval);\n"),
+        ("j_m", "static_assert(!J<Tag>::jval);\nstatic_assert(!M<Tag>::value);\n"),
+    ];
 
     let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -13122,43 +13140,101 @@ Consumer<Tag> x2 = 0;
             assert_eq!(out.code, 0, "compat={compat} args={args:?}\n{}", out.stderr);
             out
         };
-        let pch_file = format!("p{}.pch", &compat[compat.len() - 2..]);
-        let module_file = format!("km{}.pcm", &compat[compat.len() - 2..]);
-        let text = run(&[&dump[..], &["-include", "h.hpp", "m.cpp"]].concat());
-        run(&["-fkiln-written-refs", "-x", "c++-header", "h.hpp", "-o", &pch_file]);
-        let pch = run(&[&dump[..], &["-include-pch", &pch_file, "m.cpp"]].concat());
-        assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
-        assert_eq!(
-            pch.stdout, text.stdout,
-            "compat={compat}: PCH dump differs from textual include"
-        );
+        let ctag = &compat[compat.len() - 2..];
 
-        let image = ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
-        run(&[&image[..], &["km.cppm", "-o", &module_file]].concat());
-        let mod_arg = format!("-fmodule-file=km={module_file}");
-        let bmi = run(&[&dump[..], &["-fkiln-bmi-image", mod_arg.as_str(), "imp.cpp"]].concat());
-        let bmi_replay = run(&[&dump[..], &[mod_arg.as_str(), "imp.cpp"]].concat());
-        assert_eq!(
-            bmi.stdout, bmi_replay.stdout,
-            "compat={compat}: BMI dump differs from BMI replay"
-        );
+        // 1. Six-order matrix in a single TU.
+        let mut baseline_keys: Option<Vec<String>> = None;
+        for &(label, prefix) in orders {
+            let src = format!("ord_{label}_{ctag}.cpp");
+            std::fs::write(dir.join(&src), format!("{prelude}{prefix}{main}")).unwrap();
+            let out = run(&[&dump[..], &[src.as_str()]].concat());
+            let ck: Vec<String> =
+                consumer_keys(&out.stdout).into_iter().map(str::to_owned).collect();
+            assert!(
+                ck.iter().any(|l| l.contains("unaccounted=2")),
+                "compat={compat} order={label}: expected unaccounted=2\n{ck:#?}"
+            );
+            assert!(
+                ck.iter().any(|l| l.contains("unaccounted-misses=2")),
+                "compat={compat} order={label}: expected unaccounted-misses=2\n{ck:#?}"
+            );
+            assert!(
+                ck.iter().any(|l| l.contains("delegation=deduce:edge_fn("))
+                    && ck.iter().any(|l| l.contains("delegation=deduce:edge2_fn(")),
+                "compat={compat} order={label}: expected both delegations\n{ck:#?}"
+            );
+            if let Some(base) = &baseline_keys {
+                assert_eq!(
+                    &ck, base,
+                    "compat={compat} order={label}: Consumer keys differ from keyed-first baseline"
+                );
+            } else {
+                baseline_keys = Some(ck);
+            }
+        }
 
-        let tk = consumer_keys(&text.stdout);
-        let pk = consumer_keys(&pch.stdout);
-        let bk = consumer_keys(&bmi.stdout);
-        assert_eq!(tk, pk, "compat={compat}: text vs pch Consumer keys");
-        assert_eq!(tk, bk, "compat={compat}: text vs bmi Consumer keys");
-        assert!(
-            tk.iter().any(|l| l.contains("rows=4 unaccounted=1")),
-            "compat={compat}: expected unaccounted=1\n{tk:#?}"
-        );
-        assert!(
-            tk.iter().any(|l| l.contains("unaccounted-misses=1")),
-            "compat={compat}: expected unaccounted-misses=1\n{tk:#?}"
-        );
-        assert!(
-            tk.iter().any(|l| l.contains("delegation=deduce:edge_fn(")),
-            "compat={compat}: expected edge_fn delegation\n{tk:#?}"
-        );
+        // 2. Carry through -include vs -include-pch vs -fkiln-bmi-image (and
+        // replay) for discriminating keyless prefixes (K-only and M-only).
+        for &(label, prefix) in &[
+            ("k_only", "static_assert(!K<Tag>::kval);\n"),
+            ("m_only", "static_assert(!M<Tag>::value);\n"),
+        ] {
+            let hdr_name = format!("h_{label}_{ctag}.hpp");
+            let main_name = format!("m_{label}_{ctag}.cpp");
+            let mod_name = format!("km_{label}_{ctag}");
+            let cppm_name = format!("{mod_name}.cppm");
+            let imp_name = format!("imp_{label}_{ctag}.cpp");
+            let pch_file = format!("p_{label}_{ctag}.pch");
+            let module_file = format!("{mod_name}.pcm");
+            let header = format!("{prelude}{prefix}");
+            std::fs::write(dir.join(&hdr_name), &header).unwrap();
+            std::fs::write(dir.join(&main_name), format!("\n{main}")).unwrap();
+            std::fs::write(
+                dir.join(&cppm_name),
+                format!("export module {mod_name};\nexport {{\n{header}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join(&imp_name), format!("import {mod_name};\n{main}")).unwrap();
+
+            let text = run(&[&dump[..], &["-include", &hdr_name, &main_name]].concat());
+            run(&["-fkiln-written-refs", "-x", "c++-header", &hdr_name, "-o", &pch_file]);
+            let pch = run(&[&dump[..], &["-include-pch", &pch_file, &main_name]].concat());
+            assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+            assert_eq!(
+                pch.stdout, text.stdout,
+                "compat={compat} prefix={label}: PCH dump differs from textual include"
+            );
+
+            let image =
+                ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+            run(&[&image[..], &[cppm_name.as_str(), "-o", module_file.as_str()]].concat());
+            let mod_arg = format!("-fmodule-file={mod_name}={module_file}");
+            let bmi =
+                run(&[&dump[..], &["-fkiln-bmi-image", mod_arg.as_str(), &imp_name]].concat());
+            let bmi_replay = run(&[&dump[..], &[mod_arg.as_str(), &imp_name]].concat());
+            assert_eq!(
+                bmi.stdout, bmi_replay.stdout,
+                "compat={compat} prefix={label}: BMI dump differs from BMI replay"
+            );
+
+            let tk = consumer_keys(&text.stdout);
+            let pk = consumer_keys(&pch.stdout);
+            let bk = consumer_keys(&bmi.stdout);
+            assert_eq!(tk, pk, "compat={compat} prefix={label}: text vs pch Consumer keys");
+            assert_eq!(tk, bk, "compat={compat} prefix={label}: text vs bmi Consumer keys");
+            assert!(
+                tk.iter().any(|l| l.contains("unaccounted=2")),
+                "compat={compat} prefix={label}: expected unaccounted=2\n{tk:#?}"
+            );
+            assert!(
+                tk.iter().any(|l| l.contains("unaccounted-misses=2")),
+                "compat={compat} prefix={label}: expected unaccounted-misses=2\n{tk:#?}"
+            );
+            assert!(
+                tk.iter().any(|l| l.contains("delegation=deduce:edge_fn("))
+                    && tk.iter().any(|l| l.contains("delegation=deduce:edge2_fn(")),
+                "compat={compat} prefix={label}: expected both delegations\n{tk:#?}"
+            );
+        }
     }
 }

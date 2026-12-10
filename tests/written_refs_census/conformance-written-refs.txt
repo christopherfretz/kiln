@@ -1,15 +1,15 @@
 files=425
-spec-misses=20
-spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 4
-withheld-run=503
+spec-misses=22
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 6
+withheld-run=505
 inert-key-commits=12
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 266
 written-rows-under-declared-performer=38
-kind=alias keys=138 complete=135 no-account=0 rows=153 unkeyed=8 failed=33 rejected=0 diverged=1
+kind=alias keys=138 complete=135 no-account=0 rows=149 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 2  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 4  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=239 complete=97 no-account=0 rows=205 unkeyed=0
@@ -22,7 +22,7 @@ kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=210 complete=182 no-account=0 rows=259 unkeyed=0 failed=207 rejected=3 diverged=26
+kind=deduce keys=212 complete=184 no-account=0 rows=261 unkeyed=0 failed=209 rejected=3 diverged=26
   unaccounted by role:   expr 3
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 3
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -55,6 +55,7 @@ kind=var-init keys=10 complete=10 no-account=0 rows=10 unkeyed=0
 spec-misses by template:
   misses=2 tus=2 frame=keyless-frame template=Outer::Inner
   misses=2 tus=1 frame=instantiation template=k
+  misses=2 tus=2 frame=discarded-no-key template=miss2_fn
   misses=2 tus=2 frame=discarded-no-key template=miss_fn
   misses=2 tus=1 frame=committed-repeat template=neg::probe
   misses=1 tus=1 frame=discarded-no-key template=HasTargetFnTmpl::test
