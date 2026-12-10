@@ -209,6 +209,26 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> Option<bool> {
+        let res = self.eval_type_trait_reads(t, args, loc, rparen);
+        if self.ast.decl_extents.is_on() {
+            let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+            self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
+        }
+        res
+    }
+
+    /// [`Self::eval_type_trait`] without recording the answer in the
+    /// reader's layout digest: the evaluation and its read set (spec/ast.md
+    /// §18.14.11). A reader of a variable whose initializer is the trait
+    /// evaluates it again through here (WP-5059); the answer it reads is the
+    /// variable's.
+    pub(crate) fn eval_type_trait_reads(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+    ) -> Option<bool> {
         let collecting = self.push_attempt_collector();
         let expr_mark = self.ast.exprs.len();
         // The read set (spec/ast.md §18.14.11, WP-5055 §3.2): the gates
@@ -234,10 +254,6 @@ impl Sema<'_, '_> {
         }
         if !attempts.is_empty() {
             self.propagate_selection_attempts(attempts);
-        }
-        if self.ast.decl_extents.is_on() {
-            let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
-            self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
         }
         res
     }

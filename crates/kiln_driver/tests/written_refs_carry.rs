@@ -13324,3 +13324,124 @@ static_assert(!a1::value && !a2::value && !a3::value && c1::value && c2::value);
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
+
+/// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
+/// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
+/// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s
+/// copy and move constructors, whose selection reads `_Optional_base`'s
+/// `in_place_t` constructors guarded by the variable template form
+/// `is_constructible_v<_Tp, _Args...>` under an entity extent. Evaluated
+/// again under its reader, it charges what the trait reads: nothing for
+/// `int`, so `std::__optional_eq_t<n::M, n::M>` and its siblings are
+/// complete; `post` moves `M` out of `n`, so the `n::M` keys are absent.
+/// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
+/// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
+/// charges at compat 19; at compat 22 the candidate's first conversion is
+/// never formed (the `n::M` keys were complete before WP-5059 too), and the
+/// same mechanism's controls are pinned by the conformance case
+/// `extent-var-trait-reads.cpp` at both compats, checked here as well
+/// (with a variable whose trait operand is not its own parameter, which
+/// still charges).
+#[test]
+fn wp5059_var_template_trait_initializer_reads() {
+    let dir = scratch("wp5059-var-trait-reads");
+    let pre = "\
+#include <optional>
+namespace n {
+struct MA : std::optional<int> {};
+bool operator==(MA, std::nullopt_t);
+inline MA copy(const MA &x) { return x; }
+struct M { int v; friend bool operator==(const M &l, const M &r) { return l.v == r.v; } };
+}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a == b; }
+";
+    let post = pre.replace(
+        "inline MA copy(const MA &x) { return x; }\n",
+        "inline MA copy(const MA &x) { return x; }\n}\nnamespace b {\n",
+    );
+    let post = post.replace("std::optional<n::M>", "std::optional<b::M>");
+    let ctl = |t: &str| {
+        format!(
+            "\
+#include <optional>
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ Dt() = delete; }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
+  Dt<noexcept(W<T>())> d;
+}};
+template <class T> struct DT {{ H<T> h; }};
+namespace n {{
+struct MA : std::optional<DT<{t}>> {{}};
+bool operator==(MA, std::nullopt_t);
+struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
+}}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
+"
+        )
+    };
+    std::fs::write(dir.join("pre.cpp"), pre).unwrap();
+    std::fs::write(dir.join("post.cpp"), post).unwrap();
+    std::fs::write(dir.join("ctl_int.cpp"), ctl("int")).unwrap();
+    std::fs::write(dir.join("ctl_long.cpp"), ctl("long")).unwrap();
+    let keys = [
+        "std::__optional_eq_t<n::M, n::M>",
+        "std::__optional_eq_t<n::M, std::optional<n::M>>",
+        "std::__optional_eq_t<std::optional<n::M>, n::M>",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str, std: &str| {
+            let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+            let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
+            assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
+            trait_key_accounts(&out.stdout)
+        };
+        let pre = run("pre.cpp", "-std=c++17");
+        if !pre.keys().any(|k| k.starts_with("std::__optional_eq_t<")) {
+            // Not libstdc++'s `<optional>`: nothing to pin.
+            eprintln!("{compat}: no std::__optional_eq_t key, skipped");
+            continue;
+        }
+        for k in keys {
+            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=0"), "{compat} pre {k}");
+        }
+        let post = run("post.cpp", "-std=c++17");
+        assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
+        assert!(post.contains_key("std::__optional_eq_t<b::M, b::M>"), "{compat} post: {post:?}");
+        if compat == "-fclang-compat=19" {
+            for f in ["ctl_int.cpp", "ctl_long.cpp"] {
+                let ctl = run(f, "-std=c++17");
+                for k in keys {
+                    let want = Some("3 unaccounted=1");
+                    assert_eq!(ctl.get(k).map(String::as_str), want, "{compat} {f} {k}");
+                }
+            }
+        }
+        let corpus =
+            run(corpus().join("extent-var-trait-reads.cpp").to_str().unwrap(), "-std=c++20");
+        let want = [
+            ("Conv<Sel<int>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<HC<long>>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<DT<int>>, Meta>", "0 unaccounted=1"),
+            ("Conv<Sel<DT<long>>, Meta>", "0 unaccounted=1"),
+            ("Copy<MA<int>>", "0 unaccounted=0"),
+            ("Copy<MA<HC<long>>>", "0 unaccounted=0"),
+            ("Copy<MA<DT<int>>>", "0 unaccounted=1"),
+            ("Copy<MA<DT<long>>>", "0 unaccounted=1"),
+            ("Conv<SelT<int>, Meta>", "0 unaccounted=1"),
+            ("Conv<SelT<long>, Meta>", "0 unaccounted=1"),
+        ];
+        for (k, a) in want {
+            assert_eq!(corpus.get(k).map(String::as_str), Some(a), "{compat} {k}: {corpus:?}");
+        }
+        // The reader's own operand through `HT<T>`: as the raw trait.
+        for t in ["int", "long"] {
+            let var = corpus.get(&format!("Conv<SelR<{t}>, Meta>"));
+            assert_eq!(var, corpus.get(&format!("Conv<SelRaw<{t}>, Meta>")), "{compat} {t}");
+        }
+    }
+}

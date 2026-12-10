@@ -13221,7 +13221,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   written-reference verification a build with debug assertions also audits each evaluation: a class
   definition it looked up outside the subobject closure of its read set, outside the classes being
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
-  charges. Every class is walked, an
+  charges. A variable template specialization whose initializer is exactly one T1 or T2 trait over the
+  template's own type parameters (each written as a parameter or a pack expansion of a parameter pack),
+  an implicit instantiation of a template without partial specializations whose declared type is not
+  dependent, has the trait's answer on its arguments as its whole value. A reader that records no
+  delegation to its committed `VarInit` key (an entity extent records none) evaluates the
+  trait again under its own holder and is charged exactly what that evaluation reads, as if the trait
+  were written in the reader (WP-5059); the read charges as before when the evaluation fails, gives
+  another answer, or re-enters a variable already being evaluated this way. Every class is walked, an
   implicit instantiation included: its own entity extent does not summarize a non-template class or an
   explicit specialization it is built on, whose completion extent opened after its fields' classes were
   complete. The walk is memoized per class for the unit, and its answer is a function of the class's

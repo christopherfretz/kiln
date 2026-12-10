@@ -888,6 +888,16 @@ impl KeyScope {
     }
 }
 
+/// A variable template specialization's initializer that is one builtin
+/// type trait over the template's own type parameters (WP-5059): the
+/// trait, its concrete operands, the initializer's location and its value.
+struct TraitInitializer {
+    trait_kind: TypeTrait,
+    args: Vec<(QualType, Loc)>,
+    loc: Loc,
+    value: bool,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -986,6 +996,10 @@ pub(crate) struct KeyScopes {
     class_reads: std::cell::RefCell<Vec<DeclId>>,
     /// The number of open trait read scopes: the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
+    /// The variable template specializations whose trait initializer is
+    /// being evaluated again for a reader (WP-5059): a read of one of them
+    /// inside its own evaluation charges instead of recursing. Transient.
+    trait_init_reevals: Vec<DeclId>,
     /// `extents.len()` at the start of each audited trait read scope
     /// (WP-5055 §3.5; verifier-only, debug builds).
     #[cfg(debug_assertions)]
@@ -5418,7 +5432,7 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
-                false
+                kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity)
             }
             OnDemandPart::DefaultArg => self.default_arg_is_proved(entity),
             OnDemandPart::DefaultMemberInit => self.field_nsdmi_is_proved(entity),
@@ -5428,6 +5442,100 @@ impl Sema<'_, '_> {
                 self.ast.instantiated_from(entity).is_none() && self.ast.spec_info(entity).is_none()
             }
         }
+    }
+
+    /// X2 / H5 for a variable template specialization whose initializer is
+    /// a T1 / T2 trait of the template's own type parameters (spec/ast.md
+    /// §18.14.11, WP-5059), when its reader cannot delegate to the
+    /// variable's `VarInit` key (an entity extent records no delegation):
+    /// the value is the trait's answer on the specialization's arguments,
+    /// so the reader evaluates the trait again under its own holder, which
+    /// receives every charge of that evaluation's read set (WP-5055) as if
+    /// the trait were written in the reader. True when the evaluation gives
+    /// the variable's value; false (the read charges) otherwise.
+    fn reevaluate_trait_initializer(&mut self, var: DeclId) -> bool {
+        let Some(TraitInitializer { trait_kind, args, loc, value }) =
+            self.trait_form_initializer(var)
+        else {
+            return false;
+        };
+        let first = self.ast.first(var);
+        if self.key_scopes.trait_init_reevals.contains(&first)
+            || self.key_scopes.trait_init_reevals.len() >= 16
+        {
+            return false;
+        }
+        self.key_scopes.trait_init_reevals.push(first);
+        let (res, failure) =
+            self.quiet_trait(|s| s.eval_type_trait_reads(trait_kind, &args, loc, loc));
+        let _ = self.key_scopes.trait_init_reevals.pop();
+        failure.is_none() && res == Some(value)
+    }
+
+    /// The trait, concrete operands, location and value of variable
+    /// template specialization `var`'s initializer when it is exactly a
+    /// T1 / T2 trait whose operands are the template's own type
+    /// parameters, each as written (a parameter, or a pack expansion of a
+    /// parameter pack): no lookup or other substitution produced them, so
+    /// the trait on the specialization's arguments is the whole value. The
+    /// variable is an implicit instantiation of the primary template (no
+    /// explicit or partial specialization) whose declared type is not
+    /// dependent (amended X2).
+    fn trait_form_initializer(&self, var: DeclId) -> Option<TraitInitializer> {
+        let ast = &self.ast;
+        let (_, info) = ast.spec_info(var)?;
+        if self.kind_of(var) != DeclKind::Var
+            || info.kind == SpecKind::ExplicitSpecialization
+            || info.from_args.is_some()
+            || !ast.templates.partials_of(ast.first(info.template)).is_empty()
+        {
+            return None;
+        }
+        let pattern = self.var_pattern_def(var).unwrap_or(info.from);
+        if ast.decls.get(pattern).ty().is_none_or(|t| self.is_instantiation_dependent_type(t)) {
+            return None;
+        }
+        let params = ast.templates.param_list(ast.template_info(ast.first(info.template))?.params);
+        let own = |d: DeclId| ast.lists.iter::<DeclId>(params.params).any(|p| p == d);
+        let source = self.written_var_initializer(pattern)?;
+        let concrete = self.written_var_initializer(var)?;
+        let ex = &ast.exprs;
+        if ex.get(source).kind() != ExprKind::TypeTraitExpr
+            || ex.get(concrete).kind() != ExprKind::TypeTraitExpr
+            || ex.type_trait(source) != ex.type_trait(concrete)
+            || !trait_reads_extents(ex.type_trait(concrete))
+            || self.expr_is_value_dependent(concrete)
+        {
+            return None;
+        }
+        let own_param = |q: QualType, pack: bool| {
+            q.quals_bits() == 0
+                && matches!(ast.types.view(q.ty()), TypeView::TemplateTypeParm(d)
+                    if self.is_pack_decl(d) == pack && own(d))
+        };
+        let plain = ast.lists.iter::<QualType>(ex.type_trait_args(source)).all(|q| {
+            match ast.types.view(q.ty()) {
+                TypeView::PackExpansion { pattern, .. } => {
+                    q.quals_bits() == 0 && own_param(pattern, true)
+                }
+                _ => own_param(q, false),
+            }
+        });
+        if !plain {
+            return None;
+        }
+        let loc = ex.get(concrete).loc();
+        let args: Vec<(QualType, Loc)> =
+            ast.lists.iter::<QualType>(ex.type_trait_args(concrete)).map(|q| (q, loc)).collect();
+        if args.iter().any(|&(q, _)| self.is_instantiation_dependent_type(q)) {
+            return None;
+        }
+        Some(TraitInitializer {
+            trait_kind: ex.type_trait(concrete),
+            args,
+            loc,
+            value: ex.type_trait_value(concrete),
+        })
     }
 
     /// Whether constructor/destructor `f` has a written `noexcept(expr)` or
@@ -5842,12 +5950,16 @@ impl Sema<'_, '_> {
                         match self.var_template_init_account(e, key_args) {
                             VarInitAccount::Complete => {}
                             VarInitAccount::Delegate(deleg) => {
-                                if !self.record_delegation_on_holder(holder, deleg) {
+                                if !self.record_delegation_on_holder(holder, deleg)
+                                    && !self.reevaluate_trait_initializer(decl)
+                                {
                                     charge = Some(ExtentChargeEvent::VarInit);
                                 }
                             }
                             VarInitAccount::Charge => {
-                                charge = Some(ExtentChargeEvent::VarInit);
+                                if !self.reevaluate_trait_initializer(decl) {
+                                    charge = Some(ExtentChargeEvent::VarInit);
+                                }
                             }
                         }
                     }
