@@ -13548,3 +13548,118 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         }
     }
 }
+
+/// WP-5059 r2 (spec/ast.md §18.14.11): a chain of trait-form variables, each
+/// read several times by the trait of the one before it (constructor
+/// templates of `R` guarded by `cv<Tgt<N>::type, A<N + 1>>`, `Tgt<N>` naming
+/// `R` below the depth `D`), is evaluated again for its reader about once
+/// per variable, not a number of times exponential in its length: depth 2
+/// is complete, depth 24 charges (the read that would nest a 17th
+/// evaluation charges), and both finish well inside a time bound (without
+/// the memo depth 4 took over a minute). The accounts are the same through
+/// a PCH, a module (image and replay) and when the middle of the chain was
+/// evaluated first.
+#[test]
+fn wp5059_trait_initializer_chain_is_bounded() {
+    let dir = scratch("wp5059-trait-init-chain");
+    let shared = |depth: u32| {
+        format!(
+            "\
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+template <bool B, class T = void> struct EnableIf {{}};
+template <class T> struct EnableIf<true, T> {{ using type = T; }};
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+struct Meta {{}};
+struct Other {{}};
+template <int N> struct A {{}};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, Meta>::type; }};
+struct R {{
+  template <int N, typename EnableIf<cv<typename Tgt<N>::type, A<N + 1>>, bool>::type = false>
+  R(A<N>);
+  R(A<{depth}>);
+}};
+"
+        )
+    };
+    let consumer = "\
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<sizeof(T) != 0, R, Meta>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+using s = Conv<Sel<int>, Meta>;
+static_assert(s::value);
+";
+    // Runs kiln++ under written-reference verification, failing when it
+    // does not finish within the bound.
+    let run = |args: &[&str]| {
+        let out_path = dir.join("out.txt");
+        let mut child = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(&out_path).unwrap())
+            .stderr(std::fs::File::create(dir.join("err.txt")).unwrap())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > std::time::Duration::from_secs(120) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{args:?} did not finish within 120 s");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let stderr = std::fs::read_to_string(dir.join("err.txt")).unwrap();
+        assert_eq!(status.code(), Some(0), "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        std::fs::read_to_string(&out_path).unwrap()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let image = "-fkiln-bmi-image";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (depth, want) in [(2, "0 unaccounted=0"), (24, "0 unaccounted=1")] {
+            let shared = shared(depth);
+            std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+            std::fs::write(
+                dir.join("first.cpp"),
+                format!("{shared}static_assert(cv<R, A<1>>);\n{consumer}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("h.h"), &shared).unwrap();
+            std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{shared}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let accounts = |file: &[&str]| trait_key_accounts(&run(&[&dump[..], file].concat()));
+            let one = accounts(&["one.cpp"]);
+            let at = format!("{compat} depth {depth}");
+            assert_eq!(
+                one.get("Conv<Sel<int>, Meta>").map(String::as_str),
+                Some(want),
+                "{at}: {one:?}"
+            );
+            assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
+            let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            assert_eq!(accounts(&["-include-pch", "h.pch", "use.cpp"]), one, "{at}: PCH");
+            let _ = run(&[std, compat, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image = accounts(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_image, one, "{at}: module consumer (image)");
+            let via_replay = accounts(&["-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_replay, one, "{at}: module consumer (replay)");
+        }
+    }
+}
