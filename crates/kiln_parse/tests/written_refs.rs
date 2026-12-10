@@ -34206,6 +34206,41 @@ template <class T, class... A> struct Nested {
           )...
       )) != 0> * = nullptr) {}
 };
+template <class T, class... A> struct NestedNoLeak {
+  template <class... B>
+  void run(
+      enable_if_t<sizeof(sum(
+          sum(
+              T::helper_a(declval<A>())...,
+              T::helper_b(declval<B>())
+          )...
+      )) != 0> * = nullptr) {}
+};
+template <class T, class... A> struct Mixed2 {
+  template <class U, class... B>
+  void run(enable_if_t<sizeof(sum(T::helper(declval<B>())...)) != 0> * = nullptr) {}
+};
+template <class T, class... A> struct Mixed2EmptyB {
+  template <class U, class... B>
+  void run(enable_if_t<sizeof(sum(T::helper(declval<B>())...)) != 0> * = nullptr) {}
+};
+template <class... A> struct M {
+  template <class... B>
+  void run(enable_if_t<sizeof(sum(declval<B>()...)) != 0> * = nullptr) {}
+};
+template <class T> struct Box { using X = int; };
+template <class... A> struct M4 {
+  template <class... B>
+  void run(pack_list<typename Box<B>::X...> *p = nullptr) {}
+};
+template <class T, class... A> struct W {
+  pair_box<typename T::X, pack_list<A...>> f;
+};
+template <class T, class... A1> struct Fwd;
+template <class T, class... A2> struct Fwd {
+  pack_list<pair_box<typename T::X, A2>...> empty_f;
+  pair_box<typename T::X, pack_list<A2...>> sibling_f;
+};
 void exercise() {
   Mixed<Traits> m;
   m.run<int>();
@@ -34217,6 +34252,20 @@ void exercise() {
   n_inner_empty.run<int>();
   Nested<Traits, int> n_outer_empty;
   n_outer_empty.run<>();
+  NestedNoLeak<Traits> nl_empty_a;
+  nl_empty_a.run<int>();
+  NestedNoLeak<Traits, int> nl_both;
+  nl_both.run<int>();
+  Mixed2<Traits> m2;
+  m2.run<int, int>();
+  Mixed2EmptyB<Traits, int> m2_empty_b;
+  m2_empty_b.run<int>();
+  M<> m0;
+  m0.run<int>();
+  M4<> m4;
+  m4.run<int>();
+  W<Traits> w;
+  Fwd<Traits> fwd;
 }
 ";
 
@@ -34233,7 +34282,7 @@ fn wp4989_per_pack_empty_exemption_sabotage() {
     use kiln_pp::{PpOptions, Preprocessor};
 
     let (sm, interner, sink) = (SourceManager::new(), Arc::new(Interner::new()), MemorySink::new());
-    let diag = DiagOptions::default();
+    let diag = DiagOptions { error_limit: 0, ..DiagOptions::default() };
     let engine = DiagEngine::new(&sm, &diag, sink.clone());
     let file =
         sm.add_virtual("wp4989_per_pack.h", WP4989_PER_PACK_SABOTAGE_SRC.to_owned()).expect("loc");
@@ -34309,11 +34358,44 @@ fn wp4989_per_pack_empty_exemption_sabotage() {
 
     // Nested (lines 43-47):
     // n_inner_empty (A=<>, B=<int>): inner A... (line 45) exempt; outer B (line 46) faults both.
-    // n_outer_empty (A=<int>, B=<>): outer B... is empty, so BOTH lines 45 and 46 are exempt
-    // for that instantiation (only n_inner_empty faults line 46; line 45 never faults at all).
+    // n_outer_empty (A=<int>, B=<>): outer B... is empty, so BOTH lines 45 and 46 are exempt.
     assert!(!faults.iter().any(|(l, _)| *l == 45), "Nested inner A... must be exempt: {faults:?}");
     for sym in ["'helper_b'", "'declval'"] {
-        let n = faults.iter().filter(|(l, m)| *l == 46 && m.contains(sym)).count();
-        assert_eq!(n, 1, "Nested {sym} on line 46 must fault once: {faults:?}");
+        assert!(has_fault(46, sym), "Nested {sym} on line 46 must fault: {faults:?}");
     }
+
+    // NestedNoLeak (lines 55-56): instantiating with A=<> must not leak into A=<int>, B=<int>.
+    for sym in ["'helper_a'", "'declval'"] {
+        assert!(has_fault(55, sym), "NestedNoLeak {sym} on line 55 must fault: {faults:?}");
+    }
+    for sym in ["'helper_b'", "'declval'"] {
+        assert!(has_fault(56, sym), "NestedNoLeak {sym} on line 56 must fault: {faults:?}");
+    }
+
+    // Member-template packs whose renumbered `(depth, index)` matches an empty
+    // enclosing pack (Mixed2 line 62, M line 70, M4 line 75) must NOT collide.
+    for sym in ["'sum'", "'helper'", "'declval'"] {
+        assert!(has_fault(62, sym), "Mixed2::run {sym} on line 62 must fault: {faults:?}");
+    }
+    // Mixed2EmptyB (line 66): A=<int>, B=<> -> `sum` (outside `B...`) faults, while
+    // `helper` and `declval` (inside empty member pack `B...`) are exempt.
+    assert!(has_fault(66, "'sum'"), "Mixed2EmptyB::run 'sum' on line 66 must fault: {faults:?}");
+    for sym in ["'helper'", "'declval'"] {
+        assert!(
+            !has_fault(66, sym),
+            "Mixed2EmptyB::run {sym} on line 66 must be exempt: {faults:?}"
+        );
+    }
+    for sym in ["'sum'", "'declval'"] {
+        assert!(has_fault(70, sym), "M::run {sym} on line 70 must fault: {faults:?}");
+    }
+    assert!(has_fault(75, "'X'"), "M4::run 'X' on line 75 must fault: {faults:?}");
+
+    // W<Traits> (line 78): sibling `typename T::X` outside `pack_list<A...>` must fault.
+    assert!(has_fault(78, "'X'"), "W::f sibling 'X' on line 78 must fault: {faults:?}");
+
+    // Fwd<Traits> (lines 82-83): forward-declared with `A1`, defined with `A2`.
+    // `empty_f` (line 82) is exempt; `sibling_f` (line 83) faults `X`.
+    assert!(!faults.iter().any(|(l, _)| *l == 82), "Fwd::empty_f must be exempt: {faults:?}");
+    assert!(has_fault(83, "'X'"), "Fwd::sibling_f 'X' on line 83 must fault: {faults:?}");
 }

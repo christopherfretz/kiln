@@ -8711,14 +8711,26 @@ classification for the supported patterns.
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
   Occurrences carrying an unexpanded pack or lying inside a
-  `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
-  `TypeView::PackExpansion` are exempt only when one of the specific
-  parameter packs expanded by that expansion (or named unexpanded by the
-  occurrence) binds empty in the enclosing specialization chain's active
-  argument lists (`from_args` for a partial specialization, else `args`,
-  matched by written `(depth, index)`; WP-4989); sibling non-pack
+  `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, a
+  `TypeView::PackExpansion`, or an `ArgView::TemplateExpansion` within the
+  written pattern declaration's declared type (or bit-width) are exempt only
+  when one of the specific parameter packs expanded by that expansion (or
+  named unexpanded by the occurrence) binds empty in the enclosing
+  specialization chain's active argument lists (`from_args` for a partial
+  specialization, else `args`, matched by written template parameter
+  declaration rather than `(depth, index)`; WP-4989). Because type and
+  template-name AST nodes are interned without per-use source spans, the
+  `TypeView::PackExpansion` / `ArgView::TemplateExpansion` check matches the
+  type, template-name, and expression nodes reachable inside that declaration's
+  empty type/template pack expansions (so a distinct sibling non-pack
+  occurrence such as `typename T::X` in `pair_box<typename T::X, pack_list<A...>>`
+  remains verified, while an identical interned dependent type repeated both
+  outside and inside an empty `TypeView::PackExpansion` of the same
+  declaration shares that declaration's exemption). Sibling non-pack
   occurrences, a binary fold's `init` operand, and expansions of non-empty
-  packs remain verified even when an unrelated pack binds empty.
+  packs (including member-template packs whose renumbered `(depth, index)`
+  matches an empty enclosing pack) remain verified even when an unrelated
+  pack binds empty.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
