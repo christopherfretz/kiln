@@ -128,6 +128,7 @@ impl Parser<'_, '_> {
         self.peek_is(n, Punct::ColonColon)
             || (matches!(self.peek(n).kind, TokKind::Identifier(_))
                 && (self.peek_is(n + 1, Punct::ColonColon) || self.peek_is(n + 1, Punct::Less)))
+            || self.decltype_scope_end(self.pos() + n).is_some()
     }
 
     /// An unqualified `enum` after a template head, `template<>` or an
@@ -1575,11 +1576,13 @@ impl Parser<'_, '_> {
             let def_lo = self.s.written_ref_len();
             let at = self.loc();
             // P2308R1: a braced-init-list default ([temp.param]/12).
+            let saved_nttp = self.s.set_parsing_nttp_default(true);
             let e = if self.at(Punct::LBrace) {
                 self.parse_init_list().ok().map(|l| self.s.act_on_braced_template_arg(&l))
             } else {
                 self.with_greater_op(false, Self::parse_constant_expr)
             };
+            self.s.set_parsing_nttp_default(saved_nttp);
             let def_hi = self.s.written_ref_len();
             match e {
                 Some(e) => default = Some((e, eq, at, def_lo, def_hi)),

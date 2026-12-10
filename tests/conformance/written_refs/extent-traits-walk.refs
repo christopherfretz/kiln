@@ -258,7 +258,8 @@ keys  key=alias:Triv@46:26<G<int>> unaccounted-misses=1
 keys  key=alias:Triv@46:26<GC<int>> rows=0 unaccounted=0
 keys  key=alias:Triv@46:26<GC<int>> place=written:template@96:12
 keys  key=alias:Triv@46:26<GC<int>> root[0]=IC<bool, __is_trivial(GC<int>)>
-keys  key=sat:CT<int>::CT@118:3<NM> rows=0 unaccounted=0
+keys  key=sat:CT<int>::CT@118:3<NM> rows=0 unaccounted=1
 keys  key=sat:CT<int>::CT@118:3<NM> place=written:template@121:3
 keys  key=sat:CT<int>::CT@118:3<NM> root[0]=__is_empty(Holder<NM>)
 keys  key=sat:CT<int>::CT@118:3<NM> root[1]=true
+keys  key=sat:CT<int>::CT@118:3<NM> unaccounted-misses=1

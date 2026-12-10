@@ -4,17 +4,18 @@
 # a reason that reaches zero must be removed.
 
 [conformance-keys-sweep aarch64]
-unswept:spec-replay = 428
+unswept:spec-replay = 430
 unswept:hook = 2
 unrecorded-selection = 50177
 
 [conformance-keys-sweep x86_64]
-unswept:spec-replay = 427
+unswept:spec-replay = 429
 unswept:hook = 3
 unrecorded-selection = 50624
 
 [conformance-written-refs]
-unrecorded-selection = 290
+unswept:spec-replay = 2
+unrecorded-selection = 358
 
 [libcxx-cxx20]
 unswept:spec-replay = 5
@@ -27,13 +28,13 @@ unrecorded-selection = 151
 [libstdcxx-cxx20]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 628
+unrecorded-selection = 577
 
 [libstdcxx-cxx23]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 673
+unrecorded-selection = 611
 
 [llvm-support-cxx17]
 unswept:spec-replay = 1000
-unrecorded-selection = 30579
+unrecorded-selection = 30583

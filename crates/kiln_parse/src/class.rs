@@ -824,6 +824,15 @@ impl Parser<'_, '_> {
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
         let prev_ctx = self.s.act_on_start_delayed_class(r);
+        // Default arguments, exception specifications and default member
+        // initializers are parts of the class's declarations: they replay
+        // under its re-opened extent; member bodies do not, except the body
+        // of a member with a placeholder return type (spec/ast.md
+        // §18.14.11, WP-5055 addendum A2, r3 F6).
+        let decl_parts = ph != Phase::Body;
+        if decl_parts {
+            self.s.act_on_start_late_member_parts(r);
+        }
         for item in &mut class.items {
             match item {
                 LateItem::Method { f, parts } if ph == Phase::Method => {
@@ -843,6 +852,10 @@ impl Parser<'_, '_> {
                     let f = *f;
                     let ctor = *ctor;
                     let toks = toks.take();
+                    // The body of a member with a placeholder return type
+                    // decides its declared type: it replays under the
+                    // class's re-opened extent (WP-5055 r3 F6).
+                    self.s.act_on_start_late_member_body(r, f);
                     self.with_late_ambient(f, kiln_sema::AmbientPart::LateBody, |p| {
                         p.begin_replay_late(toks);
                         let n = p.s.act_on_reenter_template_scopes(f);
@@ -850,6 +863,7 @@ impl Parser<'_, '_> {
                         p.s.act_on_exit_reentered_template_scopes(n);
                         p.finish_replay();
                     });
+                    self.s.act_on_finish_late_member_parts(r);
                 }
                 LateItem::Contracts { f, toks } if ph == Phase::Body => {
                     let f = *f;
@@ -876,6 +890,9 @@ impl Parser<'_, '_> {
                 LateItem::Nested(c) => self.replay_phase(c, ph),
                 _ => {}
             }
+        }
+        if decl_parts {
+            self.s.act_on_finish_late_member_parts(r);
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
         self.s.act_on_finish_delayed_class(r, prev_ctx);

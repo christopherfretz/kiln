@@ -16,8 +16,7 @@
 //! listed in the `fexpl` section, whose kind the importer sets once it has
 //! made the specialization, as `act_on_explicit_function_inst` does.
 
-use kiln_ast::decl::DeclKind;
-use kiln_ast::decl::TemplLinkKind;
+use kiln_ast::decl::{DeclKind, TemplLinkKind, VarPlaceholder};
 use kiln_ast::templates::{MemberSpecInfo, SpecInfo, SpecKind};
 use kiln_ast::types::TemplateArg;
 use kiln_ast::{DeclId, QualType};
@@ -29,6 +28,15 @@ use crate::Sema;
 /// The refusal of a variable template specialization the image cannot
 /// name.
 pub(super) const VAR_SPEC: &str = "a variable template specialization";
+
+/// The refusal of a variable template specialization whose type is
+/// deduced from its initializer, deduced already or not (WP-5051).
+pub(super) const VAR_SPEC_PLACEHOLDER: &str =
+    "a variable template specialization of a placeholder type";
+
+/// The refusal of a variable template specialization whose type is a
+/// deduced class type ([dcl.type.class.deduct]; WP-5051).
+pub(super) const VAR_SPEC_CTAD: &str = "a variable template specialization of a deduced class type";
 
 /// The refusal of an explicit instantiation definition of a function
 /// template specialization (its definition is instantiated, and listed,
@@ -285,7 +293,7 @@ impl Writer<'_, '_, '_> {
 
     /// Why implicit variable template specialization `d` (`si`) cannot be
     /// a reference record, `None` when it can.
-    pub(super) fn var_spec_why(&self, si: &SpecInfo) -> Option<&'static str> {
+    pub(super) fn var_spec_why(&self, d: DeclId, si: &SpecInfo) -> Option<&'static str> {
         let ast = &self.s.ast;
         // The importer matches the partial specializations while it reads
         // the records, before their constraints are in: the image keeps
@@ -294,10 +302,31 @@ impl Writer<'_, '_, '_> {
         // specialization ([temp.names]/7).
         //
         // A deduced type comes from the initializer, which comes with the
-        // bodies ([dcl.spec.auto.general]/11).
+        // bodies ([dcl.spec.auto.general]/11), even one the pattern
+        // already deduced (`auto v = sizeof(X);`, its canonical type no
+        // placeholder): the importer's `get_var_spec` instantiates the
+        // initializer of a specialization of placeholder type while it
+        // reads the records, before the pattern's initializer is in
+        // (WP-5051). The pattern decides: the selected partial
+        // specialization's when one was (the image keeps the selection),
+        // as the importer's specialization takes its specifiers and type
+        // from it.
         let pty = ast.decls.get(si.from).ty().unwrap_or(QualType::ERROR);
-        if self.s.contains_placeholder(pty) {
-            return Some(VAR_SPEC);
+        let deduced = |x: DeclId| {
+            ast.decls.var(x).is_some_and(|v| v.spec.placeholder() != VarPlaceholder::None)
+        };
+        if deduced(si.from) || deduced(d) || self.s.contains_placeholder(pty) {
+            return Some(VAR_SPEC_PLACEHOLDER);
+        }
+        // A class template placeholder is the declared type itself, cv
+        // aside ([dcl.type.class.deduct]/1). One still to deduce, or
+        // deduced as dependent (a type-dependent initializer), is deduced
+        // by `get_var_spec` the same way; one the pattern deduced is its
+        // class type, as a written one.
+        if self.s.is_ctad_placeholder(pty)
+            || (self.s.written_is_ctad(pty) && ast.types.is_dependent(pty))
+        {
+            return Some(VAR_SPEC_CTAD);
         }
         None
     }

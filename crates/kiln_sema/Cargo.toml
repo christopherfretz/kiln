@@ -18,6 +18,10 @@ kiln_snap.workspace = true
 [features]
 # Trial-fold entry counts (kiln_oven's `trial_stats`), a measurement aid.
 op-stats = ["kiln_oven/op-stats"]
+# The instantiation caller-event work counter (`inst_event_work`, WP-5039),
+# a measurement aid for the linear-scaling tests; kiln_parse's
+# dev-dependencies enable it.
+inst-work-counter = []
 
 [lints]
 workspace = true

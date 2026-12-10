@@ -691,7 +691,7 @@ impl Sema<'_, '_> {
         if !self.ast.decl_extents.is_on() {
             return;
         }
-        let target = self.ast.definition(referent).unwrap_or(referent);
+        let target = self.ast.definition_unaudited(referent).unwrap_or(referent);
         let mut tr = self.ambient.answers.borrow_mut();
         if let Some(ReaderFrame::DeclScope { buf, .. } | ReaderFrame::Explicit { buf, .. }) =
             tr.frames.last_mut()
