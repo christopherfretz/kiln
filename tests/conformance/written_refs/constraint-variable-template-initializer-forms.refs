@@ -180,10 +180,9 @@ keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> rows=0 unaccounted=1
+keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> rows=0 unaccounted=0
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:63:53
 keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> root[0]=impure
-keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> unaccounted-misses=1
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> place=written:concept@constraint-variable-template-initializer-forms.h:56:15
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked
@@ -227,6 +226,8 @@ keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<F
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> place=written:concept@constraint-variable-template-initializer-forms.h:63:69
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> root[0]=unrelated
 keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> unaccounted-misses=1
+keys  key=var-init:impure@constraint-variable-template-initializer-forms.h:22:34<N::X> rows=0 unaccounted=0
+keys  key=var-init:impure@constraint-variable-template-initializer-forms.h:22:34<N::X> place=unplaced reason=unswept:spec-replay
 token-less  constraint-variable-template-initializer-forms.h:53:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:53:1 how=builtin
 token-less  constraint-variable-template-initializer-forms.h:53:29  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:53:1 how=builtin
 token-less  constraint-variable-template-initializer-forms.h:54:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:54:1 how=builtin

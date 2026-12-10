@@ -100,14 +100,12 @@ keys  key=nttp-type:S@25:64<Yes>#1 rows=0 unaccounted=1
 keys  key=nttp-type:S@25:64<Yes>#1 place=written:nns@35:15
 keys  key=nttp-type:S@25:64<Yes>#1 root[0]=IC<unsigned int, sizeof(Box<Yes>)>
 keys  key=nttp-type:S@25:64<Yes>#1 unaccounted-misses=1
-keys  key=nttp-type:Tr@28:72<No>#1 rows=0 unaccounted=1
+keys  key=nttp-type:Tr@28:72<No>#1 rows=0 unaccounted=0
 keys  key=nttp-type:Tr@28:72<No>#1 place=written:nns@36:34
 keys  key=nttp-type:Tr@28:72<No>#1 root[0]=IC<bool, __is_base_of(Base, Box<No>)>
-keys  key=nttp-type:Tr@28:72<No>#1 unaccounted-misses=1
-keys  key=nttp-type:Tr@28:72<Yes>#1 rows=0 unaccounted=1
+keys  key=nttp-type:Tr@28:72<Yes>#1 rows=0 unaccounted=0
 keys  key=nttp-type:Tr@28:72<Yes>#1 place=written:nns@36:15
 keys  key=nttp-type:Tr@28:72<Yes>#1 root[0]=IC<bool, __is_base_of(Base, Box<Yes>)>
-keys  key=nttp-type:Tr@28:72<Yes>#1 unaccounted-misses=1
 token-less  25:33  builtin-conversion -> (builtin) in=S@25:64 spec=S@25:64 how=builtin
 token-less  35:23  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin
 token-less  35:63  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin

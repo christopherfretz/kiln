@@ -343,14 +343,12 @@ keys  key=default:PS@42:62<long>#1 rows=2 unaccounted=1
 keys  key=default:PS@42:62<long>#1 place=written:nns@45:33
 keys  key=default:PS@42:62<long>#1 root[0]=true
 keys  key=default:PS@42:62<long>#1 unaccounted-misses=1
-keys  key=default:PT@43:62<No>#1 rows=2 unaccounted=1
+keys  key=default:PT@43:62<No>#1 rows=2 unaccounted=0
 keys  key=default:PT@43:62<No>#1 place=written:nns@46:33
 keys  key=default:PT@43:62<No>#1 root[0]=true
-keys  key=default:PT@43:62<No>#1 unaccounted-misses=1
-keys  key=default:PT@43:62<Yes>#1 rows=2 unaccounted=1
+keys  key=default:PT@43:62<Yes>#1 rows=2 unaccounted=0
 keys  key=default:PT@43:62<Yes>#1 place=written:nns@46:15
 keys  key=default:PT@43:62<Yes>#1 root[0]=true
-keys  key=default:PT@43:62<Yes>#1 unaccounted-misses=1
 keys  key=default:RN@30:62<int>#1 rows=2 unaccounted=1
 keys  key=default:RN@30:62<int>#1 place=written:nns@33:15
 keys  key=default:RN@30:62<int>#1 place=unplaced reason=class-definition
@@ -369,14 +367,12 @@ keys  key=default:RS@31:66<long>#1 rows=2 unaccounted=1
 keys  key=default:RS@31:66<long>#1 place=written:nns@34:38
 keys  key=default:RS@31:66<long>#1 root[0]=1
 keys  key=default:RS@31:66<long>#1 unaccounted-misses=1
-keys  key=default:RT@32:62<No>#1 rows=2 unaccounted=1
+keys  key=default:RT@32:62<No>#1 rows=2 unaccounted=0
 keys  key=default:RT@32:62<No>#1 place=written:nns@35:34
 keys  key=default:RT@32:62<No>#1 root[0]=false
-keys  key=default:RT@32:62<No>#1 unaccounted-misses=1
-keys  key=default:RT@32:62<Yes>#1 rows=2 unaccounted=1
+keys  key=default:RT@32:62<Yes>#1 rows=2 unaccounted=0
 keys  key=default:RT@32:62<Yes>#1 place=written:nns@35:15
 keys  key=default:RT@32:62<Yes>#1 root[0]=true
-keys  key=default:RT@32:62<Yes>#1 unaccounted-misses=1
 keys  key=nttp-type:N@55:70<int>#1 rows=2 unaccounted=1
 keys  key=nttp-type:N@55:70<int>#1 place=written:nns@65:15
 keys  key=nttp-type:N@55:70<int>#1 root[0]=IC<bool, decltype(rn(int{}))::value>

@@ -182,7 +182,27 @@ impl Sema<'_, '_> {
         let Some(value) = value else {
             return self.recover(ty, &[], loc);
         };
-        self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen)
+        // M2 (spec/ast.md §18.14.11, WP-5033): the operand classes'
+        // completions and lazily declared members are read; then M1 stamps
+        // the node with the holder that received every event.
+        let reads_extents = crate::written_keys::trait_reads_extents(t);
+        if reads_extents {
+            for &q in &tys {
+                self.probe_trait_operand(q);
+            }
+            if crate::written_keys::trait_family(t)
+                == crate::written_keys::TraitFamily::ClassProperty
+            {
+                for &q in &tys {
+                    self.probe_trait_class_members(q);
+                }
+            }
+        }
+        let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
+        if reads_extents {
+            self.stamp_trait_holder(e);
+        }
+        e
     }
 
     /// Evaluates the non-dependent trait `t` on `args` (written at `loc`
@@ -589,6 +609,10 @@ impl Sema<'_, '_> {
                 let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -668,6 +692,10 @@ impl Sema<'_, '_> {
                 let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -818,6 +846,10 @@ impl Sema<'_, '_> {
                 let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, nothrow);
+                }
                 !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
             })
         });
@@ -891,6 +923,10 @@ impl Sema<'_, '_> {
                 let e = s.perform_init(to.0, init, loc, false);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
             })
         });
@@ -1361,7 +1397,13 @@ impl Sema<'_, '_> {
         let Some(p) = t.proto(ty) else { return false };
         match t.exc_spec(p) {
             ExcSpec::Deferred(_) => {}
-            e => return e.is_nothrow(),
+            e => {
+                // An observed read of the specification (spec/ast.md
+                // §18.14.11, WP-5033 M3/M4); a deferred one is read through
+                // the subobjects' destructors below.
+                self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, d);
+                return e.is_nothrow();
+            }
         }
         let def = self.class_def(r);
         let mut subs: Vec<QualType> =

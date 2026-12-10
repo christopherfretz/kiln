@@ -111,6 +111,10 @@ impl Sema<'_, '_> {
             K::Dtor => self.ensure_implicit(c, K::Dtor),
         }
         if k == K::Dtor {
+            if let Some(d) = self.ast.destructor(c) {
+                // M3 reuse probe (spec/ast.md §18.14.11, WP-5033).
+                self.probe_member_extent(d);
+            }
             return match self.ast.destructor(c) {
                 None => Selected::Missing,
                 Some(d) if self.fn_spec(d).is_deleted() => Selected::Deleted(d),

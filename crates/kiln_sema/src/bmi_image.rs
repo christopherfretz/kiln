@@ -210,7 +210,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
 /// Version 193 (WP-5026) carries `TemplState::extent_miss` in `refs` for
 /// cross-module entity-extent accounting (spec/ast.md §18.14.11).
-pub(crate) const IMAGE_VERSION: u32 = 193;
+/// Version 194 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
+/// (computed exception specifications that read an unproved part).
+pub(crate) const IMAGE_VERSION: u32 = 194;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

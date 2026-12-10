@@ -13182,6 +13182,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   selection only if every attempt key, accepted or failed, exists with account zero. In a constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
+  **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
+  above, a class-property trait (T1: `__is_empty`, `__is_final`, `__is_polymorphic`, `__is_abstract`,
+  `__is_aggregate`, the trivially/standard-layout/literal/destructible/relocatable traits,
+  `__has_trivial_*`, `__has_virtual_destructor`, `__has_unique_object_representations`,
+  `__is_base_of`, `__is_virtual_base_of`) and an operation trait (T2: `__is_constructible`,
+  `__is_assignable`, `__is_convertible`, `__is_invocable` and their nothrow/trivially forms,
+  `__reference_*_from_temporary`, `__has_nothrow_*`, `__builtin_*_synthesizes_from_spaceship`) read only extents:
+  operand class completions, the overload resolution, access and deletedness they perform, and the member
+  declarations, default arguments, default member initializers and exception specifications that this
+  forms. Such a non-dependent trait node is proved when it was evaluated under the same holder (key scope,
+  entity extent or deduced-default attempt, told apart by a per-holder serial) that is now walking it,
+  since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
+  `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
+  other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
+  The evaluation charges when an operand class, or transitively a non-template base or field class of
+  it, is in `extent_miss`; a specialization's own completion is linked as for any other read, so a reader
+  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
+  that charge). Member facts formed lazily after completion are extents of their own: the declaration of
+  an implicit member or inheriting constructor and an out-of-line defaulted comparison's deletedness
+  record a miss in `extent_miss`; an implicit or defaulted member's computed exception specification
+  records it in `exc_spec_miss` (carried in PCH snapshots and module declaration images like
+  `extent_miss`). Every overload candidate, selected destructor and cached inheriting constructor is
+  probed, so reuse charges as the first formation did, and a computed specification is proved only when
+  it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
+  operands skipped, at most 4096 nodes, else a charge): each default argument and default member
+  initializer is reached, and for a nothrow trait each named function's exception specification. The
+  traits `__is_complete_type`, `__builtin_is_structural`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`, `__builtin_structured_binding_size`, unlisted traits, array
+  and expression traits stay charged (T3).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,

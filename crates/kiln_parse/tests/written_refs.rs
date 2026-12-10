@@ -36102,12 +36102,13 @@ static_assert(__is_same(ReadDeepClean<int>, int));
 ///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) stays
 ///   complete (`unaccounted=0`), and a pure builtin trait (`__is_same`) on
 ///   a clean fixed class stays complete (`unaccounted=0`).
-/// - A non-pure builtin type trait (`__is_constructible`) charges
-///   (`unaccounted=1`) on every fixed class (unkeyed, keyed-base, clean
-///   template, and non-template) because `unevaluated_operand_is_proven`
-///   covers only pure structural/qualifier traits.
+/// - A T2 builtin type trait (`__is_constructible`) is accounted through
+///   the extents it reads (WP-5033): it charges (`unaccounted=1`) on a
+///   class whose completion missed (`Unkeyed<int>`) and stays complete on
+///   a keyed-base (D2), clean template, and non-template class.
 #[test]
 fn wp5026_extent_d2_keyed_vs_unkeyed_and_non_pure_builtin_trait() {
+    use kiln_ast::types::print_type;
     use kiln_ast::written_refs::SubstKind;
 
     let src = "\
@@ -36146,7 +36147,8 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
         let (tu, _, dump) = parse_written_refs_checked("d2_trait_probe.cpp", src, compat, true);
         let ast = &tu.ast;
         let refs = &ast.written_refs;
-        let mut trait_aliases = 0usize;
+        let mut trait_charged = 0usize;
+        let mut trait_complete = 0usize;
         let mut pure_aliases = 0usize;
         let mut read_unkeyed = 0usize;
         let mut keyed_base = 0usize;
@@ -36160,8 +36162,19 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                 .map_or("", |n| ast.symbols().as_str(n));
             match (key.kind, name) {
                 (SubstKind::Alias, "TraitAlias") => {
-                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
-                    trait_aliases += 1;
+                    let first = match ast.types.args(key.args)[0].view() {
+                        kiln_ast::types::ArgView::Type(q) => {
+                            print_type(&ast.types, ast, q, kiln_ast::types::PrintOptions::SUGARED)
+                        }
+                        v => panic!("a type: {v:?}"),
+                    };
+                    let want = u16::from(first == "Unkeyed<int>");
+                    assert_eq!(key.unaccounted(), Some(want), "{first} compat {compat}:\n{dump}");
+                    if want == 1 {
+                        trait_charged += 1;
+                    } else {
+                        trait_complete += 1;
+                    }
                 }
                 (SubstKind::Alias, "PureAlias") => {
                     assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
@@ -36182,10 +36195,179 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                 _ => {}
             }
         }
-        assert_eq!(trait_aliases, 4, "compat {compat}:\n{dump}");
+        assert_eq!(trait_charged, 1, "compat {compat}:\n{dump}");
+        assert_eq!(trait_complete, 3, "compat {compat}:\n{dump}");
         assert_eq!(pure_aliases, 1, "compat {compat}:\n{dump}");
         assert_eq!(read_unkeyed, 1, "compat {compat}:\n{dump}");
         assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");
         assert_eq!(def_read_keyed_base, 1, "compat {compat}:\n{dump}");
+    }
+}
+
+/// The accounts of every key of `src`, labelled
+/// `kind:template<canonical args>` (WP-5033 helpers).
+fn key_accounts(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, Option<u16>>, String) {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let ast = &tu.ast;
+    let mut out = std::collections::BTreeMap::new();
+    for (_, key) in ast.written_refs.subst_keys() {
+        let tmpl = ast
+            .decls
+            .get(key.template)
+            .name()
+            .as_ident()
+            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+        let args: Vec<String> = ast
+            .types
+            .args(key.args)
+            .iter()
+            .map(|a| match a.view() {
+                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                v => format!("{v:?}"),
+            })
+            .collect();
+        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let _ = out.insert(label, key.unaccounted());
+    }
+    (out, dump)
+}
+
+/// WP-5033 (spec/ast.md §18.14.11): T1 class-property and T2 operation
+/// traits are accounted through the extents they read. Every key of
+/// `extent-traits.cpp` (complete controls of each family, charging reads of
+/// unkeyed members, conversions, default member initializers, base
+/// destructors, defaulted `==`, inheriting constructors, T3 traits, a `_v`
+/// variable both ways, a non-dependent pattern trait, and the lazy member
+/// extents of M3 on first use and on reuse) has its expected account, at
+/// both compat levels, under the verifier.
+#[test]
+fn wp5033_trait_extents_families_and_charges() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-traits.cpp");
+    let complete = [
+        "alias:Ctor<Plain, int>",
+        "alias:Ctor<CleanBox<int>, int>",
+        "alias:NtCtor<Plain, int>",
+        "alias:NtCtor<CleanBox<int>, const CleanBox<int> &>",
+        "alias:Asg<Plain &, const Plain &>",
+        "alias:Conv<int, Plain>",
+        "alias:Inv<void (*)(Plain), int>",
+        "alias:Empty<Plain>",
+        "alias:Final<CleanBox<int>>",
+        "alias:TrivCopy<CleanBox<int>>",
+        "alias:NtDtor<CleanBox<int>>",
+        "alias:PolyT<Poly<int>>",
+        "alias:BaseOf<CleanBox<int>, Derived<int>>",
+        "alias:Ctor<Priv, int>",
+        "alias:Ctor<PrivT<int>, int>",
+        "alias:Ctor<Del, int>",
+        "alias:Ctor<DelT<int>, int>",
+        "alias:NtCtor0<NsdmiClean<int>>",
+        "alias:NtCtor0<UsesEqC>",
+        "alias:NtCtor<IDc<int>, int>",
+        "alias:ReadNtV<NsdmiClean<long>>",
+        "var-init:ntctor_v<NsdmiClean<long>>",
+        "base-clause:CtorBase<Plain>",
+        "base-clause:CtorBase<CleanBox<int>>",
+        "alias:Ctor<CleanBox<long>, long>",
+        "alias:Ctor2<CleanBox<long>, long>",
+        "alias:Empty<CleanBox<short>>",
+        "alias:Empty2<CleanBox<short>>",
+    ];
+    let charged = [
+        "alias:NtCtor0<NoexMem<int>>",
+        "alias:NtConv<ConvOp<int>, int>",
+        "alias:NtCtor0<Nsdmi<int>>",
+        "alias:NtCtor0<NsdmiFixed<int>>",
+        "alias:NtDtor<DDtor<int>>",
+        "alias:NtCtor0<UsesEqD>",
+        "alias:NtCtor<ID<int>, int>",
+        "alias:Struct<CleanBox<int>>",
+        "alias:Complete<CleanBox<int>>",
+        "alias:ReadNtV<Nsdmi<long>>",
+        "alias:NdA<int>",
+        "alias:Ctor<Unk<int>, int>",
+        "alias:Ctor2<Unk<int>, int>",
+        "alias:Empty<Unk<long>>",
+        "alias:Empty2<Unk<long>>",
+        "alias:Ctor0<HasDM<int>>",
+        "alias:Ctor0b<HasDM<int>>",
+        "alias:Ctor<IDm<int>, int>",
+        "alias:Ctor2<IDm<int>, int>",
+        "alias:EqTriv<OL<int>>",
+        "alias:NtCtor0<NoexMem<long>>",
+        "alias:NtCtor0<UsesEqD2>",
+        "alias:NtCtor<ID<long>, int>",
+        "alias:NtDtor<Wrap<DDtor<long>>>",
+    ];
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-traits.cpp", src, compat);
+        for label in complete {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in charged {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        // A charging `_v` closing proof commits no key (X4).
+        assert!(!accounts.contains_key("var-init:ntctor_v<Nsdmi<long>>"), "{dump}");
+    }
+}
+
+/// WP-5033 §3: a trait's account on reuse equals its account on first use,
+/// whatever the order, for a T1 and a T2 trait, over a class whose
+/// completion missed, a clean specialization, and a class whose lazily
+/// declared default constructor missed (M3).
+#[test]
+fn wp5033_trait_reuse_matches_first_use() {
+    let prelude = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct CleanBox { T x; CleanBox(T); };
+template <class T> struct Unk { using tag = IC<bool, noexcept(W<T>())>; Unk(int); };
+template <class T> struct DM { template <class U = T, bool B = noexcept(W<U>())> DM(); };
+template <class T> struct HasDM { DM<T> d; };
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+template <class T, class A> using Ctor2 = IC<bool, __is_constructible(T, A)>;
+template <class T> using Ctor0 = IC<bool, __is_constructible(T)>;
+template <class T> using Ctor0b = IC<bool, __is_constructible(T)>;
+template <class T> using Empty = IC<bool, __is_empty(T)>;
+template <class T> using Empty2 = IC<bool, __is_empty(T)>;
+";
+    let first = "\
+using a1 = Ctor<Unk<int>, int>;
+using a2 = Ctor<CleanBox<int>, int>;
+using a3 = Empty<Unk<long>>;
+using a4 = Empty<CleanBox<long>>;
+using a5 = Ctor0<HasDM<int>>;
+";
+    let second = "\
+using b1 = Ctor2<Unk<int>, int>;
+using b2 = Ctor2<CleanBox<int>, int>;
+using b3 = Empty2<Unk<long>>;
+using b4 = Empty2<CleanBox<long>>;
+using b5 = Ctor0b<HasDM<int>>;
+";
+    let want = [
+        ("Ctor<Unk<int>, int>", "Ctor2<Unk<int>, int>", 1),
+        ("Ctor<CleanBox<int>, int>", "Ctor2<CleanBox<int>, int>", 0),
+        ("Empty<Unk<long>>", "Empty2<Unk<long>>", 1),
+        ("Empty<CleanBox<long>>", "Empty2<CleanBox<long>>", 0),
+        ("Ctor0<HasDM<int>>", "Ctor0b<HasDM<int>>", 1),
+    ];
+    for compat in [19, 22] {
+        for order in [[first, second], [second, first]] {
+            let src = format!("{prelude}{}{}", order[0], order[1]);
+            let (accounts, dump) = key_accounts("reuse.cpp", &src, compat);
+            for (a, b, n) in want {
+                let a = format!("alias:{a}");
+                let b = format!("alias:{b}");
+                assert_eq!(accounts.get(&a), Some(&Some(n)), "{a} compat {compat}:\n{dump}");
+                assert_eq!(accounts.get(&b), Some(&Some(n)), "{b} compat {compat}:\n{dump}");
+            }
+        }
     }
 }

@@ -7557,7 +7557,7 @@ impl Sema<'_, '_> {
                     && matches!(self.written_exc_spec(pty), ExcSpec::Deferred(_))
                     && self.special.cmp.default_loc.contains_key(&self.ast.first(p))
                 {
-                    let _ = self.resolve_cmp_exc(self.ast.first(p));
+                    let _ = self.resolve_cmp_exc(self.ast.first(p), true);
                     pty = self.declared_fn_type(p).unwrap_or(QualType::ERROR);
                 }
                 // A GNU `noreturn` function type (spec/types.md §5.4) is

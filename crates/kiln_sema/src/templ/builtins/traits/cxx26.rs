@@ -73,6 +73,10 @@ impl Sema<'_, '_> {
                 let e = s.binary_operator(op, l, r, None, loc);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 s.ast.exprs.get(e).kind() == ExprKind::CXXRewrittenBinaryOperator
             })
         });

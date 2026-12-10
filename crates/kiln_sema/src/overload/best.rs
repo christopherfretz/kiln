@@ -66,6 +66,9 @@ impl Sema<'_, '_> {
     ) {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("add_candidate");
+        // A lazily formed member whose declaration extent missed charges
+        // the reader on reuse (spec/ast.md §18.14.11, WP-5033 M3).
+        self.probe_member_extent(f);
         if set.exclude.is_some_and(|x| x == self.ast.first(f)) || self.is_deleted_defaulted_move(f)
         {
             return;

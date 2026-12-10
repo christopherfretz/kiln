@@ -2447,7 +2447,12 @@ impl Sema<'_, '_> {
                 let _ = self.special.cmp.lookups.insert(first, lookups);
             }
             let from = self.ast.decls.get(def).ctx().unwrap_or(self.ctx);
-            if self.check_defaulted_comparison(f, ck, from) {
+            // Its deletedness is a lazy member fact (spec/ast.md §18.14.11,
+            // WP-5033 M3): a miss charges its readers (`add_candidate`).
+            let me = self.begin_member_extent(f, true);
+            let invalid = self.check_defaulted_comparison(f, ck, from);
+            self.end_member_extent(me, Some(f), crate::written_keys::MemberFact::Declaration);
+            if invalid {
                 let _ = self.special.cmp.invalid.insert(first);
             } else {
                 self.define_defaulted_comparison(f, dl);

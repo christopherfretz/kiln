@@ -11970,8 +11970,9 @@ void c(box &r, const char *v) { r = v; }
 /// `__is_constructible`, `__is_trivially_copyable`, signedness/destructibility
 /// helpers) and `decltype` call-deduction bases (`std::conjunction`,
 /// `std::disjunction`, `std::negation`) at both clang-compat 19 and 22.
-/// Since WP-5018 the keys whose base reads a non-pure builtin trait charge
-/// one miss each and every other account closes.
+/// Since WP-5033 a base that reads a class-property or operation builtin
+/// trait of a non-template class closes too; only `std::is_invocable_r`
+/// (which reads more than its trait) may still charge one miss.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -12030,32 +12031,21 @@ HoldInvoc<int> hinvoc;
         let stdout = String::from_utf8_lossy(&o.stdout);
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(0), "{std_flag} {compat} failed:\n{stderr}");
-        // WP-5018 / WP-5026 (§18.14.11, default-deny): a base-clause or alias
-        // whose argument is a non-pure builtin trait (`__is_empty`, `__is_final`,
-        // `__is_trivially_copyable`, `__is_constructible`, and with newer
-        // libstdc++ `__is_destructible`) or `std::is_invocable_r` charges its
-        // key one miss; callers delegate to it with no miss of their own.
+        // WP-5033 (§18.14.11): a base-clause or alias whose argument is a
+        // class-property or operation builtin trait (`__is_empty`,
+        // `__is_final`, `__is_trivially_copyable`, `__is_constructible`,
+        // `__is_destructible`) of a non-template class is proved by its
+        // holder and closes; `std::is_invocable_r` may still charge its key
+        // one miss, and callers delegate to it with no miss of their own.
         let trait_key = |l: &str| {
-            [
-                "base-clause:std::is_empty@",
-                "base-clause:std::is_final@",
-                "base-clause:std::is_trivially_copyable@",
-                "base-clause:std::is_constructible@",
-                "base-clause:std::is_destructible@",
-                "base-clause:std::is_invocable_r@",
-                "alias:std::__is_constructible_impl@",
-            ]
-            .iter()
-            .any(|k| l.strip_prefix("keys  key=").is_some_and(|r| r.starts_with(k)))
+            l.strip_prefix("keys  key=")
+                .is_some_and(|r| r.starts_with("base-clause:std::is_invocable_r@"))
         };
         for want in ["is_empty", "is_final", "is_trivially_copyable"] {
             let head = format!("keys  key=base-clause:std::{want}@");
             assert!(
-                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=1"))
-                    && stdout
-                        .lines()
-                        .any(|l| l.starts_with(&head) && l.ends_with(" unaccounted-misses=1")),
-                "{std_flag} {compat}: expected a charged std::{want} base-clause key"
+                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=0")),
+                "{std_flag} {compat}: expected a closed std::{want} base-clause key"
             );
         }
         let bad: Vec<&str> = stdout

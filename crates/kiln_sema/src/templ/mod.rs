@@ -435,6 +435,12 @@ pub struct TemplState {
     /// key of that entity, keyed by first declaration (spec/ast.md §18.14.11,
     /// WP-5026). Carried in PCH snapshots and module images.
     pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Functions whose computed implicit or defaulted exception
+    /// specification (a lazy member extent) read a part no written proof
+    /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,
+    /// WP-5033 M3): reading the specification charges. Carried in PCH
+    /// snapshots and module images.
+    pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution

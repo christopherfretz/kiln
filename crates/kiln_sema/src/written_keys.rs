@@ -114,6 +114,140 @@ fn is_pure_type_trait(trait_kind: TypeTrait) -> bool {
     )
 }
 
+/// The builtin type-trait families of spec/ast.md §18.14.11 (WP-5033;
+/// `docs/design/wp-5033-trait-extents.md` §1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TraitFamily {
+    /// Structural and qualifier traits: proved outright
+    /// ([`is_pure_type_trait`]).
+    Pure,
+    /// T1: reads the operand classes' completions (bits, bases, fields,
+    /// layout) and, for some, their selected special members or `==`.
+    ClassProperty,
+    /// T2: builds an operation on `declval` operands and runs overload
+    /// resolution, access and deletedness on it.
+    Operation,
+    /// T3: charged as an unproved unevaluated form.
+    Charged,
+}
+
+/// The family of builtin trait `t` (a closed list: a trait not named here
+/// charges).
+pub(crate) fn trait_family(t: TypeTrait) -> TraitFamily {
+    use TypeTrait as T;
+    if is_pure_type_trait(t) {
+        return TraitFamily::Pure;
+    }
+    match t {
+        T::HasTrivialAssign
+        | T::HasTrivialDefaultConstructor
+        | T::HasTrivialCopy
+        | T::HasTrivialDestructor
+        | T::HasTrivialMoveAssign
+        | T::HasTrivialMoveConstructor
+        | T::HasUniqueObjectRepresentations
+        | T::HasVirtualDestructor
+        | T::IsAbstract
+        | T::IsAggregate
+        | T::IsDestructible
+        | T::IsEmpty
+        | T::IsFinal
+        | T::IsLiteral
+        | T::IsLiteralType
+        | T::IsNothrowDestructible
+        | T::IsPod
+        | T::IsPolymorphic
+        | T::IsReferenceable
+        | T::IsScopedEnum
+        | T::IsStandardLayout
+        | T::IsTrivial
+        | T::IsTriviallyCopyable
+        | T::IsTriviallyDestructible
+        | T::IsTriviallyEqualityComparable
+        | T::IsTriviallyRelocatable
+        | T::CanPassInRegs
+        | T::IsBitwiseCloneable
+        | T::IsImplicitLifetime
+        | T::IsCppTriviallyRelocatable
+        | T::IsBaseOf
+        | T::IsVirtualBaseOf => TraitFamily::ClassProperty,
+        T::IsConstructible
+        | T::IsNothrowConstructible
+        | T::IsTriviallyConstructible
+        | T::IsAssignable
+        | T::IsNothrowAssignable
+        | T::IsTriviallyAssignable
+        | T::IsConvertible
+        | T::IsConvertibleTo
+        | T::IsNothrowConvertible
+        | T::IsInvocable
+        | T::IsNothrowInvocable
+        | T::ReferenceBindsToTemporary
+        | T::ReferenceConstructsFromTemporary
+        | T::ReferenceConvertsFromTemporary
+        | T::HasNothrowAssign
+        | T::HasNothrowConstructor
+        | T::HasNothrowCopy
+        | T::HasNothrowMoveAssign
+        | T::LtSynthesizesFromSpaceship
+        | T::LeSynthesizesFromSpaceship
+        | T::GtSynthesizesFromSpaceship
+        | T::GeSynthesizesFromSpaceship => TraitFamily::Operation,
+        // `IsCompleteType` (order-dependent), `StructuredBindingSize`
+        // (reads `tuple_size`), `IsLayoutCompatible`,
+        // `IsPointerInterconvertibleBaseOf`, `IsStructural`, and every
+        // trait not listed.
+        _ => TraitFamily::Charged,
+    }
+}
+
+/// Whether trait `t` is accounted through the extents it reads (T1 / T2;
+/// spec/ast.md §18.14.11, WP-5033).
+pub(crate) fn trait_reads_extents(t: TypeTrait) -> bool {
+    matches!(trait_family(t), TraitFamily::ClassProperty | TraitFamily::Operation)
+}
+
+/// The holder a non-dependent T1 / T2 trait was evaluated under (WP-5033
+/// M1): a recording key scope (index, serial), an entity extent (serial) or
+/// a deduction attempt (serial, default-argument part).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HolderStamp {
+    Key(u32, u32),
+    Extent(u32),
+    Attempt(u32, bool),
+}
+
+/// Which set a lazily computed member fact records its miss in (WP-5033
+/// M3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MemberFact {
+    /// The member's declaration (an implicit special member, an inheriting
+    /// constructor, an out-of-line defaulted comparison's deletedness):
+    /// `TemplState::extent_miss`, probed where the member is a candidate.
+    Declaration,
+    /// A computed implicit or defaulted exception specification:
+    /// `TemplState::exc_spec_miss`, read by the exception-specification
+    /// proof.
+    ExceptionSpec,
+}
+
+/// An open lazy member extent ([`Sema::begin_member_extent`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemberExtent {
+    active: bool,
+    /// The unobservable exception-specification depth at the begin.
+    saved_unobservable: u32,
+    /// Whether the result is observed by the holder below.
+    observed: bool,
+}
+
+impl MemberExtent {
+    /// Whether the extent is open (substitution keys are on).
+    pub(crate) const fn is_active(self) -> bool {
+        self.active
+    }
+}
+
 fn is_safe_builtin_cast(kind: CastKind, allow_dependent: bool) -> bool {
     matches!(
         kind,
@@ -328,6 +462,8 @@ struct DeducedDefaultAttempt {
     /// deduction is accepted or rejected.
     signature_missed: bool,
     delegations: Vec<SubstDelegation>,
+    /// The holder serial of this attempt (WP-5033 M1).
+    serial: u32,
 }
 
 /// An open entity extent (class specialization completion, member class
@@ -340,6 +476,8 @@ struct Extent {
     const_eval_depth: u32,
     entity: DeclId,
     missed: bool,
+    /// The holder serial of this extent (WP-5033 M1).
+    serial: u32,
 }
 
 /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
@@ -732,6 +870,14 @@ pub(crate) struct KeyScopes {
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
     serial: u32,
+    /// The next entity extent's or deduction attempt's holder serial
+    /// (WP-5033 M1).
+    holder_serial: u32,
+    /// The holder each non-dependent T1 / T2 builtin trait node was
+    /// evaluated under (spec/ast.md §18.14.11, WP-5033 M1): the node is
+    /// proved only under that same holder, which received every event its
+    /// evaluation raised. Transient: cleared when no holder is open.
+    trait_holders: FxHashMap<ExprId, HolderStamp>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -1879,6 +2025,7 @@ impl Sema<'_, '_> {
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.attempt_keys));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.sfinae_attempt_keys));
+        self.maybe_clear_trait_holders();
     }
 
     /// True for instantiation frame kinds that define a cached entity home
@@ -3941,12 +4088,14 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        let serial = self.next_holder_serial();
         self.key_scopes.deduced_default_attempts.push(DeducedDefaultAttempt {
             caller,
             depth: self.inst.stack.len(),
             missed: false,
             signature_missed: false,
             delegations: Vec::new(),
+            serial,
         });
         true
     }
@@ -4188,11 +4337,13 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return false;
         }
+        let serial = self.next_holder_serial();
         self.key_scopes.extents.push(Extent {
             depth: self.inst.stack.len() as u32,
             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
             entity: self.ast.first(entity),
             missed: false,
+            serial,
         });
         true
     }
@@ -4253,6 +4404,318 @@ impl Sema<'_, '_> {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             let _ = self.templ.extent_miss.insert(target);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        if active {
+            self.maybe_clear_trait_holders();
+        }
+    }
+
+    fn next_holder_serial(&mut self) -> u32 {
+        let s = self.key_scopes.holder_serial;
+        self.key_scopes.holder_serial = s.wrapping_add(1);
+        s
+    }
+
+    fn no_extent_holder_open(&self) -> bool {
+        self.key_scopes.scopes.is_empty()
+            && self.key_scopes.extents.is_empty()
+            && self.key_scopes.deduced_default_attempts.is_empty()
+    }
+
+    /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
+    fn maybe_clear_trait_holders(&mut self) {
+        if !self.key_scopes.trait_holders.is_empty() && self.no_extent_holder_open() {
+            self.key_scopes.trait_holders.clear();
+        }
+    }
+
+    /// The identity of a recording holder (WP-5033 M1); `None` for a
+    /// repeat, a blocked context, or no holder.
+    fn holder_stamp(&self, holder: ExtentHolder) -> Option<HolderStamp> {
+        match holder {
+            ExtentHolder::Key(id) => {
+                self.key_scopes.scopes.get(id.0 as usize).map(|s| HolderStamp::Key(id.0, s.serial))
+            }
+            ExtentHolder::Extent => {
+                self.key_scopes.extents.last().map(|e| HolderStamp::Extent(e.serial))
+            }
+            ExtentHolder::Attempt => self
+                .key_scopes
+                .deduced_default_attempts
+                .last()
+                .map(|a| HolderStamp::Attempt(a.serial, self.in_deduced_default_attempt())),
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+        }
+    }
+
+    /// Stamps the non-dependent T1 / T2 trait node `e` with the holder its
+    /// evaluation (and so every event the evaluation raised) went to
+    /// (spec/ast.md §18.14.11, WP-5033 M1). Called once the node is built.
+    pub(crate) fn stamp_trait_holder(&mut self, e: ExprId) {
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || self.no_extent_holder_open()
+            || self.ast.exprs.get(e).kind() != ExprKind::TypeTraitExpr
+            || !trait_reads_extents(self.ast.exprs.type_trait(e))
+        {
+            return;
+        }
+        let holder = self.extent_holder();
+        if self.is_no_value_suppressed(holder) {
+            return;
+        }
+        if let Some(stamp) = self.holder_stamp(holder) {
+            let _ = self.key_scopes.trait_holders.insert(e, stamp);
+        }
+    }
+
+    /// Whether T1 / T2 trait node `e` was evaluated under `holder` (WP-5033
+    /// M1): its reads were then accounted to that holder.
+    fn trait_evaluated_under(&self, e: ExprId, holder: ExtentHolder) -> bool {
+        trait_reads_extents(self.ast.exprs.type_trait(e))
+            && self
+                .holder_stamp(holder)
+                .is_some_and(|h| self.key_scopes.trait_holders.get(&e) == Some(&h))
+    }
+
+    /// Whether the open holder reached by an event would record it: keys
+    /// are on, a holder is open, and it is not a repeat or blocked.
+    fn extent_events_recorded(&self) -> bool {
+        self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && !self.no_extent_holder_open()
+    }
+
+    /// M3 reuse probe (spec/ast.md §18.14.11, WP-5033): a lazily formed
+    /// member (implicit special member, inheriting constructor, defaulted
+    /// comparison) whose declaration extent missed charges the reader.
+    pub(crate) fn probe_member_extent(&mut self, f: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let first = self.ast.first(f);
+        if self.templ.extent_miss.contains(&first)
+            && !self.key_scopes.extents.iter().any(|e| e.entity == first)
+        {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// M2 (WP-5033): the completion of the class trait operand `q` names
+    /// (references, cv and arrays peeled) is read; a missed specialization
+    /// completion charges (X3). A non-template class reads the completions
+    /// of its bases and its fields' classes, completed at its definition.
+    pub(crate) fn probe_trait_operand(&mut self, q: QualType) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let mut seen = FxHashSet::default();
+        if self.class_reads_missed_completion(q, &mut seen, 0) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// M2 for a T1 trait (WP-5033): the operand class's implicitly
+    /// declared members (whose eligibility, triviality and deletedness a
+    /// class-property trait reads) pass the M3 probe.
+    pub(crate) fn probe_trait_class_members(&mut self, q: QualType) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let ast = &self.ast;
+        let mut ty = ast.types.canonical(q);
+        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
+            ty = ast.types.canonical(t);
+        }
+        while let Some(e) = ast.types.element(ty) {
+            ty = ast.types.canonical(e);
+        }
+        let Some(def) = ast.types.as_record(ty).and_then(|r| ast.definition(r)) else { return };
+        let missed = ast.members(def).any(|m| {
+            self.kind_of(m).is_function()
+                && ast.decls.get(m).has(DeclFlags::IMPLICIT)
+                && self.templ.extent_miss.contains(&ast.first(m))
+        });
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    fn class_reads_missed_completion(
+        &self,
+        q: QualType,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = &self.ast;
+        let mut ty = ast.types.canonical(q);
+        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
+            ty = ast.types.canonical(t);
+        }
+        while let Some(e) = ast.types.element(ty) {
+            ty = ast.types.canonical(e);
+        }
+        let Some(r) = ast.types.as_record(ty) else { return false };
+        let first = ast.first(r);
+        if !seen.insert(first) {
+            return false;
+        }
+        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
+            return false;
+        }
+        if self.templ.extent_miss.contains(&first) {
+            return true;
+        }
+        if ast.spec_info(first).is_some() || ast.instantiated_from(first).is_some() {
+            // Its own extent summarized its bases and fields.
+            return false;
+        }
+        let Some(def) = ast.definition(r) else { return false };
+        ast.decls
+            .bases(def, &ast.lists)
+            .any(|b| self.class_reads_missed_completion(b.ty, seen, depth + 1))
+            || ast.members(def).any(|m| {
+                self.kind_of(m) == DeclKind::Field
+                    && ast
+                        .decls
+                        .get(m)
+                        .ty()
+                        .is_some_and(|fty| self.class_reads_missed_completion(fty, seen, depth + 1))
+            })
+    }
+
+    /// Begins a lazy member extent (spec/ast.md §18.14.11, WP-5033 M3)
+    /// for `entity` (a placeholder until the member is formed; see
+    /// [`Self::set_extent_entity`]). Inside it every exception-specification
+    /// read is observed: the extent records what the member's fact read.
+    /// `observed`: the holder below reads the fact now.
+    pub(crate) fn begin_member_extent(&mut self, entity: DeclId, observed: bool) -> MemberExtent {
+        let active = self.begin_extent(entity);
+        let saved_unobservable =
+            if active { std::mem::take(&mut self.key_scopes.unobservable_exc_depth) } else { 0 };
+        MemberExtent { active, saved_unobservable, observed: observed && saved_unobservable == 0 }
+    }
+
+    /// Ends a lazy member extent: a miss records `entity` (or the extent's
+    /// entity) in the set of `fact` and, when observed, charges the holder
+    /// below.
+    pub(crate) fn end_member_extent(
+        &mut self,
+        me: MemberExtent,
+        entity: Option<DeclId>,
+        fact: MemberFact,
+    ) {
+        if !me.active {
+            return;
+        }
+        self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
+        if let Some(e) = self.key_scopes.extents.pop()
+            && e.missed
+        {
+            let target = entity.map_or(e.entity, |d| self.ast.first(d));
+            let _ = match fact {
+                MemberFact::Declaration => self.templ.extent_miss.insert(target),
+                MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
+            };
+            if me.observed {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+        self.maybe_clear_trait_holders();
+    }
+
+    /// M4 (spec/ast.md §18.14.11, WP-5033): the operation a T2 trait built
+    /// (`e`, an unevaluated operand of its SFINAE frame) reads the default
+    /// arguments and default member initializers it uses, the lazily formed
+    /// members it names and, for a `nothrow` trait, the exception
+    /// specifications `can_throw` reads.
+    pub(crate) fn trait_operation_walk(&mut self, e: ExprId, nothrow: bool) {
+        if !self.extent_events_recorded() {
+            return;
+        }
+        let mut stack = vec![e];
+        let mut steps = 0usize;
+        while let Some(x) = stack.pop() {
+            steps += 1;
+            if steps > 4096 {
+                // Too large to walk: fail closed.
+                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                return;
+            }
+            let ex = &self.ast.exprs;
+            let mut named: [Option<DeclId>; 2] = [None, None];
+            match ex.get(x).kind() {
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::RequiresExpr => continue,
+                ExprKind::CXXDefaultArgExpr => {
+                    let param = ex.default_arg_param(x);
+                    let def = self.ast.default_arg_expr(x);
+                    self.reach_part(OnDemandPart::DefaultArg, param);
+                    if nothrow && let Some(def) = def {
+                        stack.push(def);
+                    }
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    let field = ex.default_init_field(x);
+                    let init = self.ast.default_init_expr(x);
+                    self.reach_part(OnDemandPart::DefaultMemberInit, field);
+                    if nothrow && let Some(init) = init {
+                        stack.push(init);
+                    }
+                    continue;
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::UserDefinedLiteral => named[0] = self.callee_decl(x),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    named[0] = Some(ex.constructor(x));
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    named[0] = self
+                        .ast
+                        .types
+                        .as_record(ex.get(x).ty())
+                        .and_then(|r| self.ast.definition(r))
+                        .and_then(|r| self.ast.destructor(r));
+                }
+                ExprKind::CXXNewExpr => {
+                    named[0] = ex.new_extra(x).operator_new;
+                    named[1] = ex.new_extra(x).operator_delete;
+                }
+                ExprKind::CXXDeleteExpr => {
+                    named[0] = ex.operator_delete(x);
+                    let t = &self.ast.types;
+                    let mut dt = t.pointee(ex.get(ex.delete_operand(x)).ty());
+                    while let Some(el) = dt.and_then(|d| t.element(d)) {
+                        dt = Some(el);
+                    }
+                    named[1] = dt
+                        .and_then(|d| t.as_record(d))
+                        .and_then(|r| self.ast.definition(r))
+                        .and_then(|r| self.ast.destructor(r));
+                }
+                _ => {}
+            }
+            for f in named.into_iter().flatten() {
+                if !self.kind_of(f).is_function() {
+                    continue;
+                }
+                self.probe_member_extent(f);
+                if nothrow {
+                    self.reach_part(OnDemandPart::ExceptionSpec, f);
+                }
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
         }
     }
 
@@ -4632,6 +5095,10 @@ impl Sema<'_, '_> {
 
     fn exception_spec_is_proved(&self, func: DeclId) -> bool {
         let first = self.ast.first(func);
+        if self.templ.exc_spec_miss.contains(&first) {
+            // Computed from an unproved part (WP-5033 M3).
+            return false;
+        }
         let mut pattern = self.ast.function_pattern(first);
         while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
             pattern = outer;
@@ -4643,6 +5110,17 @@ impl Sema<'_, '_> {
         let from_template = self.ast.first(pattern) != first || parent_is_templated;
         if !from_template {
             return true;
+        }
+        if self.ast.decls.function(first).is_some_and(|fd| fd.spec.exc_spec_computed()) {
+            // Computed (implicit, defaulted, inheriting, or a destructor
+            // without a noexcept-specifier) in a lazy member extent that
+            // did not miss (WP-5033 M3).
+            return self
+                .ast
+                .decls
+                .get(first)
+                .ty()
+                .is_some_and(|ty| !matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_)));
         }
         if self.ast.decls.get(first).has(DeclFlags::IMPLICIT)
             || self.inherited_ctor_base(first).is_some()
@@ -4812,6 +5290,8 @@ impl Sema<'_, '_> {
                         );
                     if !deferred_to_closing_proof
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
+                        && !(self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
+                            && self.trait_evaluated_under(e, holder))
                     {
                         charge = Some(ExtentChargeEvent::Unevaluated);
                     }
@@ -5350,9 +5830,10 @@ impl Sema<'_, '_> {
             ExprKind::CXXNoexceptExpr => concrete
                 .zip(closed)
                 .is_some_and(|(c, ks)| self.is_closed_r2_noexcept_functor_call(source, c, ks)),
-            ExprKind::TypeTraitExpr => {
-                concrete.is_some_and(|c| self.is_pure_builtin_type_trait(source, c, own_params))
-            }
+            ExprKind::TypeTraitExpr => concrete.is_some_and(|c| {
+                self.is_pure_builtin_type_trait(source, c, own_params)
+                    || closed.is_some_and(|ks| self.is_closed_trait_under_scope(source, c, ks))
+            }),
             ExprKind::UnaryOperator => {
                 let Some(c) = concrete else { return false };
                 if ex.get(c).kind() != ExprKind::UnaryOperator {
@@ -5508,6 +5989,21 @@ impl Sema<'_, '_> {
         };
         self.pure_type_param_matches(src_ty, conc_ty, own_params)
             && self.size_operand_has_fixed_layout(conc_ty)
+    }
+
+    /// M1 for the closing proofs (spec/ast.md §18.14.11, WP-5033): a T1 /
+    /// T2 trait of the pattern whose concrete node was evaluated under the
+    /// closing key scope `ks` itself, which received every event its
+    /// evaluation raised.
+    fn is_closed_trait_under_scope(&self, source: ExprId, concrete: ExprId, ks: usize) -> bool {
+        let ex = &self.ast.exprs;
+        ex.get(concrete).kind() == ExprKind::TypeTraitExpr
+            && ex.type_trait(source) == ex.type_trait(concrete)
+            && trait_reads_extents(ex.type_trait(concrete))
+            && self.key_scopes.scopes.get(ks).is_some_and(|scope| {
+                self.key_scopes.trait_holders.get(&concrete)
+                    == Some(&HolderStamp::Key(ks as u32, scope.serial))
+            })
     }
 
     fn is_pure_builtin_type_trait(

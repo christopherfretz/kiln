@@ -393,6 +393,9 @@ pub(super) struct RefsRec {
     /// Carried `TemplState::extent_miss` entities (declaration words, strictly
     /// sorted; spec/ast.md §18.14.11, WP-5026).
     extent_miss: Vec<u32>,
+    /// Carried `TemplState::exc_spec_miss` functions (declaration words,
+    /// strictly sorted; spec/ast.md §18.14.11, WP-5033).
+    exc_spec_miss: Vec<u32>,
     /// The caller events of the carried instantiations (§18.9.3, WP-4987),
     /// strictly sorted by `(entity, reach)`.
     inst_caller_events: Vec<InstCallerRec>,
@@ -1152,6 +1155,16 @@ impl Writer<'_, '_, '_> {
         extent_miss.sort_unstable();
         extent_miss.dedup();
         out.extent_miss = extent_miss;
+        let mut exc_spec_miss: Vec<u32> = self
+            .s
+            .templ
+            .exc_spec_miss
+            .iter()
+            .filter_map(|&d| self.ref_word(d).filter(|&w| w != LEX_TU))
+            .collect();
+        exc_spec_miss.sort_unstable();
+        exc_spec_miss.dedup();
+        out.exc_spec_miss = exc_spec_miss;
     }
 
     /// Carries dependent range-for ordinary routes/udirs/pattern origins and
@@ -2003,6 +2016,10 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.extent_miss {
         b.u32(w);
     }
+    b.len(t.exc_spec_miss.len());
+    for &w in &t.exc_spec_miss {
+        b.u32(w);
+    }
 }
 
 fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
@@ -2434,6 +2451,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(4)? {
         t.extent_miss.push(r.u32()?);
+    }
+    for _ in 0..r.count(4)? {
+        t.exc_spec_miss.push(r.u32()?);
     }
     Ok(())
 }
@@ -2895,6 +2915,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_extent_miss = (t.keys_on || t.extent_miss.is_empty())
         && t.extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.extent_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
+    let ok_exc_spec_miss = (t.keys_on || t.exc_spec_miss.is_empty())
+        && t.exc_spec_miss.windows(2).all(|w| w[0] < w[1])
+        && t.exc_spec_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -2923,6 +2946,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_place_attempts
         && ok_place_incomplete
         && ok_extent_miss
+        && ok_exc_spec_miss
         && ok_proto_params
     {
         Ok(())
@@ -3463,6 +3487,11 @@ impl Sema<'_, '_> {
         for &w in &t.extent_miss {
             if let Some(d) = dec(w) {
                 let _ = self.templ.extent_miss.insert(self.ast.first(d));
+            }
+        }
+        for &w in &t.exc_spec_miss {
+            if let Some(d) = dec(w) {
+                let _ = self.templ.exc_spec_miss.insert(self.ast.first(d));
             }
         }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
@@ -5850,6 +5879,30 @@ mod tests {
         table(&mut bad).place_incomplete.clear();
         table(&mut bad).keys.clear();
         check_bad("non-empty extent_miss with keys_on=false", bad);
+
+        // WP-5033: exc_spec_miss round-trip and validation.
+        let mut with_exc = img.clone();
+        table(&mut with_exc).exc_spec_miss = vec![0];
+        assert_eq!(decode(&encode(&with_exc)), Ok(with_exc.clone()));
+
+        let mut bad = with_exc.clone();
+        table(&mut bad).exc_spec_miss = vec![0, 0];
+        check_bad("duplicate exc_spec_miss", bad);
+
+        let mut bad = with_exc.clone();
+        table(&mut bad).exc_spec_miss = vec![LEX_TU];
+        check_bad("LEX_TU in exc_spec_miss", bad);
+
+        let mut bad = with_exc.clone();
+        table(&mut bad).exc_spec_miss = vec![9999];
+        check_bad("out-of-range exc_spec_miss", bad);
+
+        let mut bad = with_exc;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        check_bad("non-empty exc_spec_miss with keys_on=false", bad);
     }
 
     /// WP-4987: the caller events of carried instantiations round-trip,
