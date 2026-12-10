@@ -6889,7 +6889,7 @@ field `Ast::written_refs`. Built in stages:
 |---|---|---|
 | `range` | `Span` (8) | the name as written: `lo` the start of its first token, `hi` the end of its last token, as kiln token locations (macro provenance intact, §18.5). The name only: `a::b::f` is three entries. An operator-function-id (`operator==`, `operator""_x`, `operator new[]`) is one entry over all its tokens; a destructor name `~T` has the range of `T`; an operator use is its operator token (`[` or `(` of a subscript or call, the closing token in the leads, §18.11.2) and a ud-suffix the suffix within its literal token (§18.13) |
 | `entity` | `Option<DeclId>` (4) | the declaration the name denotes after resolution: for an overloaded name, the function overload resolution selected (a function template specialization when it selected one); through a using-shadow, the underlying declaration. `None` for a dependent name in a template pattern and for a name whose resolution failed (flags tell which) |
-| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity`: the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty |
+| `found` | `Option<DeclId>` (4) | what lookup found when it differs from `entity` (and the base class whose injected-class-name lookup found, below): the using-shadow (`found_decl` of the reference), or the function or variable template whose specialization `entity` is. Member accesses found through a member using-declaration record the using-shadow in `found` across every form (WP-3731): implicit `this` (`m`, `g()`, `mt<int>()`), explicit `this->m`, `o.m` / `p->m` / `(&o)->m`, qualified `D::m` / `o.D::m` / `p->D::m`, pointer-to-member `&D::m` / `&D::g` / `&D::h` / `&D::mt<int>` (inside and outside the class, including overloaded member functions), static members, member templates (function, static function, variable, class, alias), nested types and enumerators, anonymous-union `IndirectField`s, overloaded member calls (the selected candidate's shadow when the base overload wins, none when the derived class's own overload wins), and dependent/template `SpecRef` and `SubstRef` rows (including dependent bases `using Base<T>::m;` and `using typename Base<T>::Ty;`); direct inheritance without a using-declaration leaves `found` empty. A name class-scope lookup found as the injected-class-name of a base class or base specialization ([class.pre]/2, [temp.local]/1; `how` is `Injected`, §18.7.2) records that base in `found` (WP-5069): kiln has no declaration for an injected-class-name apart from its class, so `found` is the base class, also when it is the entity (`friend TO;`, the class-key friends `friend class TO;` and `friend class D::TO;` whose lookup searches only class scopes ([dcl.type.elab]/4), `using TO::f;`, `TO *p;`, `TO::f()`, `TO()` as a mem-initializer-id or a base-specifier, `D::TO` qualified by the derived class, in a class derived from `TO<D, short>`: entity and `found` both `TO<D, short>`), and the specialization, never the template, when the name is used as the template name (`TO<int, int>`, `friend class TO<int, int>;`: entity the template `TO`, `found` `TO<D, short>`; with two base specializations of the template, [temp.local]/4, the first base lookup found). A class's own injected-class-name, a name a member hides, and a dependent base (not searched) record none (tests: `tests/conformance/written_refs/injected-base-found.cpp`, `crates/kiln_parse/tests/written_refs.rs` `base_injected_class_name_records_the_base_as_found`, `crates/kiln_driver/tests/written_refs_carry.rs` `base_injected_class_name_found_round_trips_through_pch` and `..._through_module_image`) |
 | `enclosing` | `Option<DeclId>` (4) | the innermost declaration whose source extent contains the name's first token (§18.3); `None` only when the table was filled without a TU |
 | `qualifier` | `RefQualifier` (4) | for a name written after `::`: the entry of the component immediately to its left, `GLOBAL` for a leading `::`, or `SPECIFIER` after a `decltype(...)::` or splice specifier, which has no entry (§18.11.2, WP-2828); `NONE` for an unqualified name |
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
@@ -8070,8 +8070,11 @@ The rule, per role that stages 1 and 2 fill:
   `Unqualified` or `Qualified`, `Injected` when what was found is the
   injected-class-name of the class whose scope the walk stopped in or of
   one of its bases (`S` inside `S`'s members, `S<T>` inside the class
-  template `S`, `B` inside a class derived from `B`), or, after a
-  qualifier naming class `C`, `C` itself or a base of `C`. A
+  template `S`, `B` inside a class derived from `B`, `TO<int, int>`
+  inside a class derived from `TO<C, short>`, a class-key friend's
+  `friend class B;` or `friend class S;`), or, after a
+  qualifier naming class `C`, `C` itself or a base of `C`. A base's
+  records the base in `found` (§18.2, WP-5069). A
   pseudo-destructor's type name (`p->~T()`) is looked up as a type
   ([expr.prim.id.dtor]): `Unqualified` or `Qualified`.
 - **`Base`**: the type-only lookup of [class.derived.general]/2 from the
@@ -9641,8 +9644,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `WrittenRefs::designator_at(loc)` (registered at parse time by
   `defer_designator` and repopulated on BMI declaration-image import in
   `bmi_image/refs.rs` for imported `REF_DEPENDENT` `Designator` entries,
-  without a `PatternNode` variant). During instantiation
-  (`!inst.stack.is_empty()` and `key_scopes.image_builds == 0`),
+  without a `PatternNode` variant; a declaration image's importer
+  repopulates them before it makes the unit's specializations again,
+  spec/modules.md §11.11, WP-5044). During instantiation
+  (`!inst.stack.is_empty()`, also while an image is built),
   `init.rs` calls `resolve_written_designator` (`written_refs.rs`),
   which delegates to `note_written_spec_designator` (`written_specs.rs`)
   only when `direct` is true so an anonymous union/struct member path
@@ -10124,7 +10129,12 @@ names to be carried.
   fails the image, and the importer replays the unit: correctness
   first. A per-specialization row whose specialization or entity is
   not a record is left out (the importer makes the row again when it
-  instantiates that specialization). A unit whose own table has
+  instantiates that specialization). That holds for the instantiations
+  the importer makes after it has built the image's records; the ones
+  it makes while it builds them are of section initializers (their
+  rows a carried row shadows are dropped, WP-5042) or the unit makes
+  no image (a static data member initializer the image carries in its
+  bodies, spec/modules.md §11.11, WP-5041). A unit whose own table has
   unrecorded rows (§18.10.3) fails the image too.
 - **Imported, recording on: merged.** The importer appends the unit's
   entries to its own main table when it builds the unit's records, in
@@ -13373,8 +13383,6 @@ Over-reporting is acceptable; under-reporting is a defect.
   follows its instantiated initializers for dependent default member
   initializers. The evaluated construction counts one miss even if several
   subobject initializations need dependent lookup (WP-4647).
-  Transitive dependence through non-templated callee code, virtual
-  dispatch, or a function pointer is outside this check (WP-4641).
   The walk does not enter the operand of an unevaluated operand form,
   so such a form charges by default-deny (WP-5018): a `noexcept`
   expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
@@ -13414,15 +13422,132 @@ Over-reporting is acceptable; under-reporting is a defect.
   evaluations, so no other key holds that evidence. This applies to
   every key kind with a constant-evaluation account (Alias included),
   and through nested deductions (a call in the callee's signature).
-  The specialization keeps the answer (`fn_spec_eval_miss`, recorded
-  whenever its signature is substituted with keys on and carried in PCH
-  snapshots), so a deduction that finds it already formed, or memoized
-  as failed, charges exactly as the first did. An evaluation inside another key's scope reached
-  from the signature belongs to that key. Not yet charged to the key
-  (WP-5026): a class template's static member (or another class
-  instantiation) reached from a deduced callee's signature, a callee
-  body's return-type deduction, and a constexpr function's default
-  argument.
+  The specialization keeps the answer (`extent_miss`, recorded whenever an
+  entity extent raises a charge with keys on and carried in PCH snapshots and
+  module declaration images), so a deduction or completion request that finds
+  it already formed, or memoized as failed, charges exactly as the first did.
+  **Extents.** The computation of a key's value is accounted by extent (WP-5026;
+  `docs/design/wp-5026-extent-accounting.md`). An extent is a key scope, an entity
+  extent (the completion of a class specialization: partial selection, base clause and member declarations;
+  the declaration of a function or variable specialization) or an on-demand part (a function body and a
+  return type deduced from it, an exception specification, a default argument, a default member initializer,
+  a variable initializer and a type deduced from it, a member enumeration's definition). A charge belongs to
+  the innermost open extent; no instantiation frame ends the search for it. A key scope records it in its
+  account. An entity extent records it in a summary kept with the entity, and every substitution that
+  reaches the entity, at its first instantiation or later, is charged once while the summary is set. An
+  on-demand part is charged to whatever reaches it, at every reach, unless its pattern is proved independent
+  of template arguments or it has a committed key of its own that the reacher records as a delegation;
+  charges inside it are not attributed again. A variable's initializer is proved only if the variable's
+  declared type in its pattern is not dependent either: the value of an object of a dependent type also
+  comes from its class's default member initializers, selected constructor and (for a polymorphic class
+  template specialization) overriders, and from a conversion function, which are proved only by the same
+  rules, part by part. A scope that closes without a key after it recorded a charge
+  charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
+  every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
+  selection only if every attempt key, accepted or failed, exists with account zero, for a variable
+  template specialization as for a class specialization (an Alias key records an attempt edge to each
+  attempt key instead, WP-4649). In a constant evaluation
+  every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
+  static assertion computes no value and raises no charge.
+  **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
+  above, a class-property trait (T1: `__is_empty`, `__is_final`, `__is_polymorphic`, `__is_abstract`,
+  `__is_aggregate`, the trivially/standard-layout/literal/destructible/relocatable traits,
+  `__has_trivial_*`, `__has_virtual_destructor`, `__has_unique_object_representations`,
+  `__is_base_of`, `__is_virtual_base_of`) and an operation trait (T2: `__is_constructible`,
+  `__is_assignable`, `__is_convertible`, `__is_invocable` and their nothrow/trivially forms,
+  `__reference_*_from_temporary`, `__has_nothrow_*`, `__builtin_*_synthesizes_from_spaceship`) read only extents:
+  operand class completions, the overload resolution, access and deletedness they perform, and the member
+  declarations, default arguments, default member initializers and exception specifications that this
+  forms. Such a non-dependent trait node is proved when it was evaluated under the same holder (key scope,
+  entity extent or deduced-default attempt, told apart by a per-holder serial) that is now walking it,
+  since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
+  `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
+  other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
+  The evaluation records the classes it reads (WP-5055): its operands (through cv, references and
+  arrays, not through a pointer, member pointer or function type); both types of every conversion whose
+  user-defined conversions it enumerates or whose argument is a braced list (and an object argument's
+  type); the class and the lexical class (a friend) of every function it considers as a candidate;
+  every class whose completion it requests, whose bases it queries (the derived class of a derivation test,
+  whose definition and, through its subobject walk, its bases' definitions decide it; the base class
+  only when it is invalid or not complete at the query: otherwise only its identity is compared, since
+  a class that is not among the derived class's bases gives `false` whatever its definition, and one
+  that is is read by the derived class's walk), or whose special members or
+  definition bits it reads (an aggregate's class included); every class whose scope it enters to check a
+  constraint or instantiate a member (enclosing classes included); the class whose converting
+  constructors decide when a non-dependent parameter's conversion is checked; the associated classes of
+  an argument-dependent lookup, whose friends it reads; and the class of every temporary or deleted
+  object whose destructor a nothrow answer reads (in a default argument or default member initializer
+  the operation uses included). A pointee, signature or return class is thus read only where a
+  completion is requested, a base is queried or a call is formed. Template arguments are not looked
+  through, and dependent types are skipped. At its end each read class that has a definition
+  is linked as a completion of the holder (as a requested completion is) and charges when its subobject
+  walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
+  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
+  that subobject closure is deeper than 16 (unproved, as for `sizeof`), or when a class of it cannot be
+  walked (incomplete, invalid, dependent, or a definition still being completed without an open extent
+  of its own). A class read through a conversion function's result, a converting constructor's
+  parameter or a candidate that lost or failed is thus charged although no operand names it, for a
+  `false` answer as for a `true` one. No trait answer is cached: every build of a trait node evaluates
+  it again and records its read set again, so reuse charges as the first evaluation did. Under
+  written-reference verification a build with debug assertions also audits each evaluation: a class
+  definition it looked up outside the subobject closure of its read set, outside the classes being
+  defined and outside the extents it opened is reported (`trait read outside its read set`) and
+  charges; lookups that read no class contents (naming a specialization, attribution hints, route and
+  digest bookkeeping) are not audited. Every class is walked, an
+  implicit instantiation included: its own entity extent does not summarize every class it is built on
+  (a class whose extent opens at its `}`, or one whose late declaration parts miss after the extent read
+  it). The walk is memoized per class for the unit, and its answer is a function of the class's
+  subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
+  consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
+  (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read
+  before the miss cannot depend on it) or the class is already in `extent_miss` (a re-opened class
+  extent, below: the earlier miss precedes the read; WP-5055 r4) and is not memoized, a missed answer is kept, and a class with a
+  memoized clean answer entering `extent_miss` drops every clean answer. A class no extent of its own
+  covers (a non-template class, an explicit or member specialization, a local class) is accounted like a
+  specialization with no arguments, through its declaration extent (WP-5055): the extent opens at the
+  class's head, before its base clause, and is kept through its completion at `}` (destructor and
+  eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness);
+  the replay of its default arguments, exception specifications and default member initializers
+  re-opens it, its member bodies do not (a body is not a declaration), except the inline body of a
+  member or hidden friend declared with a placeholder return type (`auto`, `decltype(auto)`, `-> auto`,
+  `operator auto`, a member function template's included), whose deduction decides the member's
+  declared type: each such body replays under the re-opened extent (WP-5055 r3), and a body of a
+  member whose return type is written stays outside it. A re-opened extent keeps the class's earlier
+  miss: under it, the walk, the completion link (X3) and a member alias template's key read the class
+  as missed when it is already in `extent_miss`. Re-opening happens only at the end of the class's own
+  definition, after every earlier extent of the class has ended, in every unit that parses the class,
+  so the answer does not depend on reading order, and a PCH or module image (which records
+  `extent_miss`) never re-opens it. A class with no parsed head (a
+  closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
+  class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
+  holder below (a nested class charges its enclosing class), so every key that reads the class charges,
+  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
+  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
+  charges when the class, one accounted through its declaration extent (a non-template class, an
+  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
+  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
+  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
+  definition (a class template's non-dependent member alias template or typedef), which are in no
+  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
+  linked. A
+  specialization's own completion is linked as for any other read, so a reader
+  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
+  that charge). The account never depends on which implicit members unrelated code declared before: a
+  class-property trait reads a lazily declared member only where it declares it when absent (the trivial
+  default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
+  would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
+  constructor's deletedness) charges in every order. Member facts formed lazily after completion are
+  extents of their own: the declaration of an implicit member or inheriting constructor and an out-of-line defaulted comparison's deletedness
+  record a miss in `extent_miss`; an implicit or defaulted member's computed exception specification
+  records it in `exc_spec_miss` (carried in PCH snapshots and module declaration images like
+  `extent_miss`). Every overload candidate, selected destructor and cached inheriting constructor is
+  probed, so reuse charges as the first formation did, and a computed specification is proved only when
+  it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
+  operands skipped, at most 4096 nodes, else a charge): each default argument and default member
+  initializer is reached, and for a nothrow trait each named function's exception specification. The
+  traits `__is_complete_type`, `__builtin_is_structural`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`, `__builtin_structured_binding_size`, unlisted traits, array
+  and expression traits stay charged (T3).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,
@@ -13638,7 +13763,32 @@ not an unsupported lookup: the failure was recorded at the inner entry, so the
 attempt keeps its scope and commits the same key as the unqualified spelling
 (WP-4979, WP-5007). A dependent field designator that fails in SFINAE
 (a non-aggregate, or no such field) records an unresolved designator row in
-the attempt's key rather than poisoning it. A failed `Deduction` or
+the attempt's key rather than poisoning it. A pseudo-destructor whose
+rebuild fails in SFINAE after every name in it resolved (the destroyed and
+any first type-name bound at the definition or substituted, no late `~Q`
+looked up in the object's class, and no `operator->` applied to a class
+object: `dv<int &>().~X()`, or `dv<T &>().~T()` with `T` = `int &`) failed a
+type or destructor check, not a lookup: outside a requirement the attempt
+commits its `Failed` key with the diagnostic as its reason and no failing
+entry, as for a deleted destructor. A failure in a pseudo-destructor's object
+expression is accounted by that expression's own sites, as for any member
+access (WP-5029). Through the builtin `->` on a pointer
+(`dv<T *>()->~X()` with `T` = `int`), or through `->` on a class object whose
+`operator->` lookup fails (`dv<T &>()->~X()` with `T` a class with no
+`operator->`, or whose `operator->` returns another class without `operator->`,
+is deleted, or is circular; WP-5030), the `Failed` key is committed when the
+expression carries its dependent `operator '->'` pattern node and stays
+charged: no `->` row is recorded on the error expression, so the key holds
+`->` as unaccounted and keeps its `discarded-no-key` spec-miss (when the
+`operator->` chain selects concrete `operator->` calls before a later type or
+access check fails, those `operator->` rows are recorded and the `Failed` key
+is complete). A late `~Q`, `.T::~Q`, or `.~C<args>` on a non-class object
+(`dv<T &>().~Q()` with `T` = `int`, WP-5030) reads no class and commits a
+complete `Failed` key with an `(unresolved)` row for `Q` (on a class object,
+including an incomplete class, `naming=<class>` is recorded via
+`has_unresolved_expr_evidence`). Any pseudo-destructor failure inside a
+`requires`-expression requirement (or on a still-dependent object or without
+its pattern node) still poisons the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key

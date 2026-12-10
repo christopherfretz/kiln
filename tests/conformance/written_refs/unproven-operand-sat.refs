@@ -91,11 +91,9 @@ keys  key=sat:S@24:28<Yes> rows=0 unaccounted=1
 keys  key=sat:S@24:28<Yes> place=written:concept@29:15
 keys  key=sat:S@24:28<Yes> root[0]=sizeof(Box<Yes>) == sizeof(int)
 keys  key=sat:S@24:28<Yes> unaccounted-misses=1
-keys  key=sat:Tr@25:28<No> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Tr@25:28<No> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:Tr@25:28<No> place=written:concept@30:27
 keys  key=sat:Tr@25:28<No> root[0]=__is_base_of(Base, Box<No>)
-keys  key=sat:Tr@25:28<No> unaccounted-misses=1
-keys  key=sat:Tr@25:28<Yes> rows=0 unaccounted=1
+keys  key=sat:Tr@25:28<Yes> rows=0 unaccounted=0
 keys  key=sat:Tr@25:28<Yes> place=written:concept@30:15
 keys  key=sat:Tr@25:28<Yes> root[0]=__is_base_of(Base, Box<Yes>)
-keys  key=sat:Tr@25:28<Yes> unaccounted-misses=1

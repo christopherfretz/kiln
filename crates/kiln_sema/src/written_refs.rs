@@ -46,6 +46,15 @@ pub(crate) struct WrittenUdirIndex<'a> {
     paths: FxHashMap<DeclId, RefUdirPath>,
 }
 
+/// A name lookup found as an injected-class-name ([class.pre]/2,
+/// [temp.local]/1; spec/ast.md §18.7.2): `base` is the base class (or base
+/// specialization) whose injected-class-name it was, `None` for the
+/// class's own.
+#[derive(Clone, Copy)]
+struct InjectedFind {
+    base: Option<DeclId>,
+}
+
 /// A path's ordinary effective scope and its lexical entry to the
 /// namespace graph. They can differ under [namespace.udir]/2.
 struct OrdinaryUdirPath {
@@ -1829,6 +1838,13 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
+            #[cfg(debug_assertions)]
+            self.report_stray_trait_reads();
+            let open = self.open_extent_count();
+            if open != 0 {
+                let msg = format!("{open} entity extent(s) open at the end of the unit");
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
         }
     }
 
@@ -4568,8 +4584,16 @@ impl Sema<'_, '_> {
             } else if let Some(u) = known {
                 udir = u;
             } else if let Some((injected, u)) = self.written_lookup_provenance(id, &r) {
-                if injected {
+                if let Some(inj) = injected {
                     how = RefLookup::Injected;
+                    // A base's injected-class-name: `found` is the base
+                    // class whose injected-class-name lookup found
+                    // (spec/ast.md §18.2, WP-5069).
+                    if let Some(base) = inj.base
+                        && r.found.is_none_or(|f| self.is_injected_found(f))
+                    {
+                        self.ast.written_refs.set_injected_found(id, base);
+                    }
                 }
                 udir = u;
             }
@@ -4599,24 +4623,62 @@ impl Sema<'_, '_> {
         self.ast.written_refs.set_ref_udir_path(id, udir.path);
     }
 
-    /// Whether the name of entry `r` was found as an injected-class-name,
-    /// and the using-directive it was found through: the lookup re-run in
-    /// its provenance form over the current scopes, believed only when it
-    /// finds `r`'s entity (spec/ast.md §18.7.1). `None` when neither can
-    /// apply or the lookup disagrees.
+    /// Whether `found` of an entry is a base class recorded because lookup
+    /// found its injected-class-name (spec/ast.md §18.2, WP-5069): the only
+    /// class `found` holds (a using-shadow, a function or variable
+    /// template otherwise).
+    fn is_injected_found(&self, found: DeclId) -> bool {
+        matches!(
+            self.kind_of(found),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        )
+    }
+
+    /// Whether class `d` is a base of the class `scope` a lookup stopped in
+    /// (not that class itself).
+    fn is_strict_base_of_scope(&self, scope: Option<DeclId>, d: DeclId) -> bool {
+        scope.is_some_and(|s| {
+            self.ast.first(s) != self.ast.first(d)
+                && crate::conv::bases::is_derived_from(
+                    self,
+                    self.ast.primary_context(s),
+                    self.ast.first(d),
+                )
+        })
+    }
+
+    /// Whether the name of entry `r` was found as an injected-class-name
+    /// (and, for a base's, which base class), and the using-directive it
+    /// was found through: the lookup re-run in its provenance form over
+    /// the current scopes, believed only when it finds `r`'s entity
+    /// (spec/ast.md §18.7.1). `None` when neither can apply or the lookup
+    /// disagrees.
     fn written_lookup_provenance(
         &mut self,
         id: WrittenRefId,
         r: &WrittenRef,
-    ) -> Option<(bool, WrittenUdir)> {
+    ) -> Option<(Option<InjectedFind>, WrittenUdir)> {
         let entity = r.entity?;
-        let target = r.found.unwrap_or(entity);
+        // A base recorded as `found` by an earlier fill is not what the
+        // name denotes: look up the entity's name again.
+        let target = r.found.filter(|&f| !self.is_injected_found(f)).unwrap_or(entity);
         let key = self.ast.first(self.ast.strip_shadow(target));
         let class = self.written_class_of(key);
+        // An elaborated class name (`friend class TO;`, `friend class
+        // TO<K, int>;`) is looked up through the class scopes too, and
+        // finds an injected-class-name there ([dcl.type.elab]/4,
+        // [class.pre]/2; WP-5069 r2).
         let may_inject = class.is_some()
             && matches!(
                 r.role,
-                RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base | RefRole::MemInit
+                RefRole::Type
+                    | RefRole::Template
+                    | RefRole::Nns
+                    | RefRole::Base
+                    | RefRole::MemInit
+                    | RefRole::Elaborated
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
         let qual_ns = self.written_namespace_qualifier(id, r);
@@ -4640,12 +4702,20 @@ impl Sema<'_, '_> {
         // A class template's injected-class-name is found as its pattern
         // ([temp.local]/1).
         let class_key = class.map(|c| self.ast.first(c));
-        if !found.decls.iter().any(|&d| {
-            let f = self.ast.first(self.unwrap_indirect_field(d));
-            f == key || (p.in_class && Some(f) == class_key)
-        }) {
-            return None;
-        }
+        // A class template's name is also found as the injected-class-name
+        // of a base specialization (`TO<int, int>` in a class derived from
+        // `TO<C, short>`, [temp.local]/1, /4; WP-5069).
+        let names_template = self.kind_of(key) == DeclKind::ClassTemplate;
+        let hit = found.decls.iter().map(|&d| self.unwrap_indirect_field(d)).find(|&d| {
+            let f = self.ast.first(d);
+            f == key
+                || (p.in_class
+                    && (Some(f) == class_key
+                        || (names_template
+                            && self.is_injected_found(f)
+                            && self.injected_template_of(f) == Some(key)
+                            && self.is_strict_base_of_scope(p.scope, f))))
+        })?;
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
@@ -4665,16 +4735,23 @@ impl Sema<'_, '_> {
             // could never supply their legacy using-directive provenance.
             return None;
         }
-        let injected = may_inject
-            && p.in_class
-            && match (class, p.scope) {
-                (Some(c), Some(s)) => {
-                    let c = self.ast.first(c);
-                    self.ast.first(s) == c
-                        || crate::conv::bases::is_derived_from(self, self.ast.primary_context(s), c)
+        // The class whose injected-class-name was found: the one lookup
+        // found, else the entity's.
+        let hit_class =
+            if self.is_injected_found(hit) { Some(self.ast.first(hit)) } else { class_key };
+        let injected = if may_inject && p.in_class {
+            match (hit_class, p.scope) {
+                (Some(c), Some(s)) if self.ast.first(s) == c => Some(InjectedFind { base: None }),
+                (Some(c), Some(_)) if self.is_strict_base_of_scope(p.scope, c) => {
+                    // A base's: `found` is the base lookup found (WP-5069).
+                    let base = if self.is_injected_found(hit) { hit } else { c };
+                    Some(InjectedFind { base: Some(base) })
                 }
-                _ => false,
-            };
+                _ => None,
+            }
+        } else {
+            None
+        };
         let udir = self.written_udir_from_walk(key, target, name, &p);
         if r.qualifier.link() == QualLink::None
             && (udir.path != RefUdirPath::Absent || (found.decls.len() > 1 && !p.udirs.is_empty()))
@@ -4799,6 +4876,9 @@ impl Sema<'_, '_> {
         if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
             return None;
         }
+        // Route bookkeeping, no read of the evaluation in progress (the
+        // trait read-set audit skips it, spec/ast.md §18.14.11).
+        let _quiet = kiln_ast::ast::audit_quiet();
         let target = raw.or(entity);
         let name = target.map(|d| self.ast.decls.get(d).name()).or(spelling)?;
         if name == DeclName::EMPTY {

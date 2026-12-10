@@ -75,11 +75,13 @@ keys  key=default:F@24:61<long>#1 rows=2 unaccounted=1
 keys  key=default:F@24:61<long>#1 place=written:nns@26:33
 keys  key=default:F@24:61<long>#1 root[0]=false
 keys  key=default:F@24:61<long>#1 unaccounted-misses=1
-keys  key=default:G@25:61<No>#1 rows=2 unaccounted=1
+keys  key=default:G@25:61<No>#1 rows=2 unaccounted=0
 keys  key=default:G@25:61<No>#1 place=written:nns@27:33
 keys  key=default:G@25:61<No>#1 root[0]=false
-keys  key=default:G@25:61<No>#1 unaccounted-misses=1
-keys  key=default:G@25:61<Yes>#1 rows=2 unaccounted=1
+keys  key=default:G@25:61<Yes>#1 rows=2 unaccounted=0
 keys  key=default:G@25:61<Yes>#1 place=written:nns@27:15
 keys  key=default:G@25:61<Yes>#1 root[0]=true
-keys  key=default:G@25:61<Yes>#1 unaccounted-misses=1
+keys  key=var-init:base_of_v@18:44<Base, No> rows=0 unaccounted=0
+keys  key=var-init:base_of_v@18:44<Base, No> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:base_of_v@18:44<Base, Yes> rows=0 unaccounted=0
+keys  key=var-init:base_of_v@18:44<Base, Yes> place=unplaced reason=unswept:spec-replay

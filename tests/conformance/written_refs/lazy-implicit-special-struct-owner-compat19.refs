@@ -37,7 +37,7 @@
 59:30-59:34  template  'ei_t' -> ei_t@17:41 in=DefBox::DefBox@60:3
 60:10-60:11  type  'T' -> T@59:19 in=(anonymous)@60:14
 65:21-65:28  base  'InhBase' -> InhBase@62:8 in=InhDerived@65:8
-66:9-66:16  nns  'InhBase' -> InhBase@62:8 in=InhDerived::InhDerived@66:18 how=injected
+66:9-66:16  nns  'InhBase' -> InhBase@62:8 found=InhBase@62:8 in=InhDerived::InhDerived@66:18 how=injected
 66:18-66:25  using-decl  'InhBase' -> InhBase::InhBase@63:3 q=66:9 in=InhDerived::InhDerived@66:18
 67:3-67:9  type  'DefBox' -> DefBox@56:8 in=InhDerived::box@67:10
 71:10-71:11  type  'T' -> T@69:17 in=MakeInh::make@71:12

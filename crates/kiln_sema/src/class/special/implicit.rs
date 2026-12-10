@@ -129,6 +129,9 @@ enum DtorKind {
 impl Sema<'_, '_> {
     /// The definition of class `r` (or `r`).
     pub(crate) fn class_def(&self, r: DeclId) -> DeclId {
+        // G6 (spec/ast.md §18.14.11, WP-5055): the definition bits and the
+        // special members are read through here.
+        self.note_class_read(r);
         self.ast.definition(r).unwrap_or(r)
     }
 
@@ -1523,8 +1526,19 @@ impl Sema<'_, '_> {
     /// `DeclareImplicit*`): public, inline, `Defaulted::Implicit`,
     /// `constexpr` per §4.6, trivial per the class bits, deleted per
     /// [`Sema::should_delete`], and the deferred exception specification.
-    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
     pub(crate) fn declare_implicit(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
+        // A lazy member extent (spec/ast.md §18.14.11, WP-5033 M3): what the
+        // declaration reads (its deletedness and triviality selections)
+        // charges a reader of the member, now and on reuse.
+        let d = self.class_def(r);
+        let me = self.begin_member_extent(d, true);
+        let f = self.declare_implicit_inner(r, k);
+        self.end_member_extent(me, Some(f), crate::written_keys::MemberFact::Declaration);
+        f
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one step per property of the declaration")]
+    fn declare_implicit_inner(&mut self, r: DeclId, k: SpecialKind) -> DeclId {
         use SpecialKind as K;
         let d = self.class_def(r);
         let bits = self.defn_bits(d);

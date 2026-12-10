@@ -1186,9 +1186,8 @@ impl Sema<'_, '_> {
             (DeclKind::NonTypeTemplateParm, ArgView::Expr { expr, .. }) => {
                 self.convert_nttp_arg(tmpl, depth, p, expr, at, prior)
             }
-            (DeclKind::NonTypeTemplateParm, ArgView::Value { value, .. }) => {
-                self.note_reflection_arg_key(value, at)?;
-                Ok(a)
+            (DeclKind::NonTypeTemplateParm, ArgView::Value { ty, value }) => {
+                self.check_value_nttp_arg(p, ty, value, at, a)
             }
             (DeclKind::NonTypeTemplateParm, _) => {
                 let d = self.diag(DiagId::sema_template_arg_must_be_expr, at);
@@ -2134,6 +2133,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(v) = self.defining_class_member_ptr(c, pty) {
+            if self.invalid_immediate_template_arg(v, false, at) {
+                return Err(());
+            }
             if let Some(rw) = resolved_written {
                 self.note_resolved_nttp_expr(orig_e, rw);
             }
@@ -2227,6 +2229,117 @@ impl Sema<'_, '_> {
             .arg(what);
         self.emit(d);
         true
+    }
+
+    fn check_value_nttp_arg(
+        &mut self,
+        p: DeclId,
+        ty: QualType,
+        value: kiln_ast::ids::ConstValueId,
+        at: Loc,
+        a: TemplateArg,
+    ) -> Result<TemplateArg, ()> {
+        let reference = self.ast.types.is_reference(ty)
+            || self.ast.decls.get(p).ty().is_some_and(|q| self.ast.types.is_reference(q));
+        if self.invalid_immediate_template_arg(value, reference, at) {
+            return Err(());
+        }
+        self.note_reflection_arg_key(value, at)?;
+        Ok(a)
+    }
+
+    /// [expr.const]/13-14 before P4101R1: a non-type template argument value
+    /// (scalar pointer, reference, member pointer, or an aggregate holding one
+    /// at any depth) must not point to, refer to, or name an immediate
+    /// function. Covers fast paths (`defining_class_member_ptr`) and cached
+    /// `ArgView::Value` arguments formed before an immediate-escalating
+    /// specialization was defined.
+    pub(crate) fn invalid_immediate_template_arg(
+        &mut self,
+        v: kiln_ast::ids::ConstValueId,
+        reference: bool,
+        at: Loc,
+    ) -> bool {
+        if self.reflection {
+            return false;
+        }
+        let Some((is_ref, f)) = self.first_immediate_fn_in_const(v, reference, at) else {
+            return false;
+        };
+        let what = if is_ref { "reference" } else { "pointer" };
+        let d = self
+            .diag(DiagId::sema_expr_not_cce, at)
+            .arg("non-type template argument")
+            .note(
+                format!("{what} to a consteval declaration is not a constant expression"),
+                Span::empty(at),
+            )
+            .note("declared here", Span::empty(self.ast.decls.get(f).loc()));
+        self.emit(d);
+        true
+    }
+
+    fn first_immediate_fn_in_const(
+        &mut self,
+        v: kiln_ast::ids::ConstValueId,
+        reference: bool,
+        at: Loc,
+    ) -> Option<(bool, DeclId)> {
+        use kiln_ast::consts::{ConstValue, MemberKind, PtrBase, Scalar};
+        let mut stack = vec![(v, reference)];
+        let mut seen_vals = kiln_source::fx::FxHashSet::default();
+        let mut seen_decls = kiln_source::fx::FxHashSet::default();
+        while let Some((cur, is_ref)) = stack.pop() {
+            match self.ast.consts.get(cur) {
+                ConstValue::Aggregate(_) if !seen_vals.insert(cur) => {}
+                ConstValue::Aggregate(img) => {
+                    let relocs: Vec<_> = img.relocs.iter().map(|r| (r.value, false)).collect();
+                    stack.extend(relocs.into_iter().rev());
+                }
+                ConstValue::Scalar(Scalar::Pointer { ty, base, .. }) => match base {
+                    PtrBase::Function(f) => {
+                        let r = is_ref || self.ast.types.is_reference(ty);
+                        if self.ensure_immediate_fn_checked(f, at) {
+                            return Some((r, f));
+                        }
+                    }
+                    PtrBase::Decl(d) | PtrBase::Temporary(d) => {
+                        if seen_decls.insert(d)
+                            && let Some(ov) = self.ast.object_value(d)
+                        {
+                            stack.push((ov, false));
+                        }
+                    }
+                    PtrBase::Const(cv) => stack.push((cv, false)),
+                    _ => {}
+                },
+                ConstValue::Scalar(Scalar::MemberPtr {
+                    member,
+                    kind: MemberKind::Function,
+                    ..
+                }) => {
+                    if self.ensure_immediate_fn_checked(member, at) {
+                        return Some((false, member));
+                    }
+                }
+                ConstValue::Scalar(_) => {}
+            }
+        }
+        None
+    }
+
+    pub(crate) fn ensure_immediate_fn_checked(&mut self, f: DeclId, at: Loc) -> bool {
+        let may_escalate = self.ast.decls.function(f).is_some_and(|x| {
+            x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::Consteval
+                && !x.spec.escalated()
+                && (x.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Constexpr
+                    || x.spec.defaulted() != kiln_ast::decl::Defaulted::No)
+        });
+        if may_escalate && self.ast.definition(f).is_none() {
+            self.instantiate_function_definition(f, at);
+        }
+        self.is_immediate_fn(f)
+            || self.ast.definition(f).is_some_and(|def| def != f && self.is_immediate_fn(def))
     }
 
     /// Before C++20, the address a pointer or reference argument `v`

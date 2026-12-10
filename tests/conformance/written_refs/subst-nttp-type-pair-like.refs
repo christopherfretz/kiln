@@ -81,15 +81,13 @@ keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-paramete
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 fail=sema_typename_nested_not_found at=31:72
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=written:template@72:35
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-0>::value && IsDef<PairLike<int, int>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-0>::value && IsDef<PairLike<int, int>::(enclosing function)::type-parameter-0-1>::value, bool>::type)value-parameter-0-2>::type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=unplaced reason=unrecorded-selection
-keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 rows=1 unaccounted=2 failed
+keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 rows=1 unaccounted=0 failed
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 fail=sema_typename_nested_not_found at=45:80
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 place=subst:partial:HasPairGate@58:8<int, NoDef, void>
-keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 unaccounted-misses=2
-keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=2
+keys  key=nttp-type:PairGate@46:8<int, int>#2 rows=1 unaccounted=0
 keys  key=nttp-type:PairGate@46:8<int, int>#2 place=subst:partial:HasPairGate@58:8<int, int, void>
 keys  key=nttp-type:PairGate@46:8<int, int>#2 place=written:nns@75:15
 keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
-keys  key=nttp-type:PairGate@46:8<int, int>#2 unaccounted-misses=2
 keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0
 keys  key=partial:EnableIf@14:8<true, bool> place=subst:nttp-type:PairGate@46:8<int, int>#2
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@67:11
@@ -112,3 +110,7 @@ keys  key=partial:HasPairGate@58:8<int, int, void> place=unplaced reason=unrecor
 keys  key=partial:HasPairGate@58:8<int, int, void> root[0]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[1]=int
 keys  key=partial:HasPairGate@58:8<int, int, void> root[2]=VoidT<PairGate<int, int>>
+keys  key=var-init:IsDef::value@20:27<NoDef> rows=0 unaccounted=0
+keys  key=var-init:IsDef::value@20:27<NoDef> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:IsDef::value@20:27<int> rows=0 unaccounted=0
+keys  key=var-init:IsDef::value@20:27<int> place=unplaced reason=unswept:spec-replay

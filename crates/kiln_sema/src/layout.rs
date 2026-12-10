@@ -372,6 +372,8 @@ impl Sema<'_, '_> {
         if !self.ast.decl_extents.is_on() {
             return;
         }
+        // A digest of the answer, not a read (spec/ast.md §18.14.11 audit).
+        let _quiet = kiln_ast::ast::audit_quiet();
         self.record_answer("layout(trait)", |out| {
             out.mix_layout_tag(0x50);
             out.mix_layout_u64(u64::from(tag));

@@ -226,37 +226,64 @@ pub(crate) enum OvlOutcome {
     Deleted(u32),
 }
 
+/// The one way to make a candidate: `Candidate::new` is private to this
+/// module, so every candidate a resolution considers passes G2 of the
+/// trait read set (spec/ast.md §18.14.11, WP-5055 §3.4).
+mod make {
+    use super::{Candidate, CandidateFailure, CandidateKind, Rewrite};
+    use crate::Sema;
+    use kiln_ast::{DeclId, QualType};
+
+    impl Candidate {
+        /// A viable candidate with no conversion sequences yet.
+        fn new(f: DeclId, found: DeclId, kind: CandidateKind) -> Candidate {
+            Candidate {
+                decl: Some(f),
+                found,
+                template: None,
+                kind,
+                ics: 0..0,
+                viable: true,
+                failure: CandidateFailure::None,
+                rewrite: Rewrite::None,
+                adl_only: false,
+                ambiguous_mark: false,
+                final_conv: None,
+                builtin: [QualType::ERROR; 2],
+                deduction: None,
+                explicit_nondep: 0,
+            }
+        }
+
+        /// A viable built-in candidate with parameter types `params`.
+        pub(crate) fn builtin(params: [QualType; 2]) -> Candidate {
+            Candidate {
+                decl: None,
+                kind: CandidateKind::Builtin,
+                builtin: params,
+                ..Candidate::new(DeclId::new(1), DeclId::new(1), CandidateKind::Builtin)
+            }
+        }
+    }
+
+    impl Sema<'_, '_> {
+        /// A viable candidate for function `f` (found as `found`) with no
+        /// conversion sequences yet. G2 (WP-5055): the open trait
+        /// evaluations read its semantic and lexical class and its return
+        /// type.
+        pub(crate) fn new_candidate(
+            &self,
+            f: DeclId,
+            found: DeclId,
+            kind: CandidateKind,
+        ) -> Candidate {
+            self.note_function_read(f);
+            Candidate::new(f, found, kind)
+        }
+    }
+}
+
 impl Candidate {
-    /// A viable candidate with no conversion sequences yet.
-    pub(crate) fn new(f: DeclId, found: DeclId, kind: CandidateKind) -> Candidate {
-        Candidate {
-            decl: Some(f),
-            found,
-            template: None,
-            kind,
-            ics: 0..0,
-            viable: true,
-            failure: CandidateFailure::None,
-            rewrite: Rewrite::None,
-            adl_only: false,
-            ambiguous_mark: false,
-            final_conv: None,
-            builtin: [QualType::ERROR; 2],
-            deduction: None,
-            explicit_nondep: 0,
-        }
-    }
-
-    /// A viable built-in candidate with parameter types `params`.
-    pub(crate) fn builtin(params: [QualType; 2]) -> Candidate {
-        Candidate {
-            decl: None,
-            kind: CandidateKind::Builtin,
-            builtin: params,
-            ..Candidate::new(DeclId::new(1), DeclId::new(1), CandidateKind::Builtin)
-        }
-    }
-
     /// The function (meaningless for a built-in candidate, whose `decl`
     /// is `None`).
     pub(crate) fn func(&self) -> DeclId {

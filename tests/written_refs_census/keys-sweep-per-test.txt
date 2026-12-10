@@ -86,6 +86,9 @@ tests/conformance/dcl.attr.annotation/lambda-call-operator-members.cpp unswept:s
 tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/dcl.attr.annotation/templates.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.deprecated/dependent-template-id.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.deprecated/explicit-inst-partial-spec-deprecated.cpp unrecorded-selection=9
+tests/conformance/dcl.attr.deprecated/member-class-and-friend-tag.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.deprecated/member-class-partial-and-typename-clang22.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-declarator-positions.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-selection=2
@@ -623,6 +626,13 @@ tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:sp
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
+tests/conformance/written_refs/extent-body-return.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selection=4
+tests/conformance/written_refs/extent-default-arg.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-dependent-object.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-var-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-constrained.cpp unrecorded-selection=2
@@ -642,6 +652,8 @@ tests/conformance/written_refs/inst-verify-partial-empty-pack.cpp unrecorded-sel
 tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
+tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=29
+tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=23
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/qualified-route-client.cpp unrecorded-selection=2
