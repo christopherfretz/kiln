@@ -569,12 +569,32 @@ impl WrittenRefs {
         if !s.subst_inst_caller_events.windows(2).all(|w| w[0].0 < w[1].0) {
             return Err("instantiation caller events out of order or duplicate");
         }
-        for (_, events) in &s.subst_inst_caller_events {
-            let edges = || events.iter().filter(|e| matches!(e, CallerEvent::Edge(_)));
-            if events.is_empty()
-                || edges().enumerate().any(|(i, e)| edges().skip(i + 1).any(|o| o == e))
-            {
-                return Err("instantiation caller events empty or with a repeated edge");
+        let mut inst_caller_seen: FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>> =
+            FxHashMap::default();
+        for (key, events) in &s.subst_inst_caller_events {
+            if events.is_empty() {
+                return Err("instantiation caller events empty");
+            }
+            let mut seen = FxHashSet::default();
+            for &ev in events {
+                if !seen.insert(ev) {
+                    return Err("instantiation caller events with a repeated event");
+                }
+                if let CallerEvent::Inst(target, reach) = ev {
+                    let target_key = (target, reach);
+                    if target_key == *key {
+                        return Err("instantiation caller events with a self link");
+                    }
+                    if s.subst_inst_caller_events
+                        .binary_search_by_key(&target_key, |x| x.0)
+                        .is_err()
+                    {
+                        return Err("instantiation caller events with a dangling link");
+                    }
+                }
+            }
+            if events.len() > super::INST_CALLER_HASH_THRESHOLD {
+                inst_caller_seen.insert(*key, seen);
             }
         }
         let inst_caller_events = s.subst_inst_caller_events.drain(..).collect();
@@ -628,6 +648,7 @@ impl WrittenRefs {
             key_place_incomplete,
             pattern_heads,
             inst_caller_events,
+            inst_caller_seen,
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),
@@ -1426,7 +1447,7 @@ impl Ast {
         let edges = s.subst_inst_caller_events.iter().flat_map(|(_, events)| {
             events.iter().filter_map(|e| match e {
                 CallerEvent::Edge(d) => Some(d),
-                CallerEvent::Miss => None,
+                CallerEvent::Miss | CallerEvent::Inst(_, _) => None,
             })
         });
         let deleg_ok = s.subst_delegations.iter().chain(edges).all(|d| match d.kind {
@@ -2381,10 +2402,11 @@ mod tests {
         assert_eq!(back.subst_root(k.unwrap()), &[RootSlot::expr(e)]);
     }
 
-    /// WP-4987: the caller events of instantiations round-trip in order (an
-    /// edge once, each miss counted), are validated on restore, are dropped
-    /// by a consumer that does not record keys, and are noted only while
-    /// keys are recorded.
+    /// WP-4987 / WP-4999: the caller-event sets of instantiations round-trip
+    /// in order (each event kind kept once, including `Inst` links), rebuild
+    /// the hash index past the linear threshold, reject repeated events, self
+    /// links, and dangling links on restore, are dropped by a keyless consumer,
+    /// and are noted only while keys are recorded.
     #[test]
     fn inst_caller_events_round_trip_and_validation() {
         use crate::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation, SubstKind};
@@ -2395,14 +2417,22 @@ mod tests {
         ast.written_refs.set_on(true);
         let edge =
             E::Edge(SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 });
-        ast.written_refs.note_inst_caller_event(tu, R::Body, edge);
+        assert!(!ast.written_refs.note_inst_caller_event(tu, R::Body, edge));
         assert!(!ast.written_refs.has_inst_caller_events(), "keys off: nothing noted");
         ast.written_refs.set_keys_on(true);
-        for e in [edge, E::Miss, edge, E::Miss] {
-            ast.written_refs.note_inst_caller_event(tu, R::Definition, e);
+        assert!(ast.written_refs.note_inst_caller_event(tu, R::Initializer, E::Miss));
+        assert!(!ast.written_refs.note_inst_caller_event(tu, R::Initializer, E::Miss));
+        assert!(!ast.written_refs.note_inst_caller_event(
+            tu,
+            R::Definition,
+            E::Inst(tu, R::Definition)
+        ));
+        for e in
+            [edge, E::Miss, edge, E::Miss, E::Inst(tu, R::Initializer), E::Inst(tu, R::Initializer)]
+        {
+            let _ = ast.written_refs.note_inst_caller_event(tu, R::Definition, e);
         }
-        ast.written_refs.note_inst_caller_event(tu, R::Initializer, E::Miss);
-        let want = [edge, E::Miss, E::Miss];
+        let want = [edge, E::Miss, E::Inst(tu, R::Initializer)];
         assert_eq!(ast.written_refs.inst_caller_events(tu, R::Definition), &want);
         let bytes = put(&ast);
         let (mut back, _) = with_args();
@@ -2413,12 +2443,23 @@ mod tests {
         back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
         assert!(!back.written_refs.has_inst_caller_events(), "a keyless consumer drops them");
 
-        let corrupt: [Corrupt; 4] = [
+        let corrupt: [Corrupt; 7] = [
             ("out of order", |s| s.subst_inst_caller_events.reverse()),
             ("empty", |s| s.subst_inst_caller_events[0].1.clear()),
             ("repeated edge", |s| {
                 let e = s.subst_inst_caller_events[0].1[0];
                 s.subst_inst_caller_events[0].1.push(e);
+            }),
+            ("repeated miss", |s| {
+                s.subst_inst_caller_events[0].1.push(E::Miss);
+            }),
+            ("self link", |s| {
+                let k = s.subst_inst_caller_events[0].0;
+                s.subst_inst_caller_events[0].1.push(E::Inst(k.0, k.1));
+            }),
+            ("dangling link", |s| {
+                let d = s.subst_inst_caller_events[0].0.0;
+                s.subst_inst_caller_events[0].1.push(E::Inst(d, R::Body));
             }),
             ("keys off", |s| s.keys_on = false),
         ];

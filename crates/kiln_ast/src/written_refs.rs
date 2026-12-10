@@ -1911,11 +1911,13 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
-    /// The attempt events an instantiation gave the key of the substitution
-    /// that required it, by instantiated entity (first declaration) and the
-    /// point a reuse reaches them, in the order given (§18.9.3, WP-4987): a
-    /// reuse gives its own caller the same events. Empty when keys are off.
+    /// The attempt events an instantiation keeps as an insertion-ordered set,
+    /// by instantiated entity (first declaration) and the point a reuse
+    /// reaches them (§18.9.3, WP-4987, WP-4999). Empty when keys are off.
     inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+    /// Per-instantiation dedup index populated once an event list exceeds
+    /// [`INST_CALLER_HASH_THRESHOLD`] (transient, rebuilt on restore; WP-4999).
+    inst_caller_seen: FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>>,
     /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
     /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
@@ -2993,14 +2995,22 @@ impl InstReach {
     }
 }
 
-/// An attempt event a caller key received from a nested instantiation
-/// (spec/ast.md §18.9.3, WP-4987).
+/// Event count above which an instantiation's caller-event list maintains a
+/// hash set in `SubstTable::inst_caller_seen` for O(1) dedup (WP-4999).
+pub(super) const INST_CALLER_HASH_THRESHOLD: usize = 16;
+
+/// An attempt event recorded in an instantiation's caller-event set
+/// (spec/ast.md §18.9.3, WP-4987, WP-4999).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub enum CallerEvent {
     /// A delegation to a committed attempt key.
     Edge(SubstDelegation),
-    /// One miss for an attempt that reached a lookup without committing.
+    /// At least one attempt homed at this instantiation reached a lookup
+    /// without committing a key (at most one per instantiation).
     Miss,
+    /// A link to a nested or reused instantiation whose caller-event set is
+    /// non-empty.
+    Inst(DeclId, InstReach),
 }
 
 /// Explicit record naming a region entry of a member partial specialization

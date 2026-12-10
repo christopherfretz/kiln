@@ -13072,3 +13072,93 @@ void wb(wopt &r, const char *v) { r = v; }
         }
     }
 }
+
+/// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): an instantiation
+/// holding a miss and an edge (`M`) linked from an outer instantiation (`K`)
+/// carries across PCH snapshots and BMI images so a consumer reusing both `K`
+/// and `M` counts the miss once (`unaccounted=1`, `unaccounted-misses=1`) and
+/// produces identical `Consumer` key lines across `-include`, PCH, and BMI at
+/// compat 19 and 22.
+#[test]
+fn inst_miss_links_carry_through_pch_and_bmi() {
+    fn consumer_keys(s: &str) -> Vec<&str> {
+        s.lines().filter(|l| l.starts_with("keys  key=alias:Consumer")).collect()
+    }
+    let dir = scratch("wp4999-inst-miss-carry");
+    let header = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<class T> auto edge_fn(int) -> typename enable_if<T::ok, char>::type;
+template<class T> long edge_fn(...);
+template<class T, class L = decltype([]{})> auto miss_fn(int) -> typename T::missing;
+template<class T> long miss_fn(...);
+template<class T> struct M {
+  static constexpr bool value = sizeof(edge_fn<T>(0)) == 1 && sizeof(miss_fn<T>(0)) == 1;
+};
+template<class T> struct K : M<T> {
+  static constexpr bool kval = M<T>::value;
+};
+struct Tag {};
+template<bool B> struct BoolBox { using type = int; };
+static_assert(!K<Tag>::kval);
+static_assert(!M<Tag>::value);
+";
+    let main = "\
+template<class U> using Consumer = typename BoolBox<K<U>::kval || M<U>::value>::type;
+Consumer<Tag> x1 = 0;
+Consumer<Tag> x2 = 0;
+";
+    std::fs::write(dir.join("h.hpp"), header).unwrap();
+    std::fs::write(dir.join("m.cpp"), format!("\n{main}")).unwrap();
+    std::fs::write(dir.join("km.cppm"), format!("export module km;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("imp.cpp"), format!("import km;\n{main}")).unwrap();
+
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let keys = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |args: &[&str]| {
+            let out = kiln_verified(&dir, &[&keys[..], args].concat());
+            assert_eq!(out.code, 0, "compat={compat} args={args:?}\n{}", out.stderr);
+            out
+        };
+        let pch_file = format!("p{}.pch", &compat[compat.len() - 2..]);
+        let module_file = format!("km{}.pcm", &compat[compat.len() - 2..]);
+        let text = run(&[&dump[..], &["-include", "h.hpp", "m.cpp"]].concat());
+        run(&["-fkiln-written-refs", "-x", "c++-header", "h.hpp", "-o", &pch_file]);
+        let pch = run(&[&dump[..], &["-include-pch", &pch_file, "m.cpp"]].concat());
+        assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+        assert_eq!(
+            pch.stdout, text.stdout,
+            "compat={compat}: PCH dump differs from textual include"
+        );
+
+        let image = ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+        run(&[&image[..], &["km.cppm", "-o", &module_file]].concat());
+        let mod_arg = format!("-fmodule-file=km={module_file}");
+        let bmi = run(&[&dump[..], &["-fkiln-bmi-image", mod_arg.as_str(), "imp.cpp"]].concat());
+        let bmi_replay = run(&[&dump[..], &[mod_arg.as_str(), "imp.cpp"]].concat());
+        assert_eq!(
+            bmi.stdout, bmi_replay.stdout,
+            "compat={compat}: BMI dump differs from BMI replay"
+        );
+
+        let tk = consumer_keys(&text.stdout);
+        let pk = consumer_keys(&pch.stdout);
+        let bk = consumer_keys(&bmi.stdout);
+        assert_eq!(tk, pk, "compat={compat}: text vs pch Consumer keys");
+        assert_eq!(tk, bk, "compat={compat}: text vs bmi Consumer keys");
+        assert!(
+            tk.iter().any(|l| l.contains("rows=4 unaccounted=1")),
+            "compat={compat}: expected unaccounted=1\n{tk:#?}"
+        );
+        assert!(
+            tk.iter().any(|l| l.contains("unaccounted-misses=1")),
+            "compat={compat}: expected unaccounted-misses=1\n{tk:#?}"
+        );
+        assert!(
+            tk.iter().any(|l| l.contains("delegation=deduce:edge_fn(")),
+            "compat={compat}: expected edge_fn delegation\n{tk:#?}"
+        );
+    }
+}

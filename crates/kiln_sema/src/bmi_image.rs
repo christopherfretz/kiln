@@ -208,7 +208,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
 /// Version 192 (WP-4987) carries each carried instantiation's caller events
 /// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 192;
+/// Version 193 (WP-4999) turns each instantiation's caller events into a set
+/// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
+pub(crate) const IMAGE_VERSION: u32 = 193;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

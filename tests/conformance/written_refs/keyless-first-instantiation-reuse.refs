@@ -21,6 +21,9 @@
 16:42-16:48  expr  'and_fn' -> and_fn<is_int<const char *&>>@15:24 found=and_fn@15:24 spec=and_<is_int<const char *&>>@16:26 adl-ns= routes=ord(::->and_fn@15:24)
 16:42-16:48  expr  'and_fn' -> and_fn<is_int<double *>>@15:24 found=and_fn@15:24 spec=and_<is_int<double *>>@16:26 adl-ns= routes=ord(::->and_fn@15:24)
 16:42-16:48  expr  'and_fn' -> and_fn<is_int<int *>>@15:24 found=and_fn@15:24 spec=and_<is_int<int *>>@16:26 adl-ns= routes=ord(::->and_fn@15:24)
+16:42-16:48  expr  'and_fn' -> and_fn<is_int<const char *&>>@15:24 found=and_fn@15:24 key=base-clause:and_@16:26<is_int<const char *&>> adl-ns= routes=ord(::->and_fn@15:24)
+16:42-16:48  expr  'and_fn' -> and_fn<is_int<double *>>@15:24 found=and_fn@15:24 key=base-clause:and_@16:26<is_int<double *>> adl-ns= routes=ord(::->and_fn@15:24)
+16:42-16:48  expr  'and_fn' -> and_fn<is_int<int *>>@15:24 found=and_fn@15:24 key=base-clause:and_@16:26<is_int<int *>> adl-ns= routes=ord(::->and_fn@15:24)
 17:47-17:48  type  'B' -> B@17:16 in=and_v@17:34
 17:42-17:46  nns  'and_' -> and_@16:26 in=and_v@17:34
 17:51-17:56  expr  'value' -> (dependent) q=17:42 in=and_v@17:34 dep-lookup=type-member
@@ -93,6 +96,18 @@
 49:29-49:30  expr  'r' -> r@49:13 in=nested::b@49:6
 49:33-49:34  expr  'v' -> v@49:24 in=nested::b@49:6
 49:31-49:32  operator  '=' -> nested::opt::operator=@42:8 in=nested::b@49:6 how=member routes=none search=operator=:member
+keys  key=base-clause:and_@16:26<is_int<const char *&>> rows=1 unaccounted=0
+keys  key=base-clause:and_@16:26<is_int<const char *&>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<const char *&>> place=unplaced reason=class-definition
+keys  key=base-clause:and_@16:26<is_int<const char *&>> root[0]=decltype(and_fn<is_int<const char *&>>(0))
+keys  key=base-clause:and_@16:26<is_int<double *>> rows=1 unaccounted=0
+keys  key=base-clause:and_@16:26<is_int<double *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<double *>> place=unplaced reason=class-definition
+keys  key=base-clause:and_@16:26<is_int<double *>> root[0]=decltype(and_fn<is_int<double *>>(0))
+keys  key=base-clause:and_@16:26<is_int<int *>> rows=1 unaccounted=0
+keys  key=base-clause:and_@16:26<is_int<int *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<int *>> place=unplaced reason=class-definition
+keys  key=base-clause:and_@16:26<is_int<int *>> root[0]=decltype(and_fn<is_int<int *>>(0))
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 rows=2 unaccounted=0 failed
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
 keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<const char *&>>@16:26

@@ -1,0 +1,59 @@
+spec-miss  16:78 spec=miss_fn@16:50 frame=discarded-no-key
+13:42-13:43  type  'T' -> T@13:16 in=enable_if@13:26
+13:26-13:35  spec-target  'enable_if' -> enable_if@12:41 in=enable_if@13:26
+13:60-13:61  type  'T' -> T@13:16 in=enable_if::type@13:53
+14:59-14:60  nns  'T' -> T@14:16 in=edge_fn@14:24
+14:62-14:64  expr  'ok' -> (dependent) q=14:59 in=edge_fn@14:24 dep-lookup=type-member
+14:62-14:64  expr  'ok' -> (unresolved) key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 naming=Tag@24:8 failed
+14:49-14:58  nns  'enable_if' -> enable_if@12:41 in=edge_fn@14:24
+14:73-14:77  type  'type' -> (dependent) q=14:49 in=edge_fn@14:24 dep-lookup=type-member
+16:75-16:76  nns  'T' -> T@16:16 in=miss_fn@16:50
+16:78-16:85  type  'missing' -> (dependent) q=16:75 in=miss_fn@16:50 dep-lookup=type-member
+19:48-19:49  type  'T' -> T@18:16 in=M::value@19:25
+19:40-19:47  expr  'edge_fn' -> (dependent) in=M::value@19:25 def=2+adl
+19:40-19:47  expr  'edge_fn' def=edge_fn@14:24
+19:40-19:47  expr  'edge_fn' def=edge_fn@15:24
+19:40-19:47  expr  'edge_fn' -> edge_fn<Tag>@15:24 found=edge_fn@15:24 spec=M<Tag>::value@19:25 adl-ns= routes=ord(::->edge_fn@15:24)
+19:78-19:79  type  'T' -> T@18:16 in=M::value@19:25
+19:70-19:77  expr  'miss_fn' -> (dependent) in=M::value@19:25 def=2+adl
+19:70-19:77  expr  'miss_fn' def=miss_fn@16:50
+19:70-19:77  expr  'miss_fn' def=miss_fn@17:24
+19:70-19:77  expr  'miss_fn' -> miss_fn<Tag>@17:24 found=miss_fn@17:24 spec=M<Tag>::value@19:25 adl-ns= routes=ord(::->miss_fn@17:24)
+21:32-21:33  type  'T' -> T@21:16 in=K@21:26
+21:30-21:31  base  'M' -> M@18:26 in=K@21:26
+22:34-22:35  type  'T' -> T@21:16 in=K::kval@22:25
+22:32-22:33  nns  'M' -> M@18:26 in=K::kval@22:25
+22:38-22:43  expr  'value' -> (dependent) q=22:32 in=K::kval@22:25 dep-lookup=type-member
+22:38-22:43  expr  'value' -> M<Tag>::value@19:25 spec=K<Tag>::kval@22:25
+28:55-28:56  type  'U' -> U@28:16 in=Consumer@28:25
+28:53-28:54  nns  'K' -> K@21:26 in=Consumer@28:25
+28:59-28:63  expr  'kval' -> (dependent) q=28:53 in=Consumer@28:25 dep-lookup=type-member
+28:59-28:63  expr  'kval' -> K<Tag>::kval@22:25 spec=Consumer@28:25
+28:59-28:63  expr  'kval' -> K<Tag>::kval@22:25 key=alias:Consumer@28:25<Tag>
+28:69-28:70  type  'U' -> U@28:16 in=Consumer@28:25
+28:67-28:68  nns  'M' -> M@18:26 in=Consumer@28:25
+28:73-28:78  expr  'value' -> (dependent) q=28:67 in=Consumer@28:25 dep-lookup=type-member
+28:73-28:78  expr  'value' -> M<Tag>::value@19:25 spec=Consumer@28:25
+28:73-28:78  expr  'value' -> M<Tag>::value@19:25 key=alias:Consumer@28:25<Tag>
+28:64-28:66  operator  '||' -> (dependent) in=Consumer@28:25 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
+28:64-28:66  operator  '||' -> (builtin) spec=Consumer@28:25 how=builtin routes=none
+28:64-28:66  operator  '||' -> (builtin) key=alias:Consumer@28:25<Tag> how=builtin routes=none
+28:45-28:52  nns  'BoolBox' -> BoolBox@25:25 in=Consumer@28:25
+28:81-28:85  type  'type' -> (dependent) q=28:45 in=Consumer@28:25 dep-lookup=type-member
+28:81-28:85  type  'type' -> BoolBox<false>::type@25:41 spec=Consumer@28:25
+28:81-28:85  type  'type' -> BoolBox<false>::type@25:41 key=alias:Consumer@28:25<Tag>
+29:10-29:13  type  'Tag' -> Tag@24:8 in=x1@29:15
+29:1-29:9  template  'Consumer' -> Consumer@28:25 in=x1@29:15
+30:10-30:13  type  'Tag' -> Tag@24:8 in=x2@30:15
+30:1-30:9  template  'Consumer' -> Consumer@28:25 in=x2@30:15
+keys  key=alias:Consumer@28:25<Tag> rows=4 unaccounted=1
+keys  key=alias:Consumer@28:25<Tag> delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1
+keys  key=alias:Consumer@28:25<Tag> place=written:template@29:1
+keys  key=alias:Consumer@28:25<Tag> place=written:template@30:1
+keys  key=alias:Consumer@28:25<Tag> root[0]=typename BoolBox<K<Tag>::kval || M<Tag>::value>::type
+keys  key=alias:Consumer@28:25<Tag> unaccounted-misses=1
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 fail=sema_no_member at=14:62
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, char>::type template<type-parameter-0-0><Tag>#signature/e1 place=spec:expr@19:40 in=M<Tag>::value@19:25
+token-less  19:58  builtin-conversion -> (builtin) in=M::value@19:25 how=builtin
+token-less  19:88  builtin-conversion -> (builtin) in=M::value@19:25 how=builtin

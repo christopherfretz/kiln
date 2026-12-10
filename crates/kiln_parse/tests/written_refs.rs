@@ -36155,11 +36155,23 @@ void use(opt& r) { r = 0; }
                     delegs, 400,
                     "opt::operator= must receive all 400 delegations from R<400>"
                 );
+                let total_events: usize = ast
+                    .written_refs
+                    .sorted_inst_caller_events()
+                    .iter()
+                    .map(|(_, evs)| evs.len())
+                    .sum();
+                assert!(
+                    total_events <= 3 * 400,
+                    "deep chain stored {total_events} caller events (expected <= {})",
+                    3 * 400
+                );
             });
 
-            // Fan shape (`S<N>` reuses `R<N>` then recurses to `S<N-1>`): serial
-            // interval coverage avoids cubic replay work while preserving all 400
-            // delegations on `S<400>` identically to direct `R<400>` reuse.
+            // Fan shape (`S<N>` reuses `R<N>` then recurses to `S<N-1>`):
+            // per-instantiation links keep stored caller events linear while
+            // preserving all 400 delegations on `S<400>` identically to direct
+            // keyed `S<400>`.
             let fan_src = "\
 template<bool B, class T = void> struct enable_if {};
 template<class T> struct enable_if<true, T> { using type = T; };
@@ -36221,6 +36233,20 @@ void use(opt& r) { r = 0; }
                     })
                     .map(str::to_owned)
                     .collect();
+                let total_events: usize = ast
+                    .written_refs
+                    .sorted_inst_caller_events()
+                    .iter()
+                    .map(|(_, evs)| evs.len())
+                    .sum();
+                // `fan_src` instantiates both `R<1..=400>` and `S<1..=400>` (n = 800
+                // specializations, plus their static data member initializers); linear
+                // link storage stays <= 3 * 800 (vs >160,000 under flat copying).
+                assert!(
+                    total_events <= 3 * 800,
+                    "fan chain stored {total_events} caller events (expected <= {})",
+                    3 * 800
+                );
             });
             assert_eq!(
                 fan_delegs.len(),

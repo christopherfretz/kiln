@@ -1469,7 +1469,10 @@ impl Sema<'_, '_> {
         use kiln_ast::templates::SpecKind;
         use kiln_ast::written_refs::Unrecorded;
 
-        let Some(caller) = self.deduction_caller_mark() else { return };
+        let caller = self.deduction_caller_mark();
+        if caller.is_none() && !self.has_inst_caller_target() {
+            return;
+        }
         let Some((_, info)) = self.ast.spec_info(spec) else { return };
         let ast = &self.ast;
         let refs = &ast.written_refs;
@@ -1530,7 +1533,7 @@ impl Sema<'_, '_> {
             }
         }
         for partial in keys {
-            self.note_partial_attempt_edge(Some(caller), partial, canonical);
+            self.note_partial_attempt_edge(caller, partial, canonical);
         }
         if may_have_missed {
             self.note_cached_deduction_miss(caller);
