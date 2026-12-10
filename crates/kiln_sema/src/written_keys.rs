@@ -349,6 +349,7 @@ pub(crate) struct KeyScopeMark {
     pending_len: usize,
     call_args_len: usize,
     misses: u16,
+    undelivered_misses: u32,
     given_len: usize,
 }
 
@@ -626,6 +627,24 @@ pub(crate) struct KeyScope {
     /// nested key's delegation order is its source order whichever order the
     /// reached instantiations were instantiated in (§18.9.3).
     inst_given_pos: Vec<u32>,
+    /// Parallel to `inst_given`: `Some(start..end)` for a frame range, an
+    /// entry that stands for the caller events `start..end` of its
+    /// instantiation's list only (an inner nested scope's share of its
+    /// attached frame, flushed at that scope's close; WP-5039). A range entry
+    /// is not in `inst_given_set`, so the instantiation itself can still be
+    /// given when it completes.
+    inst_given_range: Vec<Option<(u32, u32)>>,
+    /// The number of entries queued lazily in `inst_given` whose expansion
+    /// reaches a `Miss` not yet counted in `misses` (WP-5039). Main's eager
+    /// visit counted those misses at the reach, so a rule that charges a miss
+    /// only to a scope without one (`misses == 0`) reads
+    /// [`KeyScope::has_miss`], not `misses` alone.
+    undelivered_misses: u32,
+    /// For a nested key scope attached to a reach frame, the length of that
+    /// frame's caller-event list when the scope opened: the events from here
+    /// to the scope's close are the scope's share, which its close flushes
+    /// to the enclosing caller (WP-5039).
+    frame_events_start: u32,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -701,6 +720,12 @@ pub(crate) struct DeclaredPlace {
 }
 
 impl KeyScope {
+    /// Whether the scope has a miss, counted or still queued lazily: the
+    /// `misses != 0` the eager propagation (before WP-5039) read at this point.
+    fn has_miss(&self) -> bool {
+        self.misses != 0 || self.undelivered_misses != 0
+    }
+
     /// Pushes `deleg` onto `self.delegations` if not already present,
     /// switching to `self.delegation_set` above 16 entries for O(1) dedup
     /// (WP-4999).
@@ -774,6 +799,10 @@ fn bump_inst_event_work() {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// Whether a completed instantiation's caller events reach a `Miss`,
+    /// directly or through its `Inst` links (WP-5039): memoized, since a
+    /// completed instantiation's caller events no longer change.
+    inst_miss_memo: FxHashMap<(DeclId, InstReach), bool>,
     /// The open suspensions, innermost last: each the number of scopes
     /// it silences (those open when it began, and those an outer
     /// suspension silences), its instantiation depth, and its kind
@@ -1570,6 +1599,7 @@ impl Sema<'_, '_> {
             }
             None => u32::MAX,
         };
+        let frame_events_start = self.frame_events_len(frame);
         let serial = self.key_scopes.serial;
         self.key_scopes.serial = serial.wrapping_add(1);
         let rows = self.key_scopes.pool.pop().unwrap_or_default();
@@ -1618,6 +1648,9 @@ impl Sema<'_, '_> {
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
             inst_given_pos: Vec::new(),
+            inst_given_range: Vec::new(),
+            undelivered_misses: 0,
+            frame_events_start,
         });
         Some(KeyScopeId(id))
     }
@@ -1649,6 +1682,7 @@ impl Sema<'_, '_> {
             }
             None => u32::MAX,
         };
+        let frame_events_start = 0;
         let serial = self.key_scopes.serial;
         self.key_scopes.serial = serial.wrapping_add(1);
         let rows = self.key_scopes.pool.pop().unwrap_or_default();
@@ -1697,6 +1731,9 @@ impl Sema<'_, '_> {
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
             inst_given_pos: Vec::new(),
+            inst_given_range: Vec::new(),
+            undelivered_misses: 0,
+            frame_events_start,
         });
         Some(KeyScopeId(id))
     }
@@ -1879,8 +1916,8 @@ impl Sema<'_, '_> {
             let _ = self.close_attempt_key(inner, CloseKind::Aborted);
         }
         // Capture before popping `s` whether this closing nested scope is
-        // attached to an active reach frame that will deliver its caller
-        // events in exact source order when the frame pops (§18.9.3, WP-5039).
+        // attached to an active reach frame that received its caller events
+        // (§18.9.3, WP-5039): its share is flushed to the caller below.
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
@@ -1936,13 +1973,15 @@ impl Sema<'_, '_> {
                 (KeyMode::Skip, _) => (self.repeated_attempt_key(&s, close), false),
             }
         };
+        if let Some(frame_home) = attached_reach_frame {
+            self.flush_nested_frame_share(&s, frame_home);
+        }
         if let Some(parent) = s.deferred_parent
             && !omit_parent_edge
         {
             self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
         if key.is_none()
-            && attached_reach_frame.is_none()
             && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
             && !s.delegations.is_empty()
             && let Some(caller) = self.deduction_caller_mark()
@@ -1982,7 +2021,7 @@ impl Sema<'_, '_> {
             && !s.shadow_dependent
             && owner_key.is_none()
             && charges_constant_evaluation(s.kind)
-            && (s.misses != 0
+            && (s.has_miss()
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
         // WP-4981: a key of another kind than an attempt is placed where it
         // was substituted, from the home the closed scope leaves.
@@ -4135,6 +4174,7 @@ impl Sema<'_, '_> {
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
         let Some(caller) = self.key_scope_mark() else { return false };
         if caller.misses != 0
+            || caller.undelivered_misses != 0
             || !charges_constant_evaluation(self.key_scopes.scopes[caller.index as usize].kind)
         {
             return false;
@@ -4174,7 +4214,7 @@ impl Sema<'_, '_> {
             if caller.serial == attempt.caller.serial {
                 let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
                 if already_missed || signature_missed {
-                    if caller.misses == 0 {
+                    if !caller.has_miss() {
                         caller.misses = 1;
                     }
                     if signature_missed
@@ -4333,11 +4373,11 @@ impl Sema<'_, '_> {
         let charged = match holder {
             ExtentHolder::Key(id) => {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
-                let newly = s.misses == 0
+                let newly = !s.has_miss()
                     && !s.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
                 if let Some(e) = expr {
                     s.events.push(ScopeEvent::ConstexprLookup(e));
-                } else if s.misses == 0 {
+                } else if !s.has_miss() {
                     s.misses = 1;
                 }
                 newly
@@ -4481,7 +4521,7 @@ impl Sema<'_, '_> {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
         if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
-            || self.key_scopes.scopes[index].misses != 0
+            || self.key_scopes.scopes[index].has_miss()
         {
             return;
         }
@@ -8737,6 +8777,11 @@ impl Sema<'_, '_> {
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
             return None;
         }
+        if s.rows.is_empty() && s.delegations.is_empty() && !s.has_miss() {
+            // The scope's only evidence may be queued instantiations (WP-5039):
+            // main's eager visit had given their edges by now.
+            self.materialize_scope_inst_events(s);
+        }
         if s.poisoned
             || self.inst.fatal
             || self.diags.error_count() != s.errors
@@ -8874,9 +8919,13 @@ impl Sema<'_, '_> {
         if complete {
             let pre_withheld = !s.dependent_args
                 && matches!(s.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
-                && s.misses != 0;
+                && s.has_miss();
             if pre_withheld {
                 withheld = true;
+                // Not materialized (the key is withheld either way), but the
+                // value accounting's delegations are still forwarded to the
+                // caller at close, as when the account was computed.
+                self.add_dependent_value_misses(s);
             } else {
                 self.materialize_scope_inst_events(s);
                 if accounts_for_dependent_values(s.kind) {
@@ -9069,7 +9118,7 @@ impl Sema<'_, '_> {
             };
             if let Some(d) = linked {
                 delegs.push(d);
-            } else if s.misses == 0 {
+            } else if !s.has_miss() {
                 s.misses = 1;
             }
         }
@@ -9085,7 +9134,7 @@ impl Sema<'_, '_> {
                     &mut delegs,
                 ) {
                     delegs.truncate(before);
-                    if s.misses == 0 {
+                    if !s.has_miss() {
                         s.misses = 1;
                     }
                 }
@@ -9772,6 +9821,7 @@ impl Sema<'_, '_> {
             pending_len: s.pending_exprs.len(),
             call_args_len: s.call_args.len(),
             misses: s.misses,
+            undelivered_misses: s.undelivered_misses,
             given_len: s.inst_given.len(),
         }
     }
@@ -10003,7 +10053,7 @@ impl Sema<'_, '_> {
             }
         } else {
             let scope = &mut self.key_scopes.scopes[mark.index as usize];
-            if scope.misses == mark.misses {
+            if scope.misses == mark.misses && scope.undelivered_misses == mark.undelivered_misses {
                 scope.misses = scope.misses.saturating_add(1);
             }
             if let Some((entity, reach)) = self.nested_scope_frame_home(id) {
@@ -10184,14 +10234,165 @@ impl Sema<'_, '_> {
     /// Queues `root` on nested key scope `scope` in O(1) without eagerly
     /// expanding its transitive `inst_caller_events` DAG (WP-5039). Expanded
     /// lazily at close only if the nested scope can commit.
+    ///
+    /// Main's eager visit counted the root's misses at the reach: a root whose
+    /// expansion reaches a `Miss` bumps `undelivered_misses`, so the scope's
+    /// `has_miss` answers as the eager count did until it is materialized.
     fn queue_inst_root(&mut self, scope: KeyScopeId, root: (DeclId, InstReach)) {
-        if !self.key_scope_records(scope) {
+        if !self.key_scope_records(scope)
+            || self.key_scopes.scopes[scope.0 as usize].inst_given_set.contains(&root)
+        {
             return;
         }
+        let missed = self.inst_reaches_miss(root);
         let s = &mut self.key_scopes.scopes[scope.0 as usize];
-        if s.inst_given_set.insert(root) {
-            s.inst_given.push(root);
-            s.inst_given_pos.push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
+        let _ = s.inst_given_set.insert(root);
+        s.inst_given.push(root);
+        s.inst_given_pos.push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
+        s.inst_given_range.push(None);
+        if missed {
+            s.undelivered_misses = s.undelivered_misses.saturating_add(1);
+        }
+    }
+
+    /// Whether the caller events of completed instantiation `root` reach a
+    /// `Miss`, directly or through `Inst` links (WP-5039). Memoized per
+    /// instantiation: a reached instantiation is complete, and so is every
+    /// instantiation it links, so their caller events no longer change.
+    /// Iterative, and linear over all calls for an acyclic graph (each list
+    /// is scanned once).
+    fn inst_reaches_miss(&mut self, root: (DeclId, InstReach)) -> bool {
+        if let Some(&missed) = self.key_scopes.inst_miss_memo.get(&root) {
+            return missed;
+        }
+        let refs = &self.ast.written_refs;
+        let memo = &mut self.key_scopes.inst_miss_memo;
+        let mut on_path: FxHashSet<(DeclId, InstReach)> = FxHashSet::default();
+        let _ = on_path.insert(root);
+        // (instantiation, cursor, reaches a miss, reached a link back onto the
+        // path). A link back (a cycle from merged module images) leaves the
+        // answer open until the instantiation it links returns, so a node
+        // that took one and found no miss itself is not memoized.
+        let mut stack: Vec<((DeclId, InstReach), usize, bool, bool)> =
+            vec![(root, 0, false, false)];
+        let mut result = false;
+        while let Some(top) = stack.last_mut() {
+            let (key, cursor, missed, cyclic) = *top;
+            let events = refs.inst_caller_events(key.0, key.1);
+            let Some(&ev) = events.get(cursor).filter(|_| !missed) else {
+                let _ = stack.pop();
+                let _ = on_path.remove(&key);
+                if missed || !cyclic || stack.is_empty() {
+                    let _ = memo.insert(key, missed);
+                }
+                result = missed;
+                if let Some(parent) = stack.last_mut() {
+                    parent.2 |= missed;
+                    parent.3 |= cyclic && !missed;
+                }
+                continue;
+            };
+            top.1 += 1;
+            bump_inst_event_work();
+            match ev {
+                CallerEvent::Miss => top.2 = true,
+                CallerEvent::Edge(_) => {}
+                CallerEvent::Inst(entity, reach) => {
+                    let child = (entity, reach);
+                    if let Some(&child_missed) = memo.get(&child) {
+                        top.2 |= child_missed;
+                    } else if on_path.insert(child) {
+                        stack.push((child, 0, false, false));
+                    } else {
+                        top.3 = true;
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// The length of the caller-event list of instantiation frame `frame`
+    /// (its index), or 0 when it has no reach (WP-5039).
+    fn frame_events_len(&self, frame: u32) -> u32 {
+        self.inst
+            .stack
+            .frames
+            .get(frame as usize)
+            .and_then(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .map_or(0, |(entity, reach)| {
+                let len = self.ast.written_refs.inst_caller_events(entity, reach).len();
+                u32::try_from(len).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// Flushes closing nested scope `s`'s share of its attached reach frame
+    /// `frame_home` (the frame's caller events from `s`'s open to now) to the
+    /// enclosing caller (WP-5039).
+    ///
+    /// While `s` was open, its attempt edges and the instantiations it reached
+    /// went to `frame_home` instead of up the caller chain, and the frame
+    /// gives them to its caller only when it completes. Main's eager
+    /// propagation gave them earlier, at each event, and what the caller
+    /// receives between `s`'s close and the frame's completion (the withheld
+    /// delegations forwarded below, a reach charge or delegation when the
+    /// frame pops, the next member of a class frame) is ordered and counted
+    /// after them. The flush gives them now, in O(share), as main had:
+    /// - a non-nested caller gets each edge and visits each linked
+    ///   instantiation, as main's eager walk did;
+    /// - a nested caller queues the share lazily at the slot it takes now
+    ///   (a range entry), with `undelivered_misses` bumped when a linked
+    ///   instantiation reaches a miss;
+    /// - the frame's own `Miss` events are skipped: main counted them in the
+    ///   caller only when the frame completed (its home), as the frame's
+    ///   own reach still does.
+    ///
+    /// The frame's completion later reaches the frame itself as before: its
+    /// edges and links are then repeats (dropped), and its misses and any
+    /// later events are new.
+    fn flush_nested_frame_share(&mut self, s: &KeyScope, frame_home: (DeclId, InstReach)) {
+        let Some(mark) = self.deduction_caller_mark() else { return };
+        let outer = KeyScopeId(mark.index);
+        let start = s.frame_events_start;
+        let end = u32::try_from(
+            self.ast.written_refs.inst_caller_events(frame_home.0, frame_home.1).len(),
+        )
+        .unwrap_or(u32::MAX);
+        if start >= end {
+            return;
+        }
+        let event_at = |this: &Self, i: u32| {
+            this.ast.written_refs.inst_caller_events(frame_home.0, frame_home.1)[i as usize]
+        };
+        if self.is_nested_key_scope(outer) {
+            let mut missed = false;
+            for i in start..end {
+                bump_inst_event_work();
+                if let CallerEvent::Inst(entity, reach) = event_at(self, i)
+                    && self.inst_reaches_miss((entity, reach))
+                {
+                    missed = true;
+                    break;
+                }
+            }
+            let o = &mut self.key_scopes.scopes[outer.0 as usize];
+            o.inst_given.push(frame_home);
+            o.inst_given_pos.push(u32::try_from(o.delegations.len()).unwrap_or(u32::MAX));
+            o.inst_given_range.push(Some((start, end)));
+            if missed {
+                o.undelivered_misses = o.undelivered_misses.saturating_add(1);
+            }
+        } else {
+            for i in start..end {
+                bump_inst_event_work();
+                match event_at(self, i) {
+                    CallerEvent::Edge(d) => {
+                        self.key_scope_delegate_to(outer, d.kind, d.template, d.args, d.extra);
+                    }
+                    CallerEvent::Inst(entity, reach) => self.visit_inst(outer, (entity, reach)),
+                    CallerEvent::Miss => {}
+                }
+            }
         }
     }
 
@@ -10237,15 +10438,19 @@ impl Sema<'_, '_> {
         debug_assert_eq!(s.inst_given_pos.len(), end, "inst_given_pos parallels inst_given");
         // Entries given before `start` were expanded eagerly (`visit_inst`
         // records descendants too), exactly the eager visited set.
-        let mut visited: FxHashSet<(DeclId, InstReach)> =
-            s.inst_given[..start].iter().copied().collect();
+        let mut visited: FxHashSet<(DeclId, InstReach)> = s.inst_given[..start]
+            .iter()
+            .zip(&s.inst_given_range)
+            .filter(|(_, range)| range.is_none())
+            .map(|(&k, _)| k)
+            .collect();
         // Slots are non-decreasing in queue order: when the first queued root
         // follows every direct delegation, appending is already the merge.
         if s.inst_given_pos[start] as usize >= s.delegations.len() {
             for next in start..end {
-                let root = s.inst_given[next];
-                self.expand_inst_root(s, root, &mut visited);
+                self.expand_inst_entry(s, next, &mut visited);
             }
+            s.undelivered_misses = 0;
             return;
         }
         let direct = std::mem::take(&mut s.delegations);
@@ -10255,8 +10460,7 @@ impl Sema<'_, '_> {
         let mut next = start;
         for (i, &d) in direct.iter().enumerate() {
             while next < end && s.inst_given_pos[next] as usize <= i {
-                let root = s.inst_given[next];
-                self.expand_inst_root(s, root, &mut visited);
+                self.expand_inst_entry(s, next, &mut visited);
                 next += 1;
             }
             bump_inst_event_work();
@@ -10272,10 +10476,10 @@ impl Sema<'_, '_> {
             }
         }
         while next < end {
-            let root = s.inst_given[next];
-            self.expand_inst_root(s, root, &mut visited);
+            self.expand_inst_entry(s, next, &mut visited);
             next += 1;
         }
+        s.undelivered_misses = 0;
         if remap_failed_child {
             for e in &mut s.events {
                 if let ScopeEvent::FailedChild(i) = e
@@ -10283,6 +10487,36 @@ impl Sema<'_, '_> {
                 {
                     *i = at;
                 }
+            }
+        }
+    }
+
+    /// Expands queued entry `inst_given[i]` of `s`: a root (its whole
+    /// pre-order expansion) or a frame range (only the events in its range,
+    /// each linked instantiation expanded whole; the frame's own `Miss`
+    /// events are left to the frame's own entry, as in
+    /// [`Self::flush_nested_frame_share`]).
+    fn expand_inst_entry(
+        &self,
+        s: &mut KeyScope,
+        i: usize,
+        visited: &mut FxHashSet<(DeclId, InstReach)>,
+    ) {
+        let key = s.inst_given[i];
+        let Some((start, end)) = s.inst_given_range[i] else {
+            self.expand_inst_root(s, key, visited);
+            return;
+        };
+        let events = self.ast.written_refs.inst_caller_events(key.0, key.1);
+        let end = (end as usize).min(events.len());
+        for &ev in events.get(start as usize..end).unwrap_or(&[]) {
+            bump_inst_event_work();
+            match ev {
+                CallerEvent::Edge(d) => s.push_delegation(d),
+                CallerEvent::Inst(entity, reach) => {
+                    self.expand_inst_root(s, (entity, reach), visited);
+                }
+                CallerEvent::Miss => {}
             }
         }
     }
@@ -10336,6 +10570,7 @@ impl Sema<'_, '_> {
         }
         s.inst_given.push(root);
         s.inst_given_pos.push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
+        s.inst_given_range.push(None);
         let mut stack: Vec<((DeclId, InstReach), usize)> = vec![(root, 0)];
         while let Some((key, cursor)) = stack.last_mut() {
             let key = *key;
@@ -10361,6 +10596,7 @@ impl Sema<'_, '_> {
                         s.inst_given.push(child);
                         s.inst_given_pos
                             .push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
+                        s.inst_given_range.push(None);
                         stack.push((child, 0));
                     }
                 }
@@ -10436,9 +10672,9 @@ impl Sema<'_, '_> {
                 return;
             }
         } else {
-            if mark.misses == 0 {
+            if mark.misses == 0 && mark.undelivered_misses == 0 {
                 let scope = &mut self.key_scopes.scopes[mark.index as usize];
-                if scope.misses == 0 {
+                if !scope.has_miss() {
                     scope.misses = 1;
                 }
             }
@@ -10524,11 +10760,17 @@ impl Sema<'_, '_> {
         }
         s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
+        s.undelivered_misses = m.undelivered_misses;
         if s.inst_given.len() > m.given_len {
-            for k in s.inst_given.drain(m.given_len..) {
-                s.inst_given_set.remove(&k);
+            for (k, range) in
+                s.inst_given.drain(m.given_len..).zip(&s.inst_given_range[m.given_len..])
+            {
+                if range.is_none() {
+                    s.inst_given_set.remove(&k);
+                }
             }
             s.inst_given_pos.truncate(m.given_len);
+            s.inst_given_range.truncate(m.given_len);
         }
         s.inst_materialized = s.inst_materialized.min(s.inst_given.len());
         if s.pending_exprs.len() > m.pending_len {
