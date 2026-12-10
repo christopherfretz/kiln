@@ -13439,6 +13439,7 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
 /// accounts as one file and as `-include`: charged over the missed
 /// declarations, complete over the clean twins.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one source, five consumers, one table")]
 fn wp5062_namespace_declaration_extents_carry_through_pch_and_bmi() {
     let dir = scratch("wp5062-ns-decl-carry");
     let shared = "\

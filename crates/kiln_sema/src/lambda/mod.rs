@@ -1476,15 +1476,7 @@ impl Sema<'_, '_> {
     /// state and the current full-expression's are saved, the
     /// parameters enter a new function scope.
     fn begin_lambda_body(&mut self, f: DeclId, explicit_constexpr: bool) {
-        // A body is not part of the closure's declarations unless it
-        // deduces the call operator's return type (spec/ast.md §18.14.11,
-        // WP-5062).
-        if !self.declared_with_placeholder_return(f)
-            && let Some(mut top) = self.lambdas.pop()
-        {
-            self.end_closure_head_extent(&mut top);
-            self.lambdas.push(top);
-        }
+        self.end_closure_head_extent_at_body(f);
         let outer_this = self.current_this();
         let id = self.lambdas.last().map(|t| t.id);
         let this_ty = match id {
@@ -1845,6 +1837,18 @@ impl Sema<'_, '_> {
     fn end_closure_head_extent(&mut self, top: &mut LambdaScope) {
         let me = top.head_extent.take();
         self.end_class_extent(me, top.closure);
+    }
+
+    /// At the body of the lambda whose call operator is `f`: a body is not
+    /// part of the closure's declarations unless it deduces the call
+    /// operator's return type (spec/ast.md §18.14.11, WP-5062).
+    fn end_closure_head_extent_at_body(&mut self, f: DeclId) {
+        if !self.declared_with_placeholder_return(f)
+            && let Some(mut top) = self.lambdas.pop()
+        {
+            self.end_closure_head_extent(&mut top);
+            self.lambdas.push(top);
+        }
     }
 
     /// Completes the closure class's definition at the lambda's `}`.
