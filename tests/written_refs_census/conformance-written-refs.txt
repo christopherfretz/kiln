@@ -1,7 +1,7 @@
-files=443
+files=444
 spec-misses=22
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 6
-withheld-run=542
+withheld-run=545
 inert-key-commits=16
 dependent-no-account-commits=0
 failed-run-no-remark=0
@@ -12,9 +12,9 @@ kind=alias keys=170 complete=145 no-account=0 rows=165 unkeyed=8 failed=33 rejec
   unaccounted by reason: silent 0  miss 26  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
-kind=base-clause keys=240 complete=85 no-account=0 rows=205 unkeyed=0
+kind=base-clause keys=246 complete=88 no-account=0 rows=208 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 155  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 158  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
@@ -22,12 +22,12 @@ kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=213 complete=185 no-account=0 rows=262 unkeyed=0 failed=210 rejected=3 diverged=26
+kind=deduce keys=214 complete=186 no-account=0 rows=263 unkeyed=0 failed=211 rejected=3 diverged=26
   unaccounted by role:   expr 3
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 3
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=291 complete=228 no-account=0 rows=297 unkeyed=18 failed=17 rejected=0 diverged=4
+kind=default keys=296 complete=233 no-account=0 rows=302 unkeyed=18 failed=17 rejected=0 diverged=4
   unaccounted by role:   type 1
   unaccounted by reason: silent 1  miss 58  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
@@ -84,6 +84,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=4 no-account=0 tus=2 template=LocalDestructible
   kind=sat unaccounted=4 no-account=0 tus=4 template=f
   kind=sat unaccounted=0 no-account=4 tus=1 template=f(A)::(anonymous class)::operator()
+  kind=base-clause unaccounted=3 no-account=0 tus=1 template=ConvBase
   kind=base-clause unaccounted=3 no-account=0 tus=1 template=UseFunctor
   kind=default unaccounted=3 no-account=0 tus=2 template=R
   kind=partial unaccounted=3 no-account=0 tus=1 template=IE

@@ -2062,9 +2062,21 @@ impl Sema<'_, '_> {
                 else {
                     return set.push_non_viable(cand, CandidateFailure::BadFinalConversion);
                 };
+                // Whether the result is derived from the target depends on
+                // its completeness, so a class template specialization is
+                // instantiated first ([temp.inst]/2), at the initializer
+                // (clang `TryCopyInitialization` of the call, whose
+                // `IsDerivedFrom` completes the type at its begin). A
+                // class whose instantiation failed is derived from
+                // nothing (`IsDerivedFrom`'s `isInvalidDecl`).
                 if same_class(self, rr, tr) {
                     Some(StandardConversion::identity(rty, to, RefBinding::NONE))
-                } else if complete_class(self, rr).is_some() && is_derived_from(self, rr, tr) {
+                } else if self
+                    .require_complete_silent(rty, a.expr.map_or(set.loc, |e| self.begin_loc(e)))
+                    && !self.is_invalid_class(rty)
+                    && !self.is_invalid_class(to)
+                    && is_derived_from(self, rr, tr)
+                {
                     Some(derived_to_base(rty, to, RefBinding::NONE))
                 } else {
                     None
