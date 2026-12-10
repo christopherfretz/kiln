@@ -1,0 +1,31 @@
+16:43-16:44  type  'T' -> T@16:17 in=sized@16:28
+17:44-17:45  type  'T' -> T@17:17 in=on_decl@17:28
+17:38-17:43  concept  'sized' -> sized@16:28 in=on_decl@17:28
+19:3-19:10  concept  'on_decl' -> on_decl@17:28 in=x@19:16
+19:20-19:21  type  'A' -> A@14:8 in=x@19:16
+20:9-20:10  expr  'x' -> x@19:16 in=decl_init@18:6
+23:45-23:46  type  'T' -> T@23:17 in=bounded@23:28
+24:48-24:49  type  'T' -> T@24:17 in=on_return@24:28
+24:40-24:47  concept  'bounded' -> bounded@23:28 in=on_return@24:28
+25:1-25:10  concept  'on_return' -> on_return@24:28 in=return_init@25:16
+25:39-25:40  type  'A' -> A@14:8 in=return_init@25:16
+27:43-27:44  type  'T' -> T@27:17 in=small@27:28
+30:11-30:12  type  'W' -> W@28:27 in=(anonymous)@30:14 how=injected
+30:31-30:32  type  'T' -> T@28:17 in=W::W<T>@30:3
+30:25-30:30  concept  'small' -> small@27:28 in=W::W<T>@30:3
+33:17-33:18  template  'W' -> W@28:27 in=l@33:8
+34:12-34:13  expr  'l' -> l@33:8 in=m@34:8
+35:10-35:11  expr  'm' -> m@34:8 in=lambda_capture@32:5
+35:11-35:12  operator  '(' -> lambda_capture()::(lambda)::operator()@33:12 close=35:12 in=lambda_capture@32:5 how=member routes=none search=operator():member+conversions
+keys  key=sat:W<int>::W@30:3<int> rows=0 unaccounted=0
+keys  key=sat:W<int>::W@30:3<int> place=unplaced reason=unswept:spec-replay
+keys  key=sat:W<int>::W@30:3<int> root[0]=small<int>
+keys  key=sat:on_decl@17:28<A> rows=0 unaccounted=0
+keys  key=sat:on_decl@17:28<A> place=unplaced reason=unswept:hook
+keys  key=sat:on_decl@17:28<A> root[0]=sized<A>
+keys  key=sat:on_return@24:28<A> rows=0 unaccounted=0
+keys  key=sat:on_return@24:28<A> place=unplaced reason=unswept:hook
+keys  key=sat:on_return@24:28<A> root[0]=bounded<A>
+token-less  16:49  builtin-conversion -> (builtin) in=sized@16:28 how=builtin
+token-less  23:51  builtin-conversion -> (builtin) in=bounded@23:28 how=builtin
+token-less  27:49  builtin-conversion -> (builtin) in=small@27:28 how=builtin

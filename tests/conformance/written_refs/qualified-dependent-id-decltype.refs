@@ -78,6 +78,7 @@
 keys  key=alias:lib::iter_d@47:26<int> rows=1 unaccounted=0 failed
 keys  key=alias:lib::iter_d@47:26<int> fail=sema_nested_name_spec_non_tag at=47:84
 keys  key=alias:lib::iter_d@47:26<int> not-reached=after-failure at=47:95
+keys  key=alias:lib::iter_d@47:26<int> place=subst:deduce:lib::ad(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0
 keys  key=deduce:lib::ad(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed
 keys  key=deduce:lib::ad(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=alias:lib::iter_d@47:26<int>
 keys  key=deduce:lib::ad(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=alias:lib::iter_d@47:26<int>
@@ -107,3 +108,4 @@ keys  key=deduce:lib::wd(type-parameter-0-0 &&, lib::WD<type-parameter-0-0, type
 keys  key=default:lib::WD@52:101<int>#1 rows=1 unaccounted=0 failed
 keys  key=default:lib::WD@52:101<int>#1 fail=sema_nested_name_spec_non_tag at=52:77
 keys  key=default:lib::WD@52:101<int>#1 not-reached=after-failure at=52:88
+keys  key=default:lib::WD@52:101<int>#1 place=subst:deduce:lib::wd(type-parameter-0-0 &&, lib::WD<type-parameter-0-0, typename lib::O::In<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0

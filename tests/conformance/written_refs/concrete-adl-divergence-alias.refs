@@ -12,4 +12,6 @@
 24:15-24:17  type  'L1' -> L1@17:7 in=A2@24:7
 24:12-24:14  template  'Al' -> Al@15:25 in=A2@24:7
 keys  key=alias:Al@15:25<n::List> rows=1 unaccounted=1 diverged
+keys  key=alias:Al@15:25<n::List> place=written:template@18:12
+keys  key=alias:Al@15:25<n::List> place=written:template@24:12
 keys  key=alias:Al@15:25<n::List> root[0]=decltype(f(n::List{}))

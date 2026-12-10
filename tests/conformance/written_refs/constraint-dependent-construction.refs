@@ -119,38 +119,54 @@ constraint-dependent-construction.h:56:51-56:52  nns  'N' -> N@constraint-depend
 constraint-dependent-construction.h:56:54-56:55  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:56:51 in=static_assert@constraint-dependent-construction.h:56:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
 constraint-dependent-construction.h:56:35-56:50  concept  'UnevaluatedInit' -> UnevaluatedInit@constraint-dependent-construction.h:55:27 in=static_assert@constraint-dependent-construction.h:56:1
 keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> place=written:concept@constraint-dependent-construction.h:47:46
 keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> place=written:concept@constraint-dependent-construction.h:47:31
 keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> place=written:concept@constraint-dependent-construction.h:47:90
 keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> place=written:concept@constraint-dependent-construction.h:47:61
 keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> place=subst:sat:closure@constraint-dependent-construction.h:27:61<N::X>
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> place=written:concept@constraint-dependent-construction.h:47:16
 keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> place=written:concept@constraint-dependent-construction.h:47:75
 keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 unaccounted=0
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> place=written:concept@constraint-dependent-construction.h:56:15
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> root[0]=Stable<X>{}.b
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> place=written:concept@constraint-dependent-construction.h:56:35
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> root[0]=requires { }
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> place=subst:sat:Aggr@constraint-dependent-construction.h:39:27<N::X>
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> root[0]=Aggregate<X>{...}.b
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> unaccounted-misses=1
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> place=subst:sat:Closure@constraint-dependent-construction.h:42:27<N::X>
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> root[0]=...()
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> unaccounted-misses=1
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> place=subst:sat:Body@constraint-dependent-construction.h:38:27<N::X>
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> root[0]=Assigned<X>{}.b
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> unaccounted-misses=1
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> place=subst:sat:Dmi@constraint-dependent-construction.h:40:27<N::X>
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> root[0]=Defaulted<X>{}.b
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> unaccounted-misses=1
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> place=subst:sat:Init@constraint-dependent-construction.h:37:27<N::X>
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> place=subst:sat:Nest@constraint-dependent-construction.h:41:27<N::X>
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=2
