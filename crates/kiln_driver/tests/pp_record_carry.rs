@@ -243,6 +243,62 @@ fn named_module_image_is_named() {
     assert!(o.stdout.ends_with("\nrecord complete\n"), "{}", o.stdout);
 }
 
+/// A purview with nested expansions, argument copies, `#`, `##`,
+/// `#undef` and redefinition, and an importer reading its exports.
+const NM: &str = "\
+export module NM;
+#define ID(x) x
+#define TWICE(x) x + x
+#define STR(x) #x
+#define CAT(a, b) a##b
+#define K 1
+export int CAT(n, 1) = TWICE(ID(K));
+export const char *n2 = STR(K);
+#undef K
+#define K 2
+export int n3 = ID(K);
+";
+const NM_USE: &str = "import NM;\n#define Z 1\nint v = n1 + n3 + Z;\n";
+
+/// The dump's rows keyed in `file` (`<kind> <file>:<offset> ...`).
+fn rows_in<'a>(dump: &'a str, file: &str) -> Vec<&'a str> {
+    let key = format!("{file}:");
+    dump.lines().filter(|l| l.split(' ').nth(1).is_some_and(|k| k.starts_with(&key))).collect()
+}
+
+/// A BMI carries no macro record (WP-5043, spec/modules.md 11.11): an
+/// importer never preprocesses a named module's purview, so a client
+/// reads the interface compile's record. Replayed from its capsule, the
+/// purview's rows are that record's, key for key; imported from its
+/// declaration image, nothing of it is recorded but the image row, and
+/// the record is `imported`.
+#[test]
+fn purview_rows_are_the_interface_compiles() {
+    let d = tree("purview", &[("n.cppm", NM), ("u.cpp", NM_USE)]);
+    let iface = ok(&d, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-pp-record", "n.cppm"]);
+    assert!(iface.stdout.ends_with("\nrecord complete\n"), "{}", iface.stdout);
+    let want = rows_in(&iface.stdout, "n.cppm");
+    for kind in ["def ", "undef ", "exp ", "made "] {
+        assert!(want.iter().any(|l| l.starts_with(kind)), "{kind}:\n{}", iface.stdout);
+    }
+    ok(&d, &["-std=c++20", "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "NM.pcm"]);
+    let import = |image: bool| {
+        let mut a = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-pp-record"];
+        if image {
+            a.push("-fkiln-bmi-image");
+        }
+        a.extend(["-fmodule-file=NM=NM.pcm", "u.cpp"]);
+        ok(&d, &a).stdout
+    };
+    let replay = import(false);
+    assert_eq!(rows_in(&replay, "n.cppm"), want, "{replay}");
+    assert!(replay.ends_with("\nrecord complete\n"), "{replay}");
+    let image = import(true);
+    assert!(image.contains("\nimage u.cpp:7 NM files n.cppm\n"), "{image}");
+    assert!(rows_in(&image, "n.cppm").is_empty(), "{image}");
+    assert!(image.ends_with("\nrecord incomplete: imported\n"), "{image}");
+}
+
 /// WP-3729: `Structure` scope across PCH snapshots (same-scope, Full -> Structure
 /// narrowing, Structure -> Full narrower-scope note) and invalid flag rejection.
 #[test]

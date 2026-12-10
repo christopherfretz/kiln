@@ -3175,3 +3175,7 @@ int g = a + b;
         query_body_tokens(&sm, &interner, pp.record().expect("recording"), cases)
     }
 }
+
+#[cfg(test)]
+#[path = "pch_record_carry_tests.rs"]
+mod record_carry_tests;
