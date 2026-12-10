@@ -1,8 +1,8 @@
-// The written-reference table (spec/ast.md §18.3, WP-4880, WP-4983):
-// an explicit instantiation of a function or variable declares nothing;
-// its names are held by the lexically enclosing context around it
-// (the translation unit, a namespace, a linkage-specification or an
-// export block), never the context its qualifier enters.
+// Written-reference holders (spec/ast.md §18.3, WP-4880, WP-4983, WP-5011):
+// a matched explicit instantiation of a function or variable holds its own
+// names (in=outer::lib::measure<double>); only one that matches nothing falls
+// back to the lexically enclosing context. Pinned at namespace scope, in braced
+// and braceless extern "C++" blocks and in an export block (all matched here).
 //@ std: c++20
 //@ written-refs: enclosing-explicit-inst.refs
 export module m;

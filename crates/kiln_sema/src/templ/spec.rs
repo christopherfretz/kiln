@@ -178,6 +178,30 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named = Some(d);
     }
 
+    /// Adopts prototype `ParmVar`s of an explicit-instantiation declarator `d`
+    /// onto `owner` (the directive's written declaration, or the lexically
+    /// enclosing context when the directive matched nothing) so none stays
+    /// unowned or attached to a non-enclosing qualifier scope (spec/ast.md
+    /// §18.3, WP-5011).
+    pub fn adopt_explicit_inst_params(&mut self, d: &Declarator, owner: DeclId) {
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl
+                        && self.unowned_params.remove(&pd)
+                    {
+                        self.ast.decls.set_param_owner(pd, owner);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            if self.unowned_params.remove(&pd) {
+                self.ast.decls.set_param_owner(pd, owner);
+            }
+        }
+    }
+
     /// [temp.explicit]/3: an explicit instantiation of a function or
     /// variable has no definition. The parser met declarator `d` of one
     /// (`function`: a function declarator) followed by `at`, which is not

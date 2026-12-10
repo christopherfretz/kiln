@@ -10,7 +10,7 @@
 //! the fail-closed stand-in "every binding becomes unknown"
 //! ([`ShadowState::world_unknown`]).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_lex::Symbol;
 use kiln_source::FileId;
@@ -47,12 +47,12 @@ pub(crate) const F_LINE_DIV: u8 = 8;
 pub(crate) const F_ANY_DIV: u8 = 16;
 
 /// A binding: a definition, or `None` (not a macro).
-type Binding = Option<Rc<MacroDef>>;
+type Binding = Option<Arc<MacroDef>>;
 
-fn same(a: Option<&Rc<MacroDef>>, b: Option<&Rc<MacroDef>>) -> bool {
+fn same(a: Option<&Arc<MacroDef>>, b: Option<&Arc<MacroDef>>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -264,7 +264,7 @@ impl ShadowState {
     /// Drops what equals the real state (binding `real`, stack
     /// `real_stack`): a known binding equal to the real one, a known stack
     /// equal to the real one, an empty entry.
-    fn normalize(&mut self, s: Symbol, real: Option<&Rc<MacroDef>>, real_stack: &[Binding]) {
+    fn normalize(&mut self, s: Symbol, real: Option<&Arc<MacroDef>>, real_stack: &[Binding]) {
         let Some(e) = self.names.get_mut(&s) else { return };
         let mut cool = false;
         if let Some(b) = &e.bind
@@ -294,7 +294,7 @@ impl ShadowState {
         s: Symbol,
         site: Site,
         old: Binding,
-        new: Option<&Rc<MacroDef>>,
+        new: Option<&Arc<MacroDef>>,
         real_stack: &[Binding],
     ) {
         if new.is_some() {
@@ -320,7 +320,7 @@ impl ShadowState {
         &mut self,
         s: Symbol,
         site: Site,
-        real: Option<&Rc<MacroDef>>,
+        real: Option<&Arc<MacroDef>>,
         real_stack: &[Binding],
     ) {
         self.set(s, EVENTED);
@@ -355,7 +355,7 @@ impl ShadowState {
         &mut self,
         s: Symbol,
         site: Site,
-        real: Option<&Rc<MacroDef>>,
+        real: Option<&Arc<MacroDef>>,
         real_stack: &[Binding],
     ) {
         self.set(s, EVENTED);
@@ -692,7 +692,7 @@ impl Preprocessor<'_, '_> {
 
     /// `#define` / `#undef` of `s` (rule 6.1): `old` the binding before;
     /// the table holds the new one.
-    pub(crate) fn shadow_define(&mut self, s: Symbol, old: Option<Rc<MacroDef>>) {
+    pub(crate) fn shadow_define(&mut self, s: Symbol, old: Option<Arc<MacroDef>>) {
         if self.shadow.is_none() {
             return;
         }
@@ -925,12 +925,12 @@ impl Preprocessor<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macros::Flag;
     use crate::options::{Havoc, VolatileFn};
-    use std::cell::Cell;
     use std::sync::Arc;
 
-    fn def(n: Symbol) -> Rc<MacroDef> {
-        Rc::new(MacroDef {
+    fn def(n: Symbol) -> Arc<MacroDef> {
+        Arc::new(MacroDef {
             name: n,
             name_span: kiln_source::Span::INVALID,
             params: Box::new([]),
@@ -942,9 +942,9 @@ mod tests {
             def_start: Loc::INVALID,
             def_len: 0,
             builtin: None,
-            enabled: Cell::new(true),
-            used: Cell::new(false),
-            allow_redef: Cell::new(false),
+            enabled: Flag::new(true),
+            used: Flag::new(false),
+            allow_redef: Flag::new(false),
         })
     }
 
@@ -1027,7 +1027,7 @@ mod tests {
         // Second: real -> c, shadow -> d0: known, not direct.
         s.pop(N, Site::Clean, Some(&c), &st);
         assert_eq!(s.name_div(N), DIV_INDIRECT);
-        assert!(matches!(s.binding(N), ShBind::Known(Some(ref x)) if Rc::ptr_eq(x, &d0)));
+        assert!(matches!(s.binding(N), ShBind::Known(Some(ref x)) if Arc::ptr_eq(x, &d0)));
     }
 
     /// 6.2 clean push of an unknown binding, 6.3 pop of an unknown stack.
