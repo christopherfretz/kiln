@@ -68,3 +68,23 @@ template <class T> struct PT<T, void_t<decltype(dv<T *>()->~T())>> { static cons
 static_assert(PT<int>::v, "");
 static_assert(PT<Z>::v, "");
 static_assert(!PT<int &>::v, "");
+
+// `->~X` and `->N::X::~X` on a pointer whose pointee is not `X`: the check
+// fails after the builtin `->`, whose row is recorded only on success, so
+// the Failed key stays charged (unaccounted, fail-closed).
+template <class T, class = void> struct PX { static constexpr bool v = false; };
+template <class T> struct PX<T, void_t<decltype(dv<T *>()->~X())>> { static constexpr bool v = true; };
+static_assert(PX<X>::v, "");
+static_assert(!PX<Z>::v, "");
+static_assert(!PX<int>::v, "");
+template <class T, class = void> struct PN { static constexpr bool v = false; };
+template <class T> struct PN<T, void_t<decltype(dv<T *>()->N::X::~X())>> { static constexpr bool v = true; };
+static_assert(!PN<Z>::v, "");
+static_assert(!PN<int>::v, "");
+
+// `T::~T` on a non-dependent `int &` object.
+template <class T, class = void> struct QT { static constexpr bool v = false; };
+template <class T> struct QT<T, void_t<decltype(dv<int &>().T::~T())>> { static constexpr bool v = true; };
+static_assert(QT<int>::v, "");
+static_assert(!QT<long>::v, "");
+static_assert(!QT<Z>::v, "");

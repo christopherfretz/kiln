@@ -13086,8 +13086,12 @@ type or destructor check, not a lookup: outside a requirement the attempt
 commits its `Failed` key with the diagnostic as its reason and no failing
 entry, as for a deleted destructor. A failure in a pseudo-destructor's object
 expression is accounted by that expression's own sites, as for any member
-access (WP-5029). A late `~Q`, an `operator->` chain on a class object, and
-any failure inside a requirement still poison the scope. A failed `Deduction` or
+access (WP-5029). Through the builtin `->` on a pointer
+(`dv<T *>()->~X()` with `T` = `int`) the `Failed` key is committed but
+charged: the `->` row is recorded only when the check succeeds, so the key
+holds it as unaccounted and the attempt keeps that occurrence's
+`discarded-no-key` spec-miss. A late `~Q`, an `operator->` chain on a class
+object, and any failure inside a requirement still poison the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key
