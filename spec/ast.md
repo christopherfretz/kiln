@@ -12989,11 +12989,69 @@ Over-reporting is acceptable; under-reporting is a defect.
     operator lookup (member, unqualified, or ADL) can occur on such
     operands, while any enum or class operand and all
     `CXXOperatorCallExpr` / `CXXRewrittenBinaryOperator` nodes stay
-    fail-closed.
+    fail-closed; and
+  - **rule R3** (WP-5061; `npos = static_cast<size_type>(-1)`, outside
+    variable-template own-initializer checks): an explicit cast as above
+    whose written target type is a member typedef `M` of a class template
+    pattern `P` (a `Typedef` or `TypeAlias`, no qualifiers, not itself a
+    template) and whose concrete target type is the typedef `M'` of the
+    concrete class `C` with `instantiated_from(M') == M`, `M'` not in a
+    dependent context, and an arithmetic canonical type. The cast is then a
+    builtin conversion to a type `C` fixed when it instantiated `M'` (P2 of
+    `docs/design/wp-4996-keys-default-deny.md`), provided that substitution
+    is recorded: `M`'s written type, paired with `M'`'s substituted type at
+    each fixed position, is accepted by this closed grammar (each walk
+    bounded by depth 32 and 1024 steps; anything else fails closed):
+    - a non-instantiation-dependent type, or a non-pack template type
+      parameter;
+    - another member typedef of `P`, recursively, paired with its
+      instantiation in `C`;
+    - a class template-id whose arguments pass (types by this grammar,
+      expressions that are not value-dependent or name a non-pack
+      non-type template parameter, values of non-dependent type);
+    - an alias template-id, only when paired with the concrete alias
+      template-id of the same template, whose `Alias` key for the concrete
+      canonical arguments has outcome `Substituted`, account `0`, and
+      recursively complete delegations (no key: the delegation is
+      provably trivial), and whose arguments pass;
+    - `typename Q::n`, only when paired: the concrete type (through
+      `Elaborated`) is a member typedef `f` of a class `K` that is not in a
+      dependent context, and the qualifier `Q` (after at most a
+      non-dependent prefix) names `K` itself, read back at a fixed
+      position: a type parameter of `P`'s own template whose concrete
+      argument is canonically `K`; an own member typedef of `P`
+      (recursively recorded) whose instantiation is canonically `K`; a
+      class template-id of `K`'s template with passing arguments; or
+      `Q2::template t<...>` / `typename Q2::t` where `K` is named `t` and
+      `Q2` names `K`'s enclosing class. `K` (and every class a qualifier
+      names on the way) must not rest on a partial match with a miss:
+      neither the accepted partial's `PartialMatch` key nor any rejected
+      partial's committed key for `K`'s arguments may be uncounted or
+      have a miss. A member found in a base of the named class, an alias
+      template in a qualifier, and a dependent template name used as a
+      type fail closed;
+    - `Elaborated` with at most a namespace-only qualifier, `Paren`,
+      pointers, and references around these.
+    The member typedef `f` of another class is that class's declaration
+    and is held at the base bar (P2); R3 proves only how `P` reaches it.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
-  earlier dependent initializer. For `BaseClause` (WP-4986), when a concrete
+  earlier dependent initializer, under **rule E1** (WP-5061;
+  `_S_local_capacity = 15 / sizeof(_CharT)`): a concrete enumerator whose
+  pattern value is value-dependent is proved when its enumeration's
+  pattern has no dependent fixed underlying type and every enumerator of
+  that pattern with a value-dependent value (the enumerator read and each
+  sibling, paired by position with the concrete enumeration's
+  enumerators, since the values fix the underlying and promoted type,
+  `[dcl.enum]/7`, `[conv.prom]/3`) counts from an initializer that,
+  paired with the concrete initializer written by an instantiation of the
+  same enumerator, is a pure value form above. Its only dependence is
+  then `sizeof`/`alignof` of fixed-layout arguments, literals, non-type
+  template parameters, and builtin operators; an enumerator reading
+  another enumerator or a variable, a call, `sizeof` of a class template
+  specialization, and a dependent fixed underlying type still charge.
+  For `BaseClause` (WP-4986), when a concrete
   class template specialization (primary, partial, or member class template)
   or depth-0 member class of a class template specialization instantiates a
   pattern base-clause (`Substituter::class_bases`, `RegionPart::BaseClause`
@@ -13041,8 +13099,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   `ConstexprBody`, where both pattern and concrete bodies are single-statement
   `CompoundStmt`s containing one `ReturnStmt` with an operand and no `ParmVar`
   reference) is built strictly from pure dependent value forms
-  (`is_pure_dependent_value_expr` with `closed = Some(ks)`) plus the closed
-  proof rules **R1** and **R2** below; every other form, including any future
+  (`is_pure_dependent_value_expr` with `closed = Some(ks)`, which includes
+  the cast rule **R3** and reads enumerators under **E1**, both WP-5061,
+  above) plus the closed proof rules **R1** and **R2** below; every other form, including any future
   expression or statement form, charges one miss. Every predicate below is a
   closed grammar over written declarations (returning `false` for every
   unlisted node kind at every recursion level and at the depth limit); no

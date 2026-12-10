@@ -5077,7 +5077,7 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         if !r3_tick(b, depth)
             || ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
-            || self.accepted_partial_has_miss(k)
+            || self.collect_accepted_partial_delegation(k, &mut Vec::new()).is_err()
             || self.any_partial_match_has_miss(k)
         {
             return false;
