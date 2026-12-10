@@ -478,6 +478,12 @@ pub(crate) struct KeyScope {
     inst_given: Vec<(DeclId, InstReach)>,
     inst_given_set: FxHashSet<(DeclId, InstReach)>,
     inst_materialized: usize,
+    /// Parallel to `inst_given`: `delegations.len()` when the entry was
+    /// given, the slot a lazily queued root's delegations take among the
+    /// scope's direct delegations when it is materialized (WP-5039 r2), so a
+    /// nested key's delegation order is its source order whichever order the
+    /// reached instantiations were instantiated in (§18.9.3).
+    inst_given_pos: Vec<u32>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -591,19 +597,26 @@ impl KeyScope {
     }
 }
 
+// Per-thread work counter for instantiation caller-event propagation and
+// visit/materialization loops (WP-5039): a measurement aid for the linear
+// scaling tests only. It exists in this crate's unit tests and under the
+// `inst-work-counter` feature, which `kiln_parse` enables from its
+// dev-dependencies for `tests/written_refs.rs`; production builds compile
+// `bump_inst_event_work` to nothing.
+#[cfg(any(test, feature = "inst-work-counter"))]
 thread_local! {
-    /// Per-thread work counter for instantiation caller-event propagation and
-    /// visit/materialization loops (WP-5039). Zero cost when keys are off.
     static INST_EVENT_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Resets the current thread's instantiation caller-event work counter.
+#[cfg(any(test, feature = "inst-work-counter"))]
 #[doc(hidden)]
 pub fn reset_inst_event_work() {
     INST_EVENT_WORK.with(|c| c.set(0));
 }
 
 /// Returns the current thread's instantiation caller-event work counter.
+#[cfg(any(test, feature = "inst-work-counter"))]
 #[doc(hidden)]
 pub fn inst_event_work() -> u64 {
     INST_EVENT_WORK.with(std::cell::Cell::get)
@@ -611,6 +624,7 @@ pub fn inst_event_work() -> u64 {
 
 #[inline]
 fn bump_inst_event_work() {
+    #[cfg(any(test, feature = "inst-work-counter"))]
     INST_EVENT_WORK.with(|c| c.set(c.get().wrapping_add(1)));
 }
 
@@ -1446,6 +1460,7 @@ impl Sema<'_, '_> {
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
+            inst_given_pos: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -1524,6 +1539,7 @@ impl Sema<'_, '_> {
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
+            inst_given_pos: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -8780,40 +8796,131 @@ impl Sema<'_, '_> {
         let s = &mut self.key_scopes.scopes[scope.0 as usize];
         if s.inst_given_set.insert(root) {
             s.inst_given.push(root);
+            s.inst_given_pos.push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
         }
     }
 
     /// Expands any lazily queued `inst_given` roots on `s` into `s.delegations`
-    /// and `s.misses` in pre-order (WP-5039).
+    /// and `s.misses` (WP-5039), each root's delegations at the slot it took
+    /// when queued (`inst_given_pos`), not after the scope's direct ones.
+    ///
+    /// The result equals the eager order main's `visit_inst` produced at
+    /// each reach (§18.9.3: a key's delegations and miss count are the same
+    /// in every instantiation order):
+    /// - the eager list was the first-occurrence dedup of one time-ordered
+    ///   stream: the direct delegations, and at each reach the pre-order
+    ///   expansion of the reached instantiation. `delegations` holds the
+    ///   first-occurrence dedup of the direct part alone, and a root queued
+    ///   after `k` of them took slot `k`; merging the two streams by slot
+    ///   (roots before the direct delegation at their slot, several roots
+    ///   at one slot in queue order) and deduplicating the merge again
+    ///   rebuilds the eager stream's first-occurrence order. A direct
+    ///   delegation the direct-only dedup dropped repeats an earlier direct
+    ///   one, so the merge drops it too;
+    /// - one visited set across the roots in queue order is the eager
+    ///   per-scope `inst_given_set`: a root reached twice expands at its
+    ///   first slot (`queue_inst_root` keeps only the first), and a root
+    ///   already expanded as an earlier root's descendant adds nothing,
+    ///   whichever was instantiated first;
+    /// - a reached instantiation is complete (popped, or a reuse that is not
+    ///   on the stack), so its caller events no longer change between the
+    ///   reach and this expansion;
+    /// - a miss is a count, so adding the expanded misses here instead of at
+    ///   the reach leaves the scope's total unchanged.
+    ///
+    /// Linear: each root and linked instantiation is expanded once per scope
+    /// (as eagerly), and the merge touches each direct delegation once.
+    /// `FailedChild` indices into the direct list are remapped to the merged
+    /// one.
     fn materialize_scope_inst_events(&self, s: &mut KeyScope) {
-        if s.inst_materialized >= s.inst_given.len() {
+        let start = s.inst_materialized;
+        let end = s.inst_given.len();
+        if start >= end {
             return;
         }
-        let roots: Vec<(DeclId, InstReach)> = s.inst_given[s.inst_materialized..].to_vec();
-        s.inst_materialized = s.inst_given.len();
-        let mut visited: FxHashSet<(DeclId, InstReach)> = FxHashSet::default();
-        for root in roots {
-            if !visited.insert(root) {
-                continue;
+        s.inst_materialized = end;
+        debug_assert_eq!(s.inst_given_pos.len(), end, "inst_given_pos parallels inst_given");
+        // Entries given before `start` were expanded eagerly (`visit_inst`
+        // records descendants too), exactly the eager visited set.
+        let mut visited: FxHashSet<(DeclId, InstReach)> =
+            s.inst_given[..start].iter().copied().collect();
+        // Slots are non-decreasing in queue order: when the first queued root
+        // follows every direct delegation, appending is already the merge.
+        if s.inst_given_pos[start] as usize >= s.delegations.len() {
+            for next in start..end {
+                let root = s.inst_given[next];
+                self.expand_inst_root(s, root, &mut visited);
             }
-            let mut stack: Vec<((DeclId, InstReach), usize)> = vec![(root, 0)];
-            while let Some((key, cursor)) = stack.last_mut() {
-                let key = *key;
-                let events = self.ast.written_refs.inst_caller_events(key.0, key.1);
-                let Some(&ev) = events.get(*cursor) else {
-                    let _ = stack.pop();
-                    continue;
+            return;
+        }
+        let direct = std::mem::take(&mut s.delegations);
+        s.delegation_set.clear();
+        let remap_failed_child = s.events.iter().any(|e| matches!(e, ScopeEvent::FailedChild(_)));
+        let mut remap: Vec<u32> = Vec::new();
+        let mut next = start;
+        for (i, &d) in direct.iter().enumerate() {
+            while next < end && s.inst_given_pos[next] as usize <= i {
+                let root = s.inst_given[next];
+                self.expand_inst_root(s, root, &mut visited);
+                next += 1;
+            }
+            bump_inst_event_work();
+            let before = s.delegations.len();
+            s.push_delegation(d);
+            if remap_failed_child {
+                let at = if s.delegations.len() > before {
+                    before
+                } else {
+                    s.delegations.iter().position(|&x| x == d).unwrap_or(before)
                 };
-                *cursor += 1;
-                bump_inst_event_work();
-                match ev {
-                    CallerEvent::Edge(d) => s.push_delegation(d),
-                    CallerEvent::Miss => s.misses = s.misses.saturating_add(1),
-                    CallerEvent::Inst(entity, reach) => {
-                        let child = (entity, reach);
-                        if visited.insert(child) {
-                            stack.push((child, 0));
-                        }
+                remap.push(u32::try_from(at).unwrap_or(u32::MAX));
+            }
+        }
+        while next < end {
+            let root = s.inst_given[next];
+            self.expand_inst_root(s, root, &mut visited);
+            next += 1;
+        }
+        if remap_failed_child {
+            for e in &mut s.events {
+                if let ScopeEvent::FailedChild(i) = e
+                    && let Some(&at) = remap.get(*i as usize)
+                {
+                    *i = at;
+                }
+            }
+        }
+    }
+
+    /// Appends the pre-order expansion of `root`'s caller events to `s`
+    /// (delegations and misses), skipping instantiations in `visited`
+    /// (WP-5039).
+    fn expand_inst_root(
+        &self,
+        s: &mut KeyScope,
+        root: (DeclId, InstReach),
+        visited: &mut FxHashSet<(DeclId, InstReach)>,
+    ) {
+        if !visited.insert(root) {
+            return;
+        }
+        let mut stack: Vec<((DeclId, InstReach), usize)> = vec![(root, 0)];
+        while let Some((key, cursor)) = stack.last_mut() {
+            let key = *key;
+            let events = self.ast.written_refs.inst_caller_events(key.0, key.1);
+            let Some(&ev) = events.get(*cursor) else {
+                let _ = stack.pop();
+                continue;
+            };
+            *cursor += 1;
+            bump_inst_event_work();
+            match ev {
+                CallerEvent::Edge(d) => s.push_delegation(d),
+                CallerEvent::Miss => s.misses = s.misses.saturating_add(1),
+                CallerEvent::Inst(entity, reach) => {
+                    let child = (entity, reach);
+                    if visited.insert(child) {
+                        stack.push((child, 0));
                     }
                 }
             }
@@ -8833,6 +8940,7 @@ impl Sema<'_, '_> {
             return;
         }
         s.inst_given.push(root);
+        s.inst_given_pos.push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
         let mut stack: Vec<((DeclId, InstReach), usize)> = vec![(root, 0)];
         while let Some((key, cursor)) = stack.last_mut() {
             let key = *key;
@@ -8856,6 +8964,8 @@ impl Sema<'_, '_> {
                     let s = &mut self.key_scopes.scopes[scope.0 as usize];
                     if s.inst_given_set.insert(child) {
                         s.inst_given.push(child);
+                        s.inst_given_pos
+                            .push(u32::try_from(s.delegations.len()).unwrap_or(u32::MAX));
                         stack.push((child, 0));
                     }
                 }
@@ -9023,6 +9133,7 @@ impl Sema<'_, '_> {
             for k in s.inst_given.drain(m.given_len..) {
                 s.inst_given_set.remove(&k);
             }
+            s.inst_given_pos.truncate(m.given_len);
         }
         s.inst_materialized = s.inst_materialized.min(s.inst_given.len());
         if s.pending_exprs.len() > m.pending_len {
@@ -15368,5 +15479,103 @@ mod tests {
                 "{kind:?} chain work must scale linearly: 50 -> {small}, 200 -> {big}"
             );
         }
+    }
+
+    /// WP-5039 r2 (`spec/ast.md` §18.9.3): a nested key's delegations stay in
+    /// source order whether the instantiation it reaches between two direct
+    /// attempts was instantiated under it (completion) or earlier (reuse,
+    /// queued lazily): the queued root takes its slot when queued. Covers the
+    /// three nested kinds, a root reached twice (the first slot wins), a root
+    /// already reached as an earlier root's descendant, a direct delegation
+    /// the expansion already gave, misses, and a discarded probe dropping a
+    /// root queued after its mark.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "three kinds x two instantiation orders")]
+    fn wp5039_nested_key_delegations_keep_source_order() {
+        use super::KeyScopeMark;
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent as E, InstReach as R, SubstDelegation};
+
+        with_sema(|s| {
+            let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+            let edge = |s: &mut Sema<'_, '_>| SubstDelegation {
+                kind: SubstKind::PartialMatch,
+                template: dummy_fn_template(s, 1),
+                args,
+                extra: 0,
+            };
+            let (f, g, h, h2, p) = (edge(s), edge(s), edge(s), edge(s), edge(s));
+            let attempt = |s: &mut Sema<'_, '_>, mark: Option<KeyScopeMark>, e: SubstDelegation| {
+                s.note_attempt_edge(mark, e.kind, e.template, e.args, e.extra);
+            };
+            for (kind, frame_kind) in [
+                (SubstKind::BaseClause, FrameKind::ClassInstantiation),
+                (SubstKind::VarInit, FrameKind::StaticDataMember),
+                (SubstKind::ConstexprBody, FrameKind::FunctionSpec),
+            ] {
+                let mut results = Vec::new();
+                for reuse in [false, true] {
+                    // X: an edge `h` and a miss. Y: an edge `h2`, then X.
+                    let x = dummy_fn_template(s, 1);
+                    let y = dummy_fn_template(s, 1);
+                    let build_x = |s: &mut Sema<'_, '_>, mark: Option<KeyScopeMark>| {
+                        assert!(s.push_inst_frame(
+                            FrameKind::ClassInstantiation,
+                            x,
+                            x,
+                            Loc::INVALID
+                        ));
+                        attempt(s, mark, h);
+                        s.note_rejected_deduction_miss(mark);
+                        s.pop_inst_frame();
+                    };
+                    if reuse {
+                        build_x(s, None);
+                    }
+                    assert!(s.push_inst_frame(FrameKind::ClassInstantiation, y, y, Loc::INVALID));
+                    attempt(s, None, h2);
+                    s.replay_inst_caller_events(x, R::Definition);
+                    s.pop_inst_frame();
+                    if reuse {
+                        assert_eq!(
+                            s.ast.written_refs.inst_caller_events(y, R::Definition),
+                            &[E::Edge(h2), E::Inst(x, R::Definition)]
+                        );
+                    }
+
+                    let node = dummy_fn_template(s, 1);
+                    assert!(s.push_inst_frame(frame_kind, node, node, Loc::INVALID));
+                    let ks = s.key_scope_open(kind, node, args, 0, None).unwrap();
+                    let mark = s.deduction_caller_mark();
+                    assert_eq!(mark.map(|m| m.index), Some(ks.0));
+                    attempt(s, mark, f);
+                    if reuse {
+                        s.replay_inst_caller_events(x, R::Definition);
+                    } else {
+                        build_x(s, mark);
+                    }
+                    attempt(s, mark, g);
+                    // A probe that queues a root and is discarded leaves no trace.
+                    let probe = s.key_scope_mark();
+                    s.replay_inst_caller_events(y, R::Definition);
+                    attempt(s, mark, p);
+                    s.key_scope_truncate(probe);
+                    s.replay_inst_caller_events(x, R::Definition);
+                    attempt(s, mark, h);
+                    s.replay_inst_caller_events(y, R::Definition);
+
+                    let mut sc = s.key_scopes.scopes.pop().unwrap();
+                    s.materialize_scope_inst_events(&mut sc);
+                    results.push((sc.misses, sc.delegations.clone()));
+                    s.key_scopes.scopes.push(sc);
+                    let _ = s.key_scope_close(ks, true);
+                    s.pop_inst_frame();
+                }
+                let want = (1, vec![f, h, g, h2]);
+                assert_eq!(results[0], want, "{kind:?}: X completed under the key");
+                assert_eq!(results[1], want, "{kind:?}: X reused");
+            }
+        });
     }
 }
