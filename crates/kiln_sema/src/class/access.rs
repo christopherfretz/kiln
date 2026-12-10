@@ -2011,7 +2011,11 @@ impl Sema<'_, '_> {
 
     /// The context whose access a declaration's own names are checked in:
     /// a function or class is its own context; a friend declaration is in
-    /// the befriending class; anything else its semantic context.
+    /// the befriending class; anything else its semantic context — except
+    /// a block-scope declaration inside a GNU statement expression in a
+    /// local class's default member initializer or member default argument,
+    /// which [`Sema::block_decl_ctx`] parents in the enclosing function
+    /// while access remains in the local class (`self.ctx`; WP-2474).
     fn access_context_of(&self, d: DeclId) -> DeclId {
         let n = self.ast.decls.get(d);
         if n.misc().friend() != FriendKind::None {
@@ -2028,7 +2032,11 @@ impl Sema<'_, '_> {
         {
             return self.access_context_of(p);
         }
-        n.ctx().unwrap_or(self.ctx)
+        let ctx = n.ctx().unwrap_or(self.ctx);
+        if ctx != self.ctx && ctx == self.block_decl_ctx() {
+            return self.ctx;
+        }
+        ctx
     }
 
     /// Points `s` at context `from`, recomputing its effective context

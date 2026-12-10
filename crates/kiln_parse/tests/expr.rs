@@ -186,6 +186,65 @@ fn expr_init_delayed_access_lambda_requires_deprecation_order() {
     assert_eq!(p.diags[5], "2:32 note: declared private here");
 }
 
+/// [class.local], [class.access]/7 (GNU statement expressions): a local
+/// declaration inside a statement expression in a local class's default member
+/// initializer (parented to the enclosing function by `block_decl_ctx`) keeps
+/// the local class's access context when flushing delayed initializer and
+/// decl-specifier access checks, while still rejecting private members of
+/// unrelated classes (and preserving arity-before-access ordering).
+#[test]
+fn expr_stmt_expr_local_in_default_member_init_keeps_class_access() {
+    let p = parse(
+        "int members() {\n\
+           struct L {\n\
+           private:\n\
+             int p = 4;\n\
+             static int sp() { return 5; }\n\
+             struct PN { int v = 6; };\n\
+           public:\n\
+             int f1 = ({ int tf = p + sp() + PN{}.v; tf; });\n\
+             int f2 = ({ PN pn = PN{}; using A = PN; A a{}; pn.v + a.v; });\n\
+           };\n\
+           return L{}.f1 + L{}.f2;\n\
+         }\n\
+         template <class T> T in_template() {\n\
+           struct L {\n\
+           private:\n\
+             T p = 4;\n\
+             static T sp() { return 5; }\n\
+             struct PN { T v = 6; };\n\
+           public:\n\
+             T f1 = ({ PN x{}; T tf = p + sp() + x.v; tf; });\n\
+           };\n\
+           return L{}.f1;\n\
+         }\n\
+         int inst() { return in_template<int>(); }",
+    );
+    p.assert_clean();
+
+    // Unrelated private member in the same statement-expression local's
+    // initializer is still rejected, with arity before access.
+    let p = parse(
+        "struct K {};\n\
+         struct W { private: static int k(const K &, int); };\n\
+         int bad() {\n\
+           struct L {\n\
+             int f = ({ int tf = W::k(K{}); tf; });\n\
+           };\n\
+           return L{}.f;\n\
+         }",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "5:29 error: too few arguments to function call, expected 2, have 1",
+            "2:32 note: 'k' declared here",
+            "5:24 error: 'k' is a private member of 'W'",
+            "2:32 note: declared private here",
+        ]
+    );
+}
+
 /// [expr.call]: variadic arguments undergo default promotions.
 #[test]
 fn expr_call_variadic_promotion() {

@@ -590,7 +590,10 @@ context (`access_context_of`): for `S::B S::f(S::B)` the whole
 declaration including the return type is checked as a member of `S`; a
 function or class is its own context (so a befriended `A::I g(A::I)` or
 `template<A::I> struct R` is accepted); a friend declaration is checked in the
-befriending class. Each variable initializer opens its own non-exempt
+befriending class; a block-scope declaration inside a GNU statement
+expression in a local class's default member initializer or member default
+argument (which `block_decl_ctx` parents in the enclosing function) keeps
+the local class's access context (`self.ctx`). Each variable initializer opens its own non-exempt
 delay point (`begin_delayed_init_access`), flushed together with the
 initializer's delayed deprecation warnings in recording order
 (`end_delayed_init_diagnostics`, with deprecation before access when
