@@ -183,9 +183,11 @@ impl PpRecord {
         };
         // Step 2: the file bytes `editable_range` gives (taking in whole
         // invocations) at the innermost level that has some, so a whole
-        // expansion of one argument gives the argument's bytes.
+        // expansion of one argument gives the argument's bytes. Uses the raw
+        // mapping so `written_file` reports `Directive` / `Made` for volatile
+        // events instead of falling back to `Mixed`.
         for (k, &(lo, hi)) in levels.iter().enumerate().rev() {
-            if let Some(f) = sm.editable_range(Span::new(lo, hi)) {
+            if let Some(f) = sm.editable_range_raw(Span::new(lo, hi)) {
                 return self.written_file(sm, f.lo, f.hi, self.arg_holding(&hops[..k], f));
             }
         }
