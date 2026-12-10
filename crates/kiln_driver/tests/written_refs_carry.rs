@@ -13225,7 +13225,9 @@ fn trait_key_accounts(dump: &str) -> std::collections::BTreeMap<String, String> 
     for l in dump.lines() {
         let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
         let Some((head, account)) = rest.split_once(" rows=") else { continue };
-        let (Some(at), Some(args)) = (head.find('@'), head.find('<')) else { continue };
+        // The arguments follow the location (a member's class may have its own).
+        let Some(at) = head.find('@') else { continue };
+        let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
         let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), account.to_owned());
     }
     out
@@ -13414,6 +13416,116 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
     }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
+/// accounted one by one, and the bits that record it (a member alias
+/// template of an instantiation, a pattern whose definition read a missed
+/// part non-dependently, a member class template's pattern) live in
+/// `extent_miss`, which a PCH and a module interface carry. A consumer gives
+/// the accounts of one file and of `-include`: charged over a member alias
+/// template that reads a miss, one that names a missed sibling, a class
+/// template's non-dependent member alias template and member typedef and a
+/// member class template of a non-template class; complete over a member
+/// alias template that names only a clean sibling and over the clean twins.
+/// The header instantiates `A4<long>` and `B3<int>` before the consumer
+/// names their members.
+#[test]
+fn wp5068_class_template_member_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5068-member-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+struct Meta {};
+struct Other {};
+template <bool B> struct Dt {};
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Other; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+template <class T> struct A1 { template <class U> using mty = typename TrB<T>::type; };
+template <class T> struct A4 {
+  using bad = typename TrB<T>::type;
+  using fine = int;
+  template <class U> using rd = Pick<sizeof(U) == 1, bad, int>;
+  template <class U> using ok = Pick<sizeof(U) == 1, fine, int>;
+};
+template <class T> struct B1 { template <class U> using mty = TrB<long>::type; };
+template <class T> struct B3 { using type = TrB<long>::type; };
+struct MT { template <class U> struct In { using type = TrB<long>::type; }; };
+template <class T> struct C1 { template <class U> using mty = typename TrBC<T>::type; };
+template <class T> struct CB3 { using type = TrBC<long>::type; };
+struct MTC { template <class U> struct In { using type = TrBC<long>::type; }; };
+using pre1 = A4<long>::bad;
+using pre2 = B3<int>::type;
+";
+    let consumer = "\
+template <class T> using MemT = typename T::type;
+using a1 = A1<long>::mty<int>;
+using a4 = A4<long>::rd<char>;
+using o4 = A4<long>::ok<char>;
+using b1 = B1<int>::mty<int>;
+using b3 = MemT<B3<int>>;
+using m2 = MemT<MT::In<int>>;
+using c1 = C1<long>::mty<int>;
+using cb3 = MemT<CB3<int>>;
+using cm2 = MemT<MTC::In<int>>;
+static_assert(__is_same(a1, Other) && __is_same(a4::type, Other) && __is_same(o4::type, int));
+static_assert(__is_same(b1, Other) && __is_same(b3, Other) && __is_same(m2, Other));
+static_assert(__is_same(c1, Meta) && __is_same(cb3, Meta) && __is_same(cm2, Meta));
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("A1<long>::mty<int>", "1 unaccounted=1"),
+        ("A4<long>::rd<char>", "0 unaccounted=1"),
+        ("B1<int>::mty<int>", "0 unaccounted=1"),
+        ("MemT<B3<int>>", "1 unaccounted=1"),
+        ("MemT<MT::In<int>>", "1 unaccounted=1"),
+        ("A4<long>::ok<char>", "0 unaccounted=0"),
+        ("C1<long>::mty<int>", "1 unaccounted=0"),
+        ("MemT<CB3<int>>", "1 unaccounted=0"),
+        ("MemT<MTC::In<int>>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
     let pch =
         trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));

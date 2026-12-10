@@ -37061,12 +37061,12 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
 const WP5055_DECL_GAPS: [&str; 4] =
     ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
 /// r3 known gaps: an out-of-line placeholder member and a namespace-scope
-/// alias template (namespace-scope declarations); a class template's
-/// non-dependent member alias template and member typedef (read at the
-/// template's definition); a member alias template of an implicit
-/// instantiation (its class's bit is class-wide and not linked).
-const WP5055_DECL_GAPS_R3: [&str; 5] =
-    ["alias:Ret<DS>", "alias:NG<int>", "alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
+/// alias template (namespace-scope declarations).
+const WP5055_DECL_GAPS_R3: [&str; 2] = ["alias:Ret<DS>", "alias:NG<int>"];
+/// Former r3 gaps that charge: a class template's non-dependent member alias
+/// template and member typedef (its pattern's declaration extent) and a
+/// member alias template of an implicit instantiation (its own bit).
+const WP5068_DECL_CHARGED: [&str; 3] = ["alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
 
 /// The account of the key over the namespace-scope lambda's closure type
 /// (a known gap), whose label spells the closure.
@@ -37093,8 +37093,11 @@ fn wp5055_class_declaration_extents_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-class-declarations.cpp");
     for compat in [19, 22] {
         let (accounts, dump) = key_accounts("extent-class-declarations.cpp", src, compat);
-        for label in
-            WP5055_DECL_CHARGED.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+        for label in WP5055_DECL_CHARGED
+            .iter()
+            .chain(&WP5055_DECL_CHARGED_R3)
+            .chain(&WP5055_DECL_CHARGED_F3)
+            .chain(&WP5068_DECL_CHARGED)
         {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
@@ -37169,7 +37172,11 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
 "
             );
             let (accounts, dump) = key_accounts("class_decl_flip.cpp", &twin, compat);
-            for label in flips.iter().chain(&WP5055_DECL_CHARGED_R3).chain(&WP5055_DECL_CHARGED_F3)
+            for label in flips
+                .iter()
+                .chain(&WP5055_DECL_CHARGED_R3)
+                .chain(&WP5055_DECL_CHARGED_F3)
+                .chain(&WP5068_DECL_CHARGED)
             {
                 assert_eq!(
                     accounts.get(*label),
@@ -37189,6 +37196,146 @@ static_assert(!BDC::k1c::value && !BDL::k1l::value && DDC::k2c::value);
                 );
             }
             assert_eq!(wp5055_lambda_gap(&accounts), Some(0), "sizeof({size}) compat {compat}");
+        }
+    }
+}
+
+/// The `unaccounted` value of each alias key of a dump, labelled by its
+/// template (a member's with its class) and arguments, the location dropped.
+fn wp5068_alias_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let Some(at) = head.find('@') else { continue };
+        let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
+        let Some((_, u)) = account.split_once("unaccounted=") else { continue };
+        let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), u.to_owned());
+    }
+    out
+}
+
+/// WP-5068: keys of `extent-class-template-members.cpp` that charge: a member
+/// alias template of an instantiation over its own reads and over a missed
+/// sibling (an alias template, a typedef, a typedef chain, a static data
+/// member, a static member function, an enumerator, an enclosing class
+/// template's member, a nested class's member), a class template's
+/// non-dependent reads (a member alias template, a typedef, a static member,
+/// a member function, a field, a conversion function, a base class, an
+/// enumerator, a static member's value, a nested class, a member class
+/// template, a partial specialization's members) and a member class template
+/// of a non-template class.
+const WP5068_MEMBERS_CHARGED: [&str; 32] = [
+    "A1<long>::mty<int>",
+    "MAT<A1<long>>",
+    "A3<long>::bad<int>",
+    "A3<long>::rd<int>",
+    "A4<long>::rd<char>",
+    "A5<long>::rd<char>",
+    "A6<long>::rd<char>",
+    "A7<long>::rd<char>",
+    "A8<long>::rd<char>",
+    "A9<long>::rd<char>",
+    "A10<long>::In<int>::rd<char>",
+    "B1<int>::mty<int>",
+    "MAT<B1<int>>",
+    "MemT<B3<int>>",
+    "SV<B4<int>>",
+    "Ret<B5<int>>",
+    "FT<B6<int>>",
+    "Conv<B7<int>, Meta>",
+    "Conv<B8<int> *, Meta *>",
+    "EV<B9<int>>",
+    "BV<B10<int>>",
+    "MemT<B11<int>::In>",
+    "MemT<B12<int>::In<int>>",
+    "MemT<BP<char, int>>",
+    "BP<int, char>::mty<int>",
+    "B15<int>::rd<char>",
+    "B16<int>::bad<int>",
+    "B16<int>::rd<int>",
+    "B17<int>::rd<char>",
+    "InT<MT>",
+    "MemT<MT::In<int>>",
+    "MemTy<MT2::In<int>>",
+];
+/// WP-5068: keys that stay complete: a member alias template that names only
+/// a clean sibling (at the instantiation and at the definition), one that
+/// names none, a member class template whose enclosing class's sibling
+/// misses, and the clean twins.
+const WP5068_MEMBERS_COMPLETE: [&str; 13] = [
+    "O1<long>::ok<char>",
+    "O2<int>::ok<char>",
+    "O3<int>::ok<char>",
+    "MemT<O4::In<int>>",
+    "O5<long>::ok<char>",
+    "C1<long>::mty<int>",
+    "C4<long>::rd<char>",
+    "CB1<int>::mty<int>",
+    "MemT<CB3<int>>",
+    "Conv<CB7<int>, Meta>",
+    "CB15<int>::rd<char>",
+    "MemT<MTC::In<int>>",
+    "MemT<MT2C::In<int>>",
+];
+
+/// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
+/// accounted one by one. With `W`'s `noexcept` over `sizeof(int)` and over
+/// `sizeof(long)`, every charged shape flips its value (clang 19's and 22's,
+/// checked by the static assertions) and charges both ways; a member alias
+/// template that reads none of the missed siblings, the member class
+/// template whose enclosing class's sibling misses and the clean twins keep
+/// their values and stay complete. At both compat levels, under the
+/// verifier and the read-set audit.
+#[test]
+fn wp5068_class_template_member_extents_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-class-template-members.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", "Other"), ("long", "Meta")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let m = exp == "Meta";
+            let e = if m { 1 } else { 2 };
+            let _ = write!(
+                twin,
+                "\
+static_assert(__is_same(a1, {exp}) && __is_same(a2, {exp}) && __is_same(a3, {exp}));
+static_assert(__is_same(a4::type, {exp}) && __is_same(a5::type, {exp}));
+static_assert(__is_same(a6::type, {exp}) && __is_same(a7::type, {exp}));
+static_assert(__is_same(a8::type, {exp}) && a9::type::value == {e});
+static_assert(__is_same(a10::type, {exp}) && __is_same(b17::type, {exp}));
+static_assert(__is_same(o5::type, int));
+static_assert(__is_same(b1, {exp}) && __is_same(b2, {exp}) && __is_same(b3, {exp}));
+static_assert(__is_same(b4, {exp}) && __is_same(b5, {exp}) && __is_same(b6, {exp}));
+static_assert(b7::value == {m} && b8::value == {m} && b9::value == {e} && b10::value == {m});
+static_assert(__is_same(b11, {exp}) && __is_same(b12, {exp}) && __is_same(b13, {exp}));
+static_assert(__is_same(b14, {exp}) && __is_same(b15::type, {exp}) && __is_same(b16, {exp}));
+static_assert(__is_same(m1, {exp}) && __is_same(m2, {exp}) && __is_same(m3, {exp}));
+static_assert(__is_same(o1::type, int) && __is_same(o2::type, int));
+static_assert(__is_same(o3::type, char) && __is_same(o4, int));
+static_assert(__is_same(c1, Meta) && __is_same(c4::type, Meta) && __is_same(cb1, Meta));
+static_assert(__is_same(cb3, Meta) && cb7::value && __is_same(cb15::type, Meta));
+static_assert(__is_same(cm2, Meta) && __is_same(cm3, Meta));
+"
+            );
+            let (_, dump) = key_accounts("class_template_members_flip.cpp", &twin, compat);
+            let accounts = wp5068_alias_accounts(&dump);
+            for label in WP5068_MEMBERS_CHARGED {
+                assert_eq!(
+                    accounts.get(label).map(String::as_str),
+                    Some("1"),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5068_MEMBERS_COMPLETE {
+                assert_eq!(
+                    accounts.get(label).map(String::as_str),
+                    Some("0"),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
         }
     }
 }
