@@ -28,7 +28,7 @@
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
-//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark` | the parse's own counts, not carried (a restore starts at 0) |
+//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `last_found`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
@@ -42,16 +42,17 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeductionExtra, FailReason,
-    FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KnownDivergence, OperSearch,
-    OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan,
-    RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD,
-    SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD,
-    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey, TokenLessSelection,
-    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeductionExtra, ExtentChargeEvent,
+    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KnownDivergence,
+    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
+    QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
+    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -639,6 +640,7 @@ impl WrittenRefs {
             inert_key_commits: 0,
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
+            extent_charges: [0; ExtentChargeEvent::ALL.len()],
             attempt_keys,
             attempt_limit_hits: 0,
             attempt_limit_override: None,

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 303)
+u32 FORMAT_VERSION                      little-endian (now 304)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -400,6 +400,9 @@ delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
 `WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
 to `"14"`.
 
+Version 299 (WP-4987) carries `subst_inst_caller_events` in
+`WrittenRefsSection` (spec/ast.md §18.9.3).
+
 Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 template specializations whose substituted signature evaluated an operand
 no written-reference key row records (spec/ast.md §18.14.11); a deduction
@@ -417,6 +420,11 @@ Version 303 (WP-5037) carries `member_default_spec_owners` in
 `WrittenRefsSection` (`(param, owner)` pairs recording the exact
 `written_spec_row()` owner of each deferred member-template NTTP default;
 spec/ast.md §18.11.1, §18.16).
+
+Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+`TemplState::extent_miss` so class, member-class, variable, and function
+specializations carry their entity-extent summary bits across PCH snapshots
+(spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

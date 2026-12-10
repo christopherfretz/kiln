@@ -132,10 +132,13 @@ impl Sema<'_, '_> {
     /// Drops the per-specialization token-less rows recorded between raw
     /// marks `from` and `to` that a row recorded since shadows, as
     /// [`Self::has_enclosing_token_less`] would have skipped them had that
-    /// row been there first. A declaration image's importer instantiates
-    /// the unit's specializations before it appends the unit's own rows,
-    /// the pattern's among them (spec/modules.md §11.11, WP-5042); a
-    /// replay records the pattern's rows first.
+    /// row been there first. A declaration image's importer completes the
+    /// unit's class specializations while it reads the records, before it
+    /// appends the unit's own rows, the pattern's among them: a static
+    /// data member of placeholder type has its section initializer
+    /// instantiated then (`static constexpr auto k = sizeof(X) + 1;`,
+    /// spec/modules.md §11.11, WP-5042, WP-5041); a replay records the
+    /// pattern's rows first.
     pub(crate) fn drop_shadowed_token_less(&mut self, from: u32, to: u32) {
         let mut shadowed = Vec::new();
         for i in from as usize..to as usize {

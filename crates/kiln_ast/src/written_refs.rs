@@ -1884,6 +1884,9 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// counter, WP-5026).
+    extent_charges: [u64; ExtentChargeEvent::ALL.len()],
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -2623,6 +2626,58 @@ impl SubstKind {
 
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
+/// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
+/// matching design §4 letters `(a)`..`(h)`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentChargeEvent {
+    /// `(a)` value-producing unevaluated form without proof.
+    Unevaluated = 0,
+    /// `(b)` read of a variable, static data member, or enumerator with unproved initializer.
+    VarInit = 1,
+    /// `(c)` function named in an evaluated root whose definition is unproved (or polymorphic templated object).
+    FunctionBody = 2,
+    /// `(d)` default argument, default member initializer, or exception specification that is unproved.
+    MemberPart = 3,
+    /// `(e)` return type or variable type deduced from an unproved body or initializer.
+    DeducedType = 4,
+    /// `(f)` expression node kind outside the transparent whitelist.
+    NodeKind = 5,
+    /// `(g)` entity extent summary bit propagated on end or reuse (X3).
+    ExtentSummary = 6,
+    /// `(h)` charging child key scope closed without a committed key after a charge (X4).
+    UncommittedScope = 7,
+}
+
+impl ExtentChargeEvent {
+    /// All events in letter order `a`..`h`.
+    pub const ALL: [Self; 8] = [
+        Self::Unevaluated,
+        Self::VarInit,
+        Self::FunctionBody,
+        Self::MemberPart,
+        Self::DeducedType,
+        Self::NodeKind,
+        Self::ExtentSummary,
+        Self::UncommittedScope,
+    ];
+
+    /// Single-letter census label (`a`..`h`).
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Unevaluated => 'a',
+            Self::VarInit => 'b',
+            Self::FunctionBody => 'c',
+            Self::MemberPart => 'd',
+            Self::DeducedType => 'e',
+            Self::NodeKind => 'f',
+            Self::ExtentSummary => 'g',
+            Self::UncommittedScope => 'h',
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum SubstOutcome {
