@@ -620,7 +620,6 @@ tests/conformance/templates/var/temp.var-array-extent.cpp unrecorded-selection=3
 tests/conformance/templates/var/temp.var-compose.cpp unrecorded-selection=2
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved-libcxx.cpp unswept:spec-replay=10 unrecorded-selection=329
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:spec-replay=5 unrecorded-selection=588
-tests/conformance/written_refs/constraint-dependent-trait-proof.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
@@ -639,6 +638,8 @@ tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-select
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/inst-verify-partial-empty-pack.cpp unrecorded-selection=3
+tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1

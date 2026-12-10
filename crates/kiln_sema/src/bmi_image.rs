@@ -7350,6 +7350,7 @@ impl Sema<'_, '_> {
                 let _ = self.ast.decls.set_default_arg(params_all[g], built.expr(p.default));
             }
         }
+        self.image_texprs.pending_defaults.clear();
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);

@@ -1966,7 +1966,22 @@ impl Sema<'_, '_> {
             if si > 0 && synth[si - 1].inst_depth == fi {
                 let member = self.ast.first(synth[si - 1].member);
                 let synth_class = self.synth_non_template_class(member);
-                return SelectionHome::Entity { entity: member, synth_class };
+                // An implicitly declared special member or inheriting
+                // constructor of an instantiated class has no template pattern
+                // and is not serialized as a separate BMI member record;
+                // attribute its home to the enclosing instantiated class
+                // (WP-5031).
+                let entity = if synth_class.is_none()
+                    && self.ast.decls.get(member).has(DeclFlags::IMPLICIT)
+                    && self.ast.instantiated_from(member).is_none()
+                    && let Some(cls) = self.ast.decls.get(member).ctx()
+                    && self.kind_of(self.ast.first(cls)) == DeclKind::CXXRecord
+                {
+                    self.ast.first(cls)
+                } else {
+                    member
+                };
+                return SelectionHome::Entity { entity, synth_class };
             }
             if ci > 0 && const_eval[ci - 1] == (fi, si) {
                 return SelectionHome::Exempt(PlaceIncomplete::ConstEval);

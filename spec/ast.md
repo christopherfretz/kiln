@@ -3503,7 +3503,8 @@ associated namespaces and uses through the old namespace path.
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation
-gives `InsideMacroInvocation`. Between the first and last token of the
+gives `InsideMacroInvocation` unless a placement certificate admits it
+(below). Between the first and last token of the
 written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
@@ -3513,6 +3514,83 @@ The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
+
+**Placement certificates (KM-3).** A name received from a macro
+expansion is edited where its bytes are written: in argument text or in
+a replacement list. `placement_certificate(session, row, replaced,
+target, rooted)` covers it for `respell_admissible`, `requal_admissible`
+and the unrooted forms of `respell_member_declarator_admissible` and
+`respell_namespace_declarator_admissible`; rooted and parenthesized
+declarator forms keep `InsideMacroInvocation`. A name that starts or
+ends in file text, such as `OWNER::get` with `OWNER` an object-like
+macro, keeps the file-text refusals. The edit extent runs from
+the insertion point, or the replaced leading `::`, through the first kept
+component. It must be one written run (`PpRecord::written_range`). A run
+that straddles argument and body text gives `InsideMacroInvocation`. Made
+text gives `Landing(Pasted)`, and a directive gives `Landing(Directive)`.
+Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
+`Full` (`Landing(NoRecord)`) and not restored from a PCH
+(`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
+`Landing(Unrecorded)`.
+
+The site is checked once. The run's file instance must be the unique live
+one. Comments and line splices in its bytes give `TriviaInExtent`. When
+the root changes, the written neighbour must not glue. A body token's
+neighbour is the previous replacement-list token. A parameter use before
+it is checked at each landing instead. A component that is an active
+macro at the site gives `QualifierIsMacro`. For a replacement-list site,
+an added component spelled like a parameter of that definition, or
+`__VA_ARGS__` or `__VA_OPT__`, gives `Landing(QualifierIsParameter)`,
+rooted or not: every expansion would substitute the argument for it.
+A definition that redefines its macro, or that a later definition
+redefines, with no `#undef` between gives `Landing(MacroRedefined)`: the
+two replacement lists must stay identical ([cpp.replace.general]/2),
+and the edit changes only one. A redefinition after `#undef` is not
+constrained. A redefinition across `#pragma push_macro`/`pop_macro`
+counts as a redefinition: a definition made while a defined macro is
+pushed and the definition the pop restores both give
+`Landing(MacroRedefined)`, even with an `#undef` between them.
+
+The landings are the KM-1 fates of the run's first written token: every
+copy, through every forward and pre-expansion. A `##` chain's plain first
+operand, which KM-1 leaves empty, uses KM-4 `carried`. A `Forwarded`
+answer continues through the KM-1 fates of its `first` copy
+(`fates_of_copy`). A `Forwarded` answer without `first` gives `Empty`,
+and a copy with no fates gives `Unrecorded`. Each landing that is not
+delivered as a token refuses by name: `Stringized`, `Pasted`, `Dropped`,
+`Invoked`, `Directive`, `Unrecorded` or `Empty`.
+
+A delivered landing's predecessor comes from the delivery log, never the
+file. Inside a delivered run the predecessor is the site's own neighbour.
+At the start of a run it is the previous run's last token. That token can
+be a body token before a parameter use, the previous argument's last
+token, or, first in a body, the token before the outermost invocation.
+After `::`, `.`, `->`, `~` or `template`, `QualifierGlues` is always
+given, so an argument declarator-id after a body `::` is refused there.
+When the root changes, the adding table applies, without the lexical
+cases. For example, an identifier before an inserted `::` glues.
+`QualifierIsMacro` uses the landing's expansion location, where rescan
+ran.
+
+Each landing's own row must start at the landing (`Landing(NoLandingRow)`
+otherwise). Its own edit extent must be the same written run
+(`Landing(LandingDiffers)` otherwise). The row re-runs the full query,
+memoized. The query's positions are the outermost invocation's location
+for lookup, plus token expansion order inside that expansion for the
+qualified-declaration frame. Lookup at the invocation's location sees
+nothing written in that expansion, so, in token expansion order, a
+declaration written before the name in the same expansion that is named
+like a written or added component or the name itself, a
+using-directive or `using enum` there, or a namespace opened there and
+still open at the name (lexical openings are found by file position,
+at the invocation) gives `Landing(EarlierInExpansion)`. Declarations after the name are invisible
+to the name, as lookup has them. Every landing must return the same path
+(`Landing(LandingDiffers)`). The row is admitted only if every landing is
+certified; the first refused landing, in landing order, is the answer.
+
+The certificate is lazy and memoized per site, edit and target, so the
+rows of one written site share it. File-text rows never build one.
+Editing a replacement-list token before a parameter use is out of scope.
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. The site uses
@@ -8731,6 +8809,26 @@ classification for the supported patterns.
   trailing `requires`-clause or contract specifier; WP-4819, WP-4836) — and
   emits `drv_verify_written_refs` if it
   received neither a live `SpecRef`/keyed row nor a covering `SpecMiss`.
+  Occurrences carrying an unexpanded pack or lying inside a
+  `PackExpansionExpr` pattern, a `CXXFoldExpr`'s pack-bearing operand, or a
+  `TypeView::PackExpansion` within the written pattern declaration's declared
+  type (or bit-width) are exempt only when one of the specific parameter packs
+  expanded by that expansion (or named unexpanded by the occurrence) binds
+  empty in the enclosing specialization chain's active argument lists
+  (`from_args` for a partial specialization, else `args`, matched by written
+  template parameter declaration rather than `(depth, index)`; WP-4989).
+  Because type and template-name AST nodes are interned without per-use source
+  spans, the `TypeView::PackExpansion` check matches the type, template-name,
+  and expression nodes reachable inside that declaration's empty type pack
+  expansions (so a distinct sibling non-pack occurrence such as `typename T::X`
+  in `pair_box<typename T::X, pack_list<A...>>` remains verified, while an
+  identical interned dependent type repeated both outside and inside an empty
+  `TypeView::PackExpansion` of the same declaration shares that declaration's
+  exemption). Sibling non-pack
+  occurrences, a binary fold's `init` operand, and expansions of non-empty
+  packs (including member-template packs whose renumbered `(depth, index)`
+  matches an empty enclosing pack) remain verified even when an unrelated
+  pack binds empty.
   A miss at a delegated occurrence can name the template whose decision
   used it. A miss owned by the translation unit can affect any entry.
   Some checks are not instantiations (§18.9.2's last
@@ -10138,7 +10236,44 @@ tool that reports on a call) finds the entry of its name by location.
   against its target ([over.over]/1, `retarget_template_id`) has its
   entry re-pointed to the specialization the target deduces
   (`WrittenRefs::repoint`, which looks back over the last 4,096
-  entries; before WP-2326 the entry kept the early one).
+  entries, with `WrittenRefs::find_entry_with_entity` falling back across
+  the table for earlier entries; before WP-2326 the entry kept the early
+  one, and WP-5027 extends this through explicit NTTP arguments under
+  `ExplicitArgSubstitution`). For multi-template function template-ids in
+  non-type template parameter default arguments ([temp.param]/13,
+  [over.over]/1; WP-5035), `TemplateTables::defaults` is never mutated and
+  keeps the written `UnresolvedLookupExpr` (matching Clang and plain
+  overload defaults so `-fdump-ast`, PCH, and BMI stay independent of use
+  order and written-reference flags): an unused non-dependent default keeps
+  a `DEPENDENT` entry (`entity = None`, `RouteState::NotInScope`) with its
+  candidate definition set (`def=N`) and lookup provenance until its first
+  concrete use resolves it (`resolve_pending_written_ref`, falling back to
+  carried `PatternNode::Expr`, `pattern_udir`, and `spec_ord_routes` after
+  PCH or BMI import; BMI carries `PatternNode::Expr` via `NodeRec::Decl`
+  only for non-dependent `sect = true` NTTP defaults), while a
+  dependent-parameter default (such
+  as `template <class Sig, Sig P = m<int>>`) keeps its primary entry
+  `DEPENDENT` with `def=N` (`RouteState::NotInScope`) and converts the
+  stored `UnresolvedLookupExpr` per specialization to record each
+  specialization's `SpecRef`/`SubstRef` row (`note_retargetable_default_resolved`).
+  Single-template defaults (`single_f<int>`) still resolve early to
+  `DeclRefExpr` with complete routes and no key; plain overload defaults
+  (`plain_h`) are unchanged. Known limit (WP-5037): when an enclosing class
+  template specialization is instantiated inside a PCH prefix and a member
+  template's dependent template-id NTTP default is first used in the
+  consumer, transient `spec_pending` does not cross the PCH boundary, so the
+  consumer's `DefaultArg` key fails closed (`unaccounted=1`) rather than
+  recording a wrong specialization; in BMI declaration-image export, any
+  dependent `sect = true` NTTP default (at namespace scope or in a member
+  template, whether or not an enclosing class template is instantiated) is
+  omitted from `nttp_sect_defaults`, so `ref_nodes` declines the declaration
+  image and the import replays identically. Tests:
+  `tests/conformance/written_refs/nttp-template-id-retarget.cpp`,
+  `written_refs_accounting::every_name_expression_joins_its_entry`,
+  `wp5035_unused_nttp_default_and_temp_param_13_control`,
+  `wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen`,
+  `wp5035_bmi_member_template_ule_defaults_in_instantiated_class`,
+  `wp5035_bmi_dependent_member_default_in_instantiated_class_replays`.
   `OverloadState::template_id_refs` (carried in PCH snapshots and BMI
   `COLD_TEMPLATE_ID_REF`) is also the identity key for provisional
   early template-id use effects (WP-4832, spec/sema-overload.md);
@@ -13741,8 +13876,25 @@ special-member, type-trait, and partial-specialization match attempts:
   `Exempt(DeductionGuide)` (alias-template CTAD guide building),
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
-  instantiation or synthesized member body), or `Unit` (top-level
-  parsing/checking). Every noted attempt carries its note-time home in a
+  instantiation or synthesized special-member/inheriting-constructor home), or
+  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
+  lazy declaration of an implicit special member (`declare_implicit`,
+  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
+  selection attempts during lazy declaration stay owned by the class being
+  declared rather than leaking to the triggering caller or enclosing template
+  instantiation (WP-5031; test `wp5031_lazy_implicit_special_owner_is_struct_not_caller`).
+  When `synth_class` is `None` (a class template specialization, including an
+  explicit specialization where `spec_info` is `Some`), `selection_home`
+  normalizes an implicit, pattern-less member (`DeclFlags::IMPLICIT`,
+  `instantiated_from == None`) to its enclosing `CXXRecord` specialization as
+  `entity`, because implicit pattern-less members are not serialized as separate
+  BMI member records. For an explicit class template specialization (such as
+  `template <> struct X<int> { SRef tag; };`), `synth_class` is `None` so
+  `sink_attempt` links its field-type selection through `SpecEntry`
+  (`in=X<int>`) pairing `X<int>` with its own field-type written entry,
+  consistent with explicit-specialization member homes already using `SpecEntry`
+  (test `wp5031_explicit_spec_lazy_implicit_special_uses_spec_entry`). Every noted attempt carries its note-time home in a
   module-private `NotedAttempt { key, home }` (stamped only by `stamp_attempt`
   at note/completion time, or restamped by `rehome` at a keyless key-scope
   close). Propagation, stashing, taking, draining, and merging preserve that
@@ -14634,13 +14786,26 @@ function receives the same ordinary routes as a call selecting that
 function, including using-shadows and each proven using-directive path.
 Non-call names do not perform argument-dependent lookup. Overload sets
 preserve ordinary routes by candidate at the point of lookup. A function
-template specialization uses its primary template's lookup key. An
-explicit-argument function template-id used as a value (`&f<int>`,
-function-to-pointer decay, reference binding, NTTP, `static_cast`,
-`auto` deduction, operator template-id) carries its original lookup's
-provenance through early single-specialization resolution and through
-`[over.over]` retargeting (both at parse time and on `SpecRef`/`SubstRef`
-rows during template instantiation, WP-4964). When definition-time
+template specialization uses its primary template's lookup key. An explicit-argument function template-id used as a value (`&f<int>`,
+function-to-pointer decay, reference binding, explicit or pack NTTP
+argument, `static_cast`, `auto` deduction, operator template-id) carries
+its original lookup's provenance through early single-specialization
+resolution and through `[over.over]/1` retargeting (both at parse time and
+on `SpecRef`/`SubstRef` rows during template instantiation, WP-4964,
+WP-5027; tests: `tests/conformance/written_refs/template-id-value-routes.cpp`,
+`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). Multi-template
+function template-ids in NTTP default arguments stay `UnresolvedLookupExpr`
+([temp.param]/13, [over.over]/1; WP-5035): a non-dependent default's entry
+remains `DEPENDENT` with its definition set (`def=N`, `RouteState::NotInScope`)
+until its first use patches the entry and fills its ordinary routes (using
+carried `spec_ord_routes` and `pattern_udir` after PCH/BMI import), and a
+dependent-parameter default keeps a `DEPENDENT` primary entry with `def=N`
+(`RouteState::NotInScope`) while each concrete specialization's
+`SpecRef`/`SubstRef` row carries complete ordinary routes (with
+pre-instantiated enclosing-class PCH carry and dependent `sect = true` NTTP
+default BMI declaration-image carry tracked as WP-5037; BMI currently
+declines the declaration image for any dependent `sect = true` NTTP default
+and replays). When definition-time
 routes cannot be proved complete, the set stays fail-closed
 (`Incomplete`): this includes an early-resolved overloaded template-id
 inside a template body whose target type remains dependent and may

@@ -4109,6 +4109,52 @@ impl WrittenRefs {
         Some(WrittenRefId::from_index(i))
     }
 
+    /// Re-points known entry `id` when its current entity is `old`.
+    pub fn repoint_id(
+        &mut self,
+        id: WrittenRefId,
+        old: DeclId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<WrittenRefId> {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
+            return None;
+        }
+        r.entity = Some(entity);
+        r.found = found.filter(|&f| f != entity);
+        Some(id)
+    }
+
+    /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
+    /// used when an early-resolved function template-id becomes the default of a
+    /// dependent-typed non-type template parameter and may retarget per instantiation
+    /// (WP-5027).
+    pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
+        if let Some(r) = self.entries.get_mut(id.index()) {
+            r.flags |= REF_DEPENDENT;
+            r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
+        }
+    }
+
+    /// Finds the newest entry whose name begins at `lo` and names `entity`,
+    /// searching the trailing [`REPOINT_WINDOW`] first and falling back to
+    /// earlier entries (e.g. a template default argument declared far earlier
+    /// or carried in a PCH prefix).
+    pub fn find_entry_with_entity(&self, lo: Loc, entity: DeclId) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        let matches = |i: usize| {
+            self.entries[i].entity == Some(entity)
+                && (self.entries[i].range.lo == lo
+                    || self.name_lo(WrittenRefId::from_index(i)) == lo)
+        };
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| matches(i))
+            .or_else(|| (0..from).rev().find(|&i| matches(i)))
+            .map(WrittenRefId::from_index)
+    }
+
     /// The most recent entry whose range starts at `lo` within the trailing
     /// window (`REPOINT_WINDOW`), used for direct unqualified calls (WP-3885).
     pub fn last_entry_at(&self, lo: Loc) -> Option<WrittenRefId> {

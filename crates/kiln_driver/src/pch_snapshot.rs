@@ -396,7 +396,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
 /// template specializations whose substituted signature evaluated an
 /// operand no written-reference key row records.
-pub(crate) const FORMAT_VERSION: u32 = 300;
+/// Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient
+/// flag skipped in snapshots that changes only the schema hash.
+pub(crate) const FORMAT_VERSION: u32 = 301;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
