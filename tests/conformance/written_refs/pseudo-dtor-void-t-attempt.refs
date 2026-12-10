@@ -1,0 +1,94 @@
+14:20-14:21  type  'T' -> T@14:17 in=dv@14:24
+21:29-21:30  type  'T' -> T@21:17 in=P@21:27
+21:51-21:52  type  'T' -> T@21:17 in=P@21:27
+21:48-21:50  expr  'dv' -> (dependent) in=P@21:27 def=1+adl
+21:48-21:50  expr  'dv' def=dv@14:24
+21:48-21:50  expr  'dv' -> dv<X &>@14:24 found=dv@14:24 key=partial:P@21:27<X, void> adl-ns= routes=ord(::->dv@14:24)
+21:48-21:50  expr  'dv' -> dv<Z &>@14:24 found=dv@14:24 key=partial:P@21:27<Z, void> adl-ns= routes=ord(::->dv@14:24) failed
+21:48-21:50  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=partial:P@21:27<int, void> adl-ns= routes=ord(::->dv@14:24) failed
+21:59-21:60  type  'X' -> X@15:8 tilde=21:58 in=P@21:27
+21:32-21:38  template  'void_t' -> void_t@13:27 in=P@21:27
+21:27-21:28  spec-target  'P' -> P@20:41 in=P@21:27
+22:17-22:18  type  'X' -> X@15:8 in=static_assert@22:1
+22:15-22:16  nns  'P' -> P@20:41 in=static_assert@22:1
+22:21-22:22  expr  'v' -> P<X>::v@21:90 q=22:15 in=static_assert@22:1
+23:16-23:17  nns  'P' -> P@20:41 in=static_assert@23:1
+23:24-23:25  expr  'v' -> P<int>::v@20:67 q=23:16 in=static_assert@23:1
+24:18-24:19  type  'Z' -> Z@16:8 in=static_assert@24:1
+24:16-24:17  nns  'P' -> P@20:41 in=static_assert@24:1
+24:22-24:23  expr  'v' -> P<Z>::v@20:67 q=24:16 in=static_assert@24:1
+28:29-28:30  type  'T' -> T@28:17 in=Q@28:27
+28:51-28:52  type  'T' -> T@28:17 in=Q@28:27
+28:48-28:50  expr  'dv' -> (dependent) in=Q@28:27 def=1+adl
+28:48-28:50  expr  'dv' def=dv@14:24
+28:48-28:50  expr  'dv' -> dv<Del &>@14:24 found=dv@14:24 key=partial:Q@28:27<Del, void> adl-ns= routes=ord(::->dv@14:24) failed
+28:48-28:50  expr  'dv' -> dv<X &>@14:24 found=dv@14:24 key=partial:Q@28:27<X, void> adl-ns= routes=ord(::->dv@14:24)
+28:48-28:50  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=partial:Q@28:27<int &, void> adl-ns= routes=ord(::->dv@14:24) failed
+28:48-28:50  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=partial:Q@28:27<int, void> adl-ns= routes=ord(::->dv@14:24)
+28:59-28:60  type  'T' -> T@28:17 tilde=28:58 in=Q@28:27
+28:32-28:38  template  'void_t' -> void_t@13:27 in=Q@28:27
+28:27-28:28  spec-target  'Q' -> Q@27:41 in=Q@28:27
+29:17-29:18  type  'X' -> X@15:8 in=static_assert@29:1
+29:15-29:16  nns  'Q' -> Q@27:41 in=static_assert@29:1
+29:21-29:22  expr  'v' -> Q<X>::v@28:90 q=29:15 in=static_assert@29:1
+30:15-30:16  nns  'Q' -> Q@27:41 in=static_assert@30:1
+30:23-30:24  expr  'v' -> Q<int>::v@28:90 q=30:15 in=static_assert@30:1
+31:16-31:17  nns  'Q' -> Q@27:41 in=static_assert@31:1
+31:26-31:27  expr  'v' -> Q<int &>::v@27:67 q=31:16 in=static_assert@31:1
+32:18-32:21  type  'Del' -> Del@17:8 in=static_assert@32:1
+32:16-32:17  nns  'Q' -> Q@27:41 in=static_assert@32:1
+32:24-32:25  expr  'v' -> Q<Del>::v@27:67 q=32:16 in=static_assert@32:1
+33:16-33:17  nns  'Q' -> Q@27:41 in=static_assert@33:1
+33:25-33:26  expr  'v' -> Q<void>::v@27:67 q=33:16 in=static_assert@33:1
+36:47-36:48  type  'T' -> T@36:17 in=f@36:25
+36:44-36:46  expr  'dv' -> (dependent) in=f@36:25 def=1+adl
+36:44-36:46  expr  'dv' def=dv@14:24
+36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 spec=f<int>@36:25 adl-ns= routes=ord(::->dv@14:24)
+36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 adl-ns= routes=ord(::->dv@14:24) failed
+36:55-36:56  type  'T' -> T@36:17 tilde=36:54 in=f@36:25
+36:58-36:59  operator  ',' -> (dependent) in=f@36:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+36:58-36:59  operator  ',' -> (builtin) spec=f<int>@36:25 how=builtin routes=none
+38:19-38:20  expr  'f' -> f<int>@36:25 found=f@36:25 in=uf@38:5 adl-ns= routes=ord(::->f@36:25)
+38:31-38:32  expr  'f' -> f<int &>@37:24 found=f@37:24 in=uf@38:5 adl-ns= routes=ord(::->f@37:24)
+keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
+keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
+keys  key=partial:P@21:27<X, void> rows=1 unaccounted=0
+keys  key=partial:P@21:27<X, void> place=written:nns@22:15
+keys  key=partial:P@21:27<X, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@21:27<X, void> root[0]=X
+keys  key=partial:P@21:27<X, void> root[1]=void_t<decltype(dv<X &>().~X())>
+keys  key=partial:P@21:27<Z, void> rows=1 unaccounted=0 failed
+keys  key=partial:P@21:27<Z, void> fail=sema_dtor_type_mismatch
+keys  key=partial:P@21:27<Z, void> place=written:nns@24:16
+keys  key=partial:P@21:27<Z, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@21:27<Z, void> root[0]=Z
+keys  key=partial:P@21:27<Z, void> root[1]=failed
+keys  key=partial:P@21:27<int, void> rows=1 unaccounted=0 failed
+keys  key=partial:P@21:27<int, void> fail=sema_pseudo_dtor_type_mismatch
+keys  key=partial:P@21:27<int, void> place=written:nns@23:16
+keys  key=partial:P@21:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@21:27<int, void> root[0]=int
+keys  key=partial:P@21:27<int, void> root[1]=failed
+keys  key=partial:Q@28:27<Del, void> rows=1 unaccounted=0 failed
+keys  key=partial:Q@28:27<Del, void> fail=sema_use_deleted_function
+keys  key=partial:Q@28:27<Del, void> place=written:nns@32:16
+keys  key=partial:Q@28:27<Del, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@28:27<Del, void> root[0]=Del
+keys  key=partial:Q@28:27<Del, void> root[1]=void_t<decltype(dv<Del &>().~Del())>
+keys  key=partial:Q@28:27<X, void> rows=1 unaccounted=0
+keys  key=partial:Q@28:27<X, void> place=written:nns@29:15
+keys  key=partial:Q@28:27<X, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@28:27<X, void> root[0]=X
+keys  key=partial:Q@28:27<X, void> root[1]=void_t<decltype(dv<X &>().~X())>
+keys  key=partial:Q@28:27<int &, void> rows=1 unaccounted=0 failed
+keys  key=partial:Q@28:27<int &, void> fail=sema_pseudo_dtor_type_mismatch
+keys  key=partial:Q@28:27<int &, void> place=written:nns@31:16
+keys  key=partial:Q@28:27<int &, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@28:27<int &, void> root[0]=int &
+keys  key=partial:Q@28:27<int &, void> root[1]=failed
+keys  key=partial:Q@28:27<int, void> rows=1 unaccounted=0
+keys  key=partial:Q@28:27<int, void> place=written:nns@30:15
+keys  key=partial:Q@28:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@28:27<int, void> root[0]=int
+keys  key=partial:Q@28:27<int, void> root[1]=void_t<decltype(dv<int &>().~int())>

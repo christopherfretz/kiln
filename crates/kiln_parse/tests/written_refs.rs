@@ -15596,8 +15596,9 @@ static_assert(!CanAdd<legacy::WithAdl>);
 /// WP-4704: late unqualified destructor-name failures record `naming` and
 /// `found` for found-but-unusable and ambiguous lookups across `Alias`,
 /// `DefaultArg`, and `PartialMatch` keys, while the fail-closed backstop
-/// poisons pseudo-destructor failures whose row lacks evidence (scalar `~Q()`
-/// or mismatched `~decltype(typename T::D{})()`).
+/// poisons a late `~Q()` failure whose row lacks evidence (scalar `~Q()`).
+/// A mismatched `~decltype(typename T::D{})()` resolved every name before its
+/// destructor check failed, so it commits a complete `Failed` key (WP-5029).
 #[test]
 fn late_unqualified_destructor_failed_evidence_and_backstop() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -15655,7 +15656,7 @@ static_assert(!CADtorDecltype<WrongD>);
     let mut same_bases_ok = false;
     let mut amb_bases_ok = false;
     for (kid, k) in refs.subst_keys() {
-        if k.outcome != SubstOutcome::Failed {
+        if k.outcome != SubstOutcome::Failed || qname(k.template) == "ADtorDecltype" {
             continue;
         }
         let rows = refs.subst_rows(kid);
@@ -15679,23 +15680,30 @@ static_assert(!CADtorDecltype<WrongD>);
     assert!(same_bases_ok, "missing SameBases failed row with found=SameBase1::Q:\n{dump}");
     assert!(amb_bases_ok, "missing AmbBases failed row with naming=AmbBases:\n{dump}");
 
-    // Fail-closed backstop: ADtor<int> and ADtorDecltype<WrongD> must NOT commit
-    // Failed keys; their caller Satisfaction keys must report unaccounted > 0.
+    // Fail-closed backstop: ADtor<int> (a late `~Q` on a scalar) must NOT
+    // commit a Failed key; its caller Satisfaction key reports unaccounted > 0.
     assert!(
         !dump.contains("key=alias:ADtor@11:25<int>"),
         "ADtor<int> must fail closed (poisoned):\n{dump}"
     );
     assert!(
-        !dump.contains("key=alias:ADtorDecltype@17:25<WrongD>"),
-        "ADtorDecltype<WrongD> must fail closed (poisoned):\n{dump}"
-    );
-    assert!(
         dump.contains("unaccounted-delegation=alias:ADtor@11:25<int>"),
         "CADtor<int> must surface unaccounted delegation:\n{dump}"
     );
+    // ADtorDecltype<WrongD> bound `T::D` and then failed the destructor type
+    // check (`WrongD` is not `int`): a complete Failed key with its `D` row,
+    // which its caller links (WP-5029).
     assert!(
-        dump.contains("unaccounted-delegation=alias:ADtorDecltype@17:25<WrongD>"),
-        "CADtorDecltype<WrongD> must surface unaccounted delegation:\n{dump}"
+        dump.contains("keys  key=alias:ADtorDecltype@17:25<WrongD> rows=1 unaccounted=0 failed"),
+        "ADtorDecltype<WrongD> must commit a complete Failed key:\n{dump}"
+    );
+    assert!(
+        dump.contains("keys  key=alias:ADtorDecltype@17:25<WrongD> fail=sema_dtor_type_mismatch"),
+        "ADtorDecltype<WrongD> fails at the destructor type check:\n{dump}"
+    );
+    assert!(
+        !dump.contains("unaccounted-delegation=alias:ADtorDecltype@17:25<WrongD>"),
+        "CADtorDecltype<WrongD> must not charge a committed key:\n{dump}"
     );
 }
 

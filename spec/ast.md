@@ -13077,7 +13077,17 @@ not an unsupported lookup: the failure was recorded at the inner entry, so the
 attempt keeps its scope and commits the same key as the unqualified spelling
 (WP-4979, WP-5007). A dependent field designator that fails in SFINAE
 (a non-aggregate, or no such field) records an unresolved designator row in
-the attempt's key rather than poisoning it. A failed `Deduction` or
+the attempt's key rather than poisoning it. A pseudo-destructor whose
+rebuild fails in SFINAE after every name in it resolved (the destroyed and
+any first type-name bound at the definition or substituted, no late `~Q`
+looked up in the object's class, and no `operator->` applied to a class
+object: `dv<int &>().~X()`, or `dv<T &>().~T()` with `T` = `int &`) failed a
+type or destructor check, not a lookup: outside a requirement the attempt
+commits its `Failed` key with the diagnostic as its reason and no failing
+entry, as for a deleted destructor. A failure in a pseudo-destructor's object
+expression is accounted by that expression's own sites, as for any member
+access (WP-5029). A late `~Q`, an `operator->` chain on a class object, and
+any failure inside a requirement still poison the scope. A failed `Deduction` or
 `PartialMatch` attempt whose scope buffered evidence (a row, delegation or
 miss) but commits no key although none of a new closure, a diagnosed error,
 the depth limit, dependent arguments, a shadow replay or the attempt-key
