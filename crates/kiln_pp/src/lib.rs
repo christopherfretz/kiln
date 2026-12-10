@@ -93,10 +93,10 @@ pub use preprocessor::{
 pub use print::{PrintOptions, print_macros, print_preprocessed};
 pub use record::{
     Arg, Carried, CarriedCheck, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx,
-    DefSource, Definition, Divergence, DumpOptions, ExpFlags, ExpIx, Expansion, Fate, FateCheck,
-    ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, LineDirective, Made, MadeKind,
-    Origin, ParamUse, PpRecord, Provenance, Query, Read, ReadKind, ReadOwner, RecordCarry,
-    RecordFlags, ShadowInfo, ShadowStats, SkippedIncIx, SkippedIncOperandKind,
+    DefSource, Definition, DeliveredBefore, Divergence, DumpOptions, ExpFlags, ExpIx, Expansion,
+    Fate, FateCheck, ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, LineDirective,
+    Made, MadeKind, Origin, ParamUse, PpRecord, Provenance, Query, Read, ReadKind, ReadOwner,
+    RecordCarry, RecordFlags, ShadowInfo, ShadowStats, SkippedIncIx, SkippedIncOperandKind,
     SkippedIncResolution, SkippedInclusion, SkippedMacro, SkippedMacroIx, SkippedMacroKind,
     SpelledIn, StackEvent, StackKind, Undef, Use,
 };

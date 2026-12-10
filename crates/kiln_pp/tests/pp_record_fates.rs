@@ -12,9 +12,9 @@ use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::state::PpState;
 use kiln_pp::{
-    ClangCompat, ClangFeatures, DirGroup, ExpIx, Fate, HeaderSearch, MadeKind, MemoryResolver,
-    PpOptions, PpRecord, PpRecordScope, PredefConfig, Preprocessor, RealFs, RecordCarry,
-    SearchDirSpec, SearchList, build_predefines,
+    ClangCompat, ClangFeatures, DeliveredBefore, DirGroup, ExpIx, Fate, HeaderSearch, MadeKind,
+    MemoryResolver, PpOptions, PpRecord, PpRecordScope, PredefConfig, Preprocessor, RealFs,
+    RecordCarry, SearchDirSpec, SearchList, build_predefines,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{FileId, Loc, SourceManager};
@@ -990,4 +990,90 @@ fn check_qualifiers_in_paste_and_forwarding(compat: ClangCompat) {
         }
     }
     assert_eq!(def_arg_checked, 4, "{compat:?}: 2 calls per .def inclusion");
+}
+
+/// The location the client received the only delivered copy of the token
+/// written at `l`.
+fn delivered(sm: &SourceManager, rec: &PpRecord, l: Loc) -> Loc {
+    let got: Vec<Loc> = rec
+        .fates(sm, l)
+        .filter_map(|(_, f)| match f {
+            Fate::Delivered { at } => Some(at),
+            _ => None,
+        })
+        .collect();
+    let [at] = got[..] else { panic!("{got:?}") };
+    at
+}
+
+/// KM-3 (spec/pp.md "Fates", `delivered_before`): what the client received
+/// just before a delivered token. Inside one run (a buffer range or an
+/// expansion entry, white space only between its tokens, a line end
+/// included) it is `Run`; at a run's start it is the previous run's last
+/// token in delivery order (`run_prev`): past an empty argument, and past
+/// a directive line, which delivers nothing; the unit's first token is
+/// `Start`. An undelivered location has no answer.
+#[test]
+fn delivered_before_runs_starts_and_gaps() {
+    let src = concat!(
+        "first a b\nc;\n",
+        "#define M(x, y, z) x y z\n",
+        "#define B int u v;\n",
+        "M(p, , r) B\n",
+        "#define D 1\n",
+        "after;\n",
+        "#define ID(x) x\n",
+        "ID(\nq)\n",
+    );
+    with(src, |sm, rec, seen| {
+        let before = |l: Loc| rec.delivered_before(sm, l);
+        // The unit's first delivered token.
+        assert_eq!(seen[0], at(sm, src, "first", 0));
+        assert_eq!(before(seen[0]), Some(DeliveredBefore::Start));
+        // Mid-run in a file, and at a file line start inside the run.
+        assert_eq!(before(at(sm, src, "a b", 0)), Some(DeliveredBefore::Run));
+        assert_eq!(before(at(sm, src, "c;", 0)), Some(DeliveredBefore::Run));
+        // `M(p, , r)`: `r`'s copy starts a run; the empty argument put no
+        // token there, so the previous run's last token is `p`'s copy.
+        let p = delivered(sm, rec, at(sm, src, "p,", 0));
+        let r = delivered(sm, rec, at(sm, src, "r)", 0));
+        assert_eq!(
+            before(p),
+            Some(DeliveredBefore::Token(at(
+                sm, src, ";
+", 0
+            )))
+        );
+        assert_eq!(before(r), Some(DeliveredBefore::Token(p)));
+        // Mid-run in an object-like expansion entry.
+        let int = delivered(sm, rec, at(sm, src, "int u", 0));
+        let u = delivered(sm, rec, at(sm, src, "u v", 0));
+        assert_eq!(before(int), Some(DeliveredBefore::Token(r)));
+        assert_eq!(before(u), Some(DeliveredBefore::Run));
+        // A directive line between two runs is no token: `after` follows
+        // `B`'s last token.
+        let semi = delivered(sm, rec, at(sm, src, "v;", 0).with_offset(1));
+        assert_eq!(before(at(sm, src, "after", 0)), Some(DeliveredBefore::Token(semi)));
+        // A landing written at a file line start (`q` in `ID(\nq)`) follows
+        // the last token delivered before the invocation.
+        let q = delivered(sm, rec, at(sm, src, "q)", 0));
+        assert_eq!(
+            before(q),
+            Some(DeliveredBefore::Token(at(sm, src, "after;", 0).with_offset(5)))
+        );
+        // Not delivered: an invocation's name, a parameter, a directive's
+        // token.
+        assert_eq!(before(at(sm, src, "M(p", 0)), None);
+        assert_eq!(before(at(sm, src, "ID(\n", 0)), None);
+        assert_eq!(before(at(sm, src, "1\n", 0)), None);
+    });
+}
+
+/// No answer without a full record.
+#[test]
+fn delivered_before_needs_a_full_record() {
+    let src = "int a;\n";
+    with_scope(src, PpRecordScope::Structure, |sm, rec, seen| {
+        assert_eq!(rec.delivered_before(sm, seen[0]), None);
+    });
 }
