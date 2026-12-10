@@ -11970,7 +11970,13 @@ void c(box &r, const char *v) { r = v; }
 /// `__is_constructible`, `__is_trivially_copyable`, signedness/destructibility
 /// helpers) and `decltype` call-deduction bases (`std::conjunction`,
 /// `std::disjunction`, `std::negation`) at both clang-compat 19 and 22.
+/// Since WP-5018 the keys whose base reads a non-pure builtin trait charge
+/// one miss each and every other account closes.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "checks the charged trait keys and every other closed account at compat 19 and 22"
+)]
 fn wp4986_libstdcxx_type_traits_base_clause_keys_close_accounts() {
     let dir = scratch("wp4986-libstdcxx-traits");
     let src = "\
@@ -12024,14 +12030,46 @@ HoldInvoc<int> hinvoc;
         let stdout = String::from_utf8_lossy(&o.stdout);
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(0), "{std_flag} {compat} failed:\n{stderr}");
+        // WP-5018 (§18.14.11, default-deny): a base-clause or alias whose
+        // argument is a non-pure builtin trait (`__is_empty`, `__is_final`,
+        // `__is_trivially_copyable`, `__is_constructible`, and with newer
+        // libstdc++ `__is_destructible`) charges its key one miss; callers
+        // delegate to it with no miss of their own. WP-5033 (charge
+        // non-structural traits only through the class extents they read) is
+        // the precision follow-up that can close them again.
+        let trait_key = |l: &str| {
+            [
+                "base-clause:std::is_empty@",
+                "base-clause:std::is_final@",
+                "base-clause:std::is_trivially_copyable@",
+                "base-clause:std::is_constructible@",
+                "base-clause:std::is_destructible@",
+                "alias:std::__is_constructible_impl@",
+            ]
+            .iter()
+            .any(|k| l.strip_prefix("keys  key=").is_some_and(|r| r.starts_with(k)))
+        };
+        for want in ["is_empty", "is_final", "is_trivially_copyable"] {
+            let head = format!("keys  key=base-clause:std::{want}@");
+            assert!(
+                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=1"))
+                    && stdout
+                        .lines()
+                        .any(|l| l.starts_with(&head) && l.ends_with(" unaccounted-misses=1")),
+                "{std_flag} {compat}: expected a charged std::{want} base-clause key"
+            );
+        }
         let bad: Vec<&str> = stdout
             .lines()
             .filter(|l| {
-                l.contains("unaccounted-misses=")
+                let charged = l.contains("unaccounted-misses=")
                     || l.contains("unaccounted-delegation=")
                     || (l.starts_with("keys  key=")
                         && l.contains("unaccounted=")
-                        && !l.contains("unaccounted=0"))
+                        && !l.contains("unaccounted=0"));
+                charged
+                    && !(trait_key(l)
+                        && (l.ends_with(" unaccounted=1") || l.ends_with(" unaccounted-misses=1")))
             })
             .collect();
         assert!(
@@ -12983,4 +13021,662 @@ static_assert(is_nt_read<TmplFn<int>, int>::value);
         img_required,
     );
     assert_eq!(via_image, via_replay);
+}
+
+/// `[temp.arg.nontype]/2`, `[over.over]/1`, `[temp.param]/13` (WP-5027):
+/// non-dependent and dependent NTTP function template-id defaults defined in a
+/// PCH prefix carry their pattern ordinary routes and retarget cleanly in the
+/// consumer, matching `-include`.
+#[test]
+fn wp5027_nttp_template_id_retarget_pch_carry() {
+    let dir = scratch("wp5027-pch");
+    let header = concat!(
+        "namespace ua { template <typename T> void um(T) {} }\n",
+        "namespace ub { template <typename T, typename U> void um(T, U) {} }\n",
+        "using namespace ua;\n",
+        "using namespace ub;\n",
+        "template <void (*P)(int, double) = um<int>> void kud() { P(1, 2.0); }\n",
+        "template <typename Sig, Sig P = um<int>> struct VaryU {};\n",
+        "struct S {\n",
+        "  template <typename T> static void sm(T) {}\n",
+        "  template <typename T, typename U> static void sm(T, U) {}\n",
+        "  template <void (*P)(int, double) = sm<int>> static void k() { P(1, 2.0); }\n",
+        "};\n",
+        "template <void (*P)(int, double)> struct C {};\n",
+        "template <typename T> struct O {\n",
+        "  template <void (*P)(int, double) = um<int>> static constexpr auto v = P;\n",
+        "  template <void (*P)(int, double) = um<int>> using A = C<P>;\n",
+        "  template <void (*P)(int, double) = um<int>> struct In {};\n",
+        "};\n",
+        "template <typename T> struct OKeep {\n",
+        "  template <void (*P)(int) = um<int>> struct In {};\n",
+        "};\n",
+    );
+    let consumer = concat!(
+        "void use() {\n",
+        "  kud<>();\n",
+        "  S::k<>();\n",
+        "  VaryU<void (*)(int)> v1;\n",
+        "  VaryU<void (*)(int, double)> v2;\n",
+        "  auto ov = O<int>::v<>;\n",
+        "  O<int>::A<> oa;\n",
+        "  O<int>::template In<> oi;\n",
+        "  OKeep<int>::template In<> ok;\n",
+        "  (void)v1; (void)v2; (void)ov; (void)oa; (void)oi; (void)ok;\n",
+        "}\n",
+    );
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("u.cpp"), consumer).unwrap();
+
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    let (live_out, _) = run(&[
+        "-std=c++20",
+        "-fkiln-written-ref-keys",
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "h.h",
+        "u.cpp",
+    ]);
+    let _ =
+        run(&["-std=c++20", "-fkiln-written-ref-keys", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let (pch_out, pch_err) = run(&[
+        "-std=c++20",
+        "-fkiln-written-ref-keys",
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-v",
+        "-include-pch",
+        "h.pch",
+        "u.cpp",
+    ]);
+    assert!(pch_err.contains("snapshot matches; restoring it"), "{pch_err}");
+    assert_eq!(pch_out, live_out, "PCH consumer dump must match -include live dump");
+    for needle in [
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=kud@h.h:5:50 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'sm' -> S::sm<int, double>@h.h:9:49 found=S::sm@h.h:9:49 in=S::k@h.h:10:59 routes=none",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::v@h.h:14:69 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::A@h.h:15:53 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ub::um<int, double>@h.h:2:55 found=ub::um@h.h:2:55 in=O::In@h.h:16:54 udir=ub@h.h:4:1 routes=ord(::,udir=ub@h.h:4:1->ub::um@h.h:2:55)",
+        "expr  'um' -> ua::um<int>@h.h:1:43 found=ua::um@h.h:1:43 in=OKeep::In@h.h:19:46 udir=ua@h.h:3:1 routes=ord(::,udir=ua@h.h:3:1->ua::um@h.h:1:43)",
+        "keys  key=default:VaryU@h.h:6:49<void (*)(int)>#1 rows=1 unaccounted=0",
+        "keys  key=default:VaryU@h.h:6:49<void (*)(int, double)>#1 rows=1 unaccounted=0",
+    ] {
+        assert!(pch_out.contains(needle), "missing {needle:?} in:\n{pch_out}");
+    }
+}
+
+/// `[temp.param]/13`, `[over.over]/1` (WP-5035): multi-template NTTP defaults
+/// stay `UnresolvedLookupExpr` in `TemplateTables::defaults`, so:
+/// 1. Unused defaults stay accounted in the census with zero verifier faults.
+/// 2. `-fdump-ast` of the default parameter is byte-identical before vs. after
+///    a use, across reversed use orders, and with written refs on vs. off.
+/// 3. PCH and BMI export -> import -> use produce identical written-reference
+///    entries (including `udir` and routes) and identical default AST.
+/// 4. LLVM IR codegen calls the `[over.over]`-selected `m<int, double>` and
+///    `ub::um<int, double>`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests census, AST invariance, PCH, BMI and codegen")]
+fn wp5035_nttp_default_ast_invariance_pch_bmi_and_codegen() {
+    let dir = scratch("wp5035-nttp-default-roundtrip");
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+    let nttp_default_lines = |ast_dump: &str, tmpl: &str| -> String {
+        let mut out = String::new();
+        let mut in_tmpl = false;
+        let mut indent = None;
+        for line in ast_dump.lines() {
+            if line.contains(&format!("TemplateDecl {tmpl}")) {
+                in_tmpl = true;
+                continue;
+            }
+            if in_tmpl {
+                if let Some(pos) = line.find("|-NonTypeTemplateParmDecl") {
+                    indent = Some(pos);
+                    out.push_str(&line[pos..]);
+                    out.push('\n');
+                    continue;
+                }
+                if let Some(pos) = indent {
+                    if line.contains("TemplateArgument") || line.contains("UnresolvedLookupExpr") {
+                        out.push_str(line.get(pos..).unwrap_or(line));
+                        out.push('\n');
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+        assert!(!out.is_empty(), "missing default AST for {tmpl} in:\n{ast_dump}");
+        out
+    };
+
+    let decls = "\
+template <typename T> void m(T) {}
+template <typename T, typename U> void m(T, U) {}
+namespace ua { template <typename T> void um(T) {} }
+namespace ub { template <typename T, typename U> void um(T, U) {} }
+using namespace ua;
+using namespace ub;
+template <void (*P)(int, double) = m<int>> struct CD {};
+template <void (*P)(int, double) = m<int>> void kd() { P(1, 2.0); }
+template <void (*P)(int, double) = um<int>> void kud() { P(1, 2.0); }
+template <typename Sig, Sig P = m<int>> struct Vary {};
+";
+    let use_order_a = "\
+void use() {
+  CD<> cd;
+  kd<>();
+  kud<>();
+  Vary<void (*)(int)> v1;
+  Vary<void (*)(int, double)> v2;
+  (void)cd; (void)v1; (void)v2;
+}
+";
+    let use_order_b = "\
+void use() {
+  Vary<void (*)(int, double)> v2;
+  Vary<void (*)(int)> v1;
+  kud<>();
+  kd<>();
+  CD<> cd;
+  (void)cd; (void)v1; (void)v2;
+}
+";
+
+    std::fs::write(dir.join("unused.cpp"), decls).unwrap();
+    std::fs::write(dir.join("order_a.cpp"), format!("{decls}{use_order_a}")).unwrap();
+    std::fs::write(dir.join("order_b.cpp"), format!("{decls}{use_order_b}")).unwrap();
+    std::fs::write(dir.join("h.hpp"), decls).unwrap();
+    std::fs::write(dir.join("u_pch.cpp"), use_order_a).unwrap();
+    std::fs::write(
+        dir.join("m5035.cppm"),
+        concat!(
+            "export module m5035;\n",
+            "export template <typename T> void m(T) {}\n",
+            "export template <typename T, typename U> void m(T, U) {}\n",
+            "export namespace ua { template <typename T> void um(T) {} }\n",
+            "export namespace ub { template <typename T, typename U> void um(T, U) {} }\n",
+            "using namespace ua;\n",
+            "using namespace ub;\n",
+            "export template <void (*P)(int, double) = m<int>> struct CD {};\n",
+            "export template <void (*P)(int, double) = m<int>> void kd() { P(1, 2.0); }\n",
+            "export template <void (*P)(int, double) = um<int>> void kud() { P(1, 2.0); }\n",
+            "export template <typename Sig, Sig P = m<int>> struct Vary {};\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("u_bmi.cpp"), format!("import m5035;\n{use_order_a}")).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // 1. Unused default census is clean and accounts the entries.
+        let (unused_census, _) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-ref-census",
+            "unused.cpp",
+        ]);
+        for line in unused_census.lines() {
+            assert!(
+                line.ends_with(" 0"),
+                "unused default census non-zero ({compat}): {line}\n{unused_census}"
+            );
+        }
+
+        // 2. AST dump invariance: before vs. after use, order A vs. B, written refs OFF vs. ON.
+        let (ast_unused_off, _) =
+            run(&["-std=c++20", compat, "-fsyntax-only", "-fdump-ast", "unused.cpp"]);
+        let (ast_first_off, _) =
+            run(&["-std=c++20", compat, "-fsyntax-only", "-fdump-ast", "order_a.cpp"]);
+        let (ast_reversed_off, _) =
+            run(&["-std=c++20", compat, "-fsyntax-only", "-fdump-ast", "order_b.cpp"]);
+        let (ast_first_on, _) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fdump-ast",
+            "order_a.cpp",
+        ]);
+        assert_eq!(
+            ast_first_off, ast_first_on,
+            "AST must be identical with written refs OFF vs ON"
+        );
+        for tmpl in ["CD", "kd", "kud", "Vary"] {
+            let before = nttp_default_lines(&ast_unused_off, tmpl);
+            let after_first = nttp_default_lines(&ast_first_off, tmpl);
+            let after_reversed = nttp_default_lines(&ast_reversed_off, tmpl);
+            assert!(before.contains("UnresolvedLookupExpr"), "{tmpl}: {before}");
+            assert_eq!(before, after_first, "{tmpl} default AST changed after use ({compat})");
+            assert_eq!(
+                after_first, after_reversed,
+                "{tmpl} default AST changed across use order ({compat})"
+            );
+        }
+
+        // 3. PCH export -> import -> use: identical written refs and default AST.
+        let (inc_refs, _) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.hpp",
+            "u_pch.cpp",
+        ]);
+        let _ = run(&[
+            "-std=c++20",
+            compat,
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "h.hpp",
+            "-o",
+            "h.pch",
+        ]);
+        let (pch_refs, pch_err) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "u_pch.cpp",
+        ]);
+        assert!(pch_err.contains("snapshot matches; restoring it"), "{pch_err}");
+        assert_eq!(pch_refs, inc_refs, "PCH refs must match -include ({compat})");
+        let (pch_ast, _) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fdump-ast=all-files",
+            "-include-pch",
+            "h.pch",
+            "u_pch.cpp",
+        ]);
+        for tmpl in ["CD", "kd", "kud", "Vary"] {
+            assert_eq!(
+                nttp_default_lines(&ast_unused_off, tmpl),
+                nttp_default_lines(&pch_ast, tmpl),
+                "PCH default AST mismatch for {tmpl} ({compat})"
+            );
+        }
+
+        // 4. BMI export -> import -> use: identical written refs and default AST.
+        let _ = run(&[
+            "-std=c++20",
+            compat,
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "m5035.cppm",
+            "-o",
+            "m5035.pcm",
+        ]);
+        let (bmi_refs, bmi_err) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=m5035=m5035.pcm",
+            "u_bmi.cpp",
+        ]);
+        assert!(bmi_err.contains("imported 'm5035' from its declaration image"), "{bmi_err}");
+        for needle in [
+            "expr  'm' -> m<int, double>@m5035.cppm:3:47 found=m@m5035.cppm:3:47 in=CD@m5035.cppm:8:58 routes=ord(::->m@m5035.cppm:3:47)",
+            "expr  'm' -> m<int, double>@m5035.cppm:3:47 found=m@m5035.cppm:3:47 in=kd@m5035.cppm:9:56 routes=ord(::->m@m5035.cppm:3:47)",
+            "expr  'um' -> ub::um<int, double>@m5035.cppm:5:62 found=ub::um@m5035.cppm:5:62 in=kud@m5035.cppm:10:57 udir=ub@m5035.cppm:7:1 routes=ord(::,udir=ub@m5035.cppm:7:1->ub::um@m5035.cppm:5:62)",
+            "expr  'm' -> (dependent) in=Vary@m5035.cppm:11:55 def=2",
+            "expr  'm' -> m<int, double>@m5035.cppm:3:47 found=m@m5035.cppm:3:47 key=default:Vary@m5035.cppm:11:55<void (*)(int, double)>#1 routes=ord(::->m@m5035.cppm:3:47)",
+            "expr  'm' -> m<int>@m5035.cppm:2:35 found=m@m5035.cppm:2:35 key=default:Vary@m5035.cppm:11:55<void (*)(int)>#1 routes=ord(::->m@m5035.cppm:2:35)",
+        ] {
+            assert!(bmi_refs.contains(needle), "BMI ({compat}) missing {needle:?} in:\n{bmi_refs}");
+        }
+        let (bmi_ast, _) = run(&[
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fdump-ast=all-files",
+            "-fmodule-file=m5035=m5035.pcm",
+            "u_bmi.cpp",
+        ]);
+        for tmpl in ["CD", "kd", "kud", "Vary"] {
+            assert_eq!(
+                nttp_default_lines(&ast_unused_off, tmpl),
+                nttp_default_lines(&bmi_ast, tmpl),
+                "BMI default AST mismatch for {tmpl} ({compat})"
+            );
+        }
+
+        // 5. Codegen IR calls m<int, double> and ub::um<int, double>.
+        let (ir, _) = run(&["-std=c++20", compat, "-S", "-emit-llvm", "-o", "-", "order_a.cpp"]);
+        assert!(ir.contains("call void @_Z1mIidEvT_T0_("), "IR missing m<int, double> call:\n{ir}");
+        assert!(
+            ir.contains("call void @_ZN2ub2umIidEEvT_T0_("),
+            "IR missing ub::um<int, double> call:\n{ir}"
+        );
+    }
+}
+
+/// `[temp.param]/13`, `[over.over]/1` (WP-5035): member templates of a class
+/// template whose specialization is already instantiated inside a module
+/// interface keep their `UnresolvedLookupExpr` NTTP defaults (`= m<int>`,
+/// `= &m<int>`, and plain overload `= h`, on both member class templates and
+/// static member function templates) across BMI declaration-image import,
+/// with written refs both off and on, matching non-image replay.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests image vs replay with refs off and on at compat 19/22"
+)]
+fn wp5035_bmi_member_template_ule_defaults_in_instantiated_class() {
+    let dir = scratch("wp5035-bmi-instantiated-member-default");
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    std::fs::write(
+        dir.join("mo.cppm"),
+        concat!(
+            "export module mo;\n",
+            "export template <typename T> void m(T) {}\n",
+            "export template <typename T, typename U> void m(T, U) {}\n",
+            "export void h(int) {}\n",
+            "export void h(double) {}\n",
+            "export template <class X> struct O {\n",
+            "  template <void (*P)(int, double) = m<int>> struct In { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int) = m<int>> struct InKeep { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int) = h> struct InPlain { static constexpr auto p = P; };\n",
+            "  template <void (*P)(int, double) = &m<int>> static void f() { P(1, 2.0); }\n",
+            "  static constexpr int touch = 0;\n",
+            "};\n",
+            "export inline int module_use() { return O<int>::touch; }\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ui.cpp"),
+        concat!(
+            "import mo;\n",
+            "int main() {\n",
+            "  O<int>::In<>::p(1, 2.0);\n",
+            "  O<int>::InKeep<>::p(1);\n",
+            "  O<int>::InPlain<>::p(1);\n",
+            "  O<int>::f<>();\n",
+            "  O<double>::In<>::p(1, 2.0);\n",
+            "  O<double>::f<>();\n",
+            "  return module_use();\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for refs_on in [false, true] {
+            let pcm = format!(
+                "mo_{}_{}.pcm",
+                if compat.ends_with("19") { "19" } else { "22" },
+                if refs_on { "refs" } else { "norefs" }
+            );
+            let mod_pcm = format!("-fmodule-file=mo={pcm}");
+            let mut build = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "mo.cppm",
+                "-o",
+                &pcm,
+            ];
+            if refs_on {
+                build.push("-fkiln-written-ref-keys");
+            }
+            let _ = run(&build);
+
+            let mut img_args = vec![
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                &mod_pcm,
+                "ui.cpp",
+            ];
+            let mut replay_args =
+                vec!["-std=c++20", compat, "-fsyntax-only", "-fmodule-file=mo=mo.cppm", "ui.cpp"];
+            if refs_on {
+                img_args.extend(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]);
+                replay_args.extend(["-fkiln-written-ref-keys", "-fkiln-dump-written-refs"]);
+            }
+            let (img_out, img_err) = run(&img_args);
+            assert!(
+                img_err.contains("imported 'mo' from its declaration image"),
+                "compat={compat} refs_on={refs_on} fell back to replay:\n{img_err}"
+            );
+            let (replay_out, _) = run(&replay_args);
+            if refs_on {
+                assert_eq!(img_out, replay_out, "BMI image vs replay mismatch (compat={compat})");
+            }
+        }
+    }
+}
+
+/// `[temp.param]/13`, `[over.over]/1` (WP-5035): any dependent `sect = true`
+/// template-id NTTP default (`= m<X>`) is kept out of `nttp_sect_defaults`
+/// (whether on a member template of an instantiated class specialization, a
+/// namespace-scope template, or a member template of a never-instantiated
+/// class), so BMI declaration-image export declines the image (until WP-5037
+/// carries these cases) and the consumer replays with an identical dump at
+/// compat 19 and 22.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests three dependent NTTP default shapes at compat 19/22"
+)]
+fn wp5035_bmi_dependent_member_default_in_instantiated_class_replays() {
+    let dir = scratch("wp5035-bmi-dep-member-default-replay");
+    let bin = kilnpp();
+    let run = |args: &[&str]| {
+        let o = Command::new(&bin)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "kiln++ {args:?} failed:\n{stderr}");
+        (String::from_utf8_lossy(&o.stdout).into_owned(), stderr)
+    };
+
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "inst_member",
+            concat!(
+                "export module inst_member;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+                "  static constexpr int touch = 0;\n",
+                "};\n",
+                "export inline int module_use() { return O<int>::touch; }\n",
+            ),
+            concat!(
+                "import inst_member;\n",
+                "int main() {\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  O<double>::In<>::p(1.0, 2.0);\n",
+                "  return module_use();\n",
+                "}\n",
+            ),
+            &["spec=O<int>@", "key=default:O<int>::In@", "<>#0"],
+        ),
+        (
+            "ns_scope",
+            concat!(
+                "export module ns_scope;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X, void (*P)(X, double) = m<X>> struct N {\n",
+                "  static constexpr auto p = P;\n",
+                "};\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(int, double) = m<int>> struct In { static constexpr auto p = P; };\n",
+                "  static constexpr int touch = 0;\n",
+                "};\n",
+                "export inline int module_use() { return O<int>::touch; }\n",
+            ),
+            concat!(
+                "import ns_scope;\n",
+                "int main() {\n",
+                "  N<int>::p(1, 2.0);\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  return module_use();\n",
+                "}\n",
+            ),
+            &["key=default:N@", "<int>#1"],
+        ),
+        (
+            "uninst_member",
+            concat!(
+                "export module uninst_member;\n",
+                "export template <typename T> void m(T) {}\n",
+                "export template <typename T, typename U> void m(T, U) {}\n",
+                "export template <class X> struct O {\n",
+                "  template <void (*P)(X, double) = m<X>> struct In { static constexpr auto p = P; };\n",
+                "};\n",
+            ),
+            concat!(
+                "import uninst_member;\n",
+                "int main() {\n",
+                "  O<int>::In<>::p(1, 2.0);\n",
+                "  return 0;\n",
+                "}\n",
+            ),
+            &["spec=O<int>@", "key=default:O<int>::In@", "<>#0"],
+        ),
+    ];
+
+    for &(mod_name, cppm, ui, expected) in cases {
+        let cppm_file = format!("{mod_name}.cppm");
+        let ui_file = format!("ui_{mod_name}.cpp");
+        std::fs::write(dir.join(&cppm_file), cppm).unwrap();
+        std::fs::write(dir.join(&ui_file), ui).unwrap();
+
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let tag = if compat.ends_with("19") { "19" } else { "22" };
+            let pcm = format!("{mod_name}_{tag}.pcm");
+            let mod_pcm = format!("-fmodule-file={mod_name}={pcm}");
+            let mod_src = format!("-fmodule-file={mod_name}={cppm_file}");
+            let (_, build_err) = run(&[
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fkiln-written-ref-keys",
+                "--precompile",
+                "-x",
+                "c++-module",
+                &cppm_file,
+                "-o",
+                &pcm,
+            ]);
+            assert!(
+                build_err.contains("no declaration image"),
+                "case={mod_name} compat={compat} should decline declaration image:\n{build_err}"
+            );
+            let (img_out, img_err) = run(&[
+                "-std=c++20",
+                compat,
+                "-v",
+                "-fkiln-bmi-image",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                &mod_pcm,
+                &ui_file,
+            ]);
+            assert!(
+                !img_err.contains(&format!("imported '{mod_name}' from its declaration image")),
+                "case={mod_name} compat={compat} unexpectedly imported from declaration image:\n{img_err}"
+            );
+            let (replay_out, _) = run(&[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                &mod_src,
+                &ui_file,
+            ]);
+            assert_eq!(
+                img_out, replay_out,
+                "case={mod_name} BMI image-mode vs replay mismatch (compat={compat})"
+            );
+            assert!(
+                !img_out.contains("spec-miss"),
+                "case={mod_name} unexpected spec-miss ({compat}):\n{img_out}"
+            );
+            for needle in expected {
+                assert!(
+                    img_out.contains(needle),
+                    "case={mod_name} missing expected '{needle}' ({compat}):\n{img_out}"
+                );
+            }
+            for line in
+                img_out.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+            {
+                assert!(
+                    line.contains("unaccounted=0"),
+                    "case={mod_name} non-zero unaccounted ({compat}):\n{line}"
+                );
+            }
+        }
+    }
 }
