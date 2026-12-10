@@ -104,6 +104,16 @@ reviewable diff (roughly: one module, one spec section, < ~2k lines).
    patch-release fragments into `## [<version>]`, and `--check
    --expect-empty` before tagging. In-flight PRs that still edit
    `CHANGELOG.md` directly remain accepted until the next release.
+12. A PR that adds or changes conformance tests with non-zero
+   written-ref keys-sweep counts adds or updates their lines in
+   `tests/written_refs_census/keys-sweep-per-test.txt` in the same PR
+   (and the `[conformance-keys-sweep <arch>]` ceilings in
+   `unswept-ratchet.txt` if the totals rise). Either paste the lines the
+   failing aarch64 CI shard prints (one sorted line per test), or run `cargo
+   xtask test --compiler <kiln> --written-ref-keys-sweep --update
+   tests/conformance` on CI's toolchain (GCC 16.1 as `KILN_GCC`, libc++
+   19 headers). Lowered counts may be re-recorded freely
+   (spec/harness.md "Keys-sweep ratchet").
 
 ## Review gates (supervisor)
 

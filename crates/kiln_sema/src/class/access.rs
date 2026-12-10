@@ -769,7 +769,100 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) {
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
-        self.diagnose_type_name_use(d, loc);
+        let injected = self.is_injected_class_name_use_as(name, qualifier, d, LookupKind::Ordinary);
+        self.diagnose_type_name_use(d, loc, injected);
+        self.note_pack_using_type_loc(d, loc);
+    }
+
+    /// A pack-expanded `using typename` member named as a type at `loc`:
+    /// records `loc` as the written location of its type, where an
+    /// instantiation to an empty pack is diagnosed (WP-4920).
+    fn note_pack_using_type_loc(&mut self, d: DeclId, loc: Loc) {
+        if self.kind_of(d) == DeclKind::UnresolvedUsingTypename
+            && self.ast.using_qualifier(d).is_some_and(|nns| {
+                self.ast.types.nns_flags(nns).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+            })
+            && let Some(ty) = self.ast.decls.get(d).ty()
+        {
+            let inner = self.ast.types.canonical(ty).without_quals();
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(inner), loc);
+        }
+    }
+
+    /// [`Sema::check_type_name_access`] for a non-dependent
+    /// `typename nested-name-specifier id` (`TagKeyword::Typename`, clang's
+    /// `CheckTypenameType`): always access-checked, and diagnosed for
+    /// deprecation/availability only at `-fclang-compat>=22` (clang 19 did
+    /// not call `DiagnoseUseOfDecl` on a `typename`-qualified type).
+    pub fn check_typename_type_name_access(
+        &mut self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        d: DeclId,
+        loc: Loc,
+    ) {
+        self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
+        if self.clang_compat >= 22 {
+            let injected =
+                self.is_injected_class_name_use_as(name, qualifier, d, LookupKind::Ordinary);
+            self.diagnose_type_name_use(d, loc, injected);
+        }
+        self.note_pack_using_type_loc(d, loc);
+    }
+
+    /// Whether the lookup of `name` with `kind` (qualified by `qualifier`,
+    /// if any) found `d` via its injected-class-name ([class.pre]/2).
+    pub(crate) fn is_injected_class_name_use_as(
+        &self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        d: DeclId,
+        kind: LookupKind,
+    ) -> bool {
+        if self.is_c()
+            || !matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+        {
+            return false;
+        }
+        if let Some(q) = qualifier {
+            let q = self.type_name_qualifier(q);
+            return matches!(
+                self.kind_of(q),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            ) && self.injected_class(d, q).is_some();
+        }
+        if self
+            .declarator_records
+            .iter()
+            .any(|r| r.friend && self.ast.decls.record(r.ctx).is_some())
+        {
+            let mut cur = Some(self.ctx);
+            for _ in 0..256 {
+                let Some(c) = cur else { return false };
+                if matches!(
+                    self.kind_of(c),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                ) && self.injected_class(d, c).is_some()
+                {
+                    return true;
+                }
+                cur = self.ast.decls.get(c).ctx();
+            }
+            return false;
+        }
+        let in_injected_scope = self.scopes.walk().any(|(_, s)| {
+            s.kind == crate::scope::ScopeKind::Record
+                && s.entity.is_some_and(|c| self.injected_class(d, c).is_some())
+        });
+        if !in_injected_scope {
+            return false;
+        }
+        let found = self.lookup_name_unrecorded(name, kind);
+        found.decls.last().is_some_and(|&x| self.ast.first(x) == self.ast.first(d))
+            && found.naming.is_some_and(|naming| self.injected_class(d, naming).is_some())
     }
 
     /// The access check of a qualified variable template name `C::v`
@@ -841,7 +934,10 @@ impl Sema<'_, '_> {
     /// by a lookup in (a class derived from) `naming`: a public member of
     /// that class ([class.pre]/2), not of the class enclosing it.
     fn injected_class(&self, found: DeclId, naming: DeclId) -> Option<DeclId> {
-        if self.kind_of(found) != DeclKind::CXXRecord {
+        if !matches!(
+            self.kind_of(found),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) {
             return None;
         }
         let def = self.ast.definition(found)?;
@@ -1670,9 +1766,15 @@ impl Sema<'_, '_> {
     /// to ([class.access]/7, spec/sema-class.md §2.4). For the parser,
     /// around a member declaration's decl-specifiers and declarator.
     pub fn begin_delayed_access(&mut self) {
+        self.begin_delayed_access_with_fn_depr(false);
+    }
+
+    /// Like [`Sema::begin_delayed_access`], controlling whether the paired
+    /// deprecation delay point also delays when `self.ctx` is a function.
+    pub fn begin_delayed_access_with_fn_depr(&mut self, delay_in_fn: bool) {
         let exempt = std::mem::take(&mut self.exempt_next_delay);
         self.delayed_access_depth.push((self.delayed_access.len(), self.ctx, exempt));
-        self.begin_delayed_deprecation();
+        self.begin_delayed_deprecation_with(delay_in_fn);
     }
 
     /// Makes the next delay point drop its checks instead of running
@@ -1718,6 +1820,19 @@ impl Sema<'_, '_> {
             self.delayed_access.truncate(start.min(self.delayed_access.len()));
         } else if self.delayed_access_depth.is_empty() {
             self.run_delayed_access(start, false, None);
+        }
+    }
+
+    /// Closes the delay points opened above `level`, discarding their held
+    /// deprecation/availability warnings while running their delayed access
+    /// checks in the current context (namespace-scope alias templates:
+    /// standard `[class.access]/1`, `/4` checks run while Clang's uncompleted
+    /// `ParsingTemplateParams` pool drops delayed deprecations).
+    pub fn end_delayed_access_drop_deprecation_to(&mut self, level: usize) {
+        while self.delayed_access_depth.len() > level {
+            let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
+            self.pop_delayed_deprecations(1, true);
+            self.run_delayed_access(start, exempt, None);
         }
     }
 

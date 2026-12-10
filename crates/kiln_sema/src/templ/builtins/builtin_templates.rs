@@ -262,13 +262,15 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let r = s.act_template_id(base, &args, loc, loc);
-            s.exit_unevaluated();
-            match r {
-                Ok(TemplateIdRef::Type(q)) if !s.is_error_type(q) => Some(q),
-                _ => None,
-            }
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let r = s.act_template_id(base, &args, loc, loc);
+                s.exit_unevaluated();
+                match r {
+                    Ok(TemplateIdRef::Type(q)) if !s.is_error_type(q) => Some(q),
+                    _ => None,
+                }
+            })
         });
         self.ctx = saved;
         match r {
@@ -322,13 +324,17 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
-            s.enter_unevaluated();
-            let c = s.builder().opaque_value_of(QualType::BOOL, ValueCategory::PRValue, loc);
-            let x = s.builder().opaque_value_of(q1, vc, loc);
-            let y = s.builder().opaque_value_of(q2, vc, loc);
-            let e = s.act_on_conditional(c, x, y, loc);
-            s.exit_unevaluated();
-            (!s.is_err_expr(e)).then(|| s.ety(e))
+            let expr_mark = s.ast.exprs.len();
+            s.discarding_pending_uses(|s| {
+                s.enter_unevaluated();
+                let c = s.builder().opaque_value_of(QualType::BOOL, ValueCategory::PRValue, loc);
+                let x = s.builder().opaque_value_of(q1, vc, loc);
+                let y = s.builder().opaque_value_of(q2, vc, loc);
+                let e = s.act_on_conditional(c, x, y, loc);
+                s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                (!s.is_err_expr(e)).then(|| s.ety(e))
+            })
         });
         self.ctx = saved;
         match r {
@@ -389,7 +395,7 @@ impl Sema<'_, '_> {
                 return Err(());
             }
         };
-        let c = self.act_on_full_expr(c);
+        let c = self.setting_aside_uses_outside(&[c], |s| s.act_on_full_expr(c));
         match self.eval_const(c, EvalContext::converted(at)) {
             Ok(v) => self.const_int(v).ok_or(()),
             Err(f) => {

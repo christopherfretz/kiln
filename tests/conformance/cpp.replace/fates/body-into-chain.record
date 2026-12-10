@@ -1,0 +1,207 @@
+tok if body-into-chain.cpp:923/3:b0
+tok ( body-into-chain.cpp:923/3:b1
+tok const body-into-chain.cpp:923/3:b2
+tok AssertionResult body-into-chain.cpp:923/3:b3
+tok gtest_ar body-into-chain.cpp:923/3:b4
+tok = body-into-chain.cpp:923/3:b5
+tok ( body-into-chain.cpp:923/3:b6
+tok CmpHelperEQ body-into-chain.cpp:923/3:a0@b7[0]<body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2
+tok ( body-into-chain.cpp:923/3:a0@b7[1]<body-into-chain.cpp:923/2:b3
+tok "g(1)" body-into-chain.cpp:923/3:a0@b7[2]<body-into-chain.cpp:923/2:str(b4..b5)
+tok , body-into-chain.cpp:923/3:a0@b7[3]<body-into-chain.cpp:923/2:b6
+tok "h(1)" body-into-chain.cpp:923/3:a0@b7[4]<body-into-chain.cpp:923/2:str(b7..b8)
+tok , body-into-chain.cpp:923/3:a0@b7[5]<body-into-chain.cpp:923/2:b9
+tok g body-into-chain.cpp:923/3:a0@b7[6]<body-into-chain.cpp:923/2:a1@b10[0]<body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+tok ( body-into-chain.cpp:923/3:a0@b7[7]<body-into-chain.cpp:923/2:a1@b10[1]<body-into-chain.cpp:923/1:a0@b4[1]<body-into-chain.cpp:923:b3
+tok 1 body-into-chain.cpp:923/3:a0@b7[8]<body-into-chain.cpp:923/2:a1@b10[2]<body-into-chain.cpp:923/1:a0@b4[2]<body-into-chain.cpp:923:a0@b4[0]<body-into-chain.cpp:925
+tok ) body-into-chain.cpp:923/3:a0@b7[9]<body-into-chain.cpp:923/2:a1@b10[3]<body-into-chain.cpp:923/1:a0@b4[3]<body-into-chain.cpp:923:b5
+tok , body-into-chain.cpp:923/3:a0@b7[10]<body-into-chain.cpp:923/2:b11
+tok h body-into-chain.cpp:923/3:a0@b7[11]<body-into-chain.cpp:923/2:a2@b12[0]<body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+tok ( body-into-chain.cpp:923/3:a0@b7[12]<body-into-chain.cpp:923/2:a2@b12[1]<body-into-chain.cpp:923/1:a1@b6[1]<body-into-chain.cpp:923:b8
+tok 1 body-into-chain.cpp:923/3:a0@b7[13]<body-into-chain.cpp:923/2:a2@b12[2]<body-into-chain.cpp:923/1:a1@b6[2]<body-into-chain.cpp:923:a0@b9[0]<body-into-chain.cpp:925
+tok ) body-into-chain.cpp:923/3:a0@b7[14]<body-into-chain.cpp:923/2:a2@b12[3]<body-into-chain.cpp:923/1:a1@b6[3]<body-into-chain.cpp:923:b10
+tok ) body-into-chain.cpp:923/3:a0@b7[15]<body-into-chain.cpp:923/2:b13
+tok ) body-into-chain.cpp:923/3:b8
+tok ) body-into-chain.cpp:923/3:b9
+tok ; body-into-chain.cpp:923/3:b10
+tok else body-into-chain.cpp:923/3:b11
+tok fail_here body-into-chain.cpp:923/3:a1@b12[0]<body-into-chain.cpp:923/2:b15
+tok ( body-into-chain.cpp:923/3:a1@b12[1]<body-into-chain.cpp:923/2:b16
+tok ) body-into-chain.cpp:923/3:a1@b12[2]<body-into-chain.cpp:923/2:b17
+tok if body-into-chain.cpp:931/3:b0
+tok ( body-into-chain.cpp:931/3:b1
+tok const body-into-chain.cpp:931/3:b2
+tok AssertionResult body-into-chain.cpp:931/3:b3
+tok gtest_ar body-into-chain.cpp:931/3:b4
+tok = body-into-chain.cpp:931/3:b5
+tok ( body-into-chain.cpp:931/3:b6
+tok CmpHelperEQ body-into-chain.cpp:931/3:a0@b7[0]<body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2
+tok ( body-into-chain.cpp:931/3:a0@b7[1]<body-into-chain.cpp:931/2:b3
+tok "g(2)" body-into-chain.cpp:931/3:a0@b7[2]<body-into-chain.cpp:931/2:str(b4..b5)
+tok , body-into-chain.cpp:931/3:a0@b7[3]<body-into-chain.cpp:931/2:b6
+tok "h(2)" body-into-chain.cpp:931/3:a0@b7[4]<body-into-chain.cpp:931/2:str(b7..b8)
+tok , body-into-chain.cpp:931/3:a0@b7[5]<body-into-chain.cpp:931/2:b9
+tok g body-into-chain.cpp:931/3:a0@b7[6]<body-into-chain.cpp:931/2:a1@b10[0]<body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+tok ( body-into-chain.cpp:931/3:a0@b7[7]<body-into-chain.cpp:931/2:a1@b10[1]<body-into-chain.cpp:931/1:a0@b4[1]<body-into-chain.cpp:931:b3
+tok 2 body-into-chain.cpp:931/3:a0@b7[8]<body-into-chain.cpp:931/2:a1@b10[2]<body-into-chain.cpp:931/1:a0@b4[2]<body-into-chain.cpp:931:a0@b4[0]<body-into-chain.cpp:933
+tok ) body-into-chain.cpp:931/3:a0@b7[9]<body-into-chain.cpp:931/2:a1@b10[3]<body-into-chain.cpp:931/1:a0@b4[3]<body-into-chain.cpp:931:b5
+tok , body-into-chain.cpp:931/3:a0@b7[10]<body-into-chain.cpp:931/2:b11
+tok h body-into-chain.cpp:931/3:a0@b7[11]<body-into-chain.cpp:931/2:a2@b12[0]<body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+tok ( body-into-chain.cpp:931/3:a0@b7[12]<body-into-chain.cpp:931/2:a2@b12[1]<body-into-chain.cpp:931/1:a1@b6[1]<body-into-chain.cpp:931:b8
+tok 2 body-into-chain.cpp:931/3:a0@b7[13]<body-into-chain.cpp:931/2:a2@b12[2]<body-into-chain.cpp:931/1:a1@b6[2]<body-into-chain.cpp:931:a0@b9[0]<body-into-chain.cpp:933
+tok ) body-into-chain.cpp:931/3:a0@b7[14]<body-into-chain.cpp:931/2:a2@b12[3]<body-into-chain.cpp:931/1:a1@b6[3]<body-into-chain.cpp:931:b10
+tok ) body-into-chain.cpp:931/3:a0@b7[15]<body-into-chain.cpp:931/2:b13
+tok ) body-into-chain.cpp:931/3:b8
+tok ) body-into-chain.cpp:931/3:b9
+tok ; body-into-chain.cpp:931/3:b10
+tok else body-into-chain.cpp:931/3:b11
+tok fail_here body-into-chain.cpp:931/3:a1@b12[0]<body-into-chain.cpp:931/2:b15
+tok ( body-into-chain.cpp:931/3:a1@b12[1]<body-into-chain.cpp:931/2:b16
+tok ) body-into-chain.cpp:931/3:a1@b12[2]<body-into-chain.cpp:931/2:b17
+def body-into-chain.cpp:578 GTEST_ASSERT_(expression, on_failure) file dir body-into-chain.cpp:570..body-into-chain.cpp:688 = if ( const AssertionResult gtest_ar = ( expression ) ) ; else on_failure
+param body-into-chain.cpp:578 0 expression body-into-chain.cpp:592 uses b7:plain
+param body-into-chain.cpp:578 1 on_failure body-into-chain.cpp:604 uses b12:plain
+def body-into-chain.cpp:697 EXPECT_PRED_FORMAT2(pred_format, v1, v2) file dir body-into-chain.cpp:689..body-into-chain.cpp:799 = GTEST_ASSERT_ ( pred_format ( # v1 , # v2 , v1 , v2 ) , fail_here ( ) )
+param body-into-chain.cpp:697 0 pred_format body-into-chain.cpp:717 uses b2:plain
+param body-into-chain.cpp:697 1 v1 body-into-chain.cpp:730 uses b5:str b10:plain
+param body-into-chain.cpp:697 2 v2 body-into-chain.cpp:734 uses b8:str b12:plain
+def body-into-chain.cpp:808 EXPECT_EQ(val1, val2) file dir body-into-chain.cpp:800..body-into-chain.cpp:874 = EXPECT_PRED_FORMAT2 ( CmpHelperEQ , val1 , val2 )
+param body-into-chain.cpp:808 0 val1 body-into-chain.cpp:818 uses b4:plain
+param body-into-chain.cpp:808 1 val2 body-into-chain.cpp:824 uses b6:plain
+def body-into-chain.cpp:883 F(n) file dir body-into-chain.cpp:875..body-into-chain.cpp:909 = EXPECT_EQ ( g ( n ) , h ( n ) )
+param body-into-chain.cpp:883 0 n body-into-chain.cpp:885 uses b4:plain b9:plain
+exp body-into-chain.cpp:923 F def body-into-chain.cpp:883 end body-into-chain.cpp:926 args a0=body-into-chain.cpp:925..body-into-chain.cpp:926/1
+exp body-into-chain.cpp:923/1 EXPECT_EQ def body-into-chain.cpp:808 name body-into-chain.cpp:923:b0 parent body-into-chain.cpp:923 end body-into-chain.cpp:923:b11 args a0=body-into-chain.cpp:923:b2..body-into-chain.cpp:923:b6/4 a1=body-into-chain.cpp:923:b7..body-into-chain.cpp:923:b11/4
+exp body-into-chain.cpp:923/2 EXPECT_PRED_FORMAT2 def body-into-chain.cpp:697 name body-into-chain.cpp:923/1:b0 parent body-into-chain.cpp:923/1 end body-into-chain.cpp:923/1:b7 args a0=body-into-chain.cpp:923/1:b2..body-into-chain.cpp:923/1:b3/1 a1=body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2..body-into-chain.cpp:923/1:a0@b4<body-into-chain.cpp:923:b6/4 a2=body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7..body-into-chain.cpp:923/1:a1@b6<body-into-chain.cpp:923:b11/4
+exp body-into-chain.cpp:923/3 GTEST_ASSERT_ def body-into-chain.cpp:578 name body-into-chain.cpp:923/2:b0 parent body-into-chain.cpp:923/2 end body-into-chain.cpp:923/2:b18 args a0=body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2..body-into-chain.cpp:923/2:b14/16 a1=body-into-chain.cpp:923/2:b15..body-into-chain.cpp:923/2:b18/3
+exp body-into-chain.cpp:931 F def body-into-chain.cpp:883 end body-into-chain.cpp:934 args a0=body-into-chain.cpp:933..body-into-chain.cpp:934/1
+exp body-into-chain.cpp:931/1 EXPECT_EQ def body-into-chain.cpp:808 name body-into-chain.cpp:931:b0 parent body-into-chain.cpp:931 end body-into-chain.cpp:931:b11 args a0=body-into-chain.cpp:931:b2..body-into-chain.cpp:931:b6/4 a1=body-into-chain.cpp:931:b7..body-into-chain.cpp:931:b11/4
+exp body-into-chain.cpp:931/2 EXPECT_PRED_FORMAT2 def body-into-chain.cpp:697 name body-into-chain.cpp:931/1:b0 parent body-into-chain.cpp:931/1 end body-into-chain.cpp:931/1:b7 args a0=body-into-chain.cpp:931/1:b2..body-into-chain.cpp:931/1:b3/1 a1=body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2..body-into-chain.cpp:931/1:a0@b4<body-into-chain.cpp:931:b6/4 a2=body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7..body-into-chain.cpp:931/1:a1@b6<body-into-chain.cpp:931:b11/4
+exp body-into-chain.cpp:931/3 GTEST_ASSERT_ def body-into-chain.cpp:578 name body-into-chain.cpp:931/2:b0 parent body-into-chain.cpp:931/2 end body-into-chain.cpp:931/2:b18 args a0=body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2..body-into-chain.cpp:931/2:b14/16 a1=body-into-chain.cpp:931/2:b15..body-into-chain.cpp:931/2:b18/3
+made body-into-chain.cpp:923/2:str(b4..b5) "g(1)" arg 1
+made body-into-chain.cpp:923/2:str(b7..b8) "h(1)" arg 2
+made body-into-chain.cpp:931/2:str(b4..b5) "g(2)" arg 1
+made body-into-chain.cpp:931/2:str(b7..b8) "h(2)" arg 2
+record complete
+fate body-into-chain.cpp:620 if exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b0
+fate body-into-chain.cpp:620 if exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b0
+fate body-into-chain.cpp:623 ( exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b1
+fate body-into-chain.cpp:623 ( exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b1
+fate body-into-chain.cpp:624 const exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b2
+fate body-into-chain.cpp:624 const exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b2
+fate body-into-chain.cpp:630 AssertionResult exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b3
+fate body-into-chain.cpp:630 AssertionResult exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b3
+fate body-into-chain.cpp:646 gtest_ar exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b4
+fate body-into-chain.cpp:646 gtest_ar exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b4
+fate body-into-chain.cpp:655 = exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b5
+fate body-into-chain.cpp:655 = exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b5
+fate body-into-chain.cpp:657 ( exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b6
+fate body-into-chain.cpp:657 ( exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b6
+fate body-into-chain.cpp:668 ) exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b8
+fate body-into-chain.cpp:668 ) exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b8
+fate body-into-chain.cpp:669 ) exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b9
+fate body-into-chain.cpp:669 ) exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b9
+fate body-into-chain.cpp:671 ; exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b10
+fate body-into-chain.cpp:671 ; exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b10
+fate body-into-chain.cpp:673 else exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:b11
+fate body-into-chain.cpp:673 else exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:b11
+fate body-into-chain.cpp:742 GTEST_ASSERT_ exp body-into-chain.cpp:923/2 invoked body-into-chain.cpp:923/3
+fate body-into-chain.cpp:742 GTEST_ASSERT_ exp body-into-chain.cpp:931/2 invoked body-into-chain.cpp:931/3
+fate body-into-chain.cpp:755 ( exp body-into-chain.cpp:923/2 invoked body-into-chain.cpp:923/3
+fate body-into-chain.cpp:755 ( exp body-into-chain.cpp:931/2 invoked body-into-chain.cpp:931/3
+fate body-into-chain.cpp:767 ( exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a0@b7[1]<body-into-chain.cpp:923/2:b3
+fate body-into-chain.cpp:767 ( exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a0@b7[1]<body-into-chain.cpp:931/2:b3
+fate body-into-chain.cpp:771 , exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a0@b7[3]<body-into-chain.cpp:923/2:b6
+fate body-into-chain.cpp:771 , exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a0@b7[3]<body-into-chain.cpp:931/2:b6
+fate body-into-chain.cpp:776 , exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a0@b7[5]<body-into-chain.cpp:923/2:b9
+fate body-into-chain.cpp:776 , exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a0@b7[5]<body-into-chain.cpp:931/2:b9
+fate body-into-chain.cpp:780 , exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a0@b7[10]<body-into-chain.cpp:923/2:b11
+fate body-into-chain.cpp:780 , exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a0@b7[10]<body-into-chain.cpp:931/2:b11
+fate body-into-chain.cpp:784 ) exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a0@b7[15]<body-into-chain.cpp:923/2:b13
+fate body-into-chain.cpp:784 ) exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a0@b7[15]<body-into-chain.cpp:931/2:b13
+fate body-into-chain.cpp:785 , exp body-into-chain.cpp:923/2 invoked body-into-chain.cpp:923/3
+fate body-into-chain.cpp:785 , exp body-into-chain.cpp:931/2 invoked body-into-chain.cpp:931/3
+fate body-into-chain.cpp:787 fail_here exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a1@b12[0]<body-into-chain.cpp:923/2:b15
+fate body-into-chain.cpp:787 fail_here exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a1@b12[0]<body-into-chain.cpp:931/2:b15
+fate body-into-chain.cpp:796 ( exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a1@b12[1]<body-into-chain.cpp:923/2:b16
+fate body-into-chain.cpp:796 ( exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a1@b12[1]<body-into-chain.cpp:931/2:b16
+fate body-into-chain.cpp:797 ) exp body-into-chain.cpp:923/2 delivered body-into-chain.cpp:923/3:a1@b12[2]<body-into-chain.cpp:923/2:b17
+fate body-into-chain.cpp:797 ) exp body-into-chain.cpp:931/2 delivered body-into-chain.cpp:931/3:a1@b12[2]<body-into-chain.cpp:931/2:b17
+fate body-into-chain.cpp:798 ) exp body-into-chain.cpp:923/2 invoked body-into-chain.cpp:923/3
+fate body-into-chain.cpp:798 ) exp body-into-chain.cpp:931/2 invoked body-into-chain.cpp:931/3
+fate body-into-chain.cpp:830 EXPECT_PRED_FORMAT2 exp body-into-chain.cpp:923/1 invoked body-into-chain.cpp:923/2
+fate body-into-chain.cpp:830 EXPECT_PRED_FORMAT2 exp body-into-chain.cpp:931/1 invoked body-into-chain.cpp:931/2
+fate body-into-chain.cpp:849 ( exp body-into-chain.cpp:923/1 invoked body-into-chain.cpp:923/2
+fate body-into-chain.cpp:849 ( exp body-into-chain.cpp:931/1 invoked body-into-chain.cpp:931/2
+fate body-into-chain.cpp:850 CmpHelperEQ exp body-into-chain.cpp:923/1 delivered body-into-chain.cpp:923/3:a0@b7[0]<body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2
+fate body-into-chain.cpp:850 CmpHelperEQ exp body-into-chain.cpp:931/1 delivered body-into-chain.cpp:931/3:a0@b7[0]<body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2
+fate body-into-chain.cpp:861 , exp body-into-chain.cpp:923/1 invoked body-into-chain.cpp:923/2
+fate body-into-chain.cpp:861 , exp body-into-chain.cpp:931/1 invoked body-into-chain.cpp:931/2
+fate body-into-chain.cpp:867 , exp body-into-chain.cpp:923/1 invoked body-into-chain.cpp:923/2
+fate body-into-chain.cpp:867 , exp body-into-chain.cpp:931/1 invoked body-into-chain.cpp:931/2
+fate body-into-chain.cpp:873 ) exp body-into-chain.cpp:923/1 invoked body-into-chain.cpp:923/2
+fate body-into-chain.cpp:873 ) exp body-into-chain.cpp:931/1 invoked body-into-chain.cpp:931/2
+fate body-into-chain.cpp:888 EXPECT_EQ exp body-into-chain.cpp:923 invoked body-into-chain.cpp:923/1
+fate body-into-chain.cpp:888 EXPECT_EQ exp body-into-chain.cpp:931 invoked body-into-chain.cpp:931/1
+fate body-into-chain.cpp:897 ( exp body-into-chain.cpp:923 invoked body-into-chain.cpp:923/1
+fate body-into-chain.cpp:897 ( exp body-into-chain.cpp:931 invoked body-into-chain.cpp:931/1
+fate body-into-chain.cpp:898 g exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b4..b5)
+fate body-into-chain.cpp:898 g exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[6]<body-into-chain.cpp:923/2:a1@b10[0]<body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+fate body-into-chain.cpp:898 g exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b4..b5)
+fate body-into-chain.cpp:898 g exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[6]<body-into-chain.cpp:931/2:a1@b10[0]<body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+fate body-into-chain.cpp:899 ( exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b4..b5)
+fate body-into-chain.cpp:899 ( exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[7]<body-into-chain.cpp:923/2:a1@b10[1]<body-into-chain.cpp:923/1:a0@b4[1]<body-into-chain.cpp:923:b3
+fate body-into-chain.cpp:899 ( exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b4..b5)
+fate body-into-chain.cpp:899 ( exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[7]<body-into-chain.cpp:931/2:a1@b10[1]<body-into-chain.cpp:931/1:a0@b4[1]<body-into-chain.cpp:931:b3
+fate body-into-chain.cpp:901 ) exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b4..b5)
+fate body-into-chain.cpp:901 ) exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[9]<body-into-chain.cpp:923/2:a1@b10[3]<body-into-chain.cpp:923/1:a0@b4[3]<body-into-chain.cpp:923:b5
+fate body-into-chain.cpp:901 ) exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b4..b5)
+fate body-into-chain.cpp:901 ) exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[9]<body-into-chain.cpp:931/2:a1@b10[3]<body-into-chain.cpp:931/1:a0@b4[3]<body-into-chain.cpp:931:b5
+fate body-into-chain.cpp:902 , exp body-into-chain.cpp:923 invoked body-into-chain.cpp:923/1
+fate body-into-chain.cpp:902 , exp body-into-chain.cpp:931 invoked body-into-chain.cpp:931/1
+fate body-into-chain.cpp:904 h exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b7..b8)
+fate body-into-chain.cpp:904 h exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[11]<body-into-chain.cpp:923/2:a2@b12[0]<body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+fate body-into-chain.cpp:904 h exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b7..b8)
+fate body-into-chain.cpp:904 h exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[11]<body-into-chain.cpp:931/2:a2@b12[0]<body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+fate body-into-chain.cpp:905 ( exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b7..b8)
+fate body-into-chain.cpp:905 ( exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[12]<body-into-chain.cpp:923/2:a2@b12[1]<body-into-chain.cpp:923/1:a1@b6[1]<body-into-chain.cpp:923:b8
+fate body-into-chain.cpp:905 ( exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b7..b8)
+fate body-into-chain.cpp:905 ( exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[12]<body-into-chain.cpp:931/2:a2@b12[1]<body-into-chain.cpp:931/1:a1@b6[1]<body-into-chain.cpp:931:b8
+fate body-into-chain.cpp:907 ) exp body-into-chain.cpp:923 stringized body-into-chain.cpp:923/2:str(b7..b8)
+fate body-into-chain.cpp:907 ) exp body-into-chain.cpp:923 delivered body-into-chain.cpp:923/3:a0@b7[14]<body-into-chain.cpp:923/2:a2@b12[3]<body-into-chain.cpp:923/1:a1@b6[3]<body-into-chain.cpp:923:b10
+fate body-into-chain.cpp:907 ) exp body-into-chain.cpp:931 stringized body-into-chain.cpp:931/2:str(b7..b8)
+fate body-into-chain.cpp:907 ) exp body-into-chain.cpp:931 delivered body-into-chain.cpp:931/3:a0@b7[14]<body-into-chain.cpp:931/2:a2@b12[3]<body-into-chain.cpp:931/1:a1@b6[3]<body-into-chain.cpp:931:b10
+fate body-into-chain.cpp:908 ) exp body-into-chain.cpp:923 invoked body-into-chain.cpp:923/1
+fate body-into-chain.cpp:908 ) exp body-into-chain.cpp:931 invoked body-into-chain.cpp:931/1
+fate body-into-chain.cpp:925 1 stringized body-into-chain.cpp:923/2:str(b4..b5)
+fate body-into-chain.cpp:925 1 delivered body-into-chain.cpp:923/3:a0@b7[8]<body-into-chain.cpp:923/2:a1@b10[2]<body-into-chain.cpp:923/1:a0@b4[2]<body-into-chain.cpp:923:a0@b4[0]<body-into-chain.cpp:925
+fate body-into-chain.cpp:925 1 stringized body-into-chain.cpp:923/2:str(b7..b8)
+fate body-into-chain.cpp:925 1 delivered body-into-chain.cpp:923/3:a0@b7[13]<body-into-chain.cpp:923/2:a2@b12[2]<body-into-chain.cpp:923/1:a1@b6[2]<body-into-chain.cpp:923:a0@b9[0]<body-into-chain.cpp:925
+fate body-into-chain.cpp:933 2 stringized body-into-chain.cpp:931/2:str(b4..b5)
+fate body-into-chain.cpp:933 2 delivered body-into-chain.cpp:931/3:a0@b7[8]<body-into-chain.cpp:931/2:a1@b10[2]<body-into-chain.cpp:931/1:a0@b4[2]<body-into-chain.cpp:931:a0@b4[0]<body-into-chain.cpp:933
+fate body-into-chain.cpp:933 2 stringized body-into-chain.cpp:931/2:str(b7..b8)
+fate body-into-chain.cpp:933 2 delivered body-into-chain.cpp:931/3:a0@b7[13]<body-into-chain.cpp:931/2:a2@b12[2]<body-into-chain.cpp:931/1:a1@b6[2]<body-into-chain.cpp:931:a0@b9[0]<body-into-chain.cpp:933
+carried body-into-chain.cpp:578 t7 exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:a0@b7[0]<body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2 16
+carried body-into-chain.cpp:578 t7 exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:a0@b7[0]<body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2 16
+carried body-into-chain.cpp:578 t12 exp body-into-chain.cpp:923/3 delivered body-into-chain.cpp:923/3:a1@b12[0]<body-into-chain.cpp:923/2:b15 3
+carried body-into-chain.cpp:578 t12 exp body-into-chain.cpp:931/3 delivered body-into-chain.cpp:931/3:a1@b12[0]<body-into-chain.cpp:931/2:b15 3
+carried body-into-chain.cpp:697 t2 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a0@b2[0]<body-into-chain.cpp:923/1:b2
+carried body-into-chain.cpp:697 t2 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a0@b2[0]<body-into-chain.cpp:931/1:b2
+carried body-into-chain.cpp:697 t5 exp body-into-chain.cpp:923/2 stringized body-into-chain.cpp:923/2:str(b4..b5)
+carried body-into-chain.cpp:697 t5 exp body-into-chain.cpp:931/2 stringized body-into-chain.cpp:931/2:str(b4..b5)
+carried body-into-chain.cpp:697 t8 exp body-into-chain.cpp:923/2 stringized body-into-chain.cpp:923/2:str(b7..b8)
+carried body-into-chain.cpp:697 t8 exp body-into-chain.cpp:931/2 stringized body-into-chain.cpp:931/2:str(b7..b8)
+carried body-into-chain.cpp:697 t10 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a1@b10[0]<body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+carried body-into-chain.cpp:697 t10 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a1@b10[0]<body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+carried body-into-chain.cpp:697 t12 exp body-into-chain.cpp:923/2 forwarded body-into-chain.cpp:923/3 a0 body-into-chain.cpp:923/2:a2@b12[0]<body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+carried body-into-chain.cpp:697 t12 exp body-into-chain.cpp:931/2 forwarded body-into-chain.cpp:931/3 a0 body-into-chain.cpp:931/2:a2@b12[0]<body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+carried body-into-chain.cpp:808 t4 exp body-into-chain.cpp:923/1 forwarded body-into-chain.cpp:923/2 a1 body-into-chain.cpp:923/1:a0@b4[0]<body-into-chain.cpp:923:b2
+carried body-into-chain.cpp:808 t4 exp body-into-chain.cpp:931/1 forwarded body-into-chain.cpp:931/2 a1 body-into-chain.cpp:931/1:a0@b4[0]<body-into-chain.cpp:931:b2
+carried body-into-chain.cpp:808 t6 exp body-into-chain.cpp:923/1 forwarded body-into-chain.cpp:923/2 a2 body-into-chain.cpp:923/1:a1@b6[0]<body-into-chain.cpp:923:b7
+carried body-into-chain.cpp:808 t6 exp body-into-chain.cpp:931/1 forwarded body-into-chain.cpp:931/2 a2 body-into-chain.cpp:931/1:a1@b6[0]<body-into-chain.cpp:931:b7
+carried body-into-chain.cpp:883 t4 exp body-into-chain.cpp:923 forwarded body-into-chain.cpp:923/1 a0 body-into-chain.cpp:923:a0@b4[0]<body-into-chain.cpp:925
+carried body-into-chain.cpp:883 t4 exp body-into-chain.cpp:931 forwarded body-into-chain.cpp:931/1 a0 body-into-chain.cpp:931:a0@b4[0]<body-into-chain.cpp:933
+carried body-into-chain.cpp:883 t9 exp body-into-chain.cpp:923 forwarded body-into-chain.cpp:923/1 a1 body-into-chain.cpp:923:a0@b9[0]<body-into-chain.cpp:925
+carried body-into-chain.cpp:883 t9 exp body-into-chain.cpp:931 forwarded body-into-chain.cpp:931/1 a1 body-into-chain.cpp:931:a0@b9[0]<body-into-chain.cpp:933
+fates-check received 120 written 105 unrecorded 0 mismatches 0
+carried-check entries 22 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

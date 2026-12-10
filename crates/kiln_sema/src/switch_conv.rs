@@ -133,18 +133,22 @@ impl Sema<'_, '_> {
             }
             viable.push((found, m));
         }
+        let collecting = self.push_attempt_collector();
+        let mut out = None;
         if let Some(t) = target {
             if !unique {
                 let notes = self.contextual_conversion_notes(kind, &viable, None);
-                return Some(self.report_ambiguous_conversion(kind, cond, notes, loc));
-            }
-            if let Some(e) = self.contextual_resolve_conversion(kind, cond, &viable, t, loc) {
-                return Some(e);
+                out = Some(self.report_ambiguous_conversion(kind, cond, notes, loc));
+            } else if let Some(e) = self.contextual_resolve_conversion(kind, cond, &viable, t, loc)
+            {
+                out = Some(e);
             }
         }
         // clang `diagnoseNoViableConversion`: a single explicit candidate
         // is reported and called (recovery).
-        if let [(found, f)] = explicit[..] {
+        if out.is_none()
+            && let [(found, f)] = explicit[..]
+        {
             let to = self.contextual_conversion_type(f);
             let d = self
                 .diag(kind.explicit(), loc)
@@ -153,9 +157,19 @@ impl Sema<'_, '_> {
                 .with_note(self.note_contextual_conversion(kind, f));
             self.emit(d);
             let call = self.call_conversion_function(cond, f, found, loc);
-            return Some(self.contextual_finish_conversion(call, to));
+            out = Some(self.contextual_finish_conversion(call, to));
         }
-        None
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            if let Some(place) = out.and_then(|res| self.udc_performer_of_expr(res, cond)) {
+                self.attach_selection_attempts_held(place, attempts);
+            } else if let Some(place) = self.expr_row_performer(cond) {
+                self.attach_selection_attempts(place, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
+        }
+        out
     }
 
     /// Overload resolution among the non-explicit matching conversion
@@ -345,8 +359,9 @@ impl Sema<'_, '_> {
         }
         let at = self.begin_loc(e);
         let pty = conv::strip_cv(self, to);
+        let collecting = self.push_attempt_collector();
         let info = self.arg_info(e);
-        match self.try_implicit_conversion(&info, pty, IcsOptions::NONE) {
+        let out = match self.try_implicit_conversion(&info, pty, IcsOptions::NONE) {
             Ics::Ambiguous { .. } => {
                 let err = self.ambiguous_conversion(&info, pty, IcsOptions::NONE);
                 self.emit_conv_error(err, at);
@@ -357,29 +372,44 @@ impl Sema<'_, '_> {
                 None
             }
             Ics::Standard(scs) => {
-                if !self.cce_second_allowed(&scs) {
+                if self.cce_second_allowed(&scs) {
+                    self.cce_finish_integral(e, pty, at).map(|c| (c, e))
+                } else {
                     self.diagnose_cce_not_allowed(e, written, pty, at);
-                    return None;
+                    None
                 }
-                self.cce_finish_integral(e, pty, at).map(|c| (c, e))
             }
             Ics::UserDefined(u) => {
                 if !self.cce_second_allowed(&u.after) {
                     self.diagnose_cce_not_allowed(e, written, pty, at);
-                    return None;
-                }
-                if u.via == UdcVia::ConvFn
+                    None
+                } else if u.via == UdcVia::ConvFn
                     && let (Some(f), Some(found)) = (u.func, u.found)
                 {
-                    let call = self.cce_call_conv_fn(e, f, found, pty, at)?;
-                    let pre = conv::lvalue_to_rvalue(self, call);
-                    self.cce_finish_integral(pre, pty, at).map(|c| (c, pre))
+                    self.cce_call_conv_fn(e, f, found, pty, at).and_then(|call| {
+                        let pre = conv::lvalue_to_rvalue(self, call);
+                        self.cce_finish_integral(pre, pty, at).map(|c| (c, pre))
+                    })
                 } else {
                     self.cce_finish_integral(e, pty, at).map(|c| (c, c))
                 }
             }
             Ics::Ellipsis => None,
+        };
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !attempts.is_empty() {
+            let udc = out.and_then(|(c, pre)| {
+                self.udc_performer_of_expr(pre, e).or_else(|| self.udc_performer_of_expr(c, e))
+            });
+            if let Some(place) = udc {
+                self.attach_selection_attempts_held(place, attempts);
+            } else if let Some(place) = self.expr_row_performer(e) {
+                self.attach_selection_attempts(place, attempts);
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
+        out
     }
 
     fn diagnose_cce_bad(

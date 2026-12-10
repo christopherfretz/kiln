@@ -186,7 +186,33 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `OverloadState::template_id_refs` (the `[over.over]` `UnresolvedLookupExpr`
 /// overload set of an early-resolved function template-id).
 /// Version 184 (WP-4833) carries `VarData::local_index` (`NONE` for non-locals) on `Payload::Var`.
-pub(crate) const IMAGE_VERSION: u32 = 184;
+/// Version 185 (WP-3930) carries `DeclExtent::locus` as the 11th location in `extents`.
+/// Version 186 (WP-4869) adds `COLD_DEP_MEMBER_FOUND` (bit 25) carrying
+/// `TemplateTables::dependent_member_found` (definition-time found declarations
+/// of a `CXXDependentScopeMemberExpr`).
+/// Version 187 (WP-4927) adds `COLD_PATTERN_CONST_EVAL` (bit 26, flag only)
+/// carrying `ImmState::pattern_const_eval_calls` (pattern calls built inside
+/// an immediate function context or manifestly constant-evaluated operand).
+/// Version 188 (WP-4790) carries selection-place to `Deduction`/`PartialMatch` key
+/// links (`place_attempts`), `place_incomplete` flags (`Unswept*`,
+/// `UnrecordedSelection`, `ConstEval`, `DeductionGuide`; unknown bytes fail
+/// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
+/// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
+/// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
+/// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+/// `RegionPart::BaseClause` region spans for dependent class base-clauses.
+/// Version 190 (WP-4981) carries `place_attempts` links and `place_incomplete`
+/// flags for every key kind (`Alias`, `DefaultArg`, `Satisfaction`,
+/// `NttpType` too) and the `place_incomplete` tag 8 (`ClassDefinition`).
+/// Version 191 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+/// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
+/// Version 192 (WP-4987) carries each carried instantiation's caller events
+/// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
+/// Version 193 (WP-4999) turns each instantiation's caller events into a set
+/// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
+/// Version 194 (WP-5026) carries `TemplState::extent_miss` in `refs` for
+/// cross-module entity-extent accounting (spec/ast.md §18.14.11).
+pub(crate) const IMAGE_VERSION: u32 = 194;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -4025,6 +4051,10 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// WP-5041: the static data members of carried class template
+    /// patterns whose initializers go to the bodies, with their records
+    /// ([`specinit`]).
+    pending_static_inits: Vec<(DeclId, u32)>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -5543,6 +5573,8 @@ impl Writer<'_, '_, '_> {
         self.friend_lists()?;
         self.decl_locs()?;
         self.spec_implicit_members()?;
+        // WP-5041: every record exists now (the implicit members' too).
+        self.spec_static_inits()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
             let Some(&r) = self.recs.get(&f) else {
                 self.miss(i, "a ctor-initializer of a field outside the image")?;
@@ -5705,6 +5737,7 @@ impl Writer<'_, '_, '_> {
         let k = self.img.explinsts_len() as u32;
         self.img.attrs.insts.retain(|r| r.decl < k);
         self.img.defcmps.truncate(n);
+        self.pending_static_inits.retain(|&(_, r)| r < n);
         self.lam_rollback();
     }
 
@@ -6253,6 +6286,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            pending_static_inits: Vec::new(),
         })
     }
 }
@@ -6324,6 +6358,10 @@ impl Sema<'_, '_> {
         if !std::mem::take(&mut self.bmi.record_image) {
             return None;
         }
+        debug_assert!(
+            self.special.pending_tid_uses.is_empty(),
+            "pending_tid_uses must be empty at BMI image write"
+        );
         let none = |why| Some(ModuleImage { bytes: Vec::new(), decls: 0, fallback: Some(why) });
         let sm = self.diags.sm();
         let Some((_, kw_loc, _)) = self.module_main_frame() else {
@@ -6509,6 +6547,7 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
+        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7219,6 +7258,7 @@ impl Sema<'_, '_> {
             }
         }
         self.image_member_constraints(img, &ids);
+        self.image_seed_lambda_numbers(img, &ids);
         self.image_written(img, &mut tys, &ids, main);
         self.image_nttp_defaults(&nttp_defaults, &built);
         self.image_late_nx(img, &ids, &built);
@@ -7322,6 +7362,7 @@ impl Sema<'_, '_> {
                 let _ = self.ast.decls.set_default_arg(params_all[g], built.expr(p.default));
             }
         }
+        self.image_texprs.pending_defaults.clear();
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);
@@ -7329,6 +7370,23 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
+        // The unit's written references (entries, pattern nodes,
+        // designators, token-less rows) come before the passes below that
+        // make its specializations again (default arguments, initializers,
+        // explicit instantiations), as a replay records the pattern's rows
+        // before it instantiates: those instantiations then find the
+        // pattern's nodes, so a specialization the image does not carry
+        // that they reach, at any depth, gets its rows again, and a row the
+        // pattern's shadows is never recorded (spec/modules.md §11.11,
+        // WP-5042, WP-5044).
+        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        let tl_to = self.ast.written_refs.token_less_mark();
+        self.image_refs(img, &mut tys, &cx);
+        // A section initializer instantiated while the records were read
+        // (a member of placeholder type) came before them: a row of it
+        // one of the unit's rows shadows is one replay never records
+        // (WP-5042; WP-5041 row 16).
+        self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
@@ -7372,8 +7430,6 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
-        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
-        self.image_refs(img, &mut tys, &cx);
         self.module_owner_changed();
     }
 
@@ -8383,9 +8439,10 @@ mod tests {
             SlocRec::File { file: 0, from: NONE, marks: Vec::new() },
             SlocRec::Macro { spelling: 10, len: 5, exp: [20, 25], name: [20, 22] },
         ];
-        let mut locs = [NONE; 10];
+        let mut locs = [NONE; 11];
         locs[0] = 10;
         locs[1] = 40;
+        locs[10] = 35;
         img.extents.entries = vec![
             (0, NONE, locs, 1, extents::RangeVerdict::OkSameAsFull),
             (1, NONE, locs, 1, extents::RangeVerdict::Ok { file: 0, start: 50, end: 90 }),

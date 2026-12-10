@@ -183,6 +183,7 @@ impl Substituter<'_, '_, '_> {
         let mut recs = Vec::new();
         // The requirements are unevaluated operands
         // ([expr.prim.req.general]/2), as in `act_on_requires_expr_start`.
+        let saved_uses = self.sema.take_pending_uses();
         self.sema.enter_unevaluated();
         // Checking a function's constraints from the function, the
         // requirements' source-location builtins are in the body
@@ -217,6 +218,7 @@ impl Substituter<'_, '_, '_> {
                 // `U::type` fails).
                 if !was && dependent && i + 1 < n && self.can_defer_requires(e) {
                     self.sema.exit_unevaluated();
+                    self.sema.restore_pending_uses_discarding(saved_uses);
                     self.sema.srcloc.satisfying = srcloc;
                     self.finish_leading_expr(at, rbrace);
                     return Ok(self.defer_requires(e, &rq, at, rbrace));
@@ -238,6 +240,7 @@ impl Substituter<'_, '_, '_> {
             }
         }
         self.sema.exit_unevaluated();
+        self.sema.restore_pending_uses_discarding(saved_uses);
         self.sema.srcloc.satisfying = srcloc;
         self.finish_leading_expr(at, rbrace);
         if ok && (dependent || pending) {
@@ -487,6 +490,11 @@ impl Substituter<'_, '_, '_> {
                     };
                     return Some(Requirement::Compound { expr: x, noexcept, constraint: c });
                 }
+                // Whether `x` can throw reads exception specifications that
+                // no key row records: the key charges (WP-5018).
+                if noexcept.is_some() {
+                    self.sema.note_key_unproven_operand(x);
+                }
                 if let Some(at) = noexcept
                     && self.sema.can_throw(x)
                 {
@@ -589,6 +597,12 @@ impl Substituter<'_, '_, '_> {
             }
             if s.sema.ast.exprs.get(x).ty() == QualType::BOUND_MEMBER {
                 s.sema.diagnose_bound_member(x);
+                return None;
+            }
+            let x = s.sema.resolve_single_overload_candidate(x);
+            let skip_unparen_std_tid = s.sema.ovl.template_id_refs.contains_key(&x)
+                && s.sema.is_non_addressable_std_fn_ref(x);
+            if !skip_unparen_std_tid && s.sema.check_builtin_fn_use(x) {
                 return None;
             }
             (!s.sema.check_overload_use(x)).then_some(x)

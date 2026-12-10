@@ -178,6 +178,30 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named = Some(d);
     }
 
+    /// Adopts prototype `ParmVar`s of an explicit-instantiation declarator `d`
+    /// onto `owner` (the directive's written declaration, or the lexically
+    /// enclosing context when the directive matched nothing) so none stays
+    /// unowned or attached to a non-enclosing qualifier scope (spec/ast.md
+    /// §18.3, WP-5011).
+    pub fn adopt_explicit_inst_params(&mut self, d: &Declarator, owner: DeclId) {
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl
+                        && self.unowned_params.remove(&pd)
+                    {
+                        self.ast.decls.set_param_owner(pd, owner);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            if self.unowned_params.remove(&pd) {
+                self.ast.decls.set_param_owner(pd, owner);
+            }
+        }
+    }
+
     /// [temp.explicit]/3: an explicit instantiation of a function or
     /// variable has no definition. The parser met declarator `d` of one
     /// (`function`: a function declarator) followed by `at`, which is not
@@ -259,6 +283,7 @@ impl Sema<'_, '_> {
         tmpl: DeclId,
         args: &[TemplateArg],
         qual: Option<crate::using::Qualifier>,
+        template_kw: Option<Span>,
         use_: TagUse,
         name_loc: Loc,
         (l_angle, r_angle): (Loc, Loc),
@@ -272,6 +297,24 @@ impl Sema<'_, '_> {
         let corrected = self.templ.typo_corrected.take() == Some(tmpl);
         let locs = std::mem::take(&mut self.templ.arg_locs);
         let declares = matches!(use_, TagUse::Definition | TagUse::Declaration);
+        let is_explicit_inst =
+            declares && self.templ.explicit_inst.is_some() && use_ != TagUse::Definition;
+        if declares
+            && !is_explicit_inst
+            && let Some(q) = qual
+            && let Some(ident) = self.ast.decls.get(tmpl).name().as_ident()
+        {
+            // Clang `ActOnClassTemplateSpecialization` passes the template's
+            // own DeclContext (not the qualifier's) to
+            // `diagnoseQualifiedDeclaration`, so an inline-namespace member
+            // specialized via its enclosing namespace only gets DR482 inside
+            // that inline namespace, and `-Wtemplate-in-declaration-name` is
+            // suppressed whenever DR482 or class-scope qualification fires.
+            let dc = self.ast.redecl_context(self.ast.decls.get(tmpl).ctx().unwrap_or(self.ast.tu));
+            self.check_qualified_member_tag(dc, ident, name_loc);
+            let s = self.ast.symbols().as_str(ident).to_owned();
+            self.diagnose_qualified_tag(dc, &s, name_loc, Some(q.nns), template_kw, true);
+        }
         let form = if !declares {
             TagForm::Reference
         } else if let Some((ext, template_loc)) = self.templ.explicit_inst.take() {
@@ -384,11 +427,6 @@ impl Sema<'_, '_> {
                 Ok((Some(p), self.ast.types.elaborated(keyword, None, t)))
             }
             TagForm::ExplicitSpec => {
-                if let Some(q) = qualifier
-                    && let Some(name) = self.ast.decls.get(tmpl).name().as_ident()
-                {
-                    self.check_qualified_member_tag(q, name, name_loc);
-                }
                 let spec = self.act_on_explicit_class_spec(
                     keyword, tmpl, qualifier, args, &locs, use_, range,
                 )?;

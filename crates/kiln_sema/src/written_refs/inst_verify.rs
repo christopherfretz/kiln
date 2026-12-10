@@ -4,28 +4,94 @@
 //! WP-4755).
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::ExprDeps;
-use kiln_ast::templates::SpecKind;
-use kiln_ast::types::{ArgView, TypeFlags, TypeView};
-use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId};
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::expr::{ExprDeps, ExprKind, GenericControl, OffsetofComponent, TypeidOperand};
+use kiln_ast::ids::{ArgListId, NnsId, RawId, TemplateNameId, TemplateParamListId, TypeId};
+use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::reflect::Reflectee;
+use kiln_ast::templates::{Requirement, SpecInfo, SpecKind};
+use kiln_ast::types::{
+    ArgView, ExcSpec, ExprOperand, Nns, TemplateArg, TemplateName, TypeFlags, TypeOfOperand,
+    TypeView,
+};
+use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, SPEC_DEAD, WrittenRefId, WrittenRefs};
+use kiln_ast::{DeclId, ExprId, QualType, StmtId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
+use crate::templ::pack_empty::{PackCollector, PackHit};
 use crate::templ::written::token_cmp;
+
+const MAX_PACK_WALK_DEPTH: u32 = 256;
+
+/// Parameter pack identity tracked by the instantiation verifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PackId {
+    /// Written template parameter pack declaration.
+    TemplateParm(DeclId),
+    /// Already-substituted outer pack whose bound length is 0.
+    SubstEmpty,
+}
 
 #[derive(Clone, Copy)]
 struct PatternOcc {
     wid: WrittenRefId,
     at: Loc,
-    unexpanded_pack: bool,
+    pack_start: u32,
+    pack_len: u16,
     is_expr: bool,
+}
+
+struct PackRange {
+    lo: Loc,
+    hi: Loc,
+    packs: Vec<PackId>,
+}
+
+/// Pack-expansion membership scoped to one written pattern declaration `owner`.
+#[derive(Default)]
+struct OwnerPackMap {
+    types: FxHashMap<TypeId, Vec<PackId>>,
+    templates: FxHashMap<TemplateNameId, Vec<PackId>>,
+    exprs: FxHashMap<ExprId, Vec<PackId>>,
+    ranges: Vec<PackRange>,
+    outer_seen_types: FxHashSet<TypeId>,
+    outer_seen_exprs: FxHashSet<ExprId>,
+}
+
+impl OwnerPackMap {
+    fn packs_at(&self, sm: &kiln_source::SourceManager, at: Loc, out: &mut Vec<PackId>) {
+        if self.ranges.is_empty() || !at.is_valid() {
+            return;
+        }
+        for r in &self.ranges {
+            if !token_cmp(sm, at, r.lo).is_lt() && !token_cmp(sm, r.hi, at).is_lt() {
+                for &p in &r.packs {
+                    Sema::push_pack_id(out, p);
+                }
+            }
+        }
+    }
+
+    fn extend_map<K: Copy + Eq + std::hash::Hash>(
+        map: &mut FxHashMap<K, Vec<PackId>>,
+        key: K,
+        packs: &[PackId],
+    ) -> bool {
+        let entry = map.entry(key).or_default();
+        let before = entry.len();
+        for &p in packs {
+            Sema::push_pack_id(entry, p);
+        }
+        entry.len() > before
+    }
 }
 
 struct InstVerifyIndex {
     by_pattern: FxHashMap<DeclId, Vec<PatternOcc>>,
+    by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>>,
+    pack_pool: Vec<PackId>,
     live_spec_rows: FxHashSet<(WrittenRefId, DeclId)>,
     keyed_entries: FxHashSet<WrittenRefId>,
     miss_locs: FxHashSet<Loc>,
@@ -49,7 +115,7 @@ impl Sema<'_, '_> {
         }
 
         let index = self.build_inst_verify_index();
-        if index.by_pattern.is_empty() {
+        if index.by_pattern.is_empty() && index.by_lambda_proto_owner.is_empty() {
             return;
         }
 
@@ -59,46 +125,119 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn pattern_node_loc_and_packs(
+        &self,
+        owner: DeclId,
+        node: PatternNode,
+        range_lo: Loc,
+        owner_packs: &OwnerPackMap,
+        occ_packs: &mut Vec<PackId>,
+    ) -> Option<(Loc, bool)> {
+        let ast = &self.ast;
+        let sm = self.diags.sm();
+        occ_packs.clear();
+        match node {
+            PatternNode::Type(pat_ty, at) => {
+                if ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK) {
+                    self.collect_type_pack_ids(pat_ty, at, owner, occ_packs);
+                }
+                if let Some(tp) = owner_packs.types.get(&pat_ty.ty()) {
+                    for &p in tp {
+                        Self::push_pack_id(occ_packs, p);
+                    }
+                }
+                owner_packs.packs_at(sm, at, occ_packs);
+                Some((at, false))
+            }
+            PatternNode::Template(tn, at) => {
+                if ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK) {
+                    self.collect_template_name_pack_ids(tn, at, owner, occ_packs);
+                }
+                if let Some(tp) = owner_packs.templates.get(&tn) {
+                    for &p in tp {
+                        Self::push_pack_id(occ_packs, p);
+                    }
+                }
+                owner_packs.packs_at(sm, at, occ_packs);
+                Some((at, false))
+            }
+            PatternNode::Expr(e) => {
+                if ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK) {
+                    self.collect_expr_pack_ids(e, owner, occ_packs);
+                }
+                if let Some(ep) = owner_packs.exprs.get(&e) {
+                    for &p in ep {
+                        Self::push_pack_id(occ_packs, p);
+                    }
+                }
+                owner_packs.packs_at(sm, range_lo, occ_packs);
+                Some((range_lo, true))
+            }
+            // WP-4790's place tags alias an entry already reached through
+            // its own node.
+            PatternNode::Decl(_)
+            | PatternNode::Oper(_, _)
+            | PatternNode::DeclType(_)
+            | PatternNode::ExprType(_)
+            | PatternNode::ExprRow(_)
+            | PatternNode::Base(..)
+            | PatternNode::MemInit(..) => None,
+        }
+    }
+
     fn build_inst_verify_index(&self) -> InstVerifyIndex {
         let ast = &self.ast;
         let refs = &ast.written_refs;
         let mut by_pattern: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
+        let mut by_lambda_proto_owner: FxHashMap<DeclId, Vec<PatternOcc>> = FxHashMap::default();
+        let mut pack_pool: Vec<PackId> = Vec::new();
         let mut seen_entry: FxHashSet<(DeclId, WrittenRefId)> = FxHashSet::default();
+        let mut owner_maps: FxHashMap<DeclId, OwnerPackMap> = FxHashMap::default();
+        let mut occ_packs: Vec<PackId> = Vec::new();
 
         for (node, wid) in refs.pattern_nodes() {
-            let (at, unexpanded_pack, is_expr) = match node {
-                PatternNode::Type(pat_ty, at) => {
-                    (at, ast.types.qflags(pat_ty).contains(TypeFlags::UNEXPANDED_PACK), false)
-                }
-                PatternNode::Template(tn, at) => (
-                    at,
-                    ast.types.template_name_flags(tn).contains(TypeFlags::UNEXPANDED_PACK),
-                    false,
-                ),
-                PatternNode::Expr(e) => {
-                    let at = refs.get(wid).range.lo;
-                    let pack = ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK);
-                    (at, pack, true)
-                }
-                PatternNode::Decl(_) | PatternNode::Oper(_, _) => continue,
-            };
+            if !matches!(
+                node,
+                PatternNode::Type(..) | PatternNode::Template(..) | PatternNode::Expr(..)
+            ) {
+                continue;
+            }
             let r = refs.get(wid);
             if r.flags & REF_DEPENDENT == 0 {
                 continue;
             }
             let Some(enclosing) = r.enclosing else { continue };
-            let owner = refs.prototype_param_owner(enclosing).unwrap_or(enclosing);
+            let proto_owner = refs.prototype_param_owner(enclosing);
+            let owner = proto_owner.unwrap_or(enclosing);
             let okind = ast.decls.get(owner).kind();
             if !Self::is_verified_decl_kind(okind) {
                 continue;
             }
+            let owner_packs = owner_maps
+                .entry(owner)
+                .or_insert_with(|| self.collect_owner_pack_expansions(owner));
+            let Some((at, is_expr)) = self.pattern_node_loc_and_packs(
+                owner,
+                node,
+                r.range.lo,
+                owner_packs,
+                &mut occ_packs,
+            ) else {
+                continue;
+            };
             if seen_entry.insert((owner, wid)) {
-                by_pattern.entry(owner).or_default().push(PatternOcc {
-                    wid,
-                    at,
-                    unexpanded_pack,
-                    is_expr,
-                });
+                let pack_start = u32::try_from(pack_pool.len()).unwrap_or(u32::MAX);
+                let pack_len = u16::try_from(occ_packs.len()).unwrap_or(u16::MAX);
+                pack_pool.extend_from_slice(&occ_packs[..usize::from(pack_len)]);
+                let occ = PatternOcc { wid, at, pack_start, pack_len, is_expr };
+                if proto_owner.is_some()
+                    && okind == DeclKind::CXXMethod
+                    && self.lambda_of_call_op(owner).is_some()
+                {
+                    by_lambda_proto_owner.entry(owner).or_default().push(occ);
+                } else {
+                    by_pattern.entry(owner).or_default().push(occ);
+                }
             }
         }
 
@@ -127,7 +266,15 @@ impl Sema<'_, '_> {
             miss_by_spec.entry(ast.first(m.spec)).or_default().push(m.at);
         }
 
-        InstVerifyIndex { by_pattern, live_spec_rows, keyed_entries, miss_locs, miss_by_spec }
+        InstVerifyIndex {
+            by_pattern,
+            by_lambda_proto_owner,
+            pack_pool,
+            live_spec_rows,
+            keyed_entries,
+            miss_locs,
+            miss_by_spec,
+        }
     }
 
     const fn is_verified_decl_kind(kind: DeclKind) -> bool {
@@ -163,16 +310,15 @@ impl Sema<'_, '_> {
         let Some((pat, recorded_specs)) = self.written_pattern_and_specs_for(inst) else {
             return;
         };
-        let Some(entries) = index.by_pattern.get(&pat) else { return };
+        let direct_entries = index.by_pattern.get(&pat).map_or(&[][..], Vec::as_slice);
+        let lambda_proto_entries = self.lambda_proto_entries_for(pat, index);
+        if direct_entries.is_empty() && lambda_proto_entries.is_empty() {
+            return;
+        }
         if ast.decls.get(pat).has(DeclFlags::INVALID) {
             return;
         }
-        let inst_ty = ast
-            .decls
-            .typedef(inst)
-            .map(|td| td.underlying)
-            .or_else(|| ast.decls.written_decl_type(inst))
-            .or_else(|| decl.ty());
+        let inst_ty = self.decl_type_for_verify(inst);
         // Instantiation-dependent, not just dependent: a parameter of a
         // member function template of an instantiated class keeps the
         // member template's own parameters, and a C++11/14 `noexcept(U::v)`
@@ -199,16 +345,15 @@ impl Sema<'_, '_> {
             return;
         }
         let leading_locs = is_fn.then(|| self.templ.leading_type_locs.get(&pat)).flatten();
-        if is_fn && leading_locs.is_none() {
+        let lambda_ret_range = (pat_kind == DeclKind::CXXMethod
+            && !lambda_proto_entries.is_empty())
+        .then(|| self.lambda_trailing_ret_range(pat))
+        .flatten();
+        if is_fn && leading_locs.is_none() && lambda_ret_range.is_none() {
             return;
         }
 
-        let pat_ty_decl = ast
-            .decls
-            .typedef(pat)
-            .map(|td| td.underlying)
-            .or_else(|| ast.decls.written_decl_type(pat))
-            .or_else(|| ast.decls.get(pat).ty());
+        let pat_ty_decl = self.decl_type_for_verify(pat);
         let has_bit_width = ast.decls.field(pat).and_then(|f| f.bit_width).is_some();
         if !is_fn
             && !has_bit_width
@@ -217,45 +362,186 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let has_empty_pack = specs.iter().any(|&s| self.spec_has_empty_pack(s));
-        if has_empty_pack && pat_ty_decl.is_some_and(|t| self.type_has_pack_expansion(t)) {
-            return;
-        }
+        let empty_packs = self.collect_spec_empty_packs(&specs);
 
+        self.check_pattern_occs(
+            pat,
+            pat_kind,
+            is_fn,
+            leading_locs.map(Vec::as_slice),
+            lambda_ret_range,
+            &empty_packs,
+            direct_entries,
+            lambda_proto_entries,
+            &specs,
+            spec,
+            index,
+            reported,
+        );
+    }
+
+    fn decl_type_for_verify(&self, decl: DeclId) -> Option<QualType> {
+        self.ast
+            .decls
+            .typedef(decl)
+            .map(|td| td.underlying)
+            .or_else(|| self.ast.decls.written_decl_type(decl))
+            .or_else(|| self.ast.decls.get(decl).ty())
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "occurrence scan split from decl filter")]
+    fn check_pattern_occs(
+        &self,
+        pat: DeclId,
+        pat_kind: DeclKind,
+        is_fn: bool,
+        leading_locs: Option<&[Loc]>,
+        lambda_ret_range: Option<(Loc, Loc)>,
+        empty_packs: &FxHashSet<DeclId>,
+        direct_entries: &[PatternOcc],
+        lambda_proto_entries: &[PatternOcc],
+        specs: &[DeclId],
+        spec: DeclId,
+        index: &InstVerifyIndex,
+        reported: &mut FxHashSet<(WrittenRefId, DeclId)>,
+    ) {
         let init_start = self.decl_uninstantiated_tail_start(pat);
         let span_opt = self.templ.decl_type_spans.get(&pat).copied();
-        let begin_loc = ast.decls.cold.begin_loc.get(pat).copied();
-        let pat_loc = ast.decls.get(pat).loc();
+        let begin_loc = self.ast.decls.cold.begin_loc.get(pat).copied();
+        let pat_loc = self.ast.decls.get(pat).loc();
+        let param_begin = begin_loc
+            .or_else(|| (pat_kind == DeclKind::ParmVar && pat_loc.is_valid()).then_some(pat_loc));
         let pat_template = self.enclosing_template_decl(pat);
-        let refs = &ast.written_refs;
 
-        for &occ in entries {
-            if occ.unexpanded_pack && has_empty_pack {
-                continue;
-            }
-            if let Some(locs) = leading_locs {
-                if occ.is_expr || !locs.contains(&occ.at) {
+        // Function declarations without `leading_locs` (e.g. lambda call
+        // operators entered only for `lambda_ret_range`) must not scan
+        // `direct_entries`: `entry_in_declared_type` has no declared-type span
+        // for them and would treat body occurrences (such as discarded
+        // `if constexpr` branches) as declared-type occurrences.
+        if !is_fn || leading_locs.is_some() {
+            for &occ in direct_entries {
+                if Self::occ_has_empty_pack(occ, index, empty_packs) {
                     continue;
                 }
-            } else if !self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start) {
-                continue;
-            }
-            if specs.iter().any(|&s| index.live_spec_rows.contains(&(occ.wid, s)))
-                || index.keyed_entries.contains(&occ.wid)
-            {
-                continue;
-            }
-            let r = refs.get(occ.wid);
-            if index.miss_locs.contains(&r.range.lo)
-                || index.miss_locs.contains(&occ.at)
-                || self.miss_covers_decl(&index.miss_by_spec, &specs, pat_template, ast.tu, pat_loc)
-            {
-                continue;
-            }
-            if reported.insert((occ.wid, spec)) {
-                self.emit_missing_occ_fault(occ.wid, pat);
+                let in_scope = if let Some(locs) = leading_locs {
+                    !occ.is_expr && locs.contains(&occ.at)
+                } else {
+                    self.entry_in_declared_type(pat, occ.at, begin_loc, span_opt, init_start)
+                };
+                if in_scope {
+                    self.check_verified_occ(
+                        occ,
+                        pat,
+                        pat_loc,
+                        pat_template,
+                        specs,
+                        spec,
+                        index,
+                        reported,
+                    );
+                }
             }
         }
+        for &occ in lambda_proto_entries {
+            if Self::occ_has_empty_pack(occ, index, empty_packs) {
+                continue;
+            }
+            let in_scope = if let Some((arrow, ret_end)) = lambda_ret_range {
+                let sm = self.diags.sm();
+                !token_cmp(sm, occ.at, arrow).is_lt() && token_cmp(sm, occ.at, ret_end).is_lt()
+            } else {
+                !is_fn
+                    && self.entry_in_declared_type(pat, occ.at, param_begin, span_opt, init_start)
+            };
+            if in_scope {
+                self.check_verified_occ(
+                    occ,
+                    pat,
+                    pat_loc,
+                    pat_template,
+                    specs,
+                    spec,
+                    index,
+                    reported,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "shared occurrence check helper")]
+    fn check_verified_occ(
+        &self,
+        occ: PatternOcc,
+        pat: DeclId,
+        pat_loc: Loc,
+        pat_template: Option<DeclId>,
+        specs: &[DeclId],
+        spec: DeclId,
+        index: &InstVerifyIndex,
+        reported: &mut FxHashSet<(WrittenRefId, DeclId)>,
+    ) {
+        if specs.iter().any(|&s| index.live_spec_rows.contains(&(occ.wid, s)))
+            || index.keyed_entries.contains(&occ.wid)
+        {
+            return;
+        }
+        let r = self.ast.written_refs.get(occ.wid);
+        if index.miss_locs.contains(&r.range.lo)
+            || index.miss_locs.contains(&occ.at)
+            || self.miss_covers_decl(&index.miss_by_spec, specs, pat_template, self.ast.tu, pat_loc)
+        {
+            return;
+        }
+        if reported.insert((occ.wid, spec)) {
+            self.emit_missing_occ_fault(occ.wid, pat);
+        }
+    }
+
+    fn lambda_proto_entries_for<'a>(
+        &self,
+        pat: DeclId,
+        index: &'a InstVerifyIndex,
+    ) -> &'a [PatternOcc] {
+        if index.by_lambda_proto_owner.is_empty() {
+            return &[];
+        }
+        let decl = self.ast.decls.get(pat);
+        let call_op = match decl.kind() {
+            DeclKind::ParmVar => decl.ctx(),
+            DeclKind::CXXMethod => Some(pat),
+            _ => None,
+        };
+        call_op.and_then(|op| index.by_lambda_proto_owner.get(&op)).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Source range `[arrow, end)` of a lambda call operator's trailing
+    /// return type, ending before any trailing `requires`-clause
+    /// ([temp.constr.decl]), contract specifier (`pre`/`post`), or body
+    /// (`[expr.prim.lambda.general]/1`). Those trailing clauses are not
+    /// substituted when the closure is formed, so prototype parameters written
+    /// inside them must not be verified as trailing-return occurrences.
+    fn lambda_trailing_ret_range(&self, pat: DeclId) -> Option<(Loc, Loc)> {
+        let arrow = *self.templ.trailing_arrow.get(&pat)?;
+        let body = self.ast.decls.function(pat)?.body?;
+        let mut end = self.ast.stmts.get(body).loc();
+        if !arrow.is_valid() || !end.is_valid() {
+            return None;
+        }
+        let sm = self.diags.sm();
+        let mut clamp = |loc: Loc| {
+            if loc.is_valid() && token_cmp(sm, loc, end).is_lt() {
+                end = loc;
+            }
+        };
+        if let Some(&req) = self.ast.templates.trailing_requires.get(pat) {
+            clamp(self.ast.begin_loc(req));
+        }
+        if let Some(&contracts) = self.ast.decls.cold.contracts.get(pat) {
+            for stmt in self.ast.lists.iter::<StmtId>(contracts) {
+                clamp(self.ast.stmts.get(stmt).loc());
+            }
+        }
+        token_cmp(sm, arrow, end).is_lt().then_some((arrow, end))
     }
 
     fn is_unverified_spec(&self, s: DeclId) -> bool {
@@ -385,7 +671,9 @@ impl Sema<'_, '_> {
                 .then(|| ast.first(ctx));
                 return Some((ast.first(inst), enclosing_class));
             }
-            return Some((ast.first(ctx), Some(ast.first(inst))));
+            if !(kind == DeclKind::CXXMethod && self.lambda_of_call_op(inst).is_some()) {
+                return Some((ast.first(ctx), Some(ast.first(inst))));
+            }
         }
         if kind == DeclKind::ParmVar {
             if !ast.decls.get(ctx).kind().is_function() {
@@ -405,7 +693,11 @@ impl Sema<'_, '_> {
             let parent = ast.decls.get(ctx).ctx()?;
             return Some((ast.first(parent), Some(ast.first(ctx))));
         }
-        let mut cur = ctx;
+        let mut cur = if kind == DeclKind::CXXMethod && self.lambda_of_call_op(inst).is_some() {
+            inst
+        } else {
+            ctx
+        };
         let mut first_record = None;
         let mut via_unnamed = false;
         for _ in 0..32 {
@@ -511,74 +803,803 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn type_has_pack_expansion(&self, ty: QualType) -> bool {
-        let mut stack = vec![ty.ty()];
-        let mut seen = FxHashSet::default();
-        while let Some(t) = stack.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            match self.ast.types.view(t) {
-                TypeView::PackExpansion { .. } => return true,
-                TypeView::Pointer(p)
-                | TypeView::LValueRef(p)
-                | TypeView::RValueRef(p)
-                | TypeView::Paren(p)
-                | TypeView::Atomic(p)
-                | TypeView::Attributed { equivalent: p, .. } => stack.push(p.ty()),
-                TypeView::MemberPointer { pointee, class } => {
-                    stack.push(pointee.ty());
-                    stack.push(class);
-                }
-                TypeView::ConstantArray(a) => stack.push(a.elem.ty()),
-                TypeView::IncompleteArray(elem)
-                | TypeView::DependentSizedArray { elem, .. }
-                | TypeView::VariableArray { elem, .. } => stack.push(elem.ty()),
-                TypeView::Function(p) => {
-                    stack.push(p.ret().ty());
-                    for &pt in self.ast.types.params(&p) {
-                        stack.push(pt.ty());
-                    }
-                }
-                TypeView::TemplateSpecialization { args, .. }
-                | TypeView::DependentTemplateSpecialization { args, .. } => {
-                    for &a in self.ast.types.args(args) {
-                        match a.view() {
-                            ArgView::Type(q) => stack.push(q.ty()),
-                            ArgView::Pack(p) => {
-                                for &pa in self.ast.types.args(p) {
-                                    if let ArgView::Type(q) = pa.view() {
-                                        stack.push(q.ty());
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
+    fn push_pack_id(out: &mut Vec<PackId>, id: PackId) {
+        if !out.contains(&id) {
+            out.push(id);
         }
-        false
     }
 
-    fn spec_has_empty_pack(&self, spec: DeclId) -> bool {
-        let mut cur = Some(spec);
-        for _ in 0..16 {
-            let Some(d) = cur else { break };
-            if let Some((_, info)) = self.ast.spec_info(d)
-                && self.ast.types.args(info.args).iter().any(|&a| {
-                    matches!(
-                        a.view(),
-                        ArgView::Pack(p) if self.ast.types.args(p).is_empty()
-                    )
-                })
+    fn canonical_written_parm(&self, d: DeclId) -> DeclId {
+        let wd = WrittenRefs::subst_written_decl(&self.ast, d);
+        self.ast.first(wd)
+    }
+
+    /// Resolves a `(depth, index)` template parameter within the enclosing
+    /// written template parameter lists of `ctx_decl` to its written
+    /// template parameter `DeclId`.
+    fn resolve_written_pack_parm(
+        &self,
+        ctx_decl: DeclId,
+        depth: u16,
+        index: u16,
+    ) -> Option<DeclId> {
+        let mut cur = Some(ctx_decl);
+        let idx = usize::from(index);
+        for _ in 0..32 {
+            let d = cur?;
+            if let Some((_, p)) = self.ast.partial_spec_info(d) {
+                let pl = self.ast.templates.param_list(p.params);
+                if pl.depth == depth
+                    && let Some(parm) = self.ast.lists.at::<DeclId>(pl.params, idx)
+                {
+                    return Some(self.canonical_written_parm(parm));
+                }
+            }
+            if let Some(t) = self.ast.described_template(d)
+                && let Some(tinfo) = self.ast.template_info(t)
             {
-                return true;
+                let pl = self.ast.templates.param_list(tinfo.params);
+                if pl.depth == depth
+                    && let Some(parm) = self.ast.lists.at::<DeclId>(pl.params, idx)
+                {
+                    return Some(self.canonical_written_parm(parm));
+                }
+            }
+            if let Some(tinfo) = self.ast.template_info(d) {
+                let pl = self.ast.templates.param_list(tinfo.params);
+                if pl.depth == depth
+                    && let Some(parm) = self.ast.lists.at::<DeclId>(pl.params, idx)
+                {
+                    return Some(self.canonical_written_parm(parm));
+                }
             }
             cur = self.ast.decls.get(d).ctx();
         }
-        false
+        None
+    }
+
+    fn resolve_pack_hits(
+        &self,
+        col: &PackCollector,
+        ctx_decl: DeclId,
+        out: &mut Vec<PackId>,
+        depth: u32,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        for hit in &col.hits {
+            match *hit {
+                PackHit::TemplateParm { depth: pd, index, decl, .. } => {
+                    let resolved = match decl {
+                        Some(d) => Some(self.canonical_written_parm(d)),
+                        None => self.resolve_written_pack_parm(ctx_decl, pd, index),
+                    };
+                    if let Some(parm) = resolved {
+                        Self::push_pack_id(out, PackId::TemplateParm(parm));
+                    }
+                }
+                PackHit::KeptOuter { len: 0, .. } => {
+                    Self::push_pack_id(out, PackId::SubstEmpty);
+                }
+                PackHit::KeptOuter { .. } => {}
+                PackHit::LocalPack { decl, loc } => {
+                    if let Some(ty) = self.ast.decls.get(decl).ty()
+                        && let TypeView::PackExpansion { pattern, .. } =
+                            self.ast.types.view(ty.ty())
+                    {
+                        let mut sub = PackCollector::default();
+                        self.collect_type_packs(pattern, loc, &mut sub, 0);
+                        self.resolve_pack_hits(&sub, decl, out, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_type_pack_ids(
+        &self,
+        ty: QualType,
+        loc: Loc,
+        ctx_decl: DeclId,
+        out: &mut Vec<PackId>,
+    ) {
+        let mut col = PackCollector::default();
+        self.collect_type_packs(ty, loc, &mut col, 0);
+        self.resolve_pack_hits(&col, ctx_decl, out, 0);
+    }
+
+    fn collect_template_name_pack_ids(
+        &self,
+        tn: TemplateNameId,
+        loc: Loc,
+        ctx_decl: DeclId,
+        out: &mut Vec<PackId>,
+    ) {
+        let mut col = PackCollector::default();
+        self.collect_template_name_packs(tn, loc, &mut col, 0);
+        self.resolve_pack_hits(&col, ctx_decl, out, 0);
+    }
+
+    fn collect_expr_pack_ids(&self, e: ExprId, ctx_decl: DeclId, out: &mut Vec<PackId>) {
+        let mut col = PackCollector::default();
+        self.collect_expr_packs(e, &mut col, 0);
+        self.resolve_pack_hits(&col, ctx_decl, out, 0);
+    }
+
+    fn packs_has_empty(packs: &[PackId], empty_packs: &FxHashSet<DeclId>) -> bool {
+        packs.iter().any(|&p| match p {
+            PackId::TemplateParm(decl) => empty_packs.contains(&decl),
+            PackId::SubstEmpty => true,
+        })
+    }
+
+    fn occ_has_empty_pack(
+        occ: PatternOcc,
+        index: &InstVerifyIndex,
+        empty_packs: &FxHashSet<DeclId>,
+    ) -> bool {
+        if occ.pack_len == 0 {
+            return false;
+        }
+        let start = occ.pack_start as usize;
+        let end = start + usize::from(occ.pack_len);
+        Self::packs_has_empty(&index.pack_pool[start..end], empty_packs)
+    }
+
+    fn union_packs(base: &[PackId], extra: &[PackId]) -> Vec<PackId> {
+        let mut out = base.to_vec();
+        for &p in extra {
+            Self::push_pack_id(&mut out, p);
+        }
+        out
+    }
+
+    /// Maps every type, template name, expression, and source range lying
+    /// inside a `TypeView::PackExpansion`, `PackExpansionExpr`, or
+    /// `CXXFoldExpr`'s pack-bearing operand within written pattern declaration
+    /// `owner`'s declared type (or bit-width) to the specific written parameter
+    /// packs expanded by that expansion.
+    ///
+    /// Scanning only written pattern declarations prevents instantiated
+    /// member templates (whose parameters are renumbered) from colliding with
+    /// enclosing packs or leaking another instantiation's substituted packs.
+    fn collect_owner_pack_expansions(&self, owner: DeclId) -> OwnerPackMap {
+        let mut map = OwnerPackMap::default();
+        let kind = self.ast.decls.get(owner).kind();
+        let is_fn =
+            matches!(kind, DeclKind::Function | DeclKind::CXXMethod | DeclKind::CXXConversion);
+        let is_lambda_op = kind == DeclKind::CXXMethod && self.lambda_of_call_op(owner).is_some();
+
+        let primary_ty = self.decl_type_for_verify(owner);
+        let alt_ty = self.ast.decls.get(owner).ty().filter(|&t| Some(t) != primary_ty);
+        for ty in primary_ty.into_iter().chain(alt_ty) {
+            if is_fn && !is_lambda_op {
+                if let TypeView::Function(p) = self.ast.types.view(ty.ty()) {
+                    self.walk_owner_type(owner, p.ret(), &[], &mut map, 0);
+                } else {
+                    self.walk_owner_type(owner, ty, &[], &mut map, 0);
+                }
+            } else {
+                self.walk_owner_type(owner, ty, &[], &mut map, 0);
+            }
+        }
+        if is_lambda_op && let Some(f) = self.ast.decls.function(owner) {
+            let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(f.params).collect();
+            for p in params {
+                if let Some(pty) = self.decl_type_for_verify(p) {
+                    self.walk_owner_type(owner, pty, &[], &mut map, 0);
+                }
+            }
+        }
+        if let Some(bw) = self.ast.decls.field(owner).and_then(|f| f.bit_width) {
+            self.walk_owner_expr(owner, bw, &[], &mut map, 0);
+        }
+        map
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn walk_owner_type(
+        &self,
+        owner: DeclId,
+        q: QualType,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        if depth > MAX_PACK_WALK_DEPTH {
+            return;
+        }
+        let tid = q.ty();
+        if active.is_empty() {
+            if !map.outer_seen_types.insert(tid) {
+                return;
+            }
+        } else if !OwnerPackMap::extend_map(&mut map.types, tid, active) {
+            return;
+        }
+        let t = &self.ast.types;
+        let d = depth + 1;
+        match t.view(tid) {
+            TypeView::Invalid
+            | TypeView::Builtin(_)
+            | TypeView::UnresolvedUsing(_)
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::CanonTemplateTypeParm { .. }
+            | TypeView::SubstTemplateTypeParmPack { .. }
+            | TypeView::Typedef { .. }
+            | TypeView::Using { .. }
+            | TypeView::InjectedClassName { .. }
+            | TypeView::Splice { .. } => {}
+            TypeView::PackExpansion { pattern, .. } => {
+                let mut added = Vec::new();
+                self.collect_type_pack_ids(pattern, Loc::INVALID, owner, &mut added);
+                let combined = Self::union_packs(active, &added);
+                self.walk_owner_type(owner, pattern, &combined, map, d);
+            }
+            TypeView::SubstTemplateTypeParm { replacement, .. } => {
+                self.walk_owner_type(owner, replacement, active, map, d);
+            }
+            TypeView::Pointer(x)
+            | TypeView::LValueRef(x)
+            | TypeView::RValueRef(x)
+            | TypeView::IncompleteArray(x)
+            | TypeView::Paren(x)
+            | TypeView::Complex(x)
+            | TypeView::Atomic(x)
+            | TypeView::ExtQual { base: x, .. }
+            | TypeView::Decayed { original: x, .. }
+            | TypeView::UnaryTransform { base: x, .. } => {
+                self.walk_owner_type(owner, x, active, map, d);
+            }
+            TypeView::Attributed { modified, equivalent, .. } => {
+                self.walk_owner_type(owner, modified, active, map, d);
+                if equivalent != modified {
+                    self.walk_owner_type(owner, equivalent, active, map, d);
+                }
+            }
+            TypeView::QualifiedArray { base, .. } => {
+                self.walk_owner_type(owner, QualType::unqual(base), active, map, d);
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                if let Some(n) = nns {
+                    self.walk_owner_nns(owner, n, active, map, d);
+                }
+                self.walk_owner_type(owner, named, active, map, d);
+            }
+            TypeView::BitInt { width_expr, .. } => {
+                if let Some(e) = width_expr {
+                    self.walk_owner_expr(owner, e, active, map, d);
+                }
+            }
+            TypeView::DependentBitInt { width, .. } => {
+                self.walk_owner_operand(owner, width, active, map, d);
+            }
+            TypeView::Vector { elem, size_expr, .. } => {
+                self.walk_owner_type(owner, elem, active, map, d);
+                if let Some(e) = size_expr {
+                    self.walk_owner_expr(owner, e, active, map, d);
+                }
+            }
+            TypeView::ConstantArray(a) => {
+                self.walk_owner_type(owner, a.elem, active, map, d);
+                if let Some(size) = t.inst_bound(&a) {
+                    self.walk_owner_expr(owner, size, active, map, d);
+                }
+            }
+            TypeView::VariableArray { elem, size } => {
+                self.walk_owner_type(owner, elem, active, map, d);
+                self.walk_owner_expr(owner, size, active, map, d);
+            }
+            TypeView::DependentSizedArray { elem, size }
+            | TypeView::DependentVector { elem, size, .. }
+            | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
+                self.walk_owner_type(owner, elem, active, map, d);
+                self.walk_owner_operand(owner, size, active, map, d);
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.walk_owner_type(owner, QualType::unqual(class), active, map, d);
+                self.walk_owner_type(owner, pointee, active, map, d);
+            }
+            TypeView::Function(p) => {
+                self.walk_owner_type(owner, p.ret(), active, map, d);
+                for &x in t.params(&p) {
+                    self.walk_owner_type(owner, x, active, map, d);
+                }
+                match t.exc_spec(&p) {
+                    ExcSpec::NoexceptExpr { expr, .. } => {
+                        self.walk_owner_expr(owner, expr, active, map, d);
+                    }
+                    ExcSpec::DependentNoexcept(pr) => {
+                        self.walk_owner_operand(owner, ExprOperand::Profile(pr), active, map, d);
+                    }
+                    ExcSpec::Dynamic(l) => {
+                        for &x in t.type_list_types(l) {
+                            self.walk_owner_type(owner, x, active, map, d);
+                        }
+                    }
+                    ExcSpec::None
+                    | ExcSpec::Nothrow
+                    | ExcSpec::NothrowAttr
+                    | ExcSpec::DynamicNone
+                    | ExcSpec::BasicNoexcept
+                    | ExcSpec::Deferred(_) => {}
+                }
+            }
+            TypeView::DependentName { nns, .. } => {
+                self.walk_owner_nns(owner, nns, active, map, d);
+            }
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                self.walk_owner_template_name(owner, name, active, map, d);
+                self.walk_owner_arg_list(owner, args, active, map, d);
+            }
+            TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                self.walk_owner_nns(owner, nns, active, map, d);
+                self.walk_owner_arg_list(owner, args, active, map, d);
+            }
+            TypeView::PackIndexing { pattern, index, selected } => {
+                self.walk_owner_type(owner, pattern, active, map, d);
+                self.walk_owner_operand(owner, index, active, map, d);
+                if let Some(s) = selected {
+                    self.walk_owner_type(owner, s, active, map, d);
+                }
+            }
+            TypeView::Decltype { expr, .. } => {
+                self.walk_owner_expr(owner, expr, active, map, d);
+            }
+            TypeView::DependentDecltype(pr) => {
+                self.walk_owner_operand(owner, ExprOperand::Profile(pr), active, map, d);
+            }
+            TypeView::TypeOf { operand, .. } => match operand {
+                TypeOfOperand::Expr(e) => self.walk_owner_expr(owner, e, active, map, d),
+                TypeOfOperand::Type(x) => self.walk_owner_type(owner, x, active, map, d),
+                TypeOfOperand::Profile(pr) => {
+                    self.walk_owner_operand(owner, ExprOperand::Profile(pr), active, map, d);
+                }
+            },
+            TypeView::Auto { deduced, args, .. } => {
+                if let Some(x) = deduced {
+                    self.walk_owner_type(owner, x, active, map, d);
+                }
+                if let Some(l) = args {
+                    self.walk_owner_arg_list(owner, l, active, map, d);
+                }
+            }
+            TypeView::DeducedTemplateSpecialization { name, deduced } => {
+                self.walk_owner_template_name(owner, name, active, map, d);
+                if let Some(x) = deduced {
+                    self.walk_owner_type(owner, x, active, map, d);
+                }
+            }
+        }
+    }
+
+    fn walk_owner_operand(
+        &self,
+        owner: DeclId,
+        op: ExprOperand,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        match op {
+            ExprOperand::Expr(e) => self.walk_owner_expr(owner, e, active, map, depth),
+            ExprOperand::Profile(pr) => {
+                if let Some(e) = self.ast.types.profile_expr(pr) {
+                    self.walk_owner_expr(owner, e, active, map, depth);
+                }
+            }
+        }
+    }
+
+    fn walk_owner_template_name(
+        &self,
+        owner: DeclId,
+        tn: TemplateNameId,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        if depth > MAX_PACK_WALK_DEPTH {
+            return;
+        }
+        if !active.is_empty() && !OwnerPackMap::extend_map(&mut map.templates, tn, active) {
+            return;
+        }
+        let d = depth + 1;
+        match self.ast.types.template_name_view(tn) {
+            TemplateName::Qualified { nns, underlying, .. } => {
+                self.walk_owner_nns(owner, nns, active, map, d);
+                self.walk_owner_template_name(owner, underlying, active, map, d);
+            }
+            TemplateName::DependentIdentifier { nns, .. }
+            | TemplateName::DependentOperator { nns, .. } => {
+                self.walk_owner_nns(owner, nns, active, map, d);
+            }
+            TemplateName::SubstTemplateTemplateParm { replacement, .. } => {
+                self.walk_owner_template_name(owner, replacement, active, map, d);
+            }
+            TemplateName::Using { underlying, .. } => {
+                self.walk_owner_template_name(owner, underlying, active, map, d);
+            }
+            TemplateName::Template(_)
+            | TemplateName::TemplateTemplateParm { .. }
+            | TemplateName::CanonTemplateTemplateParm { .. }
+            | TemplateName::SubstTemplateTemplateParmPack { .. }
+            | TemplateName::Overloaded(_)
+            | TemplateName::Splice { .. }
+            | TemplateName::SpliceProfile(_) => {}
+        }
+    }
+
+    fn walk_owner_arg_list(
+        &self,
+        owner: DeclId,
+        l: ArgListId,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        for &a in self.ast.types.args(l) {
+            self.walk_owner_arg(owner, a, active, map, depth);
+        }
+    }
+
+    fn walk_owner_arg(
+        &self,
+        owner: DeclId,
+        a: TemplateArg,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        if depth > MAX_PACK_WALK_DEPTH {
+            return;
+        }
+        let d = depth + 1;
+        match a.view() {
+            ArgView::Null | ArgView::Value { .. } => {}
+            ArgView::Type(q) => self.walk_owner_type(owner, q, active, map, d),
+            ArgView::Template(tn) => self.walk_owner_template_name(owner, tn, active, map, d),
+            ArgView::TemplateExpansion { name, .. } => {
+                self.walk_owner_template_name(owner, name, active, map, d);
+            }
+            ArgView::Expr { expr, .. } => self.walk_owner_expr(owner, expr, active, map, d),
+            ArgView::Profile(pr) => {
+                self.walk_owner_operand(owner, ExprOperand::Profile(pr), active, map, d);
+            }
+            ArgView::Pack(l) => self.walk_owner_arg_list(owner, l, active, map, d),
+        }
+    }
+
+    fn walk_owner_nns(
+        &self,
+        owner: DeclId,
+        n: NnsId,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        if depth > MAX_PACK_WALK_DEPTH {
+            return;
+        }
+        let d = depth + 1;
+        match self.ast.types.nns_view(n) {
+            Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. } => {}
+            Nns::Type { prefix, ty, .. } => {
+                if let Some(p) = prefix {
+                    self.walk_owner_nns(owner, p, active, map, d);
+                }
+                self.walk_owner_type(owner, ty, active, map, d);
+            }
+            Nns::Identifier { prefix, .. } => {
+                if let Some(p) = prefix {
+                    self.walk_owner_nns(owner, p, active, map, d);
+                }
+            }
+            Nns::Splice(e) => self.walk_owner_expr(owner, e, active, map, d),
+        }
+    }
+
+    fn walk_owner_name(
+        &self,
+        owner: DeclId,
+        name: DeclName,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        match self.ast.names.view(name) {
+            DeclNameView::Conversion(t) => self.walk_owner_type(owner, t, active, map, depth + 1),
+            DeclNameView::Constructor(t) | DeclNameView::Destructor(t) => {
+                self.walk_owner_type(owner, QualType::unqual(t), active, map, depth + 1);
+            }
+            DeclNameView::Empty
+            | DeclNameView::Identifier(_)
+            | DeclNameView::Operator(_)
+            | DeclNameView::LiteralOperator(_)
+            | DeclNameView::DeductionGuide(_) => {}
+        }
+    }
+
+    fn push_expr_pack_range(&self, root: ExprId, packs: &[PackId], map: &mut OwnerPackMap) {
+        let sm = self.diags.sm();
+        let lo = self.ast.begin_loc(root);
+        let hi = self.ast.end_loc(root);
+        if lo.is_valid() && hi.is_valid() && !token_cmp(sm, hi, lo).is_lt() {
+            map.ranges.push(PackRange { lo, hi, packs: packs.to_vec() });
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn walk_owner_expr(
+        &self,
+        owner: DeclId,
+        e: ExprId,
+        active: &[PackId],
+        map: &mut OwnerPackMap,
+        depth: u32,
+    ) {
+        if depth > MAX_PACK_WALK_DEPTH {
+            return;
+        }
+        if active.is_empty() {
+            if !map.outer_seen_exprs.insert(e) {
+                return;
+            }
+        } else if !OwnerPackMap::extend_map(&mut map.exprs, e, active) {
+            return;
+        }
+        let ex = &self.ast.exprs;
+        let n = ex.get(e);
+        let d = depth + 1;
+        match n.kind() {
+            ExprKind::PackExpansionExpr => {
+                if let Some(pat) = ex.first_child(e, &self.ast.lists) {
+                    let mut added = Vec::new();
+                    self.collect_expr_pack_ids(pat, owner, &mut added);
+                    let combined = Self::union_packs(active, &added);
+                    if !combined.is_empty() {
+                        self.push_expr_pack_range(pat, &combined, map);
+                    }
+                    self.walk_owner_expr(owner, pat, &combined, map, d);
+                }
+                return;
+            }
+            ExprKind::CXXFoldExpr => {
+                let mut ops = Vec::new();
+                ex.children_into(e, &self.ast.lists, &mut ops);
+                for &op in &ops {
+                    let is_pack_op =
+                        ops.len() == 1 || ex.get(op).deps().contains(ExprDeps::UNEXPANDED_PACK);
+                    if is_pack_op {
+                        let mut added = Vec::new();
+                        self.collect_expr_pack_ids(op, owner, &mut added);
+                        let combined = Self::union_packs(active, &added);
+                        if !combined.is_empty() {
+                            self.push_expr_pack_range(op, &combined, map);
+                        }
+                        self.walk_owner_expr(owner, op, &combined, map, d);
+                    } else {
+                        self.walk_owner_expr(owner, op, active, map, d);
+                    }
+                }
+                return;
+            }
+            ExprKind::ConceptSpecializationExpr => {
+                if let Some(args) = ArgListId::from_raw(n.b()) {
+                    self.walk_owner_arg_list(owner, args, active, map, d);
+                }
+            }
+            ExprKind::DependentScopeDeclRefExpr => {
+                if let Some(q) = NnsId::from_raw(n.a()) {
+                    self.walk_owner_nns(owner, q, active, map, d);
+                }
+                if ex.conv_written_type(e).is_none() {
+                    self.walk_owner_name(
+                        owner,
+                        self.ast.dependent_scope_ref_name(e),
+                        active,
+                        map,
+                        d,
+                    );
+                }
+            }
+            ExprKind::CXXDependentScopeMemberExpr => {
+                if ex.conv_written_type(e).is_none() {
+                    self.walk_owner_name(owner, self.ast.dependent_member_name(e), active, map, d);
+                }
+            }
+            ExprKind::CXXPseudoDestructorExpr => {
+                self.walk_owner_type(owner, ex.pseudo_destructor(e).2, active, map, d);
+            }
+            ExprKind::CXXNewExpr => {
+                self.walk_owner_type(owner, ex.new_extra(e).allocated_ty, active, map, d);
+            }
+            ExprKind::CXXTypeidExpr => {
+                if let TypeidOperand::Type(t) = ex.typeid_operand(e) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                }
+            }
+            ExprKind::UnaryExprOrTypeTraitExpr => {
+                if let Some(t) = ex.trait_type_arg(e) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                }
+            }
+            ExprKind::TypeTraitExpr => {
+                for t in self.ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                }
+            }
+            ExprKind::ArrayTypeTraitExpr => {
+                self.walk_owner_type(owner, ex.array_trait_type(e), active, map, d);
+                if let Some(dim) = ex.array_trait(e).dim {
+                    self.walk_owner_expr(owner, dim, active, map, d);
+                }
+            }
+            ExprKind::OffsetOfExpr => {
+                if let Some((t, comps)) = ex.offsetof_pattern(e) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                    for c in comps {
+                        if let OffsetofComponent::Index { index, .. } = *c {
+                            self.walk_owner_expr(owner, index, active, map, d);
+                        }
+                    }
+                }
+            }
+            ExprKind::VAArgExpr => {
+                self.walk_owner_type(owner, ex.va_arg(e).1, active, map, d);
+            }
+            ExprKind::GenericSelectionExpr => {
+                let lists = &self.ast.lists;
+                if let GenericControl::Type(t, _) = ex.generic_control(e, lists) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                }
+                for a in ex.generic_assocs(e, lists) {
+                    if let Some(t) = a.ty {
+                        self.walk_owner_type(owner, t, active, map, d);
+                    }
+                }
+            }
+            ExprKind::CXXReflectExpr => match ex.reflect_operand(e) {
+                Reflectee::Type(t) => self.walk_owner_type(owner, t, active, map, d),
+                Reflectee::Template(tn) => {
+                    self.walk_owner_template_name(owner, tn, active, map, d);
+                }
+                _ => {}
+            },
+            ExprKind::RequiresExpr => {
+                if let Some(rq) = self.ast.requires_of(e) {
+                    for p in self.ast.lists.iter::<DeclId>(rq.params) {
+                        if let Some(t) = self.ast.decls.get(p).ty() {
+                            self.walk_owner_type(owner, t, active, map, d);
+                        }
+                    }
+                    for r in self.ast.templates.requirements(rq) {
+                        match *r {
+                            Requirement::Simple(x) | Requirement::Nested(x) => {
+                                self.walk_owner_expr(owner, x, active, map, d);
+                            }
+                            Requirement::Compound { expr, constraint, .. } => {
+                                self.walk_owner_expr(owner, expr, active, map, d);
+                                if let Some(c) = constraint {
+                                    self.walk_owner_expr(owner, c, active, map, d);
+                                }
+                            }
+                            Requirement::Type(t, _) => {
+                                self.walk_owner_type(owner, t, active, map, d);
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            k if k.is_cast() => {
+                if let Some(t) = ex.cast_written_type(e) {
+                    self.walk_owner_type(owner, t, active, map, d);
+                }
+            }
+            ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXUnresolvedConstructExpr
+            | ExprKind::CompoundLiteralExpr
+            | ExprKind::CXXScalarValueInitExpr => {
+                self.walk_owner_type(owner, n.ty(), active, map, d);
+            }
+            _ => {}
+        }
+        if let Some(t) = ex.conv_written_type(e) {
+            self.walk_owner_type(owner, t, active, map, d);
+        }
+        if let Some(&l) = self.ast.templates.expr_targs.get(e) {
+            self.walk_owner_arg_list(owner, l, active, map, d);
+        }
+        if let Some(&q) = self.ast.templates.expr_nns.get(e) {
+            self.walk_owner_nns(owner, q, active, map, d);
+        }
+        for k in ex.children(e, &self.ast.lists) {
+            self.walk_owner_expr(owner, k, active, map, d);
+        }
+    }
+
+    /// Collects the written template parameter lists of the template or
+    /// partial specialization instantiated by `info` (across all of its
+    /// redeclarations so forward-declared and defined patterns match).
+    fn spec_written_param_lists(&self, info: &SpecInfo) -> Vec<TemplateParamListId> {
+        let mut lists = Vec::new();
+        let push_unique = |lists: &mut Vec<TemplateParamListId>, pl: TemplateParamListId| {
+            if !lists.contains(&pl) {
+                lists.push(pl);
+            }
+        };
+        if info.from_args.is_some() {
+            let written_from = WrittenRefs::subst_written_decl(&self.ast, info.from);
+            for rd in self.ast.redecls_of(written_from) {
+                if let Some((_, p)) = self.ast.partial_spec_info(rd) {
+                    push_unique(&mut lists, p.params);
+                }
+            }
+            if !lists.is_empty() {
+                return lists;
+            }
+        }
+        let mut written_tmpl = WrittenRefs::subst_written_decl(&self.ast, info.template);
+        if let Some(tinfo) = self.ast.template_info(written_tmpl)
+            && let Some(pat) = tinfo.pattern
+            && let Some((wpat, _)) = self.written_pattern_and_specs_for(pat)
+            && let Some(wtmpl) = self.ast.described_template(wpat)
+        {
+            written_tmpl = wtmpl;
+        }
+        if let Some(tinfo) = self.ast.template_info(written_tmpl) {
+            push_unique(&mut lists, tinfo.params);
+            if let Some(pat) = tinfo.pattern {
+                for rd in self.ast.redecls_of(pat) {
+                    if let Some(rt) = self.ast.described_template(rd)
+                        && let Some(rtinfo) = self.ast.template_info(rt)
+                    {
+                        push_unique(&mut lists, rtinfo.params);
+                    }
+                }
+            }
+        }
+        lists
+    }
+
+    fn collect_spec_empty_packs(&self, specs: &[DeclId]) -> FxHashSet<DeclId> {
+        let mut empty = FxHashSet::default();
+        for &spec in specs {
+            let mut cur = Some(spec);
+            for _ in 0..16 {
+                let Some(d) = cur else { break };
+                if let Some((_, info)) = self.ast.spec_info(d) {
+                    let args = info.from_args.unwrap_or(info.args);
+                    let arg_slice = self.ast.types.args(args);
+                    let has_empty = arg_slice.iter().any(|a| {
+                        matches!(a.view(), ArgView::Pack(p) if self.ast.types.args(p).is_empty())
+                    });
+                    if has_empty {
+                        let param_lists = self.spec_written_param_lists(info);
+                        for (idx, &a) in arg_slice.iter().enumerate() {
+                            if matches!(
+                                a.view(),
+                                ArgView::Pack(p) if self.ast.types.args(p).is_empty()
+                            ) {
+                                for &pl in &param_lists {
+                                    let list = self.ast.templates.param_list(pl).params;
+                                    if let Some(parm) = self.ast.lists.at::<DeclId>(list, idx) {
+                                        empty.insert(self.canonical_written_parm(parm));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                cur = self.ast.decls.get(d).ctx();
+            }
+        }
+        empty
     }
 
     fn enclosing_template_decl(&self, pat: DeclId) -> Option<DeclId> {
@@ -1481,5 +2502,123 @@ mod tests {
         push_live_spec_ref(&mut s, unnamed.2[1], f_spec2);
         s.report_written_ref_faults();
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn wp4989_collect_spec_empty_packs_uses_partial_from_args() {
+        use kiln_ast::decl::{DeclKind, TagKind};
+        use kiln_ast::types::TemplateArg;
+
+        let sm = SourceManager::new();
+        let src = "template<class Fn> class FnRef;";
+        let fid = sm.add_virtual("partial_pack.cpp", src.to_owned()).expect("file");
+        let base = sm.file_span(fid).lo;
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let target = Target::for_arch(Arch::X86_64);
+        let interner = Arc::new(Interner::new());
+        let name = interner.intern("FnRef");
+        let ast = Ast::new(interner, TypeContext::new(target.types.clone()));
+        let mut s = Sema::for_target(ast, &diags, target);
+
+        let tu = s.ast.tu;
+        let mk_parm = |s: &mut Sema<'_, '_>, idx: u16, pack: bool| {
+            s.ast.builder().template_type_parm(
+                DeclHead::new(tu, DeclName::EMPTY, base),
+                0,
+                idx,
+                pack,
+                false,
+            )
+        };
+        let prim_t = mk_parm(&mut s, 0, false);
+        let prim_pack = mk_parm(&mut s, 1, true);
+        let prim_params =
+            s.ast.builder().template_param_list(base, base, base, 0, &[prim_t, prim_pack], None);
+        let pat = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::ident(name), base),
+            TagKind::Class,
+            None,
+        );
+        let tmpl = s.ast.builder().template_decl(DeclKind::ClassTemplate, pat, prim_params, None);
+
+        let part_ret = mk_parm(&mut s, 0, false);
+        let part_pack_a = mk_parm(&mut s, 1, true);
+        let part_pack_b = mk_parm(&mut s, 2, true);
+        let part_params = s.ast.builder().template_param_list(
+            base,
+            base,
+            base,
+            0,
+            &[part_ret, part_pack_a, part_pack_b],
+            None,
+        );
+        let partial = s.ast.builder().class_partial_spec(
+            DeclHead::new(tu, DeclName::ident(name), base),
+            tmpl,
+            part_params,
+            ArgListId::EMPTY,
+            TagKind::Class,
+        );
+
+        let empty_pack = TemplateArg::pack(ArgListId::EMPTY);
+        let non_empty_pack =
+            TemplateArg::pack(s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]));
+
+        let set_from = |s: &mut Sema<'_, '_>, spec: DeclId, from: DeclId, args: ArgListId| {
+            let (i, _) = s.ast.spec_info(spec).unwrap();
+            s.ast.templates.update_spec(i, |info| {
+                info.from = from;
+                info.from_args = Some(args);
+            });
+        };
+
+        // 1. Primary `args` has no pack (`[void()]`), partial `from_args` has empty pack at
+        //    index 1 (`[void, <>]`): must record only `part_pack_a` (not `prim_pack`).
+        let fn_ty = s.ast.types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let primary_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(fn_ty)]);
+        let partial_empty_pack =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), empty_pack]);
+        let spec_partial_empty =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from(&mut s, spec_partial_empty, partial, partial_empty_pack);
+        let got = s.collect_spec_empty_packs(&[spec_partial_empty]);
+        assert_eq!(got.len(), 1);
+        assert!(got.contains(&part_pack_a));
+        assert!(!got.contains(&prim_pack));
+
+        // 2. Partial `from_args` has empty pack at index 1 and non-empty pack at index 2
+        //    (`[void, <>, <int>]`): must record `part_pack_a` and NOT `part_pack_b`.
+        let partial_mixed =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), empty_pack, non_empty_pack]);
+        let spec_partial_mixed =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from(&mut s, spec_partial_mixed, partial, partial_mixed);
+        let got = s.collect_spec_empty_packs(&[spec_partial_mixed]);
+        assert_eq!(got.len(), 1);
+        assert!(got.contains(&part_pack_a));
+        assert!(!got.contains(&part_pack_b));
+
+        // 3. Partial `from_args` has non-empty pack (`[void, <int>]`): must be empty.
+        let partial_non_empty =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::VOID), non_empty_pack]);
+        let spec_partial_non_empty =
+            s.ast.builder().class_spec(tmpl, primary_no_pack, primary_no_pack, TagKind::Class);
+        set_from(&mut s, spec_partial_non_empty, partial, partial_non_empty);
+        assert!(s.collect_spec_empty_packs(&[spec_partial_non_empty]).is_empty());
+
+        // 4. Primary `args` has empty pack (`[int, <>]`), partial `from_args` has no pack (`[int]`):
+        //    must NOT falsely record an empty pack.
+        let primary_empty_pack =
+            s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT), empty_pack]);
+        let partial_no_pack = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+        let spec_primary_only_empty = s.ast.builder().class_spec(
+            tmpl,
+            primary_empty_pack,
+            primary_empty_pack,
+            TagKind::Class,
+        );
+        set_from(&mut s, spec_primary_only_empty, partial, partial_no_pack);
+        assert!(s.collect_spec_empty_packs(&[spec_primary_only_empty]).is_empty());
     }
 }

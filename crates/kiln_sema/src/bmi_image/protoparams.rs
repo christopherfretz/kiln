@@ -10,6 +10,15 @@
 //! every parameter of a function record before the record's type, and
 //! the expression sections of the types ([`super::exprs`]) may then name
 //! them.
+//!
+//! A parameter's default argument comes only with the bodies, but a class
+//! specialization the image names is instantiated with its record, before
+//! them (WP-5040): its member functions' parameters, and those of a
+//! member template or a function template specialization, would have no
+//! default to defer ([temp.inst]/12). Each parameter with a default is
+//! noted pending until the bodies attach it; an instantiation meanwhile
+//! defers the default as for one the parser has not reached
+//! (`defer_default_args`), and a call instantiates it as replay does.
 
 use kiln_ast::names::DeclName;
 use kiln_ast::{DeclId, QualType};
@@ -41,6 +50,9 @@ impl Sema<'_, '_> {
             let pd =
                 self.builder().prototype_param(ctx, name, main.get(p.loc), pty, index, p.pflags);
             self.image_texprs.params.push(pd);
+            if p.default != NONE {
+                self.image_texprs.pending_defaults.insert(pd);
+            }
             ps.push(pd);
         }
         ps

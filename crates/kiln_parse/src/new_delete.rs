@@ -58,11 +58,13 @@ impl Parser<'_, '_> {
     fn parse_new_expr(&mut self, global: bool, start: Loc) -> PExpr {
         let kw = self.bump().span;
         let mut placement = None;
+        let mut ty_head = None;
         let tid = if self.at(Punct::LParen) {
             let open = self.loc();
             if self.paren_is_type_id(self.pos() + 1) {
                 self.bump();
-                let tid = self.parse_paren_new_type_id(open)?;
+                let (tid, head) = self.parse_paren_new_type_id(open)?;
+                ty_head = head;
                 Some(tid)
             } else {
                 self.bump();
@@ -81,10 +83,17 @@ impl Parser<'_, '_> {
             Some(t) => t,
             None if placement.is_some() && self.at(Punct::LParen) => {
                 let open = self.bump().span.lo;
-                self.parse_paren_new_type_id(open)?
+                let (t, head) = self.parse_paren_new_type_id(open)?;
+                ty_head = head;
+                t
             }
-            None => self.parse_new_type_id()?,
+            None => {
+                let (t, head) = self.parse_new_type_id()?;
+                ty_head = head;
+                t
+            }
         };
+        let ty_place = self.s.performer_from_type_head(ty_head);
         let mut end = self.tok_at(self.pos().saturating_sub(1)).span.lo;
         let init = if self.at(Punct::LParen) {
             let open = self.bump().span.lo;
@@ -107,10 +116,14 @@ impl Parser<'_, '_> {
         } else {
             NewInit::None
         };
-        let e = self.s.act_on_cxx_new(global, start, placement, tid, init, end);
+        let e = self.s.act_on_cxx_new(global, start, placement, tid, init, end, ty_place);
+        self.s.note_expr_type_place(e, ty_place);
         // spec/ast.md §18.13.6: the `new` keyword names the allocation
         // function, `::` its lead.
-        self.s.note_written_new_delete(e, kw, global.then_some(start));
+        if self.s.records_written_refs() {
+            let kw = self.s.measure_written_name(kw);
+            self.s.note_written_new_delete(e, kw, global.then_some(start));
+        }
         Some(e)
     }
 
@@ -181,10 +194,15 @@ impl Parser<'_, '_> {
             if let Some(after_rparen) = self.skip_balanced(i.saturating_sub(1)) {
                 let starts_type = self.is_type_id_start(after_rparen)
                     || self.scan_new_ctad_name(after_rparen).is_some()
+                    || self.at_constrained_placeholder_at(after_rparen)
                     || (self.tok_at(after_rparen).kind == TokKind::Punct(Punct::LParen)
-                        && self.is_type_id_start(after_rparen + 1));
+                        && (self.is_type_id_start(after_rparen + 1)
+                            || self.at_constrained_placeholder_at(after_rparen + 1)));
                 return !starts_type;
             }
+            return true;
+        }
+        if self.at_constrained_placeholder_at(i) {
             return true;
         }
         if !self.is_type_id_start(i) && self.scan_new_ctad_name(i).is_none() {
@@ -287,7 +305,10 @@ impl Parser<'_, '_> {
 
     /// `( type-id )` after the `(`: an ordinary abstract declarator (its
     /// first array bound, if any, is still the allocated array's bound).
-    fn parse_paren_new_type_id(&mut self, open: Loc) -> Option<NewTypeId> {
+    fn parse_paren_new_type_id(
+        &mut self,
+        open: Loc,
+    ) -> Option<(NewTypeId, Option<kiln_sema::performer::TypeHead>)> {
         let loc = self.loc();
         // A class definition here is parsed, then rejected by the
         // declarator (clang's `CXXNew` context, [dcl.type.general]/3).
@@ -304,12 +325,27 @@ impl Parser<'_, '_> {
         self.expect_closing(Punct::RParen, Punct::LParen, open);
         let base = if ds.tag_rejected { QualType::ERROR } else { self.s.type_from_declspec(&ds) };
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
-        let loc = ds.type_loc.unwrap_or(loc);
-        Some(NewTypeId { base, declarator: d, loc, parenthesized: true })
+        let type_loc = ds.type_loc.unwrap_or(loc);
+        let (loc, auto_loc) = if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
+            (ds.constraint_loc, type_loc)
+        } else {
+            (type_loc, Loc::INVALID)
+        };
+        Some((
+            NewTypeId {
+                base,
+                declarator: d,
+                loc,
+                auto_loc,
+                constraint_arg_locs: ds.constraint_arg_locs,
+                parenthesized: true,
+            },
+            ds.type_head,
+        ))
     }
 
     /// new-type-id: type-specifier-seq new-declarator(opt).
-    fn parse_new_type_id(&mut self) -> Option<NewTypeId> {
+    fn parse_new_type_id(&mut self) -> Option<(NewTypeId, Option<kiln_sema::performer::TypeHead>)> {
         let loc = self.loc();
         // A type-specifier-seq here admits no class-specifier: `new
         // struct S {}` allocates `S` with an initializer.
@@ -324,8 +360,23 @@ impl Parser<'_, '_> {
         self.parse_new_declarator(&mut d);
         let base = self.s.type_from_declspec(&ds);
         let base = self.s.apply_type_id_vector_attrs(base, &ds, false);
-        let loc = ds.type_loc.unwrap_or(loc);
-        Some(NewTypeId { base, declarator: d, loc, parenthesized: false })
+        let type_loc = ds.type_loc.unwrap_or(loc);
+        let (loc, auto_loc) = if ds.auto_constraint.is_some() && ds.constraint_loc.is_valid() {
+            (ds.constraint_loc, type_loc)
+        } else {
+            (type_loc, Loc::INVALID)
+        };
+        Some((
+            NewTypeId {
+                base,
+                declarator: d,
+                loc,
+                auto_loc,
+                constraint_arg_locs: ds.constraint_arg_locs,
+                parenthesized: false,
+            },
+            ds.type_head,
+        ))
     }
 
     /// new-declarator: ptr-operator new-declarator(opt) |
@@ -428,7 +479,10 @@ impl Parser<'_, '_> {
                 let operand = self.parse_postfix_suffix(lambda)?;
                 let cxx26 = self.std >= Std::Cxx26;
                 let e = self.s.act_on_cxx_delete(global, false, start, operand, cxx26);
-                self.s.note_written_new_delete(e, kw, global.then_some(start));
+                if self.s.records_written_refs() {
+                    let kw = self.s.measure_written_name(kw);
+                    self.s.note_written_new_delete(e, kw, global.then_some(start));
+                }
                 return Some(e);
             }
             let open = self.bump().span.lo;
@@ -438,12 +492,17 @@ impl Parser<'_, '_> {
             kw.hi = self.tok_at(self.pos().saturating_sub(1)).span.hi;
             array = true;
         }
+        // Measured before the operand, which may be long (spec/ast.md
+        // §18.2.1, WP-4973).
+        let kw = self.s.records_written_refs().then(|| self.s.measure_written_name(kw));
         let operand = self.parse_cast_expr()?;
         let cxx26 = self.std >= Std::Cxx26;
         let e = self.s.act_on_cxx_delete(global, array, start, operand, cxx26);
         // spec/ast.md §18.13.6: the keyword names the deallocation
         // function, `::` its lead.
-        self.s.note_written_new_delete(e, kw, global.then_some(start));
+        if let Some(kw) = kw {
+            self.s.note_written_new_delete(e, kw, global.then_some(start));
+        }
         Some(e)
     }
 }
@@ -452,28 +511,4 @@ impl Parser<'_, '_> {
 fn fail(d: &mut Declarator) -> Option<ExprId> {
     d.invalid = true;
     None
-}
-
-impl Parser<'_, '_> {
-    /// The operator-function-ids `operator new`, `operator delete`,
-    /// `operator new[]` and `operator delete[]` ([over.oper.general]) as a
-    /// declarator-id, at `operator`.
-    pub(crate) fn parse_new_delete_operator_id(&mut self, d: &mut Declarator) {
-        use kiln_ast::names::OverloadedOperator as O;
-        let loc = self.bump().span.lo;
-        let is_new = self.at_kw(Kw::New);
-        self.bump();
-        let array = self.at(Punct::LSquare) && self.peek_is(1, Punct::RSquare);
-        if array {
-            self.bump();
-            self.bump();
-        }
-        d.op_name = Some(match (is_new, array) {
-            (true, false) => O::New,
-            (true, true) => O::ArrayNew,
-            (false, false) => O::Delete,
-            (false, true) => O::ArrayDelete,
-        });
-        d.name = Some((self.s.intern("operator"), loc));
-    }
 }

@@ -13,11 +13,10 @@
 //! Macro bodies are tokens: nothing is lexed on load, and a body
 //! token's spelling is read from its file only when it is printed.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{DiagId, PragmaSnapshot, Severity};
 use kiln_lex::{Encoding, Interner, Punct, Symbol, TokFlags, TokKind, Token};
@@ -26,7 +25,7 @@ use kiln_source::{FileId, LazyFile, Loc, SourceManager, Span};
 
 use crate::Preprocessor;
 use crate::builtin::Builtin;
-use crate::macros::{AttrMacro, MacroDef, SymMap};
+use crate::macros::{AttrMacro, Flag, MacroDef, SymMap};
 use crate::preprocessor::Frame;
 use crate::tok::{PpFlags, PpTok};
 
@@ -60,8 +59,8 @@ pub struct SemaPragmas {
 /// point the header begins (the predefines read, no `-include` yet).
 #[derive(Debug, Default)]
 pub struct Baseline {
-    macros: SymMap<Rc<MacroDef>>,
-    pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
+    macros: SymMap<Arc<MacroDef>>,
+    pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     poisoned: HashSet<Symbol>,
     guards: HashSet<FileId>,
     once: HashSet<FileId>,
@@ -75,11 +74,11 @@ pub struct Baseline {
 #[derive(Debug, Default)]
 pub struct PpState {
     /// Definitions made or replaced, by name.
-    pub(crate) macros: Vec<Rc<MacroDef>>,
+    pub(crate) macros: Vec<Arc<MacroDef>>,
     /// Baseline macros no longer defined.
     pub(crate) undefs: Vec<Symbol>,
     /// `push_macro` stacks that changed (`None`: pushed while undefined).
-    pub(crate) pushed: Vec<(Symbol, Vec<Option<Rc<MacroDef>>>)>,
+    pub(crate) pushed: Vec<(Symbol, Vec<Option<Arc<MacroDef>>>)>,
     pub(crate) poisoned: Vec<(Symbol, Span)>,
     /// Files with a detected include guard, and its macro.
     pub(crate) guards: Vec<(FileId, Symbol)>,
@@ -183,26 +182,26 @@ impl Preprocessor<'_, '_> {
     #[must_use]
     pub fn state_snapshot(&self, base: &Baseline) -> PpState {
         let name = |s: Symbol| self.interner.as_str(s);
-        let mut macros: Vec<Rc<MacroDef>> = self
+        let mut macros: Vec<Arc<MacroDef>> = self
             .macros
             .map
             .iter()
-            .filter(|(k, d)| base.macros.get(k).is_none_or(|b| !Rc::ptr_eq(b, d)))
+            .filter(|(k, d)| base.macros.get(k).is_none_or(|b| !Arc::ptr_eq(b, d)))
             .map(|(_, d)| d.clone())
             .collect();
         macros.sort_by(|a, b| name(a.name).cmp(name(b.name)));
         let mut undefs: Vec<Symbol> =
             base.macros.keys().filter(|k| !self.macros.map.contains_key(k)).copied().collect();
         undefs.sort_by(|a, b| name(*a).cmp(name(*b)));
-        let same = |a: &[Option<Rc<MacroDef>>], b: &[Option<Rc<MacroDef>>]| {
+        let same = |a: &[Option<Arc<MacroDef>>], b: &[Option<Arc<MacroDef>>]| {
             a.len() == b.len()
                 && a.iter().zip(b).all(|(x, y)| match (x, y) {
-                    (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+                    (Some(x), Some(y)) => Arc::ptr_eq(x, y),
                     (None, None) => true,
                     _ => false,
                 })
         };
-        let mut pushed: Vec<(Symbol, Vec<Option<Rc<MacroDef>>>)> = self
+        let mut pushed: Vec<(Symbol, Vec<Option<Arc<MacroDef>>>)> = self
             .pushed
             .iter()
             .filter(|(k, v)| base.pushed.get(k).is_none_or(|b| !same(b, v)))
@@ -261,7 +260,7 @@ impl Preprocessor<'_, '_> {
     pub fn install_state(&mut self, st: &PpState, at: Loc) {
         self.macro_history = None;
         if let Some(r) = &self.record {
-            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
+            r.set_restored(crate::record::RestoredWhy::STATE_RECORD);
         }
         for d in &st.macros {
             self.record_macro_event(d.name, Some(d), at);
@@ -316,8 +315,8 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn unit_round_trip(
         &self,
         unit: FileId,
-        defs: &[Rc<MacroDef>],
-    ) -> Option<Vec<Rc<MacroDef>>> {
+        defs: &[Arc<MacroDef>],
+    ) -> Option<Vec<Arc<MacroDef>>> {
         let st = PpState { macros: defs.to_vec(), ..PpState::default() };
         let bytes = st.encode(self.sm, self.interner, unit).ok()?;
         let rec = StateRecord::decode(&bytes).ok()?;
@@ -424,8 +423,8 @@ impl Enc<'_> {
     }
 
     /// The index of `d` in the definition table, encoding it first.
-    fn def(&mut self, d: &Rc<MacroDef>) -> W<u32> {
-        if let Some(&i) = self.def_ix.get(&Rc::as_ptr(d)) {
+    fn def(&mut self, d: &Arc<MacroDef>) -> W<u32> {
+        if let Some(&i) = self.def_ix.get(&Arc::as_ptr(d)) {
             return Ok(i);
         }
         let mut b = Vec::new();
@@ -477,7 +476,7 @@ impl Enc<'_> {
         self.defs.extend_from_slice(&b);
         let i = self.ndefs;
         self.ndefs += 1;
-        self.def_ix.insert(Rc::as_ptr(d), i);
+        self.def_ix.insert(Arc::as_ptr(d), i);
         Ok(i)
     }
 }
@@ -997,7 +996,7 @@ impl StateRecord {
         let locs = Locs::build(sm, &self.files, &self.slocs, &self.bases, &ids)?;
         let syms: Vec<Symbol> = self.names.iter().map(|n| interner.intern(n)).collect();
         let loc = |o: u32| locs.get(o);
-        let mut defs: Vec<Rc<MacroDef>> = Vec::with_capacity(self.defs.len());
+        let mut defs: Vec<Arc<MacroDef>> = Vec::with_capacity(self.defs.len());
         for d in &self.defs {
             let def = match d {
                 RawDef::Builtin(i) => {
@@ -1033,7 +1032,7 @@ impl StateRecord {
                             PpTok { tok: Token { kind, span, flags: t.flags }, pf: t.pf }
                         })
                         .collect();
-                    Rc::new(MacroDef {
+                    Arc::new(MacroDef {
                         name: syms[*name as usize],
                         name_span: Span::new(loc(name_span[0]), loc(name_span[1])),
                         params: params.iter().map(|&p| syms[p as usize]).collect(),
@@ -1045,9 +1044,9 @@ impl StateRecord {
                         def_start: start,
                         def_len: *def_len,
                         builtin: None,
-                        enabled: Cell::new(true),
-                        used: Cell::new(flags & F_USED != 0),
-                        allow_redef: Cell::new(flags & F_ALLOW_REDEF != 0),
+                        enabled: Flag::new(true),
+                        used: Flag::new(flags & F_USED != 0),
+                        allow_redef: Flag::new(flags & F_ALLOW_REDEF != 0),
                     })
                 }
             };
@@ -1097,8 +1096,8 @@ impl StateRecord {
 }
 
 /// A builtin macro's definition (clang `RegisterBuiltinMacros`).
-pub(crate) fn builtin_def(name: Symbol, b: Builtin) -> Rc<MacroDef> {
-    Rc::new(MacroDef {
+pub(crate) fn builtin_def(name: Symbol, b: Builtin) -> Arc<MacroDef> {
+    Arc::new(MacroDef {
         name,
         name_span: Span::INVALID,
         params: Box::new([]),
@@ -1110,9 +1109,9 @@ pub(crate) fn builtin_def(name: Symbol, b: Builtin) -> Rc<MacroDef> {
         def_start: Loc::INVALID,
         def_len: 0,
         builtin: Some(b),
-        enabled: Cell::new(true),
-        used: Cell::new(false),
-        allow_redef: Cell::new(false),
+        enabled: Flag::new(true),
+        used: Flag::new(false),
+        allow_redef: Flag::new(false),
     })
 }
 

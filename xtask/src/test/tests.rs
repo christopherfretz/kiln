@@ -1323,6 +1323,649 @@ fn written_ref_keys_sweep_mode_selection() {
     );
 }
 
+/// `--written-ref-keys-sweep` diagnostic parity check (WP-4827).
+#[test]
+fn written_ref_keys_sweep_diag_diff() {
+    let one_err = "\
+t.cpp:3:19: error: 'X' is a private member of 'Priv'
+    3 | template<class T> using A = typename Wrap<typename T::X>::type;
+      |                   ^
+t.cpp:1:18: note: implicitly declared private here
+1 error generated.
+";
+    let two_errs = format!("{one_err}{one_err}");
+    // Identical diagnostics and exit status match (ignoring snippet/summary lines).
+    assert_eq!(runner::keys_sweep_diag_diff(one_err, one_err, false, false), None);
+    let stripped_snippet = "\
+t.cpp:3:19: error: 'X' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert_eq!(runner::keys_sweep_diag_diff(one_err, stripped_snippet, false, false), None);
+
+    // Duplicate identical diagnostic under keys-on (multiplicity drift) fails.
+    let dup = runner::keys_sweep_diag_diff(one_err, &two_errs, false, false)
+        .expect("duplicate error must fail");
+    assert!(dup.contains("keys-off ok=false diags=2, keys-on ok=false diags=4"), "{dup}");
+
+    // Exit-status drift fails even if stderr has no parsed diagnostics.
+    let exit_drift =
+        runner::keys_sweep_diag_diff("", "", true, false).expect("exit drift must fail");
+    assert!(
+        exit_drift.contains("keys-off ok=true diags=0, keys-on ok=false diags=0"),
+        "{exit_drift}"
+    );
+
+    // Changed message or location fails.
+    let other_msg = "\
+t.cpp:3:19: error: 'Y' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert!(runner::keys_sweep_diag_diff(one_err, other_msg, false, false).is_some());
+    let other_loc = "\
+t.cpp:4:19: error: 'X' is a private member of 'Priv'
+t.cpp:1:18: note: implicitly declared private here
+";
+    assert!(runner::keys_sweep_diag_diff(one_err, other_loc, false, false).is_some());
+}
+
+/// WP-4834: `--written-ref-keys-sweep` compares full diagnostics on well-formed
+/// tests (compile-ok, run, ir), so a keys-on-only warning fails the sweep.
+#[cfg(unix)]
+#[test]
+fn written_ref_keys_sweep_well_formed_warning_drift_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-wf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let kiln = dir.join("kiln++");
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo 'kiln version test'
+    exit 0
+fi
+keys=0
+src=""
+for a in "$@"; do
+    case "$a" in
+        -fkiln-written-ref-keys) keys=1 ;;
+        *.cpp) src="$a" ;;
+    esac
+done
+if [ "$keys" = 1 ]; then
+    [ "${KILN_VERIFY_WRITTEN_REFS-}" = 1 ] || { echo "kiln++: error: missing KILN_VERIFY_WRITTEN_REFS" >&2; exit 1; }
+else
+    [ -z "${KILN_VERIFY_WRITTEN_REFS+x}" ] || { echo "kiln++: error: unexpected KILN_VERIFY_WRITTEN_REFS" >&2; exit 1; }
+fi
+case "$src" in
+    *warn_ok.cpp|*warn_run.cpp|*warn_ir.cpp)
+        if [ "$keys" = 1 ]; then
+            echo "$src:3:5: warning: 'old_fn' is deprecated [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *clean_warn.cpp)
+        echo "$src:3:5: warning: unused variable 'v' [-Wunused-variable]" >&2
+        ;;
+esac
+exit 0
+"#;
+    std::fs::write(&kiln, script).unwrap();
+    std::fs::set_permissions(&kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let files = [
+        ("clean_ok.cpp", "//@ expect: compile-ok\nint x;\n"),
+        ("clean_warn.cpp", "//@ expect: run\nint main() { int v; return 0; }\n"),
+        ("warn_ok.cpp", "//@ expect: compile-ok\nint x;\n"),
+        ("warn_run.cpp", "//@ expect: run\nint main() { return 0; }\n"),
+        ("warn_ir.cpp", "//@ expect: ir\n//@ args: -O1\nint f() { return 0; }\n"),
+    ];
+    let mut paths = Vec::new();
+    for (name, body) in files {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        paths.push(p);
+    }
+
+    let opts = Options {
+        compiler: Some(kiln),
+        no_gcc: true,
+        written_ref_keys_sweep: true,
+        jobs: Some(1),
+        paths,
+        ..Options::default()
+    };
+    let results = execute(&opts).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let find = |suffix: &str| {
+        results
+            .iter()
+            .find(|r| r.name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing {suffix}"))
+    };
+    assert_eq!(find("clean_ok.cpp").status, Status::Pass, "{}", report(&results));
+    assert_eq!(find("clean_warn.cpp").status, Status::Pass, "{}", report(&results));
+    for name in ["warn_ok.cpp", "warn_run.cpp", "warn_ir.cpp"] {
+        let r = find(name);
+        assert_eq!(r.status, Status::Fail, "{name} should fail on keys-on warning drift");
+        assert!(
+            r.details.contains("diagnostics drifted with -fkiln-written-ref-keys")
+                && r.details.contains("'old_fn' is deprecated"),
+            "{name}: {}",
+            r.details
+        );
+    }
+}
+
+#[cfg(unix)]
+const KEYS_SWEEP_PRODUCER_FAKE_KILN: &str = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo 'kiln version test'
+    exit 0
+fi
+LOG='__LOG__'
+keys=0
+out=""
+src=""
+prev=""
+inputs=""
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        out="$a"
+        prev=""
+        continue
+    fi
+    if [ "$prev" = "-include-pch" ]; then
+        inputs="$inputs $a"
+        prev=""
+        continue
+    fi
+    case "$a" in
+        -o|-include-pch) prev="$a" ;;
+        -fkiln-written-ref-keys) keys=1 ;;
+        -fmodule-file=*=*) inputs="$inputs ${a#-fmodule-file=*=}" ;;
+        -fmodule-file=*) inputs="$inputs ${a#-fmodule-file=}" ;;
+        *.cpp|*.cppm|*.h) src="$a" ;;
+    esac
+done
+if [ "$keys" = 1 ]; then
+    [ "${KILN_VERIFY_WRITTEN_REFS-}" = 1 ] || { echo "kiln++: error: missing KILN_VERIFY_WRITTEN_REFS" >&2; exit 1; }
+    want="KEYS_ON"
+else
+    [ -z "${KILN_VERIFY_WRITTEN_REFS+x}" ] || { echo "kiln++: error: unexpected KILN_VERIFY_WRITTEN_REFS" >&2; exit 1; }
+    want="KEYS_OFF"
+fi
+echo "keys=$keys src=$src out=$out inputs=$inputs" >> "$LOG"
+# Verify every imported BMI / PCH matches the current pass and was not reused
+# across keys-on and keys-off.
+saw_tainted=0
+for f in $inputs; do
+    if [ ! -f "$f" ]; then
+        echo "kiln++: error: missing artifact $f" >&2
+        exit 1
+    fi
+    tag=$(cat "$f")
+    if [ "$tag" = "KEYS_ON_TAINTED" ]; then
+        saw_tainted=1
+        if [ "$keys" = 0 ]; then
+            echo "kiln++: error: keys-off consumer reused keys-on BMI $f" >&2
+            exit 1
+        fi
+    elif [ "$tag" != "$want" ]; then
+        echo "kiln++: error: artifact $f had $tag but pass wants $want" >&2
+        exit 1
+    fi
+done
+if [ -n "$out" ]; then
+    if [ "$keys" = 0 ]; then
+        sibling=$(printf '%s' "$out" | sed 's|/keys-off/|/keys-on/|')
+        if [ "$sibling" = "$out" ] || [ ! -f "$sibling" ]; then
+            echo "kiln++: error: keys-off artifact $out not isolated from keys-on ($sibling)" >&2
+            exit 1
+        fi
+    fi
+    case "$src" in
+        *tainted.cppm)
+            if [ "$keys" = 1 ]; then
+                printf 'KEYS_ON_TAINTED' > "$out"
+            else
+                printf 'KEYS_OFF' > "$out"
+            fi
+            ;;
+        *)
+            printf '%s' "$want" > "$out"
+            ;;
+    esac
+fi
+case "$src" in
+    *warn_mod.cppm)
+        if [ "$keys" = 1 ]; then
+            echo "$src:1:1: warning: module producer keys-on drift [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *warn_hu.h)
+        if [ "$keys" = 1 ]; then
+            echo "$src:1:1: warning: header-unit producer keys-on drift [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *warn_pch.h)
+        if [ "$keys" = 1 ]; then
+            echo "$src:1:1: warning: pch producer keys-on drift [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *tainted_consumer.cpp)
+        if [ "$saw_tainted" = 1 ]; then
+            echo "$src:5:1: warning: consumer saw tainted keys-on BMI [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+esac
+exit 0
+"#;
+
+#[cfg(unix)]
+fn write_keys_sweep_producer_fake_kiln(kiln: &Path, log_file: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = KEYS_SWEEP_PRODUCER_FAKE_KILN.replace("__LOG__", &log_file.to_string_lossy());
+    std::fs::write(kiln, script).unwrap();
+    std::fs::set_permissions(kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// WP-4834: `--written-ref-keys-sweep` rebuilds header-unit, module, and PCH
+/// producers keys-off in a separate scratch directory, compares producer
+/// diagnostics keys-on vs keys-off, and passes keys-off BMIs/PCHs to the
+/// keys-off consumer (never reusing keys-on BMIs).
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end fixture verifying multi-TU producer drift")]
+fn written_ref_keys_sweep_producer_drift_and_keys_off_bmi_isolation() {
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-prod-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inputs = dir.join("Inputs");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let log_file = dir.join("invocations.log");
+    let kiln = dir.join("kiln++");
+    write_keys_sweep_producer_fake_kiln(&kiln, &log_file);
+
+    for (name, body) in [
+        ("ok_hu.h", "inline int hu_v = 1;\n"),
+        ("warn_hu.h", "inline int warn_hu_v = 1;\n"),
+        ("mod_a.cppm", "export module mod_a; export int a() { return 1; }\n"),
+        (
+            "mod_b_part.cppm",
+            "export module mod_b:part; import mod_a; export int bp() { return a(); }\n",
+        ),
+        ("mod_b.cppm", "export module mod_b; export import :part;\n"),
+        ("warn_mod.cppm", "export module warn_mod; export int w() { return 1; }\n"),
+        ("tainted.cppm", "export module tainted; export int t() { return 1; }\n"),
+        ("ok_pch.h", "inline int pch_v = 1;\n"),
+        ("warn_pch.h", "inline int warn_pch_v = 1;\n"),
+    ] {
+        std::fs::write(inputs.join(name), body).unwrap();
+    }
+
+    let cases = [
+        (
+            "clean_chain.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ header-unit: \"Inputs/ok_hu.h\"\n\
+             //@ module: mod_a=Inputs/mod_a.cppm\n\
+             //@ module: mod_b:part=Inputs/mod_b_part.cppm\n\
+             //@ module: mod_b=Inputs/mod_b.cppm\n\
+             //@ pch: Inputs/ok_pch.h\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "mod_prod_drift.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ module: warn_mod=Inputs/warn_mod.cppm\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "hu_prod_drift.cpp",
+            "//@ expect: compile-ok\n\
+             //@ two-step\n\
+             //@ std: c++20\n\
+             //@ header-unit: \"Inputs/warn_hu.h\"\n\
+             int x;\n",
+        ),
+        (
+            "pch_prod_drift.cpp",
+            "//@ expect: compile-ok\n\
+             //@ pch: Inputs/warn_pch.h\n\
+             int x;\n",
+        ),
+        (
+            "tainted_consumer.cpp",
+            "//@ expect: compile-ok\n\
+             //@ two-step\n\
+             //@ std: c++20\n\
+             //@ module: tainted=Inputs/tainted.cppm\n\
+             int x;\n",
+        ),
+    ];
+    let mut paths = Vec::new();
+    for (name, body) in cases {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        paths.push(p);
+    }
+
+    let opts = Options {
+        compiler: Some(kiln),
+        no_gcc: true,
+        written_ref_keys_sweep: true,
+        jobs: Some(1),
+        paths,
+        ..Options::default()
+    };
+    let results = execute(&opts).unwrap();
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let find = |suffix: &str| {
+        results
+            .iter()
+            .find(|r| r.name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing {suffix}"))
+    };
+
+    // Clean multi-TU chain passes, and keys-on/keys-off artifacts stayed isolated.
+    assert_eq!(find("clean_chain.cpp").status, Status::Pass, "{}", report(&results));
+    assert!(
+        log.lines().any(|l| l.contains("keys=1") && l.contains("keys-on/mod_b.pcm")),
+        "keys-on module BMI should be built in keys-on/:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=0") && l.contains("keys-off/mod_b.pcm")),
+        "keys-off module BMI should be built in keys-off/:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=0")
+            && l.contains("clean_chain.cpp")
+            && l.contains("keys-off/hu0.pcm")
+            && l.contains("keys-off/mod_a.pcm")
+            && l.contains("keys-off/mod_b-part.pcm")
+            && l.contains("keys-off/mod_b.pcm")
+            && l.contains("keys-off/test.pch")
+            && !l.contains("keys-on/")),
+        "keys-off consumer must use only keys-off artifacts:\n{log}"
+    );
+
+    // Module producer drift fails and names the module.
+    let mod_fail = find("mod_prod_drift.cpp");
+    assert_eq!(mod_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        mod_fail.details.contains("diagnostics drifted in module `warn_mod`")
+            && mod_fail.details.contains("module producer keys-on drift"),
+        "{}",
+        mod_fail.details
+    );
+
+    // Header-unit producer drift fails and names the header unit.
+    let hu_fail = find("hu_prod_drift.cpp");
+    assert_eq!(hu_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        hu_fail.details.contains("diagnostics drifted in header unit \"Inputs/warn_hu.h\"")
+            && hu_fail.details.contains("header-unit producer keys-on drift"),
+        "{}",
+        hu_fail.details
+    );
+
+    // PCH producer drift fails and names the precompiled header.
+    let pch_fail = find("pch_prod_drift.cpp");
+    assert_eq!(pch_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        pch_fail.details.contains("diagnostics drifted in precompiled header `Inputs/warn_pch.h`")
+            && pch_fail.details.contains("pch producer keys-on drift"),
+        "{}",
+        pch_fail.details
+    );
+
+    // Consumer drift caused purely by a keys-on BMI (with no producer diags)
+    // fails because the keys-off consumer imports the keys-off BMI.
+    let taint_fail = find("tainted_consumer.cpp");
+    assert_eq!(taint_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        taint_fail.details.contains("diagnostics drifted with -fkiln-written-ref-keys")
+            && taint_fail.details.contains("consumer saw tainted keys-on BMI"),
+        "{}",
+        taint_fail.details
+    );
+}
+
+#[cfg(unix)]
+const KEYS_SWEEP_UNIT_FAKE_KILN: &str = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo 'kiln version test'
+    exit 0
+fi
+keys=0
+out=""
+src=""
+inputs=""
+for a in "$@"; do
+    case "$a" in
+        -fkiln-written-ref-keys) keys=1 ;;
+        -fmodule-file=*=*) inputs="$inputs ${a#-fmodule-file=*=}" ;;
+        -fmodule-file=*) inputs="$inputs ${a#-fmodule-file=}" ;;
+        -o) expect_out=1; continue ;;
+        *)
+            if [ "${expect_out:-0}" = 1 ]; then
+                out="$a"
+                expect_out=0
+            else
+                src="$a"
+            fi
+            ;;
+    esac
+done
+printf 'keys=%s verify=%s args=%s\n' "$keys" "${KILN_VERIFY_WRITTEN_REFS:-0}" "$*" >> "__LOG__"
+want=$([ "$keys" = 1 ] && echo "KEYS_ON" || echo "KEYS_OFF")
+for f in $inputs; do
+    if [ ! -f "$f" ]; then
+        echo "kiln++: error: missing artifact $f" >&2
+        exit 1
+    fi
+    tag=$(cat "$f")
+    if [ "$tag" != "$want" ]; then
+        echo "kiln++: error: unit reused wrong-pass BMI $f ($tag vs $want)" >&2
+        exit 1
+    fi
+done
+if [ -n "$out" ]; then
+    printf '%s' "$want" > "$out"
+fi
+case "$src" in
+    *drift_unit.cpp)
+        if [ "$keys" = 1 ]; then
+            echo "$src:1:1: warning: unit keys-on drift [-Wdeprecated-declarations]" >&2
+        fi
+        ;;
+    *verifier_unit.cpp)
+        if [ "${KILN_VERIFY_WRITTEN_REFS:-0}" = 1 ]; then
+            echo "kiln internal check failed: synthetic unit verifier failure" >&2
+            exit 1
+        fi
+        ;;
+    *broken_unit.cpp)
+        echo "$src:1:1: error: broken unit error" >&2
+        exit 1
+        ;;
+    *foreign_unit.cpp)
+        echo "kiln++: error: clang-unit must not be compiled by sweep" >&2
+        exit 1
+        ;;
+esac
+exit 0
+"#;
+
+/// WP-4910: `--written-ref-keys-sweep` compiles each non-foreign `unit:` TU
+/// with `-fsyntax-only` in both keys-on and keys-off passes (preserving
+/// keys-on/keys-off BMI isolation, C language flags, and skipping
+/// `clang-unit:`), and fails on keys-on diagnostic drift or internal verifier
+/// failures in any `unit:` file.
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end fixture verifying unit: sweep behavior")]
+fn written_ref_keys_sweep_unit_drift_and_verifier() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("xtask-keys-sweep-unit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inputs = dir.join("Inputs");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let log_file = dir.join("invocations.log");
+    let kiln = dir.join("kiln++");
+    let script = KEYS_SWEEP_UNIT_FAKE_KILN.replace("__LOG__", &log_file.to_string_lossy());
+    std::fs::write(&kiln, script).unwrap();
+    std::fs::set_permissions(&kiln, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (name, body) in [
+        ("m.cppm", "export module m; export int mv() { return 1; }\n"),
+        ("ok_unit.cpp", "import m; int helper() { return mv(); }\n"),
+        ("ok_c_unit.c", "int c_helper(void) { return 1; }\n"),
+        ("foreign_unit.cpp", "int foreign_helper() { return 1; }\n"),
+        ("drift_unit.cpp", "int drift_helper() { return 1; }\n"),
+        ("verifier_unit.cpp", "int verify_helper() { return 1; }\n"),
+        ("broken_unit.cpp", "int broken_helper() { return 1; }\n"),
+    ] {
+        std::fs::write(inputs.join(name), body).unwrap();
+    }
+
+    let cases = [
+        (
+            "clean_units.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ module: m=Inputs/m.cppm\n\
+             //@ unit: Inputs/ok_unit.cpp\n\
+             //@ unit: Inputs/ok_c_unit.c\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "clang_unit_skipped.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ clang-unit: Inputs/foreign_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_drift.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/drift_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_verifier.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/verifier_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+        (
+            "unit_broken.cpp",
+            "//@ expect: run\n\
+             //@ std: c++20\n\
+             //@ unit: Inputs/broken_unit.cpp\n\
+             int main() { return 0; }\n",
+        ),
+    ];
+    let mut paths = Vec::new();
+    for (name, body) in cases {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        paths.push(p);
+    }
+
+    let opts = Options {
+        compiler: Some(kiln),
+        no_gcc: true,
+        written_ref_keys_sweep: true,
+        jobs: Some(1),
+        paths,
+        ..Options::default()
+    };
+    let results = execute(&opts).unwrap();
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let find = |suffix: &str| {
+        results
+            .iter()
+            .find(|r| r.name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing {suffix}"))
+    };
+
+    // Clean test passes: both C++ and C `unit:` files compiled keys-on and
+    // keys-off with isolated module BMIs, and `clang-unit:` was skipped.
+    assert_eq!(find("clean_units.cpp").status, Status::Pass, "{}", report(&results));
+    assert_eq!(find("clang_unit_skipped.cpp").status, Status::Pass, "{}", report(&results));
+    assert!(
+        log.lines().any(|l| l.contains("keys=1 verify=1")
+            && l.contains("ok_unit.cpp")
+            && l.contains("-fsyntax-only")
+            && l.contains("keys-on/m.pcm")
+            && !l.contains("keys-off/")),
+        "keys-on unit compile should use keys-on BMI:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=0 verify=0")
+            && l.contains("ok_unit.cpp")
+            && l.contains("-fsyntax-only")
+            && l.contains("keys-off/m.pcm")
+            && !l.contains("keys-on/")),
+        "keys-off unit compile should use keys-off BMI:\n{log}"
+    );
+    assert!(
+        log.lines().any(|l| l.contains("keys=1 verify=1")
+            && l.contains("ok_c_unit.c")
+            && l.contains("-x c")
+            && l.contains("-std=c17")),
+        "C unit should compile with -x c -std=c17:\n{log}"
+    );
+    assert!(
+        !log.contains("foreign_unit.cpp"),
+        "clang-unit: must be skipped by written-ref-keys sweep:\n{log}"
+    );
+
+    // Diagnostic drift in a `unit:` TU fails and names the unit.
+    let drift_fail = find("unit_drift.cpp");
+    assert_eq!(drift_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        drift_fail.details.contains("diagnostics drifted in unit `Inputs/drift_unit.cpp`")
+            && drift_fail.details.contains("unit keys-on drift"),
+        "{}",
+        drift_fail.details
+    );
+
+    // Internal verifier failure in a `unit:` TU fails and names the unit.
+    let verify_fail = find("unit_verifier.cpp");
+    assert_eq!(verify_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        verify_fail
+            .details
+            .contains("written-reference internal check failed on unit `Inputs/verifier_unit.cpp`"),
+        "{}",
+        verify_fail.details
+    );
+
+    // Matching compile error in both passes on a well-formed test's `unit:` TU
+    // still fails through the well-formed unit exit-status gate.
+    let broken_fail = find("unit_broken.cpp");
+    assert_eq!(broken_fail.status, Status::Fail, "{}", report(&results));
+    assert!(
+        broken_fail.details.contains(
+            "compiler failed on unit `Inputs/broken_unit.cpp` with -fkiln-written-ref-keys"
+        ) && broken_fail.details.contains("broken unit error"),
+        "{}",
+        broken_fail.details
+    );
+}
+
 /// WP-1563: the sweep's plain `-c` that crashes is a FAIL, an ordinary
 /// failure stays a SKIP; an IR test keeps its own arguments minus the
 /// IR-only ones; `-flto` bitcode is recognised.

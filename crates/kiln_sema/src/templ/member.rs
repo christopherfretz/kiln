@@ -110,6 +110,7 @@ impl Substituter<'_, '_, '_> {
         let loc = self.sema.ast.decls.get(m).loc();
         let t = self.decl_ty(m);
         let ty = self.named_decl_ty(m, t, loc)?;
+        let var_place = self.sema.decl_type_performer(m);
         let args = self.args(info.args, loc)?;
         let args = self.sema.ast.types.args(args).to_vec();
         let defer = self.defers_inline_member_init(m);
@@ -141,7 +142,8 @@ impl Substituter<'_, '_, '_> {
             self.sema.inst.deferring_init
         };
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.inst.deferring_init = saved_defer;
         if defer {
             // No initializer follows yet, so the variable is not a lambda
@@ -149,13 +151,18 @@ impl Substituter<'_, '_, '_> {
             self.sema.lambda_mangle.var = saved_var;
         }
         let Some(v) = v else { return Err(SubstFail) };
+        if var_place.is_placed() {
+            self.sema.note_decl_type_place(v, Some(var_place));
+        }
         self.copy_begin_loc(m, v, ty);
         self.locals.insert(m, DeclOrPack::Decl(v));
         let pattern = self.sema.ast.first(m);
         if let Some((i, _)) = self.sema.ast.spec_info(v) {
             self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
         }
+        let pushed = self.sema.push_selection_place(Some(var_place));
         self.class_attrs(v, m);
+        self.sema.pop_selection_place(pushed);
         if defer {
             if self.sema.kind_of(v) == DeclKind::Var {
                 self.sema.inst.deferred_inits.insert(v);
@@ -653,6 +660,7 @@ impl Substituter<'_, '_, '_> {
         // At its own written occurrence (§5.8).
         let scope = self.decl_written_scope(p, loc);
         let ty = self.with_written_scope(scope, |s| s.ty(t, loc))?;
+        let var_place = self.sema.decl_type_performer(p);
         let mut ds = self.pattern_declspec(p, ty);
         ds.inline = None;
         let dr = self.pattern_declarator(p, DeclaratorContext::Member)?;
@@ -660,9 +668,15 @@ impl Substituter<'_, '_, '_> {
         // No initializer follows, so the variable is not a lambda
         // numbering context for the members declared after it.
         let saved_var = self.sema.lambda_mangle.var;
-        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        let v =
+            self.sema.with_selection_place(Some(var_place), |s| s.act_on_declarator(&ds, ty, &dr));
         self.sema.lambda_mangle.var = saved_var;
         self.sema.inst.deferring_init = saved;
+        if let Some(v) = v
+            && var_place.is_placed()
+        {
+            self.sema.note_decl_type_place(v, Some(var_place));
+        }
         v.ok_or(SubstFail)
     }
 
@@ -828,6 +842,23 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_end_template_param_default(saved);
             let a = a?;
             let _ = self.sema.builder().set_template_default(np, a);
+            // Record the exact `written_spec_row()` owner under which a
+            // deferred member-template NTTP default was substituted so PCH
+            // snapshots carry it and BMI `image_complete_spec` records it
+            // live without a second structural walk (spec/ast.md §18.11.1,
+            // §18.16, WP-5037).
+            if self.sema.records_written_refs()
+                && let kiln_ast::types::ArgView::Expr { expr, .. } = a.view()
+            {
+                let sub_ule = self.sema.addr_operand(expr);
+                if self.sema.ast.exprs.get(sub_ule).kind()
+                    == kiln_ast::expr::ExprKind::UnresolvedLookupExpr
+                    && let Some((owner, None)) = self.sema.written_spec_row()
+                {
+                    let owner = self.sema.ast.first(owner);
+                    self.sema.ast.written_refs.note_member_default_spec_owner(np, owner);
+                }
+            }
             // Keep the parameter's pattern origin. Written-reference
             // accounting uses it to locate the default's written region.
             self.sema.ast.templates.set_instantiated_from(np, p);

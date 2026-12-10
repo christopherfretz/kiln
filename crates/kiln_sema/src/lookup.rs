@@ -156,7 +156,7 @@ pub(crate) struct FailedOperWalk {
 }
 
 /// The recorded lookup for a candidate of a pending overload set.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WrittenNameCandidate {
     pub decl: DeclId,
     pub routes: Option<RouteSetId>,
@@ -248,6 +248,24 @@ pub(crate) struct WrittenWalkScratch {
     /// §18.16.4, WP-3961): filled by one scan of the holder's members,
     /// then extended by `note_udir_decl` as directives are declared.
     pub udir_decls: FxHashMap<DeclId, FxHashMap<DeclId, Vec<DeclId>>>,
+    /// Early-resolved multi-template-ids parsed inside a template body whose
+    /// route sets stay fail-closed until a non-dependent use confirms or
+    /// retargets them at parse time (WP-4964).
+    pub unconfirmed_tid_routes: FxHashMap<kiln_ast::ExprId, kiln_ast::written_refs::WrittenRefId>,
+    /// Cached primary `WrittenRefId` (or `None` when none exists) for an
+    /// early-resolved function template-id's underlying `UnresolvedLookupExpr`,
+    /// avoiding repeated full-table scans across many uses or instantiations
+    /// (WP-5027).
+    pub early_tid_entries:
+        FxHashMap<kiln_ast::ExprId, Option<kiln_ast::written_refs::WrittenRefId>>,
+    /// Per-specialization and keyed written-reference rows pushed for an
+    /// early-resolved template-id during instantiation, so
+    /// `repoint_written_name` can update them if a target type retargets the
+    /// expression (WP-4964).
+    pub spec_repoints: FxHashMap<
+        kiln_ast::ExprId,
+        (kiln_ast::written_refs::WrittenRefId, crate::written_specs::WrittenPush, Option<DeclId>),
+    >,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -304,6 +322,9 @@ struct LeafWalk {
 struct ClassHit {
     found: Found,
     paths: Vec<BasePath>,
+    /// One representative declaration per distinct base class leaf
+    /// (clang's `AmbiguousBaseSubobjectTypes` emits one note per base).
+    ambig_decls: Vec<DeclId>,
     /// Different declaration sets met: the lookup is ambiguous.
     mixed: bool,
 }
@@ -527,14 +548,11 @@ impl Sema<'_, '_> {
         if found.ambiguity.is_some() {
             return true;
         }
-        if found.decls.iter().any(|&x| {
-            matches!(
-                self.kind_of(self.ast.strip_shadow(x)),
-                DeclKind::UnresolvedUsingValue
-                    | DeclKind::UnresolvedUsingTypename
-                    | DeclKind::UnresolvedUsingIfExists
-            )
-        }) {
+        if found
+            .decls
+            .iter()
+            .any(|&x| self.kind_of(self.ast.strip_shadow(x)) == DeclKind::UnresolvedUsingIfExists)
+        {
             return false;
         }
         let mut tag_types: Vec<QualType> = Vec::new();
@@ -560,7 +578,10 @@ impl Sema<'_, '_> {
                     }
                 }
             } else {
-                if !k.is_function() && k != DeclKind::FunctionTemplate {
+                if !k.is_function()
+                    && k != DeclKind::FunctionTemplate
+                    && k != DeclKind::UnresolvedUsingValue
+                {
                     all_nontag_fns = false;
                 }
                 if let Some(c) = self.designated_type(s) {
@@ -641,6 +662,14 @@ impl Sema<'_, '_> {
     /// ([basic.lookup.unqual]).
     pub fn lookup_name(&self, name: Symbol, kind: LookupKind) -> Found {
         self.lookup_name_dn(DeclName::ident(name), kind)
+    }
+
+    /// Unqualified ordinary lookup without recording lookup marks or
+    /// tentative-parse counters, for side-effect-free queries such as
+    /// checking whether a resolved class name was found as an
+    /// injected-class-name.
+    pub(crate) fn lookup_name_unrecorded(&self, name: Symbol, kind: LookupKind) -> Found {
+        self.lookup_name_walk(DeclName::ident(name), kind, false, WalkPurpose::Lookup).0
     }
 
     /// [`Sema::lookup_name`] for any declaration name: a name that is not
@@ -1480,9 +1509,10 @@ impl Sema<'_, '_> {
     /// duplicate's place (`LookupResult::resolveKind`).
     /// Whether the current context is written inside the definition of
     /// class `c` (its lexical parents reach `c`): an out-of-line member
-    /// definition is not.
+    /// definition (including its parameter list while `declarator_records`
+    /// temporarily sets `self.ctx` to `c`) is not.
     fn lexically_within(&self, c: DeclId) -> bool {
-        let mut cur = Some(self.ctx);
+        let mut cur = Some(self.declarator_records.first().map_or(self.ctx, |r| r.saved_ctx));
         let mut n = 0;
         while let Some(x) = cur
             && n < 1024
@@ -1625,7 +1655,7 @@ impl Sema<'_, '_> {
         let mut found = hit.found;
         found.naming = Some(def);
         if hit.mixed {
-            found.ambiguity = Some(MemberAmbiguity::Types(found.decls.clone()));
+            found.ambiguity = Some(MemberAmbiguity::Types(hit.ambig_decls));
             return found;
         }
         let mut keys: Vec<(Option<DeclId>, Vec<u32>)> = Vec::new();
@@ -1637,7 +1667,13 @@ impl Sema<'_, '_> {
         }
         if keys.len() > 1
             && !found.decls.iter().all(|&d| self.is_static_member_kind(d))
-            && let Some(&decl) = found.decls.first()
+            && let Some(&decl) = found
+                .decls
+                .iter()
+                .find(|&&d| {
+                    self.kind_of(d) == DeclKind::FunctionTemplate || !self.is_static_member_kind(d)
+                })
+                .or_else(|| found.decls.first())
         {
             found.ambiguity = Some(MemberAmbiguity::Subobjects { decl, paths: hit.paths });
         }
@@ -1645,17 +1681,28 @@ impl Sema<'_, '_> {
     }
 
     /// clang's `HasOnlyStaticMembers` test for one declaration: a static
-    /// data member (or member variable template, [temp.pre]), a static
-    /// member function, a type or an enumerator.
+    /// data member, a static member function, a static member variable or
+    /// function template, a nested type or type template, or an enumerator
+    /// ([class.member.lookup]/6).
     fn is_static_member_kind(&self, d: DeclId) -> bool {
+        let d = self.ast.strip_shadow(d);
         match self.kind_of(d) {
-            DeclKind::Var | DeclKind::VarTemplate | DeclKind::EnumConstant => true,
+            DeclKind::Var
+            | DeclKind::VarTemplate
+            | DeclKind::EnumConstant
+            | DeclKind::ClassTemplate
+            | DeclKind::TypeAliasTemplate => true,
             k if is_type_kind(k) => true,
             DeclKind::CXXMethod => self
                 .ast
                 .decls
                 .function(d)
                 .is_some_and(|f| f.spec.storage() == kiln_ast::decl::FnStorage::Static),
+            DeclKind::FunctionTemplate => self
+                .ast
+                .template_info(d)
+                .and_then(|t| t.pattern)
+                .is_some_and(|p| self.is_static_member_kind(p)),
             _ => false,
         }
     }
@@ -1675,7 +1722,8 @@ impl Sema<'_, '_> {
         self.remove_dominated(&mut leaves);
         let mut it = leaves.into_iter();
         let (found, path, _) = it.next()?;
-        let mut acc = ClassHit { found, paths: vec![path], mixed: false };
+        let ambig_decls: Vec<DeclId> = found.decls.first().copied().into_iter().collect();
+        let mut acc = ClassHit { found, paths: vec![path], ambig_decls, mixed: false };
         // [class.member.lookup]/3: a type declaration stands for the type
         // it designates (clang `HasSameDeclarations`), so typedefs of one
         // type found in different bases name the same member.
@@ -1694,6 +1742,12 @@ impl Sema<'_, '_> {
             x.len() == y.len() && x.iter().all(|k| y.contains(k))
         };
         for (sub, path, _) in it {
+            if let Some(&d) = sub.decls.first() {
+                let f = self.ast.first(d);
+                if !acc.ambig_decls.iter().any(|&o| self.ast.first(o) == f) {
+                    acc.ambig_decls.push(d);
+                }
+            }
             if acc.mixed || !same(&acc.found, &sub) {
                 acc.mixed = true;
                 for (j, &d) in sub.decls.iter().enumerate() {

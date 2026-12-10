@@ -1,0 +1,47 @@
+tok ( plain-empty.cpp:505:b0
+tok a plain-empty.cpp:505:a0@b1[0]<plain-empty.cpp:507
+tok + plain-empty.cpp:505:a0@b1[1]<plain-empty.cpp:509
+tok b plain-empty.cpp:505:a0@b1[2]<plain-empty.cpp:511
+tok ) plain-empty.cpp:505:b2
+tok a plain-empty.cpp:524:a0@b0[0]<plain-empty.cpp:530
+tok + plain-empty.cpp:524:b1
+tok a plain-empty.cpp:524:a0@b2[0]<plain-empty.cpp:530
+tok int plain-empty.cpp:534:b1
+tok const plain-empty.cpp:550:a0@b0[0]<plain-empty.cpp:556
+tok int plain-empty.cpp:550:b1
+tok int plain-empty.cpp:571:b1
+def plain-empty.cpp:413 P(x) file dir plain-empty.cpp:405..plain-empty.cpp:421 = ( x )
+param plain-empty.cpp:413 0 x plain-empty.cpp:415 uses b1:plain
+def plain-empty.cpp:430 TWICE(x) file dir plain-empty.cpp:422..plain-empty.cpp:444 = x + x
+param plain-empty.cpp:430 0 x plain-empty.cpp:436 uses b0:plain b2:plain
+def plain-empty.cpp:453 MAYBE(x) file dir plain-empty.cpp:445..plain-empty.cpp:467 = x int
+param plain-empty.cpp:453 0 x plain-empty.cpp:459 uses b0:plain
+def plain-empty.cpp:476 E file dir plain-empty.cpp:468..plain-empty.cpp:477 =
+exp plain-empty.cpp:505 P def plain-empty.cpp:413 end plain-empty.cpp:512 args a0=plain-empty.cpp:507..plain-empty.cpp:512/3
+exp plain-empty.cpp:524 TWICE def plain-empty.cpp:430 end plain-empty.cpp:531 args a0=plain-empty.cpp:530..plain-empty.cpp:531/1
+exp plain-empty.cpp:534 MAYBE def plain-empty.cpp:453 end plain-empty.cpp:540 args a0=plain-empty.cpp:540..plain-empty.cpp:540/0
+exp plain-empty.cpp:550 MAYBE def plain-empty.cpp:453 end plain-empty.cpp:561 args a0=plain-empty.cpp:556..plain-empty.cpp:561/1
+exp plain-empty.cpp:571 MAYBE def plain-empty.cpp:453 end plain-empty.cpp:578 args a0=plain-empty.cpp:577..plain-empty.cpp:578/1
+exp plain-empty.cpp:577 E def plain-empty.cpp:476 parent plain-empty.cpp:571 end plain-empty.cpp:577 empty
+record complete
+fate plain-empty.cpp:418 ( exp plain-empty.cpp:505 delivered plain-empty.cpp:505:b0
+fate plain-empty.cpp:420 ) exp plain-empty.cpp:505 delivered plain-empty.cpp:505:b2
+fate plain-empty.cpp:441 + exp plain-empty.cpp:524 delivered plain-empty.cpp:524:b1
+fate plain-empty.cpp:464 int exp plain-empty.cpp:534 delivered plain-empty.cpp:534:b1
+fate plain-empty.cpp:464 int exp plain-empty.cpp:550 delivered plain-empty.cpp:550:b1
+fate plain-empty.cpp:464 int exp plain-empty.cpp:571 delivered plain-empty.cpp:571:b1
+fate plain-empty.cpp:507 a delivered plain-empty.cpp:505:a0@b1[0]<plain-empty.cpp:507
+fate plain-empty.cpp:509 + delivered plain-empty.cpp:505:a0@b1[1]<plain-empty.cpp:509
+fate plain-empty.cpp:511 b delivered plain-empty.cpp:505:a0@b1[2]<plain-empty.cpp:511
+fate plain-empty.cpp:530 a delivered plain-empty.cpp:524:a0@b0[0]<plain-empty.cpp:530
+fate plain-empty.cpp:530 a delivered plain-empty.cpp:524:a0@b2[0]<plain-empty.cpp:530
+fate plain-empty.cpp:556 const delivered plain-empty.cpp:550:a0@b0[0]<plain-empty.cpp:556
+fate plain-empty.cpp:577 E invoked plain-empty.cpp:577
+carried plain-empty.cpp:413 t1 exp plain-empty.cpp:505 delivered plain-empty.cpp:505:a0@b1[0]<plain-empty.cpp:507 3
+carried plain-empty.cpp:430 t0 exp plain-empty.cpp:524 delivered plain-empty.cpp:524:a0@b0[0]<plain-empty.cpp:530 1
+carried plain-empty.cpp:430 t2 exp plain-empty.cpp:524 delivered plain-empty.cpp:524:a0@b2[0]<plain-empty.cpp:530 1
+carried plain-empty.cpp:453 t0 exp plain-empty.cpp:534 empty
+carried plain-empty.cpp:453 t0 exp plain-empty.cpp:550 delivered plain-empty.cpp:550:a0@b0[0]<plain-empty.cpp:556 1
+carried plain-empty.cpp:453 t0 exp plain-empty.cpp:571 empty
+fates-check received 41 written 39 unrecorded 0 mismatches 0
+carried-check entries 6 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

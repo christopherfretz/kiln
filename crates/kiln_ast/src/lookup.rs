@@ -882,10 +882,13 @@ impl Ast {
     }
 
     /// True if `decls`, the declarations of an ordinary lookup, are ambiguous
-    /// (`[basic.lookup.general]/1`, `[namespace.udir]/6`): distinct entities
-    /// that are not one overload set (type names designating the same
-    /// canonical type are not ambiguous; invalid declarations are ignored;
-    /// unresolved using-declarations defer to instantiation).
+    /// (`[basic.lookup.general]/1`, `[namespace.udir]/6`, `[namespace.udecl]`,
+    /// `[class.member.lookup]`): distinct entities that are not one overload
+    /// set (type names designating the same canonical type are not ambiguous;
+    /// invalid declarations are ignored; `UnresolvedUsingValue` is overloadable
+    /// with functions and other `UnresolvedUsingValue` declarations, whereas
+    /// `UnresolvedUsingTypename` is not; `UnresolvedUsingIfExists` defers to
+    /// use).
     #[inline]
     pub fn is_ambiguous_ordinary_lookup(&self, decls: &[DeclId]) -> bool {
         let mut types: Vec<QualType> = Vec::new();
@@ -905,16 +908,17 @@ impl Ast {
         }
         types.len() + entities.len() > 1
             && !decls.iter().any(|&x| {
-                matches!(
-                    self.decls.get(self.strip_shadow(x)).kind(),
-                    DeclKind::UnresolvedUsingValue
-                        | DeclKind::UnresolvedUsingTypename
-                        | DeclKind::UnresolvedUsingIfExists
-                )
+                self.decls.get(self.strip_shadow(x)).kind() == DeclKind::UnresolvedUsingIfExists
             })
             && !decls.iter().all(|&x| {
-                let k = self.decls.get(self.strip_shadow(x)).kind();
-                k.is_function() || k == DeclKind::FunctionTemplate
+                let d = self.strip_shadow(x);
+                if self.decls.get(d).has(DeclFlags::INVALID) {
+                    return true;
+                }
+                let k = self.decls.get(d).kind();
+                k.is_function()
+                    || k == DeclKind::FunctionTemplate
+                    || k == DeclKind::UnresolvedUsingValue
             })
     }
 

@@ -140,15 +140,18 @@ impl Sema<'_, '_> {
         // copy constructor for a derived-class source), and a failure
         // lists them.
         let style = if direct { InitStyle::Direct } else { InitStyle::Copy };
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, std::slice::from_ref(&e), style);
+        let loc = if direct { entity_at } else { at };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+        }
         let call = CtorCall {
             info: ConstructInfo { kind: ck, ..ConstructInfo::COMPLETE },
             rparen,
             ..CtorCall::new(std::slice::from_ref(&e))
         };
-        // A direct-initialization is at the entity (the variable, the
-        // cast), as clang's construct location.
-        let loc = if direct { entity_at } else { at };
         let built = self.use_ctor(sel, to, class, k, call, loc, entity, sites);
         let Some(c) = built else {
             return Some(self.recover(to, &[e], at));
@@ -190,7 +193,9 @@ impl Sema<'_, '_> {
             (entity, ck),
             (InitEntity::Base { .. }, _) | (_, ConstructionKind::Delegating)
         );
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor_ex(class, args, style, actual);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if sel == Selected::Missing
             && style == InitStyle::Direct
             && !args.is_empty()
@@ -200,6 +205,7 @@ impl Sema<'_, '_> {
             // [dcl.init.general]/16.6.2.2 (C++20, P0960): no constructor
             // is viable, so the aggregate is initialized from the
             // parenthesized list.
+            self.propagate_selection_attempts(attempts);
             let rparen = site.rparen.or(site.temp_end).or(site.agg_end).unwrap_or(loc);
             if !matches!(site.sites.deleted_as, DeletedAs::Cast(..)) || args.len() != 1 {
                 return Some(self.paren_aggregate_init(ty, args, loc, rparen));
@@ -221,14 +227,40 @@ impl Sema<'_, '_> {
                 }
                 return Some(self.paren_aggregate_init(ty, args, loc, rparen));
             }
+            // Fall through to `use_ctor` to report the constructor failure
+            // (attempts already attached above).
+            let call = CtorCall {
+                info: ConstructInfo { kind: ck, list: style.is_list(), ..ConstructInfo::COMPLETE },
+                value_init: style.is_list() && args.is_empty(),
+                temp_end: site.temp_end,
+                rparen: site.rparen,
+                narrowing: style.is_list(),
+                reject_explicit: style == InitStyle::CopyList,
+                direct: matches!(style, InitStyle::Direct | InitStyle::DirectList),
+                udc: style == InitStyle::Copy,
+                ..CtorCall::new(args)
+            };
+            let k = if args.is_empty() { SpecialKind::DefaultCtor } else { SpecialKind::CopyCtor };
+            self.ctor_diag_ty = diag_ty;
+            let built = self.use_ctor(sel, ty, class, k, call, loc, entity, site.sites);
+            return Some(built.unwrap_or_else(|| self.recover(ty, args, loc)));
         }
         if let Selected::Found(f) | Selected::Deleted(f) = sel
             && let [arg] = args
             && self.kind_of(f) == kiln_ast::decl::DeclKind::CXXConversion
         {
             // CWG2327: the conversion function initializes the object.
-            return Some(self.call_conversion_function(*arg, f, f, site.sites.access));
+            let res = self.call_conversion_function(*arg, f, f, site.sites.access);
+            if !attempts.is_empty() {
+                if let Some(perf) = self.udc_performer_of_expr(res, *arg) {
+                    self.attach_selection_attempts_held(perf, attempts);
+                } else {
+                    self.propagate_selection_attempts(attempts);
+                }
+            }
+            return Some(res);
         }
+        self.propagate_selection_attempts(attempts);
         let call = CtorCall {
             info: ConstructInfo { kind: ck, list: style.is_list(), ..ConstructInfo::COMPLETE },
             value_init: style.is_list() && args.is_empty(),
@@ -288,15 +320,20 @@ impl Sema<'_, '_> {
         // conversion direct-initializes ([dcl.init]/17.6.3 in C++14):
         // an explicit copy constructor is a candidate.
         let style = if direct || second_step { InitStyle::Direct } else { InitStyle::Copy };
+        let collecting = self.push_attempt_collector();
         let sel =
             self.resolve_ctor_opts(class, std::slice::from_ref(&e), style, false, second_step);
+        let loc = if direct { entity_at } else { at };
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+        }
         let temp_copy = second_step.then_some(match ctx {
             ConvCtx::Argument => 1,
             ConvCtx::Return => 3,
             _ => 0,
         });
         let call = CtorCall { temp_copy, ..CtorCall::new(std::slice::from_ref(&e)) };
-        let loc = if direct { entity_at } else { at };
         if let Selected::Found(c) | Selected::Deleted(c) = sel {
             let _ = self.elided_ctors.insert(e, c);
         }
@@ -325,7 +362,12 @@ impl Sema<'_, '_> {
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
         let (entity, kind) = self.take_ctor_entity();
+        let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, &[], InitStyle::Direct);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            self.propagate_selection_attempts(attempts);
+        }
         let call = CtorCall {
             value_init: true,
             info: ConstructInfo { kind, ..ConstructInfo::COMPLETE },
@@ -361,7 +403,11 @@ impl Sema<'_, '_> {
             DeletedAs::Call
         };
         let x = self.construct_converted(e, to, ctx, at, deleted_as)?;
-        Some(self.check_temp_copy(x, to, ctx, at, copy_as).unwrap_or(x))
+        let perf = self.udc_performer_of_expr(x, e);
+        Some(
+            self.with_selection_place(perf, |s| s.check_temp_copy(x, to, ctx, at, copy_as))
+                .unwrap_or(x),
+        )
     }
 
     /// Before C++17, the copy that initializes the object of a
@@ -443,8 +489,19 @@ impl Sema<'_, '_> {
             agg_end: None,
             sites: DiagSites { access: at, deleted: at, deleted_as },
         };
-        let c = self.construct_class(to, &[e], InitStyle::Copy, site)?;
+        let collecting = self.push_attempt_collector();
+        let c = self.construct_class(to, &[e], InitStyle::Copy, site);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let Some(c) = c else {
+            if !attempts.is_empty() {
+                self.propagate_selection_attempts(attempts);
+            }
+            return None;
+        };
         if self.is_err_expr(c) {
+            if !attempts.is_empty() {
+                self.propagate_selection_attempts(attempts);
+            }
             return Some(c);
         }
         let x = conv::raw_cast(
@@ -455,8 +512,21 @@ impl Sema<'_, '_> {
             ValueCategory::PRValue,
             None,
         );
-        if self.records_written_refs() {
-            self.note_token_less_converting_ctor(x, c);
+        let tl_id = if self.records_written_refs() {
+            self.note_token_less_converting_ctor(x, c)
+        } else {
+            None
+        };
+        if !attempts.is_empty() {
+            if let Some(id) = tl_id {
+                let head = self.ast.exprs.get(x).loc();
+                self.attach_selection_attempts_held(
+                    crate::performer::Performer::conversion(id, head),
+                    attempts,
+                );
+            } else {
+                self.propagate_selection_attempts(attempts);
+            }
         }
         if ctx == ConvCtx::Argument {
             return Some(self.maybe_bind_temporary(x));

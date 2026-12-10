@@ -1272,6 +1272,10 @@ impl Sema<'_, '_> {
     /// Builds the call of the selected operator function and the rest of
     /// a rewritten comparison ([over.match.oper]/10-11).
     #[allow(clippy::too_many_arguments, reason = "operator selection and its operands")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "finishes operator overload resolution and attaches selection attempts"
+    )]
     fn finish_operator(
         &mut self,
         form: OperForm,
@@ -1385,6 +1389,8 @@ impl Sema<'_, '_> {
                 self.act_on_binary(bop, r, zero, loc)
             };
         }
+        let synth_attempts = self.take_expr_attempts(r);
+        self.propagate_selection_attempts(synth_attempts);
         if self.is_err_expr(r) {
             return OperResult::Done(r);
         }

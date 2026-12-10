@@ -244,6 +244,10 @@ impl Sema<'_, '_> {
             None => None,
         };
         let keys_before = self.ast.written_refs.subst_key_len();
+        let droppable = key.is_some_and(|k| {
+            let stable = self.ast.exprs.lambdas.len() == lambdas;
+            self.key_scope_droppable(k, stable, Some(canonical))
+        });
         let key = key.and_then(|k| {
             let failure = r.is_none().then(|| {
                 let reason = if matched_args {
@@ -264,10 +268,47 @@ impl Sema<'_, '_> {
             });
             self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
         });
+        if self.ast.written_refs.subst_keys_on() {
+            if let Some(ak) = key.or_else(|| {
+                self.ast.written_refs.subst_key_of(
+                    kiln_ast::written_refs::SubstKind::PartialMatch,
+                    self.ast.first(partial),
+                    canonical,
+                    0,
+                )
+            }) {
+                self.record_spec_partial_attempt(who, ak);
+            } else if r.is_some() {
+                self.note_extent_miss(
+                    None,
+                    kiln_ast::written_refs::ExtentChargeEvent::UncommittedScope,
+                );
+            }
+        }
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
+            let dropped = droppable
+                && key.is_none()
+                && self
+                    .ast
+                    .written_refs
+                    .subst_key_of(
+                        kiln_ast::written_refs::SubstKind::PartialMatch,
+                        self.ast.first(partial),
+                        canonical,
+                        0,
+                    )
+                    .is_none();
             self.record_discarded_partial(lookup, key, caller, was_repeat);
+            if dropped {
+                self.note_dropped_attempt(
+                    kiln_ast::written_refs::SubstKind::PartialMatch,
+                    self.ast.first(partial),
+                    caller,
+                    poi,
+                );
+            }
         }
         r
     }
@@ -1915,7 +1956,7 @@ impl Sema<'_, '_> {
                 let Some(e) = s.ast.types.profile_expr(pr) else {
                     return false;
                 };
-                let Ok(se) = Substituter::new(s, &args).expr(e) else {
+                let Ok(se) = Substituter::new(s, &args).constant_operand(e) else {
                     return false;
                 };
                 let pexc = s.act_on_noexcept_spec(se, loc, loc);

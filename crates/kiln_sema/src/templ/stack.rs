@@ -645,6 +645,10 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
+            self.reach_part(part, f.entity);
+        }
+        self.check_dangling_expr_attempts_on_home_exit();
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)
             && !self.inst.anon_window.open_windows.is_empty()
         {
@@ -671,6 +675,7 @@ impl Sema<'_, '_> {
         if f.kind.is_instantiation() {
             self.inst.report.charge(f.kind, f.template, nodes, bytes, incl, f.child_ns);
         }
+        self.complete_inst_frame(f.entity, f.kind);
     }
 
     /// The context notes the next diagnostic carries (§10.2).
@@ -841,7 +846,7 @@ impl Sema<'_, '_> {
             FrameKind::DeducedArgSubstitution => {
                 let name = self.decl_name(f.template);
                 match f.args {
-                    Some(l) => format!("'{name}' {}", self.template_args_desc(f.template, l)),
+                    Some(l) => format!("'{name}' {}", self.deduced_frame_args_desc(f.template, l)),
                     None => format!("'{name}'"),
                 }
             }
