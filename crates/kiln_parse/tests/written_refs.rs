@@ -36857,12 +36857,14 @@ fn wp5055_trait_read_sets_charge_what_overload_resolution_reads() {
 /// both ways; the clean controls answer the same and stay complete.
 #[test]
 fn wp5055_trait_read_sets_value_flip_twins() {
+    use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-trait-reads.cpp");
     for compat in [19, 22] {
         for (size, yes, eq) in [("int", "false", "true"), ("long", "true", "false")] {
             let mut twin =
                 src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
-            twin.push_str(&format!(
+            let _ = write!(
+                twin,
                 "\
 static_assert(a1::value == {yes} && a2::value == {yes} && a3::value == {yes});
 static_assert(a4::value == {yes} && a5::value == {yes} && a6::value == {yes});
@@ -36872,7 +36874,7 @@ static_assert(c1::value && c2::value && c3::value && c4::value && c5::value && c
 static_assert(c7::value && c8::value && c9::value && c10::value && !c11::value);
 static_assert(c12::value && c13::value && c14::value && c15::value);
 "
-            ));
+            );
             let (accounts, dump) = key_accounts("trait_reads_flip.cpp", &twin, compat);
             for label in WP5055_CHARGED {
                 assert_eq!(

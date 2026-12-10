@@ -154,6 +154,9 @@ impl Sema<'_, '_> {
         for x in chain.into_iter().rev() {
             let s = match self.kind_of(x) {
                 DeclKind::CXXRecord => {
+                    // A class whose scope the context enters is read
+                    // (trait read sets, spec/ast.md §18.14.11).
+                    self.note_class_read(x);
                     Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
                 }
                 DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
@@ -293,7 +296,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
-            if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
+            // Naming the specialization reads none of its contents (the
+            // trait read-set audit skips it, spec/ast.md §18.14.11).
+            if self.ast.definition_unaudited(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
             return Ok(s);

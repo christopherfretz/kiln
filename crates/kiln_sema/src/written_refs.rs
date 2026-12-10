@@ -4665,6 +4665,9 @@ impl Sema<'_, '_> {
         if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
             return None;
         }
+        // Route bookkeeping, no read of the evaluation in progress (the
+        // trait read-set audit skips it, spec/ast.md §18.14.11).
+        let _quiet = kiln_ast::ast::audit_quiet();
         let target = raw.or(entity);
         let name = target.map(|d| self.ast.decls.get(d).name()).or(spelling)?;
         if name == DeclName::EMPTY {

@@ -1965,6 +1965,15 @@ impl Ast {
         self.described_template(target).unwrap_or(d)
     }
 
+    /// [`Self::definition`] for a lookup that does not read the class's
+    /// contents (identity, bookkeeping): not logged by the trait read-set
+    /// audit (spec/ast.md §18.14.11).
+    #[inline]
+    pub fn definition_unaudited(&self, d: DeclId) -> Option<DeclId> {
+        let _quiet = audit_quiet();
+        self.definition(d)
+    }
+
     /// The definition of `d`'s entity, once seen.
     #[inline]
     pub fn definition(&self, d: DeclId) -> Option<DeclId> {
@@ -3016,5 +3025,29 @@ impl Ast {
     /// Empty for any non-`StringLiteral`.
     pub fn string_token_locs(&self, e: ExprId) -> crate::expr::StringTokenLocs<'_> {
         self.exprs.string_token_locs(e, &self.lists)
+    }
+}
+
+/// While alive, the debug-only trait read-set audit (spec/ast.md
+/// §18.14.11, WP-5055) does not log the classes whose definitions are
+/// looked up: for bookkeeping that reads no class contents the trait's
+/// answer depends on. Zero-sized; a no-op in release builds.
+#[must_use]
+#[derive(Debug)]
+pub struct AuditQuiet(());
+
+/// Opens an [`AuditQuiet`] section, closed when the guard drops.
+#[inline]
+pub fn audit_quiet() -> AuditQuiet {
+    #[cfg(debug_assertions)]
+    crate::trait_read_audit::quiet(true);
+    AuditQuiet(())
+}
+
+impl Drop for AuditQuiet {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        crate::trait_read_audit::quiet(false);
     }
 }
