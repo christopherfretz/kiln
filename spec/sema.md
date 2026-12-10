@@ -14680,9 +14680,13 @@ build their fix-its as clang does, as edits of the file:
   the end of the outermost invocation. Without it the silencing note is
   not emitted and the removal fix-it is not attached.
 - `Sema::file_fixits` maps a note's fix-its (clang `edit::Commit`,
-  `Lexer::makeFileCharRange`) with the source manager's editable-range
-  query (`SourceManager::editable_range`, spec/source.md "Editable file
-  ranges", WP-2150; the same function tooling clients call): an
+  `Lexer::makeFileCharRange`) with `SourceManager::editable_range_raw`
+  (spec/source.md "Editable file ranges" rules 1–5, WP-2150, WP-4976),
+  intentionally skipping rule 6's volatile `_Pragma` / `__COUNTER__`
+  refusal because clang's `makeFileCharRange` and `edit::Commit` do not
+  refuse spans taking in `_Pragma` or `__COUNTER__` (refactoring/tooling
+  clients use `SourceManager::editable_range` / `editable_file_range`,
+  which enforce rule 6): an
   insertion at the start of every
   expansion it is in moves to the invocation, and a macro-argument
   location to where the argument is written; a range keeps a file end,
@@ -14699,8 +14703,10 @@ build their fix-its as clang does, as edits of the file:
   `Parser::split_greater` calls `Sema::note_split_greater`) measures
   one character, as clang measures the split token. Unit test:
   `impcast::tests::token_end_measures_shift_tokens_and_split_greaters`.
-- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` (stderr of
-  clang 19 and 22), `expr.log.and/constant-operand-macro-fixits.cpp`.
+- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` and
+  `fixits_over_counter_like_clang` (stderr of clang 19 and 22),
+  `expr.log.and/constant-operand-macro-fixits.cpp`,
+  `expr.log.and/constant-operand-counter-fixit.cpp`.
 
 ### 7.11 `-Wfor-loop-analysis` (`for_loop_analysis.rs`, WP-234)
 clang 19's `CheckForLoopConditionalStatement` and

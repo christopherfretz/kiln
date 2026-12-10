@@ -1107,6 +1107,10 @@ impl Parser<'_, '_> {
     /// The function-body of the function definition `f` ([dcl.fct.def.general],
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses function body with constructor init, try block, and ConstexprBody region"
+    )]
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
@@ -1191,6 +1195,7 @@ impl Parser<'_, '_> {
             return;
         }
         if let Some(try_loc) = fn_try {
+            let body_wmark = self.s.ast.written_refs.len() as u32;
             let (body, end) = self.fn_body_fp(|p| match p.parse_try_block_common(try_loc, true) {
                 Some(t) => {
                     // The `}` of the last handler ends the definition.
@@ -1204,12 +1209,19 @@ impl Parser<'_, '_> {
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
+            if !ctor {
+                self.s.note_constexpr_body_region(f, body_wmark);
+            }
             return;
         }
+        let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);
+        if !ctor {
+            self.s.note_constexpr_body_region(f, body_wmark);
+        }
     }
 
     /// mem-initializer ([class.base.init]): the initializer (when sema can
@@ -1811,6 +1823,7 @@ impl Parser<'_, '_> {
         }
         let saved_depr = self.s.enter_member_depr_init(var);
         let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
+        let init_wmark = self.s.ast.written_refs.len() as u32;
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1821,6 +1834,7 @@ impl Parser<'_, '_> {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
                     self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
+                    self.s.note_var_init_region(v, init_wmark);
                 }
             }
             None => {

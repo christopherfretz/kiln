@@ -3226,6 +3226,65 @@ impl Sema<'_, '_> {
         );
     }
 
+    /// Appends the parse-time `VarInit` region span of a dependent static data
+    /// member or variable template initializer `var` (keys on only; WP-4996).
+    pub fn note_var_init_region(&mut self, var: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(var) != DeclKind::Var
+            || self.ast.decls.var(var).is_none_or(|x| x.init.is_none())
+            || !self.ast.decls.get(var).ctx().is_none_or(|c| {
+                matches!(
+                    self.kind_of(c),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                        | DeclKind::CXXRecord
+                )
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            var,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::VarInit,
+                index: 0,
+            },
+        );
+    }
+
+    /// Appends the parse-time `ConstexprBody` region span of a dependent
+    /// `constexpr`/`consteval` non-constructor function definition `f`
+    /// (keys on only; WP-4996).
+    pub fn note_constexpr_body_region(&mut self, f: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(f) == DeclKind::CXXConstructor
+            || !self.ast.decls.function(f).is_some_and(|fd| {
+                fd.body.is_some() && fd.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
+            })
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.ast.written_refs.append_subst_region(
+            f,
+            kiln_ast::written_refs::RegionSpan {
+                lo: wmark,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::ConstexprBody,
+                index: 0,
+            },
+        );
+    }
+
     /// The function template named `name` (an operator-function-id or
     /// literal-operator-id) that redeclaration lookup in `qualifier` (else the
     /// current scope, including inline namespaces) finds, for an explicit
