@@ -318,11 +318,14 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("try_implicit_conversion");
         self.ovl.stats.ics += 1;
-        // G1 (spec/ast.md §18.14.11, WP-5055): both types of a conversion
-        // are read.
-        self.note_type_read(a.ty);
-        self.note_type_read(to);
         if let Some(i) = a.list {
+            // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types
+            // of a braced-list conversion are read. Any other conversion
+            // reads them where it enumerates user-defined conversions
+            // (`build_conversion_set`); a standard conversion reads a class
+            // only through a completion request or a base query.
+            self.note_type_read(a.ty);
+            self.note_type_read(to);
             return self.list_ics_at(i, to, opts);
         }
         let mut to = to;
@@ -1680,6 +1683,12 @@ impl Sema<'_, '_> {
     ) {
         set.args.push(*a);
         set.target = to;
+        // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types of a
+        // conversion whose user-defined conversions are enumerated (the
+        // converting constructors of the target, the conversion functions
+        // of the source) are read.
+        self.note_type_read(a.ty);
+        self.note_type_read(to);
         if let Some(t) = self.ast.types.as_record(to)
             && self.require_complete_silent(to, Loc::INVALID)
         {

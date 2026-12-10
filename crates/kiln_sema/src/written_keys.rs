@@ -4805,58 +4805,56 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Notes the classes type `q` names for the open trait evaluations
-    /// (WP-5055 §3.4): cv, references, pointers, arrays, member pointers
-    /// (class and pointee) and function types (return and parameters) are
-    /// peeled; template arguments are not entered; dependent types are
-    /// skipped.
+    /// Notes the class type `q` names for the open trait evaluations
+    /// (WP-5055 §3.4, addendum N1): cv, references and arrays are peeled;
+    /// a pointer, member pointer or function type names no class read (a
+    /// pointee or signature class is read by a base query, a completion
+    /// request or a formed call, each a gate of its own); template
+    /// arguments are not entered; dependent types are skipped.
     pub(crate) fn note_type_read(&self, q: QualType) {
         if self.key_scopes.class_read_depth.get() == 0 {
             return;
         }
         let t = &self.ast.types;
-        let mut stack = vec![q];
-        let mut steps = 0u32;
-        while let Some(q) = stack.pop() {
-            steps += 1;
-            if steps > 256 || q == QualType::ERROR {
-                break;
+        let mut q = q;
+        for _ in 0..256 {
+            if q == QualType::ERROR {
+                return;
             }
             let c = t.canonical(q);
             if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
-                continue;
+                return;
             }
-            match t.view(c.ty()) {
-                TypeView::Pointer(x)
-                | TypeView::LValueRef(x)
+            q = match t.view(c.ty()) {
+                TypeView::LValueRef(x)
                 | TypeView::RValueRef(x)
                 | TypeView::IncompleteArray(x)
                 | TypeView::Paren(x)
                 | TypeView::Atomic(x)
-                | TypeView::ExtQual { base: x, .. } => stack.push(x),
-                TypeView::ConstantArray(a) => stack.push(a.elem),
-                TypeView::VariableArray { elem, .. } => stack.push(elem),
-                TypeView::MemberPointer { pointee, class } => {
-                    stack.push(pointee);
-                    stack.push(QualType::from(class));
+                | TypeView::ExtQual { base: x, .. } => x,
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::VariableArray { elem, .. } => elem,
+                TypeView::Pointer(_) | TypeView::MemberPointer { .. } | TypeView::Function(_) => {
+                    return;
                 }
-                TypeView::Function(p) => {
-                    stack.push(p.ret());
-                    stack.extend_from_slice(t.params(&p));
+                TypeView::Record(r) => {
+                    self.push_class_read(r);
+                    return;
                 }
-                TypeView::Record(r) => self.push_class_read(r),
                 _ => {
                     if let Some(r) = t.as_record(c) {
                         self.push_class_read(r);
                     }
+                    return;
                 }
-            }
+            };
         }
     }
 
     /// Notes the classes function `f` makes a trait evaluation read as a
-    /// candidate (WP-5055 G2): its semantic class, its lexical class (a
-    /// friend) and its return type.
+    /// candidate (WP-5055 G2, addendum N3): its semantic class and its
+    /// lexical class (a friend). Its return class is read where the result
+    /// is completed (G4), bound (G6) or tested for a base (G5).
     pub(crate) fn note_function_read(&self, f: DeclId) {
         if self.key_scopes.class_read_depth.get() == 0 {
             return;
@@ -4864,11 +4862,6 @@ impl Sema<'_, '_> {
         let d = self.ast.decls.get(f);
         for c in [d.ctx(), self.ast.decls.lexical_ctx(f)].into_iter().flatten() {
             self.push_class_read(c);
-        }
-        if let Some(fty) = d.ty()
-            && let Some(p) = self.ast.types.proto(fty)
-        {
-            self.note_type_read(p.ret());
         }
     }
 
@@ -5238,6 +5231,9 @@ impl Sema<'_, '_> {
                     named[0] = Some(ex.constructor(x));
                 }
                 ExprKind::CXXBindTemporaryExpr => {
+                    // G10 (WP-5055 addendum §3): the temporary's class,
+                    // whose destructor is looked up, is read.
+                    self.note_type_read(ex.get(x).ty());
                     named[0] = self
                         .ast
                         .types
@@ -5255,6 +5251,10 @@ impl Sema<'_, '_> {
                     let mut dt = t.pointee(ex.get(ex.delete_operand(x)).ty());
                     while let Some(el) = dt.and_then(|d| t.element(d)) {
                         dt = Some(el);
+                    }
+                    if let Some(d) = dt {
+                        // G10: the deleted object's class is read.
+                        self.note_type_read(d);
                     }
                     named[1] = dt
                         .and_then(|d| t.as_record(d))
