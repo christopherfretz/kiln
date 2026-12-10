@@ -326,6 +326,34 @@ pub(crate) enum MemberFact {
     ExceptionSpec,
 }
 
+/// An open namespace-scope declaration extent
+/// ([`Sema::act_on_start_namespace_decl`], spec/ast.md §18.14.11, WP-5062).
+#[derive(Debug)]
+struct NsDecl {
+    me: MemberExtent,
+    /// `extents.len()` with this extent open: it is the innermost one iff
+    /// the length is this and it is not suspended.
+    depth: u32,
+    /// The lexical context the declaration adds its members to, and its
+    /// last member before the declaration.
+    ctx: DeclId,
+    last: Option<DeclId>,
+    /// Whether the extent had missed at the end of the decl-specifiers
+    /// (a simple-declaration's): each declarator starts from it.
+    head_missed: Option<bool>,
+    /// At the current declarator's initializer: whether the extent had
+    /// missed by then, and whether a use of the declarator's entity reads
+    /// its initializer.
+    at_init: Option<(bool, bool)>,
+    /// Whether a declarator's own part missed.
+    declarator_missed: bool,
+    /// The declarators' entities, accounted at their ends.
+    declarators: Vec<DeclId>,
+    /// The extent while a function body that is not part of the
+    /// declaration is parsed.
+    suspended: Option<Extent>,
+}
+
 /// An open lazy member extent ([`Sema::begin_member_extent`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MemberExtent {
@@ -989,6 +1017,9 @@ pub(crate) struct KeyScopes {
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
+    /// The open namespace-scope declaration extents, innermost last
+    /// (spec/ast.md §18.14.11, WP-5062). Transient.
+    ns_decls: Vec<NsDecl>,
     /// `extents.len()` at the start of each audited trait read scope
     /// (WP-5055 §3.5; verifier-only, debug builds).
     #[cfg(debug_assertions)]
@@ -1765,6 +1796,7 @@ impl Sema<'_, '_> {
             existing_key,
             inst_given: Vec::new(),
         });
+        self.charge_key_for_template_extent(KeyScopeId(id), template);
         Some(KeyScopeId(id))
     }
 
@@ -12092,6 +12124,309 @@ impl Sema<'_, '_> {
             how: kiln_ast::written_refs::RefLookup::None,
         };
         let _ = self.key_scope_push(k, row);
+    }
+}
+
+/// Namespace-scope declaration extents (spec/ast.md §18.14.11, WP-5062): a
+/// declaration at namespace scope is accounted like a specialization with
+/// no arguments, as a non-template class is (WP-5055). Its extent opens at
+/// the declaration's head (before a template head and the
+/// decl-specifiers), is kept through its declarators and initializers, and
+/// is suspended for a function body unless the function's return type is a
+/// placeholder (the body's deduction decides the declared type). A miss
+/// puts the entities the declaration declares (variables, functions,
+/// typedefs and aliases, enumerations, and function, variable and alias
+/// templates and concepts, an out-of-line member definition's member
+/// included) in `extent_miss`; a declarator's own part charges that
+/// declarator alone. A reader charges where it names such an entity
+/// ([`Sema::probe_named_extent`]), where a substitution key of such a
+/// template opens, and where a specialization of it is declared.
+impl Sema<'_, '_> {
+    /// Opens the extent of a declaration at namespace scope (spec/ast.md
+    /// §18.14.11, WP-5062), paired with
+    /// [`Self::act_on_finish_namespace_decl`].
+    pub fn act_on_start_namespace_decl(&mut self) {
+        if !self.extent_events_possible() {
+            return;
+        }
+        let ctx = self.ctx;
+        let last = self.ast.decls.member_list(ctx).and_then(|m| m.last);
+        let me = self.begin_member_extent(ctx, true);
+        if !me.is_active() {
+            return;
+        }
+        let depth = self.key_scopes.extents.len() as u32;
+        self.key_scopes.ns_decls.push(NsDecl {
+            me,
+            depth,
+            ctx,
+            last,
+            head_missed: None,
+            at_init: None,
+            declarator_missed: false,
+            declarators: Vec::new(),
+            suspended: None,
+        });
+    }
+
+    /// The innermost namespace-scope declaration extent, when it is the
+    /// innermost open extent.
+    fn ns_decl_innermost(&self) -> Option<usize> {
+        let i = self.key_scopes.ns_decls.len().checked_sub(1)?;
+        let n = &self.key_scopes.ns_decls[i];
+        (n.suspended.is_none() && self.key_scopes.extents.len() == n.depth as usize).then_some(i)
+    }
+
+    /// The end of a namespace-scope simple-declaration's decl-specifiers:
+    /// every declarator reads them, each its own part besides.
+    pub fn act_on_namespace_decl_specifiers(&mut self) {
+        if let Some(i) = self.ns_decl_innermost() {
+            let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+            self.key_scopes.ns_decls[i].head_missed = Some(missed);
+        }
+    }
+
+    /// The start of the initializer of namespace-scope declarator `v`: a
+    /// miss in the initializer alone is not read by a use of a variable
+    /// whose value no constant expression reads
+    /// ([`Self::initializer_read_by_uses`]).
+    pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
+        let Some(i) = self.ns_decl_innermost() else { return };
+        let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+        let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
+        self.key_scopes.ns_decls[i].at_init = Some((missed, read));
+    }
+
+    /// Whether a use of `v` can read its initializer: not a variable of a
+    /// written, complete, non-`const`, non-reference type that is not
+    /// `constexpr` (no constant expression reads its value, [expr.const]/4,
+    /// and its type does not come from the initializer).
+    fn initializer_read_by_uses(&self, v: DeclId) -> bool {
+        let n = self.ast.decls.get(v);
+        if n.kind() != DeclKind::Var {
+            return true;
+        }
+        let Some(ty) = n.ty() else { return true };
+        self.contains_placeholder(ty)
+            || matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_))
+            || self.ast.types.is_reference(ty)
+            || self.ast.types.effective_quals(ty).is_const()
+            || self.ast.decls.var(v).is_none_or(|x| x.spec.is_constexpr())
+    }
+
+    /// The end of a namespace-scope declarator and its initializer, which
+    /// declared `v`: a miss since the decl-specifiers puts `v` in
+    /// `extent_miss`; the next declarator starts from the decl-specifiers'
+    /// state.
+    pub fn act_on_namespace_declarator(&mut self, v: Option<DeclId>) {
+        let Some(i) = self.ns_decl_innermost() else { return };
+        let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
+        let at_init = self.key_scopes.ns_decls[i].at_init.take();
+        let Some(e) = self.key_scopes.extents.last_mut() else { return };
+        let mut missed = std::mem::replace(&mut e.missed, head);
+        if let Some((before, false)) = at_init {
+            missed = before;
+        }
+        if let Some(v) = v {
+            if missed && self.is_ns_decl_target(v) {
+                let _ = self.insert_extent_miss(self.ast.first(v));
+            }
+            self.key_scopes.ns_decls[i].declarators.push(v);
+        }
+        self.key_scopes.ns_decls[i].declarator_missed |= missed;
+    }
+
+    /// Ends the extent [`Self::act_on_start_namespace_decl`] opened: a miss
+    /// puts every entity the declaration added to its context (other than
+    /// the declarators already accounted) in `extent_miss`.
+    pub fn act_on_finish_namespace_decl(&mut self) {
+        let Some(mut n) = self.key_scopes.ns_decls.pop() else { return };
+        if let Some(e) = n.suspended.take() {
+            self.key_scopes.extents.push(e);
+        }
+        let depth = n.depth as usize;
+        debug_assert_eq!(
+            self.key_scopes.extents.len(),
+            depth,
+            "a namespace-scope declaration's extent ends as the innermost open extent"
+        );
+        self.key_scopes.unobservable_exc_depth = n.me.saved_unobservable;
+        let missed = if depth > 0 && depth <= self.key_scopes.extents.len() {
+            self.key_scopes.extents.remove(depth - 1).missed
+        } else {
+            false
+        };
+        if missed || n.declarator_missed {
+            let targets: Vec<DeclId> = self
+                .ast
+                .decls
+                .members_after(n.ctx, n.last)
+                .filter(|d| !n.declarators.contains(d))
+                .collect();
+            for d in targets {
+                if self.is_ns_decl_target(d) {
+                    let _ = self.insert_extent_miss(self.ast.first(d));
+                }
+            }
+        }
+        if missed && n.me.observed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        self.maybe_clear_trait_holders();
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
+    }
+
+    /// The start of function `f`'s body: a body is not a declaration, so
+    /// the namespace-scope declaration's extent is suspended for it unless
+    /// `f`'s return type is a placeholder, which the body's deduction
+    /// decides, or `f` is a `constexpr` or `consteval` function this
+    /// declaration declares, whose body a constant evaluation reads
+    /// ([expr.const]; a member function's body replayed at the end of its
+    /// class is the class's). Returns whether it was suspended
+    /// ([`Self::act_on_finish_definition_body`]).
+    pub fn act_on_start_definition_body(&mut self, f: DeclId) -> bool {
+        let Some(i) = self.ns_decl_innermost() else { return false };
+        let declared_here = || {
+            let n = self.ast.decls.get(f);
+            self.ast.decls.lexical_ctx(f).or(n.ctx()) == Some(self.key_scopes.ns_decls[i].ctx)
+        };
+        if self.declared_with_placeholder_return(f)
+            || (self.fn_spec(f).constexpr_kind() != ConstexprKind::None && declared_here())
+        {
+            return false;
+        }
+        let e = self.key_scopes.extents.pop();
+        self.key_scopes.ns_decls[i].suspended = e;
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
+        true
+    }
+
+    /// Resumes the extent [`Self::act_on_start_definition_body`]
+    /// suspended.
+    pub fn act_on_finish_definition_body(&mut self, suspended: bool) {
+        if suspended
+            && let Some(n) = self.key_scopes.ns_decls.last_mut()
+            && let Some(e) = n.suspended.take()
+        {
+            debug_assert_eq!(self.key_scopes.extents.len() + 1, n.depth as usize);
+            self.key_scopes.extents.push(e);
+            #[cfg(debug_assertions)]
+            self.sync_read_audit();
+        }
+    }
+
+    /// Whether `d`, declared by a namespace-scope declaration, carries its
+    /// extent's bit: a variable, function (an out-of-line member's
+    /// definition included), typedef or alias, enumeration, function,
+    /// variable or alias template, concept, or an explicit specialization;
+    /// not a class (its own declaration extent accounts for it), a class
+    /// template, an implicit declaration or an instantiation.
+    fn is_ns_decl_target(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        if n.has(DeclFlags::IMPLICIT) {
+            return false;
+        }
+        let k = n.kind();
+        (k.is_function()
+            || matches!(
+                k,
+                DeclKind::Var
+                    | DeclKind::VarTemplateSpecialization
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::Enum
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+            ))
+            && self.ast.spec_info(d).is_none_or(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+    }
+
+    /// Whether the extent bit of `d` (a first declaration) is set, or `d`
+    /// is under its own open extent that has already missed.
+    fn named_extent_missed(&self, d: DeclId) -> bool {
+        match self.key_scopes.extents.iter().find(|e| e.entity == d) {
+            Some(e) => e.missed,
+            None => self.templ.extent_miss.contains(&d),
+        }
+    }
+
+    /// A use names `d` (spec/ast.md §18.14.11, WP-5062): a variable,
+    /// function, enumerator, typedef or alias, alias template, concept, or
+    /// a specialization of a template, whose declaration's extent missed,
+    /// charges the reader. A class is read through its completion (X3) and
+    /// its walk instead.
+    pub(crate) fn probe_named_extent(&mut self, d: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let k = self.kind_of(d);
+        if matches!(
+            k,
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::ClassTemplate
+                | DeclKind::Namespace
+        ) {
+            return;
+        }
+        let first = self.ast.first(d);
+        let mut missed = self.named_extent_missed(first);
+        if !missed && k == DeclKind::EnumConstant {
+            missed = self.ast.decls.get(d).ctx().is_some_and(|e| {
+                let e = self.ast.first(e);
+                self.named_extent_missed(e)
+            });
+        }
+        if !missed && let Some((_, i)) = self.ast.spec_info(d) {
+            missed = i.kind != SpecKind::ExplicitSpecialization
+                && self.named_extent_missed(self.ast.first(i.template));
+        }
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// The template `tmpl`'s declaration extent missed (a non-dependent
+    /// read of its pattern or head at namespace scope, spec/ast.md
+    /// §18.14.11, WP-5062): the holder declaring a specialization of it
+    /// (an entity extent) is charged.
+    pub(crate) fn link_template_extent(&mut self, tmpl: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        if self.named_extent_missed(self.ast.first(tmpl)) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// A recording key scope `id` substitutes template `template`, whose
+    /// declaration extent missed: the key reads the pattern's
+    /// definition-time reads (spec/ast.md §18.14.11, WP-5062).
+    fn charge_key_for_template_extent(&mut self, id: KeyScopeId, template: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.named_extent_missed(self.ast.first(template))
+        {
+            return;
+        }
+        let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };
+        if s.mode != KeyMode::Record {
+            return;
+        }
+        let newly = s.misses == 0
+            && !s.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
+        s.misses = s.misses.max(1);
+        if newly
+            && !s.shadow_failed
+            && !s.shadow_dependent
+            && self.key_scopes.shadow_alias_replays == 0
+            && self.key_scopes.image_builds == 0
+        {
+            self.ast.written_refs.note_extent_charge(ExtentChargeEvent::ExtentSummary);
+        }
     }
 }
 

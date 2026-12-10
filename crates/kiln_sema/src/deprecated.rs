@@ -225,6 +225,9 @@ impl Sema<'_, '_> {
     /// declarator, at parse time) the warning waits for the declaration
     /// ([`Sema::flush_delayed_deprecations`]).
     pub(crate) fn diagnose_deprecated(&mut self, d: DeclId, loc: Loc) {
+        // A use reads the declaration of what it names (spec/ast.md
+        // §18.14.11, WP-5062).
+        self.probe_named_extent(d);
         // [basic.link]/15: in a module interface, a use may make its
         // declaration an exposure (`modules/exposure.rs`).
         self.module_note_use(d, loc);
