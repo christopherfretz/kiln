@@ -719,10 +719,7 @@ impl Sema<'_, '_> {
         field: Option<DeclId>,
         naming_class: Option<DeclId>,
     ) {
-        if !self.records_written_refs()
-            || self.inst.stack.is_empty()
-            || self.key_scopes.image_builds != 0
-        {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
             return;
         }
         let Some(w) = self.ast.written_refs.designator_at(loc) else {
@@ -764,10 +761,7 @@ impl Sema<'_, '_> {
     /// Marks the dependent field designator at `loc` as still dependent after
     /// substitution (or not-reached during an `EmptySweep`; WP-4256).
     pub(crate) fn note_written_spec_designator_dependent(&mut self, loc: Loc) {
-        if !self.records_written_refs()
-            || self.inst.stack.is_empty()
-            || self.key_scopes.image_builds != 0
-        {
+        if !self.records_written_refs() || self.inst.stack.is_empty() {
             return;
         }
         let Some(w) = self.ast.written_refs.designator_at(loc) else { return };

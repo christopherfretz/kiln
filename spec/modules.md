@@ -5080,24 +5080,50 @@ uncarried declarations map to `NONE`. On import, live rows
 repopulate the pattern/enclosing-specialization deduplication index so a
 selection already resolved in a template pattern is not recorded again
 per specialization. The importer makes some of the unit's
-specializations again while it builds the image, before it appends
-these rows (a static data member's or variable template's initializer,
-a function template specialization's default argument: `static
-constexpr int touch = sizeof(X);` for `G<int>::touch`); a row such an
-instantiation recorded that a row appended later shadows (the
-pattern's, or an enclosing specialization's: the `size_t` to `int`
-conversion has one row, of the pattern) is dropped once the rows are
-appended (`drop_shadowed_token_less`, WP-5042), as replay, which
-records the pattern's rows first, never records it; the importer's
-`spec=G<int>::touch` row was extra. The default arguments that pass
-instantiates are read in a reader frame of their specialization
-(spec/ast.md §4.3.3: with `-fkiln-decl-extents` a `sizeof(X)` default's
-layout answer had no frame, an internal error in a debug build). Tests:
-`image_spec_conversions` (kiln_driver: static data members, variable
-templates, a base specialization, an explicit instantiation, default
-arguments, and integral, boolean, enumeration, pointer and
-floating-integral conversions, at `-fclang-compat=19` and `22`, with
-and without keys); corpus `written_refs/spec-conversion-module-{image,replay}.cpp`
+specializations again while it builds the image (a static data
+member's or variable template's initializer, a function template
+specialization's default argument: `static constexpr int touch =
+sizeof(X);` for `G<int>::touch`, `vt<X> + vt<X*>` for `vt2<int>`). It
+does so after it appends these rows, the unit's entries, pattern nodes
+and designators (`image_refs` runs before `image_spec_defaults_and_messages`
+and `image_mark_specs`, WP-5044), as replay instantiates with the
+pattern's rows recorded: an instantiation then finds the pattern's
+token-less row and records none of its own (the `size_t` to `int`
+conversion has one row, of the pattern; the extra
+`spec=G<int>::touch` row WP-5042 dropped once the rows were appended,
+by `drop_shadowed_token_less`, is no longer recorded, and that pass is
+gone), and a
+specialization the image does not carry that such an instantiation
+reaches, at any depth, has its rows made again (`vt<int>`'s and
+`vt<int *>`'s `typename T<X>::type`; before WP-5044 they found no
+pattern node and were lost, and the carried `vt2<int>`'s `+` gave a
+`spec-miss ... frame=instantiation` replay never records). A dependent
+designator of such an instantiation (`P<X>{.a = 1}`) has its row too
+(the `image_builds` guard of `note_written_spec_designator` is gone).
+A row the instantiation makes again for a carried specialization is the
+carried row (`push_spec` merges equal rows). The keys stay the image's:
+a scope opened while the image is built records nothing (§18.14.5), so
+a key whose rows name a specialization the image does not carry (an
+alias template's `alias:AT<int>` or a concept's `sat:C<int>` inside
+`vt<int>`) is left out and declared (`unrecorded  module ... keys left
+out`), as before. Static data members and default member initializers
+of class templates that name such a specialization make no image ("a
+dependent written name outside the image's bodies", "a specialization
+of a class template with a bit-field or a default member initializer"). The default
+arguments that pass instantiates are read in a reader frame of their
+specialization (spec/ast.md §4.3.3: with `-fkiln-decl-extents` a
+`sizeof(X)` default's layout answer had no frame, an internal error in
+a debug build). Tests: `image_spec_conversions` (kiln_driver: static
+data members, variable templates, a base specialization, an explicit
+instantiation, default arguments, and integral, boolean, enumeration,
+pointer and floating-integral conversions, at `-fclang-compat=19` and
+`22`, with and without keys); `image_nested_specs` (kiln_driver,
+WP-5044: variable templates one to three levels deep, static data
+members and variable templates in initializers and default arguments,
+calls, member variable templates, designators and alias templates, the
+same matrix, no `spec-miss`; the class-member declines); corpus
+`written_refs/spec-conversion-module-{image,replay}.cpp` and
+`written_refs/nested-spec-module-{image,replay}.cpp`
 (one golden). A declaration is a word as in a body: a record,
 `LEX_TU` or `PARAM | g` (a parameter of a function record by its
 global index). Entries are in the unit's recording order; a qualifier

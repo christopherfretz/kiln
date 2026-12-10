@@ -6535,7 +6535,6 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
-        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7357,6 +7356,17 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
+        // The unit's written references (entries, pattern nodes,
+        // designators, token-less rows) come before the passes below that
+        // make its specializations again (default arguments, initializers,
+        // explicit instantiations), as a replay records the pattern's rows
+        // before it instantiates: those instantiations then find the
+        // pattern's nodes, so a specialization the image does not carry
+        // that they reach, at any depth, gets its rows again, and a row the
+        // pattern's shadows is never recorded (spec/modules.md §11.11,
+        // WP-5042, WP-5044).
+        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        self.image_refs(img, &mut tys, &cx);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
@@ -7400,12 +7410,6 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
-        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
-        let tl_to = self.ast.written_refs.token_less_mark();
-        self.image_refs(img, &mut tys, &cx);
-        // The unit's rows came last: a row of a specialization made again
-        // above that one of them shadows is one replay never records.
-        self.drop_shadowed_token_less(tl_from, tl_to);
         self.module_owner_changed();
     }
 

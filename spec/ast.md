@@ -9526,8 +9526,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `WrittenRefs::designator_at(loc)` (registered at parse time by
   `defer_designator` and repopulated on BMI declaration-image import in
   `bmi_image/refs.rs` for imported `REF_DEPENDENT` `Designator` entries,
-  without a `PatternNode` variant). During instantiation
-  (`!inst.stack.is_empty()` and `key_scopes.image_builds == 0`),
+  without a `PatternNode` variant; a declaration image's importer
+  repopulates them before it makes the unit's specializations again,
+  spec/modules.md §11.11, WP-5044). During instantiation
+  (`!inst.stack.is_empty()`, also while an image is built),
   `init.rs` calls `resolve_written_designator` (`written_refs.rs`),
   which delegates to `note_written_spec_designator` (`written_specs.rs`)
   only when `direct` is true so an anonymous union/struct member path
