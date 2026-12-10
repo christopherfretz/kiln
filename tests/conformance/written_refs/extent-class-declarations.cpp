@@ -14,9 +14,7 @@
 // placeholder-return member bodies and member alias templates, section 5
 // derived-to-base tests (the base side alone reads no definition). Known gaps
 // (`unaccounted=0` while the value flips) end sections 3 and 4: base-query
-// initializations, a class template's definition. The namespace-scope rows
-// of sections 3 and 4 (`g1`-`g3`, `gq1`, `gq2`) charge through their
-// declarations' extents (extent-namespace-declarations.cpp).
+// initializations, a class template's definition (namespace scope charges).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-declarations.refs
@@ -138,12 +136,11 @@ using cp3 = TC<LNC>;
 struct LB { void f() { (void)sizeof(Tr<long>::type); } };
 using cp4 = TC<LB>;
 
-// 3. A namespace-scope function found by ADL, a namespace-scope alias used
-//    as a member's return type and a namespace-scope lambda's return type
-//    charge (their declarations' extents). Known gaps (`unaccounted=0` while
-//    the value flips): two initializations whose constructor choice is a
-//    base query of a missed class (a conversion function's pointer result,
-//    a cast).
+// 3. A namespace-scope function found by ADL, alias used as a member's
+//    return type and lambda's return type charge (declaration extents).
+//    Known gaps (`unaccounted=0` while the value flips): two initializations
+//    whose constructor choice is a base query of a missed class (a
+//    conversion function's pointer result, a cast).
 struct Tg {};
 TrB<long>::type adl_g(Tg);
 template <class T> using AdlG = decltype(adl_g(T{}));
