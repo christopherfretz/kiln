@@ -17,8 +17,8 @@ allocates after them), the interner (same `Symbol`s) and the record's rows at th
 (2) `check`: every `exp` < `exps.len()`, dirs `#` <= eol file locations, a run's ends in one range or entry; a bad log
 refuses the snapshot (replay), never a panic. (3) `RecordCarry::Restored` sets no `RESTORED`: complete, dump equal to the
 `-include` compile's (WP-2113's contract, undoing WP-5024's change). (4) `written_file` refuses a prefix span only under
-`RESTORED`. (5) `check_fates`: a delivery in the carried runs (`runs[..n]`, `n` noted at restore) counts as received at
-PCH build. Record off: no record byte written, any skipped (`RecordCarry::Off`). PCH `FORMAT_VERSION` +1 (schema hash).
+`RESTORED`. (5) `check_fates`: a delivery in a carried run (`runs[..n]`, `n` noted at restore) is received at PCH build;
+one with no written place (`spelled_in` Outside) is unchecked, as such a token is. Record off: nothing written. FORMAT 302.
 
 **Stays `RESTORED`, named** (`PpRecord::restored_why() -> RestoredWhy` bits; dump `record incomplete: restored (<names>)`):
 `not-carried` (PCH built without recording), `structure-prefix` (`Structure` PCH, `Full` consumer), `state-record`
