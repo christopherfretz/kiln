@@ -2319,9 +2319,10 @@ fn counterfactual_added_name_on_written_path() {
 /// The cost of a lookup under a view stays linear in the view's size when
 /// it moves unscoped enumerations with their enumerators: the
 /// carried-member check runs for the looked-up name only (an enumerator
-/// or carrier of another name costs O(1)). Measured against the same
-/// view with functions in place of the enumerators; the quadratic check
-/// made the ratio about 60.
+/// or carrier of another name costs O(1)). Measured in deterministic work
+/// units (`kiln_ast::ns_lookup::view_steps`) against the same view with
+/// functions in place of the enumerators (the quadratic check made the
+/// ratio about 60); wall time is printed for diagnostics only.
 #[test]
 fn counterfactual_carried_members_cost_is_linear() {
     let (enums, per, funcs) = (40, 100, 16000);
@@ -2347,7 +2348,7 @@ fn counterfactual_carried_members_cost_is_linear() {
         s += "}\nnamespace B {}\n";
         parse(&s)
     };
-    let time = |u: &Unit| {
+    let measure = |u: &Unit| {
         let (src, dst) = (NsRef::Real(u.ns("A")), NsRef::Real(u.ns("B")));
         let mut moved = Vec::new();
         for m in u.ast.members(u.ns("A")) {
@@ -2362,23 +2363,25 @@ fn counterfactual_carried_members_cost_is_linear() {
         assert_eq!(u.qc("B", "zzz", &cf), "");
         let found = u.qc("B", "e3_7", &cf);
         assert!(found.starts_with("e3_7@") && found.ends_with(" own"), "{found}");
-        (0..5)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let r = lookup_in_namespace(&u.ast, dst, u.id("zzz"), &cf);
-                let e = start.elapsed();
-                assert!(r.is_ok());
-                e
-            })
-            .min()
-            .unwrap()
+        kiln_ast::ns_lookup::view_steps();
+        let start = std::time::Instant::now();
+        let r = lookup_in_namespace(&u.ast, dst, u.id("zzz"), &cf);
+        let e = start.elapsed();
+        assert!(r.is_ok());
+        (kiln_ast::ns_lookup::view_steps(), e)
     };
-    let with = time(&build(true));
-    let without = time(&build(false));
-    println!("enumerators moved: {with:?}; functions instead: {without:?}");
+    let (with, tw) = measure(&build(true));
+    let (without, two) = measure(&build(false));
+    eprintln!(
+        "enumerators moved: {with} steps ({tw:?}); functions instead: {without} steps ({two:?})"
+    );
     assert!(
-        with <= without * 4 + std::time::Duration::from_millis(5),
-        "moving enumerators made the lookup superlinear: {with:?} against {without:?}"
+        without >= (enums * per + funcs) as u64,
+        "view_steps counter unexpectedly low for moved declarations: {without}"
+    );
+    assert!(
+        with <= without * 2,
+        "moving enumerators made the lookup superlinear: {with} steps against {without} steps"
     );
 }
 
@@ -2679,12 +2682,14 @@ fn counterfactual_move_tuple_like_bindings() {
     assert_eq!(u.qc("B", "a", &cf), "a@8 own");
 }
 
-/// Moving n using-directives costs a lookup time linear in n: whether a
+/// Moving n using-directives costs a lookup work linear in n: whether a
 /// nominated namespace finds a written name is answered once per name,
-/// not by a lookup in every nominated namespace at each check.
+/// not by a lookup in every nominated namespace at each check. Counted in
+/// deterministic work units (`kiln_ast::ns_lookup::view_steps`); wall time
+/// is printed for diagnostics only.
 #[test]
 fn counterfactual_directive_move_cost_is_linear() {
-    let time = |n: usize| {
+    let measure = |n: usize| {
         let mut s = String::new();
         for k in 0..n {
             let _ = writeln!(s, "namespace D{k} {{ int x{k}; }}");
@@ -2702,24 +2707,27 @@ fn counterfactual_directive_move_cost_is_linear() {
         let add: Vec<_> = ds.iter().map(|&m| (dst, m)).collect();
         let remove: Vec<_> = ds.iter().map(|&m| (src, m)).collect();
         let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let r = lookup_in_namespace(&u.ast, dst, u.id("x0"), &cf).expect("answered");
-                let e = start.elapsed();
-                assert_eq!(r.found.len(), 1);
-                e
-            })
-            .min()
-            .unwrap()
+        kiln_ast::ns_lookup::view_steps();
+        let start = std::time::Instant::now();
+        let r = lookup_in_namespace(&u.ast, dst, u.id("x0"), &cf).expect("answered");
+        let e = start.elapsed();
+        assert_eq!(r.found.len(), 1);
+        (kiln_ast::ns_lookup::view_steps(), e)
     };
-    let t1 = time(1000);
-    let t2 = time(2000);
-    let t4 = time(4000);
-    println!("directives moved: 1000 in {t1:?}; 2000 in {t2:?}; 4000 in {t4:?}");
+    let (s1, t1) = measure(1000);
+    let (s2, t2) = measure(2000);
+    let (s4, t4) = measure(4000);
+    eprintln!(
+        "directives moved: 1000 in {s1} steps ({t1:?}); 2000 in {s2} steps ({t2:?}); 4000 in {s4} steps ({t4:?})"
+    );
+    assert!(s1 >= 1000, "directives moved view_steps unexpectedly low for 1000: {s1}");
     assert!(
-        t4 <= t1 * 8 + std::time::Duration::from_millis(5),
-        "moving directives made the lookup superlinear: {t4:?} for 4000 against {t1:?} for 1000"
+        s2 * 10 <= s1 * 25,
+        "moving directives made the lookup superlinear (2x): {s2} steps for 2000 against {s1} for 1000"
+    );
+    assert!(
+        s4 * 10 <= s1 * 50,
+        "moving directives made the lookup superlinear (4x): {s4} steps for 4000 against {s1} for 1000"
     );
 }
 
@@ -3800,26 +3808,27 @@ fn counterfactual_move_class_beside_hiding_name() {
     }
 }
 
-/// The time of `f(n)`, the best of three.
-fn best_of_three(f: &dyn Fn() -> usize, n: usize) -> std::time::Duration {
-    (0..3)
-        .map(|_| {
-            let start = std::time::Instant::now();
-            assert_eq!(f(), n);
-            start.elapsed()
-        })
-        .min()
-        .unwrap()
+/// Deterministic work count (`kiln_ast::ns_lookup::view_steps`) and
+/// informational wall time of `f()`, asserting `f() == n`.
+fn measure_view_steps(f: &dyn Fn() -> usize, n: usize) -> (u64, std::time::Duration) {
+    kiln_ast::ns_lookup::view_steps();
+    let start = std::time::Instant::now();
+    assert_eq!(f(), n);
+    let elapsed = start.elapsed();
+    (kiln_ast::ns_lookup::view_steps(), elapsed)
 }
 
 /// A plain lookup through n using-directives (a star: one namespace
 /// nominating n namespaces that each declare the name) or along a chain
-/// of n costs time linear in n: each found declaration's directive comes
+/// of n costs work linear in n: each found declaration's directive comes
 /// from one index of the namespace's directives by target, and each
 /// path from a map of the walk's parents (both were linear scans, 1.2 s
 /// for a star of 4,000 in a debug build). `ns_closure` along the chain
 /// returns n paths of up to n namespaces: quadratic in n, its output's
 /// size (it was cubic: 76 s for 4,000).
+///
+/// Counted in deterministic work units (`kiln_ast::ns_lookup::view_steps`);
+/// wall time is printed for diagnostics only.
 #[test]
 fn directive_lookup_cost_is_linear() {
     let star = |n: usize| {
@@ -3835,7 +3844,7 @@ fn directive_lookup_cost_is_linear() {
         let u = parse(&s);
         let a = NsRef::Real(u.ns("A"));
         let f = || lookup_in_namespace(&u.ast, a, u.id("x"), &NsCounterfactual::NONE).unwrap();
-        best_of_three(&|| f().found.len(), n)
+        measure_view_steps(&|| f().found.len(), n)
     };
     let chain = |n: usize, closure: bool| {
         let mut s = String::new();
@@ -3850,7 +3859,7 @@ fn directive_lookup_cost_is_linear() {
         let d0 = NsRef::Real(u.ns("D0"));
         let cf = NsCounterfactual::NONE;
         if closure {
-            best_of_three(&|| ns_closure(&u.ast, d0, &cf).unwrap().len(), n - 1)
+            measure_view_steps(&|| ns_closure(&u.ast, d0, &cf).unwrap().len(), n - 1)
         } else {
             let f = || {
                 let r = lookup_in_namespace(&u.ast, d0, u.id("x"), &cf).unwrap();
@@ -3859,19 +3868,54 @@ fn directive_lookup_cost_is_linear() {
                     _ => 0,
                 }
             };
-            best_of_three(&f, n - 1)
+            measure_view_steps(&f, n - 1)
         }
     };
-    let ms = std::time::Duration::from_millis(5);
-    let (s1, s2, s4) = (star(1000), star(2000), star(4000));
-    println!("star: 1000 in {s1:?}; 2000 in {s2:?}; 4000 in {s4:?}");
-    assert!(s4 <= s1 * 8 + ms, "a star of directives is superlinear: {s4:?} against {s1:?}");
-    let (c1, c2, c4) = (chain(1000, false), chain(2000, false), chain(4000, false));
-    println!("chain: 1000 in {c1:?}; 2000 in {c2:?}; 4000 in {c4:?}");
-    assert!(c4 <= c1 * 8 + ms, "a chain of directives is superlinear: {c4:?} against {c1:?}");
-    let (k1, k2, k4) = (chain(1000, true), chain(2000, true), chain(4000, true));
-    println!("ns_closure on a chain: 1000 in {k1:?}; 2000 in {k2:?}; 4000 in {k4:?}");
-    assert!(k4 <= k1 * 32 + ms, "ns_closure on a chain is above quadratic: {k4:?} against {k1:?}");
+    let ((s1, st1), (s2, st2), (s4, st4)) = (star(1000), star(2000), star(4000));
+    eprintln!(
+        "star: 1000 in {s1} steps ({st1:?}); 2000 in {s2} steps ({st2:?}); 4000 in {s4} steps ({st4:?})"
+    );
+    assert!(s1 >= 1000, "star view_steps unexpectedly low for 1000: {s1}");
+    assert!(
+        s2 * 10 <= s1 * 25,
+        "a star of directives is superlinear (2x): {s2} steps against {s1} steps"
+    );
+    assert!(
+        s4 * 10 <= s1 * 50,
+        "a star of directives is superlinear (4x): {s4} steps against {s1} steps"
+    );
+
+    let ((c1, ct1), (c2, ct2), (c4, ct4)) =
+        (chain(1000, false), chain(2000, false), chain(4000, false));
+    eprintln!(
+        "chain: 1000 in {c1} steps ({ct1:?}); 2000 in {c2} steps ({ct2:?}); 4000 in {c4} steps ({ct4:?})"
+    );
+    assert!(c1 >= 1000, "chain view_steps unexpectedly low for 1000: {c1}");
+    assert!(
+        c2 * 10 <= c1 * 25,
+        "a chain of directives is superlinear (2x): {c2} steps against {c1} steps"
+    );
+    assert!(
+        c4 * 10 <= c1 * 50,
+        "a chain of directives is superlinear (4x): {c4} steps against {c1} steps"
+    );
+
+    let ((k1, kt1), (k2, kt2), (k4, kt4)) =
+        (chain(1000, true), chain(2000, true), chain(4000, true));
+    eprintln!(
+        "ns_closure on a chain: 1000 in {k1} steps ({kt1:?}); 2000 in {k2} steps ({kt2:?}); 4000 in {k4} steps ({kt4:?})"
+    );
+    assert!(k1 >= (1000 * 999 / 2) as u64, "ns_closure view_steps unexpectedly low for 1000: {k1}");
+    // Output size is n*(n-1)/2: 2x input is ~4x work (cubic is ~8x),
+    // 4x input is ~16x work (cubic is ~64x).
+    assert!(
+        k2 * 10 <= k1 * 45,
+        "ns_closure on a chain is above quadratic (2x): {k2} steps against {k1} steps"
+    );
+    assert!(
+        k4 * 10 <= k1 * 180,
+        "ns_closure on a chain is above quadratic (4x): {k4} steps against {k1} steps"
+    );
 }
 
 /// [basic.lookup.unqual]: a moved function's declaration is read again at
