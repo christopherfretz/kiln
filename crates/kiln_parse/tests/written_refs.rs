@@ -36570,6 +36570,155 @@ using i1 = IL<IL1>;
     }
 }
 
+/// WP-5033 r3 F5 (spec/ast.md §18.14.11): the M2 operand walk reads every
+/// subobject class, an implicit instantiation's included. A trait over an
+/// implicit instantiation built on a non-template class or an explicit
+/// specialization whose completion read an unkeyed part (as a base, a field,
+/// a template argument's field, a member class's field) charges, for each
+/// trait family; the same shapes over clean classes stay complete, pointer and
+/// reference members are no subobjects, a clean chain past the cap charges
+/// before any extent miss exists, and a class walked while a subobject's
+/// completion extent was open is walked again once it missed (the memo).
+#[test]
+fn wp5033_r3_operand_walk_reads_every_subobject_class() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-traits-walk.cpp");
+    let charged = [
+        "alias:Empty<C17>",
+        "alias:Empty<D<int>>",
+        "alias:Empty<DF<int>>",
+        "alias:Empty<DT<NB>>",
+        "alias:Ctor0<DF<int>>",
+        "alias:Empty<G<int>>",
+        "alias:TC<D<int>>",
+        "alias:Triv<G<int>>",
+        "alias:Asg<G<int>>",
+        "alias:Conv<G<int>>",
+        // `Out2<int>::In` (labels print the member class unqualified).
+        "alias:EmptyIn<In>",
+        "alias:Empty<NB>",
+        "alias:Sz<D<int>>",
+        "alias:Empty<DU<int>>",
+        "alias:Empty<Holder<NM>>",
+        "alias:Empty2<Holder<NM>>",
+        "alias:Empty<NM>",
+    ];
+    let complete = [
+        "alias:Empty<C16>",
+        "alias:Empty<C10>",
+        "alias:Empty<DC<int>>",
+        "alias:Empty<DFC<int>>",
+        "alias:Empty<DT<Clean>>",
+        "alias:Ctor0<DFC<int>>",
+        "alias:Empty<GC<int>>",
+        "alias:TC<DC<int>>",
+        "alias:Triv<GC<int>>",
+        "alias:Asg<GC<int>>",
+        "alias:Conv<GC<int>>",
+        "alias:EmptyInC<In>",
+        "alias:Empty<PR>",
+        "alias:Empty<Node>",
+    ];
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-traits-walk.cpp", src, compat);
+        for label in charged {
+            assert_eq!(accounts.get(label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in complete {
+            assert_eq!(accounts.get(label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5033 r3 (spec/ast.md §18.14.11, "reuse charges as the first formation
+/// did"): the memoized M2 walk answers as a fresh walk would, whatever was
+/// walked before. `Holder<NM>` walked during `NM`'s open completion extent
+/// (the constrained constructor's satisfaction) is not memoized: once `NM`
+/// enters `extent_miss`, a trait over `Holder<NM>` charges with and without
+/// that earlier walk, on first use and on reuse. A clean chain past the cap
+/// charges before and after the first extent miss of the unit. A clean class
+/// walked before an unrelated class enters `extent_miss` stays complete
+/// after it, and a missed one stays charged, in both orders of first use and
+/// reuse.
+#[test]
+fn wp5033_r3_operand_walk_memo_is_order_independent() {
+    use std::fmt::Write as _;
+    let prelude = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> using Empty = IC<bool, __is_empty(T)>;
+template <class T> using Empty2 = IC<bool, __is_empty(T)>;
+template <class T> struct Holder { T t; };
+struct Clean { int x; };
+template <class T> struct DC : Clean {};
+struct C0 { int x; };
+";
+    // No class misses before `first` (the unit's first extent miss is
+    // `UnkA<int>`'s, in `miss`).
+    let unk = "struct NB { UnkA<long> u; };\ntemplate <class T> struct D : NB {};\n";
+    let mut chain = String::new();
+    for i in 1..=17 {
+        let _ = writeln!(chain, "struct C{i} {{ C{} c; }};", i - 1);
+    }
+    let nm = |constrained: bool| {
+        format!(
+            "\
+struct NM;
+template <class T> struct CT {{
+  CT();
+  CT(const CT &);
+  template <class U = T, bool B = noexcept(W<U>())> CT(CT &);
+{}}};
+struct NM {{ CT<int> c; NM(NM &) = default; NM(); }};
+",
+            if constrained {
+                "  template <class V = NM> requires(__is_empty(Holder<V>) || true) CT(const CT &, int = 0);\n"
+            } else {
+                ""
+            }
+        )
+    };
+    let early = "using k17 = Empty<C17>;\nusing k16 = Empty<C16>;\nusing e1 = Empty<DC<int>>;\n";
+    let miss = "using m = UnkA<int>::tag;\n";
+    let late = "\
+using k17b = Empty2<C17>;
+using k16b = Empty2<C16>;
+using e2 = Empty2<DC<int>>;
+using d1 = Empty<D<int>>;
+using d2 = Empty2<D<int>>;
+using h1 = Empty<Holder<NM>>;
+using h2 = Empty2<Holder<NM>>;
+using h3 = Empty<Holder<NM>>;
+";
+    let want = [
+        ("alias:Empty<C17>", 1),
+        ("alias:Empty2<C17>", 1),
+        ("alias:Empty<C16>", 0),
+        ("alias:Empty2<C16>", 0),
+        ("alias:Empty<DC<int>>", 0),
+        ("alias:Empty2<DC<int>>", 0),
+        ("alias:Empty<D<int>>", 1),
+        ("alias:Empty2<D<int>>", 1),
+        ("alias:Empty<Holder<NM>>", 1),
+        ("alias:Empty2<Holder<NM>>", 1),
+    ];
+    for compat in [19, 22] {
+        for constrained in [false, true] {
+            for (first, second) in [(early, miss), (miss, early)] {
+                let src = format!("{prelude}{chain}{first}{second}{unk}{}{late}", nm(constrained));
+                let (accounts, dump) = key_accounts("memo.cpp", &src, compat);
+                for (label, n) in want {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(n)),
+                        "{label} constrained={constrained} compat {compat}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// WP-5026 r2 F2 (H7 for variable templates): a read of a variable template
 /// specialization whose partial selection has a missed attempt key charges a
 /// `DefaultArg` reader for the accepted partial and for the primary after a

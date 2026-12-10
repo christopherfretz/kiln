@@ -13202,13 +13202,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
   `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
   other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
-  The evaluation charges when an operand class, or transitively a base or field class of it, is in
-  `extent_miss`. Only an implicit instantiation (a class template specialization or a member class of
-  one) is summarized by its own entity extent and ends the walk; a non-template class, an explicit or
-  member specialization, an explicit instantiation and a local class are walked through, and a class
-  reached past depth 16 charges (unproved, as for `sizeof`). Such a class's completion (destructor and
+  The evaluation charges when an operand class, or transitively a subobject class of it (a base, or
+  the class of a non-static data member, arrays peeled; a pointer or reference member is no subobject),
+  is in `extent_miss`, when that subobject closure is deeper than 16 (unproved, as for `sizeof`), or
+  when a subobject cannot be walked (incomplete, invalid or dependent). Every class is walked, an
+  implicit instantiation included: its own entity extent does not summarize a non-template class or an
+  explicit specialization it is built on, whose completion extent opened after its fields' classes were
+  complete. The walk is memoized per class for the unit, and its answer is a function of the class's
+  subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
+  consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
+  (whose misses that extent takes) is not memoized, a missed answer is kept, and a class with a memoized
+  clean answer entering `extent_miss` drops every clean answer. A class no instantiation extent covers (a
+  non-template class, an explicit or member specialization, a local class) completes (destructor and
   eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness)
-  runs in a completion extent of its own, so a miss there puts the class in `extent_miss`. A
+  in a completion extent of its own, so a miss there puts the class in `extent_miss`. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

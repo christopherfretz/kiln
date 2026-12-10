@@ -14,9 +14,11 @@ Base ff5cb74a: only `is_pure_type_trait` was proved. No trait answer is cached: 
    recording holders only: Key(index, serial), Extent(serial), Attempt(serial, in_default); serials never repeat). The node is proved
    iff the stamp equals the current holder, which already got every event (X1). The VarInit/ConstexprBody closing proof accepts a
    T1/T2 node stamped Key(that scope). Cleared when no holder is open; never spans a PCH prefix or BMI.
- M2 operand probe: each T1/T2 operand class (refs, cv, arrays peeled) charges if `extent_miss` holds it or, transitively, a base or
-   field class's; only an implicit instantiation ends the walk (its extent summarizes it), past depth 16 it charges. A class no
-   instantiation extent covers (non-template, explicit/member spec, local) completes in a completion extent (misses → `extent_miss`).
+ M2 operand probe: each T1/T2 operand class (refs, cv, arrays peeled) charges if `extent_miss` holds it or, transitively, a subobject
+   class's (bases, fields, arrays peeled; every class, implicit instantiations included: r3), past height 16, or at an unwalkable one.
+   Memoized per class (`KeyScopes::operand_walks`): a pure function of subobjects + `extent_miss`; no memo under an open extent; a
+   memoized clean class entering `extent_miss` drops all clean answers. A class no instantiation extent covers completes in a
+   completion extent (misses → `extent_miss`).
  M3 lazy member extents: `begin_member_extent`/`end_member_extent` around member facts computed lazily outside the class extent:
    `declare_implicit`, inheriting ctors, out-of-line defaulted `==`/`<=>` deletedness (Declaration: `extent_miss`), implicit/defaulted
    exception specs (`implicit_nothrow`, `resolve_cmp_exc`; ExceptionSpec: new `exc_spec_miss`, carried in PCH (302) and BMI (194)).

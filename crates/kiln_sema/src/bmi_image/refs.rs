@@ -3486,7 +3486,7 @@ impl Sema<'_, '_> {
         }
         for &w in &t.extent_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.extent_miss.insert(self.ast.first(d));
+                let _ = self.insert_extent_miss(self.ast.first(d));
             }
         }
         for &w in &t.exc_spec_miss {

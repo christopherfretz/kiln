@@ -269,6 +269,38 @@ pub(crate) enum HolderStamp {
     Attempt(u32, bool),
 }
 
+/// The subobject height past which the M2 operand walk charges (WP-5033
+/// r2 F1, made a property of the class in r3).
+const OPERAND_WALK_CAP: u32 = 16;
+
+/// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
+/// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
+/// are pure functions of the class's (fixed) subobject structure and of
+/// `TemplState::extent_miss`, so a memo hit answers as a fresh walk would.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OperandWalk {
+    /// A class of its subobject closure is in `extent_miss`, or its
+    /// subobject height exceeds [`OPERAND_WALK_CAP`]. Permanent: classes
+    /// only enter `extent_miss` (a removal of a memoized class clears the
+    /// memo).
+    Missed,
+    /// No class of its subobject closure is in `extent_miss`; its
+    /// subobject height. Every class of that closure has a `Clean` entry
+    /// too, so a class with a `Clean` entry entering `extent_miss` drops
+    /// every `Clean` entry ([`Sema::insert_extent_miss`]).
+    Clean(u8),
+}
+
+/// One step of the M2 operand walk: whether the class reads a missed
+/// completion, whether that answer is independent of the open extents
+/// (memoizable), and its subobject height.
+#[derive(Clone, Copy)]
+struct WalkStep {
+    missed: bool,
+    cacheable: bool,
+    height: u32,
+}
+
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -930,6 +962,12 @@ pub(crate) struct KeyScopes {
     /// proved only under that same holder, which received every event its
     /// evaluation raised. Transient: cleared when no holder is open.
     trait_holders: FxHashMap<ExprId, HolderStamp>,
+    /// The memoized M2 operand walks (spec/ast.md §18.14.11, WP-5033 r3):
+    /// a pure cache of a function of the class structure and
+    /// `TemplState::extent_miss`, kept sound by [`Sema::insert_extent_miss`]
+    /// and [`Sema::remove_extent_miss`]. Transient: a fresh `Sema` (a PCH
+    /// or module consumer) recomputes the same answers.
+    operand_walks: FxHashMap<DeclId, OperandWalk>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -4502,11 +4540,37 @@ impl Sema<'_, '_> {
             && e.missed
         {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
-            let _ = self.templ.extent_miss.insert(target);
+            let _ = self.insert_extent_miss(target);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         if active {
             self.maybe_clear_trait_holders();
+        }
+    }
+
+    /// Records `target` (a first declaration) in `TemplState::extent_miss`,
+    /// the one way in (extent ends, lazy member extents, module images).
+    /// Keeps the M2 operand walk memo sound (WP-5033 r3): a `Clean` entry
+    /// stays valid unless a class of its closure, which then has a `Clean`
+    /// entry of its own, enters the set; that drops every `Clean` entry
+    /// (`Missed` entries stay true, the set only grows).
+    pub(crate) fn insert_extent_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.extent_miss.insert(target);
+        if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
+        {
+            self.key_scopes.operand_walks.retain(|_, w| *w == OperandWalk::Missed);
+        }
+        new
+    }
+
+    /// Removes `target` from `TemplState::extent_miss` (a retired function
+    /// specialization). A memoized class leaving the set clears the M2
+    /// memo (WP-5033 r3); only functions leave it today.
+    pub(crate) fn remove_extent_miss(&mut self, target: DeclId) {
+        if self.templ.extent_miss.remove(&target)
+            && self.key_scopes.operand_walks.contains_key(&target)
+        {
+            self.key_scopes.operand_walks.clear();
         }
     }
 
@@ -4602,17 +4666,27 @@ impl Sema<'_, '_> {
     }
 
     /// M2 (WP-5033): the completion of the class trait operand `q` names
-    /// (references, cv and arrays peeled) is read; a missed specialization
-    /// completion charges (X3). A class no implicit instantiation extent
-    /// summarizes (a non-template class, an explicit or member
-    /// specialization) reads its own completion extent and, transitively,
-    /// the completions of its bases and its fields' classes.
+    /// (references, cv and arrays peeled) is read, and with it,
+    /// transitively, the completions of its subobject classes (bases and
+    /// class-typed fields, arrays peeled; every class, an implicit
+    /// instantiation included, r3 F5). It charges (X3) when a class of that
+    /// closure is in `extent_miss`, when the closure is deeper than
+    /// [`OPERAND_WALK_CAP`], or when a subobject cannot be walked. An
+    /// incomplete operand reads no completion.
     pub(crate) fn probe_trait_operand(&mut self, q: QualType) {
-        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+        if !self.extent_events_recorded() {
             return;
         }
-        let mut seen = FxHashSet::default();
-        if self.class_reads_missed_completion(q, &mut seen, 0) {
+        let ast = &self.ast;
+        let mut ty = ast.types.canonical(q);
+        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
+            ty = ast.types.canonical(t);
+        }
+        let Some(r) = self.subobject_class(ty) else { return };
+        if self.ast.definition(r).is_none() {
+            return;
+        }
+        if self.operand_walk(r, 0).missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -4680,66 +4754,100 @@ impl Sema<'_, '_> {
         self.records_written_refs() && self.ast.written_refs.subst_keys_on()
     }
 
-    /// Whether class `first` (a first declaration) is an implicit
-    /// instantiation, whose own entity extent summarizes every read of its
-    /// completion: a class template specialization or a member class of
-    /// one (spec/ast.md §18.14.11, WP-5033 r2). An explicit or member
-    /// specialization, an explicit instantiation and a local class are
-    /// read like a non-template class.
-    fn completion_summarized_by_extent(&self, first: DeclId) -> bool {
+    /// The class a subobject of type `ty` (canonical) is or is an array
+    /// of, as a first declaration; `None` for a non-class (a reference or
+    /// pointer member is no subobject of its referent).
+    fn subobject_class(&self, mut ty: QualType) -> Option<DeclId> {
         let ast = &self.ast;
-        ast.spec_info(first).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
-            || ast
-                .member_spec_info(first)
-                .is_some_and(|(_, m)| m.kind == SpecKind::ImplicitInstantiation)
-    }
-
-    fn class_reads_missed_completion(
-        &self,
-        q: QualType,
-        seen: &mut FxHashSet<DeclId>,
-        depth: u32,
-    ) -> bool {
-        let ast = &self.ast;
-        let mut ty = ast.types.canonical(q);
-        if let TypeView::LValueRef(t) | TypeView::RValueRef(t) = ast.types.view(ty.ty()) {
-            ty = ast.types.canonical(t);
-        }
         while let Some(e) = ast.types.element(ty) {
             ty = ast.types.canonical(e);
         }
-        let Some(r) = ast.types.as_record(ty) else { return false };
-        let first = ast.first(r);
-        if !seen.insert(first) {
-            return false;
+        ast.types.as_record(ty).map(|r| ast.first(r))
+    }
+
+    /// The memoized M2 walk of class `first` reached at `depth` below the
+    /// trait operand (spec/ast.md §18.14.11, WP-5033 r3 F5). The answer is
+    /// a function of the class alone: missed iff a class of its subobject
+    /// closure is in `extent_miss` or its subobject height exceeds
+    /// [`OPERAND_WALK_CAP`] (a class reached deeper than the cap proves the
+    /// operand's height does). Only answers that read no open extent and no
+    /// unwalkable subobject are memoized; the subobject graph of complete
+    /// classes is acyclic, so the recursion ends, and it is at most
+    /// `OPERAND_WALK_CAP + 1` deep.
+    fn operand_walk(&mut self, first: DeclId, depth: u32) -> WalkStep {
+        match self.key_scopes.operand_walks.get(&first) {
+            Some(OperandWalk::Missed) => {
+                return WalkStep { missed: true, cacheable: true, height: 0 };
+            }
+            Some(&OperandWalk::Clean(h)) => {
+                return WalkStep { missed: false, cacheable: true, height: u32::from(h) };
+            }
+            None => {}
         }
-        if depth > 16 {
-            // Past the walk's cap the class is unproved: it charges, as
-            // `type_has_fixed_layout` does (WP-5033 r2 F1).
-            return true;
+        if depth > OPERAND_WALK_CAP {
+            // The operand's height is past the cap: unproved, as for
+            // `type_has_fixed_layout` (r2 F1). This class's own answer is
+            // not known here.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
         }
         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
-            return false;
+            // Being completed under an open extent, which takes its misses.
+            return WalkStep { missed: false, cacheable: false, height: 0 };
         }
         if self.templ.extent_miss.contains(&first) {
-            return true;
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+            return WalkStep { missed: true, cacheable: true, height: 0 };
         }
-        if self.completion_summarized_by_extent(first) {
-            // Its own extent summarized its bases and fields.
-            return false;
+        let ast = &self.ast;
+        let Some(def) = ast.definition(first) else {
+            // An incomplete or otherwise unwalkable subobject: unproved.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        };
+        if ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX)
+            || ast.decls.get(def).has(DeclFlags::INVALID)
+            || ast.decls.get(first).has(DeclFlags::INVALID)
+        {
+            // A pattern class, or an invalid class whose subobjects may
+            // have been dropped: unproved.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
         }
-        let Some(def) = ast.definition(r) else { return false };
-        ast.decls
-            .bases(def, &ast.lists)
-            .any(|b| self.class_reads_missed_completion(b.ty, seen, depth + 1))
-            || ast.members(def).any(|m| {
-                self.kind_of(m) == DeclKind::Field
-                    && ast
-                        .decls
-                        .get(m)
-                        .ty()
-                        .is_some_and(|fty| self.class_reads_missed_completion(fty, seen, depth + 1))
-            })
+        let mut subs: Vec<QualType> =
+            ast.decls.bases(def, &ast.lists).map(|b| ast.types.canonical(b.ty)).collect();
+        for m in ast.members(def) {
+            if self.kind_of(m) == DeclKind::Field {
+                match ast.decls.get(m).ty() {
+                    Some(fty) => subs.push(ast.types.canonical(fty)),
+                    None => return WalkStep { missed: true, cacheable: false, height: 0 },
+                }
+            }
+        }
+        let mut height = 0u32;
+        let mut cacheable = true;
+        for sub in subs {
+            if self.ast.types.flags(sub.ty()).intersects(TypeFlags::DEPENDENT) {
+                return WalkStep { missed: true, cacheable: false, height: 0 };
+            }
+            let Some(c) = self.subobject_class(sub) else { continue };
+            let w = self.operand_walk(c, depth + 1);
+            if w.missed {
+                if w.cacheable {
+                    // A permanent miss of a subobject is one of the class.
+                    let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+                }
+                return WalkStep { missed: true, cacheable: w.cacheable, height: 0 };
+            }
+            cacheable &= w.cacheable;
+            height = height.max(w.height + 1);
+        }
+        if height > OPERAND_WALK_CAP {
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+            return WalkStep { missed: true, cacheable: true, height: 0 };
+        }
+        if cacheable {
+            let h = u8::try_from(height).unwrap_or(u8::MAX);
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Clean(h));
+        }
+        WalkStep { missed: false, cacheable, height }
     }
 
     /// Begins a lazy member extent (spec/ast.md §18.14.11, WP-5033 M3)
@@ -4772,7 +4880,7 @@ impl Sema<'_, '_> {
         {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             let _ = match fact {
-                MemberFact::Declaration => self.templ.extent_miss.insert(target),
+                MemberFact::Declaration => self.insert_extent_miss(target),
                 MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
             };
             if me.observed {
@@ -16390,6 +16498,88 @@ mod tests {
             assert!(!s.shed_non_attempt_keys(&mut mixed));
             assert_eq!(mixed.len(), 2);
             assert_eq!(s.ast.written_refs.subst_place_incomplete(alias), None);
+        });
+    }
+
+    /// A complete `struct` with the given subobjects (bases, then fields)
+    /// at namespace scope (WP-5033 r3 helper).
+    fn test_class(s: &mut Sema<'_, '_>, bases: &[DeclId], fields: &[DeclId]) -> DeclId {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::{DefinitionBits, TagKind};
+        use kiln_ast::names::DeclName;
+        let tu = s.ast.tu;
+        let r = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        s.ast.builder().begin_record_definition(r).expect("new class");
+        let specs: Vec<kiln_ast::decl::BaseSpec> = bases
+            .iter()
+            .map(|&b| kiln_ast::decl::BaseSpec {
+                ty: s.ast.decls.get(b).ty().expect("class type"),
+                loc: Loc::INVALID,
+                is_virtual: false,
+                access: kiln_ast::decl::Access::Public,
+                pack_expansion: false,
+            })
+            .collect();
+        let ast = &mut s.ast;
+        ast.decls.set_bases(r, &specs, &mut ast.lists).expect("bases once");
+        for &f in fields {
+            let ty = s.ast.decls.get(f).ty().expect("class type");
+            let _ =
+                s.ast.builder().field(DeclHead::new(r, DeclName::EMPTY, Loc::INVALID), ty, None, 0);
+        }
+        s.ast.builder().complete_record_definition(r, DefinitionBits::empty());
+        r
+    }
+
+    /// WP-5033 r3 (spec/ast.md §18.14.11): the memoized M2 operand walk
+    /// answers as a fresh walk would. A clean answer memoized for `Outer`
+    /// (and its subobject `Inner`) is dropped when `Inner` enters
+    /// `extent_miss` after it, so `Outer` then charges (no fail-open); a
+    /// missed answer survives an unrelated insertion; `Inner` leaving the set
+    /// clears the memo; a chain of clean classes is clean up to height 16 and
+    /// missed past it, whichever class of it was walked first.
+    #[test]
+    fn operand_walk_memo_follows_extent_miss() {
+        with_sema(|s| {
+            let inner = test_class(s, &[], &[]);
+            let outer = test_class(s, &[], &[inner]);
+            let derived = test_class(s, &[outer], &[]);
+            let other = test_class(s, &[], &[]);
+            let active = s.begin_extent(s.ast.tu);
+            assert!(active);
+            assert!(!s.operand_walk(derived, 0).missed);
+            assert!(!s.operand_walk(outer, 0).missed);
+            assert_eq!(s.operand_walk(derived, 0).height, 2);
+            // `Inner` enters `extent_miss` after `Outer` was memoized clean.
+            assert!(s.insert_extent_miss(inner));
+            assert!(s.operand_walk(outer, 0).missed);
+            assert!(s.operand_walk(derived, 0).missed);
+            // A missed answer is kept across an unrelated insertion.
+            assert!(s.insert_extent_miss(other));
+            assert!(s.operand_walk(derived, 0).missed);
+            // Leaving the set clears the memo: clean again.
+            s.remove_extent_miss(inner);
+            assert!(!s.operand_walk(derived, 0).missed);
+            // A chain: `chain[i]` has height `i`.
+            let mut chain = vec![test_class(s, &[], &[])];
+            for i in 1..=20 {
+                let prev = chain[i - 1];
+                chain.push(test_class(s, &[], &[prev]));
+            }
+            // Walked top-down (deepest first) and bottom-up: the same answers.
+            let top_down: Vec<bool> =
+                (0..=20).rev().map(|i| s.operand_walk(chain[i], 0).missed).collect();
+            s.key_scopes.operand_walks.clear();
+            let bottom_up: Vec<bool> =
+                (0..=20).map(|i| s.operand_walk(chain[i], 0).missed).collect();
+            let want: Vec<bool> = (0..=20).map(|i| i > 16).collect();
+            assert_eq!(bottom_up, want);
+            assert_eq!(top_down.into_iter().rev().collect::<Vec<_>>(), want);
+            s.end_extent(active, None);
         });
     }
 }
