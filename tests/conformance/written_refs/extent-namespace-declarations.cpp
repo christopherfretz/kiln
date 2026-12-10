@@ -16,9 +16,9 @@
 // lambda-expression's closure has an extent of its own, open from its
 // introducer through its declarator and, for a deduced return type, its
 // body. Each `k` row charges (its value flips with `W`'s `noexcept`); the
-// `c` rows are clean twins, which stay complete. Known gap (`g7`,
-// `unaccounted=0` while the value flips): a constexpr function's body read
-// by a constant evaluation, outside the declaration as a member's is.
+// `c` rows are clean twins, which stay complete; `o` rows are conservative
+// charges (no flip). Known gaps (`g7`, `g35`, `unaccounted=0` while the
+// value flips): constexpr bodies read by a constant evaluation.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-declarations.refs
@@ -180,3 +180,65 @@ inline auto blk() { return [] { return TrB<long>::type{}; }; }
 using k27 = Call<decltype(blk())>;
 inline auto blkc() { return [] { return TrBC<long>::type{}; }; }
 using c27 = Call<decltype(blkc())>;
+
+// Structured bindings: a binding reads its decomposition's declaration,
+// through an initializer that missed, a missed variable it binds to, and
+// the tuple-like protocol.
+template <class T> struct Box { T t; };
+auto [sb] = Box<TrB<long>::type>{};
+struct US { decltype(sb) f() const; };
+using k28 = Ret<US>;
+inline Box<TrB<long>::type> bx{};
+auto &[sb2] = bx;
+template <class T> using DB2 = decltype((T{}, sb2));
+using k29 = DB2<int>;
+auto [sbc] = Box<TrBC<long>::type>{};
+struct USC { decltype(sbc) f() const; };
+using c28 = Ret<USC>;
+namespace std {
+template <class> struct tuple_size;
+template <decltype(sizeof 0), class> struct tuple_element;
+} // namespace std
+template <class T> struct TB {
+  template <decltype(sizeof 0) I> T get() const { return {}; }
+};
+template <class T> struct std::tuple_size<TB<T>> { static constexpr decltype(sizeof 0) value = 1; };
+template <class T> struct std::tuple_element<0, TB<T>> { using type = T; };
+auto [tb] = TB<TrB<long>::type>{};
+struct UT { decltype(tb) f() const; };
+using k30 = Ret<UT>;
+template <class T> using DT = decltype((T{}, tb));
+using k31 = DT<int>;
+auto [tbc] = TB<TrBC<long>::type>{};
+struct UTC { decltype(tbc) f() const; };
+using c30 = Ret<UTC>;
+
+// Conservative charges (`o` rows, charged while the value does not flip):
+// a use of a `constexpr` variable whose initializer missed charges even
+// when it reads only the variable's type or address.
+struct UD { decltype(vb) f() const; };
+using o1 = Ret<UD>;
+template <class T> using AD = decltype((T{}, &vb));
+using o2 = AD<int>;
+
+// A lambda body under a written return type is not the declaration of a
+// variable holding the closure: the closure type does not depend on it.
+struct UL { decltype(lamw) f() const; };
+using c32 = Ret<UL>;
+// A body called by a constant evaluation in the declaration is read by it
+// (an immediately invoked lambda); one called through a `constexpr`
+// variable charges as the variable's constant initializer does. Known gap
+// (`g35`, as `g7`): the call operator's body read by a constant evaluation
+// through a variable that is not `constexpr`.
+constexpr bool iv = []() -> bool { return noexcept(W<long>()); }();
+template <class T> using IV = IC<bool, iv && sizeof(T)>;
+using k33 = IV<int>;
+inline auto ic = IC<bool, []() -> bool { return noexcept(W<long>()); }()>{};
+struct UIC { decltype(ic) f() const; };
+using k34 = Ret<UIC>;
+inline auto lamv = []() -> bool { return noexcept(W<long>()); };
+template <class T> using CLV = IC<bool, lamv() && sizeof(T)>;
+using g35 = CLV<int>;
+constexpr auto lamx = []() -> bool { return noexcept(W<long>()); };
+template <class T> using CLX = IC<bool, lamx() && sizeof(T)>;
+using k36 = CLX<int>;

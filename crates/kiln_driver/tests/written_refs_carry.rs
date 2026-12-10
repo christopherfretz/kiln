@@ -13435,7 +13435,8 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
 /// interface carry, so a consumer whose keys read those entities (a
 /// function found by ADL, an alias read as a member's return type, a
 /// lambda's closure, an alias template's pattern, a function template's
-/// return type, a variable's value, an enumerator, a concept) gives the same
+/// return type, a variable's value, an enumerator, a concept, a structured
+/// binding through its decomposition variable) gives the same
 /// accounts as one file and as `-include`: charged over the missed
 /// declarations, complete over the clean twins.
 #[test]
@@ -13464,6 +13465,9 @@ constexpr bool vb = noexcept(W<long>());
 constexpr bool vbc = sizeof(TrBC<long>::type) == 1;
 enum E { en = noexcept(W<long>()) };
 template <class T> concept Cn = sizeof(typename TrB<long>::type) == 1 && sizeof(T) > 0;
+template <class T> struct Box { T t; };
+auto [sb] = Box<TrB<long>::type>{};
+auto [sbc] = Box<TrBC<long>::type>{};
 ";
     let consumer = "\
 template <class T> using AdlG = decltype(adl_g(T{}));
@@ -13490,6 +13494,11 @@ using k6 = VB<int>;
 using c6 = VBC<int>;
 using k7 = EN<int>;
 using k8 = CN<int>;
+template <class T> using DB = decltype((T{}, sb));
+template <class T> using DBC = decltype((T{}, sbc));
+using k9 = DB<int>;
+using c9 = DBC<int>;
+static_assert(__is_same(k9, Meta &) && __is_same(c9, Meta &));
 static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
 static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
 static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
@@ -13521,10 +13530,12 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     let charged = |k: &str| {
         one.get(k).and_then(|a| a.rsplit_once(" unaccounted=")).map(|(_, a)| a.to_owned())
     };
-    for k in ["AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>"] {
+    for k in
+        ["AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>"]
+    {
         assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
     }
-    for k in ["AdlGC<TgC>", "Ret<UGC>", "NGC<int>", "VBC<int>"] {
+    for k in ["AdlGC<TgC>", "Ret<UGC>", "NGC<int>", "VBC<int>", "DBC<int>"] {
         assert_eq!(charged(k).as_deref(), Some("0"), "{k}: {one:?}");
     }
     let lambda = |var: &str| {

@@ -37402,8 +37402,13 @@ using u6 = Ctor<T6, Src2>;
 /// deciding viability, an alias, a typedef, an alias template's pattern, a
 /// variable's type, value or deduced type, a variable template, an explicit
 /// specialization, an out-of-line static data member, an enumerator, a
-/// concept, an exception specification).
-const WP5062_NS_CHARGED: [&str; 21] = [
+/// concept, an exception specification, a structured binding's
+/// decomposition, plain and tuple-like; an immediately invoked lambda's body
+/// and a `constexpr` variable's lambda, called by a constant evaluation);
+/// and the conservative charges `Ret<UD>` and `AD<int>` (a `constexpr`
+/// variable whose initializer missed, read only for its type or address,
+/// charged while their values do not flip).
+const WP5062_NS_CHARGED: [&str; 30] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -37425,14 +37430,30 @@ const WP5062_NS_CHARGED: [&str; 21] = [
     "alias:CN<int>",
     "sat:Cn<int>",
     "alias:NF<int>",
+    "alias:Ret<US>",
+    "alias:DB2<int>",
+    "alias:Ret<UT>",
+    "alias:DT<int>",
+    "alias:Ret<UD>",
+    "alias:AD<int>",
+    "alias:IV<int>",
+    "alias:Ret<UIC>",
+    "alias:CLX<int>",
 ];
 /// Their clean twins, the bodies a written return type keeps out, the clean
 /// declarator of a declaration whose other declarator reads, and a variable
 /// whose initializer alone reads and whose value no constant expression
-/// reads; and the known gap, a constexpr function's body read by a constant
-/// evaluation (`CF<int>`, complete while its value flips).
-const WP5062_NS_COMPLETE: [&str; 13] = [
+/// reads, the bindings' clean twins, and a variable holding a closure whose
+/// body under a written return type missed (`Ret<UL>`, the closure type);
+/// and the known gaps, a constexpr function's body and a lambda's call
+/// operator body read by a constant evaluation (`CF<int>`, `CLV<int>`,
+/// complete while their values flip).
+const WP5062_NS_COMPLETE: [&str; 17] = [
     "alias:CF<int>",
+    "alias:CLV<int>",
+    "alias:Ret<USC>",
+    "alias:Ret<UTC>",
+    "alias:Ret<UL>",
     "alias:AdlGC<TgC>",
     "alias:FTC<int>",
     "alias:Ret<DSC>",
@@ -37500,8 +37521,10 @@ fn wp5062_namespace_declaration_extents_charge() {
 /// WP-5062 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
 /// over `sizeof(long)`, every charged row of
 /// `extent-namespace-declarations.cpp` flips its value (clang 19's and
-/// 22's, checked by the static assertions) and charges both ways; the clean
-/// rows keep their values and stay complete.
+/// 22's, checked by the static assertions) and charges both ways, apart
+/// from the conservative `o` rows, which keep their values and charge; the
+/// clean rows keep their values and stay complete, and the gap rows flip
+/// while complete.
 #[test]
 fn wp5062_namespace_declaration_extents_value_flip_twins() {
     use std::fmt::Write as _;
@@ -37529,6 +37552,12 @@ static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta))
 static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
 static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
+static_assert(__is_same(k28, Meta) == {yes} && __is_same(k29, Meta &) == {yes});
+static_assert(__is_same(k30, Meta) == {yes} && __is_same(k31, Meta &) == {yes});
+static_assert(__is_same(c28, Meta) && __is_same(c30, Meta) && __is_same(o1, bool));
+static_assert(__is_same(o2, const bool *) && __is_same(c32, decltype(lamw)));
+static_assert(k33::value == {yes} && __is_same(k34, IC<bool, {yes}>));
+static_assert(g35::value == {yes} && k36::value == {yes});
 "
             );
             let (accounts, dump) = key_accounts("ns_decl_flip.cpp", &twin, compat);

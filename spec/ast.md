@@ -13280,21 +13280,32 @@ Over-reporting is acceptable; under-reporting is a defect.
   which is not `constexpr`, since no constant expression reads its value. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
   an overload candidate, a concept-id, an alias template-id): an enumerator reads its enumeration (whose
-  range gives its promoted type), and a specialization reads its template. A substitution key of such a
+  range gives its promoted type), a structured binding reads its decomposition variable (whose
+  initializer, and for a tuple-like binding the `tuple_element` and `get` it names, give the binding's
+  type and referent), and a specialization reads its template. A substitution key of such a
   template (an alias template's pattern, a concept's constraint, any key kind) opens charged, since every
   substitution reads the pattern's definition-time reads, and a function or variable specialization's
   declaration extent reads its template's bit. A closure type's extent opens at the lambda's introducer
   and is kept through its lambda-declarator and, for a deduced return type, its body, so a key that
   calls the closure charges through the completion link when its return type read a missed
-  specialization; a body under a written return type is not the closure's declaration. A lambda in a
-  function body is the same, so a trait over its closure charges too. The bits are
-  carried by `extent_miss`, so the accounts do not depend on order, PCH or module images. An overload set
-  with a missed member charges every call that considers it (its signature is read for viability).
+  specialization; a body under a written return type is not the closure's declaration. Nor is such a
+  body part of the namespace-scope declaration of a variable whose whole initializer is the
+  lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
+  the body alone charges every other declarator, since a constant evaluation in the declaration may
+  call it (an immediately invoked lambda). A lambda in a function body is the same, so a trait over
+  its closure charges too. The bits are carried by `extent_miss`, so the accounts do not depend on
+  order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
+  charges every call that considers it (its signature is read for viability); another enumerator of a
+  missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
+  with a deduced return type charges as a whole; and a `constexpr` or `const` variable whose
+  initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
+  address (`&v`), which do not depend on the initializer.
   Not covered (known gaps): non-dependent reads in a template's definition (a class template's
   non-dependent member alias template or typedef), which are in no extent; a member alias template
   of an implicitly instantiated class, whose class-wide bit is not linked; and the body of a
-  non-template `constexpr` function (at namespace scope or a member) read by a constant evaluation: the
-  body is outside the declaration, since a use naming the function without evaluating a call (an
+  non-template `constexpr` function (at namespace scope or a member, or a lambda's call operator under a
+  written return type, called through a variable that is not `constexpr`) read by a constant
+  evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
   overload candidate) does not read it, and the evaluation walk does not consult it. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
