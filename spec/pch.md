@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 299)
+u32 FORMAT_VERSION                      little-endian (now 300)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -399,6 +399,11 @@ Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
 delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
 `WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
 to `"14"`.
+
+Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+template specializations whose substituted signature evaluated an operand
+no written-reference key row records (spec/ast.md §18.14.11); a deduction
+in a key's region that finds one formed charges the key as the first did.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

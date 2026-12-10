@@ -6,3 +6,4 @@ cond directive.cpp:349 endif closes open directive.cpp:336 cond directive.cpp:35
 record complete
 fate directive.cpp:334 1 exp directive.cpp:340 directive directive.cpp:340
 fates-check received 3 written 4 unrecorded 0 mismatches 0
+carried-check entries 0 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0
