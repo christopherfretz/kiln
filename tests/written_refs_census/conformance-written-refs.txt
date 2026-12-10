@@ -1,21 +1,21 @@
-files=456
+files=462
 spec-misses=27
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 11
-withheld-run=579
+withheld-run=583
 inert-key-commits=16
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 346
 written-rows-under-declared-performer=38
-extent-charges: a=221 b=133 c=154 d=129 e=32 f=0 g=248 h=90
+extent-charges: a=221 b=133 c=156 d=129 e=32 f=0 g=250 h=92
 kind=alias keys=253 complete=167 no-account=0 rows=252 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 87  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
-kind=base-clause keys=272 complete=83 no-account=0 rows=231 unkeyed=0
+kind=base-clause keys=278 complete=85 no-account=0 rows=241 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 189  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 193  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
@@ -23,7 +23,7 @@ kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=217 complete=187 no-account=0 rows=267 unkeyed=0 failed=214 rejected=3 diverged=26
+kind=deduce keys=235 complete=205 no-account=0 rows=285 unkeyed=0 failed=232 rejected=3 diverged=26
   unaccounted by role:   expr 3  operator 2
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -154,6 +154,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=Extract
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=InheritedProv
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=TagProv
+  kind=base-clause unaccounted=2 no-account=0 tus=2 template=U
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseArgH
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseBoundaryTypedef
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseCandAutoRet
@@ -194,6 +195,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseUsingG
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseValRead
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseValReadFailed
+  kind=base-clause unaccounted=2 no-account=0 tus=2 template=W
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=u_dep_exc_addr
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_agg
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_binop
