@@ -335,118 +335,156 @@
 142:16-142:27  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
 142:37-142:48  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
 keys  key=alias:AliasExc@83:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<int> place=written:template@135:25
 keys  key=alias:AliasExc@83:26<int> root[0]=decltype(&ExcHost<int>::f)
 keys  key=alias:AliasExc@83:26<int> unaccounted-misses=1
 keys  key=alias:AliasExc@83:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<long> place=written:template@136:25
 keys  key=alias:AliasExc@83:26<long> root[0]=decltype(&ExcHost<long>::f)
 keys  key=alias:AliasExc@83:26<long> unaccounted-misses=1
 keys  key=alias:AliasFnPtr@95:26<int> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<int> place=written:nns@139:15
 keys  key=alias:AliasFnPtr@95:26<int> root[0]=IC<bool, apply_fn(&g_fn<int>)>
 keys  key=alias:AliasFnPtr@95:26<int> unaccounted-misses=1
 keys  key=alias:AliasFnPtr@95:26<long> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<long> place=written:nns@139:42
 keys  key=alias:AliasFnPtr@95:26<long> root[0]=IC<bool, apply_fn(&g_fn<long>)>
 keys  key=alias:AliasFnPtr@95:26<long> unaccounted-misses=1
 keys  key=alias:AliasTdConv@28:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<int> place=written:nns@125:15
 keys  key=alias:AliasTdConv@28:26<int> root[0]=typename TdConv<int>::type
 keys  key=alias:AliasTdConv@28:26<int> unaccounted-misses=1
 keys  key=alias:AliasTdConv@28:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<long> place=written:nns@125:43
 keys  key=alias:AliasTdConv@28:26<long> root[0]=typename TdConv<long>::type
 keys  key=alias:AliasTdConv@28:26<long> unaccounted-misses=1
 keys  key=alias:AliasTdCtor@45:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<int> place=written:nns@128:15
 keys  key=alias:AliasTdCtor@45:26<int> root[0]=typename TdCtor<int>::type
 keys  key=alias:AliasTdCtor@45:26<int> unaccounted-misses=1
 keys  key=alias:AliasTdCtor@45:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<long> place=written:nns@128:43
 keys  key=alias:AliasTdCtor@45:26<long> root[0]=typename TdCtor<long>::type
 keys  key=alias:AliasTdCtor@45:26<long> unaccounted-misses=1
 keys  key=alias:AliasTdNsdmi@77:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<int> place=written:nns@134:15
 keys  key=alias:AliasTdNsdmi@77:26<int> root[0]=typename TdNsdmi<int>::type
 keys  key=alias:AliasTdNsdmi@77:26<int> unaccounted-misses=1
 keys  key=alias:AliasTdNsdmi@77:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<long> place=written:nns@134:44
 keys  key=alias:AliasTdNsdmi@77:26<long> root[0]=typename TdNsdmi<long>::type
 keys  key=alias:AliasTdNsdmi@77:26<long> unaccounted-misses=1
 keys  key=alias:AliasTdOp@61:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<int> place=written:nns@131:15
 keys  key=alias:AliasTdOp@61:26<int> root[0]=typename TdOp<int>::type
 keys  key=alias:AliasTdOp@61:26<int> unaccounted-misses=1
 keys  key=alias:AliasTdOp@61:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<long> place=written:nns@131:41
 keys  key=alias:AliasTdOp@61:26<long> root[0]=typename TdOp<long>::type
 keys  key=alias:AliasTdOp@61:26<long> unaccounted-misses=1
 keys  key=default:DefExc@85:8<int>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<int>#1 place=written:nns@137:15
 keys  key=default:DefExc@85:8<int>#1 root[0]=true
 keys  key=default:DefExc@85:8<int>#1 unaccounted-misses=1
 keys  key=default:DefExc@85:8<long>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<long>#1 place=written:nns@137:38
 keys  key=default:DefExc@85:8<long>#1 root[0]=false
 keys  key=default:DefExc@85:8<long>#1 unaccounted-misses=1
 keys  key=default:DefFnPtr@92:56<int>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<int>#1 place=written:nns@138:15
 keys  key=default:DefFnPtr@92:56<int>#1 root[0]=true
 keys  key=default:DefFnPtr@92:56<int>#1 unaccounted-misses=1
 keys  key=default:DefFnPtr@92:56<long>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<long>#1 place=written:nns@138:40
 keys  key=default:DefFnPtr@92:56<long>#1 root[0]=false
 keys  key=default:DefFnPtr@92:56<long>#1 unaccounted-misses=1
 keys  key=default:DefLambda@111:8<int>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<int>#1 place=written:nns@141:15
 keys  key=default:DefLambda@111:8<int>#1 root[0]=true
 keys  key=default:DefLambda@111:8<int>#1 unaccounted-misses=1
 keys  key=default:DefLambda@111:8<long>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<long>#1 place=written:nns@141:41
 keys  key=default:DefLambda@111:8<long>#1 root[0]=false
 keys  key=default:DefLambda@111:8<long>#1 unaccounted-misses=1
 keys  key=default:DefVirt@105:65<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<int>#1 place=written:nns@140:15
 keys  key=default:DefVirt@105:65<int>#1 root[0]=true
 keys  key=default:DefVirt@105:65<int>#1 unaccounted-misses=1
 keys  key=default:DefVirt@105:65<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<long>#1 place=written:nns@140:39
 keys  key=default:DefVirt@105:65<long>#1 root[0]=false
 keys  key=default:DefVirt@105:65<long>#1 unaccounted-misses=1
 keys  key=default:DirectConv@22:66<int>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<int>#1 place=written:nns@123:15
 keys  key=default:DirectConv@22:66<int>#1 root[0]=true
 keys  key=default:DirectConv@22:66<int>#1 unaccounted-misses=1
 keys  key=default:DirectConv@22:66<long>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<long>#1 place=written:nns@123:42
 keys  key=default:DirectConv@22:66<long>#1 root[0]=false
 keys  key=default:DirectConv@22:66<long>#1 unaccounted-misses=1
 keys  key=default:DirectCtor@39:49<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<int>#1 place=written:nns@126:15
 keys  key=default:DirectCtor@39:49<int>#1 root[0]=true
 keys  key=default:DirectCtor@39:49<int>#1 unaccounted-misses=1
 keys  key=default:DirectCtor@39:49<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<long>#1 place=written:nns@126:42
 keys  key=default:DirectCtor@39:49<long>#1 root[0]=false
 keys  key=default:DirectCtor@39:49<long>#1 unaccounted-misses=1
 keys  key=default:DirectNsdmi@71:50<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<int>#1 place=written:nns@132:15
 keys  key=default:DirectNsdmi@71:50<int>#1 root[0]=true
 keys  key=default:DirectNsdmi@71:50<int>#1 unaccounted-misses=1
 keys  key=default:DirectNsdmi@71:50<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<long>#1 place=written:nns@132:43
 keys  key=default:DirectNsdmi@71:50<long>#1 root[0]=false
 keys  key=default:DirectNsdmi@71:50<long>#1 unaccounted-misses=1
 keys  key=default:DirectOp@55:51<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<int>#1 place=written:nns@129:15
 keys  key=default:DirectOp@55:51<int>#1 root[0]=true
 keys  key=default:DirectOp@55:51<int>#1 unaccounted-misses=1
 keys  key=default:DirectOp@55:51<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<long>#1 place=written:nns@129:40
 keys  key=default:DirectOp@55:51<long>#1 root[0]=false
 keys  key=default:DirectOp@55:51<long>#1 unaccounted-misses=1
 keys  key=default:SigConv@25:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<int>#1 place=written:nns@124:15
 keys  key=default:SigConv@25:68<int>#1 root[0]=true
 keys  key=default:SigConv@25:68<int>#1 unaccounted-misses=1
 keys  key=default:SigConv@25:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<long>#1 place=written:nns@124:39
 keys  key=default:SigConv@25:68<long>#1 root[0]=false
 keys  key=default:SigConv@25:68<long>#1 unaccounted-misses=1
 keys  key=default:SigCtor@42:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<int>#1 place=written:nns@127:15
 keys  key=default:SigCtor@42:68<int>#1 root[0]=true
 keys  key=default:SigCtor@42:68<int>#1 unaccounted-misses=1
 keys  key=default:SigCtor@42:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<long>#1 place=written:nns@127:39
 keys  key=default:SigCtor@42:68<long>#1 root[0]=false
 keys  key=default:SigCtor@42:68<long>#1 unaccounted-misses=1
 keys  key=default:SigNsdmi@74:69<int>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<int>#1 place=written:nns@133:15
 keys  key=default:SigNsdmi@74:69<int>#1 root[0]=true
 keys  key=default:SigNsdmi@74:69<int>#1 unaccounted-misses=1
 keys  key=default:SigNsdmi@74:69<long>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<long>#1 place=written:nns@133:40
 keys  key=default:SigNsdmi@74:69<long>#1 root[0]=false
 keys  key=default:SigNsdmi@74:69<long>#1 unaccounted-misses=1
 keys  key=default:SigOp@58:66<int>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<int>#1 place=written:nns@130:15
 keys  key=default:SigOp@58:66<int>#1 root[0]=true
 keys  key=default:SigOp@58:66<int>#1 unaccounted-misses=1
 keys  key=default:SigOp@58:66<long>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<long>#1 place=written:nns@130:37
 keys  key=default:SigOp@58:66<long>#1 root[0]=false
 keys  key=default:SigOp@58:66<long>#1 unaccounted-misses=1
 keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<int> place=written:concept@142:16
 keys  key=sat:SatBadAlias@121:28<int> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-delegation=alias:BadAlias@119:7<int>
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-misses=1
 keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<long> place=written:concept@142:37
 keys  key=sat:SatBadAlias@121:28<long> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-delegation=alias:BadAlias@119:7<long>
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-misses=1

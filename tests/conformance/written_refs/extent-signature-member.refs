@@ -215,69 +215,91 @@
 79:15-79:22  concept  'SatEnum' -> SatEnum@63:28 in=static_assert@79:1
 79:32-79:39  concept  'SatEnum' -> SatEnum@63:28 in=static_assert@79:1
 keys  key=alias:AliasDirect@38:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasDirect@38:26<int> place=written:nns@69:15
 keys  key=alias:AliasDirect@38:26<int> root[0]=IC<bool, Holder<int>::value>
 keys  key=alias:AliasDirect@38:26<int> unaccounted-misses=1
 keys  key=alias:AliasDirect@38:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasDirect@38:26<long> place=written:nns@69:43
 keys  key=alias:AliasDirect@38:26<long> root[0]=IC<bool, Holder<long>::value>
 keys  key=alias:AliasDirect@38:26<long> unaccounted-misses=1
 keys  key=alias:AliasEnum@40:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasEnum@40:26<int> place=written:nns@71:15
 keys  key=alias:AliasEnum@40:26<int> root[0]=IC<int, Holder<int>::flag>
 keys  key=alias:AliasEnum@40:26<int> unaccounted-misses=1
 keys  key=alias:AliasEnum@40:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasEnum@40:26<long> place=written:nns@71:45
 keys  key=alias:AliasEnum@40:26<long> root[0]=IC<int, Holder<long>::flag>
 keys  key=alias:AliasEnum@40:26<long> unaccounted-misses=1
 keys  key=alias:AliasSig@39:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasSig@39:26<int> place=written:nns@70:15
 keys  key=alias:AliasSig@39:26<int> root[0]=decltype(sig_member(int{}))
 keys  key=alias:AliasSig@39:26<int> unaccounted-misses=1
 keys  key=alias:AliasSig@39:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasSig@39:26<long> place=written:nns@70:40
 keys  key=alias:AliasSig@39:26<long> root[0]=decltype(sig_member(long{}))
 keys  key=alias:AliasSig@39:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseDirect@44:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseDirect@44:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseDirect@44:27<int> root[0]=IC<bool, Holder<int>::value>
 keys  key=base-clause:BaseDirect@44:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseDirect@44:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseDirect@44:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseDirect@44:27<long> root[0]=IC<bool, Holder<long>::value>
 keys  key=base-clause:BaseDirect@44:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseEnum@45:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseEnum@45:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseEnum@45:27<int> root[0]=IC<int, Holder<int>::flag>
 keys  key=base-clause:BaseEnum@45:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseEnum@45:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseEnum@45:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseEnum@45:27<long> root[0]=IC<int, Holder<long>::flag>
 keys  key=base-clause:BaseEnum@45:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseSig@43:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseSig@43:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseSig@43:27<int> root[0]=decltype(sig_member(int{}))
 keys  key=base-clause:BaseSig@43:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseSig@43:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseSig@43:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseSig@43:27<long> root[0]=decltype(sig_member(long{}))
 keys  key=base-clause:BaseSig@43:27<long> unaccounted-misses=1
 keys  key=default:DefDirect@27:54<int>#1 rows=1 unaccounted=1
+keys  key=default:DefDirect@27:54<int>#1 place=written:nns@66:15
 keys  key=default:DefDirect@27:54<int>#1 root[0]=true
 keys  key=default:DefDirect@27:54<int>#1 unaccounted-misses=1
 keys  key=default:DefDirect@27:54<long>#1 rows=1 unaccounted=1
+keys  key=default:DefDirect@27:54<long>#1 place=written:nns@66:41
 keys  key=default:DefDirect@27:54<long>#1 root[0]=false
 keys  key=default:DefDirect@27:54<long>#1 unaccounted-misses=1
 keys  key=default:DefEnumDirect@33:52<int>#1 rows=1 unaccounted=1
+keys  key=default:DefEnumDirect@33:52<int>#1 place=written:nns@68:15
 keys  key=default:DefEnumDirect@33:52<int>#1 root[0]=1
 keys  key=default:DefEnumDirect@33:52<int>#1 unaccounted-misses=1
 keys  key=default:DefEnumDirect@33:52<long>#1 rows=1 unaccounted=1
+keys  key=default:DefEnumDirect@33:52<long>#1 place=written:nns@68:49
 keys  key=default:DefEnumDirect@33:52<long>#1 root[0]=0
 keys  key=default:DefEnumDirect@33:52<long>#1 unaccounted-misses=1
 keys  key=default:DefEnumSig@30:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefEnumSig@30:67<int>#1 place=written:nns@67:15
 keys  key=default:DefEnumSig@30:67<int>#1 root[0]=1
 keys  key=default:DefEnumSig@30:67<int>#1 unaccounted-misses=1
 keys  key=default:DefEnumSig@30:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefEnumSig@30:67<long>#1 place=written:nns@67:46
 keys  key=default:DefEnumSig@30:67<long>#1 root[0]=0
 keys  key=default:DefEnumSig@30:67<long>#1 unaccounted-misses=1
 keys  key=default:DefSig@24:70<int>#1 rows=2 unaccounted=1
+keys  key=default:DefSig@24:70<int>#1 place=written:nns@65:15
 keys  key=default:DefSig@24:70<int>#1 root[0]=true
 keys  key=default:DefSig@24:70<int>#1 unaccounted-misses=1
 keys  key=default:DefSig@24:70<long>#1 rows=2 unaccounted=1
+keys  key=default:DefSig@24:70<long>#1 place=written:nns@65:38
 keys  key=default:DefSig@24:70<long>#1 root[0]=false
 keys  key=default:DefSig@24:70<long>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpSig@48:61<int>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpSig@48:61<int>#1 place=written:nns@75:15
 keys  key=nttp-type:NttpSig@48:61<int>#1 root[0]=decltype(sig_member(int{}))
 keys  key=nttp-type:NttpSig@48:61<int>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpSig@48:61<long>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpSig@48:61<long>#1 place=written:nns@75:39
 keys  key=nttp-type:NttpSig@48:61<long>#1 root[0]=decltype(sig_member(long{}))
 keys  key=nttp-type:NttpSig@48:61<long>#1 unaccounted-misses=1
 keys  key=partial:PartSig@56:27<int, IC<bool, true>> rows=1 unaccounted=1
@@ -294,21 +316,27 @@ keys  key=partial:PartSig@56:27<long, IC<bool, true>> root[0]=long
 keys  key=partial:PartSig@56:27<long, IC<bool, true>> root[1]=decltype(sig_member(long{}))
 keys  key=partial:PartSig@56:27<long, IC<bool, true>> unaccounted-misses=1
 keys  key=sat:SatDirect@62:28<int> rows=1 unaccounted=1
+keys  key=sat:SatDirect@62:28<int> place=written:concept@78:15
 keys  key=sat:SatDirect@62:28<int> root[0]=Holder<int>::value
 keys  key=sat:SatDirect@62:28<int> unaccounted-misses=1
 keys  key=sat:SatDirect@62:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatDirect@62:28<long> place=written:concept@78:34
 keys  key=sat:SatDirect@62:28<long> root[0]=Holder<long>::value
 keys  key=sat:SatDirect@62:28<long> unaccounted-misses=1
 keys  key=sat:SatEnum@63:28<int> rows=2 unaccounted=1
+keys  key=sat:SatEnum@63:28<int> place=written:concept@79:15
 keys  key=sat:SatEnum@63:28<int> root[0]=Holder<int>::flag != 0
 keys  key=sat:SatEnum@63:28<int> unaccounted-misses=1
 keys  key=sat:SatEnum@63:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatEnum@63:28<long> place=written:concept@79:32
 keys  key=sat:SatEnum@63:28<long> root[0]=Holder<long>::flag != 0
 keys  key=sat:SatEnum@63:28<long> unaccounted-misses=1
 keys  key=sat:SatSig@61:28<int> rows=2 unaccounted=1
+keys  key=sat:SatSig@61:28<int> place=written:concept@77:15
 keys  key=sat:SatSig@61:28<int> root[0]=decltype(sig_member(int{}))::value
 keys  key=sat:SatSig@61:28<int> unaccounted-misses=1
 keys  key=sat:SatSig@61:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatSig@61:28<long> place=written:concept@77:31
 keys  key=sat:SatSig@61:28<long> root[0]=decltype(sig_member(long{}))::value
 keys  key=sat:SatSig@61:28<long> unaccounted-misses=1
 token-less  13:36  builtin-conversion -> (builtin) in=Holder@11:27 spec=Holder<int>@11:27 how=builtin

@@ -188,63 +188,83 @@
 85:15-85:25  concept  'SatVarAuto' -> SatVarAuto@70:28 in=static_assert@85:1
 85:35-85:45  concept  'SatVarAuto' -> SatVarAuto@70:28 in=static_assert@85:1
 keys  key=alias:AliasNoexcept@46:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasNoexcept@46:26<int> place=written:nns@78:15
 keys  key=alias:AliasNoexcept@46:26<int> root[0]=decltype(ret_noexcept(int{}))
 keys  key=alias:AliasNoexcept@46:26<int> unaccounted-misses=1
 keys  key=alias:AliasNoexcept@46:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasNoexcept@46:26<long> place=written:nns@78:45
 keys  key=alias:AliasNoexcept@46:26<long> root[0]=decltype(ret_noexcept(long{}))
 keys  key=alias:AliasNoexcept@46:26<long> unaccounted-misses=1
 keys  key=alias:AliasVarAuto@47:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarAuto@47:26<int> place=written:nns@79:15
 keys  key=alias:AliasVarAuto@47:26<int> root[0]=decltype(var_auto)
 keys  key=alias:AliasVarAuto@47:26<int> unaccounted-misses=1
 keys  key=alias:AliasVarAuto@47:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarAuto@47:26<long> place=written:nns@79:44
 keys  key=alias:AliasVarAuto@47:26<long> root[0]=decltype(var_auto)
 keys  key=alias:AliasVarAuto@47:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseNoexcept@50:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseNoexcept@50:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseNoexcept@50:27<int> root[0]=decltype(ret_noexcept(int{}))
 keys  key=base-clause:BaseNoexcept@50:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseNoexcept@50:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseNoexcept@50:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseNoexcept@50:27<long> root[0]=decltype(ret_noexcept(long{}))
 keys  key=base-clause:BaseNoexcept@50:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseVarAuto@51:27<int> rows=0 unaccounted=1
+keys  key=base-clause:BaseVarAuto@51:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseVarAuto@51:27<int> root[0]=decltype(var_auto)
 keys  key=base-clause:BaseVarAuto@51:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseVarAuto@51:27<long> rows=0 unaccounted=1
+keys  key=base-clause:BaseVarAuto@51:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseVarAuto@51:27<long> root[0]=decltype(var_auto)
 keys  key=base-clause:BaseVarAuto@51:27<long> unaccounted-misses=1
 keys  key=default:DefDeclAuto@35:77<int>#1 rows=2 unaccounted=1
+keys  key=default:DefDeclAuto@35:77<int>#1 place=written:nns@75:15
 keys  key=default:DefDeclAuto@35:77<int>#1 root[0]=true
 keys  key=default:DefDeclAuto@35:77<int>#1 unaccounted-misses=1
 keys  key=default:DefDeclAuto@35:77<long>#1 rows=2 unaccounted=1
+keys  key=default:DefDeclAuto@35:77<long>#1 place=written:nns@75:43
 keys  key=default:DefDeclAuto@35:77<long>#1 root[0]=false
 keys  key=default:DefDeclAuto@35:77<long>#1 unaccounted-misses=1
 keys  key=default:DefNoexcept@29:72<int>#1 rows=2 unaccounted=1
+keys  key=default:DefNoexcept@29:72<int>#1 place=written:nns@73:15
 keys  key=default:DefNoexcept@29:72<int>#1 root[0]=true
 keys  key=default:DefNoexcept@29:72<int>#1 unaccounted-misses=1
 keys  key=default:DefNoexcept@29:72<long>#1 rows=2 unaccounted=1
+keys  key=default:DefNoexcept@29:72<long>#1 place=written:nns@73:43
 keys  key=default:DefNoexcept@29:72<long>#1 root[0]=false
 keys  key=default:DefNoexcept@29:72<long>#1 unaccounted-misses=1
 keys  key=default:DefSizeof@32:74<int>#1 rows=2 unaccounted=1
+keys  key=default:DefSizeof@32:74<int>#1 place=written:nns@74:15
 keys  key=default:DefSizeof@32:74<int>#1 root[0]=4
 keys  key=default:DefSizeof@32:74<int>#1 unaccounted-misses=1
 keys  key=default:DefSizeof@32:74<long>#1 rows=2 unaccounted=1
+keys  key=default:DefSizeof@32:74<long>#1 place=written:nns@74:55
 keys  key=default:DefSizeof@32:74<long>#1 root[0]=8
 keys  key=default:DefSizeof@32:74<long>#1 unaccounted-misses=1
 keys  key=default:DefVarArr@41:60<int>#1 rows=0 unaccounted=1
+keys  key=default:DefVarArr@41:60<int>#1 place=written:nns@77:15
 keys  key=default:DefVarArr@41:60<int>#1 root[0]=4
 keys  key=default:DefVarArr@41:60<int>#1 unaccounted-misses=1
 keys  key=default:DefVarArr@41:60<long>#1 rows=0 unaccounted=1
+keys  key=default:DefVarArr@41:60<long>#1 place=written:nns@77:55
 keys  key=default:DefVarArr@41:60<long>#1 root[0]=4
 keys  key=default:DefVarArr@41:60<long>#1 unaccounted-misses=1
 keys  key=default:DefVarAuto@38:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarAuto@38:66<int>#1 place=written:nns@76:15
 keys  key=default:DefVarAuto@38:66<int>#1 root[0]=true
 keys  key=default:DefVarAuto@38:66<int>#1 unaccounted-misses=1
 keys  key=default:DefVarAuto@38:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarAuto@38:66<long>#1 place=written:nns@76:42
 keys  key=default:DefVarAuto@38:66<long>#1 root[0]=false
 keys  key=default:DefVarAuto@38:66<long>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpNoexcept@54:63<int>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpNoexcept@54:63<int>#1 place=written:nns@82:15
 keys  key=nttp-type:NttpNoexcept@54:63<int>#1 root[0]=decltype(ret_noexcept(int{}))
 keys  key=nttp-type:NttpNoexcept@54:63<int>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpNoexcept@54:63<long>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpNoexcept@54:63<long>#1 place=written:nns@82:44
 keys  key=nttp-type:NttpNoexcept@54:63<long>#1 root[0]=decltype(ret_noexcept(long{}))
 keys  key=nttp-type:NttpNoexcept@54:63<long>#1 unaccounted-misses=1
 keys  key=partial:PartMatchRet@64:27<int, IC<bool, true>> rows=1 unaccounted=1
@@ -261,15 +281,19 @@ keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> root[0]=long
 keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> root[1]=decltype(ret_noexcept(long{}))
 keys  key=partial:PartMatchRet@64:27<long, IC<bool, true>> unaccounted-misses=1
 keys  key=sat:SatNoexcept@69:28<int> rows=2 unaccounted=1
+keys  key=sat:SatNoexcept@69:28<int> place=written:concept@84:15
 keys  key=sat:SatNoexcept@69:28<int> root[0]=decltype(ret_noexcept(int{}))::value
 keys  key=sat:SatNoexcept@69:28<int> unaccounted-misses=1
 keys  key=sat:SatNoexcept@69:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatNoexcept@69:28<long> place=written:concept@84:36
 keys  key=sat:SatNoexcept@69:28<long> root[0]=decltype(ret_noexcept(long{}))::value
 keys  key=sat:SatNoexcept@69:28<long> unaccounted-misses=1
 keys  key=sat:SatVarAuto@70:28<int> rows=1 unaccounted=1
+keys  key=sat:SatVarAuto@70:28<int> place=written:concept@85:15
 keys  key=sat:SatVarAuto@70:28<int> root[0]=decltype(var_auto)::value
 keys  key=sat:SatVarAuto@70:28<int> unaccounted-misses=1
 keys  key=sat:SatVarAuto@70:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatVarAuto@70:28<long> place=written:concept@85:35
 keys  key=sat:SatVarAuto@70:28<long> root[0]=decltype(var_auto)::value
 keys  key=sat:SatVarAuto@70:28<long> unaccounted-misses=1
 token-less  14:61  builtin-conversion -> (builtin) in=ret_sizeof@14:25 spec=ret_sizeof<int>@14:25 how=builtin

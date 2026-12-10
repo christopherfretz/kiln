@@ -196,63 +196,83 @@
 86:15-86:22  concept  'SatCtor' -> SatCtor@71:28 in=static_assert@86:1
 86:32-86:39  concept  'SatCtor' -> SatCtor@71:28 in=static_assert@86:1
 keys  key=alias:AliasCtor@53:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasCtor@53:26<int> place=written:nns@79:15
 keys  key=alias:AliasCtor@53:26<int> root[0]=IC<bool, CtorHost<int>{}.v>
 keys  key=alias:AliasCtor@53:26<int> unaccounted-misses=1
 keys  key=alias:AliasCtor@53:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasCtor@53:26<long> place=written:nns@79:41
 keys  key=alias:AliasCtor@53:26<long> root[0]=IC<bool, CtorHost<long>{}.v>
 keys  key=alias:AliasCtor@53:26<long> unaccounted-misses=1
 keys  key=alias:AliasFn@52:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasFn@52:26<int> place=written:nns@78:15
 keys  key=alias:AliasFn@52:26<int> root[0]=IC<bool, fn_noexcept<int>()>
 keys  key=alias:AliasFn@52:26<int> unaccounted-misses=1
 keys  key=alias:AliasFn@52:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasFn@52:26<long> place=written:nns@78:39
 keys  key=alias:AliasFn@52:26<long> root[0]=IC<bool, fn_noexcept<long>()>
 keys  key=alias:AliasFn@52:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseFn@56:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseFn@56:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseFn@56:27<int> root[0]=IC<bool, fn_noexcept<int>()>
 keys  key=base-clause:BaseFn@56:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseFn@56:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseFn@56:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseFn@56:27<long> root[0]=IC<bool, fn_noexcept<long>()>
 keys  key=base-clause:BaseFn@56:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseMember@57:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseMember@57:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseMember@57:27<int> root[0]=IC<bool, MemberHost<int>{}.mem()>
 keys  key=base-clause:BaseMember@57:27<int> unaccounted-misses=1
 keys  key=base-clause:BaseMember@57:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseMember@57:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseMember@57:27<long> root[0]=IC<bool, MemberHost<long>{}.mem()>
 keys  key=base-clause:BaseMember@57:27<long> unaccounted-misses=1
 keys  key=default:DefCtor@47:53<int>#1 rows=1 unaccounted=1
+keys  key=default:DefCtor@47:53<int>#1 place=written:nns@77:15
 keys  key=default:DefCtor@47:53<int>#1 root[0]=true
 keys  key=default:DefCtor@47:53<int>#1 unaccounted-misses=1
 keys  key=default:DefCtor@47:53<long>#1 rows=1 unaccounted=1
+keys  key=default:DefCtor@47:53<long>#1 place=written:nns@77:39
 keys  key=default:DefCtor@47:53<long>#1 root[0]=false
 keys  key=default:DefCtor@47:53<long>#1 unaccounted-misses=1
 keys  key=default:DefFnCall@41:50<int>#1 rows=1 unaccounted=1
+keys  key=default:DefFnCall@41:50<int>#1 place=written:nns@75:15
 keys  key=default:DefFnCall@41:50<int>#1 root[0]=true
 keys  key=default:DefFnCall@41:50<int>#1 unaccounted-misses=1
 keys  key=default:DefFnCall@41:50<long>#1 rows=1 unaccounted=1
+keys  key=default:DefFnCall@41:50<long>#1 place=written:nns@75:41
 keys  key=default:DefFnCall@41:50<long>#1 root[0]=false
 keys  key=default:DefFnCall@41:50<long>#1 unaccounted-misses=1
 keys  key=default:DefFnNoexcept@35:54<int>#1 rows=1 unaccounted=1
+keys  key=default:DefFnNoexcept@35:54<int>#1 place=written:nns@73:15
 keys  key=default:DefFnNoexcept@35:54<int>#1 root[0]=true
 keys  key=default:DefFnNoexcept@35:54<int>#1 unaccounted-misses=1
 keys  key=default:DefFnNoexcept@35:54<long>#1 rows=1 unaccounted=1
+keys  key=default:DefFnNoexcept@35:54<long>#1 place=written:nns@73:45
 keys  key=default:DefFnNoexcept@35:54<long>#1 root[0]=false
 keys  key=default:DefFnNoexcept@35:54<long>#1 unaccounted-misses=1
 keys  key=default:DefFnSizeof@38:56<int>#1 rows=1 unaccounted=1
+keys  key=default:DefFnSizeof@38:56<int>#1 place=written:nns@74:15
 keys  key=default:DefFnSizeof@38:56<int>#1 root[0]=4
 keys  key=default:DefFnSizeof@38:56<int>#1 unaccounted-misses=1
 keys  key=default:DefFnSizeof@38:56<long>#1 rows=1 unaccounted=1
+keys  key=default:DefFnSizeof@38:56<long>#1 place=written:nns@74:57
 keys  key=default:DefFnSizeof@38:56<long>#1 root[0]=8
 keys  key=default:DefFnSizeof@38:56<long>#1 unaccounted-misses=1
 keys  key=default:DefMember@44:59<int>#1 rows=1 unaccounted=1
+keys  key=default:DefMember@44:59<int>#1 place=written:nns@76:15
 keys  key=default:DefMember@44:59<int>#1 root[0]=true
 keys  key=default:DefMember@44:59<int>#1 unaccounted-misses=1
 keys  key=default:DefMember@44:59<long>#1 rows=1 unaccounted=1
+keys  key=default:DefMember@44:59<long>#1 place=written:nns@76:41
 keys  key=default:DefMember@44:59<long>#1 root[0]=false
 keys  key=default:DefMember@44:59<long>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpFn@60:62<int>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpFn@60:62<int>#1 place=written:nns@82:15
 keys  key=nttp-type:NttpFn@60:62<int>#1 root[0]=IC<bool, fn_noexcept<int>()>
 keys  key=nttp-type:NttpFn@60:62<int>#1 unaccounted-misses=1
 keys  key=nttp-type:NttpFn@60:62<long>#1 rows=1 unaccounted=1
+keys  key=nttp-type:NttpFn@60:62<long>#1 place=written:nns@82:38
 keys  key=nttp-type:NttpFn@60:62<long>#1 root[0]=IC<bool, fn_noexcept<long>()>
 keys  key=nttp-type:NttpFn@60:62<long>#1 unaccounted-misses=1
 keys  key=partial:PartFn@66:27<int, IC<bool, true>> rows=1 unaccounted=1
@@ -269,21 +289,27 @@ keys  key=partial:PartFn@66:27<long, IC<bool, true>> root[0]=long
 keys  key=partial:PartFn@66:27<long, IC<bool, true>> root[1]=IC<bool, fn_noexcept<long>()>
 keys  key=partial:PartFn@66:27<long, IC<bool, true>> unaccounted-misses=1
 keys  key=sat:SatCtor@71:28<int> rows=1 unaccounted=1
+keys  key=sat:SatCtor@71:28<int> place=written:concept@86:15
 keys  key=sat:SatCtor@71:28<int> root[0]=CtorHost<int>{}.v
 keys  key=sat:SatCtor@71:28<int> unaccounted-misses=1
 keys  key=sat:SatCtor@71:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatCtor@71:28<long> place=written:concept@86:32
 keys  key=sat:SatCtor@71:28<long> root[0]=CtorHost<long>{}.v
 keys  key=sat:SatCtor@71:28<long> unaccounted-misses=1
 keys  key=sat:SatFn@69:28<int> rows=1 unaccounted=1
+keys  key=sat:SatFn@69:28<int> place=written:concept@84:15
 keys  key=sat:SatFn@69:28<int> root[0]=fn_noexcept<int>()
 keys  key=sat:SatFn@69:28<int> unaccounted-misses=1
 keys  key=sat:SatFn@69:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatFn@69:28<long> place=written:concept@84:30
 keys  key=sat:SatFn@69:28<long> root[0]=fn_noexcept<long>()
 keys  key=sat:SatFn@69:28<long> unaccounted-misses=1
 keys  key=sat:SatMember@70:28<int> rows=1 unaccounted=1
+keys  key=sat:SatMember@70:28<int> place=written:concept@85:15
 keys  key=sat:SatMember@70:28<int> root[0]=MemberHost<int>{}.mem()
 keys  key=sat:SatMember@70:28<int> unaccounted-misses=1
 keys  key=sat:SatMember@70:28<long> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:SatMember@70:28<long> place=written:concept@85:34
 keys  key=sat:SatMember@70:28<long> root[0]=MemberHost<long>{}.mem()
 keys  key=sat:SatMember@70:28<long> unaccounted-misses=1
 token-less  15:62  builtin-conversion -> (builtin) in=n@15:58 how=builtin

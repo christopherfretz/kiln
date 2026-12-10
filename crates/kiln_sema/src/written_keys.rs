@@ -28,12 +28,13 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, DeductionExtra, DeductionStep, DependentLookupKind, ExtentChargeEvent,
-    FailReason, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
-    REF_UNRESOLVED, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss,
-    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    AttemptOwner, CallerEvent, DeductionExtra, DeductionStep, DependentLookupKind,
+    ExtentChargeEvent, FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
+    QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId,
+    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
+    SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId,
+    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -72,7 +73,8 @@ enum VarInitAccount {
     /// explicit specialization, a non-dependent initializer, or a pure own
     /// expression of the key's arguments.
     Complete,
-    /// Link this delegation.
+    /// Link this delegation: the Satisfaction key of a concept-id
+    /// initializer, or the variable's own `VarInit` key (WP-4996).
     Delegate(SubstDelegation),
     /// Charge one miss.
     Charge,
@@ -293,7 +295,23 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    call_args_len: usize,
     misses: u16,
+    given_len: usize,
+}
+
+/// The reach of an instantiation frame whose caller events a reuse replays
+/// (§18.9.3, WP-4987): a class (or member class) or variable template
+/// specialization's definition, an initializer, or a function definition.
+fn inst_reach_of(kind: FrameKind) -> Option<InstReach> {
+    match kind {
+        FrameKind::ClassInstantiation
+        | FrameKind::MemberClass
+        | FrameKind::VarTemplateInstantiation => Some(InstReach::Definition),
+        FrameKind::VarTemplateInit | FrameKind::StaticDataMember => Some(InstReach::Initializer),
+        FrameKind::FunctionSpec | FrameKind::MemberFunction => Some(InstReach::Body),
+        _ => None,
+    }
 }
 
 /// Evidence from a deduction for a call in a key's region that has no key
@@ -509,6 +527,11 @@ pub(crate) struct KeyScope {
     pub(crate) delegations: Vec<SubstDelegation>,
     /// Overload-set expressions deferred under this scope (for probe rollback).
     pub(crate) pending_exprs: Vec<ExprId>,
+    /// The argument count of each unqualified call resolved under this scope
+    /// whose callee is a keyed row's entry, as `(entry, count)` (WP-4997):
+    /// what [`Sema::repeat_rows_equal`] reads to discard a newly visible
+    /// candidate by arity. A discarded pack probe truncates it with the rows.
+    call_args: Vec<(WrittenRefId, u32)>,
     /// In `Skip` mode, the first failed child substitution observed during this
     /// run so repeat checks can match `FailReason::CHILD` and its target edge.
     skip_failed_child: Option<SubstDelegation>,
@@ -533,6 +556,10 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// The instantiated entities whose caller events
+    /// ([`WrittenRefs::inst_caller_events`]) this scope already received, live
+    /// or replayed (WP-4987).
+    inst_given: Vec<(DeclId, InstReach)>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -1107,14 +1134,45 @@ fn routes_equal_modulo_fn_redecl(ast: &Ast, a: Option<RouteSetId>, b: Option<Rou
     })
 }
 
-/// Whether keyed rows `a` and `b` agree on every field, naming a found
-/// function or function template modulo redeclaration identity
-/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
-fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
-    if a == b {
-        return true;
+/// Whether the complete route record `repeat` is the complete route record
+/// `committed` plus routes whose `found` each satisfy `discarded` (WP-4997,
+/// spec/ast.md §18.14.12): the same looked-up names and flags, and every
+/// committed route matched by a distinct repeat route of the same kind
+/// whose `found` is the same function modulo redeclaration identity. That
+/// match is an equivalence, so matching greedily finds a full one whenever
+/// one exists. A record without [`ROUTES_COMPLETE`] does not list every
+/// candidate and never matches here.
+fn routes_extend_by_discarded(
+    ast: &Ast,
+    committed: Option<RouteSetId>,
+    repeat: Option<RouteSetId>,
+    discarded: impl Fn(DeclId) -> bool,
+) -> bool {
+    let (Some(x), Some(y)) = (committed, repeat) else { return false };
+    let refs = &ast.written_refs;
+    let (rx, ry) = (refs.routes_of(x), refs.routes_of(y));
+    if refs.route_flags_of(x) != refs.route_flags_of(y)
+        || refs.route_flags_of(x) & ROUTES_COMPLETE == 0
+        || refs.lookup_names_of(x) != refs.lookup_names_of(y)
+        || rx.len() >= ry.len()
+    {
+        return false;
     }
-    let SubstRef { entry, entity, found, adl, udir, naming_class, routes, flags, how } = *a;
+    let mut used = vec![false; ry.len()];
+    let all_matched = rx.iter().all(|r| {
+        let hit = ry.iter().enumerate().position(|(i, s)| {
+            !used[i] && r.kind == s.kind && same_fn_modulo_redecl(ast, r.found, s.found)
+        });
+        hit.inspect(|&i| used[i] = true).is_some()
+    });
+    all_matched && ry.iter().zip(&used).all(|(s, &u)| u || discarded(s.found))
+}
+
+/// Whether keyed rows `a` and `b` agree on every field but `routes`, naming
+/// a found function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`]).
+fn subst_row_equal_but_routes(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    let SubstRef { entry, entity, found, adl, udir, naming_class, routes: _, flags, how } = *a;
     entry == b.entry
         && adl == b.adl
         && udir == b.udir
@@ -1123,12 +1181,23 @@ fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bo
         && how == b.how
         && same_opt_fn_modulo_redecl(ast, entity, b.entity)
         && same_opt_fn_modulo_redecl(ast, found, b.found)
-        && routes_equal_modulo_fn_redecl(ast, routes, b.routes)
 }
 
-/// [`subst_row_equal_modulo_fn_redecl`] over two row runs, in order.
-fn subst_rows_equal_modulo_fn_redecl(ast: &Ast, a: &[SubstRef], b: &[SubstRef]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| subst_row_equal_modulo_fn_redecl(ast, x, y))
+/// Whether keyed rows `a` and `b` agree on every field, naming a found
+/// function or function template modulo redeclaration identity
+/// ([`same_fn_modulo_redecl`], [`routes_equal_modulo_fn_redecl`]).
+fn subst_row_equal_modulo_fn_redecl(ast: &Ast, a: &SubstRef, b: &SubstRef) -> bool {
+    a == b
+        || (subst_row_equal_but_routes(ast, a, b)
+            && routes_equal_modulo_fn_redecl(ast, a.routes, b.routes))
+}
+
+/// The argument count of every call recorded in `call_args` whose callee is
+/// `entry`, when there is at least one and they agree (WP-4997).
+fn call_arg_count(call_args: &[(WrittenRefId, u32)], entry: WrittenRefId) -> Option<u32> {
+    let mut counts = call_args.iter().filter(|&&(w, _)| w == entry).map(|&(_, n)| n);
+    let n = counts.next()?;
+    counts.all(|m| m == n).then_some(n)
 }
 
 /// Whether a shadow `Skip` repeat's buffered delegations are consistent with
@@ -1419,6 +1488,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -1428,6 +1498,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -1492,6 +1563,7 @@ impl Sema<'_, '_> {
             events,
             delegations,
             pending_exprs,
+            call_args: Vec::new(),
             skip_failed_child: None,
             skip_failed_entry: None,
             skip_binding_diverged: false,
@@ -1501,6 +1573,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            inst_given: Vec::new(),
         });
         Some(KeyScopeId(id))
     }
@@ -1777,6 +1850,13 @@ impl Sema<'_, '_> {
             && charges_constant_evaluation(s.kind)
             && (s.misses != 0
                 || s.events.iter().any(|e| matches!(e, ScopeEvent::ConstexprLookup(_))));
+        // WP-4981: a key of another kind than an attempt is placed where it
+        // was substituted, from the home the closed scope leaves.
+        if !s.kind.is_selection_attempt()
+            && let Some(k) = owner_key
+        {
+            self.note_selection_attempt_key(k);
+        }
         self.recycle_key_scope(s);
         if x4_charge {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
@@ -2073,6 +2153,18 @@ impl Sema<'_, '_> {
             .is_some_and(|open| open.iter().any(|f| f.kind != FrameKind::BindingInit))
     }
 
+    /// Whether the innermost instantiation frame replays a class template's
+    /// definition (`ClassInstantiation` or `MemberClass`): its base clause or
+    /// a member declaration, not a function body or an initializer
+    /// (spec/ast.md §18.14.12, WP-4981).
+    fn in_class_definition_replay(&self) -> bool {
+        let floor = self.synth.last().map_or(0, |s| s.inst_depth);
+        let frames = self.inst.stack.frames.get(floor..).unwrap_or_default();
+        frames.last().is_some_and(|f| {
+            matches!(f.kind, FrameKind::ClassInstantiation | FrameKind::MemberClass)
+        })
+    }
+
     /// Pushes a D3 constant-evaluation boundary stamp when `lend_oven` re-enters
     /// sema from the Oven.
     #[inline]
@@ -2226,10 +2318,24 @@ impl Sema<'_, '_> {
             return;
         };
         if self.key_scopes.verified_inst_patterns.is_some()
+            && self.is_attempt_key(a.key)
             && let Some(row_loc) =
                 self.ast.written_refs.selection_place_head_mismatch(place, performer.head())
         {
             self.ast.written_refs.note_misheaded_attempt(place, a.key, performer.head(), row_loc);
+            return;
+        }
+        // WP-4981: a key of another kind than an attempt is checked in every
+        // mode (its dump must not depend on the verifier) and, misheaded, is
+        // refused as unswept by the performer's kind ("head or refuse").
+        if !self.is_attempt_key(a.key)
+            && self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+        {
+            self.ast.written_refs.note_place_incomplete(a.key, performer.unswept_reason());
             return;
         }
         self.sink_link(place, a.key, owner);
@@ -2304,6 +2410,10 @@ impl Sema<'_, '_> {
                 let cur_home = NotedHome::Key { scope: scope_id, serial };
                 if let Some(c) = self.key_scopes.attempt_collectors.last()
                     && !self.has_boundary_since(c.stamp)
+                    // WP-4981: a key of another kind than an attempt that
+                    // closes beside a collector of another home is placed
+                    // at the enclosing key instead.
+                    && (c.home == Some(cur_home) || self.is_attempt_key(a.key))
                 {
                     if !self.key_scopes.fault_no_boundary {
                         debug_assert_eq!(
@@ -2331,6 +2441,16 @@ impl Sema<'_, '_> {
                 if let Some(c) = self.key_scopes.attempt_collectors.last()
                     && !self.has_boundary_since(c.stamp)
                 {
+                    // WP-4981: a key of another kind than an attempt can
+                    // close in a home entered without a boundary (a
+                    // constraint checked in its template's context); the
+                    // collector open there belongs to another home.
+                    if c.home != Some(cur_home) && !self.is_attempt_key(a.key) {
+                        self.ast
+                            .written_refs
+                            .note_place_incomplete(a.key, PlaceIncomplete::UnsweptAmbient);
+                        return;
+                    }
                     if !self.key_scopes.fault_no_boundary {
                         debug_assert_eq!(
                             c.home,
@@ -2364,12 +2484,53 @@ impl Sema<'_, '_> {
                 // `unswept:spec-replay`, never guessed from rows. Outside a
                 // substitution there is no replay to blame: `Unplaced`.
                 if self.in_template_substitution() {
+                    // WP-4981: a key of another kind than an attempt
+                    // substituted while a class template's definition (a
+                    // base clause or a member declaration) is replayed has
+                    // no row to own it: `class-definition`.
+                    if !self.is_attempt_key(a.key) && self.in_class_definition_replay() {
+                        self.ast
+                            .written_refs
+                            .note_place_incomplete(a.key, PlaceIncomplete::ClassDefinition);
+                        return;
+                    }
                     self.sink_attempt(Performer::unswept(SiteKind::SpecReplay), a);
                     return;
                 }
-                self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+                // WP-4981: no site sweeps a key of another kind than an
+                // attempt there (an explicit specialization or instantiation
+                // head, a compiler-initiated check): `unswept:hook`.
+                let reason = if self.is_attempt_key(a.key) {
+                    PlaceIncomplete::Unplaced
+                } else {
+                    PlaceIncomplete::UnsweptHook
+                };
+                self.ast.written_refs.note_place_incomplete(a.key, reason);
             }
         }
+    }
+
+    /// Whether `key` is a `Deduction` or `PartialMatch` key, a candidate a
+    /// selection tries (WP-4981: every other kind is placed too, but never
+    /// makes a site create an on-demand row).
+    #[inline]
+    fn is_attempt_key(&self, key: SubstKeyId) -> bool {
+        self.ast.written_refs.subst_key(key).kind.is_selection_attempt()
+    }
+
+    /// Before a site creates an on-demand token-less row for `attempts`
+    /// (spec/ast.md §18.15.2): when they hold no `Deduction` or
+    /// `PartialMatch` key, only keys of other kinds, no row is created for
+    /// them; they are marked `unswept:hook` and `attempts` is emptied
+    /// (WP-4981). Returns whether it was.
+    pub(crate) fn shed_non_attempt_keys(&mut self, attempts: &mut AttemptBuf) -> bool {
+        if attempts.is_empty() || attempts.iter().any(|a| self.is_attempt_key(a.key)) {
+            return false;
+        }
+        for a in attempts.drain(..) {
+            self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::UnsweptHook);
+        }
+        true
     }
 
     /// Records a `Deduction` or `PartialMatch` key stamped with the current
@@ -2382,6 +2543,12 @@ impl Sema<'_, '_> {
     ///    declared performer (`with_selection_place`) with no boundary since
     ///    open, else marks `PLACE_INCOMPLETE(Unplaced)`. Never falls through to
     ///    an outer home.
+    ///
+    /// A key of another kind (WP-4981) is placed by the same rule, except
+    /// that it skips a collector of another home, is `class-definition` or
+    /// `unswept:hook` where an attempt would be `unswept:spec-replay` or
+    /// `Unplaced` (see `route_attempt`), and never makes a site create an
+    /// on-demand row (`shed_non_attempt_keys`).
     pub(crate) fn note_selection_attempt_key(&mut self, key: SubstKeyId) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
@@ -2390,6 +2557,23 @@ impl Sema<'_, '_> {
             return;
         };
         self.route_attempt(a);
+    }
+
+    /// Places a key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) where it was substituted or reused
+    /// (spec/ast.md §18.14.12, WP-4981): the committed key of identity `d`,
+    /// if any, is routed like an attempt from the current home, to the
+    /// enclosing key (`Subst`), the site's collector or declared performer,
+    /// or a fail-closed `PLACE_INCOMPLETE` reason. A substitution that ran
+    /// under a key scope is placed when that scope closes; this is for a
+    /// reuse that opened none (a cached result).
+    pub(crate) fn note_subst_key_use(&mut self, d: SubstDelegation) {
+        if !self.ast.written_refs.subst_keys_on() || d.kind.is_selection_attempt() {
+            return;
+        }
+        if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+            self.note_selection_attempt_key(k);
+        }
     }
 
     /// Test hook: stamps `key` in the current home and sends it directly to
@@ -3001,8 +3185,8 @@ impl Sema<'_, '_> {
             && self.push_attempt_collector()
         {
             let r = f(self);
-            let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            let mut attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() && !self.shed_non_attempt_keys(&mut attempts) {
                 let enclosing_spec = self.lambda_enclosing_spec(closure);
                 if let Some(tl) = self.note_token_less_lambda_capture_in_special(
                     kiln_ast::written_refs::TokenLessCause::Decl(self.ast.first(field)),
@@ -3094,6 +3278,7 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         let being_defined = self
             .defining
@@ -3390,9 +3575,10 @@ impl Sema<'_, '_> {
                 ek.deduction().is_some_and(|d| d.explicit_count == extra.explicit_count);
             if same_explicit {
                 let committed = self.ast.written_refs.subst_rows(existing);
-                let rows_covered = s.rows.iter().all(|r| {
-                    committed.iter().any(|c| subst_row_equal_modulo_fn_redecl(&self.ast, c, r))
-                });
+                let rows_covered = s
+                    .rows
+                    .iter()
+                    .all(|r| committed.iter().any(|c| self.repeat_row_equal(c, r, &s.call_args)));
                 let delegs_covered = s
                     .delegations
                     .iter()
@@ -3457,11 +3643,13 @@ impl Sema<'_, '_> {
             self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
         {
             // A row naming another redeclaration of the same found function
-            // or function template is the same row (WP-4985).
-            let rows_differ = !subst_rows_equal_modulo_fn_redecl(
-                &self.ast,
+            // or function template is the same row (WP-4985), and so is one
+            // whose routes add only candidates its call discards by arity
+            // (WP-4997).
+            let rows_differ = !self.repeat_rows_equal(
                 self.ast.written_refs.subst_rows(existing),
                 &s.rows,
+                &s.call_args,
             );
             let refs = &mut self.ast.written_refs;
             let prev = *refs.subst_key(existing);
@@ -4617,7 +4805,14 @@ impl Sema<'_, '_> {
                 | ExprKind::OffsetOfExpr
                 | ExprKind::CXXTypeidExpr => {
                     descend = false;
-                    if !self.unevaluated_operand_is_proven(e, owner_kind) {
+                    let deferred_to_closing_proof = matches!(holder, ExtentHolder::Key(_))
+                        && matches!(
+                            owner_kind,
+                            Some(SubstKind::VarInit | SubstKind::ConstexprBody)
+                        );
+                    if !deferred_to_closing_proof
+                        && !self.unevaluated_operand_is_proven(e, owner_kind)
+                    {
                         charge = Some(ExtentChargeEvent::Unevaluated);
                     }
                 }
@@ -8136,8 +8331,7 @@ impl Sema<'_, '_> {
             return;
         }
         let refs = &self.ast.written_refs;
-        let rows_differ =
-            !subst_rows_equal_modulo_fn_redecl(&self.ast, refs.subst_rows(existing), &s.rows);
+        let rows_differ = !self.repeat_rows_equal(refs.subst_rows(existing), &s.rows, &s.call_args);
         let delegations_differ = !shadow_repeat_delegations_consistent(
             refs.subst_delegations(existing),
             s.delegations.as_slice(),
@@ -9047,6 +9241,93 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The unqualified call of the overload set `x`, whose keyed row is
+    /// pending in a recording scope, has `nargs` arguments (WP-4997).
+    pub(crate) fn key_scope_note_call_args(&mut self, x: ExprId, nargs: usize) {
+        let Some((w, scope)) = self.ast.written_refs.subst_pending_of(x) else { return };
+        if self.key_scopes.recording(scope).is_some() {
+            let call = (w, u32::try_from(nargs).unwrap_or(u32::MAX));
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            if !s.call_args.contains(&call) {
+                s.call_args.push(call);
+            }
+        }
+    }
+
+    /// Whether a call with `nargs` arguments discards the candidate `found`
+    /// (a using-shadow's target) by arity alone, before deduction or any
+    /// conversion (WP-4997, spec/ast.md §18.14.12): a non-member function
+    /// or function template every redeclaration of which, as known now,
+    /// either requires more than `nargs` arguments ([dcl.fct.default]; a
+    /// function parameter pack requires none) or, with no function
+    /// parameter pack and no ellipsis, has fewer than `nargs` parameters
+    /// ([over.match.viable]/2, [temp.deduct.call]/1). Reading every
+    /// redeclaration counts a default argument any of them adds, including
+    /// one a redeclaration after a using-declaration makes visible through
+    /// it ([dcl.fct.default]/9). Anything else is never discarded.
+    fn arity_discards_candidate(&self, found: DeclId, nargs: u32) -> bool {
+        let target = self.ast.strip_shadow(found);
+        let template = match self.kind_of(target) {
+            DeclKind::FunctionTemplate => true,
+            k if k.is_function() => false,
+            _ => return false,
+        };
+        let function = |d: DeclId| if template { self.templated_function(d) } else { Some(d) };
+        if function(target).is_none_or(|f| self.is_member_or_builtin_fn(f)) {
+            return false;
+        }
+        let n = nargs as usize;
+        let mut types = Vec::new();
+        self.ast.redecls_of(target).all(|d| {
+            let Some(f) = function(d) else { return false };
+            let Some(fd) = self.ast.decls.function(f) else { return false };
+            let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
+            if self.ast.types.proto(ty).is_none() {
+                return false;
+            }
+            let variadic = self.fn_param_types(f, &mut types);
+            let params = self.ast.lists.len(fd.params);
+            let pack = types.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some())
+                || self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
+                    self.ast
+                        .decls
+                        .param(p)
+                        .is_none_or(|x| x.flags & kiln_ast::decl::ParamData::PACK != 0)
+                });
+            self.fn_min_args(f) > n || (!variadic && !pack && params.max(types.len()) < n)
+        })
+    }
+
+    /// Whether a repeat's row `r` is the committed row `c` (WP-4985), or
+    /// differs from it only in routes that add candidates the row's call
+    /// discards by arity ([`Self::arity_discards_candidate`]), with the
+    /// call's argument count from `call_args` (WP-4997).
+    fn repeat_row_equal(
+        &self,
+        c: &SubstRef,
+        r: &SubstRef,
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        subst_row_equal_modulo_fn_redecl(&self.ast, c, r)
+            || (subst_row_equal_but_routes(&self.ast, c, r)
+                && call_arg_count(call_args, r.entry).is_some_and(|n| {
+                    routes_extend_by_discarded(&self.ast, c.routes, r.routes, |d| {
+                        self.arity_discards_candidate(d, n)
+                    })
+                }))
+    }
+
+    /// [`Self::repeat_row_equal`] over two row runs, in order.
+    fn repeat_rows_equal(
+        &self,
+        committed: &[SubstRef],
+        repeat: &[SubstRef],
+        call_args: &[(WrittenRefId, u32)],
+    ) -> bool {
+        committed.len() == repeat.len()
+            && committed.iter().zip(repeat).all(|(c, r)| self.repeat_row_equal(c, r, call_args))
+    }
+
     /// Records that overload set `x` for entry `w` was deferred under `scope`.
     pub(crate) fn key_scope_note_deferred(&mut self, scope: ScopeRef, w: WrittenRefId, x: ExprId) {
         if self.key_scopes.recording(scope).is_some() {
@@ -9136,7 +9417,9 @@ impl Sema<'_, '_> {
             events_len: s.events.len(),
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
+            call_args_len: s.call_args.len(),
             misses: s.misses,
+            given_len: s.inst_given.len(),
         }
     }
 
@@ -9212,14 +9495,47 @@ impl Sema<'_, '_> {
 
     /// The rejected deduction's evidence cannot commit with its own key.
     /// Charge its caller once unless another miss already reached that key.
+    /// A `BaseClause`, `VarInit` or `ConstexprBody` caller passes the miss
+    /// on to its own caller ([`Self::nested_key_caller_mark`]).
     pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
         let Some(mark) = mark else { return };
-        if self.key_scope_records(KeyScopeId(mark.index)) {
+        let id = KeyScopeId(mark.index);
+        if self.key_scope_records(id) {
             let scope = &mut self.key_scopes.scopes[mark.index as usize];
             if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
                 scope.misses = scope.misses.saturating_add(1);
+                self.capture_inst_caller_event(id, CallerEvent::Miss);
+                if let Some(outer) = self.nested_key_caller_mark(id) {
+                    self.note_rejected_deduction_miss(Some(outer));
+                }
             }
         }
+    }
+
+    /// For a `BaseClause`, `VarInit` or `ConstexprBody` scope `id`, the key
+    /// that receives the attempt events of its substitution as well (§18.9.3,
+    /// WP-4987): the caller [`Self::deduction_caller_mark`] finds when `id` is
+    /// not open, the key whose substitution required the class, variable
+    /// initializer or constexpr body. The inner key records the events too,
+    /// but the caller's answer depends on them all the same, so it receives
+    /// them as it did before those keys existed (WP-4986, WP-4996); a reuse of
+    /// the entity then gives its caller the same events. `None` for other kinds.
+    fn nested_key_caller_mark(&self, id: KeyScopeId) -> Option<KeyScopeMark> {
+        let s = self.key_scopes.scopes.get(id.0 as usize)?;
+        if !matches!(s.kind, SubstKind::BaseClause | SubstKind::VarInit | SubstKind::ConstexprBody)
+        {
+            return None;
+        }
+        let (index, _) =
+            self.key_scopes.scopes[..id.0 as usize].iter().enumerate().rev().find(|&(i, s)| {
+                self.inst
+                    .stack
+                    .frames
+                    .get(s.frame as usize)
+                    .is_some_and(|f| f.key_scope as usize == i + 1)
+            })?;
+        let outer = KeyScopeId(u32::try_from(index).ok()?);
+        self.key_scope_records(outer).then(|| self.key_scope_mark_for(outer))
     }
 
     pub(crate) fn note_partial_attempt_edge(
@@ -9240,9 +9556,115 @@ impl Sema<'_, '_> {
         extra: u32,
     ) {
         let Some(mark) = mark else { return };
-        if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
+        let id = KeyScopeId(mark.index);
+        if self.give_attempt_edge(mark, kind, template, args, extra)
+            && let Some(outer) = self.nested_key_caller_mark(id)
         {
-            self.key_scope_delegate_to(KeyScopeId(mark.index), kind, template, args, extra);
+            self.note_attempt_edge(Some(outer), kind, template, args, extra);
+        }
+    }
+
+    /// Gives caller `mark` the delegation to an attempt's key and records it
+    /// as a caller event of the instantiations crossed; false when `mark` is
+    /// stale or does not record.
+    fn give_attempt_edge(
+        &mut self,
+        mark: KeyScopeMark,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) -> bool {
+        let id = KeyScopeId(mark.index);
+        if !(self
+            .key_scopes
+            .scopes
+            .get(mark.index as usize)
+            .is_some_and(|s| s.serial == mark.serial)
+            && self.key_scope_records(id))
+        {
+            return false;
+        }
+        self.key_scope_delegate_to(id, kind, template, args, extra);
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType) {
+                extra
+            } else {
+                0
+            };
+        let edge = SubstDelegation { kind, template, args, extra };
+        self.capture_inst_caller_event(id, CallerEvent::Edge(edge));
+        true
+    }
+
+    /// Records `event`, just given to caller scope `caller`, on every class,
+    /// variable or function instantiation ([`inst_reach_of`]) between that
+    /// scope's frame and the innermost frame, so a later reuse of the
+    /// instantiated entity gives its own caller the same event (§18.14.12,
+    /// WP-4987). Nested instantiations each keep it: a reuse can reach any of
+    /// them.
+    fn capture_inst_caller_event(&mut self, caller: KeyScopeId, event: CallerEvent) {
+        let Some(s) = self.key_scopes.scopes.get(caller.0 as usize) else { return };
+        let floor = if s.frame == u32::MAX { 0 } else { s.frame as usize + 1 };
+        let Some(frames) = self.inst.stack.frames.get(floor..) else { return };
+        let crossed: Vec<(DeclId, InstReach)> = frames
+            .iter()
+            .filter_map(|f| inst_reach_of(f.kind).map(|r| (self.ast.first(f.entity), r)))
+            .collect();
+        for key in crossed {
+            self.ast.written_refs.note_inst_caller_event(key.0, key.1, event);
+            let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+            if !given.contains(&key) {
+                given.push(key);
+            }
+        }
+    }
+
+    /// A reuse of `entity`, already instantiated, at `reach`: gives the
+    /// current caller key the attempt events the instantiation gave its own
+    /// caller, once per caller scope (§18.14.12, WP-4987). The first run's
+    /// caller received them live; a repeated attempt that reuses the entity
+    /// thus records the same delegations, in the same place, and misses.
+    pub(crate) fn replay_inst_caller_events(&mut self, entity: DeclId, reach: InstReach) {
+        if !self.ast.written_refs.has_inst_caller_events() || self.key_scopes.scopes.is_empty() {
+            return;
+        }
+        let key = (self.ast.first(entity), reach);
+        if self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty()
+            || self
+                .inst
+                .stack
+                .frames
+                .iter()
+                .any(|f| inst_reach_of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
+        {
+            return;
+        }
+        let Some(mut mark) = self.deduction_caller_mark() else { return };
+        let events = self.ast.written_refs.inst_caller_events(key.0, key.1).to_vec();
+        loop {
+            let caller = KeyScopeId(mark.index);
+            if !self.key_scopes.scopes[caller.0 as usize].inst_given.contains(&key) {
+                for &event in &events {
+                    match event {
+                        CallerEvent::Edge(d) => {
+                            self.give_attempt_edge(mark, d.kind, d.template, d.args, d.extra);
+                        }
+                        CallerEvent::Miss => {
+                            let scope = &mut self.key_scopes.scopes[caller.0 as usize];
+                            scope.misses = scope.misses.saturating_add(1);
+                            self.capture_inst_caller_event(caller, CallerEvent::Miss);
+                        }
+                    }
+                }
+                let given = &mut self.key_scopes.scopes[caller.0 as usize].inst_given;
+                if !given.contains(&key) {
+                    given.push(key);
+                }
+            }
+            // A base-clause key's caller receives them too, once.
+            let Some(outer) = self.nested_key_caller_mark(caller) else { break };
+            mark = outer;
         }
     }
 
@@ -9312,7 +9734,9 @@ impl Sema<'_, '_> {
         s.concrete_dedup_hits = m.concrete_dedup_hits;
         s.events.truncate(m.events_len);
         s.delegations.truncate(m.delegations_len);
+        s.call_args.truncate(m.call_args_len);
         s.misses = m.misses;
+        s.inst_given.truncate(m.given_len);
         if s.pending_exprs.len() > m.pending_len {
             let scope = ScopeRef { index: m.index, serial: m.serial, flags: 0 };
             self.ast.written_refs.prune_subst_pending(&s.pending_exprs[m.pending_len..], scope);
@@ -10476,9 +10900,16 @@ mod tests {
             assert!(key.is_some());
             s.report_written_ref_faults();
             let diagnostics = sink.take();
-            assert_eq!(diagnostics.len(), 1);
-            assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
-            assert!(diagnostics[0].message.contains("lacks atomic constraint roots"));
+            // WP-4981: a Satisfaction key committed with no selection place
+            // and no `PLACE_INCOMPLETE` reason is reported as well.
+            assert_eq!(diagnostics.len(), 2);
+            assert!(diagnostics.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("lacks atomic constraint roots"))
+            );
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("has no linked selection place"))
+            );
         });
     }
 
@@ -15080,6 +15511,76 @@ mod tests {
                 }
             }
             assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+        });
+    }
+
+    /// WP-4981 (spec/ast.md §18.14.12 "Places of the other key kinds"): a
+    /// site's attempts that are only `Alias`, `DefaultArg` or `Satisfaction`
+    /// keys are shed before the site makes an on-demand token-less row: each
+    /// is marked `unswept:hook`, linked nowhere, and the buffer is emptied so
+    /// no row is made. One `Deduction` key keeps the whole buffer for the row.
+    #[test]
+    fn shed_non_attempt_keys_marks_unswept_hook() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            DeductionExtra, DeductionStep, PlaceIncomplete, SubstAccountCommit, SubstOutcome,
+        };
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let commit = |s: &mut Sema<'_, '_>, kind: SubstKind, ty: QualType| {
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                let extra = if kind == SubstKind::Deduction {
+                    DeductionExtra::new(DeductionStep::Deduce, 0, 0).encode()
+                } else {
+                    0
+                };
+                s.ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        kind,
+                        SubstOutcome::Substituted,
+                        tu,
+                        args,
+                        extra,
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .unwrap()
+            };
+            let keys = [
+                commit(s, SubstKind::Alias, QualType::INT),
+                commit(s, SubstKind::DefaultArg, QualType::LONG),
+                commit(s, SubstKind::Satisfaction, QualType::FLOAT),
+            ];
+            assert!(s.push_attempt_collector());
+            for &k in &keys {
+                s.note_selection_attempt_key(k);
+            }
+            let mut buf = s.pop_attempt_collector();
+            assert_eq!(buf.len(), keys.len());
+            assert!(s.shed_non_attempt_keys(&mut buf), "only keys of other kinds: shed");
+            assert!(buf.is_empty(), "a shed buffer makes no on-demand row");
+            for k in keys {
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k),
+                    Some(PlaceIncomplete::UnsweptHook)
+                );
+                assert!(s.ast.written_refs.subst_attempt_places(k).is_empty());
+            }
+
+            // A buffer holding an attempt is kept whole for the site's row.
+            let alias = commit(s, SubstKind::Alias, QualType::DOUBLE);
+            let deduce = commit(s, SubstKind::Deduction, QualType::DOUBLE);
+            assert!(s.push_attempt_collector());
+            s.note_selection_attempt_key(alias);
+            s.note_selection_attempt_key(deduce);
+            let mut mixed = s.pop_attempt_collector();
+            assert!(!s.shed_non_attempt_keys(&mut mixed));
+            assert_eq!(mixed.len(), 2);
+            assert_eq!(s.ast.written_refs.subst_place_incomplete(alias), None);
         });
     }
 }

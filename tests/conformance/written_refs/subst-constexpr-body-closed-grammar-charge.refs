@@ -329,55 +329,70 @@
 180:55-180:60  expr  'value' -> IC<bool, true>::value@13:22 q=180:15 in=static_assert@180:1
 keys  key=base-clause:UseArgH@142:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseArgH@142:8<int> delegation=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseArgH@142:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseArgH@142:8<int> root[0]=IC<bool, nt_arg_h<const TwoArgFn &, int>(Tag{})>
 keys  key=base-clause:UseArgH@142:8<int> unaccounted-misses=1
 keys  key=base-clause:UseArgH@142:8<long> rows=1 unaccounted=1
 keys  key=base-clause:UseArgH@142:8<long> delegation=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseArgH@142:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseArgH@142:8<long> root[0]=IC<bool, nt_arg_h<const TwoArgFn &, long>(Tag{})>
 keys  key=base-clause:UseArgH@142:8<long> unaccounted-misses=1
 keys  key=base-clause:UseDefParmG@124:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDefParmG@124:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseDefParmG@124:8<int> root[0]=IC<bool, nt_def_parm_g<const PlainFn &, int>(Tag{})>
 keys  key=base-clause:UseDefParmG@124:8<int> unaccounted-misses=1
 keys  key=base-clause:UseDefParmG@124:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDefParmG@124:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseDefParmG@124:8<long> root[0]=IC<bool, nt_def_parm_g<const PlainFn &, long>(Tag{})>
 keys  key=base-clause:UseDefParmG@124:8<long> unaccounted-misses=1
 keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> place=unplaced reason=class-definition
 keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> root[0]=IC<bool, nt_functor<const InheritedOpFn &, int>(Tag{})>
 keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> unaccounted-misses=1
 keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> place=unplaced reason=class-definition
 keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> root[0]=IC<bool, nt_functor<const TmplOpFn &, int>(Tag{})>
 keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> unaccounted-misses=1
 keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> place=unplaced reason=class-definition
 keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> root[0]=IC<bool, nt_functor<const UsingOpFn &, int>(Tag{})>
 keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> unaccounted-misses=1
 keys  key=base-clause:UseMemCall@152:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseMemCall@152:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseMemCall@152:8<int> root[0]=IC<bool, nt_memcall<const PlainFn &, int>(Tag{})>
 keys  key=base-clause:UseMemCall@152:8<int> unaccounted-misses=1
 keys  key=base-clause:UseMemCall@152:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseMemCall@152:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseMemCall@152:8<long> root[0]=IC<bool, nt_memcall<const PlainFn &, long>(Tag{})>
 keys  key=base-clause:UseMemCall@152:8<long> unaccounted-misses=1
 keys  key=base-clause:UseOvG@66:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseOvG@66:8<int> delegation=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseOvG@66:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseOvG@66:8<int> root[0]=IC<bool, nt_ov_g<const PlainFn &, int>(Tag{})>
 keys  key=base-clause:UseOvG@66:8<int> unaccounted-misses=1
 keys  key=base-clause:UseOvG@66:8<long> rows=1 unaccounted=1
 keys  key=base-clause:UseOvG@66:8<long> delegation=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseOvG@66:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseOvG@66:8<long> root[0]=IC<bool, nt_ov_g<const PlainFn &, long>(Tag{})>
 keys  key=base-clause:UseOvG@66:8<long> unaccounted-misses=1
 keys  key=base-clause:UseOvP@85:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseOvP@85:8<int> delegation=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseOvP@85:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseOvP@85:8<int> root[0]=IC<bool, nt_ov_p<const PlainFn &, int>(Tag{})>
 keys  key=base-clause:UseOvP@85:8<int> unaccounted-misses=1
 keys  key=base-clause:UseOvP@85:8<long> rows=1 unaccounted=1
 keys  key=base-clause:UseOvP@85:8<long> delegation=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseOvP@85:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseOvP@85:8<long> root[0]=IC<bool, nt_ov_p<const PlainFn &, long>(Tag{})>
 keys  key=base-clause:UseOvP@85:8<long> unaccounted-misses=1
 keys  key=base-clause:UseUsingG@106:8<int> rows=1 unaccounted=1
 keys  key=base-clause:UseUsingG@106:8<int> delegation=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseUsingG@106:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseUsingG@106:8<int> root[0]=IC<bool, nt_using_g<const PlainFn &, int>(Tag{})>
 keys  key=base-clause:UseUsingG@106:8<int> unaccounted-misses=1
 keys  key=base-clause:UseUsingG@106:8<long> rows=1 unaccounted=1
 keys  key=base-clause:UseUsingG@106:8<long> delegation=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseUsingG@106:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseUsingG@106:8<long> root[0]=IC<bool, nt_using_g<const PlainFn &, long>(Tag{})>
 keys  key=base-clause:UseUsingG@106:8<long> unaccounted-misses=1
 keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed

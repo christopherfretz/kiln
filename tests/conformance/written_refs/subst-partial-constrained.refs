@@ -26,7 +26,9 @@ keys  key=partial:K@19:8<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:K@19:8<int, void> root[0]=int
 keys  key=partial:K@19:8<int, void> root[1]=decltype(void(make<int>()))
 keys  key=sat:K@19:8@19:8<double> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:K@19:8@19:8<double> place=written:nns@23:15
 keys  key=sat:K@19:8@19:8<double> root[0]=Small<double>
 keys  key=sat:K@19:8@19:8<int> rows=0 unaccounted=0
+keys  key=sat:K@19:8@19:8<int> place=written:nns@22:15
 keys  key=sat:K@19:8@19:8<int> root[0]=Small<int>
 token-less  12:49  builtin-conversion -> (builtin) in=Small@12:28 how=builtin
