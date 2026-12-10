@@ -793,3 +793,138 @@ F(p)
     assert_eq!(kinds(&fates(&sm2, rec2, call.with_offset(7))), ["delivered"]);
     assert_eq!(kinds(&fates(&sm2, rec2, call.with_offset(9))), ["delivered"]);
 }
+
+const WP5022_DEF: &str = "\
+#ifndef X86_FEATURE_COMPAT
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+#endif
+X86_FEATURE_COMPAT(AVX),
+X86_FEATURE(SSE),
+#undef X86_FEATURE_COMPAT
+#undef X86_FEATURE
+";
+
+const WP5022_MAIN: &str = "\
+#define F(E) lib::X86::FEATURE_##E
+#define G(ID) case Intrinsic::ID:
+#define INTRINSIC_CASE(ID) G(ID)
+#define WRAP(X) (X)
+int direct = F(AVX);
+int wrapped = WRAP(F(SSE));
+switch (id) {
+  G(add) break;
+  INTRINSIC_CASE(sub) break;
+}
+#define X86_FEATURE(E) F(E)
+const int table1[] = {
+#include \"features.def\"
+};
+#define X86_FEATURE(E) F(E)
+#define X86_FEATURE_COMPAT(E) X86_FEATURE(E)
+const int table2[] = {
+#include \"features.def\"
+};
+";
+
+/// WP-5022 ([cpp.concat], [cpp.subst], [cpp.rescan], spec/pp.md "Fates"):
+/// qualifier body tokens (`lib`, `X86`, `Intrinsic`) in token-pasting
+/// (`lib::X86::FEATURE_##E`), argument-terminated (`case Intrinsic::ID:`),
+/// and forwarding `.def`-include macros (`X86_FEATURE_COMPAT(E) ->
+/// X86_FEATURE(E) -> F(E)`) each yield exactly one `Delivered` fate per
+/// expansion, with zero `Unrecorded` and zero F1 mismatches across both
+/// `ClangCompat` levels.
+#[test]
+fn qualifiers_in_paste_and_forwarding_macros() {
+    for compat in ClangCompat::ALL {
+        check_qualifiers_in_paste_and_forwarding(compat);
+    }
+}
+
+fn check_qualifiers_in_paste_and_forwarding(compat: ClangCompat) {
+    let triple = "x86_64-unknown-linux-gnu";
+    let mut cfg = PredefConfig::new(true);
+    cfg.clang_compat = compat;
+    let predefs = build_predefines(PREDEFINES, &cfg, &[]);
+
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("t.cpp", WP5022_MAIN.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx26);
+    opts.predefines = predefs;
+    opts.pp_record = true;
+    opts.pp_record_scope = PpRecordScope::Full;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    pp.set_include_resolver(Box::new(
+        MemoryResolver::new().with_header("features.def", WP5022_DEF),
+    ));
+    pp.set_feature_queries(Box::new(
+        ClangFeatures::new(triple, Std::Cxx26, &[]).unwrap().with_compat(compat),
+    ));
+    pp.enter_main_file(main);
+    let mut seen = Vec::new();
+    loop {
+        let t = pp.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        seen.push(t.span.lo);
+    }
+    let rec = pp.record().expect("recording is on");
+    let c = rec.check_fates(&sm, &seen);
+    assert!(c.mismatches.is_empty(), "{compat:?}: {c:?}");
+    assert_eq!(c.unrecorded, 0, "{compat:?}: {c:?}");
+
+    let sm_wrap = Sm { sm: &sm, main };
+    let lib_fates = fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "lib::X86", 0));
+    let x86_fates = fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "X86::FEATURE_", 0));
+    let feat_fates = fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "FEATURE_##E", 0));
+    assert_eq!(kinds(&lib_fates), ["delivered"; 6], "{compat:?}: {lib_fates:?}");
+    assert_eq!(kinds(&x86_fates), ["delivered"; 6], "{compat:?}: {x86_fates:?}");
+    assert_eq!(kinds(&feat_fates), ["pasted"; 6], "{compat:?}: {feat_fates:?}");
+
+    let exps =
+        |v: &[(Option<ExpIx>, Fate)]| -> Vec<Option<ExpIx>> { v.iter().map(|&(e, _)| e).collect() };
+    let lib_exps = exps(&lib_fates);
+    assert_eq!(lib_exps, exps(&x86_fates), "{compat:?}");
+    assert_eq!(lib_exps, exps(&feat_fates), "{compat:?}");
+    assert!(lib_exps.iter().all(Option::is_some), "{compat:?}: {lib_exps:?}");
+    let mut uniq = lib_exps;
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), 6, "{compat:?}: one fate per expansion");
+
+    for &(_, f) in &feat_fates {
+        let Fate::Pasted { made } = f else { unreachable!() };
+        assert_eq!(rec.made(&sm, made).unwrap().kind, MadeKind::Paste);
+        let after: Vec<Fate> = rec.fates_of_made(&sm, made).collect();
+        assert!(matches!(after[..], [Fate::Delivered { .. }]), "{compat:?}: {after:?}");
+    }
+
+    let intr_fates = fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "Intrinsic::ID", 0));
+    assert_eq!(kinds(&intr_fates), ["delivered"; 2], "{compat:?}: {intr_fates:?}");
+    assert!(intr_fates[0].0.is_some() && intr_fates[1].0.is_some());
+    assert_ne!(intr_fates[0].0, intr_fates[1].0);
+
+    assert_eq!(kinds(&fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "AVX)", 0))), ["pasted"]);
+    assert_eq!(kinds(&fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "SSE))", 0))), ["pasted"]);
+    assert_eq!(kinds(&fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "add)", 0))), ["delivered"]);
+    assert_eq!(kinds(&fates(&sm, rec, at(&sm_wrap, WP5022_MAIN, "sub)", 0))), ["delivered"]);
+
+    let mut def_arg_checked = 0usize;
+    for (i, exp) in rec.exps().iter().enumerate() {
+        let e = ExpIx::from_index(i);
+        let name = interner.as_str(rec.def(exp.def).def.name());
+        if matches!(name, "X86_FEATURE_COMPAT" | "X86_FEATURE") && exp.name.is_file() {
+            let arg0 = rec.args(e).next().expect("arg 0");
+            assert_eq!(arg0.toks.len(), 1);
+            let af = fates(&sm, rec, arg0.toks[0]);
+            assert_eq!(kinds(&af), ["pasted"], "{compat:?}: {name} arg {af:?}");
+            let Fate::Pasted { made } = af[0].1 else { unreachable!() };
+            let after: Vec<Fate> = rec.fates_of_made(&sm, made).collect();
+            assert!(matches!(after[..], [Fate::Delivered { .. }]), "{compat:?}");
+            def_arg_checked += 1;
+        }
+    }
+    assert_eq!(def_arg_checked, 4, "{compat:?}: 2 calls per .def inclusion");
+}

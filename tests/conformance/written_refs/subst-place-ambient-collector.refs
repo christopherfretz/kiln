@@ -1,0 +1,54 @@
+12:60-12:61  type  'T' -> T@12:17 in=is_obj@12:35
+14:48-14:49  type  'I' -> I@14:17 in=traits@14:27
+14:36-14:47  base  'base_traits' -> base_traits@13:41 in=traits@14:27
+16:19-16:20  type  'T' -> T@15:17 in=traits@17:8
+16:12-16:18  expr  'is_obj' -> is_obj@12:35 in=traits@17:8
+17:15-17:16  type  'T' -> T@15:17 in=traits@17:8
+17:8-17:14  spec-target  'traits' -> traits@14:27 in=traits@17:8
+22:44-22:45  type  'I' -> I@21:17 in=primary@22:9
+22:32-22:43  template  'base_traits' -> base_traits@13:41 in=primary@22:9
+22:61-22:62  type  'I' -> I@21:17 in=primary@22:9
+22:54-22:60  template  'traits' -> traits@14:27 in=primary@22:9
+23:63-23:64  type  'I' -> I@23:17 in=impl::type@23:49
+23:56-23:62  template  'traits' -> traits@14:27 in=impl::type@23:49
+25:20-25:21  type  'I' -> I@24:17 in=impl@26:8
+25:12-25:19  concept  'primary' -> primary@22:9 in=impl@26:8
+26:13-26:14  type  'I' -> I@24:17 in=impl@26:8
+26:16-26:17  type  'T' -> T@24:26 in=impl@26:8
+26:8-26:12  spec-target  'impl' -> impl@23:36 in=impl@26:8
+26:34-26:35  type  'T' -> T@24:26 in=impl::type@26:27
+29:49-29:50  type  'I' -> I@29:17 in=diff_t@29:26
+29:56-29:57  type  'I' -> I@29:17 in=diff_t@29:26
+29:52-29:55  template  'inc' -> inc@28:27 in=diff_t@29:26
+29:44-29:48  nns  'impl' -> impl@23:36 in=diff_t@29:26
+29:61-29:65  nns  'type' -> (dependent) q=29:44 in=diff_t@29:26 dep-lookup=type-member
+29:61-29:65  nns  'type' -> impl<char *, inc<char *>>::type@23:49 spec=diff_t@29:26
+29:61-29:65  nns  'type' -> impl<char *, inc<char *>>::type@23:49 key=alias:diff_t@29:26<char *>
+29:67-29:71  type  'diff' -> (dependent) q=29:61 in=diff_t@29:26 dep-lookup=type-member
+29:67-29:71  type  'diff' -> traits<char *>::diff@18:9 spec=diff_t@29:26
+29:67-29:71  type  'diff' -> traits<char *>::diff@18:9 key=alias:diff_t@29:26<char *>
+30:11-30:17  template  'diff_t' -> diff_t@29:26 in=D@30:7
+keys  key=alias:diff_t@29:26<char *> rows=2 unaccounted=0
+keys  key=alias:diff_t@29:26<char *> delegation=partial:impl@26:8<char *, inc<char *>>
+keys  key=alias:diff_t@29:26<char *> place=written:template@30:11
+keys  key=alias:diff_t@29:26<char *> root[0]=typename impl<char *, inc<char *>>::type::diff
+keys  key=partial:impl@26:8<char *, inc<char *>> rows=0 unaccounted=0 failed
+keys  key=partial:impl@26:8<char *, inc<char *>> fail=constraint
+keys  key=partial:impl@26:8<char *, inc<char *>> delegation=sat:impl@26:8@26:8<char *, inc<char *>>
+keys  key=partial:impl@26:8<char *, inc<char *>> place=subst:alias:diff_t@29:26<char *>
+keys  key=partial:impl@26:8<char *, inc<char *>> root[0]=char *
+keys  key=partial:impl@26:8<char *, inc<char *>> root[1]=inc<char *>
+keys  key=partial:traits@17:8<char *> rows=0 unaccounted=0
+keys  key=partial:traits@17:8<char *> place=subst:alias:diff_t@29:26<char *>
+keys  key=partial:traits@17:8<char *> place=tokenless:type-query@22:19 in=primary@22:9
+keys  key=partial:traits@17:8<char *> root[0]=char *
+keys  key=sat:impl@26:8@26:8<char *, inc<char *>> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:impl@26:8@26:8<char *, inc<char *>> place=written:template@30:11
+keys  key=sat:impl@26:8@26:8<char *, inc<char *>> root[0]=primary<char *>
+keys  key=sat:primary@22:9<char *> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:primary@22:9<char *> place=subst:sat:impl@26:8@26:8<char *, inc<char *>>
+keys  key=sat:primary@22:9<char *> root[0]=__is_base_of(base_traits<char *, void>, traits<char *>)
+keys  key=sat:traits@17:8@17:8<char> rows=0 unaccounted=0
+keys  key=sat:traits@17:8@17:8<char> place=unplaced reason=unswept:ambient
+keys  key=sat:traits@17:8@17:8<char> root[0]=is_obj
+token-less  22:19  type-query -> (none) in=primary@22:9 spec=primary@22:9

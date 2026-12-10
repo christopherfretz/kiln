@@ -27,8 +27,12 @@
 23:7-23:8  type  'K' -> m::K@19:22 q=23:4 in=b2@23:11 routes=qual(m@19:11->m::K@19:22)
 23:1-23:3  template  'T2' -> T2@20:74 in=b2@23:11
 keys  key=default:S@14:72<n::K>#1 rows=1 unaccounted=0
+keys  key=default:S@14:72<n::K>#1 place=written:template@15:1
+keys  key=default:S@14:72<n::K>#1 place=written:template@17:1
 keys  key=default:S@14:72<n::K>#1 root[0]=decltype(tj(*(const n::K *)nullptr))
 keys  key=default:T2@20:74<m::K>#1 rows=1 unaccounted=1 diverged
+keys  key=default:T2@20:74<m::K>#1 place=written:template@21:1
+keys  key=default:T2@20:74<m::K>#1 place=written:template@23:1
 keys  key=default:T2@20:74<m::K>#1 root[0]=decltype(g(*(const m::K *)nullptr, 1))
 token-less  14:54  builtin-conversion -> (builtin) in=S@14:72 spec=S@14:72 how=builtin
 token-less  20:53  builtin-conversion -> (builtin) in=T2@20:74 spec=T2@20:74 how=builtin

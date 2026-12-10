@@ -103,9 +103,69 @@ record_methods! {
     pub fn written_range(&self, sm: &SourceManager, span: Span) -> Result<Written, NoWritten> {
         self.written(sm, span)
     }
+
+    /// The source bytes `[lo, hi)` of body tokens `first..=last` (inclusive)
+    /// in macro definition `def`'s replacement list, with
+    /// `place = Place::Body { def, toks: (first, last) }` (spec/pp.md
+    /// "Written ranges", WP-5023).
+    ///
+    /// Returns `None` if the record is not [`super::PpRecordScope::Full`],
+    /// `def` is out of range, `first > last`, `last` is past the end of
+    /// `def`'s replacement list, the record hit `LOC_SPACE_EXHAUSTED`, or
+    /// `def` was not defined in a current source file (builtins, predefines,
+    /// `-D`, or a file buffer without current source text). Unlike
+    /// [`Self::written_range`], this returns the direct replacement-list
+    /// bytes even when the range includes `#`, `##`, parameters, or
+    /// `__VA_OPT__` tokens.
+    pub fn body_tokens(
+        &self,
+        sm: &SourceManager,
+        def: DefIx,
+        first: u32,
+        last: u32,
+    ) -> Option<Written> {
+        self.body_tokens_inner(sm, def, first, last)
+    }
 }
 
 impl PpRecord {
+    fn body_tokens_inner(
+        &self,
+        sm: &SourceManager,
+        def: DefIx,
+        first: u32,
+        last: u32,
+    ) -> Option<Written> {
+        if !self.is_full()
+            || self.flags.get().0 & RecordFlags::LOC_SPACE_EXHAUSTED.0 != 0
+            || first > last
+        {
+            return None;
+        }
+        let definition = self.defs.get(def.index())?;
+        if !definition.source.is_file() || !self.spelling_has_current_source(sm, definition.hash) {
+            return None;
+        }
+        let body = &definition.def.body;
+        let first_tok = body.get(first as usize)?;
+        let last_tok = body.get(last as usize)?;
+        let lo = first_tok.tok.span.lo;
+        let hi = last_tok.tok.span.hi;
+        if !lo.is_file()
+            || !hi.is_file()
+            || sm.is_written_in_scratch_space(lo)
+            || sm.same_entry_distance(lo, hi).is_none()
+        {
+            return None;
+        }
+        let (file, start) = sm.offset_of(lo)?;
+        let (f2, end) = sm.offset_of(hi)?;
+        if f2 != file || start >= end {
+            return None;
+        }
+        sm.text(file).get(start as usize..end as usize)?;
+        Some(Written { file, lo: start, hi: end, place: Place::Body { def, toks: (first, last) } })
+    }
     fn written(&self, sm: &SourceManager, span: Span) -> Result<Written, NoWritten> {
         let gaps = RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0;
         if !self.is_full() || self.flags.get().0 & gaps != 0 {
@@ -123,9 +183,11 @@ impl PpRecord {
         };
         // Step 2: the file bytes `editable_range` gives (taking in whole
         // invocations) at the innermost level that has some, so a whole
-        // expansion of one argument gives the argument's bytes.
+        // expansion of one argument gives the argument's bytes. Uses the raw
+        // mapping so `written_file` reports `Directive` / `Made` for volatile
+        // events instead of falling back to `Mixed`.
         for (k, &(lo, hi)) in levels.iter().enumerate().rev() {
-            if let Some(f) = sm.editable_range(Span::new(lo, hi)) {
+            if let Some(f) = sm.editable_range_raw(Span::new(lo, hi)) {
                 return self.written_file(sm, f.lo, f.hi, self.arg_holding(&hops[..k], f));
             }
         }
