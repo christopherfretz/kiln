@@ -220,15 +220,30 @@ impl Sema<'_, '_> {
             let e = self.act_on_full_expr(e);
             return self.builder().return_stmt(Some(e), None, loc);
         }
-        let e = self.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
-        // clang `checkExprLifetime` for a return: a returned
-        // `std::initializer_list`'s backing array is a local temporary
-        // ([dcl.init.list]/6).
-        self.check_return_lifetime(e, ret);
-        if !self.is_err_expr(e) {
-            self.warn_new_returns_null(fdecl, e, loc);
+        let ret_collecting = self.push_attempt_collector();
+        let e = self.with_selection_place(None, |s| {
+            let e = s.init_list_entity(ret, l, l.lbrace, ConvCtx::Return, None);
+            // clang `checkExprLifetime` for a return: a returned
+            // `std::initializer_list`'s backing array is a local temporary
+            // ([dcl.init.list]/6).
+            s.check_return_lifetime(e, ret);
+            if !s.is_err_expr(e) {
+                s.warn_new_returns_null(fdecl, e, loc);
+            }
+            s.act_on_full_expr(e)
+        });
+        let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if !ret_attempts.is_empty() {
+            if let Some(place) = self.udc_performer_of_new_expr(e) {
+                self.attach_selection_attempts_held(place, ret_attempts);
+            } else {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::ReturnInit,
+                    ret_attempts,
+                );
+            }
         }
-        let e = self.act_on_full_expr(e);
         self.builder().return_stmt(Some(e), None, loc)
     }
 

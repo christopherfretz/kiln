@@ -52,19 +52,29 @@
 73:15-73:27  nns  'PIfConstexpr' -> PIfConstexpr@54:41 in=static_assert@73:1
 73:32-73:33  expr  'v' -> PIfConstexpr<S>::v@66:24 q=73:15 in=static_assert@73:1
 keys  key=partial:PDesig@22:27<S, void> rows=2 unaccounted=0
+keys  key=partial:PDesig@22:27<S, void> place=written:nns@69:15
+keys  key=partial:PDesig@22:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDesig@22:27<S, void> root[0]=S
 keys  key=partial:PDesig@22:27<S, void> root[1]=void_t<decltype(Agg{S::k})>
 keys  key=partial:PIfConstexpr@58:8<S, void> rows=2 unaccounted=1
+keys  key=partial:PIfConstexpr@58:8<S, void> place=written:nns@73:15
+keys  key=partial:PIfConstexpr@58:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PIfConstexpr@58:8<S, void> root[0]=S
 keys  key=partial:PIfConstexpr@58:8<S, void> root[1]=decltype(...() , void())
 keys  key=partial:PIfConstexpr@58:8<S, void> unaccounted-silent=60:35 expr 'k'
 keys  key=partial:PMacro@39:27<S *, void> rows=1 unaccounted=0
+keys  key=partial:PMacro@39:27<S *, void> place=written:nns@71:15
+keys  key=partial:PMacro@39:27<S *, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMacro@39:27<S *, void> root[0]=S *
 keys  key=partial:PMacro@39:27<S *, void> root[1]=void_t<typename S::X>
 keys  key=partial:PMemPtr@30:27<S, void> rows=1 unaccounted=0
+keys  key=partial:PMemPtr@30:27<S, void> place=written:nns@70:15
+keys  key=partial:PMemPtr@30:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMemPtr@30:27<S, void> root[0]=S
 keys  key=partial:PMemPtr@30:27<S, void> root[1]=void_t<int S::X::*>
 keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> rows=1 unaccounted=0
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> place=written:nns@72:15
+keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> root[0]=S
 keys  key=partial:PTtp@49:8<S, Holder<(S::X *)nullptr>> root[1]=Holder<nullptr>
 token-less  72:30  builtin-conversion -> (builtin) in=static_assert@72:1 how=builtin

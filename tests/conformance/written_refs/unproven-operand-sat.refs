@@ -1,0 +1,101 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'v' -> v@11:22 in=IC::value@11:56
+12:20-12:21  type  'T' -> T@12:17 in=declval@12:24
+14:14-14:18  base  'Base' -> Base@13:8 in=Yes@14:8
+16:12-16:15  type  'Yes' -> Yes@14:8 in=(anonymous)@16:15
+17:12-17:14  type  'No' -> No@15:8 in=(anonymous)@17:14
+19:23-19:24  type  'T' -> T@18:17 in=Inner::Inner<T>@19:26
+19:52-19:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@19:26 def=2+adl
+19:52-19:57  expr  'probe' def=probe@16:6
+19:52-19:57  expr  'probe' def=probe@17:6
+19:52-19:57  expr  'probe' -> probe@16:6 spec=Inner<Yes>::Inner<Yes>@19:26 how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+19:52-19:57  expr  'probe' -> probe@17:6 spec=Inner<No>::Inner<No>@19:26 how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6)
+19:66-19:67  type  'U' -> U@19:19 in=Inner::Inner<T>@19:26
+19:58-19:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@19:26 def=1+adl
+19:58-19:65  expr  'declval' def=declval@12:24
+19:58-19:65  expr  'declval' -> declval<No>@12:24 found=declval@12:24 spec=Inner<No>::Inner<No>@19:26 adl-ns= routes=ord(::->declval@12:24)
+19:58-19:65  expr  'declval' -> declval<Yes>@12:24 found=declval@12:24 spec=Inner<Yes>::Inner<Yes>@19:26 adl-ns= routes=ord(::->declval@12:24)
+21:37-21:38  type  'T' -> T@21:17 in=W::m@21:40
+21:31-21:36  template  'Inner' -> Inner@18:27 in=W::m@21:40
+22:33-22:34  base  'T' -> T@22:17 in=Box@22:27
+23:43-23:44  type  'T' -> T@23:17 in=N@23:28
+23:41-23:42  template  'W' -> W@21:27 in=N@23:28
+24:43-24:44  type  'T' -> T@24:17 in=S@24:28
+24:39-24:42  template  'Box' -> Box@22:27 in=S@24:28
+25:46-25:50  type  'Base' -> Base@13:8 in=Tr@25:28
+25:56-25:57  type  'T' -> T@25:17 in=Tr@25:28
+25:52-25:55  template  'Box' -> Box@22:27 in=Tr@25:28
+26:42-26:43  type  'T' -> T@26:17 in=Rq@26:28
+26:51-26:56  expr  'probe' -> (dependent) in=Rq@26:28 def=2+adl
+26:51-26:56  expr  'probe' def=probe@16:6
+26:51-26:56  expr  'probe' def=probe@17:6
+26:51-26:56  expr  'probe' -> probe@16:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+26:51-26:56  expr  'probe' -> probe@17:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6)
+26:51-26:56  expr  'probe' -> probe@16:6 key=sat:Rq@26:28<Yes> how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+26:51-26:56  expr  'probe' -> probe@17:6 key=sat:Rq@26:28<No> how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6) unsatisfied
+26:57-26:58  expr  't' -> t@26:44 in=Rq@26:28
+27:45-27:46  type  'T' -> T@27:17 in=Plain@27:28
+27:52-27:53  expr  't' -> t@27:47 in=Plain@27:28
+27:54-27:55  member  'v' -> (dependent) in=Plain@27:28
+27:54-27:55  member  'v' -> Yes::v@14:25 spec=Plain@27:28
+27:54-27:55  member  'v' -> (unresolved) key=sat:Plain@27:28<No> unsatisfied
+27:54-27:55  member  'v' -> Yes::v@14:25 key=sat:Plain@27:28<Yes>
+28:17-28:20  type  'Yes' -> Yes@14:8 in=static_assert@28:1
+28:15-28:16  concept  'N' -> N@23:28 in=static_assert@28:1
+28:28-28:30  type  'No' -> No@15:8 in=static_assert@28:1
+28:26-28:27  concept  'N' -> N@23:28 in=static_assert@28:1
+29:17-29:20  type  'Yes' -> Yes@14:8 in=static_assert@29:1
+29:15-29:16  concept  'S' -> S@24:28 in=static_assert@29:1
+29:28-29:30  type  'No' -> No@15:8 in=static_assert@29:1
+29:26-29:27  concept  'S' -> S@24:28 in=static_assert@29:1
+30:18-30:21  type  'Yes' -> Yes@14:8 in=static_assert@30:1
+30:15-30:17  concept  'Tr' -> Tr@25:28 in=static_assert@30:1
+30:30-30:32  type  'No' -> No@15:8 in=static_assert@30:1
+30:27-30:29  concept  'Tr' -> Tr@25:28 in=static_assert@30:1
+31:18-31:21  type  'Yes' -> Yes@14:8 in=static_assert@31:1
+31:15-31:17  concept  'Rq' -> Rq@26:28 in=static_assert@31:1
+31:30-31:32  type  'No' -> No@15:8 in=static_assert@31:1
+31:27-31:29  concept  'Rq' -> Rq@26:28 in=static_assert@31:1
+32:21-32:24  type  'Yes' -> Yes@14:8 in=static_assert@32:1
+32:15-32:20  concept  'Plain' -> Plain@27:28 in=static_assert@32:1
+32:36-32:38  type  'No' -> No@15:8 in=static_assert@32:1
+32:30-32:35  concept  'Plain' -> Plain@27:28 in=static_assert@32:1
+keys  key=sat:N@23:28<No> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:N@23:28<No> place=written:concept@28:26
+keys  key=sat:N@23:28<No> root[0]=noexcept(W<No>())
+keys  key=sat:N@23:28<No> unaccounted-misses=1
+keys  key=sat:N@23:28<Yes> rows=0 unaccounted=1
+keys  key=sat:N@23:28<Yes> place=written:concept@28:15
+keys  key=sat:N@23:28<Yes> root[0]=noexcept(W<Yes>())
+keys  key=sat:N@23:28<Yes> unaccounted-misses=1
+keys  key=sat:Plain@27:28<No> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Plain@27:28<No> place=written:concept@32:30
+keys  key=sat:Plain@27:28<No> root[0]=requires (No t) { }
+keys  key=sat:Plain@27:28<Yes> rows=1 unaccounted=0
+keys  key=sat:Plain@27:28<Yes> place=written:concept@32:15
+keys  key=sat:Plain@27:28<Yes> root[0]=requires (Yes t) { }
+keys  key=sat:Rq@26:28<No> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:Rq@26:28<No> place=written:concept@31:27
+keys  key=sat:Rq@26:28<No> root[0]=requires (No t) { }
+keys  key=sat:Rq@26:28<No> unaccounted-misses=1
+keys  key=sat:Rq@26:28<Yes> rows=1 unaccounted=1
+keys  key=sat:Rq@26:28<Yes> place=written:concept@31:15
+keys  key=sat:Rq@26:28<Yes> root[0]=requires (Yes t) { }
+keys  key=sat:Rq@26:28<Yes> unaccounted-misses=1
+keys  key=sat:S@24:28<No> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:S@24:28<No> place=written:concept@29:26
+keys  key=sat:S@24:28<No> root[0]=sizeof(Box<No>) == sizeof(int)
+keys  key=sat:S@24:28<No> unaccounted-misses=1
+keys  key=sat:S@24:28<Yes> rows=0 unaccounted=1
+keys  key=sat:S@24:28<Yes> place=written:concept@29:15
+keys  key=sat:S@24:28<Yes> root[0]=sizeof(Box<Yes>) == sizeof(int)
+keys  key=sat:S@24:28<Yes> unaccounted-misses=1
+keys  key=sat:Tr@25:28<No> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Tr@25:28<No> place=written:concept@30:27
+keys  key=sat:Tr@25:28<No> root[0]=__is_base_of(Base, Box<No>)
+keys  key=sat:Tr@25:28<No> unaccounted-misses=1
+keys  key=sat:Tr@25:28<Yes> rows=0 unaccounted=1
+keys  key=sat:Tr@25:28<Yes> place=written:concept@30:15
+keys  key=sat:Tr@25:28<Yes> root[0]=__is_base_of(Base, Box<Yes>)
+keys  key=sat:Tr@25:28<Yes> unaccounted-misses=1

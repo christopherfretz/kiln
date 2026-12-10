@@ -63,6 +63,9 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
+            if self.reach_part_active() && self.var_pattern_deduces_type(s) {
+                self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, s);
+            }
             if self.inst.anon_window.tracking
                 && self
                     .ast
@@ -73,6 +76,7 @@ impl Sema<'_, '_> {
                 self.note_anon_request(s);
             }
             self.note_reused_partial_selection(s);
+            self.link_completion(s, None);
             let explicit_spec = self
                 .ast
                 .spec_info(s)
@@ -184,7 +188,35 @@ impl Sema<'_, '_> {
         written: usize,
         poi: Loc,
     ) -> Result<DeclId, ()> {
+        let extent = self.begin_extent(tmpl);
+        let mut created = None;
+        let result = self.instantiate_var_spec_decl_extent(
+            tmpl,
+            args,
+            canonical,
+            written,
+            poi,
+            extent,
+            &mut created,
+        );
+        self.end_extent(extent, created);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "extent wrapper for var spec decl")]
+    fn instantiate_var_spec_decl_extent(
+        &mut self,
+        tmpl: DeclId,
+        args: ArgListId,
+        canonical: ArgListId,
+        written: usize,
+        poi: Loc,
+        extent: bool,
+        created: &mut Option<DeclId>,
+    ) -> Result<DeclId, ()> {
+        let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
+        let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         // A specialization of an instantiated member template is
         // instantiated from the member template's pattern ([temp.mem]);
         // it is listed with the instantiated one.
@@ -211,6 +243,15 @@ impl Sema<'_, '_> {
         };
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
+        *created = Some(spec);
+        self.set_extent_entity(extent, spec);
+        if !partial_attempts.is_empty() {
+            for &a in &partial_attempts {
+                self.record_spec_partial_attempt(spec, a.key());
+            }
+            self.recycle_attempt_vec(partial_attempts);
+            self.link_completion(spec, None);
+        }
         let (print, defaulted) = self.suppress_default_args(tmpl, args, written, poi);
         let i = self.ast.spec_info(spec).map(|(i, _)| i);
         if let Some(i) = i {
@@ -359,7 +400,7 @@ impl Sema<'_, '_> {
         if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
             self.note_anon_inst_entry(v);
         }
-        if self.inst.fatal || !self.inst.member_defs.contains(&v) {
+        if self.member_def_not_pending(v) {
             return;
         }
         // [temp.explicit]/12: an explicit instantiation declaration

@@ -1,0 +1,187 @@
+28:3-28:6  type  'Ret' -> legacy::Ret@13:8 in=legacy::R::mem@28:7
+28:11-28:14  type  'Arg' -> legacy::Arg@14:8 in=a@28:15
+29:5-29:8  type  'Arg' -> legacy::Arg@14:8 in=a@29:9
+31:12-31:17  type  'Local' -> legacy::R::Local@26:10 in=legacy::R::operator Local@31:3
+32:31-32:34  type  'Arg' -> legacy::Arg@14:8 in=a@32:35
+32:38-32:39  type  'U' -> U@32:19 in=(anonymous)@32:39
+32:44-32:47  type  'Ret' -> legacy::Ret@13:8 in=legacy::R::mfn@32:27
+34:26-34:27  type  'T' -> T@34:17 in=legacy::R::h@34:30
+34:24-34:25  nns  'R' -> legacy::R@25:27 in=legacy::R::h@34:30
+34:30-34:31  redecl  'h' -> legacy::R::h@27:14 q=34:24 in=legacy::R::h@34:30
+35:20-35:23  type  'Ret' -> legacy::Ret@13:8 in=legacy::R::mem@35:30
+35:26-35:27  type  'T' -> T@35:17 in=legacy::R::mem@35:30
+35:24-35:25  nns  'R' -> legacy::R@25:27 in=legacy::R::mem@35:30
+35:34-35:37  type  'Arg' -> legacy::Arg@14:8 in=(anonymous)@35:37
+35:30-35:33  redecl  'mem' -> legacy::R::mem@28:7 q=35:24 in=legacy::R::mem@35:30
+36:22-36:23  type  'T' -> T@36:17 in=legacy::R::R<T>@36:26
+36:20-36:21  nns  'R' -> legacy::R@25:27 in=legacy::R::R<T>@36:26
+36:28-36:31  type  'Arg' -> legacy::Arg@14:8 in=(anonymous)@36:31
+36:26-36:27  redecl  'R' -> legacy::R::R<T>@29:3 q=36:20 in=legacy::R::R<T>@36:26
+37:22-37:23  type  'T' -> T@37:17 in=legacy::R::~R<T>@37:26
+37:20-37:21  nns  'R' -> legacy::R@25:27 in=legacy::R::~R<T>@37:26
+37:27-37:28  redecl  'R' -> legacy::R::~R<T>@30:3 q=37:20 tilde=37:26 in=legacy::R::~R<T>@37:26
+38:22-38:23  type  'T' -> T@38:17 in=legacy::R::operator Local@38:26
+38:20-38:21  nns  'R' -> legacy::R@25:27 in=legacy::R::operator Local@38:26
+38:35-38:40  type  'Local' -> legacy::R::Local@26:10 in=legacy::R::operator Local@38:26
+38:26-38:40  redecl  'operator Local' -> legacy::R::operator Local@31:3 q=38:20 in=legacy::R::operator Local@38:26
+40:20-40:23  type  'Ret' -> legacy::Ret@13:8 in=legacy::fn@40:24
+40:27-40:30  type  'Arg' -> legacy::Arg@14:8 in=(anonymous)@40:30
+40:32-40:33  type  'T' -> T@40:17 in=(anonymous)@40:33
+40:53-40:58  expr  'probe' -> legacy::probe@23:15 in=legacy::fn@40:24 adl-ns= routes=ord(legacy@12:11->legacy::probe@23:15)
+41:31-41:34  type  'Arg' -> legacy::Arg@14:8 in=(anonymous)@41:34
+41:36-41:37  type  'T' -> T@41:17 in=(anonymous)@41:37
+41:42-41:45  type  'Ret' -> legacy::Ret@13:8 in=legacy::trail@41:25
+42:20-42:23  type  'Val' -> legacy::Val@20:8 in=legacy::vt@42:24
+47:16-47:18  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::h@47:21
+47:14-47:15  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::h@47:21
+47:21-47:22  spec-target  'h' -> legacy::R<int>::h@27:14 q=47:14 in=legacy::R<int>::h@47:21
+48:23-48:26  type  'Tag' -> legacy::Tag@15:8 in=legacy::R<legacy::Tag>::h@48:29
+48:21-48:22  nns  'R' -> legacy::R@25:27 in=legacy::R<legacy::Tag>::h@48:29
+48:29-48:30  spec-target  'h' -> legacy::R<legacy::Tag>::h@27:14 q=48:21 in=legacy::R<legacy::Tag>::h@48:29
+51:10-51:13  type  'Val' -> legacy::Val@20:8 in=legacy::vt@51:14
+51:17-51:19  type  'GR' -> legacy::GR@21:7 in=legacy::vt@51:14
+51:14-51:16  spec-target  'vt' -> legacy::vt@42:24 in=legacy::vt@51:14
+52:17-52:20  type  'Val' -> legacy::Val@20:8 in=legacy::vt@52:21
+52:24-52:27  type  'Tag' -> legacy::Tag@15:8 in=legacy::vt@52:21
+52:21-52:23  spec-target  'vt' -> legacy::vt@42:24 in=legacy::vt@52:21
+55:10-55:13  type  'Ret' -> legacy::Ret@13:8 in=legacy::fn<GR>@40:24
+55:17-55:19  type  'GR' -> legacy::GR@21:7 in=legacy::fn<GR>@40:24
+55:14-55:16  spec-target  'fn' -> legacy::fn@40:24 in=legacy::fn<GR>@40:24
+55:21-55:24  type  'Arg' -> legacy::Arg@14:8 in=a@55:25
+55:28-55:30  type  'GR' -> legacy::GR@21:7 in=(anonymous)@55:30
+55:50-55:55  expr  'probe' -> legacy::probe@23:15 in=legacy::fn<GR>@40:24 adl-ns= routes=ord(legacy@12:11->legacy::probe@23:15)
+56:17-56:20  type  'Ret' -> legacy::Ret@13:8 in=legacy::fn<Tag>@56:21
+56:24-56:27  type  'Tag' -> legacy::Tag@15:8 in=legacy::fn<Tag>@56:21
+56:21-56:23  spec-target  'fn' -> legacy::fn@40:24 in=legacy::fn<Tag>@56:21
+56:29-56:32  type  'Arg' -> legacy::Arg@14:8 in=a@56:33
+56:36-56:39  type  'Tag' -> legacy::Tag@15:8 in=(anonymous)@56:39
+56:59-56:64  expr  'probe' -> legacy::probe@23:15 in=legacy::fn<Tag>@56:21 adl-ns= routes=ord(legacy@12:11->legacy::probe@23:15)
+59:10-59:13  type  'Ret' -> legacy::Ret@13:8 in=legacy::fn<Alt>@40:24
+59:17-59:20  type  'Arg' -> legacy::Arg@14:8 in=a@59:21
+59:24-59:27  type  'Alt' -> legacy::Alt@16:8 in=(anonymous)@59:27
+59:47-59:52  expr  'probe' -> legacy::probe@23:15 in=legacy::fn<Alt>@40:24 adl-ns= routes=ord(legacy@12:11->legacy::probe@23:15)
+59:14-59:16  spec-target  'fn' -> legacy::fn@40:24 in=legacy::fn<Alt>@40:24
+60:17-60:20  type  'Ret' -> legacy::Ret@13:8 in=legacy::fn<Alt2>@60:21
+60:24-60:27  type  'Arg' -> legacy::Arg@14:8 in=a@60:28
+60:31-60:35  type  'Alt2' -> legacy::Alt2@17:8 in=(anonymous)@60:35
+60:55-60:60  expr  'probe' -> legacy::probe@23:15 in=legacy::fn<Alt2>@60:21 adl-ns= routes=ord(legacy@12:11->legacy::probe@23:15)
+60:21-60:23  spec-target  'fn' -> legacy::fn@40:24 in=legacy::fn<Alt2>@60:21
+63:21-63:23  type  'GR' -> legacy::GR@21:7 in=legacy::trail<GR>@41:25
+63:15-63:20  spec-target  'trail' -> legacy::trail@41:25 in=legacy::trail<GR>@41:25
+63:25-63:28  type  'Arg' -> legacy::Arg@14:8 in=a@63:29
+63:32-63:34  type  'GR' -> legacy::GR@21:7 in=(anonymous)@63:34
+63:39-63:42  type  'Ret' -> legacy::Ret@13:8 in=legacy::trail<GR>@41:25
+64:28-64:31  type  'Tag' -> legacy::Tag@15:8 in=legacy::trail<Tag>@64:22
+64:22-64:27  spec-target  'trail' -> legacy::trail@41:25 in=legacy::trail<Tag>@64:22
+64:33-64:36  type  'Arg' -> legacy::Arg@14:8 in=a@64:37
+64:40-64:43  type  'Tag' -> legacy::Tag@15:8 in=(anonymous)@64:43
+64:48-64:51  type  'Ret' -> legacy::Ret@13:8 in=legacy::trail<Tag>@64:22
+67:10-67:13  type  'Ret' -> legacy::Ret@13:8 in=legacy::R<int>::mem@67:21
+67:16-67:18  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::mem@67:21
+67:14-67:15  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::mem@67:21
+67:25-67:28  type  'Arg' -> legacy::Arg@14:8 in=a@67:29
+67:21-67:24  spec-target  'mem' -> legacy::R<int>::mem@35:30 q=67:14 in=legacy::R<int>::mem@67:21
+68:17-68:20  type  'Ret' -> legacy::Ret@13:8 in=legacy::R<legacy::Tag>::mem@68:29
+68:23-68:26  type  'Tag' -> legacy::Tag@15:8 in=legacy::R<legacy::Tag>::mem@68:29
+68:21-68:22  nns  'R' -> legacy::R@25:27 in=legacy::R<legacy::Tag>::mem@68:29
+68:33-68:36  type  'Arg' -> legacy::Arg@14:8 in=a@68:37
+68:29-68:32  spec-target  'mem' -> legacy::R<legacy::Tag>::mem@28:7 q=68:21 in=legacy::R<legacy::Tag>::mem@68:29
+69:12-69:14  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::R@69:17
+69:10-69:11  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::R@69:17
+69:19-69:22  type  'Arg' -> legacy::Arg@14:8 in=a@69:23
+69:17-69:18  spec-target  'R' -> legacy::R<int>::R@36:26 q=69:10 in=legacy::R<int>::R@69:17
+70:12-70:14  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::~R@70:17
+70:10-70:11  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::~R@70:17
+70:18-70:19  spec-target  'R' -> legacy::R<int>::~R@37:26 q=70:10 tilde=70:17 in=legacy::R<int>::~R@70:17
+71:12-71:14  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::operator Local@71:17
+71:10-71:11  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::operator Local@71:17
+71:26-71:31  type  'Local' -> legacy::R<int>::Local@26:10 in=legacy::R<int>::operator Local@71:17
+71:17-71:31  spec-target  'operator Local' -> legacy::R<int>::operator Local@38:26 q=71:10 in=legacy::R<int>::operator Local@71:17
+72:17-72:19  type  'GR' -> legacy::GR@21:7 in=legacy::R<int>::mfn<Tag>@32:27
+72:15-72:16  nns  'R' -> legacy::R@25:27 in=legacy::R<int>::mfn<Tag>@32:27
+72:26-72:29  type  'Tag' -> legacy::Tag@15:8 in=legacy::R<int>::mfn<Tag>@32:27
+72:22-72:25  spec-target  'mfn' -> legacy::R<int>::mfn@32:27 q=72:15 in=legacy::R<int>::mfn<Tag>@32:27
+72:31-72:34  type  'Arg' -> legacy::Arg@14:8 in=a@72:35
+72:38-72:41  type  'Tag' -> legacy::Tag@15:8 in=(anonymous)@72:41
+72:46-72:49  type  'Ret' -> legacy::Ret@13:8 in=legacy::R<int>::mfn<Tag>@32:27
+73:24-73:27  type  'Tag' -> legacy::Tag@15:8 in=legacy::R<legacy::Tag>::mfn<GR>@73:30
+73:22-73:23  nns  'R' -> legacy::R@25:27 in=legacy::R<legacy::Tag>::mfn<GR>@73:30
+73:34-73:36  type  'GR' -> legacy::GR@21:7 in=legacy::R<legacy::Tag>::mfn<GR>@73:30
+73:30-73:33  spec-target  'mfn' -> legacy::R<legacy::Tag>::mfn@32:27 q=73:22 in=legacy::R<legacy::Tag>::mfn<GR>@73:30
+73:38-73:41  type  'Arg' -> legacy::Arg@14:8 in=a@73:42
+73:45-73:47  type  'GR' -> legacy::GR@21:7 in=(anonymous)@73:47
+73:52-73:55  type  'Ret' -> legacy::Ret@13:8 in=legacy::R<legacy::Tag>::mfn<GR>@73:30
+77:14-77:20  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt>::h@77:38 routes=ord(::->legacy@45:11)
+77:24-77:30  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt>::h@77:38 routes=ord(::->legacy@45:11)
+77:32-77:35  type  'Alt' -> legacy::Alt@16:8 q=77:24 in=legacy::R<legacy::Alt>::h@77:38 routes=qual(legacy@12:11->legacy::Alt@16:8)
+77:22-77:23  nns  'R' -> legacy::R@25:27 q=77:14 in=legacy::R<legacy::Alt>::h@77:38 routes=qual(legacy@12:11->legacy::R@25:27)
+77:38-77:39  spec-target  'h' -> legacy::R<legacy::Alt>::h@27:14 q=77:22 in=legacy::R<legacy::Alt>::h@77:38
+78:21-78:27  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt2>::h@78:46 routes=ord(::->legacy@45:11)
+78:31-78:37  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt2>::h@78:46 routes=ord(::->legacy@45:11)
+78:39-78:43  type  'Alt2' -> legacy::Alt2@17:8 q=78:31 in=legacy::R<legacy::Alt2>::h@78:46 routes=qual(legacy@12:11->legacy::Alt2@17:8)
+78:29-78:30  nns  'R' -> legacy::R@25:27 q=78:21 in=legacy::R<legacy::Alt2>::h@78:46 routes=qual(legacy@12:11->legacy::R@25:27)
+78:46-78:47  spec-target  'h' -> legacy::R<legacy::Alt2>::h@27:14 q=78:29 in=legacy::R<legacy::Alt2>::h@78:46
+79:10-79:16  nns  'legacy' -> legacy@12:11 in=legacy::vt@79:30 routes=ord(::->legacy@45:11)
+79:18-79:21  type  'Val' -> legacy::Val@20:8 q=79:10 in=legacy::vt@79:30 routes=qual(legacy@12:11->legacy::Val@20:8)
+79:22-79:28  nns  'legacy' -> legacy@12:11 in=legacy::vt@79:30 routes=ord(::->legacy@45:11)
+79:33-79:39  nns  'legacy' -> legacy@12:11 in=legacy::vt@79:30 routes=ord(::->legacy@45:11)
+79:41-79:44  type  'Alt' -> legacy::Alt@16:8 q=79:33 in=legacy::vt@79:30 routes=qual(legacy@12:11->legacy::Alt@16:8)
+79:30-79:32  spec-target  'vt' -> legacy::vt@42:24 q=79:22 in=legacy::vt@79:30 routes=qual(legacy@12:11->legacy::vt@42:24)
+80:17-80:23  nns  'legacy' -> legacy@12:11 in=legacy::vt@80:37 routes=ord(::->legacy@45:11)
+80:25-80:28  type  'Val' -> legacy::Val@20:8 q=80:17 in=legacy::vt@80:37 routes=qual(legacy@12:11->legacy::Val@20:8)
+80:29-80:35  nns  'legacy' -> legacy@12:11 in=legacy::vt@80:37 routes=ord(::->legacy@45:11)
+80:40-80:46  nns  'legacy' -> legacy@12:11 in=legacy::vt@80:37 routes=ord(::->legacy@45:11)
+80:48-80:52  type  'Alt2' -> legacy::Alt2@17:8 q=80:40 in=legacy::vt@80:37 routes=qual(legacy@12:11->legacy::Alt2@17:8)
+80:37-80:39  spec-target  'vt' -> legacy::vt@42:24 q=80:29 in=legacy::vt@80:37 routes=qual(legacy@12:11->legacy::vt@42:24)
+81:10-81:16  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt3>@40:24 routes=ord(::->legacy@45:11)
+81:18-81:21  type  'Ret' -> legacy::Ret@13:8 q=81:10 in=legacy::fn<legacy::Alt3>@40:24 routes=qual(legacy@12:11->legacy::Ret@13:8)
+81:22-81:28  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt3>@40:24 routes=ord(::->legacy@45:11)
+81:33-81:39  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt3>@40:24 routes=ord(::->legacy@45:11)
+81:41-81:45  type  'Alt3' -> legacy::Alt3@18:8 q=81:33 in=legacy::fn<legacy::Alt3>@40:24 routes=qual(legacy@12:11->legacy::Alt3@18:8)
+81:30-81:32  spec-target  'fn' -> legacy::fn@40:24 q=81:22 in=legacy::fn<legacy::Alt3>@40:24 routes=qual(legacy@12:11->legacy::fn@40:24)
+81:47-81:53  nns  'legacy' -> legacy@12:11 in=a@81:59 routes=ord(::->legacy@45:11)
+81:55-81:58  type  'Arg' -> legacy::Arg@14:8 q=81:47 in=a@81:59 routes=qual(legacy@12:11->legacy::Arg@14:8)
+81:62-81:68  nns  'legacy' -> legacy@12:11 in=(anonymous)@81:74 routes=ord(::->legacy@45:11)
+81:70-81:74  type  'Alt3' -> legacy::Alt3@18:8 q=81:62 in=(anonymous)@81:74 routes=qual(legacy@12:11->legacy::Alt3@18:8)
+82:23-82:29  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt3>@40:24 routes=ord(::->legacy@45:11)
+82:31-82:36  expr  'probe' -> legacy::probe@23:15 q=82:23 in=legacy::fn<legacy::Alt3>@40:24 routes=qual(legacy@12:11->legacy::probe@23:15)
+83:17-83:23  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt4>@83:37 routes=ord(::->legacy@45:11)
+83:25-83:28  type  'Ret' -> legacy::Ret@13:8 q=83:17 in=legacy::fn<legacy::Alt4>@83:37 routes=qual(legacy@12:11->legacy::Ret@13:8)
+83:29-83:35  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt4>@83:37 routes=ord(::->legacy@45:11)
+83:40-83:46  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt4>@83:37 routes=ord(::->legacy@45:11)
+83:48-83:52  type  'Alt4' -> legacy::Alt4@19:8 q=83:40 in=legacy::fn<legacy::Alt4>@83:37 routes=qual(legacy@12:11->legacy::Alt4@19:8)
+83:37-83:39  spec-target  'fn' -> legacy::fn@40:24 q=83:29 in=legacy::fn<legacy::Alt4>@83:37 routes=qual(legacy@12:11->legacy::fn@40:24)
+83:54-83:60  nns  'legacy' -> legacy@12:11 in=a@83:66 routes=ord(::->legacy@45:11)
+83:62-83:65  type  'Arg' -> legacy::Arg@14:8 q=83:54 in=a@83:66 routes=qual(legacy@12:11->legacy::Arg@14:8)
+83:69-83:75  nns  'legacy' -> legacy@12:11 in=(anonymous)@83:81 routes=ord(::->legacy@45:11)
+83:77-83:81  type  'Alt4' -> legacy::Alt4@19:8 q=83:69 in=(anonymous)@83:81 routes=qual(legacy@12:11->legacy::Alt4@19:8)
+84:23-84:29  nns  'legacy' -> legacy@12:11 in=legacy::fn<legacy::Alt4>@83:37 routes=ord(::->legacy@45:11)
+84:31-84:36  expr  'probe' -> legacy::probe@23:15 q=84:23 in=legacy::fn<legacy::Alt4>@83:37 routes=qual(legacy@12:11->legacy::probe@23:15)
+87:10-87:16  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt>::mem@87:46 routes=ord(::->legacy@45:11)
+87:18-87:21  type  'Ret' -> legacy::Ret@13:8 q=87:10 in=legacy::R<legacy::Alt>::mem@87:46 routes=qual(legacy@12:11->legacy::Ret@13:8)
+87:22-87:28  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt>::mem@87:46 routes=ord(::->legacy@45:11)
+87:32-87:38  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt>::mem@87:46 routes=ord(::->legacy@45:11)
+87:40-87:43  type  'Alt' -> legacy::Alt@16:8 q=87:32 in=legacy::R<legacy::Alt>::mem@87:46 routes=qual(legacy@12:11->legacy::Alt@16:8)
+87:30-87:31  nns  'R' -> legacy::R@25:27 q=87:22 in=legacy::R<legacy::Alt>::mem@87:46 routes=qual(legacy@12:11->legacy::R@25:27)
+87:50-87:56  nns  'legacy' -> legacy@12:11 in=a@87:62 routes=ord(::->legacy@45:11)
+87:58-87:61  type  'Arg' -> legacy::Arg@14:8 q=87:50 in=a@87:62 routes=qual(legacy@12:11->legacy::Arg@14:8)
+87:46-87:49  spec-target  'mem' -> legacy::R<legacy::Alt>::mem@35:30 q=87:30 in=legacy::R<legacy::Alt>::mem@87:46
+88:17-88:23  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt2>::mem@88:54 routes=ord(::->legacy@45:11)
+88:25-88:28  type  'Ret' -> legacy::Ret@13:8 q=88:17 in=legacy::R<legacy::Alt2>::mem@88:54 routes=qual(legacy@12:11->legacy::Ret@13:8)
+88:29-88:35  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt2>::mem@88:54 routes=ord(::->legacy@45:11)
+88:39-88:45  nns  'legacy' -> legacy@12:11 in=legacy::R<legacy::Alt2>::mem@88:54 routes=ord(::->legacy@45:11)
+88:47-88:51  type  'Alt2' -> legacy::Alt2@17:8 q=88:39 in=legacy::R<legacy::Alt2>::mem@88:54 routes=qual(legacy@12:11->legacy::Alt2@17:8)
+88:37-88:38  nns  'R' -> legacy::R@25:27 q=88:29 in=legacy::R<legacy::Alt2>::mem@88:54 routes=qual(legacy@12:11->legacy::R@25:27)
+88:58-88:64  nns  'legacy' -> legacy@12:11 in=a@88:70 routes=ord(::->legacy@45:11)
+88:66-88:69  type  'Arg' -> legacy::Arg@14:8 q=88:58 in=a@88:70 routes=qual(legacy@12:11->legacy::Arg@14:8)
+88:54-88:57  spec-target  'mem' -> legacy::R<legacy::Alt2>::mem@28:7 q=88:37 in=legacy::R<legacy::Alt2>::mem@88:54
+90:28-90:34  nns  'legacy' -> legacy@12:11 in=legacy::trail<legacy::Alt>@41:25 routes=ord(::->legacy@45:11)
+90:42-90:48  nns  'legacy' -> legacy@12:11 in=legacy::trail<legacy::Alt>@41:25 routes=ord(::->legacy@45:11)
+90:50-90:53  type  'Alt' -> legacy::Alt@16:8 q=90:42 in=legacy::trail<legacy::Alt>@41:25 routes=qual(legacy@12:11->legacy::Alt@16:8)
+90:36-90:41  spec-target  'trail' -> legacy::trail@41:25 q=90:28 in=legacy::trail<legacy::Alt>@41:25 routes=qual(legacy@12:11->legacy::trail@41:25)
+90:55-90:61  nns  'legacy' -> legacy@12:11 in=a@90:67 routes=ord(::->legacy@45:11)
+90:63-90:66  type  'Arg' -> legacy::Arg@14:8 q=90:55 in=a@90:67 routes=qual(legacy@12:11->legacy::Arg@14:8)
+90:70-90:76  nns  'legacy' -> legacy@12:11 in=(anonymous)@90:81 routes=ord(::->legacy@45:11)
+90:78-90:81  type  'Alt' -> legacy::Alt@16:8 q=90:70 in=(anonymous)@90:81 routes=qual(legacy@12:11->legacy::Alt@16:8)
+91:8-91:14  nns  'legacy' -> legacy@12:11 in=legacy::trail<legacy::Alt>@41:25 routes=ord(::->legacy@45:11)
+91:16-91:19  type  'Ret' -> legacy::Ret@13:8 q=91:8 in=legacy::trail<legacy::Alt>@41:25 routes=qual(legacy@12:11->legacy::Ret@13:8)

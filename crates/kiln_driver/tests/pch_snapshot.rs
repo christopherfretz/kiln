@@ -463,7 +463,8 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-4670 PR4 (L2): snapshots from older attempt-evidence policies
-    /// (missing, policy 0, 1, or 2) replay even with `-fno-validate-pch`.
+    /// (missing, policy 0, 1, 2, or 3 before WP-4981) replay even with
+    /// `-fno-validate-pch`.
     #[test]
     fn old_attempt_evidence_policy_replays() {
         let d = scratch("old-attempt-evidence");
@@ -486,12 +487,15 @@ static_assert(alignof(typename [: saved :]) == 16);
             with_identity_component(&pch, "written-reference attempt evidence", Some("1"));
         let policy2 =
             with_identity_component(&pch, "written-reference attempt evidence", Some("2"));
+        let policy3 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("3"));
         for (bytes, why) in [
             (&pch, USED),
             (&missing, "not used: written-reference attempt evidence differs"),
             (&policy0, "not used: written-reference attempt evidence differs"),
             (&policy1, "not used: written-reference attempt evidence differs"),
             (&policy2, "not used: written-reference attempt evidence differs"),
+            (&policy3, "not used: written-reference attempt evidence differs"),
         ] {
             std::fs::write(d.join("h.pch"), bytes).unwrap();
             let o = ok(
@@ -672,9 +676,9 @@ static_assert(alignof(typename [: saved :]) == 16);
         );
     }
 
-    /// WP-4696, WP-4712: an older satisfaction-key policy can carry misses
-    /// that policy 12 exempts (pure dependent values and bases) even when
-    /// the layout and schema match.
+    /// WP-4696, WP-4712, WP-4986: an older satisfaction-key policy can carry
+    /// misses that policy 13 accounts for (pure dependent values and bases,
+    /// `BaseClause` substitution keys) even when the layout and schema match.
     #[test]
     fn old_satisfaction_key_policy_replays() {
         let d = scratch("old-satisfaction-key-policy");
@@ -688,8 +692,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
         let current =
-            with_identity_component(&pch, "written-reference satisfaction keys", Some("12"));
-        let old_versions = [None, Some("11")].map(|policy| {
+            with_identity_component(&pch, "written-reference satisfaction keys", Some("14"));
+        let old_versions = [None, Some("11"), Some("12"), Some("13")].map(|policy| {
             with_identity_component(&pch, "written-reference satisfaction keys", policy)
         });
         for flags in [
@@ -3658,6 +3662,90 @@ template <class... Ts> void bad_pack_inst(auto x) {\n\
              static_assert(g_global<int(*)(int, long)>()(1, 2L) == 2);\n\
              static_assert(g_mix2<int(*)(int, long)>()(1, 2L) == 60);\n\
              static_assert(g_se<int(*)(int, long)>(1, 2L) == 12);\n",
+        )
+        .unwrap();
+        let build = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let build_err = String::from_utf8_lossy(&build.stderr);
+        assert!(build.status.success(), "PCH build failed:\n{build_err}");
+        assert!(build_err.contains("': snapshot written"), "expected snapshot:\n{build_err}");
+
+        let use_pch = Command::new(&kilnpp)
+            .args([
+                "-std=c++20",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-include-pch",
+                "h.pch",
+                "-fsyntax-only",
+                "consumer.cpp",
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let use_err = String::from_utf8_lossy(&use_pch.stderr);
+        assert!(use_pch.status.success(), "PCH consumer failed:\n{use_err}");
+        assert!(
+            use_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{use_err}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WP-4842 (`[temp.arg.general]`, `[namespace.udecl]`): a class template
+    /// declared in a PCH header with `using typename T::In;` and an in-class
+    /// use of a member template whose default template argument names `In` or
+    /// `In::k` preserves its still-dependent default across PCH snapshot
+    /// restore and evaluates to the right values on instantiation.
+    #[test]
+    fn pch_snapshot_preserves_member_template_default_using_typename() {
+        let d = scratch("wp4842-member-default-using-typename");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(
+            d.join("h.h"),
+            "struct Base { struct In { static constexpr int k = 7; using type = short; }; };\n\
+             struct Base2 { struct In { static constexpr int k = 100; using type = long long; }; };\n\
+             template <class T> struct Box : T {\n\
+                 using typename T::In;\n\
+                 template <class U, int N = sizeof(U) + In::k> struct MemDep { static constexpr int v = N; };\n\
+                 template <class U, int N = sizeof(U) + In::k> static constexpr int fn_dep() { return N; }\n\
+                 template <class U, class V = typename In::type> struct TypeDep { static constexpr int v = sizeof(U) + sizeof(V); };\n\
+                 template <class U, class V = In> struct DirectDep { using type = V; };\n\
+                 static constexpr int w = MemDep<char>::v;\n\
+                 static constexpr int w_fn = fn_dep<char>();\n\
+                 static constexpr int w_type = TypeDep<char>::v;\n\
+                 using direct_t = typename DirectDep<char>::type;\n\
+                 int y = MemDep<char>::v;\n\
+             };\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "static_assert(Box<Base>::w == 8);\n\
+             static_assert(Box<Base>::MemDep<char>::v == 8);\n\
+             static_assert(Box<Base>::w_fn == 8);\n\
+             static_assert(Box<Base>::w_type == 1 + static_cast<int>(sizeof(short)));\n\
+             static_assert(__is_same(Box<Base>::direct_t, Base::In));\n\
+             constexpr Box<Base> b1{};\n\
+             static_assert(b1.y == 8);\n\
+             static_assert(Box<Base2>::w == 101);\n\
+             static_assert(Box<Base2>::MemDep<char>::v == 101);\n\
+             constexpr Box<Base2> b2{};\n\
+             static_assert(b2.y == 101);\n",
         )
         .unwrap();
         let build = Command::new(&kilnpp)

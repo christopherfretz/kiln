@@ -276,6 +276,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// when lookup of the terminal name fails and returns a qualifier-less
     /// recovery expression (WP-4254).
     pub(crate) subst_expr_nns: Option<(kiln_ast::ExprId, NnsId)>,
+    /// Pattern `WrittenRefId` of the current nested-name-specifier component
+    /// being substituted, walked leftward through `RefQualifier` so multi-level
+    /// dependent qualifiers attach completion attempts to their exact NNS entry.
+    pub(crate) nns_qual_entry: Option<kiln_ast::written_refs::WrittenRefId>,
 }
 
 /// Bound qualifier state captured on a SFINAE failure inside `nns()` /
@@ -349,6 +353,73 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             enclosing_locals_seeded: false,
             failed_nns: None,
             subst_expr_nns: None,
+            nns_qual_entry: None,
+        }
+    }
+
+    /// Runs `f` with `nns_qual_entry` seeded from `PatternNode::Type(q, loc)`
+    /// (without advancing the written-occurrence cursor) when no outer NNS
+    /// entry is active.
+    pub(crate) fn with_type_nns_entry<R>(
+        &mut self,
+        q: QualType,
+        loc: Loc,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if self.nns_qual_entry.is_some() || !self.sema.ast.written_refs.subst_keys_on() {
+            return f(self);
+        }
+        let peek_loc = self.written_at(WrittenKey::Type(q), loc, false);
+        let entry = self
+            .sema
+            .ast
+            .written_refs
+            .pattern_entry(PatternNode::Type(q.without_quals(), peek_loc))
+            .or_else(|| {
+                self.sema.ast.written_refs.pattern_entry(PatternNode::Type(q.without_quals(), loc))
+            })
+            .map(|w| match self.sema.ast.written_refs.get(w).qualifier.link() {
+                kiln_ast::written_refs::QualLink::Entry(e) => e,
+                _ => w,
+            });
+        let saved = std::mem::replace(&mut self.nns_qual_entry, entry);
+        let r = f(self);
+        self.nns_qual_entry = saved;
+        r
+    }
+
+    /// Returns the AST-recorded token head of the final component of nested-name
+    /// specifier `nns` given its already-resolved `WrittenKey::Nns(nns)` location
+    /// `nns_loc` (unshifting `nns_start` recorded under clang 22 compat).
+    pub(crate) fn nns_component_head(&self, nns: NnsId, nns_loc: Loc) -> Loc {
+        self.sema.templ.nns_component_locs.get(&(nns, nns_loc)).copied().unwrap_or(nns_loc)
+    }
+
+    /// Runs `f` with `nns_qual_entry` seeded to the qualifier entry of `node`
+    /// so nested `Nns::Identifier` completions in `self.nns()` carry exact
+    /// per-component places (WP-4790).
+    pub(crate) fn with_nns_entry<R>(
+        &mut self,
+        node: PatternNode,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let entry = self.sema.ast.written_refs.pattern_entry(node).and_then(|w| {
+            match self.sema.ast.written_refs.get(w).qualifier.link() {
+                kiln_ast::written_refs::QualLink::Entry(q) => Some(q),
+                _ => None,
+            }
+        });
+        let saved = std::mem::replace(&mut self.nns_qual_entry, entry);
+        let r = f(self);
+        self.nns_qual_entry = saved;
+        r
+    }
+
+    fn prev_nns_entry(&self) -> Option<kiln_ast::written_refs::WrittenRefId> {
+        let cur = self.nns_qual_entry?;
+        match self.sema.ast.written_refs.get(cur).qualifier.link() {
+            kiln_ast::written_refs::QualLink::Entry(q) => Some(q),
+            _ => None,
         }
     }
 
@@ -872,14 +943,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         nns: NnsId,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) {
-        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+        if !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        if r == n && !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
         let at = self.template_name_loc(n, loc);
-        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
-        let i = v.partition_point(|&l| l < at);
-        if v.get(i) != Some(&at) {
-            v.insert(i, at);
+        if r != n {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
         }
         // A guessed occurrence stands for no entry: the instantiation that
         // resolves it then finds no node, a miss.
@@ -890,11 +966,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
-        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
-            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
-        });
-        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        let new = PatternNode::Template(r, at);
+        if r != n {
+            self.sema.ast.written_refs.note_pattern_node(new, w);
+        }
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
+            self.sema.note_keyed_still_dependent(w, key, old, new);
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_nns(w, key, Some(nns));
         let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
         self.sema.finish_carry_node(carry_mark, kept);
     }
@@ -2095,6 +2178,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Substitutes into a nested-name-specifier (§5.3): the result
     /// names the instantiated context.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes nested-name-specifier with carried qualifier places"
+    )]
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
         if let Some(qual) = self.ci_rebuild {
             return match self.sema.rebuild_ci_nns_info(n, qual, loc, true, 0) {
@@ -2124,9 +2211,15 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let v = self.sema.ast.types.nns_view(n);
         let r = match v {
             Nns::Type { prefix, ty, template_kw } => {
-                let rebuilt_prefix = match prefix {
-                    Some(p) => Some(self.nns(p, loc)?),
-                    None => None,
+                let prefix_entry = self.prev_nns_entry();
+                let saved_entry = std::mem::replace(&mut self.nns_qual_entry, prefix_entry);
+                let rebuilt_prefix = if let Some(p) = prefix {
+                    let res = self.nns(p, loc);
+                    self.nns_qual_entry = saved_entry;
+                    Some(res?)
+                } else {
+                    self.nns_qual_entry = saved_entry;
+                    None
                 };
                 if !template_kw
                     && let (Some(orig_p), Some(p)) = (prefix, rebuilt_prefix)
@@ -2135,9 +2228,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && !self.nns_still_dependent(p)
                     && {
                         let dn = kiln_ast::names::DeclName::ident(step_name);
+                        let orig_p_loc = self.written(WrittenKey::Nns(orig_p), loc);
+                        let orig_p_head = self.nns_component_head(orig_p, orig_p_loc);
+                        let prefix_place = prefix_entry.and_then(|e| {
+                            self.sema.performer_for_pattern_entry(
+                                e,
+                                orig_p_head,
+                                crate::performer::SiteKind::SpecReplay,
+                            )
+                        });
                         self.sema.nns_traverses_dependent_base_inherited(orig_p, dn)
                             || self
-                                .nns_context(p, self.written(WrittenKey::Nns(orig_p), loc))
+                                .nns_context_with_place(p, orig_p_loc, prefix_place)
                                 .ok()
                                 .is_some_and(|ctx| {
                                     self.dep_base_inherited_final_class_for(orig_p, dn, ctx)
@@ -2152,7 +2254,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     // definition/instantiation lookup changes (including
                     // virtual-base dominance) are diagnosed as ambiguous
                     // (WP-4801).
-                    return self.nns_lookup_step(n, orig_p, p, step_name, loc, true);
+                    return self.nns_lookup_step(n, orig_p, p, prefix_entry, step_name, loc, true);
                 }
                 let ty = match self.nns_type_component(n, prefix, ty, rebuilt_prefix, loc) {
                     Ok(t) => t,
@@ -2175,7 +2277,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // (`member_nns`, `member_rooted_type`), which keeps it
                 // while the object is dependent: unchanged here.
                 let Some(orig) = prefix else { return Ok(n) };
-                let p = self.nns(orig, loc)?;
+                let prefix_entry = self.prev_nns_entry();
+                let saved_entry = std::mem::replace(&mut self.nns_qual_entry, prefix_entry);
+                let p_res = self.nns(orig, loc);
+                self.nns_qual_entry = saved_entry;
+                let p = p_res?;
                 if self.nns_still_dependent(p) {
                     // Substituted with dependent arguments: `X::name::`
                     // stays dependent ([temp.dep.type]/6), rebuilt on
@@ -2184,7 +2290,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         self.sema.ast.types.nns(Nns::Identifier { prefix: Some(p), name });
                     return Ok(self.rebuilt_still_dependent_nns(n, loc, rebuilt));
                 }
-                return self.nns_lookup_step(n, orig, p, name, loc, false);
+                return self.nns_lookup_step(n, orig, p, prefix_entry, name, loc, false);
             }
             // `[: r :]::` (spec/reflection.md §5): the scope the
             // substituted operand designates.
@@ -2230,7 +2336,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             kiln_ast::types::TypeView::UnresolvedUsing(d) => {
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let i = self.find_instantiated_decl(d, nl)?;
-                if i == d { Err(SubstFail) } else { Ok(self.decl_type(i)) }
+                if i != d {
+                    Ok(self.decl_type(i))
+                } else if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    // Still dependent: `d`'s enclosing template level is
+                    // retained (a member template's default template argument
+                    // `In::k` substituted for an in-class use in the enclosing
+                    // template; WP-4842), as in `TypeView::UnresolvedUsing`.
+                    Ok(ty)
+                } else {
+                    Err(SubstFail)
+                }
             }
             kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
                 let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
@@ -2242,12 +2358,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Resolves a nested-name-specifier component `name` inside substituted
     /// concrete prefix `p` (whose pattern prefix was `orig_p`), recording
-    /// written-ref failure provenance on lookup error.
+    /// written-ref failure provenance on lookup error. Completion attempts of
+    /// the prefix context attach to the place of `prefix_entry`, the prefix's
+    /// own written entry (WP-4790).
+    #[allow(clippy::too_many_arguments)]
     fn nns_lookup_step(
         &mut self,
         n: NnsId,
         orig_p: NnsId,
         p: NnsId,
+        prefix_entry: Option<kiln_ast::written_refs::WrittenRefId>,
         name: Symbol,
         loc: Loc,
         check_def_diff: bool,
@@ -2255,7 +2375,16 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let nl = self.written(WrittenKey::Nns(n), loc);
         let pat_nl =
             if self.written_locs { nl } else { self.occurrence(WrittenKey::Nns(n), loc, false) };
-        let Ok(ctx) = self.nns_context(p, self.written(WrittenKey::Nns(orig_p), loc)) else {
+        let orig_p_loc = self.written(WrittenKey::Nns(orig_p), loc);
+        let orig_p_head = self.nns_component_head(orig_p, orig_p_loc);
+        let prefix_place = prefix_entry.and_then(|e| {
+            self.sema.performer_for_pattern_entry(
+                e,
+                orig_p_head,
+                crate::performer::SiteKind::SpecReplay,
+            )
+        });
+        let Ok(ctx) = self.nns_context_with_place(p, orig_p_loc, prefix_place) else {
             self.note_failed_nns(pat_nl, Some(p));
             return Err(SubstFail);
         };
@@ -2587,6 +2716,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         if v.get(i) != Some(&at) {
             v.insert(i, at);
         }
+        if let Some(&head) = self.sema.templ.nns_component_locs.get(&(orig, at)) {
+            self.sema.templ.nns_component_locs.insert((rebuilt, at), head);
+        }
         rebuilt
     }
 
@@ -2676,6 +2808,20 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// parser does. Such a specifier names the dependent-scope context here,
     /// in which nothing is found.
     pub(crate) fn nns_context(&mut self, n: NnsId, loc: Loc) -> SubstResult<DeclId> {
+        let place = self
+            .nns_qual_entry
+            .map(|_| crate::performer::Performer::unswept(crate::performer::SiteKind::SpecReplay));
+        self.nns_context_with_place(n, loc, place)
+    }
+
+    /// Like [`Self::nns_context`], attaching completion attempts of `Nns::Type`
+    /// to `place` (only around `require_complete_nns`, never operand subst).
+    pub(crate) fn nns_context_with_place(
+        &mut self,
+        n: NnsId,
+        loc: Loc,
+        place: Option<crate::performer::Performer>,
+    ) -> SubstResult<DeclId> {
         let dependent = self.nns_still_dependent(n);
         debug_assert!(!dependent, "nns_context: callers keep a still-dependent specifier");
         if dependent {
@@ -2694,7 +2840,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     self.sema.emit(d);
                     return Err(SubstFail);
                 };
-                if !self.sema.require_complete_nns(ty, loc) {
+                if !self.sema.with_selection_place(place, |s| s.require_complete_nns(ty, loc)) {
                     return Err(SubstFail);
                 }
                 Ok(self.sema.ast.definition(r).unwrap_or(r))
@@ -2806,6 +2952,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// became (clang's `FindInstantiatedDecl`, §5.6): a local of the
     /// pattern, a member of an instantiated class, or `d` itself when it
     /// is not in a dependent context.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "resolves instantiated declarations across local, member, and enclosing scopes"
+    )]
     pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
         let mapped = match self.locals.get(&d).copied() {
             Some(x) => Some(x),
@@ -2908,7 +3058,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // clang's `RequireCompleteType` here marks the class required
             // (WP-1389); a class still being defined is not complete and
             // stays unmarked, as clang's `isBeingDefined` check skips it.
-            let _ = self.sema.require_complete_reported(ty, loc);
+            let place = self.nns_qual_entry.map(|_| {
+                crate::performer::Performer::unswept(crate::performer::SiteKind::SpecReplay)
+            });
+            let _ = self.sema.with_selection_place(place, |s| s.require_complete_reported(ty, loc));
         } else {
             self.sema.require_member_enum(inst_parent, loc);
         }

@@ -2074,6 +2074,18 @@ impl Sema<'_, '_> {
                 return Err(());
             }
         };
+        // If `[over.over]` retargeted an early-resolved function template-id
+        // during conversion, record the rewritten expression so the written
+        // template argument AST agrees with `written_refs` (WP-5027).
+        if resolved_written.is_none() && self.overload_set_of(orig_e).is_some() {
+            let mut rw = c;
+            while self.ast.exprs.get(rw).kind() == kiln_ast::expr::ExprKind::ImplicitCastExpr {
+                rw = self.ast.exprs.operand(rw);
+            }
+            if rw != orig_e {
+                resolved_written = Some(rw);
+            }
+        }
         // After a user-defined conversion the standard conversion that
         // follows it narrows from the conversion function's result
         // (`Z<CI{}>` with `operator int` to `bool`; clang
@@ -2799,17 +2811,27 @@ impl Sema<'_, '_> {
         checking: Option<Loc>,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
+        let param_dep = self.default_param_is_dependent(tmpl, p);
         let dependent = self
             .ast
             .types
             .arg_flags(def)
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        // A non-dependent early-resolved multi-template function template-id
+        // default whose parameter type is dependent
+        // (`template<class Sig, Sig P = m<int>>`) can retarget to different
+        // templates per instantiation, so it needs its own
+        // `DefaultTemplateArg` substitution / key scope (WP-5027).
+        let retargetable_default = !dependent
+            && param_dep
+            && matches!(def.view(), ArgView::Expr { expr, .. } if self.is_retargetable_template_id(expr));
+        let subst_default = dependent || retargetable_default;
         // Errors point into the default argument, as clang's do.
         let at = self.templ.default_locs.get(&p).copied().unwrap_or(loc);
         // Its occurrences are after the `=` of the declaration that wrote
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
-        let source = if dependent { self.written_default_param(tmpl, p) } else { p };
+        let source = if subst_default { self.written_default_param(tmpl, p) } else { p };
         // `templ.default_locs` is filled only while parsing, so a template
         // imported from a module image has no entry: search from the
         // parameter that wrote the default (just before its `=`), not from
@@ -2827,7 +2849,7 @@ impl Sema<'_, '_> {
         let mut saved_first = None;
         let mut attempt_mark = None;
         let mut lambdas = 0;
-        let a = if dependent {
+        let a = if subst_default {
             let so_far = self.ast.types.arg_list(prior);
             let owns_key = matches!(
                 self.kind_of(tmpl),
@@ -2856,7 +2878,7 @@ impl Sema<'_, '_> {
                 // A repeated substitution holds a Skip scope so its rows stay
                 // keyed, its outcome is checked for divergence, and failed
                 // child defaults link to enclosing attempts.
-                if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                if committed || retargetable_default || !refs.is_delegation_trivial(&self.ast, d) {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );
@@ -2877,63 +2899,85 @@ impl Sema<'_, '_> {
                 }
             }
             self.set_frame_args(so_far);
-            let args = self.prior_levels(tmpl, depth, prior);
-            // A declarator error names the parameter, at the default's
-            // innermost written `*`/`[` (clang's `TypeLoc` of the default).
-            let name = self.ast.decls.get(p).name().as_ident().map(|n| (n, self.decl_loc(p)));
-            let chunk = self.inner_chunk_locs.get(&p).copied();
-            // In the template's scope, not the use's (`n::f<int>()`
-            // outside `n`).
-            // A lambda in it is a new closure type at each use, numbered
-            // then in the template's scope (clang 19 and 22: `f() + f()`
-            // calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062).
-            let saved = self.act_on_start_template_param_default();
-            // Its access checks are made in the template's context now,
-            // not delayed to the declaration that uses the default
-            // ([temp.param]/12; clang's `ContextRAII` in
-            // `SubstDefaultTemplateArgument` pushes an undelayed state).
-            let delayed = std::mem::take(&mut self.delayed_access_depth);
-            // A local template's class (a generic lambda's closure type, a
-            // local class): the closure type is created and numbered there
-            // (clang's `ContextRAII(Template->getDeclContext())`: `[]<auto F
-            // = [] {}>() {}` calls `...clIXtlNS_UlvE_EEEEEDav`).
-            let class =
-                self.ast.decls.get(tmpl).ctx().filter(|&c| {
+            let r = if dependent {
+                let args = self.prior_levels(tmpl, depth, prior);
+                // A declarator error names the parameter, at the default's
+                // innermost written `*`/`[` (clang's `TypeLoc` of the default).
+                let name = self.ast.decls.get(p).name().as_ident().map(|n| (n, self.decl_loc(p)));
+                let chunk = self.inner_chunk_locs.get(&p).copied();
+                // In the template's scope, not the use's (`n::f<int>()`
+                // outside `n`).
+                // A lambda in it is a new closure type at each use, numbered
+                // then in the template's scope (clang 19 and 22: `f() + f()`
+                // calls `f<UlvE_>` and `f<UlvE0_>`; WP-1062).
+                let saved = self.act_on_start_template_param_default();
+                // Its access checks are made in the template's context now,
+                // not delayed to the declaration that uses the default
+                // ([temp.param]/12; clang's `ContextRAII` in
+                // `SubstDefaultTemplateArgument` pushes an undelayed state).
+                let delayed = std::mem::take(&mut self.delayed_access_depth);
+                // A local template's class (a generic lambda's closure type, a
+                // local class): the closure type is created and numbered there
+                // (clang's `ContextRAII(Template->getDeclContext())`: `[]<auto F
+                // = [] {}>() {}` calls `...clIXtlNS_UlvE_EEEEEDav`).
+                let class = self.ast.decls.get(tmpl).ctx().filter(|&c| {
                     self.kind_of(c) == DeclKind::CXXRecord && self.decl_in_local_scope(c)
                 });
-            let r = self
-                .in_template_context(tmpl, |s| {
-                    let outer = class.map(|c| std::mem::replace(&mut s.ctx, c));
-                    let mut sub = Substituter::new(s, &args);
-                    sub.declarator_name = name;
-                    sub.chunk_loc = chunk;
-                    // Written after the parameter's name, from its `=`
-                    // when that was recorded (spec/sema-templates.md §5.8).
-                    let scope = WrittenScope { anchor: at, ..WrittenScope::expansion(written_at) };
-                    let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
-                    if let Some(c) = outer {
-                        s.ctx = c;
-                    }
-                    r
-                })
-                .map_err(|_| ());
-            self.delayed_access_depth = delayed;
-            self.act_on_end_template_param_default(saved);
+                let r = self
+                    .in_template_context(tmpl, |s| {
+                        let outer = class.map(|c| std::mem::replace(&mut s.ctx, c));
+                        let mut sub = Substituter::new(s, &args);
+                        sub.declarator_name = name;
+                        sub.chunk_loc = chunk;
+                        // Written after the parameter's name, from its `=`
+                        // when that was recorded (spec/sema-templates.md §5.8).
+                        let scope =
+                            WrittenScope { anchor: at, ..WrittenScope::expansion(written_at) };
+                        let r = sub.with_written_scope(scope, |sub| sub.template_arg(def, at));
+                        if let Some(c) = outer {
+                            s.ctx = c;
+                        }
+                        r
+                    })
+                    .map_err(|_| ());
+                self.delayed_access_depth = delayed;
+                self.act_on_end_template_param_default(saved);
+                r
+            } else {
+                Ok(def)
+            };
             if checking.is_none() {
                 let r = r.and_then(|a| {
                     let cap_expr = match a.view() {
                         ArgView::Expr { expr, .. } => Some(expr),
                         _ => None,
                     };
+                    let mut armed_spec = None;
                     if let Some(expr) = cap_expr {
+                        let orig_p = self.written_default_param(tmpl, p);
+                        armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
                         let inst_depth = self.inst.stack.len();
                         self.nttp_resolve
                             .capture
-                            .push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+                            .push(crate::templ::NttpCapture::for_expr(expr, inst_depth, false));
                     }
                     let res = self.check_template_arg(tmpl, depth, p, a, at, prior);
-                    if cap_expr.is_some() {
-                        let _ = self.nttp_resolve.capture.pop();
+                    if let Some(u) = armed_spec {
+                        let _ = self.ast.written_refs.take_spec_outcome(u);
+                    }
+                    let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
+                    if retargetable_default {
+                        if let Some(cap) = popped_cap.as_ref()
+                            && !cap.refs.is_empty()
+                        {
+                            for &(x, d, found, naming) in &cap.refs {
+                                self.note_retargetable_default_resolved(x, d, found, naming);
+                            }
+                        } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                            && let Some(expr) = cap_expr
+                        {
+                            self.note_retargetable_default_spec(expr);
+                        }
                     }
                     res
                 });
@@ -2976,7 +3020,6 @@ impl Sema<'_, '_> {
         } else {
             def
         };
-        let param_dep = self.default_param_is_dependent(tmpl, p);
         // Always capture when checking an expression default so resolved-expr
         // entries never leak into `resolved_exprs` (and dependent defaults
         // never patch the pattern's `written_refs` row).
@@ -3005,11 +3048,35 @@ impl Sema<'_, '_> {
             ArgView::Expr { expr, .. } => Some(expr),
             _ => None,
         };
+        let mut armed_spec = None;
         if let Some(expr) = cap_expr {
+            let orig_p = self.written_default_param(tmpl, p);
+            armed_spec = self.rearm_carried_member_default_spec(tmpl, p, orig_p, expr);
             let inst_depth = self.inst.stack.len();
-            self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
+            self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(
+                expr,
+                inst_depth,
+                !subst_default,
+            ));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
+        if let Some(u) = armed_spec {
+            let _ = self.ast.written_refs.take_spec_outcome(u);
+        }
+        let popped_cap = cap_expr.and_then(|_| self.nttp_resolve.capture.pop());
+        if retargetable_default {
+            if let Some(cap) = popped_cap.as_ref()
+                && !cap.refs.is_empty()
+            {
+                for &(x, d, found, naming) in &cap.refs {
+                    self.note_retargetable_default_resolved(x, d, found, naming);
+                }
+            } else if !popped_cap.as_ref().is_some_and(|c| c.retargeted_spec)
+                && let Some(expr) = cap_expr
+            {
+                self.note_retargetable_default_spec(expr);
+            }
+        }
         if checking.is_some() {
             self.pop_inst_frame();
         }
@@ -3026,10 +3093,9 @@ impl Sema<'_, '_> {
             lambdas,
             false,
         );
-        if cap_expr.is_some()
-            && let Some(cap) = self.nttp_resolve.capture.pop()
+        if let Some(cap) = popped_cap
             && r.is_ok()
-            && !dependent
+            && !subst_default
             && !param_dep
         {
             // Keep `TemplateTables::defaults` as the written
@@ -3037,9 +3103,24 @@ impl Sema<'_, '_> {
             // independent of use order), and patch only `written_refs`.
             for (x, d, found, _) in cap.refs {
                 if self.ast.instantiated_from(tmpl).is_none()
-                    || self.ast.instantiated_from(d).is_none()
+                    || self.ast.instantiated_from(self.winner_lookup_key(d)).is_none()
                 {
                     self.resolve_pending_written_ref(x, d, found);
+                }
+            }
+            for (early, to) in cap.repoints {
+                let early_peeled = self.written_target_peeled(early);
+                if self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
+                    self.repoint_written_spec(early, to);
+                } else {
+                    self.repoint_primary_written_name(early, to, true);
+                }
+            }
+            for e in cap.confirms {
+                let early = self.addr_operand(e);
+                let early_peeled = self.written_target_peeled(early);
+                if !self.written_walk_prov.spec_repoints.contains_key(&early_peeled) {
+                    self.confirm_primary_written_template_id_routes(e);
                 }
             }
         }

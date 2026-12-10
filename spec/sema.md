@@ -4946,19 +4946,36 @@ instantiation unless stated.
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
     deprecated context: the current context or any enclosing semantic
     context is deprecated (clang `ShouldDiagnoseAvailabilityInContext`).
+    For a friend function or friend function template declaration
+    (WP-4848), `in_avail_context` unwraps the `Friend` wrapper to the
+    befriended function (or template pattern) so availability checks walk
+    the friend's semantic context (enclosing namespace or befriended class)
+    rather than the lexical befriending class, while invalid friend
+    declarations (such as an unmatched local-class friend, whose delayed
+    availability diagnostics are discarded), friend type declarations, and
+    friend class template declarations remain in the befriending class; an
+    injected-class-name use carries no availability diagnostic of its own
+    (for an elaborated-type-specifier `TagUse::Reference`, under
+    `-fclang-compat < 22` only; clang 22 diagnoses the class itself).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
     point, and the parser opens one alone around a member-declaration's
-    template-head, decl-specifiers and first declarator
-    (`begin_delayed_deprecation`, reused across the templated member
-    declaration so template-head uses are checked against the declared
-    member, and closed before a member `using` declaration), while
+    template-head, decl-specifiers and first declarator, and one around
+    each later member-declarator (`begin_delayed_deprecation`, reused
+    across the templated member declaration so template-head uses are
+    checked against the declared member, and closed before a member
+    `using` declaration), unwrapping active qualified declarator scopes
+    (`depr_delay_ctx`) so uses in qualified friend or out-of-line member
+    declarators still wait for the declared entity (WP-4848, WP-4866), while
     `enter_member_depr_init` wraps in-place static member
     initializers without making class members module-exposure owners
     (WP-4854); they are dropped when the declared entity is deprecated or in a deprecated
     context, discarded with a dropped access delay point (specialization
-    class-head arguments), or discarded when a template head belongs to
+    class-head arguments), discarded across the declarator of an explicit
+    specialization (and both decl-specifiers and declarator of an explicit
+    instantiation or in-class explicit specialization, matching clang's
+    `SuppressAccessChecks`; WP-4866), or discarded when a template head belongs to
     an alias template (`drop_delayed_deprecations_to` /
     `end_delayed_access_drop_deprecation_to`, matching clang's
     `ParseDeclarationStartingWithTemplate` never completing its
@@ -6636,7 +6653,16 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     'x' instantiates to an empty pack` if `x` is referenced, clang's
     `err_using_decl_empty_pack`), and the `UnresolvedUsing` type in
     instantiated members resolves to the type of its shadow's target
-    (`subst/types.rs` `decl_type`). With a non-dependent qualifier, or
+    (`subst/types.rs` `decl_type`). During partial substitution where
+    `find_instantiated_decl` yields an `UnresolvedUsingTypename` (the
+    same declaration when its enclosing template level is retained, as
+    when substituting a member template's default template argument for
+    an in-class use in the enclosing class template, or a newly
+    redeclared still-dependent `UnresolvedUsingTypename` from partial
+    instantiation), `TypeView::UnresolvedUsing` stays dependent (`q` or
+    the new declaration's `UnresolvedUsing` type) and carries its
+    written occurrence forward via `rebuilt_still_dependent` (WP-4842).
+    With a non-dependent qualifier, or
     at instantiation, a target that is not a type reports `'typename'
     keyword used on a non-type` at the name, with the `target of using
     declaration` note (clang's `err_using_typename_non_type`).
@@ -14661,9 +14687,13 @@ build their fix-its as clang does, as edits of the file:
   the end of the outermost invocation. Without it the silencing note is
   not emitted and the removal fix-it is not attached.
 - `Sema::file_fixits` maps a note's fix-its (clang `edit::Commit`,
-  `Lexer::makeFileCharRange`) with the source manager's editable-range
-  query (`SourceManager::editable_range`, spec/source.md "Editable file
-  ranges", WP-2150; the same function tooling clients call): an
+  `Lexer::makeFileCharRange`) with `SourceManager::editable_range_raw`
+  (spec/source.md "Editable file ranges" rules 1–5, WP-2150, WP-4976),
+  intentionally skipping rule 6's volatile `_Pragma` / `__COUNTER__`
+  refusal because clang's `makeFileCharRange` and `edit::Commit` do not
+  refuse spans taking in `_Pragma` or `__COUNTER__` (refactoring/tooling
+  clients use `SourceManager::editable_range` / `editable_file_range`,
+  which enforce rule 6): an
   insertion at the start of every
   expansion it is in moves to the invocation, and a macro-argument
   location to where the argument is written; a range keeps a file end,
@@ -14680,8 +14710,10 @@ build their fix-its as clang does, as edits of the file:
   `Parser::split_greater` calls `Sema::note_split_greater`) measures
   one character, as clang measures the split token. Unit test:
   `impcast::tests::token_end_measures_shift_tokens_and_split_greaters`.
-- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` (stderr of
-  clang 19 and 22), `expr.log.and/constant-operand-macro-fixits.cpp`.
+- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` and
+  `fixits_over_counter_like_clang` (stderr of clang 19 and 22),
+  `expr.log.and/constant-operand-macro-fixits.cpp`,
+  `expr.log.and/constant-operand-counter-fixit.cpp`.
 
 ### 7.11 `-Wfor-loop-analysis` (`for_loop_analysis.rs`, WP-234)
 clang 19's `CheckForLoopConditionalStatement` and

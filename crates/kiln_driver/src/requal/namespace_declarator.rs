@@ -38,6 +38,10 @@ use super::{
 /// under a counterfactual. Supply the terminal declarator-id row and the
 /// number of prefix components to replace, as for [`crate::respell_admissible`].
 /// A trailing return rechecks every relocated type name after re-entry.
+/// An operator-function-id or literal-operator-id takes both rooted forms
+/// (WP-4963), since `R ::ns::operator+(...)` glues onto `R`. Ptr-operators
+/// before the declarator-id stay outside the parentheses or move into the
+/// trailing return type (`auto ::ns::f(...) -> R &`; WP-4968).
 ///
 /// An unqualified function or variable declaration whose declaration and every
 /// redeclaration it pairs with individually carry C language linkage
@@ -57,6 +61,12 @@ pub fn respell_namespace_declarator_admissible(
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
 
+    // KM-3: only the unrooted form edits nothing but the namespace prefix.
+    let _certified = if form == MemberDeclaratorForm::Unrooted {
+        super::landing::certify(session, id, (replaced, target, false, true))?
+    } else {
+        None
+    };
     if let Some((cert, declarator_id)) =
         try_unchanged_c_language_linkage(session, id, replaced, target)?
     {

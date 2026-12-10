@@ -30,6 +30,7 @@
 //! | `overlay_failures` | rebuilt (lost) | the run's failed overlay loads, empty in a restored manager |
 //! | `range_boundaries` | transient | lazily-built interior boundary index, restored empty |
 //! | `partial_bases` | state | sorted raw base locations recreated from partial image location tables |
+//! | `volatile_locs` | state | sorted file locations of `_Pragma` runs and `__COUNTER__` expansions |
 //! | `gcc_names` | state | as data |
 //!
 //! `FileEntry`:
@@ -267,6 +268,7 @@ impl Snap for SourceManager {
             source_path_uses: _,
             restored_file_end: _,
             partial_bases,
+            volatile_locs,
         } = self;
         presumed_names.put(w);
         files.put(w);
@@ -278,6 +280,7 @@ impl Snap for SourceManager {
         gcc_names.put(w);
         alloc.put(w);
         partial_bases.put(w);
+        volatile_locs.put(w);
     }
 
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
@@ -292,6 +295,7 @@ impl Snap for SourceManager {
         let gcc_names: Mutex<FxHashMap<FileId, Box<str>>> = timed(r, "SourceManager.gcc_names")?;
         let alloc: Mutex<Alloc> = timed(r, "SourceManager.alloc")?;
         let partial_bases: RwLock<Vec<u32>> = timed(r, "SourceManager.partial_bases")?;
+        let volatile_locs: RwLock<Vec<Loc>> = timed(r, "SourceManager.volatile_locs")?;
         let restored_file_end =
             alloc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next_file;
         let sm = SourceManager {
@@ -320,6 +324,7 @@ impl Snap for SourceManager {
             source_path_uses: Mutex::default(),
             restored_file_end: u32::try_from(restored_file_end).unwrap_or(u32::MAX),
             partial_bases,
+            volatile_locs,
         };
         if let Err(why) =
             kiln_snap::timing::timed_part("SourceManager check", || sm.check_restored())
@@ -341,6 +346,7 @@ impl Snap for SourceManager {
         .field::<Mutex<FxHashMap<FileId, Box<str>>>>("gcc_names")
         .field::<Mutex<Alloc>>("alloc")
         .field::<RwLock<Vec<u32>>>("partial_bases")
+        .field::<RwLock<Vec<Loc>>>("volatile_locs")
         .finish();
     fn schema(s: &mut Schema) {
         let d = Desc::new("root")
@@ -354,7 +360,8 @@ impl Snap for SourceManager {
             .field::<Mutex<FxHashMap<FileId, Box<str>>>>("guarded")
             .field::<Mutex<FxHashMap<FileId, Box<str>>>>("gcc_names")
             .field::<Mutex<Alloc>>("alloc")
-            .field::<RwLock<Vec<u32>>>("partial_bases");
+            .field::<RwLock<Vec<u32>>>("partial_bases")
+            .field::<RwLock<Vec<Loc>>>("volatile_locs");
         if s.register::<Self>(d) {
             super::AppendVec::<Box<str>>::schema(s);
             super::AppendVec::<FileEntry>::schema(s);
@@ -365,6 +372,7 @@ impl Snap for SourceManager {
             Mutex::<FxHashMap<FileId, Box<str>>>::schema(s);
             Mutex::<Alloc>::schema(s);
             RwLock::<Vec<u32>>::schema(s);
+            RwLock::<Vec<Loc>>::schema(s);
         }
     }
 }
@@ -455,6 +463,21 @@ impl SourceManager {
             return Err("allocation frontier inconsistent with the tables");
         }
         drop(alloc);
+        self.check_restored_tables(nfiles, names, next_file, next_macro)
+    }
+
+    /// Secondary table checks of [`Self::check_restored`]: file kinds,
+    /// partial bases, volatile locations, line directives, and file-keyed maps.
+    fn check_restored_tables(
+        &self,
+        nfiles: u32,
+        names: u32,
+        next_file: u64,
+        next_macro: u64,
+    ) -> Result<(), &'static str> {
+        let allocated = |l: Loc, below: u64| {
+            l.is_valid() && u64::from(l.0) < if l.is_macro() { below } else { next_file }
+        };
         let kinds = self.kinds.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if kinds.windows(2).any(|p| p[0].0 > p[1].0)
             || kinds.iter().any(|&(l, _)| u64::from(l) >= next_file)
@@ -469,6 +492,13 @@ impl SourceManager {
             return Err("partial entry bases out of order or range");
         }
         drop(partial);
+        let volatile = self.volatile_locs.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if volatile.windows(2).any(|p| p[0] >= p[1])
+            || volatile.iter().any(|&l| !l.is_file() || u64::from(l.0) >= next_file)
+        {
+            return Err("volatile locations out of order or range");
+        }
+        drop(volatile);
         for i in 0..nfiles {
             let Some(f) = self.files.get(i) else { return Err("missing buffer") };
             let dirs = f.line_directives.read().unwrap_or_else(std::sync::PoisonError::into_inner);

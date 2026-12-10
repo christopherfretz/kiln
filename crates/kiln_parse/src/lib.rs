@@ -55,7 +55,10 @@ pub use designator::{
     DesignatorError, DesignatorOptions, DesignatorSession, with_designator_session,
 };
 pub use expr_extents::ExprExtents;
-pub use kiln_ast::assoc::{AssocSet, associated_entities, associated_entities_with_bringers};
+pub use kiln_ast::assoc::{
+    AssocIncompleteReason, AssocIncompleteReasons, AssocSet, associated_entities,
+    associated_entities_with_bringers,
+};
 pub use kiln_ast::side_effects::has_side_effects;
 pub use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 pub use kiln_sema::session::{
@@ -223,6 +226,10 @@ pub struct ParseOptions {
     /// test hook).
     #[doc(hidden)]
     pub full_redecl_scan: bool,
+    /// Disable home-boundary checks in selection-attempt routing
+    /// ([`kiln_sema::Sema::set_fault_no_boundary`]; a test hook).
+    #[doc(hidden)]
+    pub fault_no_boundary: bool,
     /// Record the main unit's constant results for a kind-2 module file
     /// ([`ParsedTu::carried`], spec/modules.md §11.11).
     pub record_carried: bool,
@@ -314,6 +321,7 @@ impl Default for ParseOptions {
             contracts: None,
             full_deduction: false,
             full_redecl_scan: false,
+            fault_no_boundary: false,
         }
     }
 }
@@ -550,6 +558,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.ast.written_refs.set_keys_on(opts.written_ref_keys);
     s.set_verify_written_refs(opts.verify_written_refs);
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
+    s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_written_ref_marks(opts.written_ref_marks);
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
@@ -963,6 +972,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
     p.s.set_verify_written_refs(opts.verify_written_refs);
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
+    p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;

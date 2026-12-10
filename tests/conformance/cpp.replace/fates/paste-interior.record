@@ -1,0 +1,20 @@
+tok k_a paste-interior.cpp:441:paste(b0..b2)
+tok + paste-interior.cpp:441:a0@b2[1]<paste-interior.cpp:448
+tok L paste-interior.cpp:441:a0@b2[2]<paste-interior.cpp:450
+tok :: paste-interior.cpp:441:a0@b2[3]<paste-interior.cpp:451
+tok v paste-interior.cpp:441:a0@b2[4]<paste-interior.cpp:453
+def paste-interior.cpp:419 TAIL(x) file dir paste-interior.cpp:411..paste-interior.cpp:432 = k_ ## x
+param paste-interior.cpp:419 0 x paste-interior.cpp:424 uses b2:paste
+exp paste-interior.cpp:441 TAIL def paste-interior.cpp:419 end paste-interior.cpp:454 args a0=paste-interior.cpp:446..paste-interior.cpp:454/5
+made paste-interior.cpp:441:paste(b0..b2) k_a = paste-interior.cpp:441:b0 ## paste-interior.cpp:441:a0@b2[0]<paste-interior.cpp:446
+record complete
+fate paste-interior.cpp:427 k_ exp paste-interior.cpp:441 pasted paste-interior.cpp:441:paste(b0..b2)
+fate paste-interior.cpp:446 a pasted paste-interior.cpp:441:paste(b0..b2)
+fate paste-interior.cpp:448 + delivered paste-interior.cpp:441:a0@b2[1]<paste-interior.cpp:448
+fate paste-interior.cpp:450 L delivered paste-interior.cpp:441:a0@b2[2]<paste-interior.cpp:450
+fate paste-interior.cpp:451 :: delivered paste-interior.cpp:441:a0@b2[3]<paste-interior.cpp:451
+fate paste-interior.cpp:453 v delivered paste-interior.cpp:441:a0@b2[4]<paste-interior.cpp:453
+carried paste-interior.cpp:419 t0 exp paste-interior.cpp:441 pasted paste-interior.cpp:441:paste(b0..b2)
+carried paste-interior.cpp:419 t2 exp paste-interior.cpp:441 pasted paste-interior.cpp:441:paste(b0..b2)
+fates-check received 23 written 25 unrecorded 0 mismatches 0
+carried-check entries 2 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0
