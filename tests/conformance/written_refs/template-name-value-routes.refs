@@ -1,0 +1,298 @@
+15:51-15:52  type  'C' -> C@15:17 in=c@15:54
+15:57-15:58  type  'F' -> F@15:29 in=f@15:59
+15:64-15:65  expr  'f' -> f@15:59 in=lib::ForEach@15:37
+15:66-15:67  expr  'c' -> c@15:54 in=lib::ForEach@15:37
+15:65-15:66  operator  '(' -> (dependent) close=15:67 in=lib::ForEach@15:37 search=operator():per-instantiation(member,conversions)
+15:65-15:66  operator  '(' -> (builtin) spec=lib::ForEach<lib::A *, void (*)(lib::A *)>@15:37 how=builtin routes=none
+15:65-15:66  operator  '(' -> (builtin) spec=lib::ForEach<lib::B *, void (*)(lib::B *)>@15:37 how=builtin routes=none
+15:65-15:66  operator  '(' -> (builtin) spec=lib::ForEach<lib::D *, void (*)(lib::D *)>@15:37 how=builtin routes=none
+16:31-16:32  type  'C' -> C@16:17 in=c@16:34
+16:47-16:48  type  'C' -> C@16:17 in=(anonymous)@16:50
+16:55-16:56  expr  'f' -> f@16:44 in=lib::Apply@16:25
+16:57-16:58  expr  'c' -> c@16:34 in=lib::Apply@16:25
+17:42-17:43  type  'T' -> T@17:20 in=x@17:45
+17:57-17:58  expr  'x' -> x@17:45 in=lib::Delete@17:35
+17:50-17:56  operator  'delete' -> (dependent) in=lib::Delete@17:35
+17:50-17:56  operator  'delete' -> operator delete@? spec=lib::Delete<lib::D>@17:35 how=qualified
+21:25-21:26  type  'A' -> lib::A@18:8 in=lib::Delete<A>@21:18
+21:18-21:24  spec-target  'Delete' -> lib::Delete@17:35 in=lib::Delete<A>@21:18
+21:28-21:29  type  'A' -> lib::A@18:8 in=(anonymous)@21:31
+22:25-22:26  type  'B' -> lib::B@19:8 in=(anonymous)@22:28
+22:18-22:24  spec-target  'Delete' -> lib::Delete@17:35 in=lib::Delete<B>@22:18
+23:8-23:9  type  'A' -> lib::A@18:8 in=(anonymous)@23:11
+24:8-24:9  type  'B' -> lib::B@19:8 in=(anonymous)@24:11
+25:8-25:9  type  'D' -> lib::D@20:8 in=(anonymous)@25:11
+34:3-34:4  type  'A' -> lib::A@18:8 in=lib::Repeater::a@34:6
+37:1-37:9  nns  'Repeater' -> lib::Repeater@33:8 in=lib::Repeater::~Repeater@37:11
+37:25-37:32  expr  'ForEach' -> lib::ForEach<A *, void (*)(A *)>@15:37 found=lib::ForEach@15:37 in=lib::Repeater::~Repeater@37:11 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::ForEach@15:37),adl-ns(lib@14:11->lib::ForEach@15:37)
+37:33-37:34  expr  'a' -> lib::Repeater::a@34:6 in=lib::Repeater::~Repeater@37:11
+37:43-37:44  type  'A' -> lib::A@18:8 in=lib::Repeater::~Repeater@37:11
+37:36-37:42  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 in=lib::Repeater::~Repeater@37:11 routes=ord(lib@14:11->lib::Delete@17:35)
+37:12-37:20  redecl  'Repeater' -> lib::Repeater::~Repeater@35:3 q=37:1 tilde=37:11 in=lib::Repeater::~Repeater@37:11
+40:7-40:10  nns  'lib' -> lib@14:11 in=user::ForEach@40:12 routes=ord(::->lib@32:11)
+40:12-40:19  using-decl  'ForEach' -> lib::ForEach@15:37 q=40:7 in=user::ForEach@40:12 routes=qual(lib@14:11->lib::ForEach@15:37)
+42:3-42:6  nns  'lib' -> lib@14:11 in=user::Suite::a@42:11 routes=ord(::->lib@32:11)
+42:8-42:9  type  'A' -> lib::A@18:8 q=42:3 in=user::Suite::a@42:11 routes=qual(lib@14:11->lib::A@18:8)
+43:3-43:6  nns  'lib' -> lib@14:11 in=user::Suite::b@43:11 routes=ord(::->lib@32:11)
+43:8-43:9  type  'B' -> lib::B@19:8 q=43:3 in=user::Suite::b@43:11 routes=qual(lib@14:11->lib::B@19:8)
+44:3-44:6  nns  'lib' -> lib@14:11 in=user::Suite::d@44:11 routes=ord(::->lib@32:11)
+44:8-44:9  type  'D' -> lib::D@20:8 q=44:3 in=user::Suite::d@44:11 routes=qual(lib@14:11->lib::D@20:8)
+47:1-47:6  nns  'Suite' -> user::Suite@41:8 in=user::Suite::~Suite@47:8
+48:3-48:10  expr  'ForEach' -> lib::ForEach<A *, void (*)(A *)>@15:37 found=user::ForEach@40:12 in=user::Suite::~Suite@47:8 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(user@39:11->user::ForEach@40:12),adl-ns(lib@14:11->lib::ForEach@15:37)
+48:11-48:12  expr  'a' -> user::Suite::a@42:11 in=user::Suite::~Suite@47:8
+48:14-48:17  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+48:26-48:29  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+48:31-48:32  type  'A' -> lib::A@18:8 q=48:26 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::A@18:8)
+48:19-48:25  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 q=48:14 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Delete@17:35)
+49:3-49:10  expr  'ForEach' -> lib::ForEach<lib::B *, void (*)(B *)>@15:37 found=user::ForEach@40:12 in=user::Suite::~Suite@47:8 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(user@39:11->user::ForEach@40:12),adl-ns(lib@14:11->lib::ForEach@15:37)
+49:11-49:12  expr  'b' -> user::Suite::b@43:11 in=user::Suite::~Suite@47:8
+49:15-49:18  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+49:27-49:30  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+49:32-49:33  type  'B' -> lib::B@19:8 q=49:27 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::B@19:8)
+49:20-49:26  expr  'Delete' -> lib::Delete<B>@22:18 found=lib::Delete@17:35 q=49:15 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Delete@17:35)
+50:3-50:10  expr  'ForEach' -> lib::ForEach<lib::D *, void (*)(D *)>@15:37 found=user::ForEach@40:12 in=user::Suite::~Suite@47:8 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(user@39:11->user::ForEach@40:12),adl-ns(lib@14:11->lib::ForEach@15:37)
+50:11-50:12  expr  'd' -> user::Suite::d@44:11 in=user::Suite::~Suite@47:8
+50:14-50:17  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+50:26-50:29  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+50:31-50:32  type  'D' -> lib::D@20:8 q=50:26 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::D@20:8)
+50:19-50:25  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 q=50:14 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Delete@17:35)
+52:3-52:6  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+52:8-52:13  expr  'Apply' -> lib::Apply<A>@16:25 found=lib::Apply@16:25 q=52:3 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Apply@16:25)
+52:14-52:15  expr  'a' -> user::Suite::a@42:11 in=user::Suite::~Suite@47:8
+52:17-52:20  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+52:22-52:28  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 q=52:17 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Delete@17:35)
+53:3-53:6  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+53:8-53:13  expr  'Apply' -> lib::Apply<B>@16:25 found=lib::Apply@16:25 q=53:3 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Apply@16:25)
+53:14-53:15  expr  'b' -> user::Suite::b@43:11 in=user::Suite::~Suite@47:8
+53:18-53:21  nns  'lib' -> lib@14:11 in=user::Suite::~Suite@47:8 routes=ord(::->lib@32:11)
+53:23-53:29  expr  'Delete' -> lib::Delete<B>@22:18 found=lib::Delete@17:35 q=53:18 in=user::Suite::~Suite@47:8 routes=qual(lib@14:11->lib::Delete@17:35)
+54:13-54:16  nns  'lib' -> lib@14:11 in=(anonymous)@54:21 routes=ord(::->lib@32:11)
+54:18-54:19  type  'A' -> lib::A@18:8 q=54:13 in=(anonymous)@54:21 routes=qual(lib@14:11->lib::A@18:8)
+54:25-54:28  nns  'lib' -> lib@14:11 in=user::Suite::p@54:10 routes=ord(::->lib@32:11)
+54:30-54:36  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 q=54:25 in=user::Suite::p@54:10 routes=qual(lib@14:11->lib::Delete@17:35)
+55:13-55:16  nns  'lib' -> lib@14:11 in=(anonymous)@55:21 routes=ord(::->lib@32:11)
+55:18-55:19  type  'B' -> lib::B@19:8 q=55:13 in=(anonymous)@55:21 routes=qual(lib@14:11->lib::B@19:8)
+55:26-55:29  nns  'lib' -> lib@14:11 in=user::Suite::q@55:10 routes=ord(::->lib@32:11)
+55:31-55:37  expr  'Delete' -> lib::Delete<B>@22:18 found=lib::Delete@17:35 q=55:26 in=user::Suite::q@55:10 routes=qual(lib@14:11->lib::Delete@17:35)
+47:9-47:14  redecl  'Suite' -> user::Suite::~Suite@45:3 q=47:1 tilde=47:8 in=user::Suite::~Suite@47:8
+63:30-63:31  type  'T' -> T@63:17 in=t@63:33
+63:36-63:37  type  'A' -> lib::A@18:8 in=a@63:39
+64:3-64:10  expr  'ForEach' -> lib::ForEach<A *, void (*)(A *)>@15:37 found=lib::ForEach@15:37 in=lib::tmpl@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::ForEach@15:37),adl-ns(lib@14:11->lib::ForEach@15:37)
+64:11-64:12  expr  'a' -> a@63:39 in=lib::tmpl@63:25
+64:21-64:22  type  'A' -> lib::A@18:8 in=lib::tmpl@63:25
+64:14-64:20  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 in=lib::tmpl@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+65:3-65:10  expr  'ForEach' -> (dependent) in=lib::tmpl@63:25 def=1+adl
+65:3-65:10  expr  'ForEach' def=lib::ForEach@15:37
+65:3-65:10  expr  'ForEach' -> lib::ForEach<lib::A *, void (*)(lib::A *)>@15:37 found=lib::ForEach@15:37 spec=lib::tmpl<lib::A>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::ForEach@15:37),adl-ns(lib@14:11->lib::ForEach@15:37)
+65:3-65:10  expr  'ForEach' -> lib::ForEach<lib::B *, void (*)(lib::B *)>@15:37 found=lib::ForEach@15:37 spec=lib::tmpl<lib::B>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::ForEach@15:37),adl-ns(lib@14:11->lib::ForEach@15:37)
+65:3-65:10  expr  'ForEach' -> lib::ForEach<lib::D *, void (*)(lib::D *)>@15:37 found=lib::ForEach@15:37 spec=lib::tmpl<lib::D>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(lib@14:11->lib::ForEach@15:37),adl-ns(lib@14:11->lib::ForEach@15:37)
+65:11-65:12  expr  't' -> t@63:33 in=lib::tmpl@63:25
+65:21-65:22  type  'T' -> T@63:17 in=lib::tmpl@63:25
+65:14-65:20  expr  'Delete' -> (dependent) in=lib::tmpl@63:25 def=1
+65:14-65:20  expr  'Delete' def=lib::Delete@17:35
+65:14-65:20  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+65:14-65:20  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+65:14-65:20  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+66:3-66:8  expr  'Apply' -> lib::Apply<A>@16:25 found=lib::Apply@16:25 in=lib::tmpl@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+66:9-66:10  expr  'a' -> a@63:39 in=lib::tmpl@63:25
+66:12-66:18  expr  'Delete' -> lib::Delete<A>@21:18 found=lib::Delete@17:35 in=lib::tmpl@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+67:3-67:8  expr  'Apply' -> (dependent) in=lib::tmpl@63:25 def=1+adl
+67:3-67:8  expr  'Apply' def=lib::Apply@16:25
+67:3-67:8  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::A>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+67:3-67:8  expr  'Apply' -> lib::Apply<lib::B>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::B>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+67:3-67:8  expr  'Apply' -> lib::Apply<lib::D>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::D>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+67:9-67:10  expr  't' -> t@63:33 in=lib::tmpl@63:25
+67:12-67:18  expr  'Delete' -> (dependent) in=lib::tmpl@63:25 def=1
+67:12-67:18  expr  'Delete' def=lib::Delete@17:35
+67:12-67:18  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+67:12-67:18  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+67:12-67:18  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+68:3-68:8  expr  'Apply' -> (dependent) in=lib::tmpl@63:25 def=1+adl
+68:3-68:8  expr  'Apply' def=lib::Apply@16:25
+68:3-68:8  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::A>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+68:3-68:8  expr  'Apply' -> lib::Apply<lib::B>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::B>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+68:3-68:8  expr  'Apply' -> lib::Apply<lib::D>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::D>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+68:9-68:10  expr  't' -> t@63:33 in=lib::tmpl@63:25
+68:13-68:19  expr  'Delete' -> (dependent) in=lib::tmpl@63:25 def=1
+68:13-68:19  expr  'Delete' def=lib::Delete@17:35
+68:13-68:19  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+68:13-68:19  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+68:13-68:19  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+69:3-69:8  expr  'Apply' -> (dependent) in=lib::tmpl@63:25 def=1+adl
+69:3-69:8  expr  'Apply' def=lib::Apply@16:25
+69:3-69:8  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::A>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+69:3-69:8  expr  'Apply' -> lib::Apply<lib::B>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::B>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+69:3-69:8  expr  'Apply' -> lib::Apply<lib::D>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::D>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+69:9-69:10  expr  't' -> t@63:33 in=lib::tmpl@63:25
+69:13-69:19  expr  'Delete' -> (dependent) in=lib::tmpl@63:25 def=1
+69:13-69:19  expr  'Delete' def=lib::Delete@17:35
+69:13-69:19  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+69:13-69:19  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+69:13-69:19  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+70:3-70:8  expr  'Apply' -> (dependent) in=lib::tmpl@63:25 def=1+adl
+70:3-70:8  expr  'Apply' def=lib::Apply@16:25
+70:3-70:8  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::A>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8,lib::D@20:8,lib::B@19:8 adl-bring=lib@14:11<-lib::A@18:8,lib::D@20:8,lib::B@19:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+70:3-70:8  expr  'Apply' -> lib::Apply<lib::B>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::B>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8,lib::D@20:8,lib::A@18:8 adl-bring=lib@14:11<-lib::B@19:8,lib::D@20:8,lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+70:3-70:8  expr  'Apply' -> lib::Apply<lib::D>@16:25 found=lib::Apply@16:25 spec=lib::tmpl<lib::D>@63:25 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8,lib::B@19:8,lib::A@18:8 adl-bring=lib@14:11<-lib::D@20:8,lib::B@19:8,lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+70:9-70:10  expr  't' -> t@63:33 in=lib::tmpl@63:25
+70:12-70:13  expr  'g' -> (dependent) in=lib::tmpl@63:25 def=3
+70:12-70:13  expr  'g' def=lib::g@23:6
+70:12-70:13  expr  'g' def=lib::g@24:6
+70:12-70:13  expr  'g' def=lib::g@25:6
+70:12-70:13  expr  'g' -> lib::g@23:6 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::g@23:6)
+70:12-70:13  expr  'g' -> lib::g@24:6 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::g@24:6)
+70:12-70:13  expr  'g' -> lib::g@25:6 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::g@25:6)
+71:13-71:14  type  'T' -> T@63:17 in=(anonymous)@71:16
+71:20-71:26  expr  'Delete' -> (dependent) in=lib::p@71:10 def=1
+71:20-71:26  expr  'Delete' def=lib::Delete@17:35
+71:20-71:26  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+71:20-71:26  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+71:20-71:26  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+72:13-72:14  type  'T' -> T@63:17 in=(anonymous)@72:16
+72:21-72:27  expr  'Delete' -> (dependent) in=lib::q@72:10 def=1
+72:21-72:27  expr  'Delete' def=lib::Delete@17:35
+72:21-72:27  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+72:21-72:27  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+72:21-72:27  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+73:13-73:14  type  'T' -> T@63:17 in=(anonymous)@73:16
+73:20-73:21  expr  'g' -> (dependent) in=lib::r@73:10 def=3
+73:20-73:21  expr  'g' def=lib::g@23:6
+73:20-73:21  expr  'g' def=lib::g@24:6
+73:20-73:21  expr  'g' def=lib::g@25:6
+73:20-73:21  expr  'g' -> lib::g@23:6 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::g@23:6)
+73:20-73:21  expr  'g' -> lib::g@24:6 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::g@24:6)
+73:20-73:21  expr  'g' -> lib::g@25:6 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::g@25:6)
+74:33-74:34  type  'T' -> T@63:17 in=(anonymous)@74:36
+74:39-74:45  expr  'Delete' -> (dependent) in=lib::s@74:8 def=1
+74:39-74:45  expr  'Delete' def=lib::Delete@17:35
+74:39-74:45  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::A>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+74:39-74:45  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::tmpl<lib::B>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+74:39-74:45  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::tmpl<lib::D>@63:25 routes=ord(lib@14:11->lib::Delete@17:35)
+76:34-76:35  type  'T' -> T@76:17 in=(anonymous)@76:37
+76:48-76:54  expr  'Delete' -> (dependent) in=lib::ret@76:27 def=1
+76:48-76:54  expr  'Delete' def=lib::Delete@17:35
+76:48-76:54  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::ret<lib::A>@76:27 routes=ord(lib@14:11->lib::Delete@17:35)
+76:48-76:54  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::ret<lib::D>@76:27 routes=ord(lib@14:11->lib::Delete@17:35)
+78:22-78:23  type  'T' -> T@77:17 in=(anonymous)@78:25
+79:5-79:11  expr  'Delete' -> (dependent) in=lib::Holder::x@79:13 def=1
+79:5-79:11  expr  'Delete' def=lib::Delete@17:35
+79:5-79:11  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::Holder<lib::B>@77:27 routes=ord(lib@14:11->lib::Delete@17:35)
+79:5-79:11  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::Holder<lib::D>@77:27 routes=ord(lib@14:11->lib::Delete@17:35)
+79:3-79:4  template  'X' -> lib::Holder::X@78:35 in=lib::Holder::x@79:13
+80:6-80:12  expr  'Delete' -> (dependent) in=lib::Holder::y@80:14 def=1
+80:6-80:12  expr  'Delete' def=lib::Delete@17:35
+80:6-80:12  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::Holder<lib::B>@77:27 routes=ord(lib@14:11->lib::Delete@17:35)
+80:6-80:12  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::Holder<lib::D>@77:27 routes=ord(lib@14:11->lib::Delete@17:35)
+80:3-80:4  template  'X' -> lib::Holder::X@78:35 in=lib::Holder::y@80:14
+82:34-82:35  type  'T' -> T@82:17 in=t@82:37
+82:52-82:57  expr  'Apply' -> (dependent) in=lib::trailing@82:25 def=1+adl
+82:52-82:57  expr  'Apply' def=lib::Apply@16:25
+82:52-82:57  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::trailing<lib::A>@82:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+82:58-82:59  expr  't' -> t@82:37 in=lib::trailing@82:25
+82:61-82:67  expr  'Delete' -> (dependent) in=lib::trailing@82:25 def=1
+82:61-82:67  expr  'Delete' def=lib::Delete@17:35
+82:61-82:67  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::trailing<lib::A>@82:25 routes=ord(lib@14:11->lib::Delete@17:35)
+82:72-82:77  expr  'Apply' -> (dependent) in=lib::trailing@82:25 def=1+adl
+82:72-82:77  expr  'Apply' def=lib::Apply@16:25
+82:72-82:77  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::trailing<lib::A>@82:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+82:78-82:79  expr  't' -> t@82:37 in=lib::trailing@82:25
+82:81-82:87  expr  'Delete' -> (dependent) in=lib::trailing@82:25 def=1
+82:81-82:87  expr  'Delete' def=lib::Delete@17:35
+82:81-82:87  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=lib::trailing<lib::A>@82:25 routes=ord(lib@14:11->lib::Delete@17:35)
+83:33-83:34  type  'T' -> T@83:17 in=t@83:36
+84:26-84:31  expr  'Apply' -> (dependent) in=lib::generic(type-parameter-0-0 *)::(lambda)::operator()@84:12 def=1+adl
+84:26-84:31  expr  'Apply' def=lib::Apply@16:25
+84:26-84:31  expr  'Apply' -> lib::Apply<lib::B>@16:25 found=lib::Apply@16:25 spec=lib::generic(B *)::(lambda)::operator()<lib::B>@84:12 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
+84:32-84:33  expr  'u' -> u@84:21 in=lib::generic(type-parameter-0-0 *)::(lambda)::operator()@84:12
+84:35-84:41  expr  'Delete' -> (dependent) in=lib::generic(type-parameter-0-0 *)::(lambda)::operator()@84:12 def=1
+84:35-84:41  expr  'Delete' def=lib::Delete@17:35
+84:35-84:41  expr  'Delete' -> lib::Delete<lib::B>@22:18 found=lib::Delete@17:35 spec=lib::generic(B *)::(lambda)::operator()<lib::B>@84:12 routes=ord(lib@14:11->lib::Delete@17:35)
+85:3-85:4  expr  'l' -> lib::l@84:8 in=lib::generic@83:25
+85:5-85:6  expr  't' -> t@83:36 in=lib::generic@83:25
+85:4-85:5  operator  '(' -> (dependent) close=85:6 in=lib::generic@83:25 search=operator():per-instantiation(member,conversions)
+85:4-85:5  operator  '(' -> lib::generic(B *)::(lambda)::operator()<lib::B>@84:12 found=lib::generic(B *)::(lambda)::operator()@84:12 spec=lib::generic<lib::B>@83:25 how=member routes=none search=operator():member+conversions
+87:11-87:12  type  'A' -> lib::A@18:8 in=a@87:14
+87:17-87:18  type  'B' -> lib::B@19:8 in=b@87:20
+87:23-87:24  type  'D' -> lib::D@20:8 in=d@87:26
+88:3-88:7  expr  'tmpl' -> lib::tmpl<A>@63:25 found=lib::tmpl@63:25 in=lib::inst@87:6 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::tmpl@63:25),adl-ns(lib@14:11->lib::tmpl@63:25)
+88:8-88:9  expr  'a' -> a@87:14 in=lib::inst@87:6
+88:11-88:12  expr  'a' -> a@87:14 in=lib::inst@87:6
+89:3-89:7  expr  'tmpl' -> lib::tmpl<B>@63:25 found=lib::tmpl@63:25 in=lib::inst@87:6 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8,lib::A@18:8 adl-bring=lib@14:11<-lib::B@19:8,lib::A@18:8 routes=ord(lib@14:11->lib::tmpl@63:25),adl-ns(lib@14:11->lib::tmpl@63:25)
+89:8-89:9  expr  'b' -> b@87:20 in=lib::inst@87:6
+89:11-89:12  expr  'a' -> a@87:14 in=lib::inst@87:6
+90:3-90:7  expr  'tmpl' -> lib::tmpl<D>@63:25 found=lib::tmpl@63:25 in=lib::inst@87:6 how=both adl-ns=lib@14:11 adl-cls=lib::D@20:8,lib::A@18:8 adl-bring=lib@14:11<-lib::D@20:8,lib::A@18:8 routes=ord(lib@14:11->lib::tmpl@63:25),adl-ns(lib@14:11->lib::tmpl@63:25)
+90:8-90:9  expr  'd' -> d@87:26 in=lib::inst@87:6
+90:11-90:12  expr  'a' -> a@87:14 in=lib::inst@87:6
+91:7-91:8  type  'A' -> lib::A@18:8 in=lib::inst@87:6
+91:3-91:6  expr  'ret' -> lib::ret<A>@76:27 found=lib::ret@76:27 in=lib::inst@87:6 adl-ns= routes=ord(lib@14:11->lib::ret@76:27)
+92:7-92:8  type  'D' -> lib::D@20:8 in=lib::inst@87:6
+92:3-92:6  expr  'ret' -> lib::ret<D>@76:27 found=lib::ret@76:27 in=lib::inst@87:6 adl-ns= routes=ord(lib@14:11->lib::ret@76:27)
+93:10-93:11  type  'B' -> lib::B@19:8 in=lib::hb@93:13
+93:3-93:9  template  'Holder' -> lib::Holder@77:27 in=lib::hb@93:13
+94:10-94:11  type  'D' -> lib::D@20:8 in=lib::hd@94:13
+94:3-94:9  template  'Holder' -> lib::Holder@77:27 in=lib::hd@94:13
+95:3-95:11  expr  'trailing' -> lib::trailing<A>@82:25 found=lib::trailing@82:25 in=lib::inst@87:6 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::trailing@82:25),adl-ns(lib@14:11->lib::trailing@82:25)
+95:12-95:13  expr  'a' -> a@87:14 in=lib::inst@87:6
+96:3-96:10  expr  'generic' -> lib::generic<B>@83:25 found=lib::generic@83:25 in=lib::inst@87:6 how=both adl-ns=lib@14:11 adl-cls=lib::B@19:8 adl-bring=lib@14:11<-lib::B@19:8 routes=ord(lib@14:11->lib::generic@83:25),adl-ns(lib@14:11->lib::generic@83:25)
+96:11-96:12  expr  'b' -> b@87:20 in=lib::inst@87:6
+101:30-101:31  type  'T' -> T@101:17 in=t@101:33
+102:3-102:6  nns  'lib' -> lib@14:11 in=qual::tmpl@101:25 routes=ord(::->lib@62:11)
+102:8-102:13  expr  'Apply' -> (dependent) q=102:3 in=qual::tmpl@101:25 routes=qual(lib@14:11->lib::Apply@16:25) def=1
+102:8-102:13  expr  'Apply' def=lib::Apply@16:25
+102:8-102:13  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=qual::tmpl<lib::A>@101:25 routes=qual(lib@14:11->lib::Apply@16:25)
+102:8-102:13  expr  'Apply' -> lib::Apply<lib::D>@16:25 found=lib::Apply@16:25 spec=qual::tmpl<lib::D>@101:25 routes=qual(lib@14:11->lib::Apply@16:25)
+102:14-102:15  expr  't' -> t@101:33 in=qual::tmpl@101:25
+102:17-102:20  nns  'lib' -> lib@14:11 in=qual::tmpl@101:25 routes=ord(::->lib@62:11)
+102:22-102:28  expr  'Delete' -> (dependent) q=102:17 in=qual::tmpl@101:25 routes=qual(lib@14:11->lib::Delete@17:35) def=1
+102:22-102:28  expr  'Delete' def=lib::Delete@17:35
+102:22-102:28  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=qual::tmpl<lib::A>@101:25 routes=qual(lib@14:11->lib::Delete@17:35)
+102:22-102:28  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=qual::tmpl<lib::D>@101:25 routes=qual(lib@14:11->lib::Delete@17:35)
+103:13-103:14  type  'T' -> T@101:17 in=(anonymous)@103:16
+103:21-103:24  nns  'lib' -> lib@14:11 in=qual::p@103:10 routes=ord(::->lib@62:11)
+103:26-103:32  expr  'Delete' -> (dependent) q=103:21 in=qual::p@103:10 routes=qual(lib@14:11->lib::Delete@17:35) def=1
+103:26-103:32  expr  'Delete' def=lib::Delete@17:35
+103:26-103:32  expr  'Delete' -> lib::Delete<lib::A>@21:18 found=lib::Delete@17:35 spec=qual::tmpl<lib::A>@101:25 routes=qual(lib@14:11->lib::Delete@17:35)
+103:26-103:32  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=qual::tmpl<lib::D>@101:25 routes=qual(lib@14:11->lib::Delete@17:35)
+105:11-105:14  nns  'lib' -> lib@14:11 in=a@105:19 routes=ord(::->lib@62:11)
+105:16-105:17  type  'A' -> lib::A@18:8 q=105:11 in=a@105:19 routes=qual(lib@14:11->lib::A@18:8)
+105:22-105:25  nns  'lib' -> lib@14:11 in=d@105:30 routes=ord(::->lib@62:11)
+105:27-105:28  type  'D' -> lib::D@20:8 q=105:22 in=d@105:30 routes=qual(lib@14:11->lib::D@20:8)
+106:3-106:7  expr  'tmpl' -> qual::tmpl<A>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(qual@100:11->qual::tmpl@101:25)
+106:8-106:9  expr  'a' -> a@105:19 in=qual::inst@105:6
+107:3-107:7  expr  'tmpl' -> qual::tmpl<D>@101:25 found=qual::tmpl@101:25 in=qual::inst@105:6 adl-ns=lib@14:11 adl-cls=lib::D@20:8 adl-bring=lib@14:11<-lib::D@20:8 routes=ord(qual@100:11->qual::tmpl@101:25)
+107:8-107:9  expr  'd' -> d@105:30 in=qual::inst@105:6
+114:41-114:42  type  'T' -> T@114:22 in=(anonymous)@114:44
+117:14-117:18  base  'Base' -> Base@113:8 in=Fin@117:8
+118:31-118:32  type  'T' -> T@118:19 in=p@118:34
+118:39-118:42  nns  'lib' -> lib@14:11 in=Fin::run@118:27 routes=ord(::->lib@62:11)
+118:44-118:49  expr  'Apply' -> (dependent) q=118:39 in=Fin::run@118:27 routes=qual(lib@14:11->lib::Apply@16:25) def=1
+118:44-118:49  expr  'Apply' def=lib::Apply@16:25
+118:44-118:49  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=Fin::run<lib::A>@118:27 routes=qual(lib@14:11->lib::Apply@16:25)
+118:50-118:51  expr  'p' -> p@118:34 in=Fin::run@118:27
+118:53-118:56  expr  'bsf' -> (dependent) in=Fin::run@118:27 def=1
+118:53-118:56  expr  'bsf' def=Base::bsf@114:37
+118:53-118:56  expr  'bsf' -> Base::bsf<lib::A>@114:37 found=Base::bsf@114:37 spec=Fin::run<lib::A>@118:27 routes=none
+120:37-120:41  base  'Base' -> Base@113:8 in=DepBase@120:27
+120:43-120:44  base  'X' -> X@120:17 in=DepBase@120:27
+121:31-121:32  type  'T' -> T@121:19 in=p@121:34
+121:39-121:42  nns  'lib' -> lib@14:11 in=DepBase::run@121:27 routes=ord(::->lib@62:11)
+121:44-121:49  expr  'Apply' -> (dependent) q=121:39 in=DepBase::run@121:27 routes=qual(lib@14:11->lib::Apply@16:25) def=1
+121:44-121:49  expr  'Apply' def=lib::Apply@16:25
+121:44-121:49  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=DepBase<Empty>::run<lib::A>@121:27 routes=qual(lib@14:11->lib::Apply@16:25)
+121:50-121:51  expr  'p' -> p@121:34 in=DepBase::run@121:27
+121:53-121:56  expr  'bsf' -> (dependent) in=DepBase::run@121:27 def=1+base
+121:53-121:56  expr  'bsf' def=Base::bsf@114:37
+121:53-121:56  expr  'bsf' -> Base::bsf<lib::A>@114:37 found=Base::bsf@114:37 spec=DepBase<Empty>::run<lib::A>@121:27 routes=incomplete
+123:14-123:17  nns  'lib' -> lib@14:11 in=a@123:22 routes=ord(::->lib@62:11)
+123:19-123:20  type  'A' -> lib::A@18:8 q=123:14 in=a@123:22 routes=qual(lib@14:11->lib::A@18:8)
+124:3-124:6  type  'Fin' -> Fin@117:8 in=f@124:7
+125:3-125:4  expr  'f' -> f@124:7 in=members@123:6
+125:5-125:8  member  'run' -> Fin::run<A>@118:27 found=Fin::run@118:27 in=members@123:6
+125:9-125:10  expr  'a' -> a@123:22 in=members@123:6
+126:11-126:16  type  'Empty' -> Empty@116:8 in=d@126:18
+126:3-126:10  template  'DepBase' -> DepBase@120:27 in=d@126:18
+127:3-127:4  expr  'd' -> d@126:18 in=members@123:6
+127:5-127:8  member  'run' -> DepBase<Empty>::run<A>@121:27 found=DepBase<Empty>::run@121:27 in=members@123:6
+127:9-127:10  expr  'a' -> a@123:22 in=members@123:6
+token-less  17:50  operator-delete -> operator delete@? in=lib::Delete@17:35 spec=lib::Delete<lib::D>@17:35 how=qualified
+token-less  17:50  destructor -> lib::D::~D@20:8 in=lib::Delete@17:35 spec=lib::Delete<lib::D>@17:35 how=member

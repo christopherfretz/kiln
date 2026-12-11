@@ -45,6 +45,41 @@ impl Substituter<'_, '_, '_> {
         deps.intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK | ExprDeps::LOCAL)
     }
 
+    /// Whether `e` (possibly parenthesized and under `&`) is a non-dependent
+    /// overload set whose written name the pattern recorded `DEPENDENT`: a
+    /// set resolved only by its use against a dependent target (an argument
+    /// of a dependent call, an initializer, cast or return of a dependent
+    /// type, a non-type template argument for a dependent parameter;
+    /// [over.over], [temp.deduct.funcaddr]). Recording written references,
+    /// such a set is formed again per specialization rather than shared, so
+    /// the use resolving it records its `SpecRef`/`SubstRef` row with the
+    /// pattern lookup's routes (spec/ast.md §18.9.4, §18.16.1, WP-5109).
+    pub(super) fn rebuilds_written_overload_set(&self, e: ExprId) -> bool {
+        use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT};
+        let refs = &self.sema.ast.written_refs;
+        if !refs.has_pattern_nodes() {
+            return false;
+        }
+        let x = self.sema.addr_operand(e);
+        let ex = &self.sema.ast.exprs;
+        ex.get(x).kind() == ExprKind::UnresolvedLookupExpr
+            && !self.needs_rebuild(x)
+            && refs
+                .pattern_entry(PatternNode::Expr(x))
+                .is_some_and(|w| refs.get(w).flags & REF_DEPENDENT != 0)
+    }
+
+    /// A copy of the non-dependent overload set `c` (see
+    /// [`Self::rebuilds_written_overload_set`]): the same declarations,
+    /// qualifier, explicit arguments and lookup provenance.
+    fn clone_written_overload_set(&mut self, c: ExprId, n: &ExprNode) -> ExprId {
+        let name = self.sema.ast.unresolved_name(c);
+        let decls = self.sema.ast.unresolved_decls(c);
+        let nns = self.sema.ast.templates.expr_nns.get(c).copied();
+        let targs = self.sema.ast.templates.expr_targs.get(c).copied();
+        self.rebuild_unresolved_lookup(c, name, &decls, n.aux() != 0, nns, targs, n.loc())
+    }
+
     /// Substitutes into the unevaluated operand `e` of `sizeof`,
     /// `alignof`, `noexcept` or an expression trait ([expr.context]/1):
     /// rebuilt inside an unevaluated context, as the parser builds it, so
@@ -172,6 +207,7 @@ impl Substituter<'_, '_, '_> {
         if !self.needs_rebuild(e)
             && self.sema.member_overload_operand(e).is_none()
             && !self.dealiased_in_expansion(e)
+            && !self.rebuilds_written_overload_set(e)
         {
             if self.lambda_bodies > 0 {
                 self.note_shared_captures(e);
@@ -948,6 +984,9 @@ impl Substituter<'_, '_, '_> {
                 // parameter (P2841R7).
                 let p = self.sema.var_ttp_ref(e).ok_or(SubstFail)?;
                 self.ttp_template_id(e, p, loc).unwrap_or(Err(SubstFail))
+            }
+            ExprKind::UnresolvedLookupExpr if self.rebuilds_written_overload_set(e) => {
+                Ok(self.clone_written_overload_set(e, &n))
             }
             ExprKind::UnresolvedLookupExpr => {
                 let addr = std::mem::take(&mut self.sema.address_operand);

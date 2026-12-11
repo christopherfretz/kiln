@@ -9453,7 +9453,21 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (`act_on_call`, `written_spec_call_dependent`), recording
   `SUBST_DEPENDENT` when the parked outcome carries a key scope
   (§18.14.2, WP-4672), and so does a set that is not called (WP-3584). A
-  rebuild that fails reports per §18.9.3.
+  rebuild that fails reports per §18.9.3. A non-dependent overload set
+  whose written name the pattern recorded `DEPENDENT` because only its
+  use against a dependent target resolves it (an unqualified or
+  qualified function template name without explicit arguments, or an
+  overloaded function name, possibly under parentheses or `&`, passed to
+  a dependent call, initializing or cast to a dependent pointer type,
+  returned as one, or written as a non-type template argument for a
+  dependent parameter; [over.over], [temp.deduct.funcaddr],
+  [temp.deduct.call]/6) is not shared with the pattern while recording:
+  `Substituter::expr` and `Substituter::args` (a written template
+  argument list; a template parameter's default keeps its own rule,
+  §18.16.1) form it again for each specialization (the same
+  declarations, qualifier, explicit arguments and found declarations), so
+  the use that resolves it records the row as for any rebuilt set
+  (WP-5109). Recording off, the set is shared as before.
 - **Qualifiers.** After a qualified name's row, the dependent
   components of the entry's qualifier chain are paired from the right
   with the substituted nested-name-specifier's components, and each
@@ -15857,7 +15871,15 @@ its original lookup's provenance through early single-specialization
 resolution and through `[over.over]/1` retargeting (both at parse time and
 on `SpecRef`/`SubstRef` rows during template instantiation, WP-4964,
 WP-5027; tests: `tests/conformance/written_refs/template-id-value-routes.cpp`,
-`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). Multi-template
+`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). A function
+template (with or without explicit specializations) or an overloaded function
+named as a value without explicit arguments, or with explicit arguments that
+deduce the rest from a call argument's parameter, carries the same ordinary or
+qualified routes; inside a template body, when only a dependent target
+resolves the name, each specialization's `SpecRef`/`SubstRef` row names the
+selected function (an explicit specialization included) with the pattern
+lookup's routes (§18.9.4, WP-5109; test:
+`tests/conformance/written_refs/template-name-value-routes.cpp`). Multi-template
 function template-ids in NTTP default arguments stay `UnresolvedLookupExpr`
 ([temp.param]/13, [over.over]/1; WP-5035): a non-dependent default's entry
 remains `DEPENDENT` with its definition set (`def=N`, `RouteState::NotInScope`)
@@ -15873,7 +15895,10 @@ routes cannot be proved complete, the set stays fail-closed
 inside a template body whose target type remains dependent and may
 retarget to a different template across instantiations, an unqualified
 member template exposed to a dependent base, and template-ids without
-original lookup provenance (such as typo-corrected names).
+original lookup provenance (such as typo-corrected names). A member
+template named as a value in a class template with a dependent base beside
+the base declaring it stays `Incomplete` on each specialization's row
+(WP-5109).
 
 **Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
