@@ -189,6 +189,9 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<DeclId, ()> {
         let extent = self.begin_extent(tmpl);
+        if extent {
+            self.note_var_template_bit(tmpl);
+        }
         let mut created = None;
         let result = self.instantiate_var_spec_decl_extent(
             tmpl,

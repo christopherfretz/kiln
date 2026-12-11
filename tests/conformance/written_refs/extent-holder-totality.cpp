@@ -16,8 +16,8 @@
 // - Rule P: a key reads the definition-time bit of the pattern it
 //   substitutes when it opens (section 5).
 // - Rule B: a reader of a class's completion reads its base-specifier
-//   choice (section 6). Section 7 pins a shape owned elsewhere (a
-//   namespace-scope template's definition-time read).
+//   choice (section 6). Section 7: a namespace-scope template's head read.
+// - Head reads: what a template's head reads is its pattern's (section 9).
 // The tests read the consumer verdict (`cert=` in the dump): a flip shape is
 // not certified in either world, its clean twin is.
 //@ std: c++20
@@ -623,9 +623,9 @@ using i1ac = SI1C<long>::rd<char>;
 using i1bc = IA<SNC<long>>;
 using i1cc = ICv<SNC<long>>;
 
-// 7. A namespace-scope template's definition-time read (no pattern bit for
-//    a template declared at namespace scope yet): a default template
-//    argument naming a non-dependent member of a class whose choice missed.
+// 7. A namespace-scope template's definition-time read: a default template
+//    argument naming a non-dependent member of a class whose choice missed
+//    is read by the class template's extent (its head's reads, section 9).
 template <class U, int N = SN<long>::v> struct In3 { static constexpr int value = N; };
 template <class U> using G3 = IC<int, In3<U>::value>;
 using f9da = G3<char>;
@@ -657,3 +657,69 @@ using ag1c = KAg<Agc<long>>;
 using ag2c = KAg<AgMc<long>>;
 static_assert(KAgg<Agc<long>> || true);
 static_assert(KAgg<AgMc<long>> || true);
+
+// 9. Head reads: what a template's head reads (a default template argument
+//    found through a chosen base) and what a variable template's initializer
+//    reads are its pattern's, read by every key that substitutes it (rule P)
+//    and by every lookup that finds it (rule M): a member class template of
+//    a non-template class with a type and a non-type default, the same
+//    member of a class template's instantiation, a member function
+//    template's default seen through `decltype`, and a member variable
+//    template's initializer. `NH2b` reads the same name in the body.
+struct NH2 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH2b : SN<long> { template <class U> struct In { using mine = type; }; };
+struct NH6 : SN<long> { template <class U, int V = v> struct In { static constexpr int val = V; }; };
+struct NH3 : SN<long> { template <class U, class V = type> static V f(U); };
+template <class T> struct TH4 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH5 : SN<long> { template <class U> static constexpr int w = v; };
+template <class U> using H2 = GetMine<typename NH2::template In<U>>;
+template <class U> using H2b = GetMine<typename NH2b::template In<U>>;
+template <class U> using H6 = IC<int, NH6::template In<U>::val>;
+template <class U> using H3 = decltype(NH3::f(dv<U>()));
+template <class U> using H4 = GetMine<typename TH4<int>::template In<U>>;
+template <class U> using H5 = IC<int, NH5::w<U>>;
+using h2 = H2<char>;
+using h2b = H2b<char>;
+using h6 = H6<char>;
+using h3 = H3<char>;
+using h4 = H4<char>;
+using h5 = H5<char>;
+struct NH2C : SNC<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH6C : SNC<long> { template <class U, int V = v> struct In { static constexpr int val = V; }; };
+struct NH3C : SNC<long> { template <class U, class V = type> static V f(U); };
+template <class T> struct TH4C : SNC<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH5C : SNC<long> { template <class U> static constexpr int w = v; };
+template <class U> using H2C = GetMine<typename NH2C::template In<U>>;
+template <class U> using H6C = IC<int, NH6C::template In<U>::val>;
+template <class U> using H3C = decltype(NH3C::f(dv<U>()));
+template <class U> using H4C = GetMine<typename TH4C<int>::template In<U>>;
+template <class U> using H5C = IC<int, NH5C::w<U>>;
+using h2c = H2C<char>;
+using h6c = H6C<char>;
+using h3c = H3C<char>;
+using h4c = H4C<char>;
+using h5c = H5C<char>;
+// 9b. The same at namespace scope: an alias template's aliased type, a
+//     variable template's initializer (its specialization reads the bit,
+//     also when a use at namespace scope formed it first) and a function
+//     template's default template argument.
+template <class U> using HA = typename Pick<sizeof(U) == 1, SN<long>::type, int>::type;
+template <class U> constexpr int hv = SN<long>::v;
+constexpr int hvpre = hv<long>;
+template <class U> using HV = IC<int, hv<U>>;
+template <class U, class V = SN<long>::type> V hf(U);
+template <class U> using HF = decltype(hf(dv<U>()));
+using ha = HA<char>;
+using hvl = HV<long>;
+using hvc = HV<char>;
+using hfc = HF<char>;
+template <class U> using HAC = typename Pick<sizeof(U) == 1, SNC<long>::type, int>::type;
+template <class U> constexpr int hvC = SNC<long>::v;
+constexpr int hvpreC = hvC<long>;
+template <class U> using HVC = IC<int, hvC<U>>;
+template <class U, class V = SNC<long>::type> V hfC(U);
+template <class U> using HFC = decltype(hfC(dv<U>()));
+using hac = HAC<char>;
+using hvlc = HVC<long>;
+using hvcc = HVC<char>;
+using hfcc = HFC<char>;

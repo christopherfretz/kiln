@@ -94,6 +94,9 @@
 74:48-74:52  type  'mine' -> (dependent) q=74:45 in=GetMine@74:26 dep-lookup=type-member
 74:48-74:52  type  'mine' -> NC::mine@255:9 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> NCC::mine@271:9 spec=GetMine@74:26
+74:48-74:52  type  'mine' -> NH2::In<char>::mine@669:78 spec=GetMine@74:26
+74:48-74:52  type  'mine' -> NH2C::In<char>::mine@687:80 spec=GetMine@74:26
+74:48-74:52  type  'mine' -> NH2b::In<char>::mine@670:63 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> NM<long>::In<int>::mine@432:11 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> NMC<long>::In<int>::mine@440:11 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> SB2<long>::mine@292:9 spec=GetMine@74:26
@@ -118,8 +121,13 @@
 74:48-74:52  type  'mine' -> SFqC<long>::mine@134:9 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> SU9<long>::mine@235:9 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> SU9C<long>::mine@245:9 spec=GetMine@74:26
+74:48-74:52  type  'mine' -> TH4<int>::In<char>::mine@673:97 spec=GetMine@74:26
+74:48-74:52  type  'mine' -> TH4C<int>::In<char>::mine@690:99 spec=GetMine@74:26
 74:48-74:52  type  'mine' -> NC::mine@255:9 key=alias:GetMine@74:26<NC>
 74:48-74:52  type  'mine' -> NCC::mine@271:9 key=alias:GetMine@74:26<NCC>
+74:48-74:52  type  'mine' -> NH2::In<char>::mine@669:78 key=alias:GetMine@74:26<NH2::In<char, Other>>
+74:48-74:52  type  'mine' -> NH2C::In<char>::mine@687:80 key=alias:GetMine@74:26<NH2C::In<char, Meta>>
+74:48-74:52  type  'mine' -> NH2b::In<char>::mine@670:63 key=alias:GetMine@74:26<NH2b::In<char>>
 74:48-74:52  type  'mine' -> NM<long>::In<int>::mine@432:11 key=alias:GetMine@74:26<NM<long>::In<int>>
 74:48-74:52  type  'mine' -> NMC<long>::In<int>::mine@440:11 key=alias:GetMine@74:26<NMC<long>::In<int>>
 74:48-74:52  type  'mine' -> SB2<long>::mine@292:9 key=alias:GetMine@74:26<SB2<long>>
@@ -144,6 +152,8 @@
 74:48-74:52  type  'mine' -> SFqC<long>::mine@134:9 key=alias:GetMine@74:26<SFqC<long>>
 74:48-74:52  type  'mine' -> SU9<long>::mine@235:9 key=alias:GetMine@74:26<SU9<long>>
 74:48-74:52  type  'mine' -> SU9C<long>::mine@245:9 key=alias:GetMine@74:26<SU9C<long>>
+74:48-74:52  type  'mine' -> TH4<int>::In<char>::mine@673:97 key=alias:GetMine@74:26<TH4<int>::In<char, Other>>
+74:48-74:52  type  'mine' -> TH4C<int>::In<char>::mine@690:99 key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>>
 76:20-76:24  spec-target  'EnIf' -> EnIf@75:26 in=EnIf@76:20
 86:24-86:28  type  'Meta' -> Meta@30:8 in=MQ::qv@86:19
 88:12-88:17  type  'Other' -> Other@31:8 in=qv@88:7
@@ -1366,6 +1376,171 @@
 658:15-658:19  concept  'KAgg' -> KAgg@646:28 in=static_assert@658:1
 659:20-659:24  template  'AgMc' -> AgMc@655:27 in=static_assert@659:1
 659:15-659:19  concept  'KAgg' -> KAgg@646:28 in=static_assert@659:1
+669:14-669:16  base  'SN' -> SN@70:27 in=NH2@669:8
+669:54-669:58  type  'type' -> OB::type@66:9 in=NH2::In@669:67
+669:85-669:86  type  'V' -> V@669:50 in=NH2::In::mine@669:78
+670:15-670:17  base  'SN' -> SN@70:27 in=NH2b@670:8
+670:70-670:74  type  'type' -> OB::type@66:9 in=NH2b::In::mine@670:63
+671:14-671:16  base  'SN' -> SN@70:27 in=NH6@671:8
+671:52-671:53  expr  'v' -> OB::v@67:24 in=NH6::In@671:62
+671:94-671:95  expr  'V' -> V@671:48 in=NH6::In::val@671:88
+672:14-672:16  base  'SN' -> SN@70:27 in=NH3@672:8
+672:54-672:58  type  'type' -> OB::type@66:9 in=NH3::f@672:69
+672:67-672:68  type  'V' -> V@672:50 in=NH3::f@672:69
+672:71-672:72  type  'U' -> U@672:41 in=(anonymous)@672:72
+673:33-673:35  base  'SN' -> SN@70:27 in=TH4@673:27
+673:73-673:77  type  'type' -> OB::type@66:9 in=TH4::In@673:86
+673:104-673:105  type  'V' -> V@673:69 in=TH4::In::mine@673:97
+674:14-674:16  base  'SN' -> SN@70:27 in=NH5@674:8
+674:69-674:70  expr  'v' -> OB::v@67:24 in=NH5::w@674:65
+675:48-675:51  nns  'NH2' -> NH2@669:8 in=H2@675:26
+675:65-675:66  type  'U' -> U@675:17 in=H2@675:26
+675:62-675:64  template  'In' -> NH2::In@669:67 q=675:48 in=H2@675:26
+675:31-675:38  template  'GetMine' -> GetMine@74:26 in=H2@675:26
+676:49-676:53  nns  'NH2b' -> NH2b@670:8 in=H2b@676:26
+676:67-676:68  type  'U' -> U@676:17 in=H2b@676:26
+676:64-676:66  template  'In' -> NH2b::In@670:52 q=676:49 in=H2b@676:26
+676:32-676:39  template  'GetMine' -> GetMine@74:26 in=H2b@676:26
+677:39-677:42  nns  'NH6' -> NH6@671:8 in=H6@677:26
+677:56-677:57  type  'U' -> U@677:17 in=H6@677:26
+677:53-677:55  nns  'In' -> NH6::In@671:62 q=677:39 in=H6@677:26
+677:60-677:63  expr  'val' -> (dependent) q=677:53 in=H6@677:26 dep-lookup=type-member
+677:60-677:63  expr  'val' -> NH6::In<char>::val@671:88 spec=H6@677:26
+677:60-677:63  expr  'val' -> NH6::In<char>::val@671:88 key=alias:H6@677:26<char>
+677:31-677:33  template  'IC' -> IC@26:32 in=H6@677:26
+678:40-678:43  nns  'NH3' -> NH3@672:8 in=H3@678:26
+678:45-678:46  expr  'f' -> (dependent) q=678:40 in=H3@678:26 def=1
+678:45-678:46  expr  'f' def=NH3::f@672:69
+678:45-678:46  expr  'f' -> NH3::f<char, Other>@672:69 found=NH3::f@672:69 spec=H3@678:26
+678:45-678:46  expr  'f' -> NH3::f<char, Other>@672:69 found=NH3::f@672:69 key=alias:H3@678:26<char>
+678:50-678:51  type  'U' -> U@678:17 in=H3@678:26
+678:47-678:49  expr  'dv' -> (dependent) in=H3@678:26 def=1+adl
+678:47-678:49  expr  'dv' def=dv@35:24
+678:47-678:49  expr  'dv' -> dv<char>@35:24 found=dv@35:24 spec=H3@678:26 adl-ns= routes=ord(::->dv@35:24)
+678:47-678:49  expr  'dv' -> dv<char>@35:24 found=dv@35:24 key=alias:H3@678:26<char> adl-ns= routes=ord(::->dv@35:24)
+679:48-679:51  nns  'TH4' -> TH4@673:27 in=H4@679:26
+679:70-679:71  type  'U' -> U@679:17 in=H4@679:26
+679:67-679:69  template  'In' -> TH4<int>::In@673:86 q=679:48 in=H4@679:26
+679:31-679:38  template  'GetMine' -> GetMine@74:26 in=H4@679:26
+680:39-680:42  nns  'NH5' -> NH5@674:8 in=H5@680:26
+680:46-680:47  type  'U' -> U@680:17 in=H5@680:26
+680:44-680:45  expr  'w' -> NH5::w@674:65 q=680:39 in=H5@680:26
+680:31-680:33  template  'IC' -> IC@26:32 in=H5@680:26
+681:12-681:14  template  'H2' -> H2@675:26 in=h2@681:7
+682:13-682:16  template  'H2b' -> H2b@676:26 in=h2b@682:7
+683:12-683:14  template  'H6' -> H6@677:26 in=h6@683:7
+684:12-684:14  template  'H3' -> H3@678:26 in=h3@684:7
+685:12-685:14  template  'H4' -> H4@679:26 in=h4@685:7
+686:12-686:14  template  'H5' -> H5@680:26 in=h5@686:7
+687:15-687:18  base  'SNC' -> SNC@71:27 in=NH2C@687:8
+687:56-687:60  type  'type' -> MB::type@59:9 in=NH2C::In@687:69
+687:87-687:88  type  'V' -> V@687:52 in=NH2C::In::mine@687:80
+688:15-688:18  base  'SNC' -> SNC@71:27 in=NH6C@688:8
+688:54-688:55  expr  'v' -> MB::v@60:24 in=NH6C::In@688:64
+688:96-688:97  expr  'V' -> V@688:50 in=NH6C::In::val@688:90
+689:15-689:18  base  'SNC' -> SNC@71:27 in=NH3C@689:8
+689:56-689:60  type  'type' -> MB::type@59:9 in=NH3C::f@689:71
+689:69-689:70  type  'V' -> V@689:52 in=NH3C::f@689:71
+689:73-689:74  type  'U' -> U@689:43 in=(anonymous)@689:74
+690:34-690:37  base  'SNC' -> SNC@71:27 in=TH4C@690:27
+690:75-690:79  type  'type' -> MB::type@59:9 in=TH4C::In@690:88
+690:106-690:107  type  'V' -> V@690:71 in=TH4C::In::mine@690:99
+691:15-691:18  base  'SNC' -> SNC@71:27 in=NH5C@691:8
+691:71-691:72  expr  'v' -> MB::v@60:24 in=NH5C::w@691:67
+692:49-692:53  nns  'NH2C' -> NH2C@687:8 in=H2C@692:26
+692:67-692:68  type  'U' -> U@692:17 in=H2C@692:26
+692:64-692:66  template  'In' -> NH2C::In@687:69 q=692:49 in=H2C@692:26
+692:32-692:39  template  'GetMine' -> GetMine@74:26 in=H2C@692:26
+693:40-693:44  nns  'NH6C' -> NH6C@688:8 in=H6C@693:26
+693:58-693:59  type  'U' -> U@693:17 in=H6C@693:26
+693:55-693:57  nns  'In' -> NH6C::In@688:64 q=693:40 in=H6C@693:26
+693:62-693:65  expr  'val' -> (dependent) q=693:55 in=H6C@693:26 dep-lookup=type-member
+693:62-693:65  expr  'val' -> NH6C::In<char>::val@688:90 spec=H6C@693:26
+693:62-693:65  expr  'val' -> NH6C::In<char>::val@688:90 key=alias:H6C@693:26<char>
+693:32-693:34  template  'IC' -> IC@26:32 in=H6C@693:26
+694:41-694:45  nns  'NH3C' -> NH3C@689:8 in=H3C@694:26
+694:47-694:48  expr  'f' -> (dependent) q=694:41 in=H3C@694:26 def=1
+694:47-694:48  expr  'f' def=NH3C::f@689:71
+694:47-694:48  expr  'f' -> NH3C::f<char, Meta>@689:71 found=NH3C::f@689:71 spec=H3C@694:26
+694:47-694:48  expr  'f' -> NH3C::f<char, Meta>@689:71 found=NH3C::f@689:71 key=alias:H3C@694:26<char>
+694:52-694:53  type  'U' -> U@694:17 in=H3C@694:26
+694:49-694:51  expr  'dv' -> (dependent) in=H3C@694:26 def=1+adl
+694:49-694:51  expr  'dv' def=dv@35:24
+694:49-694:51  expr  'dv' -> dv<char>@35:24 found=dv@35:24 spec=H3C@694:26 adl-ns= routes=ord(::->dv@35:24)
+694:49-694:51  expr  'dv' -> dv<char>@35:24 found=dv@35:24 key=alias:H3C@694:26<char> adl-ns= routes=ord(::->dv@35:24)
+695:49-695:53  nns  'TH4C' -> TH4C@690:27 in=H4C@695:26
+695:72-695:73  type  'U' -> U@695:17 in=H4C@695:26
+695:69-695:71  template  'In' -> TH4C<int>::In@690:88 q=695:49 in=H4C@695:26
+695:32-695:39  template  'GetMine' -> GetMine@74:26 in=H4C@695:26
+696:40-696:44  nns  'NH5C' -> NH5C@691:8 in=H5C@696:26
+696:48-696:49  type  'U' -> U@696:17 in=H5C@696:26
+696:46-696:47  expr  'w' -> NH5C::w@691:67 q=696:40 in=H5C@696:26
+696:32-696:34  template  'IC' -> IC@26:32 in=H5C@696:26
+697:13-697:16  template  'H2C' -> H2C@692:26 in=h2c@697:7
+698:13-698:16  template  'H6C' -> H6C@693:26 in=h6c@698:7
+699:13-699:16  template  'H3C' -> H3C@694:26 in=h3c@699:7
+700:13-700:16  template  'H4C' -> H4C@695:26 in=h4c@700:7
+701:13-701:16  template  'H5C' -> H5C@696:26 in=h5c@701:7
+706:52-706:53  type  'U' -> U@706:17 in=HA@706:26
+706:61-706:63  nns  'SN' -> SN@70:27 in=HA@706:26
+706:71-706:75  type  'type' -> OB::type@66:9 q=706:61 in=HA@706:26
+706:40-706:44  nns  'Pick' -> Pick@28:45 in=HA@706:26
+706:83-706:87  type  'type' -> (dependent) q=706:40 in=HA@706:26 dep-lookup=type-member
+706:83-706:87  type  'type' -> Pick<true, Other, int>::type@28:58 spec=HA@706:26
+706:83-706:87  type  'type' -> Pick<true, Other, int>::type@28:58 key=alias:HA@706:26<char>
+707:39-707:41  nns  'SN' -> SN@70:27 in=hv@707:34
+707:49-707:50  expr  'v' -> OB::v@67:24 q=707:39 in=hv@707:34
+708:23-708:25  expr  'hv' -> hv@707:34 found=hv@707:34 in=hvpre@708:15
+709:42-709:43  type  'U' -> U@709:17 in=HV@709:26
+709:39-709:41  expr  'hv' -> hv@707:34 in=HV@709:26
+709:31-709:33  template  'IC' -> IC@26:32 in=HV@709:26
+710:30-710:32  nns  'SN' -> SN@70:27 in=hf@710:48
+710:40-710:44  type  'type' -> OB::type@66:9 q=710:30 in=hf@710:48
+710:46-710:47  type  'V' -> V@710:26 in=hf@710:48
+710:51-710:52  type  'U' -> U@710:17 in=(anonymous)@710:52
+711:40-711:42  expr  'hf' -> (dependent) in=HF@711:26 def=1+adl
+711:40-711:42  expr  'hf' def=hf@710:48
+711:40-711:42  expr  'hf' -> hf<char, Other>@710:48 found=hf@710:48 spec=HF@711:26 adl-ns= routes=ord(::->hf@710:48)
+711:40-711:42  expr  'hf' -> hf<char, Other>@710:48 found=hf@710:48 key=alias:HF@711:26<char> adl-ns= routes=ord(::->hf@710:48)
+711:46-711:47  type  'U' -> U@711:17 in=HF@711:26
+711:43-711:45  expr  'dv' -> (dependent) in=HF@711:26 def=1+adl
+711:43-711:45  expr  'dv' def=dv@35:24
+711:43-711:45  expr  'dv' -> dv<char>@35:24 found=dv@35:24 spec=HF@711:26 adl-ns= routes=ord(::->dv@35:24)
+711:43-711:45  expr  'dv' -> dv<char>@35:24 found=dv@35:24 key=alias:HF@711:26<char> adl-ns= routes=ord(::->dv@35:24)
+712:12-712:14  template  'HA' -> HA@706:26 in=ha@712:7
+713:13-713:15  template  'HV' -> HV@709:26 in=hvl@713:7
+714:13-714:15  template  'HV' -> HV@709:26 in=hvc@714:7
+715:13-715:15  template  'HF' -> HF@711:26 in=hfc@715:7
+716:53-716:54  type  'U' -> U@716:17 in=HAC@716:26
+716:62-716:65  nns  'SNC' -> SNC@71:27 in=HAC@716:26
+716:73-716:77  type  'type' -> MB::type@59:9 q=716:62 in=HAC@716:26
+716:41-716:45  nns  'Pick' -> Pick@28:45 in=HAC@716:26
+716:85-716:89  type  'type' -> (dependent) q=716:41 in=HAC@716:26 dep-lookup=type-member
+716:85-716:89  type  'type' -> Pick<true, Meta, int>::type@28:58 spec=HAC@716:26
+716:85-716:89  type  'type' -> Pick<true, Meta, int>::type@28:58 key=alias:HAC@716:26<char>
+717:40-717:43  nns  'SNC' -> SNC@71:27 in=hvC@717:34
+717:51-717:52  expr  'v' -> MB::v@60:24 q=717:40 in=hvC@717:34
+718:24-718:27  expr  'hvC' -> hvC@717:34 found=hvC@717:34 in=hvpreC@718:15
+719:44-719:45  type  'U' -> U@719:17 in=HVC@719:26
+719:40-719:43  expr  'hvC' -> hvC@717:34 in=HVC@719:26
+719:32-719:34  template  'IC' -> IC@26:32 in=HVC@719:26
+720:30-720:33  nns  'SNC' -> SNC@71:27 in=hfC@720:49
+720:41-720:45  type  'type' -> MB::type@59:9 q=720:30 in=hfC@720:49
+720:47-720:48  type  'V' -> V@720:26 in=hfC@720:49
+720:53-720:54  type  'U' -> U@720:17 in=(anonymous)@720:54
+721:41-721:44  expr  'hfC' -> (dependent) in=HFC@721:26 def=1+adl
+721:41-721:44  expr  'hfC' def=hfC@720:49
+721:41-721:44  expr  'hfC' -> hfC<char, Meta>@720:49 found=hfC@720:49 spec=HFC@721:26 adl-ns= routes=ord(::->hfC@720:49)
+721:41-721:44  expr  'hfC' -> hfC<char, Meta>@720:49 found=hfC@720:49 key=alias:HFC@721:26<char> adl-ns= routes=ord(::->hfC@720:49)
+721:48-721:49  type  'U' -> U@721:17 in=HFC@721:26
+721:45-721:47  expr  'dv' -> (dependent) in=HFC@721:26 def=1+adl
+721:45-721:47  expr  'dv' def=dv@35:24
+721:45-721:47  expr  'dv' -> dv<char>@35:24 found=dv@35:24 spec=HFC@721:26 adl-ns= routes=ord(::->dv@35:24)
+721:45-721:47  expr  'dv' -> dv<char>@35:24 found=dv@35:24 key=alias:HFC@721:26<char> adl-ns= routes=ord(::->dv@35:24)
+722:13-722:16  template  'HAC' -> HAC@716:26 in=hac@722:7
+723:14-723:17  template  'HVC' -> HVC@719:26 in=hvlc@723:7
+724:14-724:17  template  'HVC' -> HVC@719:26 in=hvcc@724:7
+725:14-725:17  template  'HFC' -> HFC@721:26 in=hfcc@725:7
 keys  key=alias:AV@183:26<SN<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:AV@183:26<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
 keys  key=alias:AV@183:26<SN<long>> place=written:template@187:14
@@ -1388,9 +1563,10 @@ keys  key=alias:CO@210:26<SNC<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:CO@210:26<SNC<long>> delegation=sat:COne@209:28<SNC<long>>
 keys  key=alias:CO@210:26<SNC<long>> place=written:template@223:15
 keys  key=alias:CO@210:26<SNC<long>> root[0]=IC<bool, COne<SNC<long>>>
-keys  key=alias:G3@630:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:G3@630:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:G3@630:26<char> place=written:template@631:14
 keys  key=alias:G3@630:26<char> root[0]=IC<int, In3<char>::value>
+keys  key=alias:G3@630:26<char> unaccounted-misses=1
 keys  key=alias:G3C@633:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:G3C@633:26<char> place=written:template@634:15
 keys  key=alias:G3C@633:26<char> root[0]=IC<int, In3C<char>::value>
@@ -1421,6 +1597,17 @@ keys  key=alias:GetMine@74:26<NC> unaccounted-misses=1
 keys  key=alias:GetMine@74:26<NCC> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<NCC> place=written:template@275:14
 keys  key=alias:GetMine@74:26<NCC> root[0]=typename NCC::mine
+keys  key=alias:GetMine@74:26<NH2::In<char, Other>> rows=1 unaccounted=1 cert=0
+keys  key=alias:GetMine@74:26<NH2::In<char, Other>> place=subst:alias:H2@675:26<char>
+keys  key=alias:GetMine@74:26<NH2::In<char, Other>> root[0]=typename NH2::In<char>::mine
+keys  key=alias:GetMine@74:26<NH2::In<char, Other>> unaccounted-misses=1
+keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> place=subst:alias:H2C@692:26<char>
+keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> root[0]=typename NH2C::In<char>::mine
+keys  key=alias:GetMine@74:26<NH2b::In<char>> rows=1 unaccounted=1 cert=0
+keys  key=alias:GetMine@74:26<NH2b::In<char>> place=subst:alias:H2b@676:26<char>
+keys  key=alias:GetMine@74:26<NH2b::In<char>> root[0]=typename NH2b::In<char>::mine
+keys  key=alias:GetMine@74:26<NH2b::In<char>> unaccounted-misses=1
 keys  key=alias:GetMine@74:26<NM<long>::In<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:GetMine@74:26<NM<long>::In<int>> place=written:template@437:13
 keys  key=alias:GetMine@74:26<NM<long>::In<int>> root[0]=typename NM<long>::In<int>::mine
@@ -1510,6 +1697,13 @@ keys  key=alias:GetMine@74:26<SU9<long>> unaccounted-misses=1
 keys  key=alias:GetMine@74:26<SU9C<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<SU9C<long>> place=written:template@250:15
 keys  key=alias:GetMine@74:26<SU9C<long>> root[0]=typename SU9C<long>::mine
+keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> rows=1 unaccounted=1 cert=0
+keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> place=subst:alias:H4@679:26<char>
+keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> root[0]=typename TH4<int>::In<char>::mine
+keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> unaccounted-misses=1
+keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> place=subst:alias:H4C@695:26<char>
+keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> root[0]=typename TH4C<int>::In<char>::mine
 keys  key=alias:GetMq@94:26<TQ<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:GetMq@94:26<TQ<int>> place=written:template@99:13
 keys  key=alias:GetMq@94:26<TQ<int>> root[0]=typename TQ<int>::mq
@@ -1527,6 +1721,76 @@ keys  key=alias:GetQ@148:26<SQ<long>> unaccounted-misses=1
 keys  key=alias:GetQ@148:26<SQC<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetQ@148:26<SQC<long>> place=written:template@158:14
 keys  key=alias:GetQ@148:26<SQC<long>> root[0]=typename SQC<long>::type
+keys  key=alias:H2@675:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:H2@675:26<char> delegation=alias:GetMine@74:26<NH2::In<char, Other>>
+keys  key=alias:H2@675:26<char> place=written:template@681:12
+keys  key=alias:H2@675:26<char> root[0]=GetMine<typename NH2::template In<char>>
+keys  key=alias:H2C@692:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:H2C@692:26<char> delegation=alias:GetMine@74:26<NH2C::In<char, Meta>>
+keys  key=alias:H2C@692:26<char> place=written:template@697:13
+keys  key=alias:H2C@692:26<char> root[0]=GetMine<typename NH2C::template In<char>>
+keys  key=alias:H2b@676:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:H2b@676:26<char> delegation=alias:GetMine@74:26<NH2b::In<char>>
+keys  key=alias:H2b@676:26<char> place=written:template@682:13
+keys  key=alias:H2b@676:26<char> root[0]=GetMine<typename NH2b::template In<char>>
+keys  key=alias:H3@678:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:H3@678:26<char> place=written:template@684:12
+keys  key=alias:H3@678:26<char> root[0]=decltype(NH3::f(dv<char>()))
+keys  key=alias:H3@678:26<char> unaccounted-misses=1
+keys  key=alias:H3C@694:26<char> rows=2 unaccounted=0 cert=1
+keys  key=alias:H3C@694:26<char> place=written:template@699:13
+keys  key=alias:H3C@694:26<char> root[0]=decltype(NH3C::f(dv<char>()))
+keys  key=alias:H4@679:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:H4@679:26<char> delegation=alias:GetMine@74:26<TH4<int>::In<char, Other>>
+keys  key=alias:H4@679:26<char> place=written:template@685:12
+keys  key=alias:H4@679:26<char> root[0]=GetMine<typename TH4<int>::template In<char>>
+keys  key=alias:H4@679:26<char> unaccounted-misses=1
+keys  key=alias:H4C@695:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:H4C@695:26<char> delegation=alias:GetMine@74:26<TH4C<int>::In<char, Meta>>
+keys  key=alias:H4C@695:26<char> place=written:template@700:13
+keys  key=alias:H4C@695:26<char> root[0]=GetMine<typename TH4C<int>::template In<char>>
+keys  key=alias:H5@680:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:H5@680:26<char> place=written:template@686:12
+keys  key=alias:H5@680:26<char> root[0]=IC<int, NH5::w>
+keys  key=alias:H5@680:26<char> unaccounted-misses=1
+keys  key=alias:H5C@696:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:H5C@696:26<char> place=written:template@701:13
+keys  key=alias:H5C@696:26<char> root[0]=IC<int, NH5C::w>
+keys  key=alias:H6@677:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:H6@677:26<char> place=written:template@683:12
+keys  key=alias:H6@677:26<char> root[0]=IC<int, NH6::template In<char>::val>
+keys  key=alias:H6@677:26<char> unaccounted-misses=1
+keys  key=alias:H6C@693:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:H6C@693:26<char> place=written:template@698:13
+keys  key=alias:H6C@693:26<char> root[0]=IC<int, NH6C::template In<char>::val>
+keys  key=alias:HA@706:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:HA@706:26<char> place=written:template@712:12
+keys  key=alias:HA@706:26<char> root[0]=typename Pick<sizeof(char) == 1, SN<long>::type, int>::type
+keys  key=alias:HA@706:26<char> unaccounted-misses=1
+keys  key=alias:HAC@716:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:HAC@716:26<char> place=written:template@722:13
+keys  key=alias:HAC@716:26<char> root[0]=typename Pick<sizeof(char) == 1, SNC<long>::type, int>::type
+keys  key=alias:HF@711:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:HF@711:26<char> place=written:template@715:13
+keys  key=alias:HF@711:26<char> root[0]=decltype(hf(dv<char>()))
+keys  key=alias:HF@711:26<char> unaccounted-misses=1
+keys  key=alias:HFC@721:26<char> rows=2 unaccounted=0 cert=1
+keys  key=alias:HFC@721:26<char> place=written:template@725:14
+keys  key=alias:HFC@721:26<char> root[0]=decltype(hfC(dv<char>()))
+keys  key=alias:HV@709:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:HV@709:26<char> place=written:template@714:13
+keys  key=alias:HV@709:26<char> root[0]=IC<int, hv>
+keys  key=alias:HV@709:26<char> unaccounted-misses=1
+keys  key=alias:HV@709:26<long> rows=0 unaccounted=1 cert=0
+keys  key=alias:HV@709:26<long> place=written:template@713:13
+keys  key=alias:HV@709:26<long> root[0]=IC<int, hv>
+keys  key=alias:HV@709:26<long> unaccounted-misses=1
+keys  key=alias:HVC@719:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:HVC@719:26<char> place=written:template@724:14
+keys  key=alias:HVC@719:26<char> root[0]=IC<int, hvC>
+keys  key=alias:HVC@719:26<long> rows=0 unaccounted=0 cert=1
+keys  key=alias:HVC@719:26<long> place=written:template@723:14
+keys  key=alias:HVC@719:26<long> root[0]=IC<int, hvC>
 keys  key=alias:IA@603:26<SN<long>> rows=2 unaccounted=1 cert=0
 keys  key=alias:IA@603:26<SN<long>> place=written:template@610:13
 keys  key=alias:IA@603:26<SN<long>> root[0]=decltype(adlf(dv<SN<long> &>()))
@@ -2228,3 +2492,5 @@ token-less  613:70  builtin-conversion -> (builtin) in=SC3aC@612:27 spec=SC3aC<l
 token-less  613:92  builtin-conversion -> (builtin) in=SC3aC@612:27 spec=SC3aC<long>@612:27 how=builtin
 token-less  616:51  builtin-conversion -> (builtin) in=SI1C::rd@616:28 how=builtin
 token-less  616:68  builtin-conversion -> (builtin) in=SI1C@615:27 spec=SI1C<long>@615:27 how=builtin
+token-less  706:58  builtin-conversion -> (builtin) in=HA@706:26 how=builtin
+token-less  716:59  builtin-conversion -> (builtin) in=HAC@716:26 how=builtin

@@ -37753,13 +37753,16 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
 /// base query, WP-5058).
 const WP5055_DECL_GAPS: [&str; 4] =
     ["alias:AdlG<Tg>", "alias:Ret<UG>", "alias:A58<Hold>", "alias:A58b<Hold>"];
-/// r3 known gaps: an out-of-line placeholder member and a namespace-scope
-/// alias template (namespace-scope declarations).
-const WP5055_DECL_GAPS_R3: [&str; 2] = ["alias:Ret<DS>", "alias:NG<int>"];
+/// r3 known gap: an out-of-line placeholder member (a namespace-scope
+/// declaration).
+const WP5055_DECL_GAPS_R3: [&str; 1] = ["alias:Ret<DS>"];
 /// Former r3 gaps that charge: a class template's non-dependent member alias
-/// template and member typedef (its pattern's declaration extent) and a
-/// member alias template of an implicit instantiation (its own bit).
-const WP5068_DECL_CHARGED: [&str; 3] = ["alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>"];
+/// template and member typedef (its pattern's declaration extent), a member
+/// alias template of an implicit instantiation (its own bit) and a
+/// namespace-scope alias template (its declaration's reads are its
+/// pattern's, as its head's are, WP-5068 round 5).
+const WP5068_DECL_CHARGED: [&str; 4] =
+    ["alias:mtq<int>", "alias:MemT<MX<int>>", "alias:mdty<int>", "alias:NG<int>"];
 
 /// The account of the key over the namespace-scope lambda's closure type
 /// (a known gap), whose label spells the closure.
@@ -38146,7 +38149,7 @@ fn wp5068_key_lines(dump: &str) -> std::collections::BTreeMap<String, String> {
 /// WP-5068 round 4: keys of `extent-holder-totality.cpp` whose value flips
 /// with `W`'s `noexcept` (rules L, K, M, P and O): not certified in either
 /// world. `{exp}` is the world's chosen type.
-const WP5068_HOLDER_FLIP: [&str; 77] = [
+const WP5068_HOLDER_FLIP: [&str; 88] = [
     "alias:TQ<int>::rd<char>",
     "alias:GetMq<TQ<int>>",
     "alias:N1::rd<char>",
@@ -38217,6 +38220,17 @@ const WP5068_HOLDER_FLIP: [&str; 77] = [
     "alias:KAg<AgM<long>>",
     "alias:NIn<long>",
     "alias:NOut<long>",
+    "alias:G3<char>",
+    "alias:H2<char>",
+    "alias:H2b<char>",
+    "alias:H6<char>",
+    "alias:H3<char>",
+    "alias:H4<char>",
+    "alias:H5<char>",
+    "alias:HA<char>",
+    "alias:HV<long>",
+    "alias:HV<char>",
+    "alias:HF<char>",
     "alias:SC3a<long>::rd<char>",
     "alias:NA<SN<long>>",
     "alias:NB<SN<long>>",
@@ -38228,7 +38242,7 @@ const WP5068_HOLDER_FLIP: [&str; 77] = [
 
 /// WP-5068 round 4: the clean twins of [`WP5068_HOLDER_FLIP`]: certified in
 /// both worlds.
-const WP5068_HOLDER_CLEAN: [&str; 70] = [
+const WP5068_HOLDER_CLEAN: [&str; 79] = [
     "alias:TQC<int>::rd<char>",
     "alias:GetMq<TQC<int>>",
     "alias:N1C::rd<char>",
@@ -38299,15 +38313,16 @@ const WP5068_HOLDER_CLEAN: [&str; 70] = [
     "alias:G3C<char>",
     "alias:NInC<long>",
     "alias:NOutC<long>",
+    "alias:H2C<char>",
+    "alias:H6C<char>",
+    "alias:H3C<char>",
+    "alias:H4C<char>",
+    "alias:H5C<char>",
+    "alias:HAC<char>",
+    "alias:HVC<long>",
+    "alias:HVC<char>",
+    "alias:HFC<char>",
 ];
-
-/// WP-5068 round 4: a namespace-scope template's definition-time read: the
-/// namespace-scope declaration extents are later work, so it stays
-/// certified (pinned, open). The base readers without a member lookup (a
-/// conversion, `__is_base_of`/`__is_convertible`, ADL through an associated
-/// base's friend, an inherited conversion function) are charged by rule B
-/// (WP-5074) and are in [`WP5068_HOLDER_FLIP`].
-const WP5068_HOLDER_OPEN: [&str; 1] = ["alias:G3<char>"];
 
 const WP5068_HOLDER_ASSERTS: &str = r"// flip
 static_assert(__is_same(f8a::type, {exp}));
@@ -38447,6 +38462,22 @@ static_assert(ag1c::value == true);
 static_assert(ag2c::value == true);
 static_assert(__is_same(n1, {exp}));
 static_assert(__is_same(n1c, Meta));
+// head reads (section 9)
+static_assert(__is_same(h2, {exp}));
+static_assert(__is_same(h2b, {exp}));
+static_assert(h6::value == {e});
+static_assert(__is_same(h3, {exp}));
+static_assert(__is_same(h4, {exp}));
+static_assert(h5::value == {e});
+static_assert(__is_same(h2c, Meta));
+static_assert(h6c::value == 1);
+static_assert(__is_same(h3c, Meta));
+static_assert(__is_same(h4c, Meta));
+static_assert(h5c::value == 1);
+static_assert(__is_same(ha, {exp}) && __is_same(hfc, {exp}));
+static_assert(hvl::value == {e} && hvc::value == {e} && hvpre == {e});
+static_assert(__is_same(hac, Meta) && __is_same(hfcc, Meta));
+static_assert(hvlc::value == 1 && hvcc::value == 1 && hvpreC == 1);
 ";
 
 /// WP-5068 round 4 (spec/ast.md §18.14.11): holder totality. With `W`'s
@@ -38477,7 +38508,7 @@ fn wp5068_holder_totality_value_flip_twins() {
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5068_HOLDER_CLEAN.into_iter().chain(WP5068_HOLDER_OPEN) {
+            for label in WP5068_HOLDER_CLEAN {
                 assert_eq!(
                     cert(label),
                     Some(true),
@@ -38509,7 +38540,7 @@ fn wp5068_holder_totality_value_flip_twins() {
 /// WP-5068 round 4 order twins (rule O): each pair forms the same keys in
 /// two orders (a memoized result computed under the holder first, or at
 /// namespace scope first). Name, shared shape, order a, order b, asserts.
-const WP5068_ORDER_TWINS: [(&str, &str, &str, &str, &str); 6] = [
+const WP5068_ORDER_TWINS: [(&str, &str, &str, &str, &str); 7] = [
     (
         "sd2",
         r"template <class T> struct SD2 {
@@ -38702,6 +38733,57 @@ static_assert(__is_same(kac, Meta));
 static_assert(__is_same(pre, int) && __is_same(prec, int));
 ",
     ),
+    (
+        "head",
+        r"struct NH2 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH3 : SN<long> { template <class U, class V = type> static V f(U); };
+struct NH5 : SN<long> { template <class U> static constexpr int w = v; };
+struct NH2C : SNC<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH3C : SNC<long> { template <class U, class V = type> static V f(U); };
+struct NH5C : SNC<long> { template <class U> static constexpr int w = v; };
+template <class U> using H2 = GetMine<typename NH2::template In<U>>;
+template <class U> using H3 = decltype(NH3::f(dv<U>()));
+template <class U> using H5 = IC<int, NH5::w<U>>;
+template <class U> using H2C = GetMine<typename NH2C::template In<U>>;
+template <class U> using H3C = decltype(NH3C::f(dv<U>()));
+template <class U> using H5C = IC<int, NH5C::w<U>>;
+",
+        r"using h2 = H2<char>;
+using h3 = H3<char>;
+using h5 = H5<char>;
+using h2c = H2C<char>;
+using h3c = H3C<char>;
+using h5c = H5C<char>;
+using pre2 = NH2::In<char>::mine;
+using pre3 = decltype(NH3::f('a'));
+constexpr int pre5 = NH5::w<char>;
+using pre2c = NH2C::In<char>::mine;
+using pre3c = decltype(NH3C::f('a'));
+constexpr int pre5c = NH5C::w<char>;
+",
+        r"using pre2 = NH2::In<char>::mine;
+using pre3 = decltype(NH3::f('a'));
+constexpr int pre5 = NH5::w<char>;
+using pre2c = NH2C::In<char>::mine;
+using pre3c = decltype(NH3C::f('a'));
+constexpr int pre5c = NH5C::w<char>;
+using h2 = H2<char>;
+using h3 = H3<char>;
+using h5 = H5<char>;
+using h2c = H2C<char>;
+using h3c = H3C<char>;
+using h5c = H5C<char>;
+",
+        r"// flip
+static_assert(__is_same(h2, {exp}) && __is_same(pre2, {exp}));
+static_assert(__is_same(h3, {exp}) && __is_same(pre3, {exp}));
+static_assert(h5::value == {e} && pre5 == {e});
+// clean
+static_assert(__is_same(h2c, Meta) && __is_same(pre2c, Meta));
+static_assert(__is_same(h3c, Meta) && __is_same(pre3c, Meta));
+static_assert(h5c::value == 1 && pre5c == 1);
+",
+    ),
 ];
 
 /// WP-5068 round 4 (spec/ast.md §18.14.11, rule O): a holder's account is
@@ -38718,15 +38800,16 @@ fn wp5068_holder_totality_order_twins() {
     let common = "template <class T> using TA = typename TrB<T>::type;\n\
                   template <class T> using TAC = typename TrBC<T>::type;\n\
                   template <class X> using GetMine = typename X::mine;\n";
-    let flips: [(&str, &[&str]); 6] = [
+    let flips: [(&str, &[&str]); 7] = [
         ("sd2", &["alias:GetMine<SD2<long>>", "alias:SD2<long>::rd<char>"]),
         ("agw", &["alias:KAg<Agw<long>>", "alias:KAg<AgM<long>>", "base-clause:Agw<long>"]),
         ("alias", &["alias:GetMine<SU9<long>>", "alias:SU9<long>::rd<char>", "alias:TA<long>"]),
         ("sat", &["alias:GetMine<SB4<long>>", "alias:SB4<long>::rd<char>", "sat:IsM<long>"]),
         ("part", &["alias:GetMine<SXp<long>>", "alias:SXp<long>::rd<char>"]),
         ("cls", &["alias:MemT<SNk<long>>", "base-clause:SNk<long>"]),
+        ("head", &["alias:H2<char>", "alias:H3<char>", "alias:H5<char>"]),
     ];
-    let cleans: [(&str, &[&str]); 6] = [
+    let cleans: [(&str, &[&str]); 7] = [
         ("sd2", &["alias:GetMine<SD2C<long>>"]),
         ("agw", &["base-clause:Agc<long>"]),
         ("alias", &["alias:GetMine<SU9C<long>>", "alias:SU9C<long>::rd<char>", "alias:TAC<long>"]),
@@ -38735,6 +38818,7 @@ fn wp5068_holder_totality_order_twins() {
         // the clean twin of `part` is charged in both orders (round 3 too).
         ("part", &[]),
         ("cls", &["alias:MemT<SNkC<long>>", "base-clause:SNkC<long>"]),
+        ("head", &["alias:H2C<char>", "alias:H3C<char>", "alias:H5C<char>"]),
     ];
     for (name, shape, a, b, asserts) in WP5068_ORDER_TWINS {
         let flip = flips.iter().find(|f| f.0 == name).expect("flip list").1;
