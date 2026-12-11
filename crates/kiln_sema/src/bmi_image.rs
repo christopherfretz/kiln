@@ -214,7 +214,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (computed exception specifications that read an unproved part).
 /// Version 195 carries `member_extent_miss` in `refs`: the missed members
 /// of instantiated classes that have no word of their own.
-pub(crate) const IMAGE_VERSION: u32 = 195;
+/// Version 196 carries `TemplState::body_miss` in `refs`: the `constexpr`
+/// functions whose parsed body read an unproved part.
+pub(crate) const IMAGE_VERSION: u32 = 196;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

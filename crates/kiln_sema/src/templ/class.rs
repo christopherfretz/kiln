@@ -3435,7 +3435,7 @@ impl Substituter<'_, '_, '_> {
         };
         let b = sub.body(body);
         if let Some(ks) = constexpr_body_key_scope {
-            sub.sema.close_constexpr_body_scope(ks, body, b);
+            sub.sema.close_constexpr_body_scope(ks, pdef, body, b);
             sub.sema.key_scope_close_as(
                 ks,
                 true,

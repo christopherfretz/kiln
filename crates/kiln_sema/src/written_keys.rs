@@ -273,6 +273,11 @@ pub(crate) enum HolderStamp {
 /// r2 F1, made a property of the class in r3).
 const OPERAND_WALK_CAP: u32 = 16;
 
+/// The node budget of one evaluation's body closure walk (spec/ast.md
+/// §18.14.11, [`Sema::body_closure`]): the statements and expressions of
+/// the bodies it reaches, each body once. Past it the evaluation charges.
+const BODY_CLOSURE_BUDGET: usize = 4096;
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -1002,6 +1007,10 @@ pub(crate) struct KeyScopes {
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
+    /// The body extents open for the parsed definitions of `constexpr` and
+    /// `consteval` functions (spec/ast.md §18.14.11), innermost last.
+    /// Transient.
+    body_extents: Vec<Option<MemberExtent>>,
     /// The per-member extents open for the member-declarations of a class
     /// in a dependent context (spec/ast.md §18.14.11), innermost last.
     /// Transient.
@@ -5384,12 +5393,46 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Opens the body extent of the parsed definition of function `f`
+    /// when `f` is `constexpr` or `consteval` (spec/ast.md §18.14.11): a
+    /// constant evaluation that calls `f` reads its body, which is no
+    /// declaration of a class and stays outside every class extent, so
+    /// what the body reads (a specialization whose extent missed, an
+    /// unproved exception specification) is recorded on the function, in
+    /// `TemplState::body_miss`, and charged by every evaluation that calls
+    /// it ([`Self::body_closure`]). A templated function's body
+    /// records what its definition reads non-dependently, for every
+    /// specialization. The miss is also observed by the holder below (a
+    /// class extent re-opened for a placeholder member's body, an
+    /// enclosing body). Paired with [`Self::act_on_finish_body_extent`].
+    pub fn act_on_start_body_extent(&mut self, f: DeclId) {
+        let me = (self.extent_events_possible()
+            && self
+                .ast
+                .decls
+                .function(f)
+                .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None))
+        .then(|| self.begin_member_extent(f, true));
+        self.key_scopes.body_extents.push(me);
+    }
+
+    /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
+    /// puts `f` in `TemplState::body_miss`.
+    pub fn act_on_finish_body_extent(&mut self, f: DeclId) {
+        if let Some(Some(me)) = self.key_scopes.body_extents.pop()
+            && self.end_member_extent_as(me, None)
+        {
+            let _ = self.templ.body_miss.insert(self.ast.first(f));
+        }
+    }
+
     /// The number of entity extents open at the end of the unit: zero
     /// unless an exit of an extent's region was missed (verified under
     /// `KILN_VERIFY_WRITTEN_REFS`).
     pub(crate) fn open_extent_count(&self) -> usize {
         self.key_scopes.extents.len()
             + self.key_scopes.late_part_extents.len()
+            + self.key_scopes.body_extents.len()
             + self.key_scopes.pattern_member_extents.len()
     }
 
@@ -6225,9 +6268,19 @@ impl Sema<'_, '_> {
             _ => None,
         };
         let mut pending = self.take_walk_stack(root);
+        // The functions with a definition that is not dependent the root
+        // names: their bodies are walked after the root (`body_closure`).
+        let mut closure: Vec<DeclId> = Vec::new();
+        // The proved default arguments and default member initializers the
+        // root uses: their expressions are walked with the closure.
+        let mut closure_exprs: Vec<ExprId> = Vec::new();
+        let mut broke = false;
         while let Some(e) = pending.pop() {
             let mut descend = true;
             let mut charge: Option<ExtentChargeEvent> = None;
+            // A charge no committed key of the callee can take (a body
+            // extent's miss): counted, never linked at the key's close.
+            let mut hard = false;
             match self.ast.exprs.get(e).kind() {
                 // (a) Unevaluated operand forms: not descended; charge unless proved.
                 ExprKind::RequiresExpr
@@ -6259,7 +6312,10 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let decl = self.ast.exprs.decl(e);
                     if self.kind_of(decl).is_function() {
-                        if self.has_dependent_constexpr_definition(decl) {
+                        if self.body_missed(decl) {
+                            charge = Some(ExtentChargeEvent::FunctionBody);
+                            hard = true;
+                        } else if self.has_dependent_constexpr_definition(decl) {
                             if let Some(d) = self.collect_constexpr_body_delegation(decl)
                                 && self.record_delegation_on_holder(holder, d)
                             {
@@ -6267,6 +6323,8 @@ impl Sema<'_, '_> {
                             } else {
                                 charge = Some(ExtentChargeEvent::FunctionBody);
                             }
+                        } else {
+                            closure.push(decl);
                         }
                     } else if self.var_partial_selection_charges(decl, holder) {
                         charge = Some(ExtentChargeEvent::VarInit);
@@ -6289,15 +6347,20 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
                 | ExprKind::UserDefinedLiteral => {
-                    if let Some(f) = self.callee_decl(e)
-                        && self.has_dependent_constexpr_definition(f)
-                    {
-                        if let Some(d) = self.collect_constexpr_body_delegation(f)
-                            && self.record_delegation_on_holder(holder, d)
-                        {
-                            // Delegated.
-                        } else {
+                    if let Some(f) = self.callee_decl(e) {
+                        if self.body_missed(f) {
                             charge = Some(ExtentChargeEvent::FunctionBody);
+                            hard = true;
+                        } else if self.has_dependent_constexpr_definition(f) {
+                            if let Some(d) = self.collect_constexpr_body_delegation(f)
+                                && self.record_delegation_on_holder(holder, d)
+                            {
+                                // Delegated.
+                            } else {
+                                charge = Some(ExtentChargeEvent::FunctionBody);
+                            }
+                        } else {
+                            closure.push(f);
                         }
                     }
                 }
@@ -6311,6 +6374,9 @@ impl Sema<'_, '_> {
                         || self.is_polymorphic_template_spec_type(ty)
                     {
                         charge = Some(ExtentChargeEvent::FunctionBody);
+                    } else {
+                        closure.push(ctor);
+                        self.push_virtual_members(ty, &mut closure);
                     }
                 }
                 // (c) Temporary binding (destructor body or polymorphic templated class).
@@ -6328,6 +6394,8 @@ impl Sema<'_, '_> {
                         } else {
                             charge = Some(ExtentChargeEvent::FunctionBody);
                         }
+                    } else {
+                        closure.push(dtor);
                     }
                 }
                 // (d) Default argument: check parameter proof, do not descend.
@@ -6336,12 +6404,16 @@ impl Sema<'_, '_> {
                     let param = self.ast.exprs.default_arg_param(e);
                     if !self.default_arg_is_proved(param) {
                         charge = Some(ExtentChargeEvent::MemberPart);
+                    } else {
+                        closure_exprs.extend(self.ast.default_arg_expr(e));
                     }
                 }
                 // (d) Default member initializer.
                 ExprKind::CXXDefaultInitExpr => {
                     if self.has_dependent_default_member_init(e) {
                         charge = Some(ExtentChargeEvent::MemberPart);
+                    } else {
+                        closure_exprs.extend(self.ast.default_init_expr(e));
                     }
                 }
                 // Closed transparent whitelist (descended without charge, H5).
@@ -6352,8 +6424,9 @@ impl Sema<'_, '_> {
                 }
             }
             if let Some(ev) = charge {
-                self.note_extent_miss(Some(e), ev);
+                self.note_extent_miss((!hard).then_some(e), ev);
                 if matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
+                    broke = true;
                     break;
                 }
             }
@@ -6362,6 +6435,404 @@ impl Sema<'_, '_> {
             }
         }
         self.put_walk_stack(pending);
+        if !broke
+            && !(closure.is_empty() && closure_exprs.is_empty())
+            && let Some(ev) = self.body_closure(closure, closure_exprs, holder)
+        {
+            self.note_extent_miss(None, ev);
+        }
+    }
+
+    /// Whether the parsed body of function `f`, or of the pattern it was
+    /// instantiated from, missed in its body extent (spec/ast.md §18.14.11,
+    /// [`Self::act_on_start_body_extent`]).
+    fn body_missed(&self, f: DeclId) -> bool {
+        let miss = &self.templ.body_miss;
+        if miss.is_empty() || !self.kind_of(f).is_function() {
+            return false;
+        }
+        if miss.contains(&self.ast.first(f)) {
+            return true;
+        }
+        let mut pattern = self.ast.function_pattern(f);
+        for _ in 0..8 {
+            if miss.contains(&self.ast.first(pattern)) {
+                return true;
+            }
+            match self.written_tl_patterns.get(&pattern) {
+                Some(&outer) if outer != pattern => pattern = outer,
+                _ => break,
+            }
+        }
+        false
+    }
+
+    /// Pushes the virtual member functions of the class of type `ty` (an
+    /// array's element class) and of its bases: a virtual call on the
+    /// constructed object can dispatch to any of them (spec/ast.md
+    /// §18.14.11).
+    fn push_virtual_members(&self, ty: QualType, out: &mut Vec<DeclId>) {
+        let ast = &self.ast;
+        let Some(r) = self.subobject_class(ast.types.canonical(ty)) else { return };
+        let mut classes = vec![r];
+        let mut seen = FxHashSet::default();
+        while let Some(c) = classes.pop() {
+            let Some(def) = ast.definition(c) else { continue };
+            if !seen.insert(ast.first(def))
+                || !ast
+                    .decls
+                    .record(def)
+                    .is_some_and(|rec| rec.defn.contains(DefinitionBits::POLYMORPHIC))
+            {
+                continue;
+            }
+            out.extend(ast.members(def).filter(|&m| crate::class::is_virtual(ast, m)));
+            for b in ast.decls.bases(def, &ast.lists) {
+                if let Some(bc) = ast.types.as_record(ast.types.canonical(b.ty)) {
+                    classes.push(bc);
+                }
+            }
+        }
+    }
+
+    /// The bodies a constant evaluation reaches through the functions
+    /// `seeds` its root names whose definitions are not dependent
+    /// (spec/ast.md §18.14.11, WP-4641): such a body is the same code for
+    /// every argument, but what it reads is the program's. Each function's
+    /// body is walked once per evaluation (its first declaration is
+    /// memoized for the walk, so a call graph costs its size, cycles
+    /// included). A function whose body extent missed charges; so does a
+    /// body read the root walk would charge: an unproved unevaluated form
+    /// (a builtin trait was evaluated under the body's own extent), a
+    /// variable read with an unproved initializer, a call of a function
+    /// whose definition is dependent (unless its committed key is
+    /// delegated to), an unproved default argument or default member
+    /// initializer, and a polymorphic class template specialization's
+    /// object. A function it names (called, constructed, destroyed, its
+    /// address taken, a constructed polymorphic class's virtual members)
+    /// is walked in turn. The walk is bounded by
+    /// [`BODY_CLOSURE_BUDGET`] nodes over the whole closure, a property of
+    /// the call graph: past it the evaluation charges. Returns the charge.
+    #[allow(clippy::too_many_lines, reason = "closed body walk over ExprKind")]
+    fn body_closure(
+        &mut self,
+        seeds: Vec<DeclId>,
+        seed_exprs: Vec<ExprId>,
+        holder: ExtentHolder,
+    ) -> Option<ExtentChargeEvent> {
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work: Vec<DeclId> = Vec::new();
+        let mut nodes = 0usize;
+        let enqueue =
+            |this: &Self, f: DeclId, seen: &mut FxHashSet<DeclId>, work: &mut Vec<DeclId>| {
+                if this
+                    .ast
+                    .decls
+                    .function(f)
+                    .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None)
+                    && seen.insert(this.ast.first(f))
+                {
+                    work.push(f);
+                }
+            };
+        for f in seeds {
+            enqueue(self, f, &mut seen, &mut work);
+        }
+        let mut exprs: Vec<ExprId> = seed_exprs;
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        // The seed expressions are walked first, as a body without a
+        // function.
+        loop {
+            while let Some(e) = exprs.pop() {
+                nodes += 1;
+                if nodes > BODY_CLOSURE_BUDGET {
+                    return Some(ExtentChargeEvent::NodeKind);
+                }
+                let ex = &self.ast.exprs;
+                let mut descend = true;
+                let mut named: [Option<DeclId>; 2] = [None, None];
+                match ex.get(e).kind() {
+                    ExprKind::RequiresExpr
+                    | ExprKind::CXXNoexceptExpr
+                    | ExprKind::UnaryExprOrTypeTraitExpr
+                    | ExprKind::ArrayTypeTraitExpr
+                    | ExprKind::ExpressionTraitExpr
+                    | ExprKind::OffsetOfExpr
+                    | ExprKind::CXXTypeidExpr => {
+                        descend = false;
+                        if !self.unevaluated_operand_is_proven(e, None) {
+                            return Some(ExtentChargeEvent::Unevaluated);
+                        }
+                    }
+                    // Evaluated when the body was formed, under its extent:
+                    // its read set charged that extent (WP-5055).
+                    ExprKind::TypeTraitExpr => descend = false,
+                    ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                        let decl = ex.decl(e);
+                        if self.kind_of(decl).is_function() {
+                            named[0] = Some(decl);
+                        } else if self.var_partial_selection_charges(decl, holder) {
+                            return Some(ExtentChargeEvent::VarInit);
+                        } else {
+                            match self.var_template_init_account(e, None) {
+                                VarInitAccount::Complete => {}
+                                VarInitAccount::Delegate(deleg) => {
+                                    if !self.record_delegation_on_holder(holder, deleg) {
+                                        return Some(ExtentChargeEvent::VarInit);
+                                    }
+                                }
+                                VarInitAccount::Charge => {
+                                    return Some(ExtentChargeEvent::VarInit);
+                                }
+                            }
+                        }
+                    }
+                    ExprKind::CallExpr
+                    | ExprKind::CXXMemberCallExpr
+                    | ExprKind::CXXOperatorCallExpr
+                    | ExprKind::UserDefinedLiteral => named[0] = self.callee_decl(e),
+                    ExprKind::CXXConstructExpr
+                    | ExprKind::CXXTemporaryObjectExpr
+                    | ExprKind::CXXInheritedCtorInitExpr => {
+                        let ty = ex.get(e).ty();
+                        if self.is_polymorphic_template_spec_type(ty) {
+                            return Some(ExtentChargeEvent::FunctionBody);
+                        }
+                        named[0] = Some(ex.constructor(e));
+                        let mut virtuals = Vec::new();
+                        self.push_virtual_members(ty, &mut virtuals);
+                        for v in virtuals {
+                            enqueue(self, v, &mut seen, &mut work);
+                        }
+                    }
+                    ExprKind::CXXBindTemporaryExpr => {
+                        if self.is_polymorphic_template_spec_type(ex.get(e).ty()) {
+                            return Some(ExtentChargeEvent::FunctionBody);
+                        }
+                        named[0] = Some(ex.bound_destructor(e));
+                    }
+                    ExprKind::CXXNewExpr => {
+                        named[0] = ex.new_extra(e).operator_new;
+                        named[1] = ex.new_extra(e).operator_delete;
+                    }
+                    ExprKind::CXXDeleteExpr => {
+                        named[0] = ex.operator_delete(e);
+                        let t = &self.ast.types;
+                        named[1] = t
+                            .pointee(ex.get(ex.delete_operand(e)).ty())
+                            .and_then(|d| self.class_destructor(d));
+                    }
+                    ExprKind::CXXDefaultArgExpr => {
+                        descend = false;
+                        if !self.default_arg_is_proved(ex.default_arg_param(e)) {
+                            return Some(ExtentChargeEvent::MemberPart);
+                        }
+                        exprs.extend(self.ast.default_arg_expr(e));
+                    }
+                    ExprKind::CXXDefaultInitExpr => {
+                        descend = false;
+                        if self.has_dependent_default_member_init(e) {
+                            return Some(ExtentChargeEvent::MemberPart);
+                        }
+                        exprs.extend(self.ast.default_init_expr(e));
+                    }
+                    // A closure's call operator is walked where it is called.
+                    ExprKind::LambdaExpr => descend = false,
+                    _ => {}
+                }
+                for g in named.into_iter().flatten() {
+                    if !self.kind_of(g).is_function() {
+                        continue;
+                    }
+                    if self.body_missed(g) {
+                        return Some(ExtentChargeEvent::FunctionBody);
+                    }
+                    if self.has_dependent_constexpr_definition(g) {
+                        if let Some(d) = self.collect_constexpr_body_delegation(g)
+                            && self.record_delegation_on_holder(holder, d)
+                        {
+                            continue;
+                        }
+                        return Some(ExtentChargeEvent::FunctionBody);
+                    }
+                    enqueue(self, g, &mut seen, &mut work);
+                }
+                if descend {
+                    self.ast.exprs.children_into(e, &self.ast.lists, &mut exprs);
+                }
+            }
+            let Some(f) = work.pop() else { break };
+            if self.body_missed(f) {
+                return Some(ExtentChargeEvent::FunctionBody);
+            }
+            // A body not instantiated yet (the walk runs before the
+            // evaluation does) is its pattern's: not dependent, it names the
+            // same functions.
+            let def = Some(self.ast.definition(f).unwrap_or(f))
+                .filter(|&d| self.ast.decls.function(d).is_some_and(|x| x.body.is_some()))
+                .unwrap_or_else(|| {
+                    let p = self.ast.function_pattern(f);
+                    self.ast.definition(p).unwrap_or(p)
+                });
+            // An implicitly destroyed subobject's destructor runs too.
+            if self.kind_of(def) == DeclKind::CXXDestructor
+                && let Some(class) = self.ast.decls.get(def).ctx()
+                && let Some(cdef) = self.ast.definition(class)
+            {
+                let mut dtors = Vec::new();
+                for b in self.ast.decls.bases(cdef, &self.ast.lists) {
+                    dtors.extend(self.class_destructor(b.ty));
+                }
+                for m in self.ast.members(cdef) {
+                    if self.kind_of(m) == DeclKind::Field
+                        && let Some(t) = self.ast.decls.get(m).ty()
+                    {
+                        dtors.extend(self.class_destructor(t));
+                    }
+                }
+                for d in dtors {
+                    enqueue(self, d, &mut seen, &mut work);
+                }
+            }
+            exprs.extend(self.ast.ctor_inits(def).map(|i| i.init));
+            stmts.extend(self.ast.decls.function(def).and_then(|x| x.body));
+            while let Some(s) = stmts.pop() {
+                nodes += 1;
+                if nodes > BODY_CLOSURE_BUDGET {
+                    return Some(ExtentChargeEvent::NodeKind);
+                }
+                if !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen) {
+                    return Some(ExtentChargeEvent::NodeKind);
+                }
+            }
+        }
+        None
+    }
+
+    /// The destructor of the class of type `ty` (an array's element class).
+    fn class_destructor(&self, ty: QualType) -> Option<DeclId> {
+        let r = self.subobject_class(self.ast.types.canonical(ty))?;
+        self.ast.definition(r).and_then(|d| self.ast.destructor(d))
+    }
+
+    /// The parts of statement `s` of a body [`Self::body_closure`] walks:
+    /// its sub-statements, its expressions, a local variable's initializer
+    /// and the destructor of its class. `false` for a statement form the
+    /// walk does not list (a coroutine, `asm`): the evaluation charges.
+    fn body_stmt_parts(
+        &self,
+        s: kiln_ast::StmtId,
+        stmts: &mut Vec<kiln_ast::StmtId>,
+        exprs: &mut Vec<ExprId>,
+        work: &mut Vec<DeclId>,
+        seen: &mut FxHashSet<DeclId>,
+    ) -> bool {
+        use kiln_ast::stmt::StmtKind;
+        let st = &self.ast.stmts;
+        let lists = &self.ast.lists;
+        let mut local = |d: Option<DeclId>, exprs: &mut Vec<ExprId>| {
+            let Some(d) = d else { return };
+            match self.kind_of(d) {
+                DeclKind::Var => {
+                    exprs.extend(self.ast.decls.var(d).and_then(|v| v.init));
+                    if let Some(t) = self.ast.decls.get(d).ty()
+                        && let Some(dtor) = self.class_destructor(t)
+                        && self
+                            .ast
+                            .decls
+                            .function(dtor)
+                            .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None)
+                        && seen.insert(self.ast.first(dtor))
+                    {
+                        work.push(dtor);
+                    }
+                }
+                DeclKind::Binding => exprs.extend(self.ast.decls.binding_expr(d)),
+                // A local type, alias, `static_assert` or enumeration was
+                // formed (and evaluated) under the body's extent.
+                _ => {}
+            }
+        };
+        match st.get(s).kind() {
+            StmtKind::NullStmt
+            | StmtKind::BreakStmt
+            | StmtKind::ContinueStmt
+            | StmtKind::GotoStmt => {}
+            StmtKind::CompoundStmt => {
+                stmts.extend(lists.iter::<kiln_ast::StmtId>(st.compound_body(s)))
+            }
+            StmtKind::DeclStmt => {
+                for d in lists.iter::<DeclId>(st.decl_stmt_decls(s)) {
+                    local(Some(d), exprs);
+                }
+            }
+            StmtKind::ExprStmt => exprs.push(st.expr_stmt_expr(s)),
+            StmtKind::IfStmt => {
+                let i = *st.if_data(s);
+                stmts.extend(i.init);
+                local(i.cond_var, exprs);
+                exprs.extend(i.cond);
+                stmts.extend(i.then);
+                stmts.extend(i.els);
+            }
+            StmtKind::SwitchStmt => {
+                let w = *st.switch_data(s);
+                stmts.extend(w.init);
+                local(w.cond_var, exprs);
+                exprs.push(w.cond);
+                stmts.push(w.body);
+            }
+            StmtKind::CaseStmt => {
+                let c = *st.case_data(s);
+                exprs.push(c.lhs);
+                exprs.extend(c.rhs);
+                stmts.push(c.sub);
+            }
+            StmtKind::DefaultStmt => stmts.push(st.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => stmts.push(st.sub_stmt(s)),
+            StmtKind::WhileStmt | StmtKind::ForStmt | StmtKind::DoStmt => {
+                let l = *st.loop_data(s);
+                stmts.extend(l.init);
+                local(l.cond_var, exprs);
+                exprs.extend(l.cond);
+                exprs.extend(l.inc);
+                stmts.extend(l.body);
+            }
+            StmtKind::CXXForRangeStmt => {
+                let r = *st.range_for_data(s);
+                stmts.extend(r.init);
+                for v in [Some(r.range), r.begin, r.end, Some(r.loop_var)] {
+                    local(v, exprs);
+                }
+                exprs.extend(r.cond);
+                exprs.extend(r.inc);
+                stmts.push(r.body);
+            }
+            StmtKind::CXXExpansionStmt => {
+                let x = *st.expansion_data(s);
+                if !st.expansion_expanded(s) {
+                    return false;
+                }
+                stmts.extend(x.init);
+                stmts.extend(
+                    lists
+                        .iter::<kiln_ast::StmtId>(x.prelude)
+                        .chain(lists.iter::<kiln_ast::StmtId>(x.expansions)),
+                );
+            }
+            StmtKind::ReturnStmt => exprs.extend(st.return_value(s)),
+            StmtKind::ContractAssertStmt => exprs.push(st.contract_cond(s)),
+            StmtKind::CXXTryStmt => {
+                stmts.push(st.try_block(s));
+                stmts.extend(lists.iter::<kiln_ast::StmtId>(st.try_handlers(s)));
+            }
+            StmtKind::CXXCatchStmt => stmts.push(st.catch_block(s)),
+            StmtKind::IndirectGotoStmt
+            | StmtKind::CoreturnStmt
+            | StmtKind::CoroutineBodyStmt
+            | StmtKind::GCCAsmStmt => return false,
+        }
+        true
     }
 
     /// How a key or extent accounts for the read of variable/enumerator `e`
@@ -7280,10 +7751,13 @@ impl Sema<'_, '_> {
     /// rules (docs/design/wp-4996-keys-default-deny.md, spec/ast.md §18.14.11):
     /// both pattern and concrete bodies must be a single `return <expr>;`
     /// statement whose operand passes the closed walk (pure forms + R2);
-    /// otherwise charges one miss so the key withholds.
+    /// otherwise charges one miss so the key withholds. The pattern
+    /// definition `pdef`'s body extent missing (what its body reads
+    /// non-dependently, spec/ast.md §18.14.11) charges too.
     pub(crate) fn close_constexpr_body_scope(
         &mut self,
         scope: KeyScopeId,
+        pdef: DeclId,
         pat_body: kiln_ast::StmtId,
         conc_body: kiln_ast::StmtId,
     ) {
@@ -7291,12 +7765,13 @@ impl Sema<'_, '_> {
             return;
         }
         let ks = scope.0 as usize;
-        let ok = self
-            .single_return_operand(pat_body)
-            .zip(self.single_return_operand(conc_body))
-            .is_some_and(|(pat_ret, conc_ret)| {
-                self.is_pure_dependent_value_expr(pat_ret, Some(conc_ret), None, 0, Some(ks))
-            });
+        let ok = !self.templ.body_miss.contains(&self.ast.first(pdef))
+            && self
+                .single_return_operand(pat_body)
+                .zip(self.single_return_operand(conc_body))
+                .is_some_and(|(pat_ret, conc_ret)| {
+                    self.is_pure_dependent_value_expr(pat_ret, Some(conc_ret), None, 0, Some(ks))
+                });
         if !ok {
             self.key_scopes.scopes[ks].misses = self.key_scopes.scopes[ks].misses.saturating_add(1);
         }

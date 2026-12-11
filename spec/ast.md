@@ -13297,7 +13297,49 @@ Over-reporting is acceptable; under-reporting is a defect.
   members stays complete (a libstdc++ `chrono::duration` or `basic_string` helper alias). Not covered
   (known gaps): reads made by a declaration at namespace scope (an out-of-line definition of a
   placeholder member and a namespace-scope alias template's definition included), whose bit, when
-  recorded, composes as a member alias template's own does. A
+  recorded, composes as a member alias template's own does.
+  **Constexpr bodies** (WP-4641). A constant evaluation reads the bodies of
+  the functions it calls, and a body is no declaration of its class, so the
+  parsed definition of a `constexpr` or `consteval` function has a body
+  extent of its own, from the start of its function-body (a
+  ctor-initializer and a function-try-block included) to its end, wherever
+  the definition is written (in its class, out of line, at namespace scope,
+  in a template's definition, where it records what the body reads
+  non-dependently, for every specialization). A miss there puts the
+  defining function's first declaration in `body_miss`, which a PCH and a
+  module image carry, and is also observed by the holder below (a class
+  extent re-opened for a placeholder member's body keeps its charge, an
+  enclosing body charges). The body of a function that is not `constexpr`
+  has no body extent, as it is never evaluated (a member body that names a
+  missed specialization still leaves its class complete). A function named
+  in an evaluated root (called, constructed, destroyed, its address taken)
+  whose body or whose pattern's body is in `body_miss` charges, whether or
+  not its definition is dependent and whether or not it has a committed
+  `ConstexprBody` key; such a key is itself charged when its pattern's body
+  is. A function whose definition is not dependent, which the root walk
+  otherwise leaves transparent (the same code for every argument), is
+  walked with the bodies it reaches, each once per evaluation (its body
+  closure). The closure charges what the root walk charges: an unproved
+  unevaluated form (a builtin trait in a body was evaluated under its body
+  extent, which took its read set), a variable read with an unproved
+  initializer, a function whose definition is dependent (unless its
+  committed key is delegated to), an unproved default argument or default
+  member initializer, an object of a polymorphic class template
+  specialization, a function in `body_miss`, and a statement it does not
+  list (a coroutine, `asm`, a computed `goto`). It walks the proved default
+  arguments and default member initializers the root uses, every function a
+  body names (a specialization's body not instantiated yet in its
+  pattern's, which names the same functions), the destructors of the local variables and subobjects it
+  destroys, and, for a polymorphic class it constructs, the virtual members
+  of the class and its bases (a virtual call through a non-template
+  function). It is bounded by 4096 statement and expression nodes, a
+  property of the call graph: an evaluation whose closure is larger
+  charges. `body_miss` is fixed at the body's definition, so the account
+  does not depend on whether the call's value was computed before
+  (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  Not covered: a lambda's call operator defined outside every `constexpr`
+  body (a namespace-scope lambda), and a namespace-scope variable's
+  initializer. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
