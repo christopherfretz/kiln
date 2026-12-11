@@ -1775,6 +1775,9 @@ impl Sema<'_, '_> {
         // one in a module interface, WP-1845).
         if !in_definition {
             self.module_note_use(c, loc);
+            // A concept-name reads the concept's definition (spec/ast.md
+            // §18.14.11, WP-5062).
+            self.probe_named_extent(c);
         }
         let args: Vec<TemplateArg> = self.ast.types.args(written).to_vec();
         // Dependent, not merely instantiation-dependent, arguments defer

@@ -2694,6 +2694,17 @@ impl DeclArena {
         MemberIter { arena: self, cur: self.member_list(ctx).and_then(|m| m.first) }
     }
 
+    /// The lexical members of `ctx` appended after member `after` (all of
+    /// them when `after` is `None`), in declaration order: those a
+    /// declaration added, given the last member before it.
+    pub fn members_after(&self, ctx: DeclId, after: Option<DeclId>) -> MemberIter<'_> {
+        let cur = match after {
+            Some(d) => self.get(d).next,
+            None => self.member_list(ctx).and_then(|m| m.first),
+        };
+        MemberIter { arena: self, cur }
+    }
+
     /// The lexical context of `d` (`ctx` unless `HAS_LEXICAL_CTX`).
     pub fn lexical_ctx(&self, d: DeclId) -> Option<DeclId> {
         let n = self.get(d);

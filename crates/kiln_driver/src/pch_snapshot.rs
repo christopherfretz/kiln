@@ -425,7 +425,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// satisfaction checks whose computation charged a holder.
 /// Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr`
 /// functions whose parsed body read an unproved part.
-pub(crate) const FORMAT_VERSION: u32 = 313;
+/// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
+/// alias a nested-name-specifier component found through a using-declaration.
+pub(crate) const FORMAT_VERSION: u32 = 314;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

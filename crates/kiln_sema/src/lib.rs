@@ -467,6 +467,10 @@ pub struct Sema<'a, 'sm> {
     /// 22's point of instantiation for a class or enumeration completed
     /// as a qualifier (`Sema::nns_poi`).
     pub nns_start: Option<Loc>,
+    /// The typedef or alias the last written nested-name-specifier
+    /// component's lookup found through a using-declaration, which that
+    /// component's use does not diagnose ([`Sema::act_on_nns_component_use`]).
+    pub(crate) nns_shadowed_typedef: Option<DeclId>,
     /// GCC's implicit library builtins (`-stdlib=libstdc++`, WP-380): a
     /// call of a recognized C library `ceil` / `floor` / `trunc` /
     /// `round` / `fabs` / `fmin` / `fmax` / `copysign` function folds in
@@ -1750,6 +1754,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             x86_features: Vec::new(),
             target_attr_features: |_, _, _| Vec::new(),
             nns_start: None,
+            nns_shadowed_typedef: None,
             gnu_lib_builtins: false,
             no_builtin: false,
             sized_deallocation: true,

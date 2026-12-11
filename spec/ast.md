@@ -13738,20 +13738,103 @@ Over-reporting is acceptable; under-reporting is a defect.
   the pattern when the template is formed; a variable template's, with its initializer's, when its head
   ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
   P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Known limits of head reads, later work (WP-5106, the template head as a holder): a
-  default template argument written on another declaration than the defining one (an out-of-line
-  member class template, a forward declaration, a function template redeclaration that adds it) is not
-  replayed; rule K reads in a head, an aliased type, a declaration or a variable initializer (a missed
-  alias key committed under it) are not logged; rule M reads at namespace scope (a member whose own
-  declaration missed, found from a namespace-scope template's head, aliased type or initializer) are not
-  charged; a variable template partial specialization's head and initializer and a concept's constraint
-  expression are not replayed; an explicit specialization's template-argument list, in a class or at
-  namespace scope, is not replayed. Not a head read, and also a known limit: a
+  specialization. Most head reads that are not replayed are
+  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
+  template head: a default template argument written on an out-of-line member class template or a
+  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
+  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
+  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
+  concept's constraint expression, a variable template partial specialization's initializer, and an
+  explicit specialization's template-argument list in a class.
+  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
+  argument written on a class template's forward declaration, a variable template partial
+  specialization's head, and the template-argument list of a class's explicit
+  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found. Reads made by a non-template
-  declaration at namespace scope and by an out-of-line definition of a placeholder member have no bit
-  yet.
+  default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
+  extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
+  decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
+  its own, each declaration in it is) and is kept through its declarators and initializers. A function
+  body is suspended out of it unless the function's return type is a placeholder (the body's deduction
+  decides the declared type); a member body replayed at the end of a class declared there is the
+  class's. A miss puts what the declaration declares in `extent_miss`: a variable, a
+  function (an out-of-line member definition's member, a deduction guide), a typedef or alias, an
+  enumeration, a concept, a function, variable or alias template, or an explicit specialization; not a
+  class or class template (accounted through its own extents), an implicit declaration or an
+  instantiation. A simple-declaration's decl-specifiers are read by each declarator, and a declarator's
+  own part (its declarator and initializer) charges that declarator alone; a miss in the initializer
+  alone is dropped for a variable whose type is written, complete, not `const` and not a reference, and
+  which is not `constexpr`, since no constant expression reads its value. A base-choice read queued in
+  the declaration (rule L, a member found through a specialization whose base choice missed) is
+  applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
+  each declarator, so it charges the part that made it. A use charges where it names
+  such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
+  an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
+  nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
+  at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
+  using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose
+  range gives its promoted type), a structured binding reads its decomposition variable (whose
+  initializer, and for a tuple-like binding the `tuple_element` and `get` it names, give the binding's
+  type and referent), and a specialization reads its template. A substitution key of such a
+  template (an alias template's pattern, a concept's constraint, any key kind) opens charged, since every
+  substitution reads the pattern's definition-time reads, and a function or variable specialization's
+  declaration extent reads its template's bit. A closure type's extent opens at the lambda's introducer
+  and is kept through its lambda-declarator and, for a deduced return type, its body, so a key that
+  calls the closure charges through the completion link when its return type read a missed
+  specialization; a body under a written return type is not the closure's declaration. Nor is such a
+  body part of the namespace-scope declaration of a variable whose whole initializer is the
+  lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
+  the body alone charges every other declarator, since a constant evaluation in the declaration may
+  call it (an immediately invoked lambda). The body's miss goes to the closure's call operator,
+  static invoker and conversion function instead, so a use naming one of them (a call, wherever the
+  closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
+  type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
+  its closure charges too (a generic lambda's body only as far as the coverage rule below holds
+  it). The bits are carried by `extent_miss`, so the accounts do not depend on
+  order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
+  charges every call that considers it (its signature is read for viability); another enumerator of a
+  missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
+  with a deduced return type charges as a whole (a generic lambda's only as far as the coverage rule
+  below holds its body); a closure whose body under a written return type
+  missed charges every use naming its call operator, static invoker or conversion function, even an
+  unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
+  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
+  initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
+  address (`&v`), which do not depend on the initializer.
+  Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
+  read made between the start and the end of that declaration, including a closure's head and a body
+  whose reads the declaration's type or value depends on. A reader is charged where it names the
+  declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
+  candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
+  non-dependent read made while parsing a template pattern at a point that is not itself a
+  namespace-scope declaration head. That is: a
+  function-template default argument or requires-clause; a template-head default argument; a concept
+  definition; a function body under a written return type; and the body of a call operator that is
+  specialized after the declaration containing its lambda-expression has ended. The last clause is
+  the generic-lambda boundary: what matters is whether the call operator's specialization is
+  instantiated while the containing declaration's extent is still open, not where the lambda is
+  written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
+  translation unit's first read of that part. A call through a `constexpr` variable or static data
+  member holding a closure charges whatever the body reads (conservative: a clean closure charges
+  too), so it is no evidence for that boundary. A constant evaluation that calls a function walks its
+  body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
+  lambda in a template-head default argument and a generic lambda's body (other than one in a concept
+  definition) charge the key that evaluates the call, conservatively. A class template's member declarations are held by
+  their member extents (WP-5068), so a reader of a member whose declaration read a missed part
+  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
+  enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
+  explicit or partial specialization declared by a missed argument (complete until that argument
+  selects it, then charged). Planned: pattern bits for the
+  remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
+  non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
+  template-head default argument, a concept definition), which no bit records. A type trait the walk
+  counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
+  `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
+  or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
+  lambda's body charge through the body closure (WP-4641), conservatively, at namespace scope and in a
+  class's static member alike; WP-5113 names no open path among these forms (each pinned by a test).
   **Constexpr bodies** (WP-4641). A constant evaluation reads the bodies of
   the functions it calls, and a body is no declaration of its class, so the
   parsed definition of a `constexpr` or `consteval` function has a body

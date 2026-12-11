@@ -1,0 +1,307 @@
+// Read coverage of namespace-scope declaration extents (spec/ast.md
+// §18.14.11), pinned on both sides of the rule. A namespace-scope
+// declaration's extent holds every non-dependent read made between the
+// start and the end of that declaration, and a reader is charged where it
+// names the declaration (here: a typedef or alias written as a
+// nested-name-specifier component, the `kA` rows; `cA1` is their clean
+// twin). Not held: a non-dependent read made while parsing a template
+// pattern at a point that is not itself a namespace-scope declaration
+// head, and the body of a call operator specialized after the declaration
+// containing its lambda-expression has ended. Those, and the other open
+// paths below, are `g` rows. The ones still open (`gA10`..`gA13`, `gB4`,
+// `gB4b`, `gB9`, `gB10`, `gB12`, `gB13`, `gB16h`) are `unaccounted=0` on
+// the reader while the value flips with `W`'s `noexcept`; the other `g`
+// rows were open here and now charge through a class template's member
+// extents (WP-5068) or the body closure (WP-4641), and keep their names.
+// `o` rows are conservative charges (no flip); `c` rows are clean and
+// complete.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-namespace-read-coverage.refs
+
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class T> struct Box { T t; using type = T; };
+struct D6 : TrB<long>::type {};
+struct S { constexpr operator D6 *() const { return nullptr; } };
+struct X { int v; constexpr X(Meta *) : v(1) {} constexpr X(Other *) : v(2) {} };
+using GT = Box<TrB<long>::type>;
+namespace NS {
+using QGT = Box<TrB<long>::type>;
+} // namespace NS
+constexpr bool vb = noexcept(W<long>());
+
+// A typedef or alias named in a nested-name-specifier is read: directly,
+// qualified, after `typename`, through a using-declaration, in an
+// expression, in a pointer to member, in a key's own pattern, in an alias
+// template's pattern, and over a closure.
+struct UA1 { GT::type f() const; };
+using kA1 = Ret<UA1>;
+struct UA2 { NS::QGT::type f() const; };
+using kA2 = Ret<UA2>;
+struct UA3 { typename GT::type f() const; };
+using kA3 = Ret<UA3>;
+namespace N9 {
+using NS::QGT;
+} // namespace N9
+struct UA4 { N9::QGT::type f() const; };
+using kA4 = Ret<UA4>;
+struct UA5 { decltype(GT::type{}) f() const; };
+using kA5 = Ret<UA5>;
+struct UA6 { decltype(&GT::t) f() const; };
+using kA6 = Ret<UA6>;
+template <class T> using XA7 = decltype((T{}, GT::type{}));
+using kA7 = XA7<int>;
+template <class U> using NG2 = GT::type;
+struct UA8 { NG2<int> f() const; };
+using kA8 = Ret<UA8>;
+template <class L> struct DT { using type = L; };
+using LT = DT<decltype([]() -> bool { return noexcept(W<long>()); })>;
+template <class T> using XA9 = IC<bool, LT::type{}() && sizeof(T)>;
+using kA9 = XA9<int>;
+using GTC = Box<TrBC<long>::type>;
+struct UC1 { GTC::type f() const; };
+using cA1 = Ret<UC1>;
+
+// Open paths outside the rule's two clauses (follow-ups): an enumeration
+// passed as a template argument, a name bound before its declaration's
+// bit exists, an explicit or partial specialization declared by a missed
+// argument (the variable template's and the class template's forms charge
+// once the missed argument selects them, under `long`).
+enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
+template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
+using gA10 = XA10<E9>;
+extern const bool eb;
+template <class T> using XA11 = IC<bool, eb && sizeof(T)>;
+constexpr bool eb = noexcept(W<long>());
+using gA11 = XA11<int>;
+struct SE { static const bool eb; };
+template <class T> using XA11S = IC<bool, SE::eb && sizeof(T)>;
+const bool SE::eb = noexcept(W<long>());
+using gA11s = XA11S<int>;
+template <class T> struct X30 { using type = Other; };
+template <> struct X30<TrB<long>::type> { using type = Meta; };
+template <class U> using XA12 = typename X30<U>::type;
+using gA12 = XA12<Meta>;
+template <class T> constexpr int v12 = 2;
+template <> constexpr int v12<TrB<long>::type> = 1;
+template <class U> using XA12V = IC<int, v12<U>>;
+using gA12v = XA12V<Meta>;
+template <class T, class = Meta> struct P13 { using type = Other; };
+template <class T> struct P13<T, TrB<long>::type> { using type = Meta; };
+template <class U> using XA13 = typename P13<U>::type;
+using gA13 = XA13<int>;
+
+// Not held: non-dependent reads while parsing a template pattern (a
+// function template's default argument or requires-clause, a template-head
+// default argument, a concept definition). In `gB9`, `gB12`, `gB13` (and
+// `gB16h`) the satisfaction key under the reader is charged; the reader
+// itself is complete. A class template's members (`gB1`-`gB3`, `gB5`-`gB7`)
+// are held by their member extents (WP-5068) and charge; so do a
+// `constexpr` function template's default argument (`gB8`) and a lambda in
+// a template-head default argument (`gB11`), through the body closure of
+// the evaluation that calls them (WP-4641).
+template <class T> struct K1 { static constexpr bool k = vb; };
+template <class T> using XB1 = IC<bool, K1<T>::k>;
+using gB1 = XB1<int>;
+template <class T> struct K2 { enum { k = vb }; };
+template <class T> using XB2 = IC<int, K2<T>::k>;
+using gB2 = XB2<int>;
+template <class T> struct K3 { bool m = vb; };
+template <class T> using XB3 = IC<bool, K3<T>{}.m>;
+using gB3 = XB3<int>;
+template <class T, bool B = vb> struct K4 { using type = IC<bool, B>; };
+template <class T> using XB4 = typename K4<T>::type;
+using gB4 = XB4<int>;
+template <class T, int N = X(S{}).v> struct K4b { using type = IC<int, N>; };
+template <class T> using XB4B = typename K4b<T>::type;
+using gB4b = XB4B<int>;
+template <class T> struct K5 : Pick<vb, Meta, Other>::type {};
+template <class T> using XB5 = IC<bool, __is_base_of(Meta, K5<T>)>;
+using gB5 = XB5<int>;
+template <class T> struct K6 { using type = typename Pick<vb, Meta, Other>::type; };
+template <class T> using XB6 = typename K6<T>::type;
+using gB6 = XB6<int>;
+template <class T> struct C7 { static TrB<long>::type f(); };
+template <class U> using XB7 = decltype(C7<U>::f());
+using gB7 = XB7<int>;
+template <class T> constexpr bool f8(T, bool b = noexcept(W<long>())) { return b; }
+template <class U> using XB8 = IC<bool, f8(U{})>;
+using gB8 = XB8<int>;
+template <class T>
+  requires(noexcept(W<long>()))
+Meta f9(T);
+Other f9(...);
+template <class U> using XB9 = decltype(f9(U{}));
+using gB9 = XB9<int>;
+template <class T, class U = GT::type> struct C10 { using type = U; };
+template <class V> using XB10 = typename C10<V>::type;
+using gB10 = XB10<int>;
+template <class L = decltype([]() -> bool { return noexcept(W<long>()); })> struct D11 { using type = L; };
+template <class T> using XB11 = IC<bool, D11<>::type{}() && sizeof(T)>;
+using gB11 = XB11<int>;
+template <class T> concept C12 = []() -> bool { return noexcept(W<long>()); }() && sizeof(T) > 0;
+template <class T> using XB12 = IC<bool, C12<T>>;
+using gB12 = XB12<int>;
+template <class T>
+Meta f13(T)
+  requires([]() -> bool { return noexcept(W<long>()); }());
+Other f13(...);
+template <class T> using XB13 = decltype(f13(T{}));
+using gB13 = XB13<int>;
+
+// Not held: a generic lambda's body whose call operator is specialized
+// after the declaration containing the lambda-expression has ended, here
+// after `vb`'s earlier read: a namespace-scope variable, a `static inline`
+// member, a data member's closure type, a member alias, a namespace-scope
+// alias of the closure type, a closure returned from an inline function, a
+// default template argument and a concept definition. A constant
+// evaluation that calls the operator walks its body (WP-4641), so all but
+// the concept definition's (`gB16h`) charge, conservatively. A call through
+// a `constexpr` variable or static data member holding the closure charges
+// (`kSG`, `kLC`), conservatively: a clean closure charges too (`oLCC`).
+inline auto l16 = [](auto...) -> bool { return noexcept(W<long>()); };
+template <class T> using XB16A = IC<bool, l16() && sizeof(T)>;
+using gB16a = XB16A<int>;
+struct SI16 { static inline auto sg = [](auto...) -> bool { return noexcept(W<long>()); }; };
+template <class T> using XB16B = IC<bool, SI16::sg() && sizeof(T)>;
+using gB16b = XB16B<int>;
+struct NM16 { decltype([](auto...) -> bool { return noexcept(W<long>()); }) f; };
+template <class T> using XB16C = IC<bool, NM16{}.f() && sizeof(T)>;
+using gB16c = XB16C<int>;
+struct AM16 { using L = decltype([](auto...) -> bool { return noexcept(W<long>()); }); };
+template <class T> using XB16D = IC<bool, AM16::L{}() && sizeof(T)>;
+using gB16d = XB16D<int>;
+using LA16 = decltype([](auto...) -> bool { return noexcept(W<long>()); });
+template <class T> using XB16E = IC<bool, LA16{}() && sizeof(T)>;
+using gB16e = XB16E<int>;
+inline auto mk16() { return [](auto...) -> bool { return noexcept(W<long>()); }; }
+template <class T> using XB16F = IC<bool, decltype(mk16()){}() && sizeof(T)>;
+using gB16f = XB16F<int>;
+template <class L = decltype([](auto...) -> bool { return noexcept(W<long>()); })> struct D16 { using type = L; };
+template <class T> using XB16G = IC<bool, D16<>::type{}() && sizeof(T)>;
+using gB16g = XB16G<int>;
+template <class T> concept C16 = ([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(T) > 0;
+template <class T> using XB16H = IC<bool, C16<T>>;
+using gB16h = XB16H<int>;
+struct SG16 { static constexpr auto sg = [](auto...) -> bool { return noexcept(W<long>()); }; };
+template <class T> using XSG = IC<bool, SG16::sg() && sizeof(T)>;
+using kSG = XSG<int>;
+constexpr auto lc = [](auto...) -> bool { return noexcept(W<long>()); };
+template <class T> using XLC = IC<bool, lc() && sizeof(T)>;
+using kLC = XLC<int>;
+constexpr auto lcc = [](auto...) -> bool { return sizeof(int) == 4; };
+template <class T> using XLCC = IC<bool, lcc() && sizeof(T)>;
+using oLCC = XLCC<int>;
+
+// A `noexcept` operator, a requires-expression and two traits over
+// non-template classes with no miss, in a namespace-scope declaration: the
+// constant-evaluation walk's default-deny charges them (conservative, `o`
+// rows), since such a class's facts can come from reads no bit holds (the
+// `kR` rows below).
+struct PlainB {};
+struct PlainD : PlainB { int x; };
+constexpr bool n1 = noexcept(PlainD());
+template <class T> using XO1 = IC<bool, n1 && sizeof(T)>;
+using oO1 = XO1<int>;
+constexpr bool n2 = requires { sizeof(PlainD); };
+template <class T> using XO2 = IC<bool, n2 && sizeof(T)>;
+using oO2 = XO2<int>;
+constexpr bool n3 = __is_pointer_interconvertible_base_of(PlainB, PlainD);
+template <class T> using XO3 = IC<bool, n3 && sizeof(T)>;
+using oO3 = XO3<int>;
+using T9 = IC<bool, __is_layout_compatible(PlainD, PlainD)>;
+struct UO4 { T9 f() const; };
+using oO4 = Ret<UO4>;
+// A class whose constructor, member or field missed still charges.
+struct PQ1 { PQ1() noexcept(vb); };
+constexpr bool q1 = noexcept(PQ1());
+template <class T> using XQ1 = IC<bool, q1 && sizeof(T)>;
+using kQ1 = XQ1<int>;
+struct PQ2 { PQ1 m; };
+constexpr bool q2 = noexcept(PQ2());
+template <class T> using XQ2 = IC<bool, q2 && sizeof(T)>;
+using kQ2 = XQ2<int>;
+struct PQ3 { Pick<noexcept(W<long>()), int, char>::type x; };
+constexpr bool q3 = requires { sizeof(PQ3); } && sizeof(PQ3) == sizeof(int);
+template <class T> using XQ3 = IC<bool, q3 && sizeof(T)>;
+using kQ3 = XQ3<int>;
+// A class with no miss whose fact was formed through a `constexpr` function
+// body, a generic lambda's body or a class template's static member (held by
+// its member extent, WP-5068): `noexcept`, a requires-expression or a trait
+// the walk does not count as proved over it charges by default-deny. A
+// proved trait and `sizeof` over it charge too (the `gS` rows at the end).
+constexpr bool fb() { return noexcept(W<long>()); }
+struct PF { PF() noexcept(fb()); };
+constexpr bool r1 = noexcept(PF());
+template <class T> using XR1 = IC<bool, r1 && sizeof(T)>;
+using kR1 = XR1<int>;
+struct PF2 { PF m; };
+constexpr bool r2 = noexcept(PF2());
+template <class T> using XR2 = IC<bool, r2 && sizeof(T)>;
+using kR2 = XR2<int>;
+struct PL { char a[fb() ? 1 : 2]; };
+struct PL1 { char a[1]; };
+constexpr bool r3 = __is_layout_compatible(PL, PL1);
+template <class T> using XR3 = IC<bool, r3 && sizeof(T)>;
+using kR3 = XR3<int>;
+inline auto gl = [](auto) -> bool { return noexcept(W<long>()); };
+struct PG { PG() noexcept(gl(0)); };
+constexpr bool r4 = noexcept(PG());
+template <class T> using XR4 = IC<bool, r4 && sizeof(T)>;
+using kR4 = XR4<int>;
+template <class T> struct KR5 { static constexpr bool k = noexcept(W<long>()); };
+struct PK { PK() noexcept(KR5<int>::k); };
+constexpr bool r5 = noexcept(PK());
+template <class T> using XR5 = IC<bool, r5 && sizeof(T)>;
+using kR5 = XR5<int>;
+using TR6 = IC<bool, noexcept(PF())>;
+struct UR6 { TR6 f() const; };
+using kR6 = Ret<UR6>;
+// A type trait the walk counts as proved (a nothrow trait evaluated under
+// the declaration's extent) and `sizeof` over a fixed-layout class whose fact
+// came from a `constexpr` function's body or a generic lambda's body charge
+// through the body closure (WP-4641), conservatively: at namespace scope
+// (`gS1`..`gS7`, `kS9`, `kS10`) and in a class's static member (`kS8`,
+// `kS11`, `kS12`).
+constexpr bool s1 = sizeof(PL) == 1;
+template <class T> using XS1 = IC<bool, s1 && sizeof(T)>;
+using gS1 = XS1<int>;
+constexpr bool s2 = __is_nothrow_constructible(PF);
+template <class T> using XS2 = IC<bool, s2 && sizeof(T)>;
+using gS2 = XS2<int>;
+struct PA { PA &operator=(const PA &) noexcept(fb()); };
+constexpr bool s3 = __is_nothrow_assignable(PA &, const PA &);
+template <class T> using XS3 = IC<bool, s3 && sizeof(T)>;
+using gS3 = XS3<int>;
+struct PD { ~PD() noexcept(fb()); };
+constexpr bool s4 = __is_nothrow_destructible(PD);
+template <class T> using XS4 = IC<bool, s4 && sizeof(T)>;
+using gS4 = XS4<int>;
+struct PB : PF {};
+using TA7 = IC<bool, __is_nothrow_constructible(PB)>;
+struct UA7 { TA7 f() const; };
+using gS7 = Ret<UA7>;
+struct HC8 { static constexpr bool b = __is_nothrow_constructible(PF); };
+template <class T> using XS8 = IC<bool, HC8::b && sizeof(T)>;
+using kS8 = XS8<int>;
+constexpr bool s9 = __is_nothrow_constructible(PG);
+template <class T> using XS9 = IC<bool, s9 && sizeof(T)>;
+using kS9 = XS9<int>;
+struct PGL { char a[gl(0) ? 1 : 2]; };
+constexpr bool s10 = sizeof(PGL) == 1;
+template <class T> using XS10 = IC<bool, s10 && sizeof(T)>;
+using kS10 = XS10<int>;
+struct HG11 { static constexpr bool b = __is_nothrow_constructible(PG); };
+template <class T> using XS11 = IC<bool, HG11::b && sizeof(T)>;
+using kS11 = XS11<int>;
+struct HL12 { static constexpr bool b = sizeof(PL) == 1; };
+template <class T> using XS12 = IC<bool, HL12::b && sizeof(T)>;
+using kS12 = XS12<int>;

@@ -1767,18 +1767,20 @@ keys  key=alias:GetQ@148:26<SQC<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetQ@148:26<SQC<long>> place=written:template@158:14
 keys  key=alias:GetQ@148:26<SQC<long>> made=spec:148:45-148:49 type 'type' -> MB::type@59:9 spec=GetQ@148:26 naming=SQC<long>@154:27
 keys  key=alias:GetQ@148:26<SQC<long>> root[0]=typename SQC<long>::type
-keys  key=alias:H2@675:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:H2@675:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:H2@675:26<char> delegation=alias:GetMine@74:26<NH2::In<char, Other>>
 keys  key=alias:H2@675:26<char> place=written:template@681:12
 keys  key=alias:H2@675:26<char> root[0]=GetMine<typename NH2::template In<char>>
+keys  key=alias:H2@675:26<char> unaccounted-misses=1
 keys  key=alias:H2C@692:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:H2C@692:26<char> delegation=alias:GetMine@74:26<NH2C::In<char, Meta>>
 keys  key=alias:H2C@692:26<char> place=written:template@697:13
 keys  key=alias:H2C@692:26<char> root[0]=GetMine<typename NH2C::template In<char>>
-keys  key=alias:H2b@676:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:H2b@676:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:H2b@676:26<char> delegation=alias:GetMine@74:26<NH2b::In<char>>
 keys  key=alias:H2b@676:26<char> place=written:template@682:13
 keys  key=alias:H2b@676:26<char> root[0]=GetMine<typename NH2b::template In<char>>
+keys  key=alias:H2b@676:26<char> unaccounted-misses=1
 keys  key=alias:H3@678:26<char> rows=2 unaccounted=1 cert=0
 keys  key=alias:H3@678:26<char> place=written:template@684:12
 keys  key=alias:H3@678:26<char> made=spec:678:45-678:46 expr 'f' -> NH3::f<char, Other>@672:69 found=NH3::f@672:69 spec=H3@678:26

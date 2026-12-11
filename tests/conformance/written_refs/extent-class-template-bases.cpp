@@ -247,10 +247,10 @@ using bw2 = ROwn<Bi<long>>;
 using bw3 = ROwn<BCk<long>>;
 
 // 7. A reader of the completion in a template head (a default template
-//    argument converting through the chosen base in overload resolution) is
-//    the template's: replayed into its pattern's extent, it charges the keys
-//    that use the class template (`UHdP`), function template (`UHdF`) or
-//    alias template (`UHdA`, through its delegation) with that default; the
+//    argument converting through the chosen base) is the template's: it
+//    charges the keys that use the class template (`UHdP`), function
+//    template (`UHdF`) or alias template (`UHdA`, through its delegation
+//    and the alias template's declaration extent) with that default; the
 //    clean twins stay complete.
 template <class U, class R = decltype(pick((S10<long> *)0))> struct HdP { using type = R; };
 template <class U, class R = decltype(pick((S10C<long> *)0))> struct HdPc { using type = R; };

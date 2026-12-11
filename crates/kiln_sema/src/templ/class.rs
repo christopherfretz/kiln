@@ -616,6 +616,9 @@ impl Sema<'_, '_> {
         check_availability: bool,
     ) -> Result<QualType, ()> {
         let tmpl = self.ast.first(tmpl);
+        // Naming the alias reads its declaration (spec/ast.md §18.14.11,
+        // WP-5062); its key reads it too, where it opens.
+        self.probe_named_extent(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's

@@ -1251,10 +1251,11 @@ keys  key=alias:RV@189:26<Bk<long>> place=written:template@236:13
 keys  key=alias:RV@189:26<Bk<long>> made=spec:189:42-189:43 expr 'v' -> bo::BOB::v@171:24 spec=RV@189:26 naming=Bk<long>@190:27
 keys  key=alias:RV@189:26<Bk<long>> root[0]=IC<int, Bk<long>::v>
 keys  key=alias:RV@189:26<Bk<long>> unaccounted-misses=1
-keys  key=alias:UHdA@265:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:UHdA@265:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:UHdA@265:26<char> delegation=alias:HdA@259:68<char, Other>
 keys  key=alias:UHdA@265:26<char> place=written:template@271:13
 keys  key=alias:UHdA@265:26<char> root[0]=HdA<char>
+keys  key=alias:UHdA@265:26<char> unaccounted-misses=1
 keys  key=alias:UHdAc@266:26<char> rows=0 unaccounted=0 cert=1
 keys  key=alias:UHdAc@266:26<char> place=written:template@272:13
 keys  key=alias:UHdAc@266:26<char> root[0]=HdAc<char>
