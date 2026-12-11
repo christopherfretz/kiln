@@ -1624,6 +1624,259 @@ int consumer() { return r0_v + r1_v + r2_v + add0_v + add1_v; }\n\
     assert_eq!(via_image, via_replay);
 }
 
+/// The nested-attempt shape of `nested-attempt-made-by.cpp`: a failed
+/// deduction substitutes a detector alias, whose partial-specialization
+/// match substitutes another alias.
+const NESTED_ATTEMPT_HEADER: &str = "\
+namespace s {
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class...> using void_t = void;
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval();
+}
+namespace lib {
+template <class, template <class...> class Op, class... Args> struct detector {
+  using value_t = s::constant<bool, false>;
+};
+template <template <class...> class Op, class... Args>
+struct detector<s::void_t<Op<Args...>>, Op, Args...> {
+  using value_t = s::constant<bool, true>;
+};
+template <template <class...> class Op, class... Args>
+using is_detected = typename detector<void, Op, Args...>::value_t;
+template <class T> using has_f_t = decltype(s::declval<T>().f());
+template <class T> s::enable_if_t<is_detected<has_f_t, T>::value, int> h(const T &) { return 1; }
+template <class T> s::enable_if_t<!is_detected<has_f_t, T>::value, int> k(const T &) { return 3; }
+inline int h(int) { return 2; }
+inline int use() { return h(3) + k(4); }
+}
+";
+
+/// The nested-attempt lines of a keys dump: every `place=subst:` link and
+/// every `made=` row, sorted, with the `file:` prefix of positions in
+/// `file` removed.
+fn nested_attempt_lines(dump: &str, file: &str) -> Vec<String> {
+    let mut lines: Vec<String> = dump
+        .lines()
+        .filter(|l| {
+            l.starts_with("keys  ") && (l.contains(" place=subst:") || l.contains(" made="))
+        })
+        .map(|l| l.replace(&format!("{file}:"), ""))
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// spec/ast.md §18.14.12 (WP-5087): the chain of `Subst` places from each
+/// nested key to the failed deduction at the call, and the made-by links of
+/// the alias templates' rows, are the same through a PCH snapshot and a PCH
+/// replay as through `-include`.
+#[test]
+fn nested_attempt_links_round_trip_through_pch() {
+    let dir = scratch("nested-attempt-made-by-pch");
+    std::fs::write(dir.join("h.h"), NESTED_ATTEMPT_HEADER).unwrap();
+    std::fs::write(dir.join("use.cpp"), "int main() { return lib::use() == 5 ? 0 : 1; }\n")
+        .unwrap();
+    let flags = ["-std=c++20", "-fclang-compat=19", "-fkiln-written-ref-keys"];
+    let dump: Vec<&str> =
+        [&flags[..], &["-fsyntax-only", "-fkiln-dump-written-refs", "-v"]].concat();
+    let run = |extra: &[&str]| {
+        let o = kiln(&dir, &[&dump[..], extra].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o
+    };
+
+    let included = run(&["-include", "h.h", "use.cpp"]);
+    let want = nested_attempt_lines(&included.stdout, "h.h");
+    // The chain, ending at the call, and the rows the aliases made.
+    let has = |key: &str, rest: &str| {
+        want.iter().any(|l| l.starts_with(&format!("keys  key={key}")) && l.contains(rest))
+    };
+    assert!(has("alias:lib::has_f_t@", " place=subst:partial:lib::detector@"), "{want:#?}");
+    assert!(has("partial:lib::detector@", " place=subst:alias:lib::is_detected@"), "{want:#?}");
+    assert!(has("alias:lib::is_detected@", " place=subst:deduce:lib::h("), "{want:#?}");
+    assert!(has("alias:s::enable_if_t@", "<false, int> place=subst:deduce:lib::h("), "{want:#?}");
+    assert!(has("alias:lib::has_f_t@", " made=spec:"), "{want:#?}");
+    assert!(has("alias:lib::is_detected@", " made=spec:"), "{want:#?}");
+
+    let pch = kiln(&dir, &[&flags[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let snap = run(&["-include-pch", "h.pch", "use.cpp"]);
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    assert_eq!(nested_attempt_lines(&snap.stdout, "h.h"), want, "PCH snapshot");
+    let replay = run(&["-fno-kiln-pch-snapshot", "-include-pch", "h.pch", "use.cpp"]);
+    assert_eq!(nested_attempt_lines(&replay.stdout, "h.h"), want, "PCH replay");
+}
+
+/// spec/ast.md §18.14.12, spec/modules.md (WP-5087): through a module
+/// declaration image the made-by links are those of the textual compile,
+/// and every `Subst` link the image keeps is one the textual compile has. A
+/// failed alias key the image leaves out (`when_f<int>`, whose row is
+/// unresolved) takes its `Subst` links with it: the nested key it enclosed
+/// (`is_detected<...>`) is then `parent-omitted` (fails closed) instead of
+/// silently losing that place.
+#[test]
+fn nested_attempt_links_round_trip_through_module_image() {
+    let dir = scratch("nested-attempt-made-by-module");
+    // The image refuses a dependent call in an alias and a dependent
+    // `::value` in a signature, so this shape detects a member type and
+    // selects through class templates.
+    let header = NESTED_ATTEMPT_HEADER
+        .replace("decltype(s::declval<T>().f())", "typename T::f_type")
+        .replace(
+            "template <class T> s::enable_if_t<is_detected<has_f_t, T>::value, int> h(",
+            "template <class B> struct when {};\n\
+             template <> struct when<s::constant<bool, true>> { using type = int; };\n\
+             template <class B> struct unless {};\n\
+             template <> struct unless<s::constant<bool, false>> { using type = int; };\n\
+             template <class T> using when_f = typename when<is_detected<has_f_t, T>>::type;\n\
+             template <class T> using unless_f = typename unless<is_detected<has_f_t, T>>::type;\n\
+             template <class T> when_f<T> h(",
+        )
+        .replace(
+            "template <class T> s::enable_if_t<!is_detected<has_f_t, T>::value, int> k(",
+            "template <class T> unless_f<T> k(",
+        );
+    assert!(header.contains("unless_f<T> k("), "{header}");
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(
+        dir.join("import.cpp"),
+        "import m;\nint main() { return lib::use() == 5 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    let flags = ["-std=c++20", "-fclang-compat=19", "-fkiln-written-ref-keys"];
+    let dump: Vec<&str> =
+        [&flags[..], &["-fsyntax-only", "-fkiln-dump-written-refs", "-v"]].concat();
+    let run = |extra: &[&str]| {
+        let o = kiln(&dir, &[&dump[..], extra].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o
+    };
+
+    let textual = run(&["m.cppm"]);
+    let want = nested_attempt_lines(&textual.stdout, "m.cppm");
+    assert!(
+        want.iter().any(|l| l.starts_with("keys  key=alias:lib::when_f@")
+            && l.contains(" place=subst:deduce:lib::h(")),
+        "{want:#?}"
+    );
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[&flags[..], &[image, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let imported = run(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+    assert!(
+        imported.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let got = nested_attempt_lines(&imported.stdout, "m.cppm");
+    let made = |lines: &[String]| -> Vec<String> {
+        lines.iter().filter(|l| l.contains(" made=")).cloned().collect()
+    };
+    assert_eq!(made(&got), made(&want), "made-by through the image");
+    assert!(got.iter().all(|l| want.contains(l)), "{got:#?}\n{want:#?}");
+    // Each link the image dropped belongs to a key that did not import or
+    // that now fails closed.
+    let header_of = |l: &str| l.split_once(" place=").map(|(k, _)| k.to_owned()).unwrap();
+    let key_lines: Vec<String> = imported
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  key="))
+        .map(|l| l.replace("m.cppm:", ""))
+        .collect();
+    let mut omitted = 0;
+    for l in want.iter().filter(|l| l.contains(" place=subst:") && !got.contains(l)) {
+        let key = header_of(l);
+        let present = key_lines.iter().any(|k| k.starts_with(&format!("{key} ")));
+        if present {
+            assert!(
+                key_lines.contains(&format!("{key} place=unplaced reason=parent-omitted")),
+                "{key} lost a place without failing closed:\n{}",
+                imported.stdout
+            );
+            omitted += 1;
+        }
+    }
+    assert!(omitted >= 1, "{}", imported.stdout);
+    assert!(
+        key_lines.iter().any(|l| l.starts_with("keys  key=alias:lib::is_detected@")
+            && l.ends_with(" place=unplaced reason=parent-omitted")),
+        "{}",
+        imported.stdout
+    );
+}
+
+/// `text` with the line of every `<line>:<col>` position moved by `by`.
+fn shift_positions(text: &str, by: i64) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        let starts = b[i].is_ascii_digit()
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
+        if starts {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b':' && b[j + 1].is_ascii_digit() {
+                let line: i64 = text[i..j].parse().unwrap();
+                write!(out, "{}", line + by).unwrap();
+                i = j;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+/// spec/ast.md §18.14.12 (WP-5087): the nested-attempt records compare
+/// equal before and after an edit that renames the detector class
+/// template (after the rename map) or moves the code down two lines (after
+/// the line map): the links print headers and positions, never internal
+/// ids or commit order.
+#[test]
+fn nested_attempt_links_survive_rename_and_relocate() {
+    let dir = scratch("nested-attempt-made-by-edits");
+    let main = "int main() { return lib::use() == 5 ? 0 : 1; }\n";
+    // Same-length name, so no column moves.
+    let renamed = NESTED_ATTEMPT_HEADER.replace("detector", "finder_t");
+    std::fs::write(dir.join("pre.cpp"), format!("{NESTED_ATTEMPT_HEADER}{main}")).unwrap();
+    std::fs::write(dir.join("rename.cpp"), format!("{renamed}{main}")).unwrap();
+    std::fs::write(dir.join("relocate.cpp"), format!("\n\n{NESTED_ATTEMPT_HEADER}{main}")).unwrap();
+    let lines = |file: &str| {
+        let o = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fclang-compat=19",
+                "-fkiln-written-ref-keys",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                file,
+            ],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        nested_attempt_lines(&o.stdout, file)
+    };
+    let pre = lines("pre.cpp");
+    assert!(pre.iter().any(|l| l.contains("detector")), "{pre:#?}");
+    assert!(pre.iter().any(|l| l.contains(" made=")), "{pre:#?}");
+    let mut rename: Vec<String> =
+        lines("rename.cpp").iter().map(|l| l.replace("finder_t", "detector")).collect();
+    rename.sort();
+    assert_eq!(rename, pre, "rename");
+    let mut relocate: Vec<String> =
+        lines("relocate.cpp").iter().map(|l| shift_positions(l, -2)).collect();
+    relocate.sort();
+    assert_eq!(relocate, pre, "relocate");
+}
+
 /// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
 /// failure points, and caller delegations round-trip through both PCH
 /// snapshots and BMI declaration images.
