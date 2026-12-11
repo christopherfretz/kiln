@@ -11851,6 +11851,677 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
     }
 }
 
+/// WP-5006: BMI image carry and replay parity when an imported class template's
+/// NTTP type is an alias template from the module (`alias:B<int>` whose row
+/// references an implicitly instantiated member typedef `Q<int>::type` not
+/// otherwise referenced by declarations in the module). Verifies every consumer
+/// instantiation order under `KILN_VERIFY_WRITTEN_REFS=1`, plus the non-root
+/// specialization-member case (`K<Q<T>::ok>::type`).
+#[test]
+fn wp5006_bmi_nttp_type_alias_key_parity_and_orders() {
+    let dir = scratch("wp5006-bmi-nttp-alias");
+    let mod_src = "\
+export module me;
+export {
+  template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me.cppm"), mod_src).unwrap();
+    let built = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me.cppm",
+            "-o",
+            "me.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "precompile failed:\n{}", built.stderr);
+    assert!(
+        built.stderr.contains("with a declaration image of"),
+        "expected kind-2 declaration image:\n{}",
+        built.stderr
+    );
+
+    let cases = [
+        ("empty", "import me;\n", false),
+        ("int_only", "import me;\nH6<int> c;\n", false),
+        ("long_only", "import me;\nH6<long> b;\n", true),
+        ("int_then_long", "import me;\nH6<int> c;\nH6<long> b;\n", true),
+        ("long_then_int", "import me;\nH6<long> b;\nH6<int> c;\n", true),
+    ];
+    for (name, user_src, has_long) in cases {
+        let user_file = format!("use_{name}.cpp");
+        std::fs::write(dir.join(&user_file), user_src).unwrap();
+        let via_image = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me=me.pcm",
+                &user_file,
+            ],
+        );
+        assert_eq!(via_image.code, 0, "{name} (image):\n{}", via_image.stderr);
+        let via_replay = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me=me.pcm",
+                &user_file,
+            ],
+        );
+        assert_eq!(via_replay.code, 0, "{name} (replay):\n{}", via_replay.stderr);
+        assert_eq!(via_image.stdout, via_replay.stdout, "{name}: BMI image vs replay parity");
+        assert!(
+            !via_image.stdout.contains("unrecorded"),
+            "{name}: unexpected unrecorded gap:\n{}",
+            via_image.stdout
+        );
+        for needle in [
+            "key=alias:B@me.cppm:4:27<int> rows=1 unaccounted=0",
+            "key=nttp-type:N@me.cppm:5:40<int>#1 rows=0 unaccounted=0",
+            "key=default:H6@me.cppm:6:42<int>#1 rows=0 unaccounted=0",
+        ] {
+            assert!(
+                via_image.stdout.contains(needle),
+                "{name}: missing {needle:?} in:\n{}",
+                via_image.stdout
+            );
+        }
+        if has_long {
+            for needle in [
+                "key=alias:B@me.cppm:4:27<long> rows=1 unaccounted=0",
+                "key=nttp-type:N@me.cppm:5:40<long>#1 rows=0 unaccounted=0",
+                "key=default:H6@me.cppm:6:42<long>#1 rows=0 unaccounted=0",
+            ] {
+                assert!(
+                    via_image.stdout.contains(needle),
+                    "{name}: missing {needle:?} in:\n{}",
+                    via_image.stdout
+                );
+            }
+        }
+    }
+}
+
+/// WP-5006: multi-hop specialization members (`Q<int>::inner` and
+/// `K<int>::type`) referenced only by an alias substitution key carry cleanly
+/// in a BMI declaration image with zero keys left out and exact replay parity.
+#[test]
+fn wp5006_bmi_nttp_type_alias_multi_hop_member_parity() {
+    let dir = scratch("wp5006-bmi-nttp-alias-multihop");
+    let non_root_mod = "\
+export module me_nonroot;
+export {
+  template<class T> struct Q { using inner = int; };
+  template<class T> struct K { using type = int; };
+  template<class T> using B = typename K<typename Q<T>::inner>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_nonroot.cppm"), non_root_mod).unwrap();
+    std::fs::write(dir.join("use_nonroot.cpp"), "import me_nonroot;\nH6<int> c;\nH6<long> b;\n")
+        .unwrap();
+    let nr_built = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_nonroot.cppm",
+            "-o",
+            "me_nonroot.pcm",
+        ],
+    );
+    assert_eq!(nr_built.code, 0, "nonroot precompile:\n{}", nr_built.stderr);
+    assert!(
+        nr_built.stderr.contains("with a declaration image of"),
+        "expected kind-2 declaration image for nonroot:\n{}",
+        nr_built.stderr
+    );
+    let nr_img = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_nonroot=me_nonroot.pcm",
+            "use_nonroot.cpp",
+        ],
+    );
+    let nr_rep = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_nonroot=me_nonroot.pcm",
+            "use_nonroot.cpp",
+        ],
+    );
+    assert_eq!(nr_img.code, 0, "nonroot image:\n{}", nr_img.stderr);
+    assert_eq!(nr_rep.code, 0, "nonroot replay:\n{}", nr_rep.stderr);
+    assert_eq!(nr_img.stdout, nr_rep.stdout, "nonroot BMI image vs replay parity");
+    assert!(!nr_img.stdout.contains("unrecorded"), "unexpected gap:\n{}", nr_img.stdout);
+}
+
+/// WP-5006: `alias_cache` entries populated while building a keys-off BMI
+/// declaration image (`image_builds > 0`) are evicted after import so a keyed
+/// consumer's use re-creates the `Alias` key cleanly under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_bmi_keys_off_alias_recreates_key_after_image_build() {
+    let dir = scratch("wp5006-bmi-nokeys-alias");
+    let mod_nokeys = "\
+export module me_nk;
+export {
+  template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_nk.cppm"), mod_nokeys).unwrap();
+    let built_nk = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_nk.cppm",
+            "-o",
+            "me_nk.pcm",
+        ],
+    );
+    assert_eq!(built_nk.code, 0, "{}", built_nk.stderr);
+    assert!(built_nk.stderr.contains("with a declaration image of"), "{}", built_nk.stderr);
+    for (name, user_src) in [
+        ("int_then_long", "import me_nk;\nH6<int> c;\nH6<long> b;\n"),
+        ("long_then_int", "import me_nk;\nH6<long> b;\nH6<int> c;\n"),
+    ] {
+        let f = format!("use_nk_{name}.cpp");
+        std::fs::write(dir.join(&f), user_src).unwrap();
+        let out = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me_nk=me_nk.pcm",
+                &f,
+            ],
+        );
+        assert_eq!(out.code, 0, "nokeys {name}:\n{}", out.stderr);
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<int> rows=0 unaccounted=?"),
+            "nokeys {name}: missing re-created alias:B<int>:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<int> root[0]=typename Q<int>::type"),
+            "nokeys {name}: missing re-created alias:B<int> root:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<long> rows=0 unaccounted=?"),
+            "nokeys {name}: missing alias:B<long>:\n{}",
+            out.stdout
+        );
+    }
+}
+
+/// WP-5006: when a specialization member (such as a bit-field class) prevents
+/// carrying `alias:B<int>` in a BMI declaration image, evicting the
+/// `image_builds` `alias_cache` entry lets the consumer re-create `alias:B<int>`
+/// and `nttp-type:N<int>#1` with `unaccounted=0` under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_bmi_omitted_bitfield_alias_recreates_key_after_image_build() {
+    let dir = scratch("wp5006-bmi-bitfield-alias");
+    let mod_bf = "\
+export module me_bf;
+export {
+  template<class T> struct Q { int x : 1; using type = int; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_bf.cppm"), mod_bf).unwrap();
+    let built_bf = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_bf.cppm",
+            "-o",
+            "me_bf.pcm",
+        ],
+    );
+    assert_eq!(built_bf.code, 0, "{}", built_bf.stderr);
+    assert!(built_bf.stderr.contains("with a declaration image of"), "{}", built_bf.stderr);
+    std::fs::write(dir.join("use_bf.cpp"), "import me_bf;\nH6<int> c;\nH6<long> b;\n").unwrap();
+    let out_bf = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_bf=me_bf.pcm",
+            "use_bf.cpp",
+        ],
+    );
+    assert_eq!(out_bf.code, 0, "bitfield omitted alias:\n{}", out_bf.stderr);
+    for needle in [
+        "key=alias:B@me_bf.cppm:4:27<int> rows=1 unaccounted=0",
+        "key=nttp-type:N@me_bf.cppm:5:40<int>#1 rows=0 unaccounted=0",
+        "key=alias:B@me_bf.cppm:4:27<long> rows=1 unaccounted=0",
+        "key=nttp-type:N@me_bf.cppm:5:40<long>#1 rows=0 unaccounted=0",
+    ] {
+        assert!(
+            out_bf.stdout.contains(needle),
+            "bitfield case missing {needle:?} in:\n{}",
+            out_bf.stdout
+        );
+    }
+}
+
+/// WP-5006: PCH snapshot carry of the same alias-template NTTP-type shape
+/// matches textual `-include` across consumer instantiation orders under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_pch_nttp_type_alias_key_parity() {
+    let dir = scratch("wp5006-pch-nttp-alias");
+    let hdr = "\
+template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+template<class T> using B = typename Q<T>::type;
+template<class T, B<T> V = 0> struct N {};
+template<class T, class = N<T>> struct H6 {};
+inline H6<int> a6;
+";
+    std::fs::write(dir.join("me.hpp"), hdr).unwrap();
+    let built = kiln_verified(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "me.hpp", "-o", "me.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    for (name, user_src) in [
+        ("long_only", "H6<long> b;\n"),
+        ("int_then_long", "H6<int> c;\nH6<long> b;\n"),
+        ("long_then_int", "H6<long> b;\nH6<int> c;\n"),
+    ] {
+        let f = format!("use_{name}.cpp");
+        std::fs::write(dir.join(&f), user_src).unwrap();
+        let via_pch = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "me.pch",
+                &f,
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch {name}:\n{}", via_pch.stderr);
+        let via_direct = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "me.hpp",
+                &f,
+            ],
+        );
+        assert_eq!(via_direct.code, 0, "direct {name}:\n{}", via_direct.stderr);
+        assert_eq!(via_pch.stdout, via_direct.stdout, "pch vs direct parity ({name})");
+    }
+}
+
+/// WP-4998: BMI declaration images reconcile carried substitution-key
+/// delegations across all `SubstKind`s and outcomes (`DELEG_LINKED`,
+/// `IMAGE_VERSION` 197):
+/// 1. When a `Substituted` target key (e.g. `alias:A<int>`) is left out of a
+///    module's declaration image and never re-committed in the importer, the
+///    caller's `unaccounted` count reflects `+1` (`KILN_VERIFY_WRITTEN_REFS=1`
+///    agrees with the recomputed count).
+/// 2. When the importer subsequently re-commits that target key, the waiting
+///    caller reverses its `+1` charge back to `0` (`KILN_VERIFY_WRITTEN_REFS=1`
+///    agrees in both consumer orders).
+/// 3. A module whose keys delegate to an accounted `Satisfaction` key writes
+///    its declaration image cleanly (`as kind 2`, never failing `keys_ok` or
+///    falling back to replay) and verifies on import.
+/// 4. Delegations across `Satisfaction`, `Alias`, `DefaultArg`, `PartialMatch`,
+///    `NttpType`, and `Deduction` survive kind-2 BMI import cleanly under
+///    `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end BMI delegation reconciliation suite")]
+fn bmi_delegation_account_reconciles_and_reverses_on_commit() {
+    let kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // Repro 1 & Repro 2: `H<int>#1` delegates to `alias:A<int>`, which is left
+    // out of `m4.pcm`. Verify both consumer orders (never re-committed vs
+    // re-committed by `H<int> a;`).
+    let d4 = scratch("wp4998-m4");
+    std::fs::write(
+        d4.join("m4.cppm"),
+        "\
+export module m4;
+export {
+  template<class T> concept C = sizeof(T) > 0;
+  template<C T> struct Q { using type = int; };
+  template<class T> using A = typename Q<T>::type;
+  template<class T, class = A<T>> struct H {};
+  inline H<int> h2;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(d4.join("m4_use.cpp"), "import m4;\nH<long> b;\n").unwrap();
+    std::fs::write(d4.join("m4_use2.cpp"), "import m4;\nH<int> a; H<long> b;\n").unwrap();
+
+    let made4 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m4.cppm",
+            "-o",
+            "m4.pcm",
+        ],
+    );
+    assert_eq!(made4.code, 0, "m4 precompile failed:\n{}", made4.stderr);
+    assert!(made4.stderr.contains("as kind 2"), "expected kind-2 BMI for m4:\n{}", made4.stderr);
+
+    // Repro 1: `alias:A<int>` never re-committed in importer.
+    let use1 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m4=m4.pcm",
+            "m4_use.cpp",
+        ],
+    );
+    assert_eq!(use1.code, 0, "m4_use failed:\n{}", use1.stderr);
+    assert!(
+        use1.stderr.contains("imported 'm4' from its declaration image"),
+        "expected declaration image import for m4_use:\n{}",
+        use1.stderr
+    );
+    // With WP-5006 the image carries `alias:A<int>` itself, so the key left
+    // out of `m4.pcm` is the alias's own `sat:Q<int>` delegation: the +1
+    // charge lands one level down, on `alias:A<int>`, and `default:H<int>`
+    // (whose delegation to the carried alias is linked) charges nothing.
+    assert!(
+        use1.stdout
+            .lines()
+            .any(|l| l.contains("alias:A") && l.contains("<int>") && l.contains("unaccounted=1")),
+        "expected alias:A<int> to charge +1 for its left-out sat:Q<int> delegation:\n{}",
+        use1.stdout
+    );
+    assert!(
+        use1.stdout.lines().any(|l| l.contains("alias:A")
+            && l.contains("<int>")
+            && l.contains("unaccounted-delegation=sat:Q")),
+        "expected alias:A<int>'s unlinked delegation to be sat:Q<int>:\n{}",
+        use1.stdout
+    );
+    assert!(
+        use1.stdout
+            .lines()
+            .any(|l| l.contains("default:H") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected H<int> default key to charge nothing once alias:A<int> is carried:\n{}",
+        use1.stdout
+    );
+
+    // Repro 2: `H<int> a;` commits `sat:Q<int>` in the importer -> reverses
+    // `alias:A<int>`'s +1 back to 0 (with WP-5006 the alias key is carried,
+    // so the reversed charge is the alias's, not `default:H<int>`'s).
+    let use2 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m4=m4.pcm",
+            "m4_use2.cpp",
+        ],
+    );
+    assert_eq!(use2.code, 0, "m4_use2 failed:\n{}", use2.stderr);
+    assert!(
+        use2.stderr.contains("imported 'm4' from its declaration image"),
+        "expected declaration image import for m4_use2:\n{}",
+        use2.stderr
+    );
+    assert!(
+        use2.stdout
+            .lines()
+            .any(|l| l.contains("default:H") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected H<int> default key to reverse to unaccounted=0 once alias:A<int> commits:\n{}",
+        use2.stdout
+    );
+    assert!(
+        use2.stdout
+            .lines()
+            .any(|l| l.contains("alias:A") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected alias:A<int> to reverse to unaccounted=0 once sat:Q<int> commits:\n{}",
+        use2.stdout
+    );
+
+    // Repro 3: module whose keys delegate to an accounted `Satisfaction` key
+    // writes a kind-2 BMI declaration image cleanly (never fails `keys_ok` or
+    // falls back to replay).
+    let d2 = scratch("wp4998-m2");
+    std::fs::write(
+        d2.join("m2.cppm"),
+        "\
+export module m2;
+export {
+  template<class T> concept C = sizeof(T) > 0;
+  template<C T> using A = T;
+  template<class T, class = A<T>> struct H {};
+  inline H<int> h2;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(d2.join("m2_use.cpp"), "import m2;\nH<long> b;\n").unwrap();
+
+    let made2 = kiln_verified(
+        &d2,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m2.cppm",
+            "-o",
+            "m2.pcm",
+        ],
+    );
+    assert_eq!(made2.code, 0, "m2 precompile failed:\n{}", made2.stderr);
+    assert!(
+        made2.stderr.contains("as kind 2"),
+        "expected kind-2 BMI for m2 (Satisfaction delegation must pass keys_ok):\n{}",
+        made2.stderr
+    );
+
+    let use_m2 = kiln_verified(
+        &d2,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m2=m2.pcm",
+            "m2_use.cpp",
+        ],
+    );
+    assert_eq!(use_m2.code, 0, "m2_use failed:\n{}", use_m2.stderr);
+    assert!(
+        use_m2.stderr.contains("imported 'm2' from its declaration image"),
+        "expected declaration image import for m2_use:\n{}",
+        use_m2.stderr
+    );
+
+    // Multi-kind BMI round-trip exercising `Satisfaction`, `Alias`,
+    // `DefaultArg`, `PartialMatch`, `NttpType`, and `Deduction` delegations.
+    let dall = scratch("wp4998-all-kinds");
+    std::fs::write(
+        dall.join("all_kinds.cppm"),
+        "\
+export module all_kinds;
+export {
+  template<class T> concept NonZero = sizeof(T) > 0;
+  template<class T> struct Wrap { using type = T; };
+  template<NonZero T> using AliasT = typename Wrap<T>::type;
+  template<class T, class U = AliasT<T>> struct Holder {};
+  template<class T> struct Match { static constexpr int v = 1; };
+  template<class T> struct Match<T*> { using elem = AliasT<T>; static constexpr int v = 2; };
+  template<class T, typename Wrap<T>::type V = 0> struct WithNttp { static constexpr auto v = V; };
+  template<class T> AliasT<T> deduce_fn(T, typename T::missing* = nullptr);
+  template<class T> int deduce_fn(T, ...) { return 0; }
+  inline Holder<int> h_int;
+  inline Match<int*> m_ptr;
+  inline WithNttp<int> wn_int;
+  inline int d_int = deduce_fn(1);
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dall.join("use_all.cpp"),
+        "\
+import all_kinds;
+Holder<int> h1;
+Holder<long> h2;
+Match<long*> m2;
+WithNttp<long> wn2;
+int d2 = deduce_fn(2L);
+",
+    )
+    .unwrap();
+    let made_all = kiln_verified(
+        &dall,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "all_kinds.cppm",
+            "-o",
+            "all_kinds.pcm",
+        ],
+    );
+    assert_eq!(made_all.code, 0, "all_kinds precompile failed:\n{}", made_all.stderr);
+    assert!(
+        made_all.stderr.contains("as kind 2"),
+        "expected kind-2 BMI for all_kinds:\n{}",
+        made_all.stderr
+    );
+    let use_all = kiln_verified(
+        &dall,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=all_kinds=all_kinds.pcm",
+            "use_all.cpp",
+        ],
+    );
+    assert_eq!(use_all.code, 0, "use_all failed:\n{}", use_all.stderr);
+    assert!(
+        use_all.stderr.contains("imported 'all_kinds' from its declaration image"),
+        "expected declaration image import for use_all:\n{}",
+        use_all.stderr
+    );
+}
+
 /// WP-4987 (spec/ast.md §18.9.3, §18.10.1, §18.10.2): the attempt events an
 /// instantiation gave its caller are carried, so a deduction that reuses an
 /// instantiation made before the snapshot records the same delegations

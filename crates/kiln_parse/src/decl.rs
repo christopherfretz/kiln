@@ -6765,7 +6765,6 @@ impl Parser<'_, '_> {
             // A declarator without a type is invalid too (`static y, z;`).
             type_invalid |= self.s.take_declarator_type_invalid()
                 || (!ds.has_type_specifier() && !is_untyped_special(&d));
-            self.s.end_delayed_access_to(level, v);
             if let Some(v) = v {
                 self.s.act_on_group_declarator(&mut group, v);
             }
@@ -6779,6 +6778,7 @@ impl Parser<'_, '_> {
                 self.s.act_on_namespace_declarator_init(v);
             }
             let init = self.parse_declarator_initializer(&d, v, ds_place);
+            self.s.end_delayed_access_to(level, v);
             self.s.claim_written_refs(wmark, v);
             self.ext_declarator(v, &d, specs_end);
             if let Some(v) = v {

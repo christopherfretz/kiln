@@ -6,13 +6,14 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::{
-    ArgView, ExcSpec, ExprOperand, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
+    ArgView, ExcSpec, ExprOperand, FuncProto, TemplateArg, TemplateName, TypeFlags, TypeOfOperand,
+    TypeView,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
-use super::{SubstFail, SubstResult, Substituter};
+use super::{OwnFnPart, SubstFail, SubstResult, Substituter};
 use crate::Sema;
 use crate::declspec::{Chunk, Declarator, DeclaratorContext};
 use crate::lookup::LookupKind;
@@ -126,6 +127,52 @@ impl Substituter<'_, '_, '_> {
                 })
             }
             _ => return None,
+        })
+    }
+
+    /// A function type's exception specification substituted: `at` is
+    /// the function type's begin, where a dynamic one's types are
+    /// checked.
+    fn subst_exc_spec(&mut self, p: &FuncProto, at: Loc, loc: Loc) -> SubstResult<ExcSpec> {
+        Ok(match self.sema.ast.types.exc_spec(p) {
+            ExcSpec::NoexceptExpr { expr, value }
+                if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
+                    || self.needs_rebuild(expr) =>
+            {
+                let e = self.constant_operand(expr)?;
+                self.sema.act_on_noexcept_spec(e, loc, loc)
+            }
+            // [temp.inst]/14 (C++14 [except.spec]): the type-id-list of a
+            // dynamic exception specification is substituted.
+            ExcSpec::Dynamic(l) => {
+                let tys = self.sema.ast.types.type_list_types(l).to_vec();
+                let tys = self.expand_types(&tys, loc)?;
+                // Each substituted type is checked as a written one
+                // ([except.spec]/2), at the function type's begin; a failure
+                // fails the substitution (clang `TransformExceptionSpec` from
+                // `TransformFunctionProtoType`: in deduction a substitution
+                // failure, else the declaration is invalid).
+                let mut tys = tys;
+                for t in &mut tys {
+                    *t = self.sema.check_specified_exception_type(*t, at).ok_or(SubstFail)?;
+                }
+                // `throw(Ts...)` with an empty pack is `throw()`, non-throwing
+                // ([except.spec]/12 as of C++14).
+                if tys.is_empty() {
+                    ExcSpec::DynamicNone
+                } else {
+                    ExcSpec::Dynamic(self.sema.ast.types.type_list(&tys))
+                }
+            }
+            // The canonical form of a value-dependent `noexcept(expr)`
+            // ([except.spec]/13, [temp.inst]/14): its operand is the
+            // profile's first expression.
+            ExcSpec::DependentNoexcept(pr) => {
+                let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
+                let e = self.constant_operand(e)?;
+                self.sema.act_on_noexcept_spec(e, loc, loc)
+            }
+            other => other,
         })
     }
 
@@ -571,17 +618,22 @@ impl Substituter<'_, '_, '_> {
                 // A function declaration's own type: each part at its
                 // written occurrence (§5.8).
                 let own_decl = if self.own_fn_type { self.own_fn_decl.take() } else { None };
+                // The part that fails is noted for the deduction's key
+                // (WP-5001), on failure only.
+                let own_part = own_decl.is_some();
                 let ret = match own_decl {
                     Some(d) => {
                         let scope = self.signature_scope(d, None, loc);
-                        self.with_written_scope(scope, |s| s.ty(p.ret(), loc))?
+                        self.with_written_scope(scope, |s| s.ty(p.ret(), loc))
                     }
-                    None => self.ty(p.ret(), loc)?,
+                    None => self.ty(p.ret(), loc),
                 };
                 // clang reports at the function type's begin (its return
                 // type, the declaration's decl-specifiers), not the name.
                 let at = self.type_begin.unwrap_or(loc);
-                self.check_return_type(ret, at)?;
+                let ret = ret
+                    .and_then(|ret| self.check_return_type(ret, at).map(|()| ret))
+                    .map_err(|e| self.own_failed(own_part, OwnFnPart::Return, e))?;
                 self.check_volatile_return(p.ret(), ret, at);
                 let params = self.sema.ast.types.params(&p).to_vec();
                 // A parameter of a function type is a 'type name' of its
@@ -647,7 +699,7 @@ impl Substituter<'_, '_, '_> {
                         (res.map(|()| out), abis, origin)
                     };
                 (self.type_begin, self.declarator_name, self.chunk_loc) = (outer, name, chunk);
-                let out = out?;
+                let out = out.map_err(|e| self.own_failed(own_part, OwnFnPart::Params, e))?;
                 if let Some(nested) = &nested {
                     for (k, &t) in out.iter().enumerate() {
                         let i = origin[k];
@@ -660,7 +712,7 @@ impl Substituter<'_, '_, '_> {
                         if !self.sema.check_nested_param(t, np, abi)
                             && self.sema.inst.stack.is_sfinae()
                         {
-                            return Err(SubstFail);
+                            return Err(self.own_failed(own_part, OwnFnPart::Params, SubstFail));
                         }
                     }
                 }
@@ -676,7 +728,7 @@ impl Substituter<'_, '_, '_> {
                     if !self.skip_param_abis
                         && !self.sema.check_ext_param_infos(info.cc(), &abis, &locs)
                     {
-                        return Err(SubstFail);
+                        return Err(self.own_failed(own_part, OwnFnPart::Params, SubstFail));
                     }
                     info = info.with_param_abis(self.sema.ast.types.intern_param_abis(&abis));
                 }
@@ -684,9 +736,10 @@ impl Substituter<'_, '_, '_> {
                 // `BuildFunctionType`).
                 if out.iter().any(|&t| self.sema.ast.types.is_void(t)) {
                     self.sema.error(DiagId::sema_param_with_void_type, loc);
-                    return Err(SubstFail);
+                    return Err(self.own_failed(own_part, OwnFnPart::Params, SubstFail));
                 }
-                self.check_param_types(&out, self.type_begin.unwrap_or(loc))?;
+                self.check_param_types(&out, self.type_begin.unwrap_or(loc))
+                    .map_err(|e| self.own_failed(own_part, OwnFnPart::Params, e))?;
                 // [dcl.fct]/5: a parameter that became an array or a
                 // function type is adjusted to a pointer, as a written
                 // one is (clang `BuildFunctionType`:
@@ -694,52 +747,8 @@ impl Substituter<'_, '_, '_> {
                 let out: Vec<QualType> =
                     out.into_iter().map(|t| self.sema.adjust_param_type(t)).collect();
                 self.check_volatile_params(q, &out, at);
-                let exc = match self.sema.ast.types.exc_spec(&p) {
-                    ExcSpec::NoexceptExpr { expr, value }
-                        if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
-                            || self.needs_rebuild(expr) =>
-                    {
-                        let e = self.constant_operand(expr)?;
-                        self.sema.act_on_noexcept_spec(e, loc, loc)
-                    }
-                    // [temp.inst]/14 (C++14 [except.spec]): the
-                    // type-id-list of a dynamic exception specification is
-                    // substituted.
-                    ExcSpec::Dynamic(l) => {
-                        let tys = self.sema.ast.types.type_list_types(l).to_vec();
-                        let tys = self.expand_types(&tys, loc)?;
-                        // Each substituted type is checked as a written one
-                        // ([except.spec]/2), at the function type's begin; a
-                        // failure fails the substitution (clang
-                        // `TransformExceptionSpec` from
-                        // `TransformFunctionProtoType`: in deduction a
-                        // substitution failure, else the declaration is
-                        // invalid).
-                        let mut tys = tys;
-                        for t in &mut tys {
-                            *t = self
-                                .sema
-                                .check_specified_exception_type(*t, at)
-                                .ok_or(SubstFail)?;
-                        }
-                        // `throw(Ts...)` with an empty pack is `throw()`, non-throwing
-                        // ([except.spec]/12 as of C++14).
-                        if tys.is_empty() {
-                            ExcSpec::DynamicNone
-                        } else {
-                            ExcSpec::Dynamic(self.sema.ast.types.type_list(&tys))
-                        }
-                    }
-                    // The canonical form of a value-dependent
-                    // `noexcept(expr)` ([except.spec]/13, [temp.inst]/14):
-                    // its operand is the profile's first expression.
-                    ExcSpec::DependentNoexcept(pr) => {
-                        let e = self.sema.ast.types.profile_expr(pr).ok_or(SubstFail)?;
-                        let e = self.constant_operand(e)?;
-                        self.sema.act_on_noexcept_spec(e, loc, loc)
-                    }
-                    other => other,
-                };
+                let exc = self.subst_exc_spec(&p, at, loc);
+                let exc = exc.map_err(|e| self.own_failed(own_part, OwnFnPart::ExcSpec, e))?;
                 Ok(self.sema.fn_type(ret, &out, info, exc))
             }
             TypeView::Typedef { decl, underlying } => {
