@@ -355,6 +355,14 @@ pub struct VarInitReads {
     mark: usize,
 }
 
+/// An open enum-base read ([`Sema::begin_enum_base_reads`]): the head's
+/// read scope and, outside a template, an extent of no entity yet.
+#[derive(Debug)]
+pub struct EnumBaseReads {
+    reads: Option<VarInitReads>,
+    extent: Option<MemberExtent>,
+}
+
 /// The written declaration part a read scope covers (spec/ast.md
 /// §18.14.11, WP-5078), beside a variable's initialization: what its
 /// owner's bit stands for.
@@ -372,8 +380,8 @@ pub enum PartRead {
     /// `exc_spec_miss`).
     ExceptionSpec,
     /// The attributes of a class-head or enum-head, `alignas` and
-    /// `__attribute__((aligned))` among them (the class or enumeration,
-    /// in `extent_miss`, [`Sema::note_tag_head_read_miss`]).
+    /// `__attribute__((aligned))` among them, and an enum-base (the class
+    /// or enumeration, in `extent_miss`, [`Sema::note_tag_head_read_miss`]).
     TagHead,
 }
 
@@ -5326,11 +5334,50 @@ impl Sema<'_, '_> {
         missed
     }
 
-    /// Records that the head attributes of tag `d`, parsed before `d` is
-    /// declared, read a missed class (a [`PartRead::TagHead`] scope,
-    /// WP-5078): a requested alignment decides the type's layout, so a
-    /// class or enumeration that declares or defines itself with them
-    /// enters `extent_miss`, which [`Self::type_has_fixed_layout`] and
+    /// Opens the reads of an enum-base (spec/ast.md §18.14.11, WP-5078):
+    /// the [`PartRead::TagHead`] read scope notes the classes it reads, and
+    /// an extent, as a class's opens at its head before its base clause,
+    /// holds what a substitution under it misses (a partial selection it
+    /// does not record, an unproved `noexcept`). The enumeration is not
+    /// declared yet, so the extent stands for no entity: its miss charges
+    /// the read scope, which [`Self::end_enum_base_reads`] reports for
+    /// [`Self::note_tag_head_read_miss`]. In a template the instantiated
+    /// enumeration is accounted as a specialization and no extent opens.
+    pub fn begin_enum_base_reads(&mut self) -> EnumBaseReads {
+        let reads = self.begin_part_reads(PartRead::TagHead, false);
+        let extent = (reads.is_some() && !self.in_template())
+            .then(|| self.begin_member_extent(self.ast.tu, true));
+        EnumBaseReads { reads, extent }
+    }
+
+    /// Closes [`Self::begin_enum_base_reads`]: whether the enum-base read a
+    /// missed class or its extent missed.
+    pub fn end_enum_base_reads(&mut self, r: EnumBaseReads) -> bool {
+        if let Some(me) = r.extent
+            && me.is_active()
+        {
+            self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
+            if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
+                // The enum-base's read scope is the innermost one; the
+                // holder below (an enclosing class's extent) is charged as
+                // it was before this extent opened.
+                self.charge_var_init_reads();
+                if me.observed {
+                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                }
+            }
+            self.maybe_clear_trait_holders();
+            #[cfg(debug_assertions)]
+            self.sync_read_audit();
+        }
+        self.end_part_reads(r.reads, PartRead::TagHead, None)
+    }
+
+    /// Records that the head attributes or enum-base of tag `d`, parsed
+    /// before `d` is declared, read a missed class (a [`PartRead::TagHead`]
+    /// scope, WP-5078): a requested alignment or a fixed underlying type
+    /// decides the type's layout, so a class or enumeration that declares
+    /// or defines itself with them enters `extent_miss`, which [`Self::type_has_fixed_layout`] and
     /// every walk over the class's declarations consult.
     pub fn note_tag_head_read_miss(&mut self, d: DeclId) {
         if matches!(
@@ -7054,8 +7101,10 @@ impl Sema<'_, '_> {
             TypeView::ConstantArray(a) => self.type_has_fixed_layout(a.elem, seen, depth + 1),
             TypeView::Enum(d) => {
                 // A fixed underlying type is the enumeration's layout
-                // whatever its values (WP-5078); a requested alignment
-                // read in its head is not.
+                // whatever its values (WP-5078), unless its enum-base read
+                // a missed class; that, or a requested alignment read in
+                // its head, puts the enumeration in `extent_miss`
+                // ([`Self::note_tag_head_read_miss`]).
                 let def = ast.definition(d).unwrap_or(d);
                 let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
                 ast.instantiated_from(d).is_none()

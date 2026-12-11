@@ -3315,12 +3315,17 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
+        // An enum-base reads under the head's scope and an extent: the
+        // underlying type it names is the enumeration's layout.
         let fixed = if keyword == TagKeyword::Enum && base_allowed {
-            if name.is_some() {
+            let reads = self.s.begin_enum_base_reads();
+            let fixed = if name.is_some() {
                 self.with_decl_order_exempt(Self::parse_enum_base)
             } else {
                 self.parse_enum_base()
-            }
+            };
+            head_missed |= self.s.end_enum_base_reads(reads);
+            fixed
         } else {
             None
         };
