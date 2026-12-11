@@ -1840,6 +1840,7 @@ impl Parser<'_, '_> {
         }
         let saved_depr = self.s.enter_member_depr_init(var);
         let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
+        let access_level = (!is_fn).then(|| self.s.begin_delayed_init_access());
         let init_wmark = self.s.ast.written_refs.len() as u32;
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
@@ -1861,9 +1862,7 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
-        if let Some(level) = depr_level {
-            self.s.end_delayed_deprecation_to(level, var);
-        }
+        self.s.end_delayed_init_diagnostics(depr_level, access_level, var);
         self.s.exit_member_depr_init(saved_depr);
     }
 
