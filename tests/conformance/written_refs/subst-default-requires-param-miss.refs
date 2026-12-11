@@ -30,10 +30,11 @@ keys  key=default:R@12:8<S>#1 place=subst:partial:P@14:26<S, void>
 keys  key=default:R@12:8<S>#1 root[0]=void_t<decltype(...())>
 keys  key=default:R@12:8<S>#1 unaccounted-silent=11:78 type 'X'
 keys  key=default:R@12:8<S>#1 unaccounted-misses=1
-keys  key=partial:P@14:26<S, void> rows=1 unaccounted=0
+keys  key=partial:P@14:26<S, void> rows=1 unaccounted=1
 keys  key=partial:P@14:26<S, void> delegation=default:R@12:8<S>#1
 keys  key=partial:P@14:26<S, void> place=written:nns@15:9
 keys  key=partial:P@14:26<S, void> place=written:nns@16:15
 keys  key=partial:P@14:26<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@14:26<S, void> root[0]=S
 keys  key=partial:P@14:26<S, void> root[1]=typename R<S>::d
+keys  key=partial:P@14:26<S, void> unaccounted-misses=1

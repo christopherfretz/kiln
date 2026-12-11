@@ -2986,8 +2986,11 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 caller_checks += 1;
                             }
                             (SubstKind::Satisfaction, "ClassDefault") => {
+                                // Filling the charged default charges the
+                                // check itself (WP-5085).
                                 assert_eq!(key.outcome, outcome);
-                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("the class default needs a delegation");
                                 };
@@ -9886,7 +9889,8 @@ fn misses_are_local_to_the_substitution_key() {
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
 /// comes from a repeated dependent type in a requires-expression parameter
-/// inside the default's lambda body.
+/// inside the default's lambda body; the partial match filling that default
+/// takes its charge (WP-5085).
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
@@ -9916,7 +9920,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
                 assert_eq!(default.kind, SubstKind::DefaultArg);
                 assert_eq!(refs.subst_misses(id), 1);
                 assert_eq!(partial.kind, SubstKind::PartialMatch);
-                assert_eq!(partial.unaccounted(), Some(0));
+                // The match fills the charged default (WP-5085).
+                assert_eq!(partial.unaccounted(), Some(1));
             }
         });
     }
@@ -39438,6 +39443,97 @@ struct M : B { friend class B; };
     }
 }
 
+/// The keys of `extent-default-template-arg.cpp` that fill a charged default
+/// template argument (WP-5085): every default kind read through an alias,
+/// then the default filled under a base-clause, satisfaction, nested
+/// default, partial-match and non-type parameter type key, then a partial
+/// match and an alias that fail with `sizeof(int)` and pass with
+/// `sizeof(long)`.
+const WP5085_CHARGED: [&str; 18] = [
+    "alias:AN<long>",
+    "alias:ATy<long>",
+    "alias:ATt<long>",
+    "alias:AG<long>",
+    "alias:AI<long>",
+    "alias:AP<long>",
+    "alias:AM<long>",
+    "alias:AA<long>",
+    "alias:AV<long>",
+    "alias:AF<long>",
+    "alias:AR<long>",
+    "base-clause:B<long>",
+    "sat:C1<long>",
+    "default:D<long>",
+    "partial:P<long, void>",
+    "nttp-type:N<long>",
+    "partial:PR<long, void>",
+    "alias:FL<long>",
+];
+/// Its function template deduction filling the charged default: it fails
+/// with `sizeof(int)` and is charged; with `sizeof(long)` it passes and
+/// records no key.
+const WP5085_CHARGED_FAILED: [&str; 1] = ["deduce:fd<long>"];
+/// Its keys that stay complete: an explicit argument where the default
+/// would go (`SN<T, 1>`, and `SN<T, 2>`, the specialization the default
+/// formed), and defaults reading only keyed specializations, also under a
+/// failing partial match, alias and deduction.
+const WP5085_COMPLETE: [&str; 11] = [
+    "alias:AE<long>",
+    "alias:AE2<long>",
+    "alias:ACT<long>",
+    "alias:ACN<long>",
+    "base-clause:CB<long>",
+    "default:CT<long>",
+    "default:CN<long>",
+    "partial:PRC<long, void>",
+    "alias:FLC<long>",
+    "partial:HFC<long, void>",
+    "deduce:fdc<long>",
+];
+
+/// WP-5085 value-flip twins (spec/ast.md §18.14.11): with `W`'s `noexcept`
+/// over `sizeof(int)` and over `sizeof(long)` every default the file fills
+/// flips (`EXP`, the value clang 19 and 22 give, checked by the static
+/// assertions), and every key that fills one charges both ways, whether it
+/// completes or fails, at both compat levels and under the verifier; the
+/// explicit-argument and clean controls answer the same and stay complete.
+#[test]
+fn wp5085_default_template_arg_readers_value_flip_twins() {
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-default-template-arg.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", 2), ("long", 1)] {
+            let twin = format!(
+                "#define EXP {exp}\n{}",
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"))
+            );
+            let (accounts, dump) = key_accounts("default_arg_flip.cpp", &twin, compat);
+            for label in WP5085_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_CHARGED_FAILED {
+                let expected = if size == "int" { Some(&Some(1)) } else { None };
+                assert_eq!(
+                    accounts.get(label),
+                    expected,
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// The chain (`dag` false) or DAG (`dag` true: each level's constructors
 /// read an `A` and a `B` twin) of [`wp5059_trait_initializer_work_is_bounded`]
 /// at `depth`, over a bottom class `Bot` holding `member`, with the reader
@@ -39564,6 +39660,177 @@ fn wp5059_trait_initializer_work_is_bounded() {
     handle.join().expect("join");
 }
 
+/// WP-5008: substitution-key headers print qualified names in dependent
+/// expressions once (never doubling namespace/class qualifiers) and never
+/// prepend a synthetic `(enclosing function)::` or template-owner scope to
+/// template parameters, while preserving header uniqueness across distinct
+/// namespaces, inline namespaces, and template/function-parameter closures.
+#[test]
+fn wp5008_subst_key_headers_no_doubled_qualifiers_or_template_parm_scopes() {
+    let repro = "\
+namespace lib {
+  template <class T> T &&declval();
+  template <class T> struct is_void { static constexpr bool value = false; };
+  template <bool B, class T = void> struct enable_if {};
+  template <class T> struct enable_if<true, T> { using type = T; };
+  template <class C> int f(C &&, typename enable_if<lib::is_void<decltype(declval<C>())>::value>::type * = nullptr) { return 1; }
+  int f(...) { return 2; }
+  int use() { return f(1); }
+}
+";
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(repro, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(
+                dump.contains(
+                    "keys  key=deduce:lib::f(type-parameter-0-0 &&, typename lib::enable_if<(<dependent type>)lib::is_void<decltype(declval<type-parameter-0-0>())>::value, void>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows="
+                ),
+                "compat={compat}:\n{dump}"
+            );
+            assert!(!dump.contains("lib::lib::"), "compat={compat}:\n{dump}");
+            assert!(!dump.contains("(enclosing function)"), "compat={compat}:\n{dump}");
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty(), "compat={compat}");
+        });
+    }
+}
+
+/// WP-5008: nested namespaces, leading `::`, member templates, dependent
+/// member templates, namespace aliases, template-template parameters, and
+/// non-type template parameters print cleanly in substitution-key headers.
+#[test]
+fn wp5008_subst_key_headers_qualified_dependent_matrix() {
+    let matrix = "\
+template <class T> T &&global_dv();
+namespace a {
+  namespace b {
+    template <class T> T &&declval();
+    template <class T> struct is_void { static constexpr bool value = false; };
+    struct O {
+      template <class T> struct In { static constexpr bool value = false; };
+    };
+    template <class T> struct Outer {
+      template <class U> struct In { static constexpr bool value = false; };
+    };
+    template <template <class> class TT, class T> struct Apply { static constexpr bool value = false; };
+    template <int N> struct Val { static constexpr bool value = false; };
+  }
+  namespace alias = b;
+}
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+
+namespace a {
+  template <class C> int f_nested(C &&, typename enable_if<a::b::is_void<decltype(a::b::declval<C>())>::value>::type * = nullptr) { return 1; }
+  int f_nested(...) { return 2; }
+
+  template <class C> int f_root(C &&, typename enable_if<::a::b::is_void<decltype(::global_dv<C>())>::value>::type * = nullptr) { return 1; }
+  int f_root(...) { return 2; }
+
+  template <class C> int f_member(C &&, typename enable_if<b::O::In<C>::value>::type * = nullptr) { return 1; }
+  int f_member(...) { return 2; }
+
+  template <class C> int f_dep_member(C &&, typename enable_if<b::Outer<C>::template In<C>::value>::type * = nullptr) { return 1; }
+  int f_dep_member(...) { return 2; }
+
+  template <class C> int f_alias(C &&, typename enable_if<alias::is_void<C>::value>::type * = nullptr) { return 1; }
+  int f_alias(...) { return 2; }
+
+  template <template <class> class TT, class C> int f_ttp(C &&, typename enable_if<b::Apply<TT, C>::value>::type * = nullptr) { return 1; }
+  template <template <class> class TT> int f_ttp(...) { return 2; }
+
+  template <int N, class C> int f_nttp(C &&, typename enable_if<b::Val<N>::value>::type * = nullptr) { return 1; }
+  template <int N> int f_nttp(...) { return 2; }
+
+  int use() {
+    return f_nested(1) + f_root(1) + f_member(1) + f_dep_member(1)
+         + f_alias(1) + f_ttp<b::is_void>(1) + f_nttp<3>(1);
+  }
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(matrix, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for want in [
+                "a::f_nested(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<decltype(a::b::declval<type-parameter-0-0>())>::value, void>::type *)",
+                "a::f_root(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<decltype(::global_dv<type-parameter-0-0>())>::value, void>::type *)",
+                "a::f_member(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::O::In<type-parameter-0-0>::value, void>::type *)",
+                "a::f_dep_member(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::Outer<type-parameter-0-0>::template In<type-parameter-0-0>::value, void>::type *)",
+                "a::f_alias(type-parameter-0-0 &&, typename enable_if<(<dependent type>)a::b::is_void<type-parameter-0-0>::value, void>::type *)",
+                "a::f_ttp(type-parameter-0-1 &&, typename enable_if<(<dependent type>)a::b::Apply<template-parameter-0-0, type-parameter-0-1>::value, void>::type *)",
+                "a::f_nttp(type-parameter-0-1 &&, typename enable_if<(<dependent type>)a::b::Val<(int)value-parameter-0-0>::value, void>::type *)",
+            ] {
+                assert!(dump.contains(want), "compat={compat}: missing `{want}` in:\n{dump}");
+            }
+            for bad in
+                ["a::a::", "b::b::", "a::b::a::", "O::a::", "alias::a::", "(enclosing function)"]
+            {
+                assert!(!dump.contains(bad), "compat={compat}: unexpected `{bad}` in:\n{dump}");
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty(), "compat={compat}");
+        });
+    }
+}
+
+/// WP-5008: unqualified, partially qualified, and inline-namespace traits in
+/// dependent expressions keep their canonical semantic scope so distinct
+/// substitution-key headers never collide.
+#[test]
+fn wp5008_subst_key_headers_preserve_namespace_uniqueness() {
+    let uniqueness = "\
+struct Fixed { using type = int; };
+template <bool B, class F = Fixed, class D = typename F::type> struct Key {};
+namespace n1 {
+  template <class T> struct trait { static constexpr bool value = false; };
+  namespace sub { template <class T> struct inner { static constexpr bool value = false; }; }
+  inline namespace v1 { template <class T> struct ver { static constexpr bool value = false; }; }
+  inline namespace v2 { template <class T> struct ver { static constexpr bool value = false; }; }
+  template <class T> using U1 = Key<trait<T>::value>;
+  template <class T> using U2 = Key<sub::inner<T>::value>;
+  template <class T> using U3 = Key<v1::ver<T>::value>;
+  template <class T> using U4 = Key<v2::ver<T>::value>;
+}
+namespace n2 {
+  template <class T> struct trait { static constexpr bool value = false; };
+  namespace sub { template <class T> struct inner { static constexpr bool value = false; }; }
+  template <class T> struct ver { static constexpr bool value = false; };
+  template <class T> using U1 = Key<trait<T>::value>;
+  template <class T> using U2 = Key<sub::inner<T>::value>;
+  template <class T> using U3 = Key<ver<T>::value>;
+}
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(uniqueness, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for want in [
+                "n1::trait<type-parameter-0-0>::value",
+                "n2::trait<type-parameter-0-0>::value",
+                "n1::sub::inner<type-parameter-0-0>::value",
+                "n2::sub::inner<type-parameter-0-0>::value",
+                "n1::v1::ver<type-parameter-0-0>::value",
+                "n1::v2::ver<type-parameter-0-0>::value",
+                "n2::ver<type-parameter-0-0>::value",
+            ] {
+                assert!(dump.contains(want), "compat={compat}: missing `{want}` in:\n{dump}");
+            }
+            assert!(
+                refs.duplicate_subst_headers(ast, sm, None).is_empty(),
+                "compat={compat}: duplicate headers in:\n{dump}"
+            );
+        });
+    }
+}
+
 /// The keys of `src` by label (as [`key_accounts`]) with their own account
 /// and whether a consumer following their delegation records recursively
 /// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
@@ -39620,22 +39887,23 @@ fn key_closures(
 }
 
 /// The parent keys of `subst-child-charges.cpp` whose charged child is
-/// placed at `subst:` under them: complete on their own account, charged
-/// through their delegations.
-const SUBST_CHILD_CHARGED: [&str; 13] = [
-    "alias:K2<int>",
-    "default:DS<int>",
-    "partial:PS<int, void>",
-    "sat:SS<int>",
-    "sat:NS<int>",
-    "partial:HV<long, void>",
-    "alias:FL<long>",
-    "partial:HF<long, void>",
-    "partial:HV2<long, void>",
-    "alias:AA<long>",
-    "alias:AA2<long>",
-    "alias:AE<long>",
-    "alias:AD<long>",
+/// placed at `subst:` under them, with their own account: charged through
+/// their delegations, complete on their own account except `FL`, which a
+/// charged default argument it delegates to charges as well.
+const SUBST_CHILD_CHARGED: [(&str, u16); 13] = [
+    ("alias:K2<int>", 0),
+    ("default:DS<int>", 0),
+    ("partial:PS<int, void>", 0),
+    ("sat:SS<int>", 0),
+    ("sat:NS<int>", 0),
+    ("partial:HV<long, void>", 0),
+    ("alias:FL<long>", 1),
+    ("partial:HF<long, void>", 0),
+    ("partial:HV2<long, void>", 0),
+    ("alias:AA<long>", 0),
+    ("alias:AA2<long>", 0),
+    ("alias:AE<long>", 0),
+    ("alias:AD<long>", 0),
 ];
 
 /// Their clean twins, and the reads that cannot reach the selection.
@@ -39685,9 +39953,9 @@ static_assert(AAC<long>::value == 1 && AAC2<long>::value == 1 && decltype(fec(0L
             );
             let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);
             let at = |label: &str| format!("{label} sizeof({size}) compat {compat}:\n{dump}");
-            for label in SUBST_CHILD_CHARGED {
+            for (label, want) in SUBST_CHILD_CHARGED {
                 let Some(&(own, charged)) = keys.get(label) else { panic!("{}", at(label)) };
-                assert_eq!(own, Some(0), "{}", at(label));
+                assert_eq!(own, Some(want), "{}", at(label));
                 assert!(charged, "{}", at(label));
             }
             for label in SUBST_CHILD_COMPLETE {

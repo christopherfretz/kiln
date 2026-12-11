@@ -965,14 +965,16 @@ keys  key=base-clause:UseStrB@204:27<char> root[0]=Probe<char, StrB<char>::npos>
 keys  key=base-clause:UseStrB@204:27<wchar_t> rows=1 unaccounted=0
 keys  key=base-clause:UseStrB@204:27<wchar_t> place=unplaced reason=class-definition
 keys  key=base-clause:UseStrB@204:27<wchar_t> root[0]=Probe<wchar_t, StrB<wchar_t>::npos>
-keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=1
 keys  key=default:NestD@312:65<NoThrow>#1 delegation=default:TrD@227:8<NoThrow>#1
 keys  key=default:NestD@312:65<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<NoThrow>#1 root[0]=typename TrD<NoThrow>::size_type
-keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<NoThrow>#1 unaccounted-misses=1
+keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=1
 keys  key=default:NestD@312:65<Thrower>#1 delegation=default:TrD@227:8<Thrower>#1
 keys  key=default:NestD@312:65<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<Thrower>#1 root[0]=typename TrD<Thrower>::size_type
+keys  key=default:NestD@312:65<Thrower>#1 unaccounted-misses=1
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 rows=1 unaccounted=1
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
