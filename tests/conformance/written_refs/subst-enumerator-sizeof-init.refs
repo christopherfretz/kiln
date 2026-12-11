@@ -1,0 +1,182 @@
+15:58-15:59  type  'T' -> T@15:17 in=Cap::cap@15:40
+16:42-16:43  type  'T' -> T@16:17 in=UseCap@16:27
+16:49-16:50  type  'T' -> T@16:17 in=UseCap@16:27
+16:45-16:48  nns  'Cap' -> Cap@15:27 in=UseCap@16:27
+16:53-16:56  expr  'cap' -> (dependent) q=16:45 in=UseCap@16:27 dep-lookup=type-member
+16:53-16:56  expr  'cap' -> Cap<Box<int>>::cap@15:40 spec=UseCap<Box<int>>@16:27 naming=Cap<Box<int>>@15:27
+16:53-16:56  expr  'cap' -> Cap<Late>::cap@15:40 spec=UseCap<Late>@16:27 naming=Cap<Late>@15:27
+16:53-16:56  expr  'cap' -> Cap<Plain>::cap@15:40 spec=UseCap<Plain>@16:27 naming=Cap<Plain>@15:27
+16:53-16:56  expr  'cap' -> Cap<char>::cap@15:40 spec=UseCap<char>@16:27 naming=Cap<char>@15:27
+16:53-16:56  expr  'cap' -> Cap<int>::cap@15:40 spec=UseCap<int>@16:27 naming=Cap<int>@15:27
+16:53-16:56  expr  'cap' -> Cap<Box<int>>::cap@15:40 key=base-clause:UseCap@16:27<Box<int>> naming=Cap<Box<int>>@15:27
+16:53-16:56  expr  'cap' -> Cap<Late>::cap@15:40 key=base-clause:UseCap@16:27<Late> naming=Cap<Late>@15:27
+16:53-16:56  expr  'cap' -> Cap<Plain>::cap@15:40 key=base-clause:UseCap@16:27<Plain> naming=Cap<Plain>@15:27
+16:53-16:56  expr  'cap' -> Cap<char>::cap@15:40 key=base-clause:UseCap@16:27<char> naming=Cap<char>@15:27
+16:53-16:56  expr  'cap' -> Cap<int>::cap@15:40 key=base-clause:UseCap@16:27<int> naming=Cap<int>@15:27
+16:36-16:41  base  'Probe' -> Probe@12:44 in=UseCap@16:27
+17:1-17:7  template  'UseCap' -> UseCap@16:27 in=cap1@17:14
+18:1-18:7  template  'UseCap' -> UseCap@16:27 in=cap2@18:13
+20:8-20:13  type  'Plain' -> Plain@19:8 in=cap3@20:15
+20:1-20:7  template  'UseCap' -> UseCap@16:27 in=cap3@20:15
+23:53-23:54  type  'T' -> T@23:17 in=Next::a@23:41
+24:43-24:44  type  'T' -> T@24:17 in=UseNext@24:27
+24:51-24:52  type  'T' -> T@24:17 in=UseNext@24:27
+24:46-24:50  nns  'Next' -> Next@23:27 in=UseNext@24:27
+24:55-24:56  expr  'b' -> (dependent) q=24:46 in=UseNext@24:27 dep-lookup=type-member
+24:55-24:56  expr  'b' -> Next<char>::b@23:57 spec=UseNext<char>@24:27 naming=Next<char>@23:27
+24:55-24:56  expr  'b' -> Next<double>::b@23:57 spec=UseNext<double>@24:27 naming=Next<double>@23:27
+24:55-24:56  expr  'b' -> Next<char>::b@23:57 key=base-clause:UseNext@24:27<char> naming=Next<char>@23:27
+24:55-24:56  expr  'b' -> Next<double>::b@23:57 key=base-clause:UseNext@24:27<double> naming=Next<double>@23:27
+24:37-24:42  base  'Probe' -> Probe@12:44 in=UseNext@24:27
+25:1-25:8  template  'UseNext' -> UseNext@24:27 in=next1@25:15
+26:1-26:8  template  'UseNext' -> UseNext@24:27 in=next2@26:17
+31:33-31:34  type  'T' -> T@31:17 in=Ptr::p@31:36
+32:5-32:9  type  'Late' -> Late@30:8 in=late_ptr@32:11
+32:1-32:4  template  'Ptr' -> Ptr@31:27 in=late_ptr@32:11
+33:8-33:12  redecl  'Late' -> Late@30:8 in=Late@33:8
+34:8-34:12  type  'Late' -> Late@30:8 in=cap_late@34:14
+34:1-34:7  template  'UseCap' -> UseCap@16:27 in=cap_late@34:14
+38:33-38:34  type  'T' -> T@38:17 in=Box::a@38:35
+39:65-39:66  type  'T' -> T@39:17 in=BoxCap::cap@39:43
+39:61-39:64  template  'Box' -> Box@38:27 in=BoxCap::cap@39:43
+40:45-40:46  type  'T' -> T@40:17 in=UseBoxCap@40:27
+40:55-40:56  type  'T' -> T@40:17 in=UseBoxCap@40:27
+40:48-40:54  nns  'BoxCap' -> BoxCap@39:27 in=UseBoxCap@40:27
+40:59-40:62  expr  'cap' -> (dependent) q=40:48 in=UseBoxCap@40:27 dep-lookup=type-member
+40:59-40:62  expr  'cap' -> BoxCap<char>::cap@39:43 spec=UseBoxCap<char>@40:27 naming=BoxCap<char>@39:27
+40:59-40:62  expr  'cap' -> BoxCap<int>::cap@39:43 spec=UseBoxCap<int>@40:27 naming=BoxCap<int>@39:27
+40:59-40:62  expr  'cap' -> BoxCap<char>::cap@39:43 key=base-clause:UseBoxCap@40:27<char> naming=BoxCap<char>@39:27
+40:59-40:62  expr  'cap' -> BoxCap<int>::cap@39:43 key=base-clause:UseBoxCap@40:27<int> naming=BoxCap<int>@39:27
+40:39-40:44  base  'Probe' -> Probe@12:44 in=UseBoxCap@40:27
+41:1-41:10  template  'UseBoxCap' -> UseBoxCap@40:27 in=box_cap1@41:17
+42:1-42:10  template  'UseBoxCap' -> UseBoxCap@40:27 in=box_cap2@42:16
+43:8-43:11  template  'Box' -> Box@38:27 in=cap_box@43:18
+43:1-43:7  template  'UseCap' -> UseCap@16:27 in=cap_box@43:18
+46:53-46:54  type  'T' -> T@46:17 in=Chain::a@46:42
+46:61-46:62  expr  'a' -> Chain::a@46:42 in=Chain::b@46:57 would-be-dep
+46:63-46:64  operator  '*' -> (dependent) in=Chain::b@46:57 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
+46:63-46:64  operator  '*' -> (builtin) spec=Chain<char>@46:27 how=builtin routes=none
+47:44-47:45  type  'T' -> T@47:17 in=UseChain@47:27
+47:53-47:54  type  'T' -> T@47:17 in=UseChain@47:27
+47:47-47:52  nns  'Chain' -> Chain@46:27 in=UseChain@47:27
+47:57-47:58  expr  'b' -> (dependent) q=47:47 in=UseChain@47:27 dep-lookup=type-member
+47:57-47:58  expr  'b' -> Chain<char>::b@46:57 spec=UseChain<char>@47:27 naming=Chain<char>@46:27
+47:57-47:58  expr  'b' -> Chain<char>::b@46:57 key=base-clause:UseChain@47:27<char> naming=Chain<char>@46:27
+47:38-47:43  base  'Probe' -> Probe@12:44 in=UseChain@47:27
+48:1-48:9  template  'UseChain' -> UseChain@47:27 in=chain@48:16
+51:65-51:66  type  'T' -> T@51:17 in=sz@51:44
+52:50-52:51  type  'T' -> T@52:17 in=Call::cap@52:41
+52:47-52:49  expr  'sz' -> (dependent) in=Call::cap@52:41 def=1+adl
+52:47-52:49  expr  'sz' def=sz@51:44
+52:47-52:49  expr  'sz' -> sz<char>@51:44 found=sz@51:44 spec=Call<char>@52:27 adl-ns= routes=ord(::->sz@51:44)
+53:43-53:44  type  'T' -> T@53:17 in=UseCall@53:27
+53:51-53:52  type  'T' -> T@53:17 in=UseCall@53:27
+53:46-53:50  nns  'Call' -> Call@52:27 in=UseCall@53:27
+53:55-53:58  expr  'cap' -> (dependent) q=53:46 in=UseCall@53:27 dep-lookup=type-member
+53:55-53:58  expr  'cap' -> Call<char>::cap@52:41 spec=UseCall<char>@53:27 naming=Call<char>@52:27
+53:55-53:58  expr  'cap' -> Call<char>::cap@52:41 key=base-clause:UseCall@53:27<char> naming=Call<char>@52:27
+53:37-53:42  base  'Probe' -> Probe@12:44 in=UseCall@53:27
+54:1-54:8  template  'UseCall' -> UseCall@53:27 in=call@54:15
+58:55-58:56  type  'T' -> T@58:17 in=Sibling::a@58:44
+58:68-58:69  type  'T' -> T@58:17 in=Sibling::big@58:59
+58:65-58:67  expr  'sz' -> (dependent) in=Sibling::big@58:59 def=1+adl
+58:65-58:67  expr  'sz' def=sz@51:44
+58:65-58:67  expr  'sz' -> sz<char>@51:44 found=sz@51:44 spec=Sibling<char>@58:27 adl-ns= routes=ord(::->sz@51:44)
+59:46-59:47  type  'T' -> T@59:17 in=UseSibling@59:27
+59:57-59:58  type  'T' -> T@59:17 in=UseSibling@59:27
+59:49-59:56  nns  'Sibling' -> Sibling@58:27 in=UseSibling@59:27
+59:61-59:62  expr  'a' -> (dependent) q=59:49 in=UseSibling@59:27 dep-lookup=type-member
+59:61-59:62  expr  'a' -> Sibling<char>::a@58:44 spec=UseSibling<char>@59:27 naming=Sibling<char>@58:27
+59:61-59:62  expr  'a' -> Sibling<char>::a@58:44 key=base-clause:UseSibling@59:27<char> naming=Sibling<char>@58:27
+59:40-59:45  base  'Probe' -> Probe@12:44 in=UseSibling@59:27
+60:1-60:11  template  'UseSibling' -> UseSibling@59:27 in=sibling@60:18
+63:42-63:43  type  'T' -> T@63:17 in=Fixed@63:27
+63:64-63:65  type  'T' -> T@63:17 in=Fixed::cap@63:46
+64:44-64:45  type  'T' -> T@64:17 in=UseFixed@64:27
+64:53-64:54  type  'T' -> T@64:17 in=UseFixed@64:27
+64:47-64:52  nns  'Fixed' -> Fixed@63:27 in=UseFixed@64:27
+64:57-64:60  expr  'cap' -> (dependent) q=64:47 in=UseFixed@64:27 dep-lookup=type-member
+64:57-64:60  expr  'cap' -> Fixed<char>::cap@63:46 spec=UseFixed<char>@64:27 naming=Fixed<char>@63:27
+64:57-64:60  expr  'cap' -> Fixed<char>::cap@63:46 key=base-clause:UseFixed@64:27<char> naming=Fixed<char>@63:27
+64:38-64:43  base  'Probe' -> Probe@12:44 in=UseFixed@64:27
+65:1-65:9  template  'UseFixed' -> UseFixed@64:27 in=fixed@65:16
+keys  key=base-clause:UseBoxCap@40:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseBoxCap@40:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoxCap@40:27<char> root[0]=Probe<char, BoxCap<char>::cap>
+keys  key=base-clause:UseBoxCap@40:27<char> unaccounted-misses=1
+keys  key=base-clause:UseBoxCap@40:27<int> rows=1 unaccounted=1
+keys  key=base-clause:UseBoxCap@40:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseBoxCap@40:27<int> root[0]=Probe<int, BoxCap<int>::cap>
+keys  key=base-clause:UseBoxCap@40:27<int> unaccounted-misses=1
+keys  key=base-clause:UseCall@53:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseCall@53:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseCall@53:27<char> root[0]=Probe<char, Call<char>::cap>
+keys  key=base-clause:UseCall@53:27<char> unaccounted-misses=1
+keys  key=base-clause:UseCap@16:27<Box<int>> rows=1 unaccounted=1
+keys  key=base-clause:UseCap@16:27<Box<int>> place=unplaced reason=class-definition
+keys  key=base-clause:UseCap@16:27<Box<int>> root[0]=Probe<Box<int>, Cap<Box<int>>::cap>
+keys  key=base-clause:UseCap@16:27<Box<int>> unaccounted-misses=1
+keys  key=base-clause:UseCap@16:27<Late> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<Late> place=unplaced reason=class-definition
+keys  key=base-clause:UseCap@16:27<Late> root[0]=Probe<Late, Cap<Late>::cap>
+keys  key=base-clause:UseCap@16:27<Plain> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<Plain> place=unplaced reason=class-definition
+keys  key=base-clause:UseCap@16:27<Plain> root[0]=Probe<Plain, Cap<Plain>::cap>
+keys  key=base-clause:UseCap@16:27<char> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseCap@16:27<char> root[0]=Probe<char, Cap<char>::cap>
+keys  key=base-clause:UseCap@16:27<int> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCap@16:27<int> root[0]=Probe<int, Cap<int>::cap>
+keys  key=base-clause:UseChain@47:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseChain@47:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseChain@47:27<char> root[0]=Probe<char, Chain<char>::b>
+keys  key=base-clause:UseChain@47:27<char> unaccounted-misses=1
+keys  key=base-clause:UseFixed@64:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseFixed@64:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseFixed@64:27<char> root[0]=Probe<char, Fixed<char>::cap>
+keys  key=base-clause:UseFixed@64:27<char> unaccounted-misses=1
+keys  key=base-clause:UseNext@24:27<char> rows=1 unaccounted=0
+keys  key=base-clause:UseNext@24:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseNext@24:27<char> root[0]=Probe<char, Next<char>::b>
+keys  key=base-clause:UseNext@24:27<double> rows=1 unaccounted=0
+keys  key=base-clause:UseNext@24:27<double> place=unplaced reason=class-definition
+keys  key=base-clause:UseNext@24:27<double> root[0]=Probe<double, Next<double>::b>
+keys  key=base-clause:UseSibling@59:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseSibling@59:27<char> place=unplaced reason=class-definition
+keys  key=base-clause:UseSibling@59:27<char> root[0]=Probe<char, Sibling<char>::a>
+keys  key=base-clause:UseSibling@59:27<char> unaccounted-misses=1
+keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0
+keys  key=constexpr-body:sz@51:44<char> place=unplaced reason=unswept:spec-replay
+token-less  15:46  builtin-conversion -> (builtin) in=Cap::cap@15:40 how=builtin
+token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Box<int>>@15:27 how=builtin
+token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Late>@15:27 how=builtin
+token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Plain>@15:27 how=builtin
+token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<char>@15:27 how=builtin
+token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<int>@15:27 how=builtin
+token-less  16:53  builtin-conversion -> (builtin) in=UseCap@16:27 spec=UseCap<Box<int>>@16:27 how=builtin
+token-less  16:53  builtin-conversion -> (builtin) in=UseCap@16:27 spec=UseCap<Late>@16:27 how=builtin
+token-less  16:53  builtin-conversion -> (builtin) in=UseCap@16:27 spec=UseCap<Plain>@16:27 how=builtin
+token-less  16:53  builtin-conversion -> (builtin) in=UseCap@16:27 spec=UseCap<char>@16:27 how=builtin
+token-less  16:53  builtin-conversion -> (builtin) in=UseCap@16:27 spec=UseCap<int>@16:27 how=builtin
+token-less  23:45  builtin-conversion -> (builtin) in=Next@23:27 spec=Next<char>@23:27 how=builtin
+token-less  23:45  builtin-conversion -> (builtin) in=Next@23:27 spec=Next<double>@23:27 how=builtin
+token-less  24:55  builtin-conversion -> (builtin) in=UseNext@24:27 spec=UseNext<char>@24:27 how=builtin
+token-less  24:55  builtin-conversion -> (builtin) in=UseNext@24:27 spec=UseNext<double>@24:27 how=builtin
+token-less  39:49  builtin-conversion -> (builtin) in=BoxCap::cap@39:43 how=builtin
+token-less  39:52  builtin-conversion -> (builtin) in=BoxCap@39:27 spec=BoxCap<char>@39:27 how=builtin
+token-less  39:52  builtin-conversion -> (builtin) in=BoxCap@39:27 spec=BoxCap<int>@39:27 how=builtin
+token-less  40:59  builtin-conversion -> (builtin) in=UseBoxCap@40:27 spec=UseBoxCap<char>@40:27 how=builtin
+token-less  40:59  builtin-conversion -> (builtin) in=UseBoxCap@40:27 spec=UseBoxCap<int>@40:27 how=builtin
+token-less  46:46  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
+token-less  46:63  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
+token-less  46:65  builtin-conversion -> (builtin) in=Chain@46:27 spec=Chain<char>@46:27 how=builtin
+token-less  47:57  builtin-conversion -> (builtin) in=UseChain@47:27 spec=UseChain<char>@47:27 how=builtin
+token-less  52:47  builtin-conversion -> (builtin) in=Call@52:27 spec=Call<char>@52:27 how=builtin
+token-less  53:55  builtin-conversion -> (builtin) in=UseCall@53:27 spec=UseCall<char>@53:27 how=builtin
+token-less  58:48  builtin-conversion -> (builtin) in=Sibling@58:27 spec=Sibling<char>@58:27 how=builtin
+token-less  58:65  builtin-conversion -> (builtin) in=Sibling@58:27 spec=Sibling<char>@58:27 how=builtin
+token-less  59:61  builtin-conversion -> (builtin) in=UseSibling@59:27 spec=UseSibling<char>@59:27 how=builtin
+token-less  63:52  builtin-conversion -> (builtin) in=Fixed::cap@63:46 how=builtin
+token-less  63:55  builtin-conversion -> (builtin) in=Fixed@63:27 spec=Fixed<char>@63:27 how=builtin
+token-less  64:57  builtin-conversion -> (builtin) in=UseFixed@64:27 spec=UseFixed<char>@64:27 how=builtin
