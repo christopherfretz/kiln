@@ -20034,7 +20034,10 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 // [dcl.align]/3: as `alignas(alignof(type-id))`, so the
-                // type is complete (clang `CheckAlignasTypeArgument`).
+                // type is complete (clang `CheckAlignasTypeArgument`), and
+                // its layout is read as `alignof`'s is (a tag head's read
+                // scope, WP-5078).
+                self.note_var_init_type_read(t);
                 self.with_selection_place(
                     Some(crate::performer::Performer::unswept(
                         crate::performer::SiteKind::TypeHead,

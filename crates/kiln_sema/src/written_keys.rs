@@ -371,6 +371,10 @@ pub enum PartRead {
     /// A function's exception specification (the function, in
     /// `exc_spec_miss`).
     ExceptionSpec,
+    /// The attributes of a class-head or enum-head, `alignas` and
+    /// `__attribute__((aligned))` among them (the class or enumeration,
+    /// in `extent_miss`, [`Sema::note_tag_head_read_miss`]).
+    TagHead,
 }
 
 /// Which set a lazily computed member fact records its miss in (WP-5033
@@ -5276,9 +5280,9 @@ impl Sema<'_, '_> {
     /// Opens the read scope of a written declaration part (spec/ast.md
     /// §18.14.11, WP-5078), as [`Self::begin_var_init_reads`] does for a
     /// variable's initializer: a default argument, a default member
-    /// initializer, an enumerator's value or an exception specification
-    /// wherever it is written, and the body (ctor-initializers included)
-    /// of a templated function. Its non-dependent parts are resolved once,
+    /// initializer, an enumerator's value, an exception specification or
+    /// a tag head's attributes wherever it is written, and the body
+    /// (ctor-initializers included) of a templated function. Its non-dependent parts are resolved once,
     /// here, for every specialization, so the part's own bit
     /// ([`Self::end_part_reads`]) stands for them. `templated` is whether
     /// the function whose body this is is a templated entity; the body of
@@ -5291,12 +5295,13 @@ impl Sema<'_, '_> {
     }
 
     /// Closes a [`Self::begin_part_reads`] scope: when it missed, the
-    /// part's owner `owner` records it: the parameter, the field or the
-    /// enumerator in `extent_miss`, the function in `body_miss` for its
+    /// part's owner `owner` records it: the parameter, the field, the
+    /// enumerator or the tag in `extent_miss`, the function in `body_miss` for its
     /// body (its `extent_miss` bit is its declaration's) or in
     /// `exc_spec_miss` for an exception specification. Returns whether it missed, for a part
     /// whose owner is not declared yet (an exception specification parsed
-    /// in its declarator, [`Self::note_exc_spec_read_miss`]).
+    /// in its declarator, [`Self::note_exc_spec_read_miss`]; a tag head's
+    /// leading attributes, [`Self::note_tag_head_read_miss`]).
     pub fn end_part_reads(
         &mut self,
         r: Option<VarInitReads>,
@@ -5310,12 +5315,30 @@ impl Sema<'_, '_> {
                 PartRead::Body => {
                     let _ = self.templ.body_miss.insert(self.ast.first(owner));
                 }
-                PartRead::DefaultArg | PartRead::MemberInit | PartRead::Enumerator => {
+                PartRead::DefaultArg
+                | PartRead::MemberInit
+                | PartRead::Enumerator
+                | PartRead::TagHead => {
                     let _ = self.insert_extent_miss(self.ast.first(owner));
                 }
             }
         }
         missed
+    }
+
+    /// Records that the head attributes of tag `d`, parsed before `d` is
+    /// declared, read a missed class (a [`PartRead::TagHead`] scope,
+    /// WP-5078): a requested alignment decides the type's layout, so a
+    /// class or enumeration that declares or defines itself with them
+    /// enters `extent_miss`, which [`Self::type_has_fixed_layout`] and
+    /// every walk over the class's declarations consult.
+    pub fn note_tag_head_read_miss(&mut self, d: DeclId) {
+        if matches!(
+            self.kind_of(d),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum
+        ) {
+            let _ = self.insert_extent_miss(self.ast.first(d));
+        }
     }
 
     /// Records that the written exception specification of function `f`
@@ -5395,8 +5418,9 @@ impl Sema<'_, '_> {
 
     /// Whether an enumerator of enumeration `e`, or of the pattern it is
     /// instantiated from, has a written value that read a missed class
-    /// (WP-5078): the enumeration's underlying type (without a fixed one)
-    /// and its values then follow the miss.
+    /// (WP-5078): its values then follow the miss, and so does its
+    /// underlying type when it is not fixed ([`Self::type_has_fixed_layout`]
+    /// skips this for a fixed one).
     fn enum_values_read_missed(&self, e: DeclId) -> bool {
         let ast = &self.ast;
         if self.templ.extent_miss.is_empty() {
@@ -7029,14 +7053,22 @@ impl Sema<'_, '_> {
             TypeView::Atomic(t) => self.type_has_fixed_layout(t, seen, depth + 1),
             TypeView::ConstantArray(a) => self.type_has_fixed_layout(a.elem, seen, depth + 1),
             TypeView::Enum(d) => {
-                ast.instantiated_from(d).is_none() && !self.enum_values_read_missed(d)
+                // A fixed underlying type is the enumeration's layout
+                // whatever its values (WP-5078); a requested alignment
+                // read in its head is not.
+                let def = ast.definition(d).unwrap_or(d);
+                let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
+                ast.instantiated_from(d).is_none()
+                    && (fixed || !self.enum_values_read_missed(d))
+                    && !self.templ.extent_miss.contains(&ast.first(d))
             }
             TypeView::Record(d) => {
                 if ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some() {
                     return false;
                 }
                 // A class whose declaration extent missed (a field's array
-                // bound or width read a missed class, WP-5078).
+                // bound or width read a missed class), or whose head
+                // attributes did (a requested alignment, WP-5078).
                 if self.templ.extent_miss.contains(&ast.first(d)) {
                     return false;
                 }

@@ -3241,7 +3241,12 @@ impl Parser<'_, '_> {
         let kw_loc = self.bump().span.lo;
         let (keyword, scoped, scoped_loc) = self.parse_tag_key(ds, k);
         let tag_amark = self.s.ast.clause_extents.attr_mark();
+        // The head's attributes read under a scope of their own (a
+        // requested alignment, spec/ast.md §18.14.11): the tag they
+        // declare is not known yet.
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
         let mut attrs = self.parse_tag_key_attrs(keyword, inst_head);
+        let mut head_missed = self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
         // clang `ParseClassSpecifier`: `struct __is_void` makes a
         // revertible trait keyword an identifier for the rest of the
         // translation unit (`TryKeywordIdentFallback`), so library headers
@@ -3333,6 +3338,7 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
+            self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
                 ds,
                 keyword,
@@ -3361,6 +3367,7 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
+            self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
                 ds,
                 keyword,
@@ -3380,7 +3387,9 @@ impl Parser<'_, '_> {
         }
         let mut final_loc = None;
         if is_class && name.is_some() {
+            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
+            head_missed |= self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
             final_loc = self.parse_class_virt_specifiers();
         }
         let tag_amark_end = self.s.ast.clause_extents.attr_mark();
@@ -3579,6 +3588,9 @@ impl Parser<'_, '_> {
             self.ext_tag_head(d, kw_loc, ext_qual, name);
         }
         self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
+        if head_missed && matches!(use_, TagUse::Declaration | TagUse::Definition) {
+            self.s.note_tag_head_read_miss(d);
+        }
         if use_ != TagUse::Reference {
             self.s.ast.clause_extents.bind_attrs_range(
                 tag_amark,
@@ -3788,6 +3800,7 @@ impl Parser<'_, '_> {
         let mut attrs = attrs.to_vec();
         let ext_qual = std::mem::replace(&mut self.ext_tag_qual, Loc::INVALID);
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
+        let mut head_missed = std::mem::take(&mut self.tag_head_missed);
         let qmark = self.tag_mark.take();
         let tag_template_kw = self.tag_template_kw.take();
         let mut name_end = Loc::INVALID;
@@ -3796,7 +3809,9 @@ impl Parser<'_, '_> {
         let parsed = self.parse_template_arg_list().map(|a| {
             arg_hi = self.s.written_ref_len();
             name_end = self.prev_end();
+            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
+            head_missed |= self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
             let final_loc = self.parse_class_virt_specifiers();
             (a, final_loc, self.tag_use(ds, true, final_loc, ctx))
         });
@@ -3897,6 +3912,9 @@ impl Parser<'_, '_> {
                     kiln_ast::clause_extents::AttrTarget::Decl(d),
                 );
                 self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
+                if head_missed && matches!(use_, TagUse::Declaration | TagUse::Definition) {
+                    self.s.note_tag_head_read_miss(d);
+                }
             }
             if !matches!(use_, TagUse::Reference | TagUse::Friend) {
                 self.s.claim_written_proto_params(tag_proto_decls, named);
@@ -4089,7 +4107,9 @@ impl Parser<'_, '_> {
         if self.at_kw(Kw::Attribute) {
             let amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
+            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
             self.parse_gnu_attr_seq(&mut attrs);
+            self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, Some(e));
             self.s
                 .ast
                 .clause_extents

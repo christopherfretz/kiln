@@ -202,6 +202,9 @@ pub struct Parser<'a, 'sm> {
     pub(crate) ext_tag_qual: Loc,
     /// The written-reference link of that qualifier (spec/ast.md §18.4).
     pub(crate) tag_link: RefQualifier,
+    /// Whether that tag's head attributes so far read a missed class
+    /// (`kiln_sema::PartRead::TagHead`).
+    pub(crate) tag_head_missed: bool,
     /// The written-reference mark taken before that qualifier.
     pub(crate) tag_mark: Option<kiln_ast::written_refs::RefMark>,
     /// The `template` keyword consumed before a class-template-id tag
@@ -593,6 +596,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_lead: None,
             ext_tag_qual: Loc::INVALID,
             tag_link: RefQualifier::NONE,
+            tag_head_missed: false,
             tag_mark: None,
             tag_template_kw: None,
             ext_tparam: None,
@@ -1011,6 +1015,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ext_lead: _,
             ext_tag_qual: _,
             tag_link: _,
+            tag_head_missed: _,
             tag_mark: _,
             tag_template_kw: _,
             ext_tparam: _,

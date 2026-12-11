@@ -760,11 +760,13 @@ impl Parser<'_, '_> {
                 }
                 let amark = self.s.ast.clause_extents.attr_mark();
                 let mut attrs = Vec::new();
+                let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
                 if nested {
                     self.parse_gnu_attr_seq(&mut attrs);
                 } else {
                     self.parse_gnu_attr_seq_deferring(&mut attrs);
                 }
+                self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, Some(r));
                 self.s
                     .ast
                     .clause_extents
