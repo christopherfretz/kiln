@@ -4,6 +4,7 @@
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagEngine, DiagId, SCRATCH_BUFFER_NAME};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
@@ -377,7 +378,7 @@ pub enum Marker {
     /// (by `#define`, including the predefines buffer's).
     Define {
         /// The macro.
-        def: Rc<MacroDef>,
+        def: Arc<MacroDef>,
     },
     /// `-dD`: `#undef` of `name`.
     Undef {
@@ -541,7 +542,7 @@ pub(crate) struct MacroFrame {
     pub(crate) idx: usize,
     /// The macro (`None` for a token stream: pre-expanded argument, pushed
     /// back tokens).
-    pub(crate) def: Option<Rc<MacroDef>>,
+    pub(crate) def: Option<Arc<MacroDef>>,
     pub(crate) at_sol: bool,
     pub(crate) has_ls: bool,
     /// The expansion ended with an empty argument preceded by whitespace.
@@ -626,7 +627,7 @@ pub struct Preprocessor<'a, 'd> {
     /// The `X` of a `#if !defined(X)` just evaluated by `eval_if`.
     pub(crate) if_ndef: Option<Symbol>,
     pub(crate) poisoned: SymMap<Span>,
-    pub(crate) pushed: SymMap<Vec<Option<Rc<MacroDef>>>>,
+    pub(crate) pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     pub(crate) entered: FxHashSet<FileId>,
     /// Files entered in the current translation unit (and any imported header
     /// units, but isolated from named modules): consulted by `#import` so that
@@ -740,7 +741,7 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) rec_cur: u32,
     /// While recording: a builtin being expanded and its parent, entered
     /// when it produces its result.
-    pub(crate) rec_builtin: Option<(Rc<MacroDef>, u32)>,
+    pub(crate) rec_builtin: Option<(Arc<MacroDef>, u32)>,
     /// While recording: the `_Pragma` expansion whose pragma runs
     /// (`u32::MAX`: a `#pragma`, or none).
     pub(crate) rec_pragma: u32,
@@ -752,6 +753,9 @@ pub struct Preprocessor<'a, 'd> {
     /// The `Eod` location of the directive finished last (its logical
     /// line's newline, or the end of the file).
     pub(crate) dir_end: Loc,
+    /// While recording (`Full`): the start of the line of the directive
+    /// being read, recorded with its end when it finishes (invalid: none).
+    pub(crate) rec_dir_start: Loc,
     /// While recording: the inclusion row of the directive being read,
     /// whose end is set when it finishes (`u32::MAX`: none), and the
     /// expansion count before its operand was expanded (`u32::MAX`: none or
@@ -874,6 +878,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_pragma: u32::MAX,
             rec_scratch_depth: 0,
             dir_end: Loc::INVALID,
+            rec_dir_start: Loc::INVALID,
             rec_inc: u32::MAX,
             rec_inc_exp0: u32::MAX,
             rec_import_at: Loc::INVALID,
@@ -1041,6 +1046,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// (spec/pp.md "Preprocessing record").
     pub fn record(&self) -> Option<&crate::record::PpRecord> {
         self.record.as_deref()
+    }
+
+    /// Takes the preprocessing record out of the preprocessor, for a
+    /// client that keeps it after the preprocessor is gone (to answer
+    /// `written_range` and the other queries). Recording stops: from then
+    /// on [`Self::record`] is `None` and nothing more is recorded. `None`
+    /// when recording was off or the record was already taken.
+    pub fn take_record(&mut self) -> Option<Box<crate::record::PpRecord>> {
+        self.record.take()
     }
 
     /// True when recording in [`crate::PpRecordScope::Full`] scope (macro and
@@ -1685,9 +1699,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     }
 
     /// Starts reading a directive line in the top file frame (after its
-    /// `#`): the lexer yields `Eod` at the end of the line; comments are
-    /// not returned.
-    pub(crate) fn start_directive(&mut self) {
+    /// first token at `at`, the `#`): the lexer yields `Eod` at the end of
+    /// the line; comments are not returned.
+    pub(crate) fn start_directive(&mut self, at: Loc) {
+        self.rec_dir_start = self.rec_line_start(at);
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.lx.set_in_directive(true);
             f.lx.set_keep_comments(false);
@@ -1738,6 +1753,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         {
             r.fate_directive(self.dir_hash, eod.span.lo);
         }
+        self.rec_directive_end(eod.span.lo, true);
         let digest_override = self.pending_dir_digest_override.take();
         if let Some((hash_loc, kind, active)) = self.pending_dir_obs.take() {
             self.record_observed_directive(hash_loc, eod.span.lo, kind, active, digest_override);
@@ -1767,11 +1783,117 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.in_directive = false;
         let keep = self.lex_opts.keep_comments;
+        let mut end = Loc::INVALID;
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.lx.set_in_directive(false);
             f.lx.set_mode(kiln_lex::LexMode::Normal);
             f.lx.set_keep_comments(keep);
+            end = f.base.with_offset(f.lx.offset());
         }
+        self.rec_directive_end(end, false);
+    }
+
+    /// While recording (`Full`): the start of the line holding the first
+    /// token of a directive at `at`, lexed from the top file frame (spec/pp.md
+    /// "Written ranges"); `at` itself when the lexer has gone past its line.
+    fn rec_line_start(&self, at: Loc) -> Loc {
+        if !self.rec_full() || !at.is_file() {
+            return Loc::INVALID;
+        }
+        match self.cur_file_ref() {
+            Some(f) if self.sm.same_entry_distance(f.base, at).is_some() => {
+                match at.to_raw().checked_sub(f.base.to_raw()) {
+                    Some(off) => f.base.with_offset(f.lx.line_start().min(off)),
+                    None => at,
+                }
+            }
+            _ => at,
+        }
+    }
+
+    /// While recording: the directive being read ends at `end`, its `Eod`
+    /// (`nl`: the line terminator there is the directive's too) or the end
+    /// of a module directive. Its bytes from its line's start are recorded.
+    fn rec_directive_end(&mut self, end: Loc, nl: bool) {
+        let start = std::mem::replace(&mut self.rec_dir_start, Loc::INVALID);
+        if start.is_valid() {
+            let end = self.dir_line_end(start, end, nl);
+            if let Some(r) = self.record.as_deref_mut() {
+                r.push_directive_bytes(start, end);
+            }
+        }
+    }
+
+    /// A `_Pragma` at `at` ran (`pragma`), or a `__COUNTER__` at `at` was
+    /// expanded. Every file location where it is written or taken in is kept
+    /// on the source manager (for `editable_range` / `editable_file_range`,
+    /// spec/source.md "Editable file ranges") and, while recording (`Full`),
+    /// on the preprocessing record (for `written_range`, spec/pp.md "Written
+    /// ranges", W2): stepping out of a replacement list to its invocation's
+    /// name, out of an argument both to where it is written and to its
+    /// parameter's use, and the outermost invocation.
+    pub(crate) fn rec_volatile(&mut self, at: Loc, pragma: bool) {
+        if !at.is_valid() {
+            return;
+        }
+        let sm = self.sm;
+        if at.is_file() {
+            sm.record_volatile_locs(&[at]);
+            if self.rec_full()
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.push_volatile(&[at], pragma);
+            }
+            return;
+        }
+        let mut points = vec![sm.expansion_loc(at)];
+        let mut stack = vec![at];
+        let mut seen = FxHashSet::default();
+        let mut budget = 4096u32;
+        while let Some(l) = stack.pop() {
+            if l.is_file() {
+                points.push(l);
+                continue;
+            }
+            if !seen.insert(l) {
+                continue;
+            }
+            if budget == 0 {
+                break;
+            }
+            budget -= 1;
+            let Some(info) = sm.expansion_info(l) else { continue };
+            if info.kind == kiln_source::ExpansionKind::MacroArg {
+                stack.push(sm.immediate_spelling_loc(l));
+            }
+            if info.expansion.lo.is_valid() {
+                stack.push(info.expansion.lo);
+            }
+        }
+        sm.record_volatile_locs(&points);
+        if self.rec_full()
+            && let Some(r) = self.record.as_deref_mut()
+        {
+            r.push_volatile(&points, pragma);
+        }
+    }
+
+    /// The end of directive bytes from `start` to `end` in one file: past
+    /// the line terminator at `end` when `nl`; when `end` is not in
+    /// `start`'s entry, that entry's end.
+    pub(crate) fn dir_line_end(&self, start: Loc, end: Loc, nl: bool) -> Loc {
+        if !end.is_valid() || self.sm.same_entry_distance(start, end).is_none() {
+            return self.sm.entry_bounds(start).map_or(start, |(_, last)| last);
+        }
+        let Some((file, off)) = self.sm.offset_of(end).filter(|_| nl) else { return end };
+        let t = self.sm.text(file).as_bytes();
+        let off = off as usize;
+        let n = match (t.get(off), t.get(off + 1)) {
+            (Some(b'\r'), Some(b'\n')) => 2,
+            (Some(b'\n' | b'\r'), _) => 1,
+            _ => 0,
+        };
+        end.with_offset(n)
     }
 
     /// Pushes `t` back onto the top file frame.
@@ -2012,7 +2134,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// Logs an unbound identifier (or uninvoked function-like macro with `def`)
     /// into the scratch read buffer while `rec_scratch_depth > 0`.
     #[inline]
-    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+    pub(crate) fn rec_scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
         if let Some(r) = self.record.as_deref_mut() {
             r.scratch_left(at, name, def);
         }
@@ -2298,7 +2420,7 @@ pub(crate) fn eof_tok(span: Span) -> Token {
 }
 
 /// Re-export for the other modules.
-pub(crate) type Def = Rc<MacroDef>;
+pub(crate) type Def = Arc<MacroDef>;
 
 /// The source manager's kind for a frame's `system` / `extern_c` flags.
 pub(crate) fn file_kind(system: bool, extern_c: bool) -> kiln_source::FileKind {

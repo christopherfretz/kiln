@@ -67,6 +67,8 @@ pub mod sve;
 mod sve_builtins;
 mod sve_checks;
 pub mod templates;
+#[cfg(debug_assertions)]
+pub mod trait_read_audit;
 pub mod types;
 mod var_def;
 pub mod visibility;

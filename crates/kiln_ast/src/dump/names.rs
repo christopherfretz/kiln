@@ -124,6 +124,10 @@ pub struct AstNames<'a> {
     /// lambdas whose presumed `file:line:col` is formatted into the string
     /// (for namespace-view position-builtin checks, WP-4176).
     pub unnamed_locs: Option<&'a RefCell<Vec<Loc>>>,
+    /// Suppress the repeated `template ` keyword from a `QualifiedTemplateName`
+    /// under an `Nns::Type` with `template_kw` ([`TypeNames::dedup_nns_template_kw`],
+    /// WP-4875).
+    pub dedup_nns_template_kw: bool,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -156,6 +160,7 @@ impl<'a> AstNames<'a> {
             basename_locations: false,
             pos_observer: None,
             unnamed_locs: None,
+            dedup_nns_template_kw: false,
         }
     }
 
@@ -182,6 +187,7 @@ impl<'a> AstNames<'a> {
             basename_locations: false,
             pos_observer: None,
             unnamed_locs: None,
+            dedup_nns_template_kw: false,
         }
     }
 
@@ -3119,6 +3125,10 @@ impl TypeNames for AstNames<'_> {
     /// ([`Self::local_scopes`]).
     fn scoped_subst_qualifier(&self) -> bool {
         self.local_scopes
+    }
+
+    fn dedup_nns_template_kw(&self) -> bool {
+        self.dedup_nns_template_kw
     }
 
     fn is_anonymous_namespace(&self, ns: DeclId) -> bool {

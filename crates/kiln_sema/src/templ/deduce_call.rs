@@ -10,7 +10,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
 use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::written_refs::{DeductionStep, FailReason, SubstKind};
+use kiln_ast::written_refs::{DeduceRegion, DeduceRegions, DeductionStep, FailReason, SubstKind};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -21,7 +21,7 @@ use crate::templ::args::ConvertedArgs;
 use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
-use crate::templ::subst::Substituter;
+use crate::templ::subst::{OwnFnPart, Substituter};
 use crate::written_keys::{DeductionClose, KeyScopeId};
 
 /// A failed deduction (clang's `DeductionFailureInfo`).
@@ -77,6 +77,21 @@ struct DeductionScope {
     explicit_count: usize,
     lambdas: usize,
     outcome: Option<DeductionScopeOutcome>,
+    /// The steps that substituted without failure, as the `(args, step,
+    /// index)` a failure there would have closed the key with (§18.14.12,
+    /// WP-5001); recorded at close by [`Sema::note_deduction_passes`].
+    passes: Vec<(ArgListId, DeductionStep, usize)>,
+    /// Whether [`Self::pass`] records: `eligible` but for resolution
+    /// trials, whose substitutions are real evidence too.
+    passes_on: bool,
+    /// The regions of the function type this attempt's explicit arguments
+    /// substituted into P (§18.14.12, WP-5001), carried by its
+    /// `Deduce`-step passes: a pass contradicts a failure in one of them.
+    regions: DeduceRegions,
+    /// Where the `Deduce`-step failure was, when the substitution knows
+    /// (§18.14.12, WP-5001): the part of the function type it failed in,
+    /// or `Neutral` for the associated constraints.
+    fail_region: Option<DeduceRegion>,
 }
 
 enum DeductionScopeOutcome {
@@ -125,10 +140,67 @@ impl DeductionScope {
     fn abort(&mut self) {
         self.outcome = Some(DeductionScopeOutcome::Aborted);
     }
+
+    /// The step `(args, step, index)` substituted without failure
+    /// (§18.14.12, WP-5001): a committed key it contradicts is `diverged`.
+    fn pass(&mut self, args: ArgListId, step: DeductionStep, index: usize) {
+        if self.passes_on {
+            self.passes.push((args, step, index));
+        }
+    }
+
+    /// The identity this attempt ends at, when it failed or was rejected.
+    fn end(&self) -> Option<(ArgListId, DeductionStep, usize)> {
+        match self.outcome {
+            Some(
+                DeductionScopeOutcome::Failed { args, step, index, .. }
+                | DeductionScopeOutcome::Rejected { args, step, index, .. },
+            ) => Some((args, step, index)),
+            Some(DeductionScopeOutcome::Aborted) | None => None,
+        }
+    }
+
+    /// Whether this attempt failed at the `Deduce` step.
+    fn failed_deduce(&self) -> bool {
+        matches!(
+            self.outcome,
+            Some(DeductionScopeOutcome::Failed { step: DeductionStep::Deduce, .. })
+        )
+    }
 }
 
 fn diag_fail_reason(diag: Option<&Diag>) -> FailReason {
     diag.and_then(Diag::id).map_or(FailReason::MISMATCH, FailReason::diagnostic)
+}
+
+/// Notes that a `Deduce`-step substitution failed in `region` (WP-5001),
+/// for `map_err`: nothing is written while it succeeds.
+fn failed_in(
+    at: &mut Option<DeduceRegion>,
+    region: DeduceRegion,
+) -> impl FnOnce(crate::templ::subst::SubstFail) -> crate::templ::subst::SubstFail + '_ {
+    move |e| {
+        *at = Some(region);
+        e
+    }
+}
+
+/// Where a whole-function-type substitution failed (WP-5001): a return
+/// type is leading or trailing as written; a part not known is left to the
+/// failing entry.
+#[cold]
+fn whole_fail_region(
+    s: &Sema<'_, '_>,
+    pfn: QualType,
+    part: Option<OwnFnPart>,
+) -> Option<DeduceRegion> {
+    let trailing = || s.ast.types.proto_of(pfn.ty()).is_some_and(|p| p.info().trailing_return());
+    part.map(|part| match part {
+        OwnFnPart::Return if trailing() => DeduceRegion::TrailingReturn,
+        OwnFnPart::Return => DeduceRegion::LeadingReturn,
+        OwnFnPart::Params => DeduceRegion::Params,
+        OwnFnPart::ExcSpec => DeduceRegion::ExceptionSpec,
+    })
 }
 
 /// Marks the deduction step reached (feature `op-stats`).
@@ -480,10 +552,8 @@ impl Sema<'_, '_> {
     ) -> Option<QualType> {
         let ret_of =
             |s: &Self, t: QualType| s.ast.types.proto(t).map(kiln_ast::types::FuncProto::ret);
-        let sty = self.ast.decls.get(spec).ty()?;
-        if ret_of(self, sty).is_some_and(|r| self.contains_undeduced_auto(r)) {
-            self.instantiate_function_definition(spec, loc);
-        }
+        let _ = self.ast.decls.get(spec).ty()?;
+        let _ = self.try_deduce_return_type(spec, loc);
         let sty = self.ast.decls.get(spec).ty()?;
         let (sret, tret) = (ret_of(self, sty)?, ret_of(self, target)?);
         if self.contains_undeduced_auto(sret) || self.ast.types.same_type(sret, tret) {
@@ -544,11 +614,11 @@ impl Sema<'_, '_> {
         let written_lookup = self.begin_written_substitution_attempt(ft, caller);
         let default_attempt = self.begin_deduced_default_attempt();
         let ft_first = self.ast.first(ft);
-        let eligible = self.ast.written_refs.subst_keys_on()
+        let passes_on = self.ast.written_refs.subst_keys_on()
             && written_lookup
             && self.kind_of(ft_first) == DeclKind::FunctionTemplate
-            && !self.in_written_resolution_trial()
             && self.key_scopes.image_builds == 0;
+        let eligible = passes_on && !self.in_written_resolution_trial();
         let mut dscope = DeductionScope {
             ft: ft_first,
             eligible,
@@ -556,18 +626,38 @@ impl Sema<'_, '_> {
             explicit_count: 0,
             lambdas: self.ast.exprs.lambdas.len(),
             outcome: None,
+            passes: Vec::new(),
+            passes_on,
+            regions: DeduceRegions::CALL,
+            fail_region: None,
         };
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
-        self.end_deduced_default_attempt(default_attempt, r.is_ok());
+        let signature_missed = self.deduced_signature_missed(ft, &r);
+        self.end_deduced_default_attempt(default_attempt, r.is_ok(), signature_missed);
         let lookup = self.end_written_substitution_attempt(written_lookup);
         let keys_before = self.ast.written_refs.subst_key_len();
-        let (key, memo_hit) = self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        let (key, memo_hit, droppable) =
+            self.finish_deduction_scope(&dscope, r.is_ok(), lookup.as_ref());
+        if let Some(k) = key
+            && dscope.failed_deduce()
+        {
+            self.note_deduce_fail_regions(k, dscope.fail_region);
+        }
+        if !dscope.passes.is_empty() {
+            let end = if r.is_ok() { None } else { dscope.end() };
+            let (ft, count) = (dscope.ft, dscope.explicit_count);
+            self.note_deduction_passes(ft, count, dscope.regions, &dscope.passes, end);
+        }
         if let Some(k) = key {
             self.note_selection_attempt_key(k);
         }
         if r.is_err() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
+            let dropped = key.is_none() && droppable;
             self.record_discarded_attempt(lookup, key, caller, memo_hit, was_repeat);
+            if dropped {
+                self.note_dropped_attempt(SubstKind::Deduction, ft_first, caller, loc);
+            }
         }
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());
@@ -596,21 +686,32 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Closes the deduction's key scope: the key it committed or matched,
+    /// whether that was a memoised repeat, and whether a failure without a
+    /// key would be a dropped attempt ([`Sema::key_scope_droppable`]).
     fn finish_deduction_scope(
         &mut self,
         dscope: &DeductionScope,
         succeeded: bool,
         lookup: Option<&crate::written_specs::WrittenLookupAttempt>,
-    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool) {
+    ) -> (Option<kiln_ast::written_refs::SubstKeyId>, bool, bool) {
         let Some(id) = dscope.scope else {
-            return (None, false);
+            return (None, false, false);
         };
         if succeeded {
             let _ = self.close_deduction_key(id, DeductionClose::Succeeded);
-            return (None, false);
+            return (None, false, false);
         }
         let reached = lookup.map_or(&[][..], |a| a.occurrences.as_slice());
         let stable = self.ast.exprs.lambdas.len() == dscope.lambdas;
+        let args = match dscope.outcome {
+            Some(
+                DeductionScopeOutcome::Failed { args, .. }
+                | DeductionScopeOutcome::Rejected { args, .. },
+            ) => Some(args),
+            Some(DeductionScopeOutcome::Aborted) | None => None,
+        };
+        let droppable = args.is_some() && self.key_scope_droppable(id, stable, args);
         match dscope.outcome {
             Some(DeductionScopeOutcome::Failed { args, step, index, reason, memo_spec }) => (
                 self.close_deduction_key(
@@ -627,6 +728,7 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
+                droppable,
             ),
             Some(DeductionScopeOutcome::Rejected { args, step, index, memo_spec }) => (
                 self.close_deduction_key(
@@ -642,10 +744,11 @@ impl Sema<'_, '_> {
                     },
                 ),
                 memo_spec.is_some(),
+                droppable,
             ),
             Some(DeductionScopeOutcome::Aborted) | None => {
                 let _ = self.close_deduction_key(id, DeductionClose::Aborted);
-                (None, false)
+                (None, false, false)
             }
         }
     }
@@ -704,6 +807,7 @@ impl Sema<'_, '_> {
         ret: Option<ExplicitRet<'_>>,
         partial: Option<(u16, u16)>,
         (name_loc, loc): (Loc, Loc),
+        fail_at: &mut Option<DeduceRegion>,
     ) -> Result<(Vec<QualType>, Option<QualType>, usize), crate::templ::subst::SubstFail> {
         // A parameter whose type deduces the explicitly given pack `Ts`
         // keeps it unsubstituted, so deduction may extend it: clang
@@ -730,7 +834,8 @@ impl Sema<'_, '_> {
             // nearest the call.
             if let Some(ExplicitRet::Leading(r)) = ret {
                 let scope = sub.signature_scope(at, None, loc);
-                sub.with_written_scope(scope, |sub| sub.ty(r, loc))?;
+                sub.with_written_scope(scope, |sub| sub.ty(r, loc))
+                    .map_err(failed_in(fail_at, DeduceRegion::LeadingReturn))?;
             }
             // A function parameter pack keeps its pattern: the
             // explicitly given prefix may be extended by deduction.
@@ -738,6 +843,7 @@ impl Sema<'_, '_> {
             // ([temp.deduct.type]/5.7): its explicit elements are
             // all of it (clang keeps the expansion, unexpanded, in
             // the parameter count).
+            let params = DeduceRegion::Params;
             let mut v = Vec::with_capacity(tys.len());
             let mut kept = 0usize;
             for (j, &t) in tys.iter().enumerate() {
@@ -752,12 +858,13 @@ impl Sema<'_, '_> {
                         sub.partial_pack = partial;
                         let r = sub.with_written_scope(scope, |sub| sub.ty(t, loc));
                         sub.partial_pack = None;
-                        r?;
+                        r.map_err(failed_in(fail_at, params))?;
                         v.push(t);
                         continue;
                     }
-                    let t = sub.with_written_scope(scope, |sub| sub.ty(t, loc))?;
-                    v.push(sub.param_type(t, loc)?);
+                    let t = sub.with_written_scope(scope, |sub| sub.ty(t, loc));
+                    let t = t.and_then(|t| sub.param_type(t, loc));
+                    v.push(t.map_err(failed_in(fail_at, params))?);
                     continue;
                 };
                 if j + 1 == tys.len() {
@@ -775,16 +882,17 @@ impl Sema<'_, '_> {
                         sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
-                    r?;
+                    r.map_err(failed_in(fail_at, params))?;
                     v.push(t);
                     continue;
                 }
-                match sub.with_written_scope(scope, |sub| {
+                let e = sub.with_written_scope(scope, |sub| {
                     sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
-                })? {
+                });
+                match e.map_err(failed_in(fail_at, params))? {
                     crate::templ::pack::Expansion::Elements(e) => {
                         for t in e {
-                            v.push(sub.param_type(t, loc)?);
+                            v.push(sub.param_type(t, loc).map_err(failed_in(fail_at, params))?);
                         }
                         kept += 1;
                     }
@@ -802,6 +910,9 @@ impl Sema<'_, '_> {
                     sub.own_fn_type = false;
                     sub.own_fn_decl = None;
                     sub.type_begin = None;
+                    if f.is_err() {
+                        *fail_at = whole_fail_region(sub.sema, pfn, sub.own_fn_failed);
+                    }
                     Some(f?)
                 }
                 None => None,
@@ -818,6 +929,7 @@ impl Sema<'_, '_> {
                 for (i, &t) in params.iter().enumerate() {
                     let abi = sub.sema.ast.types.param_abi(p.info(), i);
                     if !sub.sema.param_abi_type_ok(abi, t, name_loc) {
+                        *fail_at = Some(DeduceRegion::Params);
                         return Err(crate::templ::subst::SubstFail);
                     }
                 }
@@ -828,7 +940,8 @@ impl Sema<'_, '_> {
                 let mut sub = Substituter::new(s, levels);
                 sub.final_subst = true;
                 let scope = sub.signature_scope(at, None, loc);
-                sub.with_written_scope(scope, |sub| sub.ty(r, loc))?;
+                sub.with_written_scope(scope, |sub| sub.ty(r, loc))
+                    .map_err(failed_in(fail_at, DeduceRegion::TrailingReturn))?;
             }
             Ok((v, f, kept))
         })
@@ -1082,6 +1195,11 @@ impl Sema<'_, '_> {
                 DeduceTarget::None => call.is_none(),
                 DeduceTarget::Conversion(_) => false,
             } && !fn_has_pack;
+            dscope.regions = match target {
+                _ if !whole => DeduceRegions::CALL,
+                DeduceTarget::Decl(_) => DeduceRegions::WHOLE_NO_EXC,
+                _ => DeduceRegions::WHOLE,
+            };
             // A call substitutes the leading return type too. clang
             // substitutes a trailing one as well, after the parameter
             // types. Check the closures it numbers (§3.5, WP-1086) and
@@ -1166,6 +1284,12 @@ impl Sema<'_, '_> {
                 _ => None,
             };
             let leading_ret = ret.and_then(|(r, trailing)| (!trailing).then_some(r));
+            // A call that checks the trailing return type substitutes it
+            // too (WP-5001).
+            if ret.is_some_and(|(_, trailing)| trailing) {
+                dscope.regions = dscope.regions.with(DeduceRegion::TrailingReturn);
+            }
+            let mut fail_at = None;
             let ret = ret.map(|(r, trailing)| match (trailing, &trailing_levels) {
                 (false, _) => ExplicitRet::Leading(r),
                 (true, l) => ExplicitRet::Trailing(r, l.as_ref().unwrap_or(&sugared_levels)),
@@ -1191,6 +1315,7 @@ impl Sema<'_, '_> {
                         ret,
                         partial,
                         (name_loc, loc),
+                        &mut fail_at,
                     )
                 },
             );
@@ -1235,7 +1360,18 @@ impl Sema<'_, '_> {
                             diag_fail_reason(f.diag.as_ref()),
                             None,
                         );
+                        // Only the parameter types are checked again.
+                        dscope.fail_region = Some(DeduceRegion::Params);
                         return Err(f);
+                    }
+                    // With every argument explicit, the early constraint
+                    // check shares this identity: it records the pass
+                    // once it holds (WP-5001).
+                    if dscope.passes_on
+                        && !(self.clang_compat >= 22 && explicit_checked == d.args.len())
+                    {
+                        let explicit_args = self.ast.types.arg_list(&d.args[..explicit_checked]);
+                        dscope.pass(explicit_args, DeductionStep::Deduce, 0);
                     }
                     if t.len() == tys.len() {
                         nondep = t
@@ -1282,6 +1418,8 @@ impl Sema<'_, '_> {
                             diag_fail_reason(f.diag.as_ref()),
                             None,
                         );
+                        // The substitution's own failing part.
+                        dscope.fail_region = fail_at;
                         return Err(f);
                     }
                     let explicit_args = self.ast.types.arg_list(&d.args[..explicit_checked]);
@@ -1292,6 +1430,7 @@ impl Sema<'_, '_> {
                         diag_fail_reason(failed.as_ref()),
                         None,
                     );
+                    dscope.fail_region = fail_at;
                     let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
                     f.args = Some(shown);
                     f.diag = failed;
@@ -1580,7 +1719,7 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((true, Ok(()))) => {}
+                        Some((true, Ok(()))) => dscope.pass(shown, DeductionStep::Default, j),
                         Some((_, failed)) => {
                             // Shown without the deduced arguments, as
                             // clang does.
@@ -1638,7 +1777,12 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((Ok(()), Ok(()))) => {}
+                        Some((Ok(()), Ok(()))) => {
+                            if dscope.passes_on {
+                                let with_j = self.ast.types.arg_list(&d.args[..=j]);
+                                dscope.pass(with_j, DeductionStep::Default, j);
+                            }
+                        }
                         Some((_, failed)) => {
                             let diag = failed.err().flatten();
                             let with_j = self.ast.types.arg_list(&d.args[..=j]);
@@ -1696,7 +1840,7 @@ impl Sema<'_, '_> {
                             dscope.abort();
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
-                        Some((Ok(_), Ok(()))) => {}
+                        Some((Ok(_), Ok(()))) => dscope.pass(shown, DeductionStep::Default, j),
                         Some((_, failed)) => {
                             let diag = failed.err().flatten();
                             dscope.fail(
@@ -1745,6 +1889,7 @@ impl Sema<'_, '_> {
                     return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                 }
                 Some((Ok(a), Ok(()))) => {
+                    dscope.pass(shown, DeductionStep::Default, j);
                     d.args[j] = a;
                     defaulted = true;
                 }
@@ -1829,10 +1974,14 @@ impl Sema<'_, '_> {
                 let canonical = self.ast.types.canonical_args(sugared);
                 self.key_scope_delegate_to(id, SubstKind::Satisfaction, ft, canonical, 0);
                 dscope.fail(sugared, DeductionStep::Deduce, 0, FailReason::CONSTRAINT, None);
+                dscope.fail_region = Some(DeduceRegion::Neutral);
             } else {
                 dscope.abort();
             }
             return Err(f);
+        }
+        if early {
+            dscope.pass(sugared, DeductionStep::Deduce, 0);
         }
         if deferred {
             for &(i, p) in &nondeduced {
@@ -1882,6 +2031,7 @@ impl Sema<'_, '_> {
                 Err(f)
             }
             Some((Ok(spec), Ok(()))) => {
+                dscope.pass(sugared, DeductionStep::Signature, 0);
                 // [temp.deduct.general]/5: the associated constraints
                 // ([temp.constr.decl]/3) are checked once the function
                 // type has been substituted without failure, so a
@@ -2028,6 +2178,7 @@ impl Sema<'_, '_> {
                     f.args = Some(sugared);
                     return Err(f);
                 }
+                dscope.pass(sugared, DeductionStep::Post, 0);
                 self.keep_deduction_warnings(spec, fresh, held);
                 self.templ.explicit_nondep = nondep;
                 if let Some(el) = explicit
@@ -2307,6 +2458,9 @@ impl Sema<'_, '_> {
     /// inherited, that is not a copy or move constructor and is callable
     /// with one argument ([class.conv.ctor]; explicit ones included).
     fn has_converting_ctor(&self, r: DeclId) -> bool {
+        // Which pass checks the conversion reads the class (trait read
+        // sets, spec/ast.md §18.14.11).
+        self.note_class_read(r);
         let Some(def) = self.ast.definition(r) else { return false };
         let one_arg = |fd: DeclId| {
             let mut f = fd;
@@ -3386,14 +3540,12 @@ impl Sema<'_, '_> {
     fn overload_member_type(&mut self, f: DeclId, set: &OverloadSetArg) -> Option<QualType> {
         let ret_of =
             |s: &Self, q: QualType| s.ast.types.proto(q).map(kiln_ast::types::FuncProto::ret);
-        let mut ft = self.ast.decls.get(f).ty()?;
+        let _ = self.ast.decls.get(f).ty()?;
+        let loc = self.ast.exprs.get(set.ule).loc();
+        let _ = self.try_deduce_return_type(f, loc);
+        let ft = self.ast.decls.get(f).ty()?;
         if ret_of(self, ft).is_some_and(|r| self.contains_undeduced_auto(r)) {
-            let loc = self.ast.exprs.get(set.ule).loc();
-            self.instantiate_function_definition(f, loc);
-            ft = self.ast.decls.get(f).ty()?;
-            if ret_of(self, ft).is_some_and(|r| self.contains_undeduced_auto(r)) {
-                return None;
-            }
+            return None;
         }
         if self.is_implicit_object_member(f) {
             if !set.member_form {

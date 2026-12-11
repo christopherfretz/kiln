@@ -490,6 +490,11 @@ impl Substituter<'_, '_, '_> {
                     };
                     return Some(Requirement::Compound { expr: x, noexcept, constraint: c });
                 }
+                // Whether `x` can throw reads exception specifications that
+                // no key row records: the key charges (WP-5018).
+                if noexcept.is_some() {
+                    self.sema.note_key_unproven_operand(x);
+                }
                 if let Some(at) = noexcept
                     && self.sema.can_throw(x)
                 {

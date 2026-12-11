@@ -22,6 +22,7 @@ use crate::Sema;
 use crate::class::{Selected, SpecialKind};
 use crate::conv::rank::builtin_signed;
 use crate::templ::stack::FrameKind;
+use crate::written_keys::AttemptBuf;
 
 mod cxx26;
 mod invocable;
@@ -182,7 +183,14 @@ impl Sema<'_, '_> {
         let Some(value) = value else {
             return self.recover(ty, &[], loc);
         };
-        self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen)
+        // The evaluation charged what it read (its read set, spec/ast.md
+        // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
+        // with the holder that received every event.
+        let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
+        if crate::written_keys::trait_reads_extents(t) {
+            self.stamp_trait_holder(e);
+        }
+        e
     }
 
     /// Evaluates the non-dependent trait `t` on `args` (written at `loc`
@@ -202,19 +210,68 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> Option<bool> {
+        let res = self.eval_type_trait_reads(t, args, loc, rparen);
+        if self.ast.decl_extents.is_on() {
+            let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+            self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
+        }
+        res
+    }
+
+    /// [`Self::eval_type_trait`] without recording the answer in the
+    /// reader's layout digest: the evaluation and its read set (spec/ast.md
+    /// §18.14.11). A reader of a variable whose initializer is the trait
+    /// evaluates it again through here (WP-5059); the answer it reads is the
+    /// variable's.
+    pub(crate) fn eval_type_trait_reads(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+    ) -> Option<bool> {
+        self.eval_type_trait_reads_keeping(t, args, loc, rparen, None)
+    }
+
+    /// [`Self::eval_type_trait_reads`], also copying into `kept` the
+    /// selection attempts it propagates (WP-5059 r2: a memoized
+    /// re-evaluation replays them).
+    pub(crate) fn eval_type_trait_reads_keeping(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+        kept: Option<&mut AttemptBuf>,
+    ) -> Option<bool> {
         let collecting = self.push_attempt_collector();
         let expr_mark = self.ast.exprs.len();
+        // The read set (spec/ast.md §18.14.11, WP-5055 §3.2): the gates
+        // note every class the evaluation reads, starting with its
+        // operands; at the end each is linked and summarized.
+        let reads = if crate::written_keys::trait_reads_extents(t) {
+            self.begin_trait_reads()
+        } else {
+            None
+        };
+        if reads.is_some() {
+            for &(q, _) in args {
+                self.note_type_read(q);
+            }
+        }
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        if let Some(r) = reads {
+            self.end_trait_reads(r, loc);
+        }
         let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if collecting {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
         }
         if !attempts.is_empty() {
+            if let Some(kept) = kept {
+                kept.extend_from_slice(&attempts);
+            }
             self.propagate_selection_attempts(attempts);
-        }
-        if self.ast.decl_extents.is_on() {
-            let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
-            self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
         }
         res
     }
@@ -589,6 +646,10 @@ impl Sema<'_, '_> {
                 let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -668,6 +729,10 @@ impl Sema<'_, '_> {
                 let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -818,6 +883,10 @@ impl Sema<'_, '_> {
                 let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, nothrow);
+                }
                 !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
             })
         });
@@ -891,6 +960,10 @@ impl Sema<'_, '_> {
                 let e = s.perform_init(to.0, init, loc, false);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
             })
         });
@@ -1361,7 +1434,13 @@ impl Sema<'_, '_> {
         let Some(p) = t.proto(ty) else { return false };
         match t.exc_spec(p) {
             ExcSpec::Deferred(_) => {}
-            e => return e.is_nothrow(),
+            e => {
+                // An observed read of the specification (spec/ast.md
+                // §18.14.11, WP-5033 M3/M4); a deferred one is read through
+                // the subobjects' destructors below.
+                self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, d);
+                return e.is_nothrow();
+            }
         }
         let def = self.class_def(r);
         let mut subs: Vec<QualType> =

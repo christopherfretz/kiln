@@ -1,0 +1,61 @@
+explicit_inst_macro_registry.h:1:71-1:72  type  'T' -> T@explicit_inst_macro_registry.h:1:35 in=legacy::Registry::type@explicit_inst_macro_registry.h:1:73
+explicit_inst_macro_registry.h:1:100-1:104  type  'node' -> legacy::Registry::node@explicit_inst_macro_registry.h:1:85 in=legacy::Registry::node::Next@explicit_inst_macro_registry.h:1:106 how=injected
+explicit_inst_macro_registry.h:1:122-1:126  type  'node' -> legacy::Registry::node@explicit_inst_macro_registry.h:1:85 in=legacy::Registry::Head@explicit_inst_macro_registry.h:1:128
+explicit_inst_macro_registry.h:1:155-1:159  type  'node' -> legacy::Registry::node@explicit_inst_macro_registry.h:1:85 in=N@explicit_inst_macro_registry.h:1:161
+explicit_inst_macro_registry.h:1:200-1:203  type  'GCS' -> legacy::GCS@explicit_inst_macro_registry.h:1:175 in=legacy::GCRegistry@explicit_inst_macro_registry.h:1:205
+explicit_inst_macro_registry.h:1:191-1:199  template  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::GCRegistry@explicit_inst_macro_registry.h:1:205
+explicit_inst_macro_registry.h:1:250-1:254  type  'GCS2' -> legacy::GCS2@explicit_inst_macro_registry.h:1:224 in=legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256
+explicit_inst_macro_registry.h:1:241-1:249  template  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256
+11:17-11:23  using-directive  'legacy' -> legacy@explicit_inst_macro_registry.h:1:11 in=using-directive@11:1 routes=ord(::->legacy@explicit_inst_macro_registry.h:1:11)
+explicit_inst_macro_registry.h:2:79-2:80  type  'T' -> T@explicit_inst_macro_registry.h:2:58 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:70-2:78  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:83-2:87  type  'node' -> legacy::Registry::node@explicit_inst_macro_registry.h:1:85 q=explicit_inst_macro_registry.h:2:70 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:98-2:99  type  'T' -> T@explicit_inst_macro_registry.h:2:58 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:89-2:97  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:102-2:106  redecl  'Head' -> legacy::Registry::Head@explicit_inst_macro_registry.h:1:128 q=explicit_inst_macro_registry.h:2:89 in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 exp=12:1
+explicit_inst_macro_registry.h:2:153-2:154  type  'T' -> T@explicit_inst_macro_registry.h:2:136 in=legacy::Registry::add_node@explicit_inst_macro_registry.h:2:157 exp=12:1
+explicit_inst_macro_registry.h:2:144-2:152  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry::add_node@explicit_inst_macro_registry.h:2:157 exp=12:1
+explicit_inst_macro_registry.h:2:184-2:185  type  'T' -> T@explicit_inst_macro_registry.h:2:136 in=N@explicit_inst_macro_registry.h:2:194 exp=12:1
+explicit_inst_macro_registry.h:2:175-2:183  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=N@explicit_inst_macro_registry.h:2:194 exp=12:1 how=injected
+explicit_inst_macro_registry.h:2:188-2:192  type  'node' -> legacy::Registry::node@explicit_inst_macro_registry.h:1:85 q=explicit_inst_macro_registry.h:2:175 in=N@explicit_inst_macro_registry.h:2:194 exp=12:1
+explicit_inst_macro_registry.h:2:199-2:203  expr  'Head' -> legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 in=legacy::Registry::add_node@explicit_inst_macro_registry.h:2:157 would-be-dep exp=12:1
+explicit_inst_macro_registry.h:2:206-2:207  expr  'N' -> N@explicit_inst_macro_registry.h:2:194 in=legacy::Registry::add_node@explicit_inst_macro_registry.h:2:157 exp=12:1
+explicit_inst_macro_registry.h:2:157-2:165  redecl  'add_node' -> legacy::Registry::add_node@explicit_inst_macro_registry.h:1:146 q=explicit_inst_macro_registry.h:2:144 in=legacy::Registry::add_node@explicit_inst_macro_registry.h:2:157 exp=12:1
+12:9-12:19  nns  'GCRegistry' -> legacy::GCRegistry@explicit_inst_macro_registry.h:1:205 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+explicit_inst_macro_registry.h:2:224-2:228  type  'node' -> legacy::Registry<legacy::GCS>::node@explicit_inst_macro_registry.h:1:85 q=12:9 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+12:9-12:19  nns  'GCRegistry' -> legacy::GCRegistry@explicit_inst_macro_registry.h:1:205 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+explicit_inst_macro_registry.h:2:243-2:247  type  'type' -> legacy::Registry<legacy::GCS>::type@explicit_inst_macro_registry.h:1:73 q=12:9 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+explicit_inst_macro_registry.h:2:230-2:238  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+explicit_inst_macro_registry.h:2:250-2:254  spec-target  'Head' -> legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:1:128 q=explicit_inst_macro_registry.h:2:230 in=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:250 exp=12:1
+12:9-12:19  nns  'GCRegistry' -> legacy::GCRegistry@explicit_inst_macro_registry.h:1:205 in=legacy::Registry<legacy::GCS>::add_node@explicit_inst_macro_registry.h:2:290 exp=12:1
+explicit_inst_macro_registry.h:2:283-2:287  type  'type' -> legacy::Registry<legacy::GCS>::type@explicit_inst_macro_registry.h:1:73 q=12:9 in=legacy::Registry<legacy::GCS>::add_node@explicit_inst_macro_registry.h:2:290 exp=12:1
+explicit_inst_macro_registry.h:2:270-2:278  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry<legacy::GCS>::add_node@explicit_inst_macro_registry.h:2:290 exp=12:1
+12:9-12:19  nns  'GCRegistry' -> legacy::GCRegistry@explicit_inst_macro_registry.h:1:205 in=(anonymous)@explicit_inst_macro_registry.h:2:308 exp=12:1
+explicit_inst_macro_registry.h:2:303-2:307  type  'node' -> legacy::Registry<legacy::GCS>::node@explicit_inst_macro_registry.h:1:85 q=12:9 in=(anonymous)@explicit_inst_macro_registry.h:2:308 exp=12:1
+explicit_inst_macro_registry.h:2:290-2:298  spec-target  'add_node' -> legacy::Registry<legacy::GCS>::add_node@explicit_inst_macro_registry.h:2:157 q=explicit_inst_macro_registry.h:2:270 in=legacy::Registry<legacy::GCS>::add_node@explicit_inst_macro_registry.h:2:290 exp=12:1
+13:16-13:27  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+explicit_inst_macro_registry.h:3:67-3:71  type  'node' -> legacy::Registry<legacy::GCS2>::node@explicit_inst_macro_registry.h:1:85 q=13:16 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+13:16-13:27  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+explicit_inst_macro_registry.h:3:86-3:90  type  'type' -> legacy::Registry<legacy::GCS2>::type@explicit_inst_macro_registry.h:1:73 q=13:16 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+explicit_inst_macro_registry.h:3:73-3:81  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+explicit_inst_macro_registry.h:3:93-3:97  spec-target  'Head' -> legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:1:128 q=explicit_inst_macro_registry.h:3:73 in=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:3:93 exp=13:1
+13:16-13:27  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:3:140 exp=13:1
+explicit_inst_macro_registry.h:3:133-3:137  type  'type' -> legacy::Registry<legacy::GCS2>::type@explicit_inst_macro_registry.h:1:73 q=13:16 in=legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:3:140 exp=13:1
+explicit_inst_macro_registry.h:3:120-3:128  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:3:140 exp=13:1
+13:16-13:27  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=(anonymous)@explicit_inst_macro_registry.h:3:158 exp=13:1
+explicit_inst_macro_registry.h:3:153-3:157  type  'node' -> legacy::Registry<legacy::GCS2>::node@explicit_inst_macro_registry.h:1:85 q=13:16 in=(anonymous)@explicit_inst_macro_registry.h:3:158 exp=13:1
+explicit_inst_macro_registry.h:3:140-3:148  spec-target  'add_node' -> legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:2:157 q=explicit_inst_macro_registry.h:3:120 in=legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:3:140 exp=13:1
+15:10-15:21  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::Head@15:42
+15:23-15:27  type  'node' -> legacy::Registry<legacy::GCS2>::node@explicit_inst_macro_registry.h:1:85 q=15:10 in=legacy::Registry<legacy::GCS2>::Head@15:42
+15:29-15:40  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::Head@15:42
+15:42-15:46  spec-target  'Head' -> legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:1:128 q=15:29 in=legacy::Registry<legacy::GCS2>::Head@15:42
+16:15-16:26  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=legacy::Registry<legacy::GCS2>::add_node@16:28
+16:37-16:48  nns  'GCRegistry2' -> legacy::GCRegistry2@explicit_inst_macro_registry.h:1:256 in=(anonymous)@16:55
+16:50-16:54  type  'node' -> legacy::Registry<legacy::GCS2>::node@explicit_inst_macro_registry.h:1:85 q=16:37 in=(anonymous)@16:55
+16:28-16:36  spec-target  'add_node' -> legacy::Registry<legacy::GCS2>::add_node@explicit_inst_macro_registry.h:2:157 q=16:15 in=legacy::Registry<legacy::GCS2>::add_node@16:28
+18:30-18:33  type  'GCS' -> legacy::GCS@explicit_inst_macro_registry.h:1:175 in=user@18:5 udir=legacy@11:1 routes=ord(::,udir=legacy@11:1->legacy::GCS@explicit_inst_macro_registry.h:1:175)
+18:21-18:29  nns  'Registry' -> legacy::Registry@explicit_inst_macro_registry.h:1:44 in=user@18:5 udir=legacy@11:1 routes=ord(::,udir=legacy@11:1->legacy::Registry@explicit_inst_macro_registry.h:1:44)
+18:36-18:40  expr  'Head' -> legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:2:102 q=18:21 in=user@18:5
+token-less  18:36  builtin-conversion -> (builtin) in=user@18:5 how=builtin
+token-less  explicit_inst_macro_registry.h:2:109  builtin-conversion -> (builtin) in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 spec=legacy::Registry<legacy::GCS2>::Head@explicit_inst_macro_registry.h:1:128 how=builtin
+token-less  explicit_inst_macro_registry.h:2:109  builtin-conversion -> (builtin) in=legacy::Registry::Head@explicit_inst_macro_registry.h:2:102 spec=legacy::Registry<legacy::GCS>::Head@explicit_inst_macro_registry.h:1:128 how=builtin

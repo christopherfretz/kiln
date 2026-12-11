@@ -220,6 +220,14 @@ pub trait TypeNames {
         self.clang_compat() >= 22
     }
 
+    /// Suppress the repeated `template ` keyword from a
+    /// `QualifiedTemplateName` when its enclosing `Nns::Type` already carries
+    /// `template_kw` (`Outer<char>::template In<int>::`, clang 22+, rather
+    /// than clang 19's `Outer<char>::template template In<int>::`; WP-4875).
+    fn dedup_nns_template_kw(&self) -> bool {
+        self.clang_compat() >= 22
+    }
+
     /// The function-name span recorder (spec/ast.md §24.3), when these
     /// names record: the printer then writes a dependent identifier as a
     /// dependent entry and a template argument list as an owned group.
@@ -510,9 +518,12 @@ pub fn write_nns_resolved(
         _ => None,
     };
     match (resolved, view) {
-        (Some((d, args)), Nns::Type { prefix, .. }) => {
+        (Some((d, args)), Nns::Type { prefix, template_kw, .. }) => {
             if let Some(pre) = prefix {
                 p.nns(pre);
+            }
+            if template_kw {
+                p.push("template ");
             }
             names.write_decl_name(d, false, &mut p.out);
             p.arg_list_prefix(ctx.canonical_args(args), false, usize::MAX, Some(d), false);
@@ -2502,6 +2513,10 @@ impl Printer<'_> {
     }
 
     /// clang's `NestedNameSpecifier::print`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per specifier kind, as clang's NestedNameSpecifier::print"
+    )]
     fn nns(&mut self, n: NnsId) {
         if self.depth >= MAX_DEPTH {
             self.push("...::");
@@ -2562,6 +2577,41 @@ impl Printer<'_> {
                 }
                 if template_kw {
                     self.push("template ");
+                }
+                // A substituted dependent-template qualifier whose prefix
+                // became concrete (`Outer<char>::template In<B>::`) wraps
+                // `Elaborated { nns: Some(prefix), named }` under the same
+                // `prefix` already printed above (clang's `SuppressScope`
+                // on a type component). Strip the redundant inner `nns`. At
+                // clang 22+ (and written-ref dumps, which use `clang_compat: 22`)
+                // emit a single `template `; at clang 19 (`!self.c22`), fall
+                // through so `QualifiedTemplateName` repeats `template ` as
+                // clang 19's `NestedNameSpecifier::print` does (WP-4875).
+                let ty = match self.ctx.view(ty.ty()) {
+                    TypeView::Elaborated { nns: Some(inner_nns), named, .. }
+                        if prefix == Some(inner_nns) =>
+                    {
+                        named
+                    }
+                    _ => ty,
+                };
+                if self.names.dedup_nns_template_kw()
+                    && template_kw
+                    && let TypeView::TemplateSpecialization { name, args, .. } =
+                        self.ctx.view(ty.ty())
+                    && let TemplateName::Qualified { template_kw: true, underlying, .. } =
+                        self.ctx.template_name_view(name)
+                {
+                    let saved_tag = self.suppress_tag;
+                    self.suppress_tag = true;
+                    let saved_dd = self.diag_desugar;
+                    self.diag_desugar &= !self.c22;
+                    self.with_scope(false, |p| p.template_id(underlying, args));
+                    self.diag_desugar = saved_dd;
+                    self.suppress_tag = saved_tag;
+                    self.push("::");
+                    self.depth -= 1;
+                    return;
                 }
                 // A substituted parameter (`T::` with `T = ns::S`) prints
                 // its canonical replacement under the same `SuppressScope`

@@ -252,6 +252,12 @@ pub(crate) struct WrittenWalkScratch {
     /// route sets stay fail-closed until a non-dependent use confirms or
     /// retargets them at parse time (WP-4964).
     pub unconfirmed_tid_routes: FxHashMap<kiln_ast::ExprId, kiln_ast::written_refs::WrittenRefId>,
+    /// Cached primary `WrittenRefId` (or `None` when none exists) for an
+    /// early-resolved function template-id's underlying `UnresolvedLookupExpr`,
+    /// avoiding repeated full-table scans across many uses or instantiations
+    /// (WP-5027).
+    pub early_tid_entries:
+        FxHashMap<kiln_ast::ExprId, Option<kiln_ast::written_refs::WrittenRefId>>,
     /// Per-specialization and keyed written-reference rows pushed for an
     /// early-resolved template-id during instantiation, so
     /// `repoint_written_name` can update them if a target type retargets the
@@ -309,6 +315,9 @@ struct LeafWalk {
     /// Classes searched (their own members looked up), for the
     /// complexity bound's test ([`Sema::class_member_search_visits`]).
     visits: usize,
+    /// A [`LookupKind::All`] search that also finds injected-class-names
+    /// ([`Sema::lookup_using_target_walk`]).
+    injected_all: bool,
 }
 
 /// One result of the recursive class member search: the declarations
@@ -502,6 +511,45 @@ impl Sema<'_, '_> {
         }
         if record_qualified {
             self.keep_qualified_candidates(&mut p, name, kind, &found);
+        }
+        (found, p)
+    }
+
+    /// The qualified lookup of a using-declarator's name `name` in `ctx`
+    /// ([namespace.udecl]/1): [`LookupKind::All`], except that in a class
+    /// it also finds an injected-class-name ([class.pre]/2): a class's
+    /// members include its injected-class-name, so class member lookup
+    /// ([class.member.lookup]) finds a base's (`using M::B;` in a class
+    /// derived from `M`, itself derived from `B`). A declaration-matching
+    /// [`LookupKind::All`] lookup does not ([`Sema::class_leaves`]).
+    pub(crate) fn lookup_using_target(&self, ctx: DeclId, name: DeclName) -> Found {
+        self.lookup_using_target_walk(ctx, name, false).0
+    }
+
+    /// [`Sema::lookup_using_target`] with its provenance when `prov`
+    /// (spec/ast.md §18.7.1).
+    pub(crate) fn lookup_using_target_walk(
+        &self,
+        ctx: DeclId,
+        name: DeclName,
+        prov: bool,
+    ) -> (Found, WalkProvenance) {
+        if self.kind_of(ctx) != DeclKind::CXXRecord || self.is_dependent_ctx(ctx) {
+            return self.lookup_qualified_walk(ctx, name, LookupKind::All, prov);
+        }
+        kiln_ast::expr::note_search_steps(1);
+        let mut p = WalkProvenance::default();
+        if prov {
+            p.scope = Some(ctx);
+            p.in_class = true;
+        } else {
+            self.note_lookup_mark();
+        }
+        // As `lookup_in_class_dn`.
+        self.note_lookup_mark();
+        let found = self.lookup_in_class_with(ctx, name, LookupKind::All, false, true);
+        if !found.decls.is_empty() {
+            self.note_attempt_bound_lookup();
         }
         (found, p)
     }
@@ -1600,7 +1648,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
-        let found = self.lookup_in_class_with(c, name, kind, false);
+        let found = self.lookup_in_class_with(c, name, kind, false, false);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
         }
@@ -1622,7 +1670,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
     ) -> Found {
-        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty())
+        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false)
     }
 
     /// Whether base class `b` is a dependent base here: a class declared
@@ -1641,9 +1689,10 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
+        injected_all: bool,
     ) -> Found {
         let def = self.ast.definition(c).unwrap_or(c);
-        let Some(hit) = self.class_hit(def, name, kind, skip_dependent_bases) else {
+        let Some(hit) = self.class_hit(def, name, kind, skip_dependent_bases, injected_all) else {
             return Found { naming: Some(def), ..Found::default() };
         };
         let mut found = hit.found;
@@ -1710,8 +1759,9 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
+        injected_all: bool,
     ) -> Option<ClassHit> {
-        let mut st = LeafWalk::default();
+        let mut st = LeafWalk { injected_all, ..LeafWalk::default() };
         let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, &mut st);
         self.remove_dominated(&mut leaves);
         let mut it = leaves.into_iter();
@@ -1794,7 +1844,8 @@ impl Sema<'_, '_> {
         let mut own = self.filter(self.ast.lookup_local(def, name).iter_ordinary(), kind);
         if own.is_empty()
             && self.ast.decls.get(def).name() == name
-            && !matches!(kind, LookupKind::All | LookupKind::Namespace)
+            && (!matches!(kind, LookupKind::All | LookupKind::Namespace)
+                || kind == LookupKind::All && st.injected_all)
             // C has no injected-class-name: inside `struct S { ... }` an
             // ordinary `S` is a typedef or object of an enclosing scope
             // (C17 6.2.3p1), only `struct S` the tag.

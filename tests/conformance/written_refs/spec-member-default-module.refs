@@ -1,0 +1,49 @@
+spec_member_default_mod.cppm:2:26-2:27  type  'X' -> X@spec_member_default_mod.cppm:2:17 in=(anonymous)@spec_member_default_mod.cppm:2:27
+spec_member_default_mod.cppm:3:26-3:27  type  'X' -> X@spec_member_default_mod.cppm:3:17 in=(anonymous)@spec_member_default_mod.cppm:3:27
+spec_member_default_mod.cppm:3:29-3:30  type  'X' -> X@spec_member_default_mod.cppm:3:17 in=(anonymous)@spec_member_default_mod.cppm:3:30
+spec_member_default_mod.cppm:6:25-6:26  type  'X' -> X@spec_member_default_mod.cppm:4:24 in=(anonymous)@spec_member_default_mod.cppm:6:26
+spec_member_default_mod.cppm:9:35-9:36  type  'U' -> U@spec_member_default_mod.cppm:9:19 in=u@spec_member_default_mod.cppm:9:37
+spec_member_default_mod.cppm:6:32-6:33  type  'X' -> X@spec_member_default_mod.cppm:4:24 in=q@spec_member_default_mod.cppm:6:22
+spec_member_default_mod.cppm:6:30-6:31  expr  'm' -> (dependent) in=q@spec_member_default_mod.cppm:6:22 def=2
+spec_member_default_mod.cppm:6:30-6:31  expr  'm' def=m@spec_member_default_mod.cppm:2:24
+spec_member_default_mod.cppm:6:30-6:31  expr  'm' def=m@spec_member_default_mod.cppm:3:24
+spec_member_default_mod.cppm:6:30-6:31  expr  'm' -> m<int>@spec_member_default_mod.cppm:2:24 found=m@spec_member_default_mod.cppm:2:24 spec=G<int>::o@spec_member_default_mod.cppm:6:14 routes=ord(::->m@spec_member_default_mod.cppm:2:24)
+spec_member_default_mod.cppm:7:20-7:21  type  'X' -> X@spec_member_default_mod.cppm:4:24 in=q@spec_member_default_mod.cppm:7:9
+spec_member_default_mod.cppm:9:55-9:56  type  'X' -> X@spec_member_default_mod.cppm:4:24 in=q@spec_member_default_mod.cppm:9:44
+spec_member_default_mod.cppm:5:36-5:37  expr  'q' -> q@spec_member_default_mod.cppm:5:20 in=G::g@spec_member_default_mod.cppm:5:14
+spec_member_default_mod.cppm:6:45-6:46  expr  'q' -> q@spec_member_default_mod.cppm:6:22 in=G::o@spec_member_default_mod.cppm:6:14
+spec_member_default_mod.cppm:6:47-6:48  type  'X' -> X@spec_member_default_mod.cppm:4:24 in=G::o@spec_member_default_mod.cppm:6:14
+spec_member_default_mod.cppm:7:26-7:27  mem-init  'v' -> G::v@spec_member_default_mod.cppm:12:7 in=G::G<X>@spec_member_default_mod.cppm:7:3 would-be-dep
+spec_member_default_mod.cppm:7:28-7:29  expr  'q' -> q@spec_member_default_mod.cppm:7:9 in=G::G<X>@spec_member_default_mod.cppm:7:3
+spec_member_default_mod.cppm:8:44-8:45  expr  'q' -> q@spec_member_default_mod.cppm:8:22 in=G::operator()@spec_member_default_mod.cppm:8:7
+spec_member_default_mod.cppm:9:68-9:69  expr  'q' -> q@spec_member_default_mod.cppm:9:44 in=G::h@spec_member_default_mod.cppm:9:33
+spec_member_default_mod.cppm:9:77-9:78  expr  'u' -> u@spec_member_default_mod.cppm:9:37 in=G::h@spec_member_default_mod.cppm:9:33
+spec_member_default_mod.cppm:11:47-11:48  expr  'q' -> q@spec_member_default_mod.cppm:11:31 in=G::N::n@spec_member_default_mod.cppm:11:25
+spec_member_default_mod.cppm:15:26-15:27  type  'X' -> X@spec_member_default_mod.cppm:15:17 in=G::d@spec_member_default_mod.cppm:15:30
+spec_member_default_mod.cppm:15:24-15:25  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=G::d@spec_member_default_mod.cppm:15:30
+spec_member_default_mod.cppm:15:48-15:49  expr  'q' -> q@spec_member_default_mod.cppm:15:36 in=G::d@spec_member_default_mod.cppm:15:30
+spec_member_default_mod.cppm:15:30-15:31  redecl  'd' -> G::d@spec_member_default_mod.cppm:10:14 q=spec_member_default_mod.cppm:15:24 in=G::d@spec_member_default_mod.cppm:15:30
+spec_member_default_mod.cppm:16:41-16:42  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=module_use@spec_member_default_mod.cppm:16:19
+spec_member_default_mod.cppm:16:49-16:54  expr  'touch' -> G<int>::touch@spec_member_default_mod.cppm:13:24 q=spec_member_default_mod.cppm:16:41 in=module_use@spec_member_default_mod.cppm:16:19
+spec_member_default_mod.cppm:16:69-16:70  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=module_use@spec_member_default_mod.cppm:16:19
+spec_member_default_mod.cppm:16:77-16:78  type  'N' -> G<int>::N@spec_member_default_mod.cppm:11:10 q=spec_member_default_mod.cppm:16:69 in=module_use@spec_member_default_mod.cppm:16:19
+13:13-13:14  template  'G' -> G@spec_member_default_mod.cppm:4:34 in=a@13:20
+13:30-13:31  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=run@13:5
+13:38-13:39  expr  'g' -> G<int>::g@spec_member_default_mod.cppm:5:14 q=13:30 in=run@13:5
+13:44-13:45  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=run@13:5
+13:52-13:53  expr  'o' -> G<int>::o@spec_member_default_mod.cppm:6:14 q=13:44 in=run@13:5
+13:58-13:59  expr  'a' -> a@13:20 in=run@13:5
+13:59-13:60  operator  '(' -> G<int>::operator()@spec_member_default_mod.cppm:8:7 close=13:60 in=run@13:5 how=member routes=none search=operator():member+conversions
+13:64-13:65  expr  'a' -> a@13:20 in=run@13:5
+13:66-13:67  member  'v' -> G<int>::v@spec_member_default_mod.cppm:12:7 in=run@13:5
+13:70-13:71  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=run@13:5
+13:78-13:79  expr  'h' -> G<int>::h<int>@spec_member_default_mod.cppm:9:33 found=G<int>::h@spec_member_default_mod.cppm:9:33 q=13:70 in=run@13:5
+13:85-13:86  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=run@13:5
+13:93-13:94  expr  'd' -> G<int>::d@spec_member_default_mod.cppm:15:30 q=13:85 in=run@13:5
+13:99-13:100  nns  'G' -> G@spec_member_default_mod.cppm:4:34 in=run@13:5
+13:107-13:108  nns  'N' -> G<int>::N@spec_member_default_mod.cppm:11:10 q=13:99 in=run@13:5
+13:110-13:111  expr  'n' -> G<int>::N::n@spec_member_default_mod.cppm:11:25 q=13:107 in=run@13:5
+13:116-13:126  expr  'module_use' -> module_use@spec_member_default_mod.cppm:16:19 in=run@13:5 adl-ns= routes=ord(::->module_use@spec_member_default_mod.cppm:16:19)
+token-less  spec_member_default_mod.cppm:7:13  builtin-conversion -> (builtin) in=q@spec_member_default_mod.cppm:7:9 how=builtin
+token-less  spec_member_default_mod.cppm:9:48  builtin-conversion -> (builtin) in=q@spec_member_default_mod.cppm:9:44 how=builtin
+token-less  spec_member_default_mod.cppm:16:62  builtin-conversion -> (builtin) in=module_use@spec_member_default_mod.cppm:16:19 how=builtin

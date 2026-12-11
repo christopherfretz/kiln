@@ -165,7 +165,9 @@
 keys  key=alias:ProbeAlias@55:7<Bad> rows=0 unaccounted=0 failed
 keys  key=alias:ProbeAlias@55:7<Bad> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=alias:ProbeAlias@55:7<Bad> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=alias:ProbeAlias@55:7<Bad> place=subst:deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1
 keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0
+keys  key=alias:ProbeAlias@55:7<n1::A> place=written:expr@64:15
 keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
@@ -182,29 +184,50 @@ keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-param
 keys  key=default:ProbeDefault@69:8<Bad>#1 rows=0 unaccounted=0 failed
 keys  key=default:ProbeDefault@69:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=default:ProbeDefault@69:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=default:ProbeDefault@69:8<Bad>#1 place=subst:deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1
 keys  key=default:ProbeDefault@69:8<n1::A>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<n1::A>#1 place=written:expr@78:15
 keys  key=default:ProbeDefault@69:8<n1::A>#1 root[0]=NT<n1::A, 0>
 keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 place=written:template@71:32
 keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 root[0]=NT<T, 0>
 keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 place=written:nns@143:15
 keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 root[0]=decltype(make_s(mk<A>()))
 keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 place=written:template@118:1
 keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 root[0]=Same<decltype(f(mk<A>()))> auto
 keys  key=nttp-type:NT@30:8<Bad>#1 rows=2 unaccounted=0 failed
 keys  key=nttp-type:NT@30:8<Bad>#1 fail=sema_undeclared_var_use at=29:29
+keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:alias:ProbeAlias@55:7<Bad>
+keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:default:ProbeDefault@69:8<Bad>#1
+keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:nttp-type:NestedNT@95:8<Bad>#1
+keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:partial:ProbePartial@41:8<Bad, void>
+keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:sat:ProbeSat@49:9<Bad>
 keys  key=nttp-type:NT@30:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:alias:ProbeAlias@55:7<n1::A>
+keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:default:ProbeDefault@69:8<n1::A>#1
+keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:nttp-type:NestedNT@95:8<n1::A>#1
+keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:partial:ProbePartial@41:8<n1::A, void>
+keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:sat:ProbeSat@49:9<n1::A>
 keys  key=nttp-type:NT@30:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 rows=0 unaccounted=0 failed
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 not-reached=after-failure at=94:39
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 place=subst:sat:ProbeNested@99:9<Bad>
 keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=0
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 place=subst:sat:ProbeNested@99:9<n1::A>
 keys  key=nttp-type:NestedNT@95:8<n1::A>#1 root[0]=typename NT<A, 0>::type
 keys  key=nttp-type:Pack@122:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:Pack@122:8<n1::A>#1 place=written:nns@126:15
+keys  key=nttp-type:Pack@122:8<n1::A>#1 place=written:nns@127:15
 keys  key=nttp-type:Pack@122:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 fail=sema_undeclared_var_use at=82:29
+keys  key=nttp-type:fn_explicit@83:15<Bad>#1 place=subst:deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 place=written:expr@90:15
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed
 keys  key=partial:ProbePartial@41:8<Bad, void> fail=child child=nttp-type:NT@30:8<Bad>#1
@@ -219,18 +242,24 @@ keys  key=partial:ProbePartial@41:8<n1::A, void> place=unplaced reason=unrecorde
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> place=written:template@118:1
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> root[0]=Same<decltype('a'), decltype(f(mk<n1::A>()))>
 keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:ProbeNested@99:9<Bad> delegation=nttp-type:NestedNT@95:8<Bad>#1
+keys  key=sat:ProbeNested@99:9<Bad> place=written:concept@101:16
 keys  key=sat:ProbeNested@99:9<Bad> root[0]=requires { }
 keys  key=sat:ProbeNested@99:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeNested@99:9<n1::A> place=written:concept@100:15
 keys  key=sat:ProbeNested@99:9<n1::A> root[0]=requires { }
 keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:ProbeSat@49:9<Bad> delegation=nttp-type:NT@30:8<Bad>#1
+keys  key=sat:ProbeSat@49:9<Bad> place=written:concept@51:16
 keys  key=sat:ProbeSat@49:9<Bad> root[0]=requires { }
 keys  key=sat:ProbeSat@49:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeSat@49:9<n1::A> place=written:concept@50:15
 keys  key=sat:ProbeSat@49:9<n1::A> root[0]=requires { }
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> rows=0 unaccounted=0
+keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> place=written:template@117:1
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> root[0]=Integral<decltype(0)>
 token-less  29:31  builtin-conversion -> (builtin) in=NT@30:8 spec=NT@30:8 how=builtin
 token-less  32:35  builtin-conversion -> (builtin) in=NT::n@32:31 how=builtin

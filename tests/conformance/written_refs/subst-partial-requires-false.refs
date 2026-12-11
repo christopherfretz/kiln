@@ -676,74 +676,86 @@
 664:37-664:39  type  'H4' -> H4@234:8 in=static_assert@664:1
 664:15-664:31  nns  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=static_assert@664:1
 664:49-664:50  expr  'v' -> PRetTypeNameFail<NXX, H4, false>::v@654:24 q=664:15 in=static_assert@664:1
-keys  key=partial:IE@589:8<S, L<pack<>...>, true> rows=0 unaccounted=0
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> rows=0 unaccounted=1
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> place=written:nns@657:15
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[0]=S
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[1]=L<>
 keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[2]=requires { }
-keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> unaccounted-misses=1
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> rows=3 unaccounted=1
 keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> place=written:nns@658:15
 keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[0]=S
 keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[1]=L<S, HasAll>
 keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[2]=requires { }
-keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> rows=3 unaccounted=1
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> unaccounted-misses=1
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> rows=3 unaccounted=2
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> place=written:nns@659:15
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[0]=S
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[1]=L<int, S>
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[2]=requires { }
 keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> unaccounted-reach-short=591:57 expr 'k'
-keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> unaccounted-misses=1
+keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=1
 keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> place=written:nns@112:15
 keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
-keys  key=partial:PCall@89:8<L<pack<S>...>, true> rows=2 unaccounted=0
+keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> unaccounted-misses=1
+keys  key=partial:PCall@89:8<L<pack<S>...>, true> rows=2 unaccounted=1
 keys  key=partial:PCall@89:8<L<pack<S>...>, true> place=written:nns@111:15
 keys  key=partial:PCall@89:8<L<pack<S>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PCall@89:8<L<pack<S>...>, true> root[0]=L<S>
 keys  key=partial:PCall@89:8<L<pack<S>...>, true> root[1]=requires { }
-keys  key=partial:PCallDataMember@493:8<H6Obj, false> rows=1 unaccounted=0
+keys  key=partial:PCall@89:8<L<pack<S>...>, true> unaccounted-misses=1
+keys  key=partial:PCallDataMember@493:8<H6Obj, false> rows=1 unaccounted=1
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> place=written:nns@570:15
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[1]=requires (H6Obj t) { }
-keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> rows=0 unaccounted=0
+keys  key=partial:PCallDataMember@493:8<H6Obj, false> unaccounted-misses=1
+keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> rows=0 unaccounted=1
 keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> place=written:nns@572:15
 keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> root[0]=H6NoCopy
 keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> root[1]=requires (H6NoCopy t) { }
-keys  key=partial:PE@44:8<S, false> rows=2 unaccounted=1
+keys  key=partial:PDeletedCopy@509:8<H6NoCopy, false> unaccounted-misses=1
+keys  key=partial:PE@44:8<S, false> rows=2 unaccounted=2
 keys  key=partial:PE@44:8<S, false> place=written:nns@67:15
 keys  key=partial:PE@44:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PE@44:8<S, false> root[0]=S
 keys  key=partial:PE@44:8<S, false> root[1]=requires { }
 keys  key=partial:PE@44:8<S, false> unaccounted-silent=47:6 expr 'k'
-keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:PE@44:8<S, false> unaccounted-misses=1
+keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=1
 keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> place=written:nns@110:15
 keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
 keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
-keys  key=partial:PFold@81:8<L<pack<S>...>, true> rows=2 unaccounted=0
+keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> unaccounted-misses=1
+keys  key=partial:PFold@81:8<L<pack<S>...>, true> rows=2 unaccounted=1
 keys  key=partial:PFold@81:8<L<pack<S>...>, true> place=written:nns@109:15
 keys  key=partial:PFold@81:8<L<pack<S>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PFold@81:8<L<pack<S>...>, true> root[0]=L<S>
 keys  key=partial:PFold@81:8<L<pack<S>...>, true> root[1]=requires { }
-keys  key=partial:PInit@97:8<L<pack<S>...>, true> rows=1 unaccounted=0
+keys  key=partial:PFold@81:8<L<pack<S>...>, true> unaccounted-misses=1
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> rows=1 unaccounted=1
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> place=written:nns@113:15
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[0]=L<S>
 keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[1]=requires { }
-keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> rows=2 unaccounted=1
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> unaccounted-misses=1
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> rows=2 unaccounted=2
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> place=written:nns@335:15
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> unaccounted-silent=273:65 template 'M'
-keys  key=partial:PMArgExpr@257:8<H4, H4U, false> rows=2 unaccounted=2
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> rows=2 unaccounted=3
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> place=written:nns@333:15
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[0]=H4
@@ -751,7 +763,8 @@ keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-silent=257:50 nns 'M'
 keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-silent=257:71 expr 'v'
-keys  key=partial:PMArgType@265:8<H4, H4U, false> rows=2 unaccounted=2
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMArgType@265:8<H4, H4U, false> rows=2 unaccounted=3
 keys  key=partial:PMArgType@265:8<H4, H4U, false> place=written:nns@334:15
 keys  key=partial:PMArgType@265:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMArgType@265:8<H4, H4U, false> root[0]=H4
@@ -759,233 +772,274 @@ keys  key=partial:PMArgType@265:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMArgType@265:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-silent=265:59 nns 'M'
 keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-silent=265:80 type 'x'
-keys  key=partial:PMBadArityInNns@321:8<H4, false> rows=2 unaccounted=1
+keys  key=partial:PMArgType@265:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMBadArityInNns@321:8<H4, false> rows=2 unaccounted=2
 keys  key=partial:PMBadArityInNns@321:8<H4, false> place=written:nns@341:15
 keys  key=partial:PMBadArityInNns@321:8<H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMBadArityInNns@321:8<H4, false> root[0]=H4
 keys  key=partial:PMBadArityInNns@321:8<H4, false> root[1]=requires { }
 keys  key=partial:PMBadArityInNns@321:8<H4, false> unaccounted-silent=321:75 type 'x'
-keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> rows=1 unaccounted=1
+keys  key=partial:PMBadArityInNns@321:8<H4, false> unaccounted-misses=1
+keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> rows=1 unaccounted=2
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> place=written:nns@342:15
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> root[0]=H4::AInt
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> root[1]=requires (H4Obj t) { }
 keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> unaccounted-silent=329:56 member 'x'
-keys  key=partial:PMemTidArg@297:8<H4, H4U, false> rows=2 unaccounted=1
+keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> unaccounted-misses=1
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> rows=2 unaccounted=2
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> place=written:nns@338:15
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[2]=requires (H4Obj t) { }
 keys  key=partial:PMemTidArg@297:8<H4, H4U, false> unaccounted-silent=297:62 template 'g'
-keys  key=partial:PMidExpr@139:8<S, false> rows=1 unaccounted=1
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PMidExpr@139:8<S, false> rows=1 unaccounted=2
 keys  key=partial:PMidExpr@139:8<S, false> place=written:nns@163:15
 keys  key=partial:PMidExpr@139:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidExpr@139:8<S, false> root[0]=S
 keys  key=partial:PMidExpr@139:8<S, false> root[1]=requires { }
 keys  key=partial:PMidExpr@139:8<S, false> unaccounted-silent=139:40 expr 'v'
-keys  key=partial:PMidExpr@139:8<int, false> rows=1 unaccounted=1
+keys  key=partial:PMidExpr@139:8<S, false> unaccounted-misses=1
+keys  key=partial:PMidExpr@139:8<int, false> rows=1 unaccounted=2
 keys  key=partial:PMidExpr@139:8<int, false> place=written:nns@164:15
 keys  key=partial:PMidExpr@139:8<int, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidExpr@139:8<int, false> root[0]=int
 keys  key=partial:PMidExpr@139:8<int, false> root[1]=requires { }
 keys  key=partial:PMidExpr@139:8<int, false> unaccounted-silent=139:40 expr 'v'
-keys  key=partial:PMidPrefix@155:8<S, false> rows=2 unaccounted=1
+keys  key=partial:PMidExpr@139:8<int, false> unaccounted-misses=1
+keys  key=partial:PMidPrefix@155:8<S, false> rows=2 unaccounted=2
 keys  key=partial:PMidPrefix@155:8<S, false> place=written:nns@167:15
 keys  key=partial:PMidPrefix@155:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidPrefix@155:8<S, false> root[0]=S
 keys  key=partial:PMidPrefix@155:8<S, false> root[1]=requires { }
 keys  key=partial:PMidPrefix@155:8<S, false> unaccounted-silent=155:54 type 'Deeper'
-keys  key=partial:PMidTmplExpr@147:8<S, false> rows=1 unaccounted=1
+keys  key=partial:PMidPrefix@155:8<S, false> unaccounted-misses=1
+keys  key=partial:PMidTmplExpr@147:8<S, false> rows=1 unaccounted=2
 keys  key=partial:PMidTmplExpr@147:8<S, false> place=written:nns@165:15
 keys  key=partial:PMidTmplExpr@147:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidTmplExpr@147:8<S, false> root[0]=S
 keys  key=partial:PMidTmplExpr@147:8<S, false> root[1]=requires { }
 keys  key=partial:PMidTmplExpr@147:8<S, false> unaccounted-silent=147:58 expr 'v'
-keys  key=partial:PMidTmplExpr@147:8<int, false> rows=1 unaccounted=1
+keys  key=partial:PMidTmplExpr@147:8<S, false> unaccounted-misses=1
+keys  key=partial:PMidTmplExpr@147:8<int, false> rows=1 unaccounted=2
 keys  key=partial:PMidTmplExpr@147:8<int, false> place=written:nns@166:15
 keys  key=partial:PMidTmplExpr@147:8<int, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidTmplExpr@147:8<int, false> root[0]=int
 keys  key=partial:PMidTmplExpr@147:8<int, false> root[1]=requires { }
 keys  key=partial:PMidTmplExpr@147:8<int, false> unaccounted-silent=147:58 expr 'v'
-keys  key=partial:PMidTmplType@131:8<S, false> rows=1 unaccounted=1
+keys  key=partial:PMidTmplExpr@147:8<int, false> unaccounted-misses=1
+keys  key=partial:PMidTmplType@131:8<S, false> rows=1 unaccounted=2
 keys  key=partial:PMidTmplType@131:8<S, false> place=written:nns@161:15
 keys  key=partial:PMidTmplType@131:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidTmplType@131:8<S, false> root[0]=S
 keys  key=partial:PMidTmplType@131:8<S, false> root[1]=requires { }
 keys  key=partial:PMidTmplType@131:8<S, false> unaccounted-silent=131:67 type 'type'
-keys  key=partial:PMidTmplType@131:8<int, false> rows=1 unaccounted=1
+keys  key=partial:PMidTmplType@131:8<S, false> unaccounted-misses=1
+keys  key=partial:PMidTmplType@131:8<int, false> rows=1 unaccounted=2
 keys  key=partial:PMidTmplType@131:8<int, false> place=written:nns@162:15
 keys  key=partial:PMidTmplType@131:8<int, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidTmplType@131:8<int, false> root[0]=int
 keys  key=partial:PMidTmplType@131:8<int, false> root[1]=requires { }
 keys  key=partial:PMidTmplType@131:8<int, false> unaccounted-silent=131:67 type 'type'
-keys  key=partial:PMidType@123:8<S, false> rows=1 unaccounted=1
+keys  key=partial:PMidTmplType@131:8<int, false> unaccounted-misses=1
+keys  key=partial:PMidType@123:8<S, false> rows=1 unaccounted=2
 keys  key=partial:PMidType@123:8<S, false> place=written:nns@159:15
 keys  key=partial:PMidType@123:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidType@123:8<S, false> root[0]=S
 keys  key=partial:PMidType@123:8<S, false> root[1]=requires { }
 keys  key=partial:PMidType@123:8<S, false> unaccounted-silent=123:49 type 'Deeper'
-keys  key=partial:PMidType@123:8<int, false> rows=1 unaccounted=1
+keys  key=partial:PMidType@123:8<S, false> unaccounted-misses=1
+keys  key=partial:PMidType@123:8<int, false> rows=1 unaccounted=2
 keys  key=partial:PMidType@123:8<int, false> place=written:nns@160:15
 keys  key=partial:PMidType@123:8<int, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PMidType@123:8<int, false> root[0]=int
 keys  key=partial:PMidType@123:8<int, false> root[1]=requires { }
 keys  key=partial:PMidType@123:8<int, false> unaccounted-silent=123:49 type 'Deeper'
-keys  key=partial:PN@57:8<S, false> rows=3 unaccounted=0
+keys  key=partial:PMidType@123:8<int, false> unaccounted-misses=1
+keys  key=partial:PN@57:8<S, false> rows=3 unaccounted=1
 keys  key=partial:PN@57:8<S, false> place=written:nns@68:15
 keys  key=partial:PN@57:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PN@57:8<S, false> root[0]=S
 keys  key=partial:PN@57:8<S, false> root[1]=requires { }
-keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> rows=3 unaccounted=0
+keys  key=partial:PN@57:8<S, false> unaccounted-misses=1
+keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> rows=3 unaccounted=1
 keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> place=written:nns@114:15
 keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> root[0]=L<S>
 keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> root[1]=requires { }
-keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> rows=4 unaccounted=1
+keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> unaccounted-misses=1
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> rows=4 unaccounted=2
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> place=written:nns@452:15
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[0]=H4Bool
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[1]=H4U
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[2]=requires { }
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-silent=429:66 type 'x'
-keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> rows=3 unaccounted=1
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> unaccounted-misses=1
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> rows=3 unaccounted=2
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> place=written:nns@451:15
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> unaccounted-silent=416:46 type 'x'
-keys  key=partial:PNonTypeAsTypename@305:8<H4, false> rows=2 unaccounted=0
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> rows=2 unaccounted=1
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> place=written:nns@339:15
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[0]=H4
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[1]=requires { }
-keys  key=partial:PP@30:8<HasAll, true> rows=3 unaccounted=0
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> unaccounted-misses=1
+keys  key=partial:PP@30:8<HasAll, true> rows=3 unaccounted=1
 keys  key=partial:PP@30:8<HasAll, true> place=written:nns@66:15
 keys  key=partial:PP@30:8<HasAll, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@30:8<HasAll, true> root[0]=HasAll
 keys  key=partial:PP@30:8<HasAll, true> root[1]=requires { }
-keys  key=partial:PP@30:8<S, false> rows=1 unaccounted=2
+keys  key=partial:PP@30:8<HasAll, true> unaccounted-misses=1
+keys  key=partial:PP@30:8<S, false> rows=1 unaccounted=3
 keys  key=partial:PP@30:8<S, false> place=written:nns@64:15
 keys  key=partial:PP@30:8<S, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@30:8<S, false> root[0]=S
 keys  key=partial:PP@30:8<S, false> root[1]=requires { }
 keys  key=partial:PP@30:8<S, false> unaccounted-silent=32:15 type 'X'
 keys  key=partial:PP@30:8<S, false> unaccounted-silent=33:6 expr 'k'
-keys  key=partial:PP@30:8<int, false> rows=1 unaccounted=2
+keys  key=partial:PP@30:8<S, false> unaccounted-misses=1
+keys  key=partial:PP@30:8<int, false> rows=1 unaccounted=3
 keys  key=partial:PP@30:8<int, false> place=written:nns@65:15
 keys  key=partial:PP@30:8<int, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@30:8<int, false> root[0]=int
 keys  key=partial:PP@30:8<int, false> root[1]=requires { }
 keys  key=partial:PP@30:8<int, false> unaccounted-silent=32:15 type 'X'
 keys  key=partial:PP@30:8<int, false> unaccounted-silent=33:6 expr 'k'
-keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> rows=2 unaccounted=0
+keys  key=partial:PP@30:8<int, false> unaccounted-misses=1
+keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> rows=2 unaccounted=1
 keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> place=written:nns@578:15
 keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> root[0]=L<HasAll, S>
 keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> root[1]=requires { }
-keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> rows=2 unaccounted=0
+keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> unaccounted-misses=1
+keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> rows=2 unaccounted=1
 keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> place=written:nns@577:15
 keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
 keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
-keys  key=partial:PPrivateMember@501:8<H6Priv, false> rows=1 unaccounted=0
+keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> unaccounted-misses=1
+keys  key=partial:PPrivateMember@501:8<H6Priv, false> rows=1 unaccounted=1
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> place=written:nns@571:15
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[0]=H6Priv
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[1]=requires (H6Priv t) { }
-keys  key=partial:PQualAddrLast@203:8<D4, false> rows=2 unaccounted=1
+keys  key=partial:PPrivateMember@501:8<H6Priv, false> unaccounted-misses=1
+keys  key=partial:PQualAddrLast@203:8<D4, false> rows=2 unaccounted=2
 keys  key=partial:PQualAddrLast@203:8<D4, false> place=written:nns@225:15
 keys  key=partial:PQualAddrLast@203:8<D4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PQualAddrLast@203:8<D4, false> root[0]=D4
 keys  key=partial:PQualAddrLast@203:8<D4, false> root[1]=requires { }
 keys  key=partial:PQualAddrLast@203:8<D4, false> unaccounted-silent=203:36 operator '&'
-keys  key=partial:PQualCallLast@195:8<D4, false> rows=3 unaccounted=0
+keys  key=partial:PQualAddrLast@203:8<D4, false> unaccounted-misses=1
+keys  key=partial:PQualCallLast@195:8<D4, false> rows=3 unaccounted=1
 keys  key=partial:PQualCallLast@195:8<D4, false> place=written:nns@224:15
 keys  key=partial:PQualCallLast@195:8<D4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PQualCallLast@195:8<D4, false> root[0]=D4
 keys  key=partial:PQualCallLast@195:8<D4, false> root[1]=requires { }
-keys  key=partial:PQualLast@187:8<D4, false> rows=2 unaccounted=0
+keys  key=partial:PQualCallLast@195:8<D4, false> unaccounted-misses=1
+keys  key=partial:PQualLast@187:8<D4, false> rows=2 unaccounted=1
 keys  key=partial:PQualLast@187:8<D4, false> place=written:nns@223:15
 keys  key=partial:PQualLast@187:8<D4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PQualLast@187:8<D4, false> root[0]=D4
 keys  key=partial:PQualLast@187:8<D4, false> root[1]=requires { }
-keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> rows=3 unaccounted=0
+keys  key=partial:PQualLast@187:8<D4, false> unaccounted-misses=1
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> rows=3 unaccounted=1
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> place=written:nns@227:15
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[0]=TAnoc
 keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[1]=requires { }
-keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2 unaccounted=0
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> unaccounted-misses=1
+keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2 unaccounted=1
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> place=written:nns@226:15
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[0]=D4
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }
-keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> rows=1 unaccounted=0
+keys  key=partial:PQualTypeAsExpr@211:8<D4, false> unaccounted-misses=1
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> rows=1 unaccounted=1
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> place=written:nns@575:15
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[1]=requires (H6Obj t) { }
-keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> rows=2 unaccounted=0
+keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> unaccounted-misses=1
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> rows=2 unaccounted=1
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> place=written:nns@664:15
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[0]=NXX
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[1]=H4
 keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[2]=requires (NXX t) { }
-keys  key=partial:PSizeofFn@517:8<H6Obj, false> rows=1 unaccounted=0
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> unaccounted-misses=1
+keys  key=partial:PSizeofFn@517:8<H6Obj, false> rows=1 unaccounted=1
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> place=written:nns@573:15
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[1]=requires { }
-keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> rows=3 unaccounted=1
+keys  key=partial:PSizeofFn@517:8<H6Obj, false> unaccounted-misses=1
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> rows=3 unaccounted=2
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> place=written:nns@337:15
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> unaccounted-silent=289:56 expr 'g'
-keys  key=partial:PTidArgVar@281:8<H4, H4U, false> rows=2 unaccounted=1
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> rows=2 unaccounted=2
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> place=written:nns@336:15
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[1]=H4U
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PTidArgVar@281:8<H4, H4U, false> unaccounted-silent=281:51 expr 'ok'
-keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> rows=2 unaccounted=0
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> unaccounted-misses=1
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> rows=2 unaccounted=1
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> place=written:nns@340:15
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[0]=H4
 keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[1]=requires { }
-keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> rows=1 unaccounted=0
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> unaccounted-misses=1
+keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> rows=1 unaccounted=1
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> place=written:nns@568:15
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> root[1]=requires (H6Obj t) { }
-keys  key=partial:PWrongArityFew@485:8<H6Obj, false> rows=1 unaccounted=0
+keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> unaccounted-misses=1
+keys  key=partial:PWrongArityFew@485:8<H6Obj, false> rows=1 unaccounted=1
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> place=written:nns@569:15
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[1]=requires (H6Obj t) { }
-keys  key=partial:R2@619:8<void, false> rows=0 unaccounted=0
+keys  key=partial:PWrongArityFew@485:8<H6Obj, false> unaccounted-misses=1
+keys  key=partial:R2@619:8<void, false> rows=0 unaccounted=1
 keys  key=partial:R2@619:8<void, false> place=written:nns@661:15
 keys  key=partial:R2@619:8<void, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:R2@619:8<void, false> root[0]=void
 keys  key=partial:R2@619:8<void, false> root[1]=requires { }
-keys  key=partial:R8@605:8<NXX, void, false> rows=3 unaccounted=0
+keys  key=partial:R2@619:8<void, false> unaccounted-misses=1
+keys  key=partial:R8@605:8<NXX, void, false> rows=3 unaccounted=1
 keys  key=partial:R8@605:8<NXX, void, false> place=written:nns@660:15
 keys  key=partial:R8@605:8<NXX, void, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:R8@605:8<NXX, void, false> root[0]=NXX
 keys  key=partial:R8@605:8<NXX, void, false> root[1]=void
 keys  key=partial:R8@605:8<NXX, void, false> root[2]=requires (NXX t) { }
-keys  key=partial:R8Top@637:8<NXX, void, false> rows=3 unaccounted=0
+keys  key=partial:R8@605:8<NXX, void, false> unaccounted-misses=1
+keys  key=partial:R8Top@637:8<NXX, void, false> rows=3 unaccounted=1
 keys  key=partial:R8Top@637:8<NXX, void, false> place=written:nns@663:15
 keys  key=partial:R8Top@637:8<NXX, void, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:R8Top@637:8<NXX, void, false> root[0]=NXX
 keys  key=partial:R8Top@637:8<NXX, void, false> root[1]=void
 keys  key=partial:R8Top@637:8<NXX, void, false> root[2]=requires (NXX t) { }
-keys  key=partial:R9@627:8<NXX, int &, false> rows=1 unaccounted=0
+keys  key=partial:R8Top@637:8<NXX, void, false> unaccounted-misses=1
+keys  key=partial:R9@627:8<NXX, int &, false> rows=1 unaccounted=1
 keys  key=partial:R9@627:8<NXX, int &, false> place=written:nns@662:15
 keys  key=partial:R9@627:8<NXX, int &, false> place=unplaced reason=unrecorded-selection
 keys  key=partial:R9@627:8<NXX, int &, false> root[0]=NXX
 keys  key=partial:R9@627:8<NXX, int &, false> root[1]=int &
 keys  key=partial:R9@627:8<NXX, int &, false> root[2]=requires (NXX t) { }
+keys  key=partial:R9@627:8<NXX, int &, false> unaccounted-misses=1
