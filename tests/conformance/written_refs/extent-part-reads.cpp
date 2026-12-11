@@ -16,13 +16,16 @@
 // read by `__is_nothrow_constructible`, `__is_nothrow_destructible` and
 // `__is_nothrow_convertible`. A class whose array bound or bit-field width
 // read a missed class, and an enumeration whose values did, no longer have
-// a fixed layout. A part read first outside any key (`w*`) charges the same.
+// a fixed layout, nor does a class or enumeration whose head requested an
+// alignment that did (`alignas`, GNU `aligned`, or `alignas` of such a
+// class). A part read first outside any key (`w*`) charges the same.
 // The same shapes over the clean `D6C` (or a `noexcept` that reads it) stay
 // complete, and so do reads that do not reach the missed part: a body's
 // return type, a default argument or member initializer that is replaced,
 // a sibling enumeration or enumerator, another member's exception
 // specification or body, a pointer's size, a constructor choice that only
-// considers a constructor template whose body missed. An address-probe target whose
+// considers a constructor template whose body missed, the size of an
+// enumeration with a fixed underlying type. An address-probe target whose
 // `noexcept` read a missed class charged already and still does.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -133,6 +136,31 @@ template <class T> struct Z20 { Z20() noexcept(noexcept(Y(SN{}))); };
 constexpr bool w20 = __is_nothrow_constructible(Z20<int>);
 template <class T> using P20 = IC<bool, __is_nothrow_constructible(Z20<T>)>;
 using p20 = P20<int>;
+// A requested alignment read in a class-head or enum-head (`alignas`, GNU
+// `aligned`, `alignas(type-id)`), of a member class read first outside
+// any key; a fixed underlying type keeps its size, not its values.
+struct alignas(X(S{}).v * 8) K21 { char c; };
+template <class T> using P21 = IC<int, sizeof(K21) + 0 * sizeof(T)>;
+using p21 = P21<int>;
+struct __attribute__((aligned(X(S{}).v * 8))) K22 { char c; };
+template <class T> using P22 = IC<int, sizeof(K22) + 0 * sizeof(T)>;
+using p22 = P22<int>;
+struct A8 { alignas(8) char c; };
+struct A16 { alignas(16) char c; };
+struct KY23 : Pick<noexcept(W<long>()), A8, A16>::type {};
+struct alignas(KY23) K23 { char c; };
+template <class T> using P23 = IC<int, sizeof(K23) + 0 * sizeof(T)>;
+using p23 = P23<int>;
+enum __attribute__((aligned(X(S{}).v * 8))) E24 { e24 };
+template <class T> using P24 = IC<int, alignof(E24) + 0 * sizeof(T)>;
+using p24 = P24<int>;
+enum E21 : long long { e21 = X(S{}).v };
+template <class T> using P25 = IC<int, e21 + 0 * sizeof(T)>;
+using p25 = P25<int>;
+struct Out26 { struct alignas(X(S{}).v * 8) K26 { char c; }; };
+constexpr int w26 = sizeof(Out26::K26);
+template <class T> using P26 = IC<int, sizeof(Out26::K26) + 0 * sizeof(T)>;
+using p26 = P26<int>;
 
 // 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`.
 template <class T> struct CM1 { static constexpr int g() { return X(SC{}).v; } };
@@ -213,6 +241,26 @@ template <class T> struct CZ20 { CZ20() noexcept(noexcept(Y(SNC{}))); };
 constexpr bool cw20 = __is_nothrow_constructible(CZ20<int>);
 template <class T> using CP20 = IC<bool, __is_nothrow_constructible(CZ20<T>)>;
 using cp20 = CP20<int>;
+struct alignas(X(SC{}).v * 8) CK21 { char c; };
+template <class T> using CP21 = IC<int, sizeof(CK21) + 0 * sizeof(T)>;
+using cp21 = CP21<int>;
+struct __attribute__((aligned(X(SC{}).v * 8))) CK22 { char c; };
+template <class T> using CP22 = IC<int, sizeof(CK22) + 0 * sizeof(T)>;
+using cp22 = CP22<int>;
+struct CKY23 : Pick<__is_same(long, long), A8, A16>::type {};
+struct alignas(CKY23) CK23 { char c; };
+template <class T> using CP23 = IC<int, sizeof(CK23) + 0 * sizeof(T)>;
+using cp23 = CP23<int>;
+enum __attribute__((aligned(X(SC{}).v * 8))) CE24 { ce24 };
+template <class T> using CP24 = IC<int, alignof(CE24) + 0 * sizeof(T)>;
+using cp24 = CP24<int>;
+enum CE21 : long long { ce21 = X(SC{}).v };
+template <class T> using CP25 = IC<int, ce21 + 0 * sizeof(T)>;
+using cp25 = CP25<int>;
+struct COut26 { struct alignas(X(SC{}).v * 8) CK26 { char c; }; };
+constexpr int cw26 = sizeof(COut26::CK26);
+template <class T> using CP26 = IC<int, sizeof(COut26::CK26) + 0 * sizeof(T)>;
+using cp26 = CP26<int>;
 
 // 3. Complete: reads that do not reach the missed part.
 template <class T> using O1 = IC<int, sizeof(decltype(M1<T>::g()))>;
@@ -255,3 +303,7 @@ public:
 template <class F> Th9::Th9(F, int) { (void)X(S{}).v; }
 template <class T> using O9 = IC<bool, __is_constructible(Th9, T)>;
 using o9 = O9<Th9 &&>;
+// An enumeration with a fixed underlying type has its size whatever its
+// values read.
+template <class T> using O10 = IC<int, sizeof(E21) + 0 * sizeof(T)>;
+using o10 = O10<int>;
