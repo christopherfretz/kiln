@@ -1,8 +1,8 @@
 // WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's keyed
 // miss does not replace its ordinary specialization miss. The miss comes from
 // a repeated dependent type in a requires-expression parameter inside the
-// default's lambda body (unscoped with two occurrences in the same template),
-// while the enclosing partial match still reads unaccounted=0.
+// default's lambda body (unscoped with two occurrences in the same template);
+// the enclosing partial match, which fills that default, is charged (WP-5085).
 //@ written-refs: subst-default-requires-param-miss.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++20

@@ -10882,6 +10882,28 @@ impl Sema<'_, '_> {
         } else if charges_constant_evaluation(s.kind) {
             self.add_constexpr_lookup_misses(s);
         }
+        self.add_default_arg_delegation_miss(s);
+    }
+
+    /// A specialization formed with a default template argument has that
+    /// default's value in its identity: the key whose substitution filled
+    /// the default reads it, so a default whose own key is charged charges
+    /// it too (spec/ast.md §18.14.11). One miss, whatever the number of
+    /// charged defaults; an uncounted target is already unlinked.
+    fn add_default_arg_delegation_miss(&self, s: &mut KeyScope) {
+        if s.has_miss() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let charged = s.delegations.iter().any(|&d| {
+            d.kind == SubstKind::DefaultArg
+                && refs
+                    .subst_delegation_key(d)
+                    .is_some_and(|k| refs.subst_key(k).unaccounted().is_some_and(|n| n != 0))
+        });
+        if charged {
+            s.misses = 1;
+        }
     }
 
     fn add_dependent_value_misses(&mut self, s: &mut KeyScope) {
