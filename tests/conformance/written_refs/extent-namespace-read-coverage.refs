@@ -309,40 +309,40 @@
 175:46-175:47  operator  '(' -> (lambda)::operator()<>@174:19 found=(lambda)::operator()@174:19 close=175:47 in=XB16A@175:26 how=member routes=none search=operator():member+conversions
 175:59-175:60  type  'T' -> T@175:17 in=XB16A@175:26
 175:34-175:36  template  'IC' -> IC@22:32 in=XB16A@175:26
-176:15-176:20  template  'XB16A' -> XB16A@175:26 in=gB16a@176:7
+176:15-176:20  template  'XB16A' -> XB16A@175:26 in=kB16a@176:7
 177:77-177:78  template  'W' -> W@23:27 in=SI16::(lambda)::operator()@177:39
 178:43-178:47  nns  'SI16' -> SI16@177:8 in=XB16B@178:26
 178:49-178:51  expr  'sg' -> SI16::sg@177:34 q=178:43 in=XB16B@178:26
 178:51-178:52  operator  '(' -> SI16::(lambda)::operator()<>@177:39 found=SI16::(lambda)::operator()@177:39 close=178:52 in=XB16B@178:26 how=member routes=none search=operator():member+conversions
 178:64-178:65  type  'T' -> T@178:17 in=XB16B@178:26
 178:34-178:36  template  'IC' -> IC@22:32 in=XB16B@178:26
-179:15-179:20  template  'XB16B' -> XB16B@178:26 in=gB16b@179:7
+179:15-179:20  template  'XB16B' -> XB16B@178:26 in=kB16b@179:7
 180:62-180:63  template  'W' -> W@23:27 in=NM16::(lambda)::operator()@180:24
 181:43-181:47  type  'NM16' -> NM16@180:8 in=XB16C@181:26
 181:50-181:51  member  'f' -> NM16::f@180:77 in=XB16C@181:26
 181:51-181:52  operator  '(' -> NM16::(lambda)::operator()<>@180:24 found=NM16::(lambda)::operator()@180:24 close=181:52 in=XB16C@181:26 how=member routes=none search=operator():member+conversions
 181:64-181:65  type  'T' -> T@181:17 in=XB16C@181:26
 181:34-181:36  template  'IC' -> IC@22:32 in=XB16C@181:26
-182:15-182:20  template  'XB16C' -> XB16C@181:26 in=gB16c@182:7
+182:15-182:20  template  'XB16C' -> XB16C@181:26 in=kB16c@182:7
 183:72-183:73  template  'W' -> W@23:27 in=AM16::(lambda)::operator()@183:34
 184:43-184:47  nns  'AM16' -> AM16@183:8 in=XB16D@184:26
 184:49-184:50  type  'L' -> AM16::L@183:21 q=184:43 in=XB16D@184:26
 184:52-184:53  operator  '(' -> AM16::(lambda)::operator()<>@183:34 found=AM16::(lambda)::operator()@183:34 close=184:53 in=XB16D@184:26 how=member routes=none search=operator():member+conversions
 184:65-184:66  type  'T' -> T@184:17 in=XB16D@184:26
 184:34-184:36  template  'IC' -> IC@22:32 in=XB16D@184:26
-185:15-185:20  template  'XB16D' -> XB16D@184:26 in=gB16d@185:7
+185:15-185:20  template  'XB16D' -> XB16D@184:26 in=kB16d@185:7
 186:61-186:62  template  'W' -> W@23:27 in=(lambda)::operator()@186:23
 187:43-187:47  type  'LA16' -> LA16@186:7 in=XB16E@187:26
 187:49-187:50  operator  '(' -> (lambda)::operator()<>@186:23 found=(lambda)::operator()@186:23 close=187:50 in=XB16E@187:26 how=member routes=none search=operator():member+conversions
 187:62-187:63  type  'T' -> T@187:17 in=XB16E@187:26
 187:34-187:36  template  'IC' -> IC@22:32 in=XB16E@187:26
-188:15-188:20  template  'XB16E' -> XB16E@187:26 in=gB16e@188:7
+188:15-188:20  template  'XB16E' -> XB16E@187:26 in=kB16e@188:7
 189:67-189:68  template  'W' -> W@23:27 in=mk16()::(lambda)::operator()@189:29
 190:52-190:56  expr  'mk16' -> mk16@189:13 in=XB16F@190:26 adl-ns= routes=ord(::->mk16@189:13)
 190:61-190:62  operator  '(' -> mk16()::(lambda)::operator()<>@189:29 found=mk16()::(lambda)::operator()@189:29 close=190:62 in=XB16F@190:26 how=member routes=none search=operator():member+conversions
 190:74-190:75  type  'T' -> T@190:17 in=XB16F@190:26
 190:34-190:36  template  'IC' -> IC@22:32 in=XB16F@190:26
-191:15-191:20  template  'XB16F' -> XB16F@190:26 in=gB16f@191:7
+191:15-191:20  template  'XB16F' -> XB16F@190:26 in=kB16f@191:7
 192:68-192:69  template  'W' -> W@23:27 in=(lambda)::operator()@192:30
 192:110-192:111  type  'L' -> L@192:17 in=D16::type@192:103
 193:43-193:46  nns  'D16' -> D16@192:91 in=XB16G@193:26
@@ -350,7 +350,7 @@
 193:56-193:57  operator  '(' -> (lambda)::operator()<>@192:30 found=(lambda)::operator()@192:30 close=193:57 in=XB16G@193:26 how=member routes=none search=operator():member+conversions
 193:69-193:70  type  'T' -> T@193:17 in=XB16G@193:26
 193:34-193:36  template  'IC' -> IC@22:32 in=XB16G@193:26
-194:15-194:20  template  'XB16G' -> XB16G@193:26 in=gB16g@194:7
+194:15-194:20  template  'XB16G' -> XB16G@193:26 in=kB16g@194:7
 195:73-195:74  template  'W' -> W@23:27 in=(lambda)::operator()@195:35
 195:87-195:88  operator  '(' -> (dependent) close=195:88 in=C16@195:28 search=operator():per-instantiation(member,conversions)
 195:87-195:88  operator  '(' -> (lambda)::operator()<>@195:35 found=(lambda)::operator()@195:35 spec=C16@195:28 how=member routes=none search=operator():member+conversions
@@ -524,6 +524,42 @@
 310:60-310:61  type  'T' -> T@310:17 in=XS12@310:26
 310:33-310:35  template  'IC' -> IC@22:32 in=XS12@310:26
 311:14-311:18  template  'XS12' -> XS12@310:26 in=kS12@311:7
+320:69-320:71  nns  'GT' -> GT@35:7 in=(lambda)::operator()@320:30
+320:73-320:77  type  'type' -> Box<Other>::type@31:44 q=320:69 in=(lambda)::operator()@320:30
+320:79-320:83  type  'Meta' -> Meta@26:8 in=(lambda)::operator()@320:30
+320:117-320:118  type  'L' -> L@320:17 in=D16I::type@320:110
+321:15-321:19  nns  'D16I' -> D16I@320:97 in=static_assert@321:1
+321:23-321:27  type  'type' -> D16I<>::type@320:110 q=321:15 in=static_assert@321:1
+321:29-321:30  operator  '(' -> (lambda)::operator()<>@320:30 found=(lambda)::operator()@320:30 close=321:30 in=static_assert@321:1 how=member routes=none search=operator():member+conversions
+321:36-321:40  nns  'D16I' -> D16I@320:97 in=static_assert@321:1
+321:44-321:48  type  'type' -> D16I<>::type@320:110 q=321:36 in=static_assert@321:1
+321:50-321:51  operator  '(' -> (lambda)::operator()<>@320:30 found=(lambda)::operator()@320:30 close=321:51 in=static_assert@321:1 how=member routes=none search=operator():member+conversions
+322:43-322:47  nns  'D16I' -> D16I@320:97 in=XB16I@322:26
+322:51-322:55  type  'type' -> D16I<>::type@320:110 q=322:43 in=XB16I@322:26
+322:57-322:58  operator  '(' -> (lambda)::operator()<>@320:30 found=(lambda)::operator()@320:30 close=322:58 in=XB16I@322:26 how=member routes=none search=operator():member+conversions
+322:70-322:71  type  'T' -> T@322:17 in=XB16I@322:26
+322:34-322:36  template  'IC' -> IC@22:32 in=XB16I@322:26
+323:15-323:20  template  'XB16I' -> XB16I@322:26 in=kB16i@323:7
+324:61-324:63  nns  'GT' -> GT@35:7 in=(lambda)::operator()@324:30
+324:65-324:69  type  'type' -> Box<Other>::type@31:44 q=324:61 in=(lambda)::operator()@324:30
+324:71-324:75  type  'Meta' -> Meta@26:8 in=(lambda)::operator()@324:30
+324:109-324:110  type  'L' -> L@324:17 in=D16J::type@324:102
+325:43-325:47  nns  'D16J' -> D16J@324:89 in=XB16J@325:26
+325:51-325:55  type  'type' -> D16J<>::type@324:102 q=325:43 in=XB16J@325:26
+325:57-325:58  operator  '(' -> (lambda)::operator()<>@324:30 found=(lambda)::operator()@324:30 close=325:58 in=XB16J@325:26 how=member routes=none search=operator():member+conversions
+325:70-325:71  type  'T' -> T@325:17 in=XB16J@325:26
+325:34-325:36  template  'IC' -> IC@22:32 in=XB16J@325:26
+326:15-326:20  template  'XB16J' -> XB16J@325:26 in=kB16j@326:7
+327:62-327:64  nns  'GT' -> GT@35:7 in=(lambda)::operator()@327:30
+327:66-327:70  type  'type' -> Box<Other>::type@31:44 q=327:62 in=(lambda)::operator()@327:30
+327:72-327:76  type  'Meta' -> Meta@26:8 in=(lambda)::operator()@327:30
+327:110-327:111  type  'L' -> L@327:17 in=D16K::type@327:103
+328:43-328:47  nns  'D16K' -> D16K@327:90 in=XB16K@328:26
+328:51-328:55  type  'type' -> D16K<>::type@327:103 q=328:43 in=XB16K@328:26
+328:57-328:58  operator  '(' -> (lambda)::operator()@327:30 close=328:58 in=XB16K@328:26 how=member routes=none search=operator():member+conversions
+328:70-328:71  type  'T' -> T@328:17 in=XB16K@328:26
+328:34-328:36  template  'IC' -> IC@22:32 in=XB16K@328:26
+329:15-329:20  template  'XB16K' -> XB16K@328:26 in=kB16k@329:7
 keys  key=alias:NG2@62:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NG2@62:26<int> place=written:template@63:14
 keys  key=alias:NG2@62:26<int> root[0]=GT::type
@@ -674,6 +710,18 @@ keys  key=alias:XB16H@196:26<int> rows=0 unaccounted=0 cert=0
 keys  key=alias:XB16H@196:26<int> delegation=sat:C16@195:28<int>
 keys  key=alias:XB16H@196:26<int> place=written:template@197:15
 keys  key=alias:XB16H@196:26<int> root[0]=IC<bool, C16<int>>
+keys  key=alias:XB16I@322:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XB16I@322:26<int> place=written:template@323:15
+keys  key=alias:XB16I@322:26<int> root[0]=IC<bool, D16I<>::type{}() && sizeof(int)>
+keys  key=alias:XB16I@322:26<int> unaccounted-misses=1
+keys  key=alias:XB16J@325:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XB16J@325:26<int> place=written:template@326:15
+keys  key=alias:XB16J@325:26<int> root[0]=IC<bool, D16J<>::type{}() && sizeof(int)>
+keys  key=alias:XB16J@325:26<int> unaccounted-misses=1
+keys  key=alias:XB16K@328:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XB16K@328:26<int> place=written:template@329:15
+keys  key=alias:XB16K@328:26<int> root[0]=IC<bool, D16K<>::type{}() && sizeof(int)>
+keys  key=alias:XB16K@328:26<int> unaccounted-misses=1
 keys  key=alias:XB1@116:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:XB1@116:26<int> place=written:template@117:13
 keys  key=alias:XB1@116:26<int> made=spec:116:48-116:49 expr 'k' -> K1<int>::k@115:54 spec=XB1@116:26
@@ -908,3 +956,6 @@ token-less  304:49  builtin-conversion -> (builtin) in=XS10@304:26 how=builtin
 token-less  307:53  builtin-conversion -> (builtin) in=XS11@307:26 how=builtin
 token-less  309:55  builtin-conversion -> (builtin) in=HL12::b@309:37 how=builtin
 token-less  310:53  builtin-conversion -> (builtin) in=XS12@310:26 how=builtin
+token-less  322:63  builtin-conversion -> (builtin) in=XB16I@322:26 how=builtin
+token-less  325:63  builtin-conversion -> (builtin) in=XB16J@325:26 how=builtin
+token-less  328:63  builtin-conversion -> (builtin) in=XB16K@328:26 how=builtin

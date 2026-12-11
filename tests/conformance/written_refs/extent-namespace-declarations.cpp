@@ -17,9 +17,9 @@
 // introducer through its declarator and, for a deduced return type, its
 // body. Each `k` row charges (its value flips with `W`'s `noexcept`); the
 // `c` rows are clean twins, which stay complete; `o` rows are conservative
-// charges (no flip). The `g` rows, constexpr and generic lambda bodies
-// (see `g7`, `g45`), were known gaps; they charge through the body closure
-// of the evaluation that calls them (WP-4641), conservatively.
+// charges (no flip). `g7`, a constexpr body, was a known gap; it charges
+// through the body closure of the evaluation that calls it (WP-4641), as
+// the generic lambda bodies (`k45`..`k48`) do in every order (WP-5089).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-declarations.refs
@@ -252,7 +252,7 @@ using k38 = CLP<int>;
 template <class T> using CLF = IC<bool, (+decltype(lamv){})() && sizeof(T)>;
 using k39 = CLF<int>;
 // `k40` charges because its body reads a dependent part (`sizeof(x)`);
-// a generic body's non-dependent reads alone are a known gap (`g45`).
+// a generic body's non-dependent reads alone charge too (`k45`).
 inline auto lamg = [](auto x) -> bool { return noexcept(W<long>()) && sizeof(x); };
 template <class T> using CLG = IC<bool, decltype(lamg){}(0) && sizeof(T)>;
 using k40 = CLG<int>;
@@ -273,21 +273,21 @@ using c43 = Ret<UK>;
 template <class F> using Inv = decltype((void)(*(F *)0)(), true);
 using o44 = Inv<decltype(lamv)>;
 
-// `g45`..`g47`: a generic lambda's call operator is a template, and its
-// body's non-dependent reads charge only when they are the translation
-// unit's first read of that part. `vb` read `noexcept(W<long>())` first, but
-// a constant evaluation that calls the operator walks its body (WP-4641), so
-// these calls charge, conservatively, under a written and a deduced return
-// type alike.
+// `k45`..`k47`: a generic lambda's call operator is a template specialized
+// after the declaration has ended. `vb` read `noexcept(W<long>())` first,
+// so the body's read raises no charge where it is written, but a constant
+// evaluation that calls the operator walks its body (WP-4641): these calls
+// charge in every order, written and deduced return type alike; a body that
+// missed where written sets its call operator template's bit (WP-5089).
 inline auto lg1 = [](auto) -> bool { return noexcept(W<long>()); };
 template <class T> using G1 = IC<bool, decltype(lg1){}(0) && sizeof(T)>;
-using g45 = G1<int>;
+using k45 = G1<int>;
 template <class T> using G1V = IC<bool, lg1(0) && sizeof(T)>;
-using g46 = G1V<int>;
+using k46 = G1V<int>;
 inline auto lg3 = [](auto) { return noexcept(W<long>()); };
 template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
-using g47 = G3V<int>;
-// The same for a closure returned from an inline function (`g48`); the
+using k47 = G3V<int>;
+// The same for a closure returned from an inline function (`k48`); the
 // non-generic twin (`k49`) charges. A call through a constexpr static
 // data member (`k50`) or a constexpr variable template (`k51`) holding a
 // generic lambda charges, conservatively (a clean closure there charges
@@ -295,7 +295,7 @@ using g47 = G3V<int>;
 // `extent-namespace-read-coverage.cpp`.
 inline auto mk() { return [](auto) -> bool { return noexcept(W<long>()); }; }
 template <class T> using P1 = IC<bool, decltype(mk()){}(0) && sizeof(T)>;
-using g48 = P1<int>;
+using k48 = P1<int>;
 inline auto mk5() { return []() -> bool { return noexcept(W<long>()); }; }
 template <class T> using P5 = IC<bool, decltype(mk5()){}() && sizeof(T)>;
 using k49 = P5<int>;
