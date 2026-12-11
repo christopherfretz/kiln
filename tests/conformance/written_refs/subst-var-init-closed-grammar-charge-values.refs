@@ -1,0 +1,834 @@
+14:20-14:21  type  'T' -> T@14:17 in=IC@15:8
+16:20-16:21  type  'T' -> T@14:17 in=IC::value@16:22
+16:30-16:31  expr  'v' -> v@14:22 in=IC::value@16:22
+20:1-20:2  type  'T' -> T@19:17 in=declval@20:5
+28:17-28:18  type  'T' -> T@27:17 in=EI@28:8
+28:8-28:10  spec-target  'EI' -> EI@26:8 in=EI@28:8
+29:16-29:17  type  'T' -> T@27:17 in=EI::type@29:9
+34:16-34:17  type  'A' -> A@32:25 in=CondT::type@34:9
+37:21-37:22  type  'A' -> A@36:17 in=CondT@37:8
+37:24-37:25  type  'C' -> C@36:26 in=CondT@37:8
+37:8-37:13  spec-target  'CondT' -> CondT@33:8 in=CondT@37:8
+38:16-38:17  type  'C' -> C@36:26 in=CondT::type@38:9
+43:23-43:24  type  'T' -> T@41:17 in=InnerCtor::InnerCtor<T>@44:3
+44:33-44:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@44:3 def=2+adl
+44:33-44:41  expr  'probe_fn' def=probe_fn@22:6
+44:33-44:41  expr  'probe_fn' def=probe_fn@23:6
+44:33-44:41  expr  'probe_fn' -> probe_fn@22:6 spec=InnerCtor<int>::InnerCtor<int>@44:3 adl-ns= routes=ord(::->probe_fn@22:6)
+44:33-44:41  expr  'probe_fn' -> probe_fn@23:6 spec=InnerCtor<long>::InnerCtor<long>@44:3 adl-ns= routes=ord(::->probe_fn@23:6)
+44:50-44:51  type  'U' -> U@43:19 in=InnerCtor::InnerCtor<T>@44:3
+44:42-44:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@44:3 def=1+adl
+44:42-44:49  expr  'declval' def=declval@20:5
+44:42-44:49  expr  'declval' -> declval<int>@20:5 found=declval@20:5 spec=InnerCtor<int>::InnerCtor<int>@44:3 adl-ns= routes=ord(::->declval@20:5)
+44:42-44:49  expr  'declval' -> declval<long>@20:5 found=declval@20:5 spec=InnerCtor<long>::InnerCtor<long>@44:3 adl-ns= routes=ord(::->declval@20:5)
+48:13-48:14  type  'T' -> T@46:17 in=WrapCtor::m@48:16
+48:3-48:12  template  'InnerCtor' -> InnerCtor@42:8 in=WrapCtor::m@48:16
+53:16-53:17  type  'T' -> T@51:17 in=remove_ref::type@53:9
+56:19-56:20  type  'T' -> T@55:17 in=remove_ref@56:8
+56:8-56:18  spec-target  'remove_ref' -> remove_ref@52:8 in=remove_ref@56:8
+57:16-57:17  type  'T' -> T@55:17 in=remove_ref::type@57:9
+60:42-60:43  type  'T' -> T@59:17 in=decay_like_t@60:7
+60:31-60:41  nns  'remove_ref' -> remove_ref@52:8 in=decay_like_t@60:7
+60:46-60:50  type  'type' -> (dependent) q=60:31 in=decay_like_t@60:7 dep-lookup=type-member
+60:46-60:50  type  'type' -> remove_ref<int>::type@53:9 spec=decay_like_t@60:7
+60:46-60:50  type  'type' -> remove_ref<long>::type@53:9 spec=decay_like_t@60:7
+60:46-60:50  type  'type' -> remove_ref<int>::type@53:9 key=alias:decay_like_t@60:7<int>
+60:46-60:50  type  'type' -> remove_ref<long>::type@53:9 key=alias:decay_like_t@60:7<long>
+67:42-67:50  expr  'probe_fn' -> (dependent) in=ValProv::value@67:25 def=2+adl
+67:42-67:50  expr  'probe_fn' def=probe_fn@22:6
+67:42-67:50  expr  'probe_fn' def=probe_fn@23:6
+67:42-67:50  expr  'probe_fn' -> probe_fn@22:6 spec=ValProv<int>::value@67:25 adl-ns= routes=ord(::->probe_fn@22:6)
+67:42-67:50  expr  'probe_fn' -> probe_fn@23:6 spec=ValProv<long>::value@67:25 adl-ns= routes=ord(::->probe_fn@23:6)
+67:59-67:60  type  'T' -> T@65:17 in=ValProv::value@67:25
+67:51-67:58  expr  'declval' -> (dependent) in=ValProv::value@67:25 def=1+adl
+67:51-67:58  expr  'declval' def=declval@20:5
+67:51-67:58  expr  'declval' -> declval<int>@20:5 found=declval@20:5 spec=ValProv<int>::value@67:25 adl-ns= routes=ord(::->declval@20:5)
+67:51-67:58  expr  'declval' -> declval<long>@20:5 found=declval@20:5 spec=ValProv<long>::value@67:25 adl-ns= routes=ord(::->declval@20:5)
+72:32-72:33  nns  'U' -> U@71:19 in=(anonymous)@72:54
+72:35-72:40  expr  'value' -> (dependent) q=72:32 in=(anonymous)@72:54 dep-lookup=type-member
+72:35-72:40  expr  'value' -> ValProv<int>::value@67:25 spec=HasValRead<int>::test<ValProv<int>>@72:15
+72:35-72:40  expr  'value' -> ValProv<long>::value@67:25 key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 failed
+72:29-72:31  nns  'EI' -> EI@26:8 in=(anonymous)@72:54
+72:48-72:52  type  'type' -> (dependent) q=72:29 in=(anonymous)@72:54 dep-lookup=type-member
+72:48-72:52  type  'type' -> EI<true, int>::type@29:9 spec=HasValRead<int>::test<ValProv<int>>@72:15
+72:48-72:52  type  'type' -> (unresolved) key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+75:49-75:50  type  'T' -> T@69:17 in=HasValRead::value@75:21
+75:41-75:48  template  'ValProv' -> ValProv@66:8 in=HasValRead::value@75:21
+75:36-75:40  expr  'test' -> (dependent) in=HasValRead::value@75:21 def=2
+75:36-75:40  expr  'test' def=HasValRead::test@72:15
+75:36-75:40  expr  'test' def=HasValRead::test@74:17
+75:36-75:40  expr  'test' -> HasValRead<int>::test<ValProv<int>>@72:15 found=HasValRead<int>::test@72:15 spec=HasValRead<int>@70:8 routes=none
+75:36-75:40  expr  'test' -> HasValRead<long>::test<ValProv<long>>@74:17 found=HasValRead<long>::test@74:17 spec=HasValRead<long>@70:8 routes=none
+78:41-78:42  type  'T' -> T@77:17 in=UseValRead@78:8
+78:30-78:40  nns  'HasValRead' -> HasValRead@70:8 in=UseValRead@78:8
+78:45-78:50  expr  'value' -> (dependent) q=78:30 in=UseValRead@78:8 dep-lookup=type-member
+78:45-78:50  expr  'value' -> HasValRead<int>::value@75:21 spec=UseValRead<int>@78:8
+78:45-78:50  expr  'value' -> HasValRead<long>::value@75:21 spec=UseValRead<long>@78:8
+78:45-78:50  expr  'value' -> HasValRead<int>::value@75:21 key=base-clause:UseValRead@78:8<int>
+78:45-78:50  expr  'value' -> HasValRead<long>::value@75:21 key=base-clause:UseValRead@78:8<long>
+78:21-78:23  base  'IC' -> IC@15:8 in=UseValRead@78:8
+79:15-79:25  nns  'UseValRead' -> UseValRead@78:8 in=static_assert@79:1
+79:32-79:37  expr  'value' -> IC<bool, true>::value@16:22 q=79:15 in=static_assert@79:1
+80:16-80:26  nns  'UseValRead' -> UseValRead@78:8 in=static_assert@80:1
+80:34-80:39  expr  'value' -> IC<bool, false>::value@16:22 q=80:16 in=static_assert@80:1
+85:51-85:52  type  'T' -> T@83:17 in=CtorValProv::value@85:25
+85:42-85:50  template  'WrapCtor' -> WrapCtor@47:8 in=CtorValProv::value@85:25
+90:32-90:33  nns  'U' -> U@89:19 in=(anonymous)@90:54
+90:35-90:40  expr  'value' -> (dependent) q=90:32 in=(anonymous)@90:54 dep-lookup=type-member
+90:35-90:40  expr  'value' -> CtorValProv<int>::value@85:25 spec=HasCtorValRead<int>::test<CtorValProv<int>>@90:15
+90:35-90:40  expr  'value' -> CtorValProv<long>::value@85:25 key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 failed
+90:29-90:31  nns  'EI' -> EI@26:8 in=(anonymous)@90:54
+90:48-90:52  type  'type' -> (dependent) q=90:29 in=(anonymous)@90:54 dep-lookup=type-member
+90:48-90:52  type  'type' -> EI<true, int>::type@29:9 spec=HasCtorValRead<int>::test<CtorValProv<int>>@90:15
+90:48-90:52  type  'type' -> (unresolved) key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+93:53-93:54  type  'T' -> T@87:17 in=HasCtorValRead::value@93:21
+93:41-93:52  template  'CtorValProv' -> CtorValProv@84:8 in=HasCtorValRead::value@93:21
+93:36-93:40  expr  'test' -> (dependent) in=HasCtorValRead::value@93:21 def=2
+93:36-93:40  expr  'test' def=HasCtorValRead::test@90:15
+93:36-93:40  expr  'test' def=HasCtorValRead::test@92:17
+93:36-93:40  expr  'test' -> HasCtorValRead<int>::test<CtorValProv<int>>@90:15 found=HasCtorValRead<int>::test@90:15 spec=HasCtorValRead<int>@88:8 routes=none
+93:36-93:40  expr  'test' -> HasCtorValRead<long>::test<CtorValProv<long>>@92:17 found=HasCtorValRead<long>::test@92:17 spec=HasCtorValRead<long>@88:8 routes=none
+96:49-96:50  type  'T' -> T@95:17 in=UseCtorValRead@96:8
+96:34-96:48  nns  'HasCtorValRead' -> HasCtorValRead@88:8 in=UseCtorValRead@96:8
+96:53-96:58  expr  'value' -> (dependent) q=96:34 in=UseCtorValRead@96:8 dep-lookup=type-member
+96:53-96:58  expr  'value' -> HasCtorValRead<int>::value@93:21 spec=UseCtorValRead<int>@96:8
+96:53-96:58  expr  'value' -> HasCtorValRead<long>::value@93:21 spec=UseCtorValRead<long>@96:8
+96:53-96:58  expr  'value' -> HasCtorValRead<int>::value@93:21 key=base-clause:UseCtorValRead@96:8<int>
+96:53-96:58  expr  'value' -> HasCtorValRead<long>::value@93:21 key=base-clause:UseCtorValRead@96:8<long>
+96:25-96:27  base  'IC' -> IC@15:8 in=UseCtorValRead@96:8
+97:15-97:29  nns  'UseCtorValRead' -> UseCtorValRead@96:8 in=static_assert@97:1
+97:36-97:41  expr  'value' -> IC<bool, true>::value@16:22 q=97:15 in=static_assert@97:1
+98:16-98:30  nns  'UseCtorValRead' -> UseCtorValRead@96:8 in=static_assert@98:1
+98:38-98:43  expr  'value' -> IC<bool, false>::value@16:22 q=98:16 in=static_assert@98:1
+104:35-104:36  nns  'U' -> U@103:19 in=(anonymous)@104:57
+104:38-104:43  expr  'value' -> (dependent) q=104:35 in=(anonymous)@104:57 dep-lookup=type-member
+104:38-104:43  expr  'value' -> ValProv<long>::value@67:25 spec=HasValReadFailed<long>::test<ValProv<long>>@104:17
+104:38-104:43  expr  'value' -> ValProv<int>::value@67:25 key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 failed
+104:34-104:35  operator  '!' -> (dependent) in=(anonymous)@104:57 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+104:34-104:35  operator  '!' -> (builtin) spec=HasValReadFailed<long>::test<ValProv<long>>@104:17 how=builtin routes=none
+104:34-104:35  operator  '!' -> (builtin) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 how=builtin routes=none failed
+104:31-104:33  nns  'EI' -> EI@26:8 in=(anonymous)@104:57
+104:51-104:55  type  'type' -> (dependent) q=104:31 in=(anonymous)@104:57 dep-lookup=type-member
+104:51-104:55  type  'type' -> EI<true, int>::type@29:9 spec=HasValReadFailed<long>::test<ValProv<long>>@104:17
+104:51-104:55  type  'type' -> (unresolved) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 naming=EI<false, int>@26:8 failed
+107:49-107:50  type  'T' -> T@101:17 in=HasValReadFailed::value@107:21
+107:41-107:48  template  'ValProv' -> ValProv@66:8 in=HasValReadFailed::value@107:21
+107:36-107:40  expr  'test' -> (dependent) in=HasValReadFailed::value@107:21 def=2
+107:36-107:40  expr  'test' def=HasValReadFailed::test@104:17
+107:36-107:40  expr  'test' def=HasValReadFailed::test@106:15
+107:36-107:40  expr  'test' -> HasValReadFailed<int>::test<ValProv<int>>@106:15 found=HasValReadFailed<int>::test@106:15 spec=HasValReadFailed<int>@102:8 routes=none
+107:36-107:40  expr  'test' -> HasValReadFailed<long>::test<ValProv<long>>@104:17 found=HasValReadFailed<long>::test@104:17 spec=HasValReadFailed<long>@102:8 routes=none
+110:53-110:54  type  'T' -> T@109:17 in=UseValReadFailed@110:8
+110:36-110:52  nns  'HasValReadFailed' -> HasValReadFailed@102:8 in=UseValReadFailed@110:8
+110:57-110:62  expr  'value' -> (dependent) q=110:36 in=UseValReadFailed@110:8 dep-lookup=type-member
+110:57-110:62  expr  'value' -> HasValReadFailed<int>::value@107:21 spec=UseValReadFailed<int>@110:8
+110:57-110:62  expr  'value' -> HasValReadFailed<long>::value@107:21 spec=UseValReadFailed<long>@110:8
+110:57-110:62  expr  'value' -> HasValReadFailed<int>::value@107:21 key=base-clause:UseValReadFailed@110:8<int>
+110:57-110:62  expr  'value' -> HasValReadFailed<long>::value@107:21 key=base-clause:UseValReadFailed@110:8<long>
+110:27-110:29  base  'IC' -> IC@15:8 in=UseValReadFailed@110:8
+111:15-111:31  nns  'UseValReadFailed' -> UseValReadFailed@110:8 in=static_assert@111:1
+111:38-111:43  expr  'value' -> IC<bool, true>::value@16:22 q=111:15 in=static_assert@111:1
+112:16-112:32  nns  'UseValReadFailed' -> UseValReadFailed@110:8 in=static_assert@112:1
+112:40-112:45  expr  'value' -> IC<bool, false>::value@16:22 q=112:16 in=static_assert@112:1
+117:33-117:41  expr  'probe_fn' -> (dependent) in=EnumProv::flag@117:17 def=2+adl
+117:33-117:41  expr  'probe_fn' def=probe_fn@22:6
+117:33-117:41  expr  'probe_fn' def=probe_fn@23:6
+117:33-117:41  expr  'probe_fn' -> probe_fn@22:6 spec=EnumProv<int>@116:8 adl-ns= routes=ord(::->probe_fn@22:6)
+117:33-117:41  expr  'probe_fn' -> probe_fn@23:6 spec=EnumProv<long>@116:8 adl-ns= routes=ord(::->probe_fn@23:6)
+117:50-117:51  type  'T' -> T@115:17 in=EnumProv::flag@117:17
+117:42-117:49  expr  'declval' -> (dependent) in=EnumProv::flag@117:17 def=1+adl
+117:42-117:49  expr  'declval' def=declval@20:5
+117:42-117:49  expr  'declval' -> declval<int>@20:5 found=declval@20:5 spec=EnumProv<int>@116:8 adl-ns= routes=ord(::->declval@20:5)
+117:42-117:49  expr  'declval' -> declval<long>@20:5 found=declval@20:5 spec=EnumProv<long>@116:8 adl-ns= routes=ord(::->declval@20:5)
+122:32-122:33  nns  'U' -> U@121:19 in=(anonymous)@122:53
+122:35-122:39  expr  'flag' -> (dependent) q=122:32 in=(anonymous)@122:53 dep-lookup=type-member
+122:35-122:39  expr  'flag' -> EnumProv<int>::flag@117:17 spec=HasEnumRead<int>::test<EnumProv<int>>@122:15 naming=EnumProv<int>@116:8
+122:35-122:39  expr  'flag' -> EnumProv<long>::flag@117:17 key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EnumProv<long>@116:8 failed
+122:29-122:31  nns  'EI' -> EI@26:8 in=(anonymous)@122:53
+122:47-122:51  type  'type' -> (dependent) q=122:29 in=(anonymous)@122:53 dep-lookup=type-member
+122:47-122:51  type  'type' -> EI<true, int>::type@29:9 spec=HasEnumRead<int>::test<EnumProv<int>>@122:15
+122:47-122:51  type  'type' -> (unresolved) key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+125:50-125:51  type  'T' -> T@119:17 in=HasEnumRead::value@125:21
+125:41-125:49  template  'EnumProv' -> EnumProv@116:8 in=HasEnumRead::value@125:21
+125:36-125:40  expr  'test' -> (dependent) in=HasEnumRead::value@125:21 def=2
+125:36-125:40  expr  'test' def=HasEnumRead::test@122:15
+125:36-125:40  expr  'test' def=HasEnumRead::test@124:17
+125:36-125:40  expr  'test' -> HasEnumRead<int>::test<EnumProv<int>>@122:15 found=HasEnumRead<int>::test@122:15 spec=HasEnumRead<int>@120:8 routes=none
+125:36-125:40  expr  'test' -> HasEnumRead<long>::test<EnumProv<long>>@124:17 found=HasEnumRead<long>::test@124:17 spec=HasEnumRead<long>@120:8 routes=none
+128:43-128:44  type  'T' -> T@127:17 in=UseEnumRead@128:8
+128:31-128:42  nns  'HasEnumRead' -> HasEnumRead@120:8 in=UseEnumRead@128:8
+128:47-128:52  expr  'value' -> (dependent) q=128:31 in=UseEnumRead@128:8 dep-lookup=type-member
+128:47-128:52  expr  'value' -> HasEnumRead<int>::value@125:21 spec=UseEnumRead<int>@128:8
+128:47-128:52  expr  'value' -> HasEnumRead<long>::value@125:21 spec=UseEnumRead<long>@128:8
+128:47-128:52  expr  'value' -> HasEnumRead<int>::value@125:21 key=base-clause:UseEnumRead@128:8<int>
+128:47-128:52  expr  'value' -> HasEnumRead<long>::value@125:21 key=base-clause:UseEnumRead@128:8<long>
+128:22-128:24  base  'IC' -> IC@15:8 in=UseEnumRead@128:8
+129:15-129:26  nns  'UseEnumRead' -> UseEnumRead@128:8 in=static_assert@129:1
+129:33-129:38  expr  'value' -> IC<bool, true>::value@16:22 q=129:15 in=static_assert@129:1
+130:16-130:27  nns  'UseEnumRead' -> UseEnumRead@128:8 in=static_assert@130:1
+130:35-130:40  expr  'value' -> IC<bool, false>::value@16:22 q=130:16 in=static_assert@130:1
+135:30-135:31  type  'T' -> T@133:17 in=SizedProv::buf@135:8
+135:21-135:29  template  'WrapCtor' -> WrapCtor@47:8 in=SizedProv::buf@135:8
+140:39-140:40  type  'U' -> U@139:19 in=(anonymous)@140:60
+140:29-140:31  nns  'EI' -> EI@26:8 in=(anonymous)@140:60
+140:54-140:58  type  'type' -> (dependent) q=140:29 in=(anonymous)@140:60 dep-lookup=type-member
+140:54-140:58  type  'type' -> EI<true, int>::type@29:9 spec=HasSizeofRead<int>::test<SizedProv<int>>@140:15
+140:54-140:58  type  'type' -> (unresolved) key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+143:51-143:52  type  'T' -> T@137:17 in=HasSizeofRead::value@143:21
+143:41-143:50  template  'SizedProv' -> SizedProv@134:8 in=HasSizeofRead::value@143:21
+143:36-143:40  expr  'test' -> (dependent) in=HasSizeofRead::value@143:21 def=2
+143:36-143:40  expr  'test' def=HasSizeofRead::test@140:15
+143:36-143:40  expr  'test' def=HasSizeofRead::test@142:17
+143:36-143:40  expr  'test' -> HasSizeofRead<int>::test<SizedProv<int>>@140:15 found=HasSizeofRead<int>::test@140:15 spec=HasSizeofRead<int>@138:8 routes=none
+143:36-143:40  expr  'test' -> HasSizeofRead<long>::test<SizedProv<long>>@142:17 found=HasSizeofRead<long>::test@142:17 spec=HasSizeofRead<long>@138:8 routes=none
+146:47-146:48  type  'T' -> T@145:17 in=UseSizeofRead@146:8
+146:33-146:46  nns  'HasSizeofRead' -> HasSizeofRead@138:8 in=UseSizeofRead@146:8
+146:51-146:56  expr  'value' -> (dependent) q=146:33 in=UseSizeofRead@146:8 dep-lookup=type-member
+146:51-146:56  expr  'value' -> HasSizeofRead<int>::value@143:21 spec=UseSizeofRead<int>@146:8
+146:51-146:56  expr  'value' -> HasSizeofRead<long>::value@143:21 spec=UseSizeofRead<long>@146:8
+146:51-146:56  expr  'value' -> HasSizeofRead<int>::value@143:21 key=base-clause:UseSizeofRead@146:8<int>
+146:51-146:56  expr  'value' -> HasSizeofRead<long>::value@143:21 key=base-clause:UseSizeofRead@146:8<long>
+146:24-146:26  base  'IC' -> IC@15:8 in=UseSizeofRead@146:8
+147:15-147:28  nns  'UseSizeofRead' -> UseSizeofRead@146:8 in=static_assert@147:1
+147:35-147:40  expr  'value' -> IC<bool, true>::value@16:22 q=147:15 in=static_assert@147:1
+148:16-148:29  nns  'UseSizeofRead' -> UseSizeofRead@146:8 in=static_assert@148:1
+148:37-148:42  expr  'value' -> IC<bool, false>::value@16:22 q=148:16 in=static_assert@148:1
+155:53-155:54  type  'T' -> T@153:17 in=(anonymous)@155:77
+155:44-155:52  template  'WrapCtor' -> WrapCtor@47:8 in=(anonymous)@155:77
+155:29-155:34  nns  'CondT' -> CondT@33:8 in=(anonymous)@155:77
+155:73-155:77  type  'type' -> (dependent) q=155:29 in=(anonymous)@155:77 dep-lookup=type-member
+155:73-155:77  type  'type' -> CondT<false, int *, int>::type@38:9 spec=HasClassLevel<long>@154:8
+155:73-155:77  type  'type' -> CondT<true, int *, int>::type@34:9 spec=HasClassLevel<int>@154:8
+157:36-157:40  expr  'test' -> (dependent) in=HasClassLevel::value@157:21 def=2
+157:36-157:40  expr  'test' def=HasClassLevel::test@155:15
+157:36-157:40  expr  'test' def=HasClassLevel::test@156:17
+157:36-157:40  expr  'test' -> HasClassLevel<int>::test@155:15 spec=HasClassLevel<int>@154:8 routes=none
+157:36-157:40  expr  'test' -> HasClassLevel<long>::test@156:17 spec=HasClassLevel<long>@154:8 routes=none
+160:47-160:48  type  'T' -> T@159:17 in=UseClassLevel@160:8
+160:33-160:46  nns  'HasClassLevel' -> HasClassLevel@154:8 in=UseClassLevel@160:8
+160:51-160:56  expr  'value' -> (dependent) q=160:33 in=UseClassLevel@160:8 dep-lookup=type-member
+160:51-160:56  expr  'value' -> HasClassLevel<int>::value@157:21 spec=UseClassLevel<int>@160:8
+160:51-160:56  expr  'value' -> HasClassLevel<long>::value@157:21 spec=UseClassLevel<long>@160:8
+160:51-160:56  expr  'value' -> HasClassLevel<int>::value@157:21 key=base-clause:UseClassLevel@160:8<int>
+160:51-160:56  expr  'value' -> HasClassLevel<long>::value@157:21 key=base-clause:UseClassLevel@160:8<long>
+160:24-160:26  base  'IC' -> IC@15:8 in=UseClassLevel@160:8
+161:15-161:28  nns  'UseClassLevel' -> UseClassLevel@160:8 in=static_assert@161:1
+161:35-161:40  expr  'value' -> IC<bool, true>::value@16:22 q=161:15 in=static_assert@161:1
+162:16-162:29  nns  'UseClassLevel' -> UseClassLevel@160:8 in=static_assert@162:1
+162:37-162:42  expr  'value' -> IC<bool, false>::value@16:22 q=162:16 in=static_assert@162:1
+167:46-167:47  type  'T' -> T@165:17 in=HasClassTypedef::P@167:9
+167:37-167:45  template  'WrapCtor' -> WrapCtor@47:8 in=HasClassTypedef::P@167:9
+167:22-167:27  nns  'CondT' -> CondT@33:8 in=HasClassTypedef::P@167:9
+167:66-167:70  type  'type' -> (dependent) q=167:22 in=HasClassTypedef::P@167:9 dep-lookup=type-member
+167:66-167:70  type  'type' -> CondT<false, int *, int>::type@38:9 spec=HasClassTypedef<long>@166:8
+167:66-167:70  type  'type' -> CondT<true, int *, int>::type@34:9 spec=HasClassTypedef<int>@166:8
+169:20-169:21  type  'P' -> HasClassTypedef::P@167:9 in=(anonymous)@169:21
+172:41-172:42  type  'T' -> T@165:17 in=HasClassTypedef::value@172:21
+172:36-172:40  expr  'test' -> (dependent) in=HasClassTypedef::value@172:21 def=2
+172:36-172:40  expr  'test' def=HasClassTypedef::test@169:15
+172:36-172:40  expr  'test' def=HasClassTypedef::test@171:17
+172:36-172:40  expr  'test' -> HasClassTypedef<int>::test<int>@169:15 found=HasClassTypedef<int>::test@169:15 spec=HasClassTypedef<int>@166:8 routes=none
+172:36-172:40  expr  'test' -> HasClassTypedef<long>::test<long>@171:17 found=HasClassTypedef<long>::test@171:17 spec=HasClassTypedef<long>@166:8 routes=none
+175:51-175:52  type  'T' -> T@174:17 in=UseClassTypedef@175:8
+175:35-175:50  nns  'HasClassTypedef' -> HasClassTypedef@166:8 in=UseClassTypedef@175:8
+175:55-175:60  expr  'value' -> (dependent) q=175:35 in=UseClassTypedef@175:8 dep-lookup=type-member
+175:55-175:60  expr  'value' -> HasClassTypedef<int>::value@172:21 spec=UseClassTypedef<int>@175:8
+175:55-175:60  expr  'value' -> HasClassTypedef<long>::value@172:21 spec=UseClassTypedef<long>@175:8
+175:55-175:60  expr  'value' -> HasClassTypedef<int>::value@172:21 key=base-clause:UseClassTypedef@175:8<int>
+175:55-175:60  expr  'value' -> HasClassTypedef<long>::value@172:21 key=base-clause:UseClassTypedef@175:8<long>
+175:26-175:28  base  'IC' -> IC@15:8 in=UseClassTypedef@175:8
+176:15-176:30  nns  'UseClassTypedef' -> UseClassTypedef@175:8 in=static_assert@176:1
+176:37-176:42  expr  'value' -> IC<bool, true>::value@16:22 q=176:15 in=static_assert@176:1
+177:16-177:31  nns  'UseClassTypedef' -> UseClassTypedef@175:8 in=static_assert@177:1
+177:39-177:44  expr  'value' -> IC<bool, false>::value@16:22 q=177:16 in=static_assert@177:1
+184:40-184:41  type  'T' -> T@182:17 in=EnablerProv::enabler@184:9
+184:31-184:39  template  'WrapCtor' -> WrapCtor@47:8 in=EnablerProv::enabler@184:9
+184:19-184:21  template  'EI' -> EI@26:8 in=EnablerProv::enabler@184:9
+189:29-189:30  nns  'U' -> U@188:19 in=(anonymous)@189:47
+189:32-189:39  nns  'enabler' -> (dependent) q=189:29 in=(anonymous)@189:47 dep-lookup=type-member
+189:32-189:39  nns  'enabler' -> EnablerProv<int>::enabler@184:9 spec=HasOwnQualMember<int>::test<EnablerProv<int>>@189:15
+189:32-189:39  nns  'enabler' -> EnablerProv<long>::enabler@184:9 key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 failed
+189:41-189:45  type  'type' -> (dependent) q=189:32 in=(anonymous)@189:47 dep-lookup=type-member
+189:41-189:45  type  'type' -> EI<true, int>::type@29:9 spec=HasOwnQualMember<int>::test<EnablerProv<int>>@189:15
+189:41-189:45  type  'type' -> (unresolved) key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+192:53-192:54  type  'T' -> T@186:17 in=HasOwnQualMember::value@192:21
+192:41-192:52  template  'EnablerProv' -> EnablerProv@183:8 in=HasOwnQualMember::value@192:21
+192:36-192:40  expr  'test' -> (dependent) in=HasOwnQualMember::value@192:21 def=2
+192:36-192:40  expr  'test' def=HasOwnQualMember::test@189:15
+192:36-192:40  expr  'test' def=HasOwnQualMember::test@191:17
+192:36-192:40  expr  'test' -> HasOwnQualMember<int>::test<EnablerProv<int>>@189:15 found=HasOwnQualMember<int>::test@189:15 spec=HasOwnQualMember<int>@187:8 routes=none
+192:36-192:40  expr  'test' -> HasOwnQualMember<long>::test<EnablerProv<long>>@191:17 found=HasOwnQualMember<long>::test@191:17 spec=HasOwnQualMember<long>@187:8 routes=none
+195:53-195:54  type  'T' -> T@194:17 in=UseOwnQualMember@195:8
+195:36-195:52  nns  'HasOwnQualMember' -> HasOwnQualMember@187:8 in=UseOwnQualMember@195:8
+195:57-195:62  expr  'value' -> (dependent) q=195:36 in=UseOwnQualMember@195:8 dep-lookup=type-member
+195:57-195:62  expr  'value' -> HasOwnQualMember<int>::value@192:21 spec=UseOwnQualMember<int>@195:8
+195:57-195:62  expr  'value' -> HasOwnQualMember<long>::value@192:21 spec=UseOwnQualMember<long>@195:8
+195:57-195:62  expr  'value' -> HasOwnQualMember<int>::value@192:21 key=base-clause:UseOwnQualMember@195:8<int>
+195:57-195:62  expr  'value' -> HasOwnQualMember<long>::value@192:21 key=base-clause:UseOwnQualMember@195:8<long>
+195:27-195:29  base  'IC' -> IC@15:8 in=UseOwnQualMember@195:8
+196:15-196:31  nns  'UseOwnQualMember' -> UseOwnQualMember@195:8 in=static_assert@196:1
+196:38-196:43  expr  'value' -> IC<bool, true>::value@16:22 q=196:15 in=static_assert@196:1
+197:16-197:32  nns  'UseOwnQualMember' -> UseOwnQualMember@195:8 in=static_assert@197:1
+197:40-197:45  expr  'value' -> IC<bool, false>::value@16:22 q=197:16 in=static_assert@197:1
+201:39-201:40  type  'U' -> U@200:17 in=Extract@201:8
+201:30-201:38  template  'WrapCtor' -> WrapCtor@47:8 in=Extract@201:8
+201:18-201:20  base  'EI' -> EI@26:8 in=Extract@201:8
+205:37-205:38  type  'U' -> U@204:19 in=(anonymous)@205:47
+205:29-205:36  nns  'Extract' -> Extract@201:8 in=(anonymous)@205:47
+205:41-205:45  type  'type' -> (dependent) q=205:29 in=(anonymous)@205:47 dep-lookup=type-member
+205:41-205:45  type  'type' -> EI<true, int>::type@29:9 spec=HasOwnQualTmpl<int>::test<int>@205:15 naming=Extract<int>@201:8
+205:41-205:45  type  'type' -> (unresolved) key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 naming=Extract<long>@201:8 failed
+208:41-208:42  type  'T' -> T@202:17 in=HasOwnQualTmpl::value@208:21
+208:36-208:40  expr  'test' -> (dependent) in=HasOwnQualTmpl::value@208:21 def=2
+208:36-208:40  expr  'test' def=HasOwnQualTmpl::test@205:15
+208:36-208:40  expr  'test' def=HasOwnQualTmpl::test@207:17
+208:36-208:40  expr  'test' -> HasOwnQualTmpl<int>::test<int>@205:15 found=HasOwnQualTmpl<int>::test@205:15 spec=HasOwnQualTmpl<int>@203:8 routes=none
+208:36-208:40  expr  'test' -> HasOwnQualTmpl<long>::test<long>@207:17 found=HasOwnQualTmpl<long>::test@207:17 spec=HasOwnQualTmpl<long>@203:8 routes=none
+211:49-211:50  type  'T' -> T@210:17 in=UseOwnQualTmpl@211:8
+211:34-211:48  nns  'HasOwnQualTmpl' -> HasOwnQualTmpl@203:8 in=UseOwnQualTmpl@211:8
+211:53-211:58  expr  'value' -> (dependent) q=211:34 in=UseOwnQualTmpl@211:8 dep-lookup=type-member
+211:53-211:58  expr  'value' -> HasOwnQualTmpl<int>::value@208:21 spec=UseOwnQualTmpl<int>@211:8
+211:53-211:58  expr  'value' -> HasOwnQualTmpl<long>::value@208:21 spec=UseOwnQualTmpl<long>@211:8
+211:53-211:58  expr  'value' -> HasOwnQualTmpl<int>::value@208:21 key=base-clause:UseOwnQualTmpl@211:8<int>
+211:53-211:58  expr  'value' -> HasOwnQualTmpl<long>::value@208:21 key=base-clause:UseOwnQualTmpl@211:8<long>
+211:25-211:27  base  'IC' -> IC@15:8 in=UseOwnQualTmpl@211:8
+212:15-212:29  nns  'UseOwnQualTmpl' -> UseOwnQualTmpl@211:8 in=static_assert@212:1
+212:36-212:41  expr  'value' -> IC<bool, true>::value@16:22 q=212:15 in=static_assert@212:1
+213:16-213:30  nns  'UseOwnQualTmpl' -> UseOwnQualTmpl@211:8 in=static_assert@213:1
+213:38-213:43  expr  'value' -> IC<bool, false>::value@16:22 q=213:16 in=static_assert@213:1
+219:33-219:34  type  'U' -> U@218:19 in=(anonymous)@219:37
+219:20-219:32  template  'decay_like_t' -> decay_like_t@60:7 in=(anonymous)@219:37
+222:41-222:42  type  'T' -> T@216:17 in=HasOwnAliasDecay::value@222:21
+222:36-222:40  expr  'test' -> (dependent) in=HasOwnAliasDecay::value@222:21 def=2
+222:36-222:40  expr  'test' def=HasOwnAliasDecay::test@219:15
+222:36-222:40  expr  'test' def=HasOwnAliasDecay::test@221:17
+222:36-222:40  expr  'test' -> HasOwnAliasDecay<int>::test<int>@219:15 found=HasOwnAliasDecay<int>::test@219:15 spec=HasOwnAliasDecay<int>@217:8 routes=none
+222:36-222:40  expr  'test' -> HasOwnAliasDecay<long>::test<long>@219:15 found=HasOwnAliasDecay<long>::test@219:15 spec=HasOwnAliasDecay<long>@217:8 routes=none
+225:53-225:54  type  'T' -> T@224:17 in=UseOwnAliasDecay@225:8
+225:36-225:52  nns  'HasOwnAliasDecay' -> HasOwnAliasDecay@217:8 in=UseOwnAliasDecay@225:8
+225:57-225:62  expr  'value' -> (dependent) q=225:36 in=UseOwnAliasDecay@225:8 dep-lookup=type-member
+225:57-225:62  expr  'value' -> HasOwnAliasDecay<int>::value@222:21 spec=UseOwnAliasDecay<int>@225:8
+225:57-225:62  expr  'value' -> HasOwnAliasDecay<long>::value@222:21 spec=UseOwnAliasDecay<long>@225:8
+225:57-225:62  expr  'value' -> HasOwnAliasDecay<int>::value@222:21 key=base-clause:UseOwnAliasDecay@225:8<int>
+225:57-225:62  expr  'value' -> HasOwnAliasDecay<long>::value@222:21 key=base-clause:UseOwnAliasDecay@225:8<long>
+225:27-225:29  base  'IC' -> IC@15:8 in=UseOwnAliasDecay@225:8
+226:15-226:31  nns  'UseOwnAliasDecay' -> UseOwnAliasDecay@225:8 in=static_assert@226:1
+226:38-226:43  expr  'value' -> IC<bool, true>::value@16:22 q=226:15 in=static_assert@226:1
+227:15-227:31  nns  'UseOwnAliasDecay' -> UseOwnAliasDecay@225:8 in=static_assert@227:1
+227:39-227:44  expr  'value' -> IC<bool, true>::value@16:22 q=227:15 in=static_assert@227:1
+233:8-233:16  spec-target  'MaybeTag' -> MaybeTag@231:8 in=MaybeTag@233:8
+237:45-237:46  type  'T' -> T@236:17 in=TagProv@237:8
+237:36-237:44  template  'WrapCtor' -> WrapCtor@47:8 in=TagProv@237:8
+237:18-237:26  base  'MaybeTag' -> MaybeTag@231:8 in=TagProv@237:8
+238:41-238:42  nns  'X' -> X@238:17 in=BoxDefault@239:8
+238:44-238:47  type  'tag' -> (dependent) q=238:41 in=BoxDefault@239:8 dep-lookup=type-member
+238:44-238:47  type  'tag' -> MaybeTag<true>::tag@234:9 spec=BoxDefault@239:8 naming=TagProv<int>@237:8
+238:44-238:47  type  'tag' -> (unresolved) key=default:BoxDefault@239:8<TagProv<long>>#1 naming=TagProv<long>@237:8 failed
+238:44-238:47  type  'tag' -> MaybeTag<true>::tag@234:9 key=default:BoxDefault@239:8<TagProv<int>>#1 naming=TagProv<int>@237:8
+243:31-243:32  type  'U' -> U@242:19 in=(anonymous)@243:35
+243:20-243:30  template  'BoxDefault' -> BoxDefault@239:8 in=(anonymous)@243:35
+246:49-246:50  type  'T' -> T@240:17 in=HasDepDefaultArg::value@246:21
+246:41-246:48  template  'TagProv' -> TagProv@237:8 in=HasDepDefaultArg::value@246:21
+246:36-246:40  expr  'test' -> (dependent) in=HasDepDefaultArg::value@246:21 def=2
+246:36-246:40  expr  'test' def=HasDepDefaultArg::test@243:15
+246:36-246:40  expr  'test' def=HasDepDefaultArg::test@245:17
+246:36-246:40  expr  'test' -> HasDepDefaultArg<int>::test<TagProv<int>>@243:15 found=HasDepDefaultArg<int>::test@243:15 spec=HasDepDefaultArg<int>@241:8 routes=none
+246:36-246:40  expr  'test' -> HasDepDefaultArg<long>::test<TagProv<long>>@245:17 found=HasDepDefaultArg<long>::test@245:17 spec=HasDepDefaultArg<long>@241:8 routes=none
+249:53-249:54  type  'T' -> T@248:17 in=UseDepDefaultArg@249:8
+249:36-249:52  nns  'HasDepDefaultArg' -> HasDepDefaultArg@241:8 in=UseDepDefaultArg@249:8
+249:57-249:62  expr  'value' -> (dependent) q=249:36 in=UseDepDefaultArg@249:8 dep-lookup=type-member
+249:57-249:62  expr  'value' -> HasDepDefaultArg<int>::value@246:21 spec=UseDepDefaultArg<int>@249:8
+249:57-249:62  expr  'value' -> HasDepDefaultArg<long>::value@246:21 spec=UseDepDefaultArg<long>@249:8
+249:57-249:62  expr  'value' -> HasDepDefaultArg<int>::value@246:21 key=base-clause:UseDepDefaultArg@249:8<int>
+249:57-249:62  expr  'value' -> HasDepDefaultArg<long>::value@246:21 key=base-clause:UseDepDefaultArg@249:8<long>
+249:27-249:29  base  'IC' -> IC@15:8 in=UseDepDefaultArg@249:8
+250:15-250:31  nns  'UseDepDefaultArg' -> UseDepDefaultArg@249:8 in=static_assert@250:1
+250:38-250:43  expr  'value' -> IC<bool, true>::value@16:22 q=250:15 in=static_assert@250:1
+251:16-251:32  nns  'UseDepDefaultArg' -> UseDepDefaultArg@249:8 in=static_assert@251:1
+251:40-251:45  expr  'value' -> IC<bool, false>::value@16:22 q=251:16 in=static_assert@251:1
+258:60-258:61  type  'U' -> U@258:19 in=HasCandDefTarg::test@259:15
+258:51-258:59  template  'WrapCtor' -> WrapCtor@47:8 in=HasCandDefTarg::test@259:15
+258:39-258:41  nns  'EI' -> EI@26:8 in=HasCandDefTarg::test@259:15
+258:68-258:72  type  'type' -> (dependent) q=258:39 in=HasCandDefTarg::test@259:15 dep-lookup=type-member
+258:68-258:72  type  'type' -> EI<true>::type@29:9 spec=HasCandDefTarg<int>::test<int, void>@259:15
+258:68-258:72  type  'type' -> (unresolved) key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 naming=EI<false>@26:8 failed
+262:41-262:42  type  'T' -> T@256:17 in=HasCandDefTarg::value@262:21
+262:36-262:40  expr  'test' -> (dependent) in=HasCandDefTarg::value@262:21 def=2
+262:36-262:40  expr  'test' def=HasCandDefTarg::test@259:15
+262:36-262:40  expr  'test' def=HasCandDefTarg::test@261:17
+262:36-262:40  expr  'test' -> HasCandDefTarg<int>::test<int, void>@259:15 found=HasCandDefTarg<int>::test@259:15 spec=HasCandDefTarg<int>@257:8 routes=none
+262:36-262:40  expr  'test' -> HasCandDefTarg<long>::test<long>@261:17 found=HasCandDefTarg<long>::test@261:17 spec=HasCandDefTarg<long>@257:8 routes=none
+265:49-265:50  type  'T' -> T@264:17 in=UseCandDefTarg@265:8
+265:34-265:48  nns  'HasCandDefTarg' -> HasCandDefTarg@257:8 in=UseCandDefTarg@265:8
+265:53-265:58  expr  'value' -> (dependent) q=265:34 in=UseCandDefTarg@265:8 dep-lookup=type-member
+265:53-265:58  expr  'value' -> HasCandDefTarg<int>::value@262:21 spec=UseCandDefTarg<int>@265:8
+265:53-265:58  expr  'value' -> HasCandDefTarg<long>::value@262:21 spec=UseCandDefTarg<long>@265:8
+265:53-265:58  expr  'value' -> HasCandDefTarg<int>::value@262:21 key=base-clause:UseCandDefTarg@265:8<int>
+265:53-265:58  expr  'value' -> HasCandDefTarg<long>::value@262:21 key=base-clause:UseCandDefTarg@265:8<long>
+265:25-265:27  base  'IC' -> IC@15:8 in=UseCandDefTarg@265:8
+266:15-266:29  nns  'UseCandDefTarg' -> UseCandDefTarg@265:8 in=static_assert@266:1
+266:36-266:41  expr  'value' -> IC<bool, true>::value@16:22 q=266:15 in=static_assert@266:1
+267:16-267:30  nns  'UseCandDefTarg' -> UseCandDefTarg@265:8 in=static_assert@267:1
+267:38-267:43  expr  'value' -> IC<bool, false>::value@16:22 q=267:16 in=static_assert@267:1
+276:36-276:40  expr  'test' -> (dependent) in=HasCandNttp::value@276:21 def=2
+276:36-276:40  expr  'test' def=HasCandNttp::test@273:15
+276:36-276:40  expr  'test' def=HasCandNttp::test@275:17
+276:36-276:40  expr  'test' -> HasCandNttp<int>::test<1>@273:15 found=HasCandNttp<int>::test@273:15 spec=HasCandNttp<int>@271:8 routes=none
+276:36-276:40  expr  'test' -> HasCandNttp<long>::test<1>@273:15 found=HasCandNttp<long>::test@273:15 spec=HasCandNttp<long>@271:8 routes=none
+279:43-279:44  type  'T' -> T@278:17 in=UseCandNttp@279:8
+279:31-279:42  nns  'HasCandNttp' -> HasCandNttp@271:8 in=UseCandNttp@279:8
+279:47-279:52  expr  'value' -> (dependent) q=279:31 in=UseCandNttp@279:8 dep-lookup=type-member
+279:47-279:52  expr  'value' -> HasCandNttp<int>::value@276:21 spec=UseCandNttp<int>@279:8
+279:47-279:52  expr  'value' -> HasCandNttp<long>::value@276:21 spec=UseCandNttp<long>@279:8
+279:47-279:52  expr  'value' -> HasCandNttp<int>::value@276:21 key=base-clause:UseCandNttp@279:8<int>
+279:47-279:52  expr  'value' -> HasCandNttp<long>::value@276:21 key=base-clause:UseCandNttp@279:8<long>
+279:22-279:24  base  'IC' -> IC@15:8 in=UseCandNttp@279:8
+280:15-280:26  nns  'UseCandNttp' -> UseCandNttp@279:8 in=static_assert@280:1
+280:33-280:38  expr  'value' -> IC<bool, true>::value@16:22 q=280:15 in=static_assert@280:1
+281:15-281:26  nns  'UseCandNttp' -> UseCandNttp@279:8 in=static_assert@281:1
+281:34-281:39  expr  'value' -> IC<bool, true>::value@16:22 q=281:15 in=static_assert@281:1
+292:41-292:42  type  'T' -> T@284:17 in=HasCandAutoRet::value@292:21
+292:36-292:40  expr  'test' -> (dependent) in=HasCandAutoRet::value@292:21 def=2
+292:36-292:40  expr  'test' def=HasCandAutoRet::test@287:15
+292:36-292:40  expr  'test' def=HasCandAutoRet::test@291:17
+292:36-292:40  expr  'test' -> HasCandAutoRet<int>::test<int>@287:15 found=HasCandAutoRet<int>::test@287:15 spec=HasCandAutoRet<int>@285:8 routes=none
+292:36-292:40  expr  'test' -> HasCandAutoRet<long>::test<long>@287:15 found=HasCandAutoRet<long>::test@287:15 spec=HasCandAutoRet<long>@285:8 routes=none
+295:49-295:50  type  'T' -> T@294:17 in=UseCandAutoRet@295:8
+295:34-295:48  nns  'HasCandAutoRet' -> HasCandAutoRet@285:8 in=UseCandAutoRet@295:8
+295:53-295:58  expr  'value' -> (dependent) q=295:34 in=UseCandAutoRet@295:8 dep-lookup=type-member
+295:53-295:58  expr  'value' -> HasCandAutoRet<int>::value@292:21 spec=UseCandAutoRet<int>@295:8
+295:53-295:58  expr  'value' -> HasCandAutoRet<long>::value@292:21 spec=UseCandAutoRet<long>@295:8
+295:53-295:58  expr  'value' -> HasCandAutoRet<int>::value@292:21 key=base-clause:UseCandAutoRet@295:8<int>
+295:53-295:58  expr  'value' -> HasCandAutoRet<long>::value@292:21 key=base-clause:UseCandAutoRet@295:8<long>
+295:25-295:27  base  'IC' -> IC@15:8 in=UseCandAutoRet@295:8
+296:15-296:29  nns  'UseCandAutoRet' -> UseCandAutoRet@295:8 in=static_assert@296:1
+296:36-296:41  expr  'value' -> IC<bool, true>::value@16:22 q=296:15 in=static_assert@296:1
+297:15-297:29  nns  'UseCandAutoRet' -> UseCandAutoRet@295:8 in=static_assert@297:1
+297:37-297:42  expr  'value' -> IC<bool, true>::value@16:22 q=297:15 in=static_assert@297:1
+303:20-303:22  type  'Us' -> Us@302:22 in=(anonymous)@303:25
+305:36-305:40  expr  'test' -> (dependent) in=HasCandFnPack::value@305:21 def=2
+305:36-305:40  expr  'test' def=HasCandFnPack::test@303:15
+305:36-305:40  expr  'test' def=HasCandFnPack::test@304:17
+305:36-305:40  expr  'test' -> HasCandFnPack<int>::test<int>@303:15 found=HasCandFnPack<int>::test@303:15 spec=HasCandFnPack<int>@301:8 routes=none
+305:36-305:40  expr  'test' -> HasCandFnPack<long>::test<int>@303:15 found=HasCandFnPack<long>::test@303:15 spec=HasCandFnPack<long>@301:8 routes=none
+308:47-308:48  type  'T' -> T@307:17 in=UseCandFnPack@308:8
+308:33-308:46  nns  'HasCandFnPack' -> HasCandFnPack@301:8 in=UseCandFnPack@308:8
+308:51-308:56  expr  'value' -> (dependent) q=308:33 in=UseCandFnPack@308:8 dep-lookup=type-member
+308:51-308:56  expr  'value' -> HasCandFnPack<int>::value@305:21 spec=UseCandFnPack<int>@308:8
+308:51-308:56  expr  'value' -> HasCandFnPack<long>::value@305:21 spec=UseCandFnPack<long>@308:8
+308:51-308:56  expr  'value' -> HasCandFnPack<int>::value@305:21 key=base-clause:UseCandFnPack@308:8<int>
+308:51-308:56  expr  'value' -> HasCandFnPack<long>::value@305:21 key=base-clause:UseCandFnPack@308:8<long>
+308:24-308:26  base  'IC' -> IC@15:8 in=UseCandFnPack@308:8
+309:15-309:28  nns  'UseCandFnPack' -> UseCandFnPack@308:8 in=static_assert@309:1
+309:35-309:40  expr  'value' -> IC<bool, true>::value@16:22 q=309:15 in=static_assert@309:1
+310:15-310:28  nns  'UseCandFnPack' -> UseCandFnPack@308:8 in=static_assert@310:1
+310:36-310:41  expr  'value' -> IC<bool, true>::value@16:22 q=310:15 in=static_assert@310:1
+319:41-319:42  type  'T' -> T@313:17 in=HasCandNoexceptExpr::value@319:21
+319:36-319:40  expr  'test' -> (dependent) in=HasCandNoexceptExpr::value@319:21 def=2
+319:36-319:40  expr  'test' def=HasCandNoexceptExpr::test@316:15
+319:36-319:40  expr  'test' def=HasCandNoexceptExpr::test@318:17
+319:36-319:40  expr  'test' -> HasCandNoexceptExpr<int>::test<int>@316:15 found=HasCandNoexceptExpr<int>::test@316:15 spec=HasCandNoexceptExpr<int>@314:8 routes=none
+319:36-319:40  expr  'test' -> HasCandNoexceptExpr<long>::test<long>@316:15 found=HasCandNoexceptExpr<long>::test@316:15 spec=HasCandNoexceptExpr<long>@314:8 routes=none
+316:52-316:53  type  'T' -> T@313:17 in=HasCandNoexceptExpr::test@316:15
+316:43-316:51  template  'WrapCtor' -> WrapCtor@47:8 in=HasCandNoexceptExpr::test@316:15
+322:59-322:60  type  'T' -> T@321:17 in=UseCandNoexceptExpr@322:8
+322:39-322:58  nns  'HasCandNoexceptExpr' -> HasCandNoexceptExpr@314:8 in=UseCandNoexceptExpr@322:8
+322:63-322:68  expr  'value' -> (dependent) q=322:39 in=UseCandNoexceptExpr@322:8 dep-lookup=type-member
+322:63-322:68  expr  'value' -> HasCandNoexceptExpr<int>::value@319:21 spec=UseCandNoexceptExpr<int>@322:8
+322:63-322:68  expr  'value' -> HasCandNoexceptExpr<long>::value@319:21 spec=UseCandNoexceptExpr<long>@322:8
+322:63-322:68  expr  'value' -> HasCandNoexceptExpr<int>::value@319:21 key=base-clause:UseCandNoexceptExpr@322:8<int>
+322:63-322:68  expr  'value' -> HasCandNoexceptExpr<long>::value@319:21 key=base-clause:UseCandNoexceptExpr@322:8<long>
+322:30-322:32  base  'IC' -> IC@15:8 in=UseCandNoexceptExpr@322:8
+323:15-323:34  nns  'UseCandNoexceptExpr' -> UseCandNoexceptExpr@322:8 in=static_assert@323:1
+323:41-323:46  expr  'value' -> IC<bool, true>::value@16:22 q=323:15 in=static_assert@323:1
+324:15-324:34  nns  'UseCandNoexceptExpr' -> UseCandNoexceptExpr@322:8 in=static_assert@324:1
+324:42-324:47  expr  'value' -> IC<bool, true>::value@16:22 q=324:15 in=static_assert@324:1
+330:29-330:37  expr  'probe_fn' -> (dependent) in=(anonymous)@330:55 def=2+adl
+330:29-330:37  expr  'probe_fn' def=probe_fn@22:6
+330:29-330:37  expr  'probe_fn' def=probe_fn@23:6
+330:29-330:37  expr  'probe_fn' -> probe_fn@22:6 spec=HasCandDecltypeParam<int>::test<int>@330:15 adl-ns= routes=ord(::->probe_fn@22:6)
+330:29-330:37  expr  'probe_fn' -> probe_fn@23:6 spec=HasCandDecltypeParam<long>::test<long>@330:15 adl-ns= routes=ord(::->probe_fn@23:6)
+330:46-330:47  type  'U' -> U@329:19 in=(anonymous)@330:55
+330:38-330:45  expr  'declval' -> (dependent) in=(anonymous)@330:55 def=1+adl
+330:38-330:45  expr  'declval' def=declval@20:5
+330:38-330:45  expr  'declval' -> declval<int>@20:5 found=declval@20:5 spec=HasCandDecltypeParam<int>::test<int>@330:15 adl-ns= routes=ord(::->declval@20:5)
+330:38-330:45  expr  'declval' -> declval<long>@20:5 found=declval@20:5 spec=HasCandDecltypeParam<long>::test<long>@330:15 adl-ns= routes=ord(::->declval@20:5)
+330:51-330:52  operator  ',' -> (dependent) in=(anonymous)@330:55 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+330:51-330:52  operator  ',' -> (builtin) spec=HasCandDecltypeParam<int>::test<int>@330:15 how=builtin routes=none
+330:51-330:52  operator  ',' -> (builtin) spec=HasCandDecltypeParam<long>::test<long>@330:15 how=builtin routes=none
+333:41-333:42  type  'T' -> T@327:17 in=HasCandDecltypeParam::value@333:21
+333:36-333:40  expr  'test' -> (dependent) in=HasCandDecltypeParam::value@333:21 def=2
+333:36-333:40  expr  'test' def=HasCandDecltypeParam::test@330:15
+333:36-333:40  expr  'test' def=HasCandDecltypeParam::test@332:17
+333:36-333:40  expr  'test' -> HasCandDecltypeParam<int>::test<int>@330:15 found=HasCandDecltypeParam<int>::test@330:15 spec=HasCandDecltypeParam<int>@328:8 routes=none
+333:36-333:40  expr  'test' -> HasCandDecltypeParam<long>::test<long>@330:15 found=HasCandDecltypeParam<long>::test@330:15 spec=HasCandDecltypeParam<long>@328:8 routes=none
+336:61-336:62  type  'T' -> T@335:17 in=UseCandDecltypeParam@336:8
+336:40-336:60  nns  'HasCandDecltypeParam' -> HasCandDecltypeParam@328:8 in=UseCandDecltypeParam@336:8
+336:65-336:70  expr  'value' -> (dependent) q=336:40 in=UseCandDecltypeParam@336:8 dep-lookup=type-member
+336:65-336:70  expr  'value' -> HasCandDecltypeParam<int>::value@333:21 spec=UseCandDecltypeParam<int>@336:8
+336:65-336:70  expr  'value' -> HasCandDecltypeParam<long>::value@333:21 spec=UseCandDecltypeParam<long>@336:8
+336:65-336:70  expr  'value' -> HasCandDecltypeParam<int>::value@333:21 key=base-clause:UseCandDecltypeParam@336:8<int>
+336:65-336:70  expr  'value' -> HasCandDecltypeParam<long>::value@333:21 key=base-clause:UseCandDecltypeParam@336:8<long>
+336:31-336:33  base  'IC' -> IC@15:8 in=UseCandDecltypeParam@336:8
+337:15-337:35  nns  'UseCandDecltypeParam' -> UseCandDecltypeParam@336:8 in=static_assert@337:1
+337:42-337:47  expr  'value' -> IC<bool, true>::value@16:22 q=337:15 in=static_assert@337:1
+338:15-338:35  nns  'UseCandDecltypeParam' -> UseCandDecltypeParam@336:8 in=static_assert@338:1
+338:43-338:48  expr  'value' -> IC<bool, true>::value@16:22 q=338:15 in=static_assert@338:1
+347:20-347:30  type  'DummyParam' -> DummyParam@341:8 in=(anonymous)@347:30
+350:41-350:42  type  'T' -> T@344:17 in=HasCandClassParam::value@350:21
+350:36-350:40  expr  'test' -> (dependent) in=HasCandClassParam::value@350:21 def=2
+350:36-350:40  expr  'test' def=HasCandClassParam::test@347:15
+350:36-350:40  expr  'test' def=HasCandClassParam::test@349:17
+350:36-350:40  expr  'test' -> HasCandClassParam<int>::test<int>@347:15 found=HasCandClassParam<int>::test@347:15 spec=HasCandClassParam<int>@345:8 routes=none
+350:36-350:40  expr  'test' -> HasCandClassParam<long>::test<long>@347:15 found=HasCandClassParam<long>::test@347:15 spec=HasCandClassParam<long>@345:8 routes=none
+353:55-353:56  type  'T' -> T@352:17 in=UseCandClassParam@353:8
+353:37-353:54  nns  'HasCandClassParam' -> HasCandClassParam@345:8 in=UseCandClassParam@353:8
+353:59-353:64  expr  'value' -> (dependent) q=353:37 in=UseCandClassParam@353:8 dep-lookup=type-member
+353:59-353:64  expr  'value' -> HasCandClassParam<int>::value@350:21 spec=UseCandClassParam<int>@353:8
+353:59-353:64  expr  'value' -> HasCandClassParam<long>::value@350:21 spec=UseCandClassParam<long>@353:8
+353:59-353:64  expr  'value' -> HasCandClassParam<int>::value@350:21 key=base-clause:UseCandClassParam@353:8<int>
+353:59-353:64  expr  'value' -> HasCandClassParam<long>::value@350:21 key=base-clause:UseCandClassParam@353:8<long>
+353:28-353:30  base  'IC' -> IC@15:8 in=UseCandClassParam@353:8
+354:15-354:32  nns  'UseCandClassParam' -> UseCandClassParam@353:8 in=static_assert@354:1
+354:39-354:44  expr  'value' -> IC<bool, true>::value@16:22 q=354:15 in=static_assert@354:1
+355:15-355:32  nns  'UseCandClassParam' -> UseCandClassParam@353:8 in=static_assert@355:1
+355:40-355:45  expr  'value' -> IC<bool, true>::value@16:22 q=355:15 in=static_assert@355:1
+362:45-362:46  type  'T' -> T@361:17 in=DerivedArg@362:8
+362:36-362:44  template  'WrapCtor' -> WrapCtor@47:8 in=DerivedArg@362:8
+362:60-362:61  type  'T' -> T@361:17 in=DerivedArg@362:8
+362:52-362:59  template  'BaseArg' -> BaseArg@359:8 in=DerivedArg@362:8
+362:64-362:73  type  'OtherBase' -> OtherBase@360:8 in=DerivedArg@362:8
+362:21-362:26  nns  'CondT' -> CondT@33:8 in=DerivedArg@362:8
+362:76-362:80  base  'type' -> (dependent) q=362:21 in=DerivedArg@362:8 dep-lookup=type-member
+362:76-362:80  base  'type' -> CondT<false, BaseArg<long>, OtherBase>::type@38:9 spec=DerivedArg<long>@362:8
+362:76-362:80  base  'type' -> CondT<true, BaseArg<int>, OtherBase>::type@34:9 spec=DerivedArg<int>@362:8
+362:76-362:80  base  'type' -> CondT<false, BaseArg<long>, OtherBase>::type@38:9 key=base-clause:DerivedArg@362:8<long>
+362:76-362:80  base  'type' -> CondT<true, BaseArg<int>, OtherBase>::type@34:9 key=base-clause:DerivedArg@362:8<int>
+365:28-365:29  type  'T' -> T@363:17 in=(anonymous)@365:32
+365:20-365:27  template  'BaseArg' -> BaseArg@359:8 in=(anonymous)@365:32
+367:36-367:40  expr  'test' -> (dependent) in=HasDerivedCastArg::value@367:21 def=2
+367:36-367:40  expr  'test' def=HasDerivedCastArg::test@365:15
+367:36-367:40  expr  'test' def=HasDerivedCastArg::test@366:17
+367:36-367:40  expr  'test' -> HasDerivedCastArg<int>::test@365:15 spec=HasDerivedCastArg<int>@364:8 routes=none
+367:36-367:40  expr  'test' -> HasDerivedCastArg<long>::test@366:17 spec=HasDerivedCastArg<long>@364:8 routes=none
+367:64-367:65  type  'T' -> T@363:17 in=HasDerivedCastArg::value@367:21
+367:53-367:63  template  'DerivedArg' -> DerivedArg@362:8 in=HasDerivedCastArg::value@367:21
+370:55-370:56  type  'T' -> T@369:17 in=UseDerivedCastArg@370:8
+370:37-370:54  nns  'HasDerivedCastArg' -> HasDerivedCastArg@364:8 in=UseDerivedCastArg@370:8
+370:59-370:64  expr  'value' -> (dependent) q=370:37 in=UseDerivedCastArg@370:8 dep-lookup=type-member
+370:59-370:64  expr  'value' -> HasDerivedCastArg<int>::value@367:21 spec=UseDerivedCastArg<int>@370:8
+370:59-370:64  expr  'value' -> HasDerivedCastArg<long>::value@367:21 spec=UseDerivedCastArg<long>@370:8
+370:59-370:64  expr  'value' -> HasDerivedCastArg<int>::value@367:21 key=base-clause:UseDerivedCastArg@370:8<int>
+370:59-370:64  expr  'value' -> HasDerivedCastArg<long>::value@367:21 key=base-clause:UseDerivedCastArg@370:8<long>
+370:28-370:30  base  'IC' -> IC@15:8 in=UseDerivedCastArg@370:8
+371:15-371:32  nns  'UseDerivedCastArg' -> UseDerivedCastArg@370:8 in=static_assert@371:1
+371:39-371:44  expr  'value' -> IC<bool, true>::value@16:22 q=371:15 in=static_assert@371:1
+372:16-372:33  nns  'UseDerivedCastArg' -> UseDerivedCastArg@370:8 in=static_assert@372:1
+372:41-372:46  expr  'value' -> IC<bool, false>::value@16:22 q=372:16 in=static_assert@372:1
+380:8-380:12  spec-target  'test' -> HasExplicitSpecCand::test@378:15 in=HasExplicitSpecCand::test<int>@380:8
+381:41-381:42  type  'T' -> T@375:17 in=HasExplicitSpecCand::value@381:21
+381:36-381:40  expr  'test' -> (dependent) in=HasExplicitSpecCand::value@381:21 def=1
+381:36-381:40  expr  'test' def=HasExplicitSpecCand::test@378:15
+381:36-381:40  expr  'test' -> HasExplicitSpecCand<int>::test<int>@380:8 found=HasExplicitSpecCand<int>::test@378:15 spec=HasExplicitSpecCand<int>@376:8 routes=none
+384:59-384:60  type  'T' -> T@383:17 in=UseExplicitSpecCand@384:8
+384:39-384:58  nns  'HasExplicitSpecCand' -> HasExplicitSpecCand@376:8 in=UseExplicitSpecCand@384:8
+384:63-384:68  expr  'value' -> (dependent) q=384:39 in=UseExplicitSpecCand@384:8 dep-lookup=type-member
+384:63-384:68  expr  'value' -> HasExplicitSpecCand<int>::value@381:21 spec=UseExplicitSpecCand<int>@384:8
+384:63-384:68  expr  'value' -> HasExplicitSpecCand<int>::value@381:21 key=base-clause:UseExplicitSpecCand@384:8<int>
+384:30-384:32  base  'IC' -> IC@15:8 in=UseExplicitSpecCand@384:8
+385:15-385:34  nns  'UseExplicitSpecCand' -> UseExplicitSpecCand@384:8 in=static_assert@385:1
+385:41-385:46  expr  'value' -> IC<bool, true>::value@16:22 q=385:15 in=static_assert@385:1
+keys  key=alias:decay_like_t@60:7<int> rows=1 unaccounted=0
+keys  key=alias:decay_like_t@60:7<int> place=spec:expr@222:36 in=HasOwnAliasDecay<int>@217:8
+keys  key=alias:decay_like_t@60:7<int> root[0]=typename remove_ref<int>::type
+keys  key=alias:decay_like_t@60:7<long> rows=1 unaccounted=0
+keys  key=alias:decay_like_t@60:7<long> place=spec:expr@222:36 in=HasOwnAliasDecay<long>@217:8
+keys  key=alias:decay_like_t@60:7<long> root[0]=typename remove_ref<long>::type
+keys  key=base-clause:DerivedArg@362:8<int> rows=1 unaccounted=1
+keys  key=base-clause:DerivedArg@362:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:DerivedArg@362:8<int> root[0]=CondT<noexcept(WrapCtor<int>()), BaseArg<int>, OtherBase>::type
+keys  key=base-clause:DerivedArg@362:8<int> unaccounted-misses=1
+keys  key=base-clause:DerivedArg@362:8<long> rows=1 unaccounted=1
+keys  key=base-clause:DerivedArg@362:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:DerivedArg@362:8<long> root[0]=CondT<noexcept(WrapCtor<long>()), BaseArg<long>, OtherBase>::type
+keys  key=base-clause:DerivedArg@362:8<long> unaccounted-misses=1
+keys  key=base-clause:Extract@201:8<int> rows=0 unaccounted=1
+keys  key=base-clause:Extract@201:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:Extract@201:8<int> root[0]=EI<noexcept(WrapCtor<int>()), int>
+keys  key=base-clause:Extract@201:8<int> unaccounted-misses=1
+keys  key=base-clause:Extract@201:8<long> rows=0 unaccounted=1
+keys  key=base-clause:Extract@201:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:Extract@201:8<long> root[0]=EI<noexcept(WrapCtor<long>()), int>
+keys  key=base-clause:Extract@201:8<long> unaccounted-misses=1
+keys  key=base-clause:TagProv@237:8<int> rows=0 unaccounted=1
+keys  key=base-clause:TagProv@237:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:TagProv@237:8<int> root[0]=MaybeTag<noexcept(WrapCtor<int>())>
+keys  key=base-clause:TagProv@237:8<int> unaccounted-misses=1
+keys  key=base-clause:TagProv@237:8<long> rows=0 unaccounted=1
+keys  key=base-clause:TagProv@237:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:TagProv@237:8<long> root[0]=MaybeTag<noexcept(WrapCtor<long>())>
+keys  key=base-clause:TagProv@237:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandAutoRet@295:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandAutoRet@295:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandAutoRet@295:8<int> root[0]=IC<bool, HasCandAutoRet<int>::value>
+keys  key=base-clause:UseCandAutoRet@295:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandAutoRet@295:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandAutoRet@295:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandAutoRet@295:8<long> root[0]=IC<bool, HasCandAutoRet<long>::value>
+keys  key=base-clause:UseCandAutoRet@295:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandClassParam@353:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandClassParam@353:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandClassParam@353:8<int> root[0]=IC<bool, HasCandClassParam<int>::value>
+keys  key=base-clause:UseCandClassParam@353:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandClassParam@353:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandClassParam@353:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandClassParam@353:8<long> root[0]=IC<bool, HasCandClassParam<long>::value>
+keys  key=base-clause:UseCandClassParam@353:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandDecltypeParam@336:8<int> root[0]=IC<bool, HasCandDecltypeParam<int>::value>
+keys  key=base-clause:UseCandDecltypeParam@336:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandDecltypeParam@336:8<long> root[0]=IC<bool, HasCandDecltypeParam<long>::value>
+keys  key=base-clause:UseCandDecltypeParam@336:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandDefTarg@265:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDefTarg@265:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandDefTarg@265:8<int> root[0]=IC<bool, HasCandDefTarg<int>::value>
+keys  key=base-clause:UseCandDefTarg@265:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandDefTarg@265:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDefTarg@265:8<long> delegation=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1
+keys  key=base-clause:UseCandDefTarg@265:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandDefTarg@265:8<long> root[0]=IC<bool, HasCandDefTarg<long>::value>
+keys  key=base-clause:UseCandDefTarg@265:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandFnPack@308:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandFnPack@308:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandFnPack@308:8<int> root[0]=IC<bool, HasCandFnPack<int>::value>
+keys  key=base-clause:UseCandFnPack@308:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandFnPack@308:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandFnPack@308:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandFnPack@308:8<long> root[0]=IC<bool, HasCandFnPack<long>::value>
+keys  key=base-clause:UseCandFnPack@308:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandNoexceptExpr@322:8<int> root[0]=IC<bool, HasCandNoexceptExpr<int>::value>
+keys  key=base-clause:UseCandNoexceptExpr@322:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandNoexceptExpr@322:8<long> root[0]=IC<bool, HasCandNoexceptExpr<long>::value>
+keys  key=base-clause:UseCandNoexceptExpr@322:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCandNttp@279:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNttp@279:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandNttp@279:8<int> root[0]=IC<bool, HasCandNttp<int>::value>
+keys  key=base-clause:UseCandNttp@279:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCandNttp@279:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNttp@279:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCandNttp@279:8<long> root[0]=IC<bool, HasCandNttp<long>::value>
+keys  key=base-clause:UseCandNttp@279:8<long> unaccounted-misses=1
+keys  key=base-clause:UseClassLevel@160:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseClassLevel@160:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseClassLevel@160:8<int> root[0]=IC<bool, HasClassLevel<int>::value>
+keys  key=base-clause:UseClassLevel@160:8<int> unaccounted-misses=1
+keys  key=base-clause:UseClassLevel@160:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseClassLevel@160:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseClassLevel@160:8<long> root[0]=IC<bool, HasClassLevel<long>::value>
+keys  key=base-clause:UseClassLevel@160:8<long> unaccounted-misses=1
+keys  key=base-clause:UseClassTypedef@175:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseClassTypedef@175:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseClassTypedef@175:8<int> root[0]=IC<bool, HasClassTypedef<int>::value>
+keys  key=base-clause:UseClassTypedef@175:8<int> unaccounted-misses=1
+keys  key=base-clause:UseClassTypedef@175:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseClassTypedef@175:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseClassTypedef@175:8<long> root[0]=IC<bool, HasClassTypedef<long>::value>
+keys  key=base-clause:UseClassTypedef@175:8<long> unaccounted-misses=1
+keys  key=base-clause:UseCtorValRead@96:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCtorValRead@96:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseCtorValRead@96:8<int> root[0]=IC<bool, HasCtorValRead<int>::value>
+keys  key=base-clause:UseCtorValRead@96:8<int> unaccounted-misses=1
+keys  key=base-clause:UseCtorValRead@96:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCtorValRead@96:8<long> delegation=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1
+keys  key=base-clause:UseCtorValRead@96:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseCtorValRead@96:8<long> root[0]=IC<bool, HasCtorValRead<long>::value>
+keys  key=base-clause:UseCtorValRead@96:8<long> unaccounted-misses=1
+keys  key=base-clause:UseDepDefaultArg@249:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDepDefaultArg@249:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseDepDefaultArg@249:8<int> root[0]=IC<bool, HasDepDefaultArg<int>::value>
+keys  key=base-clause:UseDepDefaultArg@249:8<int> unaccounted-misses=1
+keys  key=base-clause:UseDepDefaultArg@249:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDepDefaultArg@249:8<long> delegation=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1
+keys  key=base-clause:UseDepDefaultArg@249:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseDepDefaultArg@249:8<long> root[0]=IC<bool, HasDepDefaultArg<long>::value>
+keys  key=base-clause:UseDepDefaultArg@249:8<long> unaccounted-misses=1
+keys  key=base-clause:UseDerivedCastArg@370:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDerivedCastArg@370:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseDerivedCastArg@370:8<int> root[0]=IC<bool, HasDerivedCastArg<int>::value>
+keys  key=base-clause:UseDerivedCastArg@370:8<int> unaccounted-misses=1
+keys  key=base-clause:UseDerivedCastArg@370:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDerivedCastArg@370:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseDerivedCastArg@370:8<long> root[0]=IC<bool, HasDerivedCastArg<long>::value>
+keys  key=base-clause:UseDerivedCastArg@370:8<long> unaccounted-misses=1
+keys  key=base-clause:UseEnumRead@128:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseEnumRead@128:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseEnumRead@128:8<int> root[0]=IC<bool, HasEnumRead<int>::value>
+keys  key=base-clause:UseEnumRead@128:8<int> unaccounted-misses=1
+keys  key=base-clause:UseEnumRead@128:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseEnumRead@128:8<long> delegation=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1
+keys  key=base-clause:UseEnumRead@128:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseEnumRead@128:8<long> root[0]=IC<bool, HasEnumRead<long>::value>
+keys  key=base-clause:UseEnumRead@128:8<long> unaccounted-misses=1
+keys  key=base-clause:UseExplicitSpecCand@384:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseExplicitSpecCand@384:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseExplicitSpecCand@384:8<int> root[0]=IC<bool, HasExplicitSpecCand<int>::value>
+keys  key=base-clause:UseExplicitSpecCand@384:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnAliasDecay@225:8<int> root[0]=IC<bool, HasOwnAliasDecay<int>::value>
+keys  key=base-clause:UseOwnAliasDecay@225:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnAliasDecay@225:8<long> root[0]=IC<bool, HasOwnAliasDecay<long>::value>
+keys  key=base-clause:UseOwnAliasDecay@225:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOwnQualMember@195:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualMember@195:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnQualMember@195:8<int> root[0]=IC<bool, HasOwnQualMember<int>::value>
+keys  key=base-clause:UseOwnQualMember@195:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOwnQualMember@195:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualMember@195:8<long> delegation=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1
+keys  key=base-clause:UseOwnQualMember@195:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnQualMember@195:8<long> root[0]=IC<bool, HasOwnQualMember<long>::value>
+keys  key=base-clause:UseOwnQualMember@195:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnQualTmpl@211:8<int> root[0]=IC<bool, HasOwnQualTmpl<int>::value>
+keys  key=base-clause:UseOwnQualTmpl@211:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> delegation=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> root[0]=IC<bool, HasOwnQualTmpl<long>::value>
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> unaccounted-misses=1
+keys  key=base-clause:UseSizeofRead@146:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseSizeofRead@146:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseSizeofRead@146:8<int> root[0]=IC<bool, HasSizeofRead<int>::value>
+keys  key=base-clause:UseSizeofRead@146:8<int> unaccounted-misses=1
+keys  key=base-clause:UseSizeofRead@146:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseSizeofRead@146:8<long> delegation=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1
+keys  key=base-clause:UseSizeofRead@146:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseSizeofRead@146:8<long> root[0]=IC<bool, HasSizeofRead<long>::value>
+keys  key=base-clause:UseSizeofRead@146:8<long> unaccounted-misses=1
+keys  key=base-clause:UseValRead@78:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseValRead@78:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseValRead@78:8<int> root[0]=IC<bool, HasValRead<int>::value>
+keys  key=base-clause:UseValRead@78:8<int> unaccounted-misses=1
+keys  key=base-clause:UseValRead@78:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseValRead@78:8<long> delegation=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1
+keys  key=base-clause:UseValRead@78:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseValRead@78:8<long> root[0]=IC<bool, HasValRead<long>::value>
+keys  key=base-clause:UseValRead@78:8<long> unaccounted-misses=1
+keys  key=base-clause:UseValReadFailed@110:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseValReadFailed@110:8<int> delegation=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1
+keys  key=base-clause:UseValReadFailed@110:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseValReadFailed@110:8<int> root[0]=IC<bool, HasValReadFailed<int>::value>
+keys  key=base-clause:UseValReadFailed@110:8<int> unaccounted-misses=1
+keys  key=base-clause:UseValReadFailed@110:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseValReadFailed@110:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseValReadFailed@110:8<long> root[0]=IC<bool, HasValReadFailed<long>::value>
+keys  key=base-clause:UseValReadFailed@110:8<long> unaccounted-misses=1
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 fail=sema_typename_nested_not_found at=258:68
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 place=spec:expr@262:36 in=HasCandDefTarg<long>@257:8
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 fail=child child=default:BoxDefault@239:8<TagProv<long>>#1
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 delegation=default:BoxDefault@239:8<TagProv<long>>#1
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 place=spec:expr@246:36 in=HasDepDefaultArg<long>@241:8
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=189:41
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 place=spec:expr@192:36 in=HasOwnQualMember<long>@187:8
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 fail=sema_typename_nested_not_found at=205:41
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 place=spec:expr@208:36 in=HasOwnQualTmpl<long>@203:8
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=140:54
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 place=spec:expr@143:36 in=HasSizeofRead<long>@138:8
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=72:48
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 place=spec:expr@75:36 in=HasValRead<long>@70:8
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=0 failed
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 fail=sema_typename_nested_not_found at=238:44
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 place=subst:deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> rows=0 unaccounted=0
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> place=subst:base-clause:DerivedArg@362:8<long>
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[0]=false
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[1]=BaseArg<long>
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[2]=OtherBase
+keys  key=partial:CondT@37:8<false, int *, int> rows=0 unaccounted=0
+keys  key=partial:CondT@37:8<false, int *, int> place=spec-entry:nns@155:29 in=HasClassLevel<long>@154:8
+keys  key=partial:CondT@37:8<false, int *, int> place=spec-entry:nns@167:22 in=HasClassTypedef<long>@166:8
+keys  key=partial:CondT@37:8<false, int *, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CondT@37:8<false, int *, int> root[0]=false
+keys  key=partial:CondT@37:8<false, int *, int> root[1]=int *
+keys  key=partial:CondT@37:8<false, int *, int> root[2]=int
+keys  key=partial:EI@28:8<true, int> rows=0 unaccounted=0
+keys  key=partial:EI@28:8<true, int> place=spec-entry:base@201:18 in=Extract<int>@201:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@107:36 in=HasValReadFailed<long>@102:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@125:36 in=HasEnumRead<int>@120:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@143:36 in=HasSizeofRead<int>@138:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@192:36 in=HasOwnQualMember<int>@187:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@75:36 in=HasValRead<int>@70:8
+keys  key=partial:EI@28:8<true, int> place=spec:expr@93:36 in=HasCtorValRead<int>@88:8
+keys  key=partial:EI@28:8<true, int> root[0]=true
+keys  key=partial:EI@28:8<true, int> root[1]=int
+keys  key=partial:EI@28:8<true, void> rows=0 unaccounted=0
+keys  key=partial:EI@28:8<true, void> place=spec:expr@262:36 in=HasCandDefTarg<int>@257:8
+keys  key=partial:EI@28:8<true, void> root[0]=true
+keys  key=partial:EI@28:8<true, void> root[1]=void
+token-less  75:53  builtin-conversion -> (builtin) in=HasValRead::value@75:21 spec=HasValRead<int>@70:8 how=builtin
+token-less  75:60  builtin-conversion -> (builtin) in=HasValRead::value@75:21 how=builtin
+token-less  93:57  builtin-conversion -> (builtin) in=HasCtorValRead::value@93:21 spec=HasCtorValRead<int>@88:8 how=builtin
+token-less  93:64  builtin-conversion -> (builtin) in=HasCtorValRead::value@93:21 how=builtin
+token-less  107:53  builtin-conversion -> (builtin) in=HasValReadFailed::value@107:21 spec=HasValReadFailed<long>@102:8 how=builtin
+token-less  107:60  builtin-conversion -> (builtin) in=HasValReadFailed::value@107:21 how=builtin
+token-less  122:35  builtin-conversion -> (builtin) in=HasEnumRead::test@122:15 spec=HasEnumRead<int>::test<EnumProv<int>>@122:15 how=builtin
+token-less  125:54  builtin-conversion -> (builtin) in=HasEnumRead::value@125:21 spec=HasEnumRead<int>@120:8 how=builtin
+token-less  125:61  builtin-conversion -> (builtin) in=HasEnumRead::value@125:21 how=builtin
+token-less  140:45  builtin-conversion -> (builtin) in=(anonymous)@140:60 how=builtin
+token-less  143:55  builtin-conversion -> (builtin) in=HasSizeofRead::value@143:21 spec=HasSizeofRead<int>@138:8 how=builtin
+token-less  143:62  builtin-conversion -> (builtin) in=HasSizeofRead::value@143:21 how=builtin
+token-less  157:60  builtin-conversion -> (builtin) in=HasClassLevel::value@157:21 how=builtin
+token-less  157:74  builtin-conversion -> (builtin) in=HasClassLevel::value@157:21 how=builtin
+token-less  172:63  builtin-conversion -> (builtin) in=HasClassTypedef::value@172:21 how=builtin
+token-less  172:77  builtin-conversion -> (builtin) in=HasClassTypedef::value@172:21 how=builtin
+token-less  192:57  builtin-conversion -> (builtin) in=HasOwnQualMember::value@192:21 spec=HasOwnQualMember<int>@187:8 how=builtin
+token-less  192:64  builtin-conversion -> (builtin) in=HasOwnQualMember::value@192:21 how=builtin
+token-less  208:44  builtin-conversion -> (builtin) in=HasOwnQualTmpl::value@208:21 spec=HasOwnQualTmpl<int>@203:8 how=builtin
+token-less  208:51  builtin-conversion -> (builtin) in=HasOwnQualTmpl::value@208:21 how=builtin
+token-less  222:44  builtin-conversion -> (builtin) in=HasOwnAliasDecay::value@222:21 spec=HasOwnAliasDecay<int>@217:8 how=builtin
+token-less  222:44  builtin-conversion -> (builtin) in=HasOwnAliasDecay::value@222:21 spec=HasOwnAliasDecay<long>@217:8 how=builtin
+token-less  222:51  builtin-conversion -> (builtin) in=HasOwnAliasDecay::value@222:21 how=builtin
+token-less  246:53  builtin-conversion -> (builtin) in=HasDepDefaultArg::value@246:21 spec=HasDepDefaultArg<int>@241:8 how=builtin
+token-less  246:60  builtin-conversion -> (builtin) in=HasDepDefaultArg::value@246:21 how=builtin
+token-less  262:51  builtin-conversion -> (builtin) in=HasCandDefTarg::value@262:21 how=builtin
+token-less  276:51  builtin-conversion -> (builtin) in=HasCandNttp::value@276:21 how=builtin
+token-less  292:51  builtin-conversion -> (builtin) in=HasCandAutoRet::value@292:21 how=builtin
+token-less  305:48  builtin-conversion -> (builtin) in=HasCandFnPack::value@305:21 how=builtin
+token-less  319:51  builtin-conversion -> (builtin) in=HasCandNoexceptExpr::value@319:21 how=builtin
+token-less  333:51  builtin-conversion -> (builtin) in=HasCandDecltypeParam::value@333:21 how=builtin
+token-less  350:44  converting-ctor -> DummyParam::DummyParam@342:3 in=HasCandClassParam::value@350:21 spec=HasCandClassParam<int>@345:8 how=member
+token-less  350:44  converting-ctor -> DummyParam::DummyParam@342:3 in=HasCandClassParam::value@350:21 spec=HasCandClassParam<long>@345:8 how=member
+token-less  350:51  builtin-conversion -> (builtin) in=HasCandClassParam::value@350:21 how=builtin
+token-less  367:41  builtin-conversion -> (builtin) in=HasDerivedCastArg::value@367:21 spec=HasDerivedCastArg<int>@364:8 how=builtin
+token-less  367:70  builtin-conversion -> (builtin) in=HasDerivedCastArg::value@367:21 spec=HasDerivedCastArg<int>@364:8 how=builtin
+token-less  367:70  builtin-conversion -> (builtin) in=HasDerivedCastArg::value@367:21 spec=HasDerivedCastArg<long>@364:8 how=builtin
+token-less  367:84  builtin-conversion -> (builtin) in=HasDerivedCastArg::value@367:21 how=builtin
+token-less  381:51  builtin-conversion -> (builtin) in=HasExplicitSpecCand::value@381:21 how=builtin

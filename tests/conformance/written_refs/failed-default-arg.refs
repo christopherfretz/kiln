@@ -16,10 +16,15 @@
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 rows=0 unaccounted=0 failed
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 fail=child child=default:W@13:54<X>#1
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 delegation=default:W@13:54<X>#1
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 place=written:expr@19:20
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 place=written:expr@25:34
 keys  key=default:W@13:54<X>#1 rows=1 unaccounted=0 failed
 keys  key=default:W@13:54<X>#1 fail=sema_typename_nested_not_found at=13:41
+keys  key=default:W@13:54<X>#1 place=subst:deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0
+keys  key=default:W@13:54<X>#1 place=subst:sat:HasW@17:27<X>
 keys  key=sat:HasW@17:27<X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:HasW@17:27<X> delegation=default:W@13:54<X>#1
+keys  key=sat:HasW@17:27<X> place=written:concept@24:16
 keys  key=sat:HasW@17:27<X> root[0]=requires { }
 token-less  15:22  builtin-conversion -> (builtin) in=f@15:6 how=builtin
 token-less  19:21  builtin-conversion -> (builtin) in=use@19:5 how=builtin

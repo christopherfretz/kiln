@@ -134,6 +134,17 @@ pub enum TagUse {
     Friend,
 }
 
+/// Caller context when [`Sema::act_on_tag_impl`] performs a `TagUse::Reference`
+/// lookup: a normal elaborated-type-specifier, a qualified friend tag
+/// (`TUK_Friend`, carrying the out-slot for any using-shadow), or an explicit
+/// instantiation's tag lookup (`[extern] template struct N::S;`, which emits no
+/// deprecation warning).
+enum TagRefMode<'a> {
+    Normal,
+    Friend(&'a mut Option<DeclId>),
+    ExplicitInst,
+}
+
 /// Outcome of matching a namespace-qualified friend function (template)
 /// against declarations in its qualifier namespace ([dcl.meaning.general]/2,
 /// [namespace.udecl]/10; WP-3825).
@@ -1021,6 +1032,17 @@ impl Sema<'_, '_> {
         } else {
             return false;
         };
+        if let Some(id) = self.ast.closure_lambda(class) {
+            // A generic lambda's call operator declarator (`-> decltype(...)`,
+            // `noexcept(...)`) sees the enclosing class's `this`, never the
+            // closure's own ([expr.prim.this]/2, [expr.prim.lambda.closure]/12;
+            // WP-4814).
+            let Some(p) = self.closure_enclosing_this(class, id, false) else {
+                return false;
+            };
+            self.nsdmi_this.push((class, p));
+            return true;
+        }
         let t = self.this_class_type(class);
         let p = self.this_pointer_type(t, quals);
         self.nsdmi_this.push((class, p));
@@ -3657,6 +3679,10 @@ impl Sema<'_, '_> {
         p.default_arg = DefaultArg::None;
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "checks default-argument conversion, pack/placeholder diagnostics, and selection places"
+    )]
     pub fn act_on_param_default_init(&mut self, p: &mut ParamInfo, init: Initializer) {
         let roots: Vec<ExprId> = match &init {
             Initializer::Expr(e) => vec![*e],
@@ -3695,13 +3721,17 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        let param_place = p.decl.map(|d| self.decl_type_performer(d)).filter(|p| p.is_placed());
+        let def_collecting = self.push_attempt_collector();
         // [dcl.fct.default]/1, after the argument's checks (clang
         // `ConvertParamDefaultArgument`): the argument initializes the
         // parameter, whose class type must be complete.
+        let incomplete_bad = !p.invalid
+            && self.with_selection_place(param_place, |s| s.incomplete_class_rejected(p.ty, p.loc));
         if unexpanded
             || !list_refs_ok
             || !roots.into_iter().all(|e| self.check_default_arg_refs(e))
-            || !p.invalid && self.incomplete_class_rejected(p.ty, p.loc)
+            || incomplete_bad
         {
             p.invalid = true;
             if let Some(d) = p.decl {
@@ -3709,46 +3739,64 @@ impl Sema<'_, '_> {
             }
         }
         if p.invalid || self.is_error_type(p.ty) {
+            if def_collecting {
+                let attempts = self.pop_attempt_collector();
+                self.finish_param_default_attempts(p.decl, p.loc, param_place, None, attempts);
+            }
             if let Initializer::Expr(e) = init {
                 p.default_arg = DefaultArg::Parsed(e);
             }
             return;
         }
+        let orig_expr = match &init {
+            Initializer::Expr(e) => Some(*e),
+            _ => None,
+        };
         let pi: &ParamInfo = p;
-        let e = self.defer_default_arg_uses(|s| {
-            let e = match init {
-                // Initialized at instantiation ([temp.dep.expr]), the
-                // list kept as written (WP-192: a designated list needs
-                // it).
-                Initializer::List(l)
-                    if s.ast.types.is_dependent(pi.ty) || s.init_list_type_dependent(&l) =>
-                {
-                    s.dependent_init_list(&l)
-                }
-                Initializer::List(mut l) => {
-                    let scalar = !s.ast.types.is_array(pi.ty)
-                        && s.ast.types.as_record(pi.ty).is_none()
-                        && !s.ast.types.is_reference(pi.ty);
-                    if scalar && l.items.len() > 1 {
-                        let d = s.diag(DiagId::sema_excess_initializers, pi.loc).arg("2");
-                        let d = s.with_param_note(d, pi);
-                        s.emit(d);
-                        l.items.truncate(1);
-                        s.init_from_list_at(pi.ty, &l, Some(pi.loc))
-                    } else {
-                        let note = Some(s.with_param_note_only(pi));
-                        s.init_list_entity(pi.ty, &l, pi.loc, ConvCtx::Argument, note)
+        let e = self.with_selection_place(param_place, |s| {
+            s.defer_default_arg_uses(|s| {
+                let e = match init {
+                    // Initialized at instantiation ([temp.dep.expr]), the
+                    // list kept as written (WP-192: a designated list needs
+                    // it).
+                    Initializer::List(l)
+                        if s.ast.types.is_dependent(pi.ty) || s.init_list_type_dependent(&l) =>
+                    {
+                        s.dependent_init_list(&l)
                     }
-                }
-                Initializer::Expr(e) => {
-                    let note = s.with_param_note_only(pi);
-                    s.convert_default_arg(e, pi.ty, pi.loc, note)
-                }
-                Initializer::Paren(v, l, _) => s.recover(pi.ty, &v, l),
-            };
-            s.note_default_init_full_expr();
-            s.act_on_full_expr(e)
+                    Initializer::List(mut l) => {
+                        let scalar = !s.ast.types.is_array(pi.ty)
+                            && s.ast.types.as_record(pi.ty).is_none()
+                            && !s.ast.types.is_reference(pi.ty);
+                        if scalar && l.items.len() > 1 {
+                            let d = s.diag(DiagId::sema_excess_initializers, pi.loc).arg("2");
+                            let d = s.with_param_note(d, pi);
+                            s.emit(d);
+                            l.items.truncate(1);
+                            s.init_from_list_at(pi.ty, &l, Some(pi.loc))
+                        } else {
+                            let note = Some(s.with_param_note_only(pi));
+                            s.init_list_entity(pi.ty, &l, pi.loc, ConvCtx::Argument, note)
+                        }
+                    }
+                    Initializer::Expr(e) => {
+                        let note = s.with_param_note_only(pi);
+                        s.convert_default_arg(e, pi.ty, pi.loc, note)
+                    }
+                    Initializer::Paren(v, l, _) => s.recover(pi.ty, &v, l),
+                };
+                s.note_default_init_full_expr();
+                s.act_on_full_expr(e)
+            })
         });
+        if def_collecting {
+            let attempts = self.pop_attempt_collector();
+            let udc = match orig_expr {
+                Some(orig) => self.udc_performer_of_expr(e, orig),
+                None => self.udc_performer_of_new_expr(e),
+            };
+            self.finish_param_default_attempts(p.decl, p.loc, param_place, udc, attempts);
+        }
         if !self.check_default_arg_locals(e) {
             p.invalid = true;
             if let Some(d) = p.decl {
@@ -3974,11 +4022,21 @@ impl Sema<'_, '_> {
         // [over.over] against the parameter: a failure keeps clang's
         // "passing argument to parameter" note after the candidates.
         // A class parameter type is no target: its converting constructor
-        // takes the set.
+        // takes the set. Mirror `conv::convert_overload_set` so default
+        // arguments perform the same check + perform resolutions as other
+        // copy-initializations (spec/sema-lambda.md §3.5, WP-4899).
+        let mut ref_temp_overload = None;
         let e = if self.ety(e) == QualType::OVERLOAD
             && self.overload_operand(e).is_some()
             && !self.overload_set_converts_to_class(e, pty, crate::overload::ics::IcsOptions::NONE)
         {
+            let is_ref = self.ast.types.is_reference(pty);
+            let has_tmpl = self.overload_has_template_candidate(e);
+            if !is_ref && has_tmpl {
+                self.holding_pending_uses(|s| {
+                    let _ = s.address_match(e, pty);
+                });
+            }
             let at = self.begin_loc(e);
             let ctx = crate::overload::address::AddrCtx::Convert;
             let noted = Some(note.clone());
@@ -3987,18 +4045,58 @@ impl Sema<'_, '_> {
                 let loc = self.ast.exprs.get(e).loc();
                 return self.recover(pty, &[e], loc);
             };
+            if is_ref || has_tmpl {
+                self.forget_template_id(x);
+            }
+            if is_ref && has_tmpl {
+                let referee = self.non_reference(pty);
+                let r_un = self.ast.types.unqualified(self.ast.types.canonical(referee));
+                if !self.ast.types.is_function(r_un) {
+                    ref_temp_overload = Some((e, r_un));
+                }
+            }
             x
         } else {
             e
         };
         match conv::implicit_convert(self, e, pty, ConvCtx::Argument) {
-            Ok(x) => x,
+            Ok(x) => {
+                if let Some((orig, r_un)) = ref_temp_overload {
+                    self.holding_pending_uses(|s| {
+                        let _ = s.address_match(orig, r_un);
+                    });
+                }
+                x
+            }
             Err(err) => {
                 let d = err.diag_at(self, ploc).with_note(note);
                 self.emit(d);
                 let loc = self.ast.exprs.get(e).loc();
                 self.recover(pty, &[e], loc)
             }
+        }
+    }
+
+    /// Attaches selection attempts raised during parameter default-argument
+    /// completion or copy-initialization to an emitted UDC row, else to the
+    /// parameter's declared type place (`decl_type_place`), else to an
+    /// on-demand `TokenLessRole::DeclInit` row at `ploc`.
+    pub(crate) fn finish_param_default_attempts(
+        &mut self,
+        decl: Option<DeclId>,
+        ploc: Loc,
+        param_place: Option<crate::performer::Performer>,
+        udc: Option<crate::performer::Performer>,
+        attempts: crate::written_keys::AttemptBuf,
+    ) {
+        if attempts.is_empty() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if let Some(place) = udc.or(param_place) {
+            self.attach_selection_attempts_held(place, attempts);
+        } else {
+            self.finish_decl_init_attempts(decl, ploc, attempts);
         }
     }
 
@@ -7470,7 +7568,7 @@ impl Sema<'_, '_> {
                     && matches!(self.written_exc_spec(pty), ExcSpec::Deferred(_))
                     && self.special.cmp.default_loc.contains_key(&self.ast.first(p))
                 {
-                    let _ = self.resolve_cmp_exc(self.ast.first(p));
+                    let _ = self.resolve_cmp_exc(self.ast.first(p), true);
                     pty = self.declared_fn_type(p).unwrap_or(QualType::ERROR);
                 }
                 // A GNU `noreturn` function type (spec/types.md §5.4) is
@@ -9958,6 +10056,13 @@ impl Sema<'_, '_> {
         {
             init = Initializer::Expr(self.complete_expr_array_bound(e));
         }
+        let decl_perf = self.decl_type_performer(v);
+        let fallback_place = decl_perf.is_placed().then_some(decl_perf);
+        let pushed_place = self.push_selection_place(fallback_place);
+        let collecting_decl_init = fallback_place.is_none()
+            && !self.has_local_attempt_sink()
+            && !self.has_open_declared_performer()
+            && self.push_attempt_collector();
         let deduces = self.ast.modules.active
             && self.ast.decls.get(v).ty().is_some_and(|t| self.contains_undeduced_auto(t));
         self.act_on_init_inner(v, init);
@@ -9983,6 +10088,12 @@ impl Sema<'_, '_> {
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.complete_decomposition(v);
         }
+        if collecting_decl_init {
+            let attempts = self.pop_attempt_collector();
+            let loc = self.ast.decls.get(v).loc();
+            self.finish_decl_init_attempts(Some(v), loc, attempts);
+        }
+        self.pop_selection_place(pushed_place);
     }
 
     /// Checks the expressions of an initializer that will not initialize
@@ -11032,6 +11143,17 @@ impl Sema<'_, '_> {
 
     /// A variable declared without an initializer ([dcl.init]/7).
     pub fn act_on_uninit(&mut self, v: DeclId) {
+        let var_place = self.decl_type_performer(v);
+        let pushed = if var_place.is_placed() || !self.has_open_declared_performer() {
+            self.push_selection_place(Some(var_place))
+        } else {
+            false
+        };
+        self.act_on_uninit_checked(v);
+        self.pop_selection_place(pushed);
+    }
+
+    fn act_on_uninit_checked(&mut self, v: DeclId) {
         // A non-defining redeclaration of an already-initialized explicit
         // specialization reuses the existing `DeclId` (WP-3892): do not
         // default-initialize or re-check it.
@@ -11817,13 +11939,16 @@ impl Sema<'_, '_> {
         // is complete ([dcl.fct.def.general]/2), checked before the
         // parameters. `auto f() -> struct S {}` names `S` without defining
         // it, so its body meets an incomplete type.
+        let ret_place = self.decl_type_performer(f);
         if !self.ast.decls.get(f).has(DeclFlags::INVALID)
             && !self.ast.types.is_dependent(ret)
             && !self.ast.types.is_void(ret)
             && !self.ast.types.is_reference(ret)
             && !self.is_error_type(ret)
             && !self.is_undeduced_auto(ret)
-            && !self.require_complete(ret, self.ast.decls.get(f).loc())
+            && !self.with_selection_place(Some(ret_place), |s| {
+                s.require_complete(ret, s.ast.decls.get(f).loc())
+            })
         {
             let loc = self.ast.decls.get(f).loc();
             let msg = self.diag(DiagId::sema_func_def_incomplete_result, loc).arg(self.ty_arg(ret));
@@ -11867,11 +11992,15 @@ impl Sema<'_, '_> {
             }
             // clang `CheckParmsForFunctionDef`: a parameter whose class
             // template specialization fails to instantiate is invalid.
-            if self.invalid_by_failed_spec(p, pty, self.ast.decls.get(p).loc()) {
+            let param_place = self.decl_type_performer(p);
+            if self.with_selection_place(Some(param_place), |s| {
+                s.invalid_by_failed_spec(p, pty, s.ast.decls.get(p).loc())
+            }) {
                 continue;
             }
-            if !self.require_complete(pty, self.ast.decls.get(p).loc())
-                && !self.ast.types.is_reference(pty)
+            if !self.with_selection_place(Some(param_place), |s| {
+                s.require_complete(pty, s.ast.decls.get(p).loc())
+            }) && !self.ast.types.is_reference(pty)
                 && !self.is_error_type(pty)
             {
                 let msg = self
@@ -11879,7 +12008,7 @@ impl Sema<'_, '_> {
                     .arg(self.ty_arg(pty));
                 self.emit(self.incomplete_note(msg, pty));
             }
-            self.mark_callee_destroyed_param(p, pty);
+            self.with_selection_place(Some(param_place), |s| s.mark_callee_destroyed_param(p, pty));
         }
         self.check_abstract_signature(f);
         self.begin_function_body(f, ret);
@@ -11968,6 +12097,7 @@ impl Sema<'_, '_> {
             .lexical_ctx(f)
             .or_else(|| self.ast.decls.get(f).ctx())
             .unwrap_or(self.ast.tu);
+        self.clear_local_expr_places_if_idle();
     }
 }
 
@@ -12632,7 +12762,17 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc, None)
+        self.act_on_tag_impl(
+            keyword,
+            name,
+            qualifier,
+            None,
+            use_,
+            scoped,
+            fixed,
+            loc,
+            TagRefMode::Normal,
+        )
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -12656,12 +12796,19 @@ impl Sema<'_, '_> {
         {
             let standalone =
                 use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
+            let is_explicit_inst = use_ == TagUse::Declaration
+                && self.at_explicit_head()
+                && self.has_explicit_inst_head();
+            if !is_explicit_inst
+                && let Some((_, at)) = name
+                && self.nns_starts_with_decltype(q.nns)
+            {
+                self.error(DiagId::sema_decltype_in_declarator, at);
+            }
             let template =
                 (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
                     .then_some(DeclKind::ClassTemplate);
-            if !(use_ == TagUse::Declaration
-                && self.at_explicit_head()
-                && self.has_explicit_inst_head())
+            if !is_explicit_inst
                 && let Some((n, at)) = name
                 && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
             {
@@ -12689,7 +12836,7 @@ impl Sema<'_, '_> {
             scoped,
             fixed,
             loc,
-            None,
+            TagRefMode::Normal,
         ))
     }
 
@@ -12708,7 +12855,7 @@ impl Sema<'_, '_> {
         scoped: u32,
         fixed: Option<QualType>,
         loc: Loc,
-        friend_via: Option<&mut Option<DeclId>>,
+        ref_mode: TagRefMode<'_>,
     ) -> DeclId {
         if use_ == TagUse::Declaration
             && let Some((_, nloc)) = name
@@ -12719,9 +12866,18 @@ impl Sema<'_, '_> {
             // elaborated-type-specifier ([temp.explicit]/3); it must be a
             // member class of a class template specialization (clang's
             // `ActOnExplicitInstantiation` for a tag, through `ActOnTag` as
-            // a reference).
-            let p =
-                self.act_on_tag(keyword, name, qualifier, TagUse::Reference, scoped, fixed, loc);
+            // a reference, without deprecation diagnostics).
+            let p = self.act_on_tag_impl(
+                keyword,
+                name,
+                qualifier,
+                None,
+                TagUse::Reference,
+                scoped,
+                fixed,
+                loc,
+                TagRefMode::ExplicitInst,
+            );
             if let Some(inst) = self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc) {
                 return inst;
             }
@@ -12738,6 +12894,12 @@ impl Sema<'_, '_> {
         }
         let extraneous_head = self.extraneous_tag_head.take().map(|d| self.emit(d)).is_some();
         let nested = std::mem::take(&mut self.nested_tag);
+        let is_friend_ref = matches!(ref_mode, TagRefMode::Friend(_));
+        let is_explicit_inst_ref = matches!(ref_mode, TagRefMode::ExplicitInst);
+        let friend_via = match ref_mode {
+            TagRefMode::Friend(via) => Some(via),
+            TagRefMode::Normal | TagRefMode::ExplicitInst => None,
+        };
         if use_ == TagUse::Friend {
             return self.act_on_friend_tag(keyword, name, qualifier, scoped, fixed, loc);
         }
@@ -12904,7 +13066,18 @@ impl Sema<'_, '_> {
                     // (Not marked referenced: clang `ActOnTag` marks no
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
-                    self.diagnose_type_name_use(p, nloc);
+                    // In clang < 22 (and for `TUK_Friend` in all versions),
+                    // elaborated-type-specifier tag lookup resolves
+                    // injected-class-names (own, enclosing, inherited, or
+                    // class-qualified) to the attribute-less implicit record
+                    // and emits no availability diagnostic; clang 22 diagnoses
+                    // non-friend tag references on the class itself. Explicit
+                    // instantiation tag lookup emits no availability warning.
+                    if !is_explicit_inst_ref {
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
+                    }
                     return p;
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {
@@ -13355,7 +13528,7 @@ impl Sema<'_, '_> {
                 scoped,
                 fixed,
                 loc,
-                Some(&mut via),
+                TagRefMode::Friend(&mut via),
             );
             if qualifier.is_some() && !self.is_invalid_decl(d) {
                 self.prepare_friend_tag_binding(Qualified, Some(d), via, false);
@@ -13384,6 +13557,10 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                if !ambiguous {
+                    let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
+                }
                 let via = self.ast.shadow_using(raw);
                 self.prepare_friend_tag_binding(
                     rule,
@@ -13394,6 +13571,9 @@ impl Sema<'_, '_> {
                 return p;
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
+            if !ambiguous {
+                self.diagnose_type_name_use(p, nloc, false);
+            }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
@@ -13877,8 +14057,24 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// `{` of a class definition: the class becomes the current context.
+    /// The head of a class definition (before its base clause): the class
+    /// becomes the current context, and its declaration extent opens
+    /// (spec/ast.md §18.14.11, WP-5055 addendum A1).
     pub fn act_on_start_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+        let extent = self.begin_class_extent(r);
+        if let Some(b) = self.classes.last_mut() {
+            b.decl_extent = extent;
+        }
+    }
+
+    /// The start of a synthesized or reflection-defined class (no head is
+    /// parsed): its extent opens at its `}`, as for a closure type.
+    pub(crate) fn start_synthesized_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+    }
+
+    fn start_record_definition(&mut self, r: DeclId) {
         // clang's `AddAlignmentAttributesForRecord`: the `#pragma pack`
         // value in effect where the definition begins.
         let pack = self.ambient().pack.current.max_field_align();
@@ -14071,7 +14267,14 @@ impl Sema<'_, '_> {
         let bits = self.virtual_class_bits(r, bits);
         // Special members (spec/sema-class.md §4.1, §4.2, §4.4), after
         // selecting the destructor among prospective ones (sema-class.md §4.7.1)
-        // and the eligible other special members (§4.7.2).
+        // and the eligible other special members (§4.7.2). A class no
+        // instantiation extent is open for reads them in its declaration
+        // extent, open from its head, or from here for a class with no
+        // start hook (spec/ast.md §18.14.11, WP-5033 r2, WP-5055 A1).
+        let completion = match build.as_mut().and_then(|b| b.decl_extent.take()) {
+            Some(me) => Some(me),
+            None => self.begin_class_extent(r),
+        };
         self.select_destructor(r);
         self.select_eligible_special_members(r);
         let bits = self.special_member_bits(r, bits);
@@ -14101,6 +14304,7 @@ impl Sema<'_, '_> {
         self.check_alignas_underalignment(r, &own);
         self.hide_inherited_ctors(r);
         self.check_pending_defaulted(r);
+        self.end_class_extent(completion, r);
         self.act_on_complete_virtual(r);
         self.note_pattern_member_spec_defined(r);
         self.note_template_spec_defined(r);
@@ -19808,12 +20012,19 @@ impl Sema<'_, '_> {
                 }
                 // [dcl.align]/3: as `alignas(alignof(type-id))`, so the
                 // type is complete (clang `CheckAlignasTypeArgument`).
-                self.check_trait_operand_named(
-                    kiln_ast::expr::TraitKind::AlignOf,
-                    "alignas",
-                    t,
-                    begin,
-                    None,
+                self.with_selection_place(
+                    Some(crate::performer::Performer::unswept(
+                        crate::performer::SiteKind::TypeHead,
+                    )),
+                    |s| {
+                        s.check_trait_operand_named(
+                            kiln_ast::expr::TraitKind::AlignOf,
+                            "alignas",
+                            t,
+                            begin,
+                            None,
+                        )
+                    },
                 )
                 .then_some(arg)
             }
@@ -19933,8 +20144,11 @@ impl Sema<'_, '_> {
             // before (WP-2830).
             attrs.retain(|&a| self.ast.attrs.get(a).kind != AttrKind::ALIGNED);
         }
-        if !attrs.is_empty() {
-            let _ = self.builder().attach_attrs(d, &attrs);
+        if !attrs.is_empty()
+            && self.builder().attach_attrs(d, &attrs).is_err()
+            && self.ast.attrs.of_decl(d) == kiln_ast::ids::ListId::EMPTY
+        {
+            self.builder().append_attrs(d, &attrs);
         }
     }
 

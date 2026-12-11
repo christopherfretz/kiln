@@ -41,7 +41,8 @@ impl Sema<'_, '_> {
         if let Some(x) = reused {
             return x;
         }
-        if let Some(e) = a.expr
+        if a.ty != QualType::OVERLOAD
+            && let Some(e) = a.expr
             && self.mismatched_template_id(e, p).is_none()
         {
             self.rerun_template_id_resolution(e, p);
@@ -65,6 +66,11 @@ impl Sema<'_, '_> {
     ) {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("add_candidate");
+        // A lazily formed member whose declaration extent missed charges
+        // the reader on reuse (spec/ast.md §18.14.11, WP-5033 M3); G2
+        // (WP-5055): a candidate's classes are read.
+        self.probe_member_extent(f);
+        self.note_function_read(f);
         if set.exclude.is_some_and(|x| x == self.ast.first(f)) || self.is_deleted_defaulted_move(f)
         {
             return;
@@ -75,7 +81,7 @@ impl Sema<'_, '_> {
             return;
         }
         self.ovl.stats.candidates += 1;
-        let mut cand = Candidate::new(f, found, kind);
+        let mut cand = self.new_candidate(f, found, kind);
         let mut params = std::mem::take(&mut set.params);
         let variadic = self.fn_param_types(f, &mut params);
         // The object argument initializes the first parameter: an explicit

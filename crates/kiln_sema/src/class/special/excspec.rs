@@ -28,7 +28,7 @@ impl Sema<'_, '_> {
     /// member's pattern is instantiated, with `at` as its point of
     /// instantiation.
     pub(crate) fn resolve_exception_spec(&mut self, f: DeclId, at: Loc) {
-        let _ = self.resolve_exc(f, 0, at);
+        let _ = self.resolve_exc_inner(f, 0, at, false);
     }
 
     /// Whether `f` is non-throwing when that is known without resolving
@@ -46,12 +46,36 @@ impl Sema<'_, '_> {
     /// Whether `f` is non-throwing, resolving its exception specification
     /// first (at `at`) if needed.
     pub(crate) fn resolve_nothrow(&mut self, f: DeclId, at: Loc) -> bool {
-        self.resolve_exc(f, 0, at)
+        self.resolve_exc_inner(f, 0, at, true)
     }
 
     /// Whether `f` is non-throwing, resolving it first if deferred.
     fn resolve_exc(&mut self, f: DeclId, depth: usize, at: Loc) -> bool {
+        self.resolve_exc_inner(f, depth, at, true)
+    }
+
+    fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
+        // Keys off, nothing observes the reach: skip the pattern walk of
+        // `ctor_dtor_has_written_exc_spec` (keys-off hygiene, WP-5026).
+        let unobservable_implicit_ctor_dtor = self.ast.written_refs.subst_keys_on()
+            && !observed
+            && matches!(
+                self.kind_of(first),
+                kiln_ast::decl::DeclKind::CXXConstructor | kiln_ast::decl::DeclKind::CXXDestructor
+            )
+            && !self.uninstantiated_exc.contains_key(&first)
+            && !self.ctor_dtor_has_written_exc_spec(first);
+        // A deferred specification computed here is read through its lazy
+        // member extent (spec/ast.md §18.14.11, WP-5033 M3); any other is
+        // reached as an on-demand part.
+        let computes_here = !self.uninstantiated_exc.contains_key(&first)
+            && matches!(self.exc_of(first), ExcSpec::Deferred(_))
+            && depth <= MAX_DEPTH
+            && !self.unparsed_exc.contains(&first);
+        if !unobservable_implicit_ctor_dtor && !computes_here {
+            self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
+        }
         if self.uninstantiated_exc.contains_key(&first) {
             self.instantiate_exception_spec(first, at);
         } else if self.eval_replay.is_some() {
@@ -72,7 +96,7 @@ impl Sema<'_, '_> {
             // comparison's definition is located where it is defaulted, so
             // a reach replays it in the reach's context).
             let unit = self.sess_unit_begin_frameless();
-            let nothrow = self.resolve_cmp_exc(first);
+            let nothrow = self.resolve_cmp_exc(first, !unobservable_implicit_ctor_dtor);
             self.sess_window_end(crate::session::Key::Exc(first), unit);
             return nothrow;
         }
@@ -84,17 +108,23 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
+        let bail = |s: &mut Self| {
+            if !unobservable_implicit_ctor_dtor {
+                s.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
+            }
+            false
+        };
         let k = if inherited.is_empty() {
-            let Some(k) = self.special_kind_of(first) else { return false };
+            let Some(k) = self.special_kind_of(first) else { return bail(self) };
             k
         } else {
             SpecialKind::DefaultCtor
         };
-        let Some(ctx) = self.ast.decls.get(first).ctx() else { return false };
+        let Some(ctx) = self.ast.decls.get(first).ctx() else { return bail(self) };
         let class = self.class_def(ctx);
         let cflags = self.ast.decls.get(class).flags();
         if cflags.contains(DeclFlags::INVALID) || cflags.contains(DeclFlags::DEPENDENT_CTX) {
-            return false;
+            return bail(self);
         }
         // clang `EvaluateImplicitExceptionSpec`: under an
         // exception-specification context at the use (a nested one at the
@@ -109,7 +139,12 @@ impl Sema<'_, '_> {
         // In an evaluation session's run: a unit of its own, under its
         // exception-specification context (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin_synth();
+        // The computation is a lazy member extent (WP-5033 M3): it records
+        // a miss of every part it reads, and charges the holder below only
+        // when this read is observable.
+        let me = self.begin_member_extent(first, !unobservable_implicit_ctor_dtor);
         let nothrow = self.implicit_nothrow(first, class, k, &inherited, depth);
+        self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         self.sess_window_end(crate::session::Key::Exc(first), unit);
         if self.synth_noted.get() == self.synth.len() {
             self.synth_noted.set(0);
@@ -283,7 +318,10 @@ impl Sema<'_, '_> {
                 continue;
             }
             let rhs = if const_arg { Quals::CONST } else { Quals::NONE };
-            if !self.visit_exc_subobject(bc, k, rhs, Quals::NONE, at, visit) {
+            let bplace = self.base_type_performer(class, bc);
+            if !self.with_selection_place(bplace, |s| {
+                s.visit_exc_subobject(bc, k, rhs, Quals::NONE, at, visit)
+            }) {
                 return false;
             }
         }
@@ -305,9 +343,11 @@ impl Sema<'_, '_> {
             }
             if k == K::DefaultCtor && self.field_has_nsdmi(fld) {
                 let init = self.ast.decls.field(fld).and_then(|x| x.init);
-                if init.is_none() {
-                    continue;
-                }
+                let Some(init_e) = init else { continue };
+                // The initializer and the specifications `can_throw` reads
+                // are parts of this computation (WP-5033 M3).
+                self.reach_part(crate::written_keys::OnDemandPart::DefaultMemberInit, fld);
+                self.trait_operation_walk(init_e, true);
                 if init.is_some_and(|e| self.can_throw(e)) && !visit(self, Callee::ThrowingInit) {
                     return false;
                 }
@@ -326,7 +366,9 @@ impl Sema<'_, '_> {
                 _ => quals,
             };
             let lhs = if k.is_assign() { quals } else { Quals::NONE };
-            if !self.visit_exc_subobject(rec, k, rhs, lhs, at, visit) {
+            if !self.with_field_selection_place(fld, |s| {
+                s.visit_exc_subobject(rec, k, rhs, lhs, at, visit)
+            }) {
                 return false;
             }
         }

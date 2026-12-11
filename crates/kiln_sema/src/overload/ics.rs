@@ -13,7 +13,7 @@ use kiln_source::Loc;
 
 use super::{CandidateFailure, CandidateKind, OvlOutcome, SetKind};
 use crate::Sema;
-use crate::conv::bases::{complete_class, is_derived_from, same_class};
+use crate::conv::bases::{is_derived_from, same_class};
 use crate::conv::{
     self, ConvCtx, IcsCompare, ListArray, RefBinding, SecondStep, StandardConversion, ThirdStep,
     compare_standard_conversions, function_ref_compatible, similar_ref_relation,
@@ -319,6 +319,13 @@ impl Sema<'_, '_> {
         let _t = crate::templ::deduce_stats::timer("try_implicit_conversion");
         self.ovl.stats.ics += 1;
         if let Some(i) = a.list {
+            // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types
+            // of a braced-list conversion are read. Any other conversion
+            // reads them where it enumerates user-defined conversions
+            // (`build_conversion_set`); a standard conversion reads a class
+            // only through a completion request or a base query.
+            self.note_type_read(a.ty);
+            self.note_type_read(to);
             return self.list_ics_at(i, to, opts);
         }
         let mut to = to;
@@ -353,7 +360,12 @@ impl Sema<'_, '_> {
                 if same_class(self, f, t) {
                     return Ics::Standard(StandardConversion::identity(a.ty, to, RefBinding::NONE));
                 }
-                if complete_class(self, f).is_some() && is_derived_from(self, f, t) {
+                // [over.best.ics]/6: a derived class converts by a
+                // derived-to-base Conversion, which needs the class
+                // instantiated ([temp.inst]/2; clang `IsDerivedFrom` at the
+                // argument), whatever was instantiated before.
+                let at = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+                if self.derived_from_at(a.ty, to, at) {
                     return Ics::Standard(derived_to_base(a.ty, to, RefBinding::NONE));
                 }
             }
@@ -369,8 +381,18 @@ impl Sema<'_, '_> {
             return self.user_conversion(a, to, SetKind::ConvToNonClass, opts);
         }
         let npc = a.npc || a.expr.is_some_and(|e| conv::cxx98_zero_constant(self, e, to));
-        match standard_conversion_from(self, a.ty, a.vk, npc, a.bit_field, to, ConvCtx::Argument)
-            .or_else(|| a.expr.and_then(|e| conv::deprecated_string_conversion(self, e, to)))
+        let at = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+        match standard_conversion_from(
+            self,
+            a.ty,
+            a.vk,
+            npc,
+            a.bit_field,
+            to,
+            ConvCtx::Argument,
+            at,
+        )
+        .or_else(|| a.expr.and_then(|e| conv::deprecated_string_conversion(self, e, to)))
         {
             Some(s) => Ics::Standard(s),
             None => Ics::bad(BadKind::NoConversion, a.ty, to),
@@ -428,25 +450,16 @@ impl Sema<'_, '_> {
 
     /// Reference-relatedness of `t1` (the referee) and `t2`, both
     /// canonical and unqualified ([dcl.init.ref]/4): `(related,
-    /// derived)`. A class template specialization `t2` is instantiated
-    /// first (clang `CompareReferenceRelationship`'s `isCompleteType`).
-    pub(crate) fn ref_related(&mut self, t1: QualType, t2: QualType) -> (bool, bool) {
+    /// derived)`. A class template specialization `t2` is instantiated at
+    /// `loc` first and a class still being defined is related to no base
+    /// (clang `CompareReferenceRelationship`: [`Sema::complete_derived`]).
+    pub(crate) fn ref_related(&mut self, t1: QualType, t2: QualType, loc: Loc) -> (bool, bool) {
         if t1 == t2 || self.unknown_bound_of(t1, t2) {
             return (true, false);
         }
-        if let (Some(d), Some(b)) = (self.ast.types.as_record(t2), self.ast.types.as_record(t1))
-            && !same_class(self, d, b)
-        {
-            let _ = self.require_complete_silent(t2, Loc::INVALID);
-        }
-        let t = &self.ast.types;
-        match (t.as_record(t2), t.as_record(t1)) {
+        match (self.ast.types.as_record(t2), self.ast.types.as_record(t1)) {
             (Some(d), Some(b)) if same_class(self, d, b) => (true, false),
-            (Some(d), Some(b))
-                if complete_class(self, d).is_some() && is_derived_from(self, d, b) =>
-            {
-                (true, true)
-            }
+            (Some(_), Some(_)) if self.complete_derived(t2, t1, loc) => (true, true),
             _ => (false, false),
         }
     }
@@ -495,7 +508,8 @@ impl Sema<'_, '_> {
         let is_fn = types.is_function(u1);
         let class_src = types.as_record(u2).is_some();
         let class_or_array = class_src || types.is_array(u2);
-        let (mut related, derived) = self.ref_related(u1, u2);
+        let at = a.expr.map_or(Loc::INVALID, |e| self.begin_loc(e));
+        let (mut related, derived) = self.ref_related(u1, u2, at);
         // A function lvalue binds a reference to the same function type
         // without `noexcept` directly, as an identity ([dcl.init.ref]/4,
         // [over.ics.ref]/1): it ranks like the exact match, so
@@ -670,6 +684,8 @@ impl Sema<'_, '_> {
     /// ([over.match.funcs.general]/4; clang's `ActingContext`).
     pub(crate) fn object_ics_found(&mut self, o: &ArgInfo, m: DeclId, found: DeclId) -> Ics {
         self.ovl.stats.ics += 1;
+        // G1 (WP-5055): the object type is read.
+        self.note_type_read(o.ty);
         if self.ics_is_error(o.ty) {
             return super::ignored_object(o.ty);
         }
@@ -686,6 +702,11 @@ impl Sema<'_, '_> {
         let Some(or) = self.ast.types.as_record(o.ty) else {
             return Ics::bad(BadKind::NoConversion, o.ty, param);
         };
+        // A class currently being defined (`DefinitionBits::BEING_DEFINED`)
+        // already has its base-clause attached (`defined_class` in
+        // `is_derived_from`), so a member call in a trailing return type,
+        // `noexcept`-specifier, or NSDMI converts the implicit object argument
+        // to a base class (clang `TryObjectArgumentInitialization`; WP-4814).
         let derived = if same_class(self, or, cls) {
             false
         } else if is_derived_from(self, or, cls) {
@@ -796,7 +817,8 @@ impl Sema<'_, '_> {
         }
         let a = self.arg_info(*e);
         let (u1, u2) = (self.unqualified_canonical(r), self.unqualified_canonical(a.ty));
-        self.ref_related(u1, u2).0.then_some(a)
+        let at = self.begin_loc(*e);
+        self.ref_related(u1, u2, at).0.then_some(a)
     }
 
     /// [over.ics.list]/9: the ICS of braced-init-list `l` to the
@@ -958,18 +980,30 @@ impl Sema<'_, '_> {
     }
 
     /// `l`'s only element, if it is an expression of class `c` or a
-    /// class derived from it ([over.ics.list]/3).
+    /// class derived from it ([over.ics.list]/3). Derivation is tested
+    /// at the list's `{` (clang `TryListConversion`'s `IsDerivedFrom`),
+    /// instantiating the element's class ([`Self::derived_from_at`]).
     fn single_elem_of_class(&mut self, l: &InitList, c: DeclId) -> Option<ExprId> {
         let [InitItem { value: InitValue::Expr(e), designator }] = l.items.as_slice() else {
             return None;
         };
+        if !designator.is_empty() {
+            return None;
+        }
         let ty = self.ety(*e);
-        let of_class = designator.is_empty()
-            && self.ast.types.as_record(ty).is_some_and(|f| {
-                same_class(self, f, c)
-                    || (complete_class(self, f).is_some() && is_derived_from(self, f, c))
-            });
-        of_class.then_some(*e)
+        let f = self.ast.types.as_record(ty)?;
+        if same_class(self, f, c) {
+            return Some(*e);
+        }
+        let cty = self.class_type(c);
+        // clang 22 tests a non-aggregate target at the element (CWG2137),
+        // an aggregate and every class before at the `{`.
+        let at = if self.clang_compat >= 22 && !self.is_aggregate(cty) {
+            self.begin_loc(*e)
+        } else {
+            l.lbrace
+        };
+        self.derived_from_at(ty, cty, at).then_some(*e)
     }
 
     /// The worst conversion of the elements of `l` to `elem`
@@ -1054,6 +1088,8 @@ impl Sema<'_, '_> {
             return Some(vec![(elem, None); n]);
         }
         let r = self.ast.types.as_record(to)?;
+        // G7 (spec/ast.md §18.14.11, WP-5055): the aggregate class is read.
+        self.note_class_read(r);
         if !self.require_complete_silent(to, Loc::INVALID) {
             return None;
         }
@@ -1295,7 +1331,7 @@ impl Sema<'_, '_> {
                 return true;
             }
             self.ovl.stats.candidates += 1;
-            let mut c = super::Candidate::new(pattern, fd, CandidateKind::Ctor);
+            let mut c = self.new_candidate(pattern, fd, CandidateKind::Ctor);
             let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
             c.ics = start..start;
             c.template = Some(ft);
@@ -1667,6 +1703,12 @@ impl Sema<'_, '_> {
     ) {
         set.args.push(*a);
         set.target = to;
+        // G1 (spec/ast.md §18.14.11, WP-5055 addendum N2): both types of a
+        // conversion whose user-defined conversions are enumerated (the
+        // converting constructors of the target, the conversion functions
+        // of the source) are read.
+        self.note_type_read(a.ty);
+        self.note_type_read(to);
         if let Some(t) = self.ast.types.as_record(to)
             && self.require_complete_silent(to, Loc::INVALID)
         {
@@ -1921,6 +1963,8 @@ impl Sema<'_, '_> {
     /// C++23; clang `TryObjectArgumentInitialization`), else the implicit
     /// object parameter's binding.
     pub(crate) fn conv_object_ics(&mut self, a: &ArgInfo, f: DeclId) -> Ics {
+        // G1 (WP-5055): the object type is read.
+        self.note_type_read(a.ty);
         if let Some(p) = self.explicit_object_param_type(f) {
             return self.try_implicit_conversion(a, p, IcsOptions::SUPPRESS_UDC);
         }
@@ -1946,14 +1990,20 @@ impl Sema<'_, '_> {
     /// Conversion rank, through a constructor). Such a candidate is not
     /// viable whatever its result type (clang `AddConversionCandidate`,
     /// `ovl_fail_trivial_conversion`), so it never competes with the copy
-    /// or move constructor and is never called.
-    fn is_trivial_class_conversion(&mut self, from: QualType, to: QualType) -> bool {
+    /// or move constructor and is never called. As for the result
+    /// ([`Self::add_conversion_candidate`]), a class template
+    /// specialization `from` is instantiated first ([temp.inst]/2; clang's
+    /// `IsDerivedFrom` at the set's location). An invalid `from` keeps
+    /// counting as derived here: clang never reaches this check for one
+    /// (its initialization from an invalid class fails quietly earlier),
+    /// and letting its conversion functions compete would add errors.
+    fn is_trivial_class_conversion(&mut self, from: QualType, to: QualType, loc: Loc) -> bool {
         let (Some(fr), Some(tr)) = (self.ast.types.as_record(from), self.ast.types.as_record(to))
         else {
             return false;
         };
         same_class(self, fr, tr)
-            || complete_class(self, fr).is_some() && is_derived_from(self, fr, tr)
+            || self.require_complete_silent(from, loc) && is_derived_from(self, fr, tr)
     }
 
     /// Adds conversion function `f` (found as `found`) for converting the
@@ -1967,6 +2017,11 @@ impl Sema<'_, '_> {
         to: QualType,
         opts: IcsOptions,
     ) {
+        // G2 (spec/ast.md §18.14.11, WP-5055): a candidate's classes are
+        // read; a lazily formed member whose declaration extent missed
+        // charges the reader on reuse (WP-5033 M3).
+        self.note_function_read(f);
+        self.probe_member_extent(f);
         if self.kind_of(f) == DeclKind::FunctionTemplate {
             self.add_conversion_template_candidate(set, f, found, to, opts);
             return;
@@ -1981,7 +2036,7 @@ impl Sema<'_, '_> {
         self.ovl.stats.candidates += 1;
         let a = set.args[0];
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
-        let mut cand = super::Candidate::new(f, found, CandidateKind::ConvFn);
+        let mut cand = self.new_candidate(f, found, CandidateKind::ConvFn);
         let obj = self.conv_object_ics(&a, f);
         set.ics.push(obj);
         cand.ics = start..start + 1;
@@ -2004,7 +2059,7 @@ impl Sema<'_, '_> {
         // view's iterator constructor, whose satisfaction would depend on
         // the view being a range (libstdc++ `cache_latest_view`).
         if explicit
-            && !self.allowable_explicit_conversion(ret, to)
+            && !self.allowable_explicit_conversion(ret, to, set.loc)
             && (!matches!(set.kind, SetKind::ConvToRef { .. })
                 || opts.contains(IcsOptions::ALLOW_EXPLICIT)
                 || self.ast.templates.trailing_requires.get(f).is_some())
@@ -2023,7 +2078,7 @@ impl Sema<'_, '_> {
         if explicit && !opts.contains(IcsOptions::ALLOW_EXPLICIT) {
             return set.push_non_viable(cand, CandidateFailure::Explicit);
         }
-        if self.is_trivial_class_conversion(a.ty, to) {
+        if self.is_trivial_class_conversion(a.ty, to, set.loc) {
             return set.push_non_viable(cand, CandidateFailure::TrivialConversion);
         }
         // The call's result: a glvalue of the referenced type or a
@@ -2057,9 +2112,21 @@ impl Sema<'_, '_> {
                 else {
                     return set.push_non_viable(cand, CandidateFailure::BadFinalConversion);
                 };
-                if same_class(self, rr, tr) {
+                // A class prvalue result must be complete: a class
+                // template specialization is instantiated at the
+                // initializer, and a class still being defined is not
+                // viable (clang `AddConversionCandidate`'s
+                // `isCompleteType(From->getBeginLoc(), ConversionType)`).
+                // Whether it is derived from the target then depends on
+                // its completeness too ([temp.inst]/2, clang
+                // `IsDerivedFrom` at the same place): a class whose
+                // instantiation failed is derived from nothing.
+                let at = a.expr.map_or(set.loc, |e| self.begin_loc(e));
+                if rvk == ValueCategory::PRValue && !self.require_complete_silent(rty, at) {
+                    None
+                } else if same_class(self, rr, tr) {
                     Some(StandardConversion::identity(rty, to, RefBinding::NONE))
-                } else if complete_class(self, rr).is_some() && is_derived_from(self, rr, tr) {
+                } else if self.derived_from_at(rty, to, at) {
                     Some(derived_to_base(rty, to, RefBinding::NONE))
                 } else {
                     None
@@ -2105,7 +2172,7 @@ impl Sema<'_, '_> {
             // candidate" (a reference binding skips it).
             if !matches!(set.kind, SetKind::ConvToRef { .. }) {
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, CandidateKind::ConvFn);
+                let mut c = self.new_candidate(pattern, found, CandidateKind::ConvFn);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);
@@ -2127,7 +2194,7 @@ impl Sema<'_, '_> {
             }
             Err(fail) => {
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, CandidateKind::ConvFn);
+                let mut c = self.new_candidate(pattern, found, CandidateKind::ConvFn);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);
@@ -2142,7 +2209,7 @@ impl Sema<'_, '_> {
     /// Whether an explicit conversion function returning `ret` may
     /// convert to `to`: the same type (references and cv dropped), or a
     /// qualification conversion of pointers ([over.match.conv]/1.2).
-    fn allowable_explicit_conversion(&mut self, ret: QualType, to: QualType) -> bool {
+    fn allowable_explicit_conversion(&mut self, ret: QualType, to: QualType, at: Loc) -> bool {
         let r = conv::strip_cv(self, self.non_reference(ret));
         let t = conv::strip_cv(self, self.non_reference(to));
         let (cr, ct) = (self.ast.types.canonical(r), self.ast.types.canonical(t));
@@ -2150,7 +2217,8 @@ impl Sema<'_, '_> {
             return true;
         }
         let a = ArgInfo::of_type(r, ValueCategory::PRValue);
-        match standard_conversion_from(self, a.ty, a.vk, false, None, t, ConvCtx::Initialization) {
+        let (ty, vk, init) = (a.ty, a.vk, ConvCtx::Initialization);
+        match standard_conversion_from(self, ty, vk, false, None, t, init, at) {
             Some(s) => s.second == SecondStep::Identity && s.first == conv::FirstStep::Identity,
             None => false,
         }

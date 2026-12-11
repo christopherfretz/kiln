@@ -1338,7 +1338,14 @@ the first lex in a skipped group and at a split `>>`).
     declaration and is in scope in the rest of the declarator
     (sema.md §4.3); a member's exception specification and trailing
     return type are bracketed by `act_on_start_this_scope` /
-    `act_on_end_this_scope`.
+    `act_on_end_this_scope`. For a lambda closure class,
+    `act_on_start_this_scope` pushes the enclosing class's `this` via
+    `closure_enclosing_this(..., false)` rather than the closure type
+    ([expr.prim.this]/2, [expr.prim.lambda.closure]/12; `Field` NSDMI
+    gets enclosing class `this` with no capture check, a function owner
+    gets `method_this_type`, and a static member function, static data
+    member initializer, default argument, or class-scope `static_assert`
+    pushes none; sema-lambda.md §4.2).
     An unnamed parameter (and an abstract `for`-range or condition
     declarator) is located where its name would be (`set_abstract_loc`,
     clang `ParseDirectDeclarator`): the first array bound, else the token
@@ -2287,6 +2294,29 @@ for `^^`, §5 for splices).
   declaration is kept, as clang keeps it. Tests:
   `expr.prim.id.qual/decltype-qualifier-*.cpp`,
   `written_refs/decltype-qualifier-friend.cpp`.
+
+  A tag specifier's nested-name-specifier (`parse_tag_qualifier`) likewise
+  accepts any computed-type-specifier leading `::` (`decltype_scope_end`,
+  WP-4917), including `decltype(e)::` in elaborated-type-specifiers and
+  explicit instantiations (`template struct decltype(a)::B<int>;`,
+  `extern template struct decltype(a)::B<long>;`,
+  `template struct decltype(a)::template B<int>;`,
+  `struct decltype(a)::B<int> x;`, `friend struct decltype(a)::B<int>;`),
+  skipping any remaining `::` components (`skip_nested_name_rest`) and a
+  trailing `template name<args>` after a failed qualifier, and reporting a
+  standalone tag qualifier error when a failed explicit instantiation drops
+  its `template` head. `at_qualified_enum` also recognizes
+  `decltype_scope_end`, so `[extern] template enum [class] decltype(o)::E;`
+  is diagnosed as `sema_enum_explicit_instantiation`. Sema allows a
+  `decltype`-headed nested-name-specifier on non-declarative tag uses
+  (explicit instantiations, elaborated-type-specifier references, and
+  friends) and diagnoses `sema_decltype_in_declarator` at the name on
+  declarative tag declarations, definitions, explicit specializations, and
+  partial specializations (`act_on_tag_qual`, `act_on_class_template_id_tag`,
+  [expr.prim.id.qual]/3). Tests:
+  `temp.explicit/decltype-qualifier-verify.cpp`,
+  `temp.explicit/decltype-qualifier-ir.cpp`,
+  `temp.explicit/decltype-qualifier-two-tu-run.cpp`.
 
   A declarative nested-name-specifier that starts with a splice
   ([expr.prim.id.qual]/3) is diagnosed by the parser, which then skips the

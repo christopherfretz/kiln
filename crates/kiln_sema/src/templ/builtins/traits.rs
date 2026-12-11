@@ -71,6 +71,19 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        self.act_type_trait_with_place(t, args, loc, rparen, None)
+    }
+
+    /// [`Self::act_type_trait`] with an explicit selection performer for a
+    /// type-headed operand (`None` emits an on-demand `TypeQuery` row).
+    pub fn act_type_trait_with_place(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+        performer: Option<crate::performer::Performer>,
+    ) -> ExprId {
         // clang 22 also deprecates `__is_trivially_relocatable` in favour
         // of the P2786 `__builtin_is_cpp_trivially_relocatable`, and
         // `__reference_binds_to_temporary` in favour of
@@ -89,7 +102,24 @@ impl Sema<'_, '_> {
             let d = self.diag(DiagId::sema_deprecated_builtin, loc).arg(t.spelling()).arg(rep);
             self.emit(d.per_instantiation());
         }
-        self.build_type_trait(t, args, loc, rparen)
+        if let Some(p) = performer {
+            return self.with_collected_selection_place(Some(p), |s| {
+                s.build_type_trait(t, args, loc, rparen)
+            });
+        }
+        let collecting = self.push_attempt_collector();
+        let res = self.build_type_trait(t, args, loc, rparen);
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                self.finish_token_less_site_attempts(
+                    loc,
+                    kiln_ast::written_refs::TokenLessRole::TypeQuery,
+                    attempts,
+                );
+            }
+        }
+        res
     }
 
     /// The arguments a non-dependent trait is evaluated on: canonical
@@ -152,7 +182,14 @@ impl Sema<'_, '_> {
         let Some(value) = value else {
             return self.recover(ty, &[], loc);
         };
-        self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen)
+        // The evaluation charged what it read (its read set, spec/ast.md
+        // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
+        // with the holder that received every event.
+        let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
+        if crate::written_keys::trait_reads_extents(t) {
+            self.stamp_trait_holder(e);
+        }
+        e
     }
 
     /// Evaluates the non-dependent trait `t` on `args` (written at `loc`
@@ -172,7 +209,32 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> Option<bool> {
+        let collecting = self.push_attempt_collector();
+        let expr_mark = self.ast.exprs.len();
+        // The read set (spec/ast.md §18.14.11, WP-5055 §3.2): the gates
+        // note every class the evaluation reads, starting with its
+        // operands; at the end each is linked and summarized.
+        let reads = if crate::written_keys::trait_reads_extents(t) {
+            self.begin_trait_reads()
+        } else {
+            None
+        };
+        if reads.is_some() {
+            for &(q, _) in args {
+                self.note_type_read(q);
+            }
+        }
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        if let Some(r) = reads {
+            self.end_trait_reads(r, loc);
+        }
+        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        if collecting {
+            self.drain_expr_attempts_since(expr_mark, &mut attempts);
+        }
+        if !attempts.is_empty() {
+            self.propagate_selection_attempts(attempts);
+        }
         if self.ast.decl_extents.is_on() {
             let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
             self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
@@ -286,6 +348,17 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        // [over.over]/1, [expr.ref]/7.3.2: reject unresolved overload
+        // sets, objectless members, bound member functions, and builtin
+        // functions as clang's `CheckPlaceholderExpr` does.
+        let e = self.resolve_single_overload_candidate(e);
+        if self.is_err_expr(e)
+            || self.reject_objectless_method(e)
+            || self.check_overload_use(e)
+            || self.check_builtin_fn_use(e)
+        {
+            return self.recover_err(&[e], loc);
+        }
         let n = self.ast.exprs.get(e);
         let value = if n.deps().contains(ExprDeps::TYPE) {
             false
@@ -531,12 +604,18 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let l = operand(s, a.0);
                 let r = operand(s, b.0);
                 let e = s.binary_operator(BinaryOp::Assign, l, r, None, loc);
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -598,6 +677,7 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let ops: Vec<ExprId> =
@@ -614,6 +694,11 @@ impl Sema<'_, '_> {
                 // for the nothrow form.
                 let e = if s.is_err_expr(e) { e } else { s.maybe_bind_temporary(e) };
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, check == InitCheck::Nothrow);
+                }
                 !s.is_err_expr(e) && s.init_check_holds(check, e)
             })
         });
@@ -757,11 +842,17 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let op = s.builder().opaque_value_of(fty, vc, from.1);
                 let e = s.perform_init(to.0, crate::init::Initializer::Expr(op), loc, false);
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, nothrow);
+                }
                 !(s.is_err_expr(e) || (nothrow && s.can_throw(e)))
             })
         });
@@ -823,6 +914,7 @@ impl Sema<'_, '_> {
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
         let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+            let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
                 let op = s.builder().opaque_value_of(fty, vc, from.1);
@@ -833,6 +925,11 @@ impl Sema<'_, '_> {
                 };
                 let e = s.perform_init(to.0, init, loc, false);
                 s.exit_unevaluated();
+                s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if !s.is_err_expr(e) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, false);
+                }
                 (!s.is_err_expr(e)).then(|| s.binds_temporary(e))
             })
         });
@@ -1303,7 +1400,13 @@ impl Sema<'_, '_> {
         let Some(p) = t.proto(ty) else { return false };
         match t.exc_spec(p) {
             ExcSpec::Deferred(_) => {}
-            e => return e.is_nothrow(),
+            e => {
+                // An observed read of the specification (spec/ast.md
+                // §18.14.11, WP-5033 M3/M4); a deferred one is read through
+                // the subobjects' destructors below.
+                self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, d);
+                return e.is_nothrow();
+            }
         }
         let def = self.class_def(r);
         let mut subs: Vec<QualType> =

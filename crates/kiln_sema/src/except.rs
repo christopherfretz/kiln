@@ -299,6 +299,12 @@ impl Sema<'_, '_> {
         t: QualType,
         at: Loc,
     ) -> Option<QualType> {
+        let place = (!self.has_open_declared_performer())
+            .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead));
+        self.with_selection_place(place, |s| s.check_specified_exception_type_inner(t, at))
+    }
+
+    fn check_specified_exception_type_inner(&mut self, t: QualType, at: Loc) -> Option<QualType> {
         let t = if self.ast.types.is_array(t) {
             conv::array_decayed(self, t)
         } else if self.ast.types.is_function(t) {
@@ -457,6 +463,11 @@ impl Sema<'_, '_> {
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
             let n = exprs.get(x);
+            if n.kind() == ExprKind::CXXBindTemporaryExpr {
+                // G10 (spec/ast.md §18.14.11, WP-5055 addendum §3): the
+                // temporary's class, whose destructor is looked up, is read.
+                self.note_type_read(n.ty());
+            }
             match n.kind() {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
@@ -569,6 +580,9 @@ impl Sema<'_, '_> {
         while let Some(el) = t.element(dt) {
             dt = el;
         }
+        // G10 (spec/ast.md §18.14.11, WP-5055 addendum §3): the deleted
+        // object's class is read.
+        self.note_type_read(dt);
         // A trivial destructor is implicit and non-throwing ([except.spec]/8)
         // whether or not its specification was resolved.
         t.as_record(dt)
@@ -1242,6 +1256,32 @@ impl Sema<'_, '_> {
     }
 
     fn build_throw(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
+        let collecting = self.push_attempt_collector();
+        let res = self.with_selection_place(None, |s| s.build_throw_inner(operand, loc));
+        if collecting {
+            let attempts = self.pop_attempt_collector();
+            if !attempts.is_empty() {
+                let udc = operand.and_then(|orig| {
+                    (self.ast.exprs.get(res).kind() == ExprKind::CXXThrowExpr).then(|| {
+                        let thrown = self.ast.exprs.throw_operand(res)?;
+                        self.udc_performer_of_expr(thrown, orig)
+                    })?
+                });
+                if let Some(udc) = udc {
+                    self.attach_selection_attempts_held(udc, attempts);
+                } else {
+                    self.finish_token_less_site_attempts(
+                        loc,
+                        kiln_ast::written_refs::TokenLessRole::ThrowInit,
+                        attempts,
+                    );
+                }
+            }
+        }
+        res
+    }
+
+    fn build_throw_inner(&mut self, operand: Option<ExprId>, loc: Loc) -> ExprId {
         let Some(e) = operand else {
             return self.builder().throw_expr(None, QualType::VOID, loc);
         };

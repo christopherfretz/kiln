@@ -154,7 +154,7 @@ impl Sema<'_, '_> {
         let tag = DeclName::ident(self.ast.symbols().intern(tag_name));
         self.ast.decls.set_name(r, tag);
         let saved = self.ctx;
-        self.act_on_start_record_definition(r);
+        self.start_synthesized_record_definition(r);
         for (name, ty) in fields.into_iter().filter(|f| !f.0.is_empty()) {
             let n = DeclName::ident(self.ast.symbols().intern(name));
             let f = self.builder().field(DeclHead::new(r, n, Loc::INVALID), ty, None, 0);
@@ -3515,7 +3515,11 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         let src = self.ety(e);
-        if !self.require_complete(src, loc) {
+        let src_ok = self.with_selection_place(
+            Some(crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead)),
+            |s| s.require_complete(src, loc),
+        );
+        if !src_ok {
             let msg = self.diag(DiagId::sema_incomplete_type_required, loc).arg(self.ty_arg(src));
             self.emit(self.incomplete_note(msg, src));
             return self.recover_err(&[e], loc);

@@ -305,14 +305,25 @@ impl Sema<'_, '_> {
         // call's resolution made before it is described (WP-3959).
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
+            // The call's argument count, for a repeat of its key scope's
+            // substitution (WP-4997).
+            self.key_scope_note_call_args(named, args.len());
         }
+        let collecting = self.push_attempt_collector();
         let r = self
             .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
+        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if let Some(w) = wref {
+            let head = self.ast.exprs.get(named).loc();
+            let perf = crate::performer::Performer::written_expr(w, head);
             if r.is_none() {
                 self.written_call_failed(w);
             }
             self.note_written_call_lookup(w, named, name, facts.as_ref());
+            self.attach_selection_attempts(perf, attempts);
+            if let Some((built_callee, _)) = r {
+                self.note_expr_row_place(built_callee, Some(perf));
+            }
         } else if wspec {
             let grew = self.ovl.single_specs.len() > parked;
             match self.ovl.single_specs.last_mut() {
@@ -320,10 +331,16 @@ impl Sema<'_, '_> {
                 // (`act_on_call`, §18.9.4).
                 Some(s) if grew && s.set == named => {
                     s.facts = facts;
+                    self.stash_expr_attempts(named, attempts);
                 }
-                _ => self.note_written_spec_call(named, name, facts.as_ref()),
+                _ => {
+                    self.stash_expr_attempts(named, attempts);
+                    self.note_written_spec_call(named, name, facts.as_ref());
+                }
             }
             self.ast.written_refs.unwatch_spec_last(named);
+        } else {
+            self.propagate_selection_attempts(attempts);
         }
         r
     }
@@ -762,7 +779,7 @@ impl Sema<'_, '_> {
                     // `ovl_fail_bad_conversion`), in `add_candidate`'s
                     // sequence slots.
                     self.ovl.stats.candidates += 1;
-                    let mut c = super::Candidate::new(pattern, found, kind);
+                    let mut c = self.new_candidate(pattern, found, kind);
                     let (slot, arg) = if lead {
                         (
                             i,
@@ -798,7 +815,7 @@ impl Sema<'_, '_> {
                     return;
                 }
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, kind);
+                let mut c = self.new_candidate(pattern, found, kind);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);

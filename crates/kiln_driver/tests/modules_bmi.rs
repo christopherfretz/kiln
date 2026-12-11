@@ -2084,6 +2084,15 @@ fn kind2_declaration_image_fallback() {
              export inline int g() { F<3> x{}; x.a = 7; return x.a + x.b; }\n",
             "a specialization of a class template with a bit-field or a default member initializer",
         ),
+        (
+            // WP-5041: the lambda comes with the bodies, after the
+            // importer completed `G<int>` (image_lambda_members).
+            "export module f;\nexport template <class X> struct G {\n  \
+             static constexpr auto lam = [](auto x) { return (int)x; };\n  \
+             static constexpr int touch = 0;\n};\n\
+             export inline int g() { return G<int>::touch; }\n",
+            "a specialization of a class template with an instantiated static data member initializer the image carries in its bodies",
+        ),
         // WP-1353: `using B::f;` in a class is carried now
         // (class_using_declarations_are_carried, pch_decls).
         (
@@ -2590,6 +2599,299 @@ int main() {
     let (_dir, errs) =
         image_round_trip("image-wp1352", "w", src, run, err, "6 -1 4 2.5 4 6.25 5 10 12\n");
     assert!(errs.contains("m.cppm:8:27: note: previous definition is here"), "{errs}");
+}
+
+/// The refusal of a variable template specialization of a placeholder
+/// type (WP-5051).
+const PLACEHOLDER: Option<&str> = Some("a variable template specialization of a placeholder type");
+/// The refusal of a variable template specialization of a deduced class
+/// type (WP-5051).
+const DEDUCED_CLASS: Option<&str> =
+    Some("a variable template specialization of a deduced class type");
+
+/// WP-5051 (§11.11 "Forms carried by WP-1352"): each form of a variable
+/// template specialization instantiated in the unit, as `(name, unit
+/// body, importer, refusal)`; `None` is carried in the image. The
+/// importer names the specialization too.
+const VAR_SPEC_FORMS: &[(&str, &str, &str, Option<&str>)] = &[
+    (
+        "auto",
+        "export template <class X> constexpr auto vk = sizeof(X) + 1;\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r == sizeof(int) + 1 && vk<int> == 5);\n\
+         int main() { return r == 5 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "auto in a body",
+        "export template <class X> constexpr auto vk = sizeof(X) + 1;\n\
+         export inline int f() { return vk<int>; }\n",
+        "int main() { return f() == 5 && vk<int> == 5 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "auto, not constexpr",
+        "export template <class X> auto vk = sizeof(X) + 1;\nexport auto r = vk<int>;\n",
+        "int main() { return r == 5 && vk<int> == 5 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "auto, a dependent initializer",
+        "export template <class X> constexpr auto vk = X{} + 1;\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r == 1);\nint main() { return vk<int> == 1 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "auto&",
+        "export int g0 = 4;\nexport template <class X> auto &vk = g0;\nexport int &r = vk<int>;\n",
+        "int main() { return &r == &g0 && &vk<int> == &g0 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "const auto&",
+        "export template <class X> constexpr int k = sizeof(X);\n\
+         export template <class X> constexpr const auto &vk = k<X>;\n\
+         export constexpr const int &r = vk<int>;\n",
+        "static_assert(r == 4 && vk<int> == 4);\nint main() { return &vk<int> == &k<int> ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "const auto*",
+        "export template <class X> constexpr int k = sizeof(X);\n\
+         export template <class X> constexpr const auto *vk = &k<X>;\n\
+         export constexpr const int *r = vk<int>;\n",
+        "static_assert(*r == 4 && vk<int> == &k<int>);\nint main() { return *vk<int> == 4 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "decltype(auto)",
+        "export template <class X> constexpr decltype(auto) vk = sizeof(X) + 2;\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r == 6 && vk<int> == 6);\nint main() { return r == 6 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "constrained auto",
+        "template <class T> concept Small = sizeof(T) <= 8;\n\
+         export template <class X> constexpr Small auto vk = sizeof(X) + 3;\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r == 7 && vk<int> == 7);\nint main() { return r == 7 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a static data member template",
+        "export struct S { template <class X> static constexpr auto m = sizeof(X) * 2; };\n\
+         export constexpr auto r = S::m<int>;\n",
+        "static_assert(r == 8 && S::m<int> == 8);\nint main() { return S::m<int> == 8 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a static data member template, not constexpr",
+        "export struct S { template <class X> static inline auto m = sizeof(X) * 2; };\n\
+         export auto r = S::m<int>;\n",
+        "int main() { return r == 8 && S::m<int> == 8 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a static data member template of a class template",
+        "export template <class T> struct C {\n\
+           template <class X> static constexpr auto m = sizeof(X) + sizeof(T);\n\
+         };\n\
+         export constexpr auto r = C<char>::m<int>;\n",
+        "static_assert(r == 5 && C<char>::m<int> == 5);\n\
+         int main() { return C<char>::m<int> == 5 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a deduced class type, a dependent initializer",
+        "template <class T> struct W { T v; constexpr W(T x) : v(x) {} };\n\
+         export template <class X> constexpr W vk = W(X{});\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r.v == 0 && vk<int>.v == 0);\nint main() { return vk<int>.v; }\n",
+        DEDUCED_CLASS,
+    ),
+    // Deduced by the pattern: a class type, as if written.
+    (
+        "a deduced class type, deduced by the pattern",
+        "template <class T> struct W { T v; constexpr W(T x) : v(x) {} };\n\
+         export template <class X> constexpr W vk = W(sizeof(X));\n\
+         export constexpr auto r = vk<int>;\n",
+        "static_assert(r.v == 4 && vk<int>.v == 4);\nint main() { return vk<int>.v == 4 ? 0 : 1; }\n",
+        None,
+    ),
+    // The pattern selected decides: the image keeps the selection.
+    (
+        "a placeholder partial specialization, selected",
+        "export template <class X> constexpr int pv = 1;\n\
+         template <class X> constexpr auto pv<X *> = sizeof(X) + 10;\n\
+         export constexpr auto r = pv<int *>;\n",
+        "static_assert(r == 14 && pv<int *> == 14 && pv<int> == 1);\n\
+         int main() { return pv<int *> == 14 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a placeholder partial specialization, not selected",
+        "export template <class X> constexpr int pv = 1;\n\
+         template <class X> constexpr auto pv<X *> = sizeof(X) + 10;\n\
+         export constexpr auto r = pv<int>;\n",
+        "static_assert(r == 1 && pv<int *> == 14 && pv<int> == 1);\n\
+         int main() { return pv<int> == 1 ? 0 : 1; }\n",
+        None,
+    ),
+    (
+        "a placeholder primary, a partial specialization selected",
+        "export template <class X> constexpr auto qv = sizeof(X);\n\
+         template <class X> constexpr int qv<X *> = 7;\n\
+         export constexpr auto r = qv<int *>;\n",
+        "static_assert(r == 7 && qv<int *> == 7 && qv<int> == 4);\n\
+         int main() { return qv<int *> == 7 ? 0 : 1; }\n",
+        None,
+    ),
+    (
+        "a placeholder primary, selected over a partial specialization",
+        "export template <class X> constexpr auto qv = sizeof(X);\n\
+         template <class X> constexpr int qv<X *> = 7;\n\
+         export constexpr auto r = qv<int>;\n",
+        "static_assert(r == 4 && qv<int *> == 7 && qv<int> == 4);\n\
+         int main() { return qv<int> == 4 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    // An explicit specialization is a declaration of its own, deduced as
+    // any variable; an implicit one beside it is not.
+    (
+        "a placeholder explicit specialization",
+        "export template <class X> constexpr auto ev = sizeof(X);\n\
+         template <> constexpr auto ev<int> = 42;\n\
+         export constexpr auto r = ev<int>;\n",
+        "static_assert(r == 42 && ev<int> == 42 && ev<char> == 1);\n\
+         int main() { return ev<int> == 42 ? 0 : 1; }\n",
+        None,
+    ),
+    (
+        "an implicit specialization beside an explicit one",
+        "export template <class X> constexpr auto ev = sizeof(X);\n\
+         template <> constexpr auto ev<int> = 42;\n\
+         export constexpr auto r = ev<char>;\n",
+        "static_assert(r == 1 && ev<int> == 42 && ev<char> == 1);\n\
+         int main() { return ev<char> == 1 ? 0 : 1; }\n",
+        PLACEHOLDER,
+    ),
+    (
+        "a placeholder explicit specialization of a typed template",
+        "export template <class X> constexpr int ei = 1;\n\
+         template <> constexpr auto ei<int> = 2;\n\
+         export constexpr auto r = ei<int>;\n",
+        "static_assert(r == 2 && ei<int> == 2);\nint main() { return ei<int> == 2 ? 0 : 1; }\n",
+        None,
+    ),
+    // Controls: no placeholder, carried.
+    (
+        "int",
+        "export template <class X> constexpr int vi = sizeof(X);\n\
+         export constexpr int r = vi<int>;\n",
+        "static_assert(r == 4 && vi<int> == 4 && vi<char> == 1);\n\
+         int main() { return vi<int> == 4 ? 0 : 1; }\n",
+        None,
+    ),
+    (
+        "int, not constexpr",
+        "export template <class X> int vi = sizeof(X);\nexport int r = vi<int>;\n",
+        "int main() { return r == 4 && vi<int> == 4 ? 0 : 1; }\n",
+        None,
+    ),
+];
+
+/// WP-5051 (§11.11 "Forms carried by WP-1352", [dcl.spec.auto.general]/11,
+/// [dcl.type.class.deduct]): the importer deduces a variable template
+/// specialization of placeholder type from its initializer while it
+/// reads the records, before the bodies are in, so the image refuses
+/// one: an importer replays the unit. Every other form is carried, its
+/// source blanked. Either way, under both clang compatibility levels
+/// and with and without written references, the importer's IR is the
+/// replay's and both programs run.
+#[test]
+fn kind2_declaration_image_placeholder_var_specs() {
+    fn with<'a>(compat: &'a str, refs: bool, rest: &[&'a str]) -> Vec<&'a str> {
+        let mut v = vec![compat];
+        v.extend(refs.then_some("-fkiln-written-refs"));
+        v.extend_from_slice(rest);
+        v
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for refs in [false, true] {
+            for &(form, body, run, why) in VAR_SPEC_FORMS {
+                let d = scratch("image-var-placeholder");
+                std::fs::write(d.join("m.cppm"), format!("export module m;\n{body}")).unwrap();
+                std::fs::write(d.join("u.cpp"), format!("import m;\n{run}")).unwrap();
+                let at = format!("{form} {compat} refs={refs}");
+                let pre = with(
+                    compat,
+                    refs,
+                    &["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "a.pcm"],
+                );
+                let o = kiln(&d, &pre);
+                assert_eq!(o.code, 0, "{at}: {}", o.stderr);
+                match why {
+                    Some(why) => assert!(
+                        o.stderr.contains(&format!("(no declaration image: {why})")),
+                        "{at}: {}",
+                        o.stderr
+                    ),
+                    None => assert!(
+                        o.stderr.contains("with a declaration image of "),
+                        "{at}: {}",
+                        o.stderr
+                    ),
+                }
+                ok(&d, &with(compat, refs, &["-c", "a.pcm", "-o", "a.o"]));
+                if why.is_none() {
+                    blank_source(&d, "a.pcm", "blank.pcm");
+                }
+                let image = if why.is_none() { "blank.pcm" } else { "a.pcm" };
+                let mut irs = Vec::new();
+                for (flag, pcm) in [("-fkiln-bmi-image", image), ("-fno-kiln-bmi-image", "a.pcm")] {
+                    std::fs::copy(d.join(pcm), d.join("m.pcm")).unwrap();
+                    let o = kiln(
+                        &d,
+                        &with(
+                            compat,
+                            refs,
+                            &[
+                                "-v",
+                                flag,
+                                "-fmodule-file=m=m.pcm",
+                                "-S",
+                                "-emit-llvm",
+                                "u.cpp",
+                                "-o",
+                                "u.ll",
+                            ],
+                        ),
+                    );
+                    assert_eq!(o.code, 0, "{at} {flag}: {}", o.stderr);
+                    assert_eq!(
+                        o.stderr.contains("note: imported 'm' from its declaration image"),
+                        flag == "-fkiln-bmi-image" && why.is_none(),
+                        "{at} {flag}: {}",
+                        o.stderr
+                    );
+                    irs.push(std::fs::read_to_string(d.join("u.ll")).unwrap());
+                    ok(
+                        &d,
+                        &with(
+                            compat,
+                            refs,
+                            &[flag, "-fmodule-file=m=m.pcm", "u.cpp", "a.o", "-o", "u"],
+                        ),
+                    );
+                    let st = Command::new(d.join("u")).status().unwrap();
+                    assert!(st.success(), "{at} {flag}: the program exits with {st}");
+                }
+                assert!(irs[0] == irs[1], "{at}: IR differs between the image and the replay");
+            }
+        }
+    }
 }
 
 /// WP-1353, spec/modules.md §11.11 "Forms carried by WP-1353": class
@@ -10374,4 +10676,206 @@ fn exported_template_deduced_return_template_id_retarget_bmi_image() {
         assert_ne!(neg.code, 0, "expected {src} to fail");
         assert!(neg.stderr.contains(needle), "expected {needle:?} in {src}:\n{}", neg.stderr);
     }
+}
+
+const WP4831_MOD: &str = "\
+export module m;
+export struct S {
+    template<class T> static constexpr int sf(T) { return 1; }
+    template<class T, class U> static constexpr int sf(T, U) { return 2; }
+    template<class T, class U, class V> static constexpr int sf(T, U, V) { return 3; }
+
+    template<class T> constexpr int mix2(T) const { return 50; }
+    template<class T, class U> static constexpr int mix2(T, U) { return 60; }
+
+    template<class P> constexpr P mem_this() const {
+        P p = &this->sf<int>;
+        return p;
+    }
+    template<class P> constexpr P mem_implicit() const {
+        P p = &sf<int>;
+        return p;
+    }
+};
+export constexpr S gs{};
+export template<class P> constexpr P g_obj() { S s{}; P p = &s.sf<int>; return p; }
+export template<class P> constexpr P g_ptr() { S s{}; S *sp = &s; P p = &sp->sf<int>; return p; }
+export template<class P> constexpr P g_qual() { S s{}; P p = &s.S::sf<int>; return p; }
+export template<class P> constexpr P g_global() { P p = &gs.sf<int>; return p; }
+export template<class P> constexpr P g_global_mix2() { P p = &gs.mix2<int>; return p; }
+export template<class P> constexpr P g_mix2() { S s{}; P p = &s.mix2<int>; return p; }
+export template<class P> constexpr int g_se(int a, long b) {
+    int n = 0;
+    P p = &(++n, S{}).sf<int>;
+    return n * 10 + p(a, b);
+}
+export template<class P> constexpr int g_qual_se(int a, long b) {
+    int n = 0;
+    P p = &(++n, S{}).S::sf<int>;
+    return n * 10 + p(a, b);
+}
+";
+
+const WP4831_IMP: &str = "\
+import m;
+static_assert(g_obj<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_obj<int(*)(int)>()(1) == 1);
+static_assert(g_ptr<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_qual<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_global<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_global<int(*)(int, long, double)>()(1, 2L, 3.0) == 3);
+static_assert(g_global_mix2<int(*)(int, long)>()(1, 2L) == 60);
+static_assert(g_mix2<int(*)(int, long)>()(1, 2L) == 60);
+static_assert(gs.mem_this<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(gs.mem_implicit<int(*)(int, long)>()(1, 2L) == 2);
+static_assert(g_se<int(*)(int, long)>(1, 2L) == 12);
+static_assert(g_qual_se<int(*)(int, long)>(1, 2L) == 12);
+";
+
+/// WP-4831: `&s.sf<int>` (static member function template-id through an
+/// object, pointer, qualified member access, global object, mixed static/
+/// non-static overload set, or side-effecting base) inside an exported
+/// template preserves its overload set across BMI declaration image import
+/// (`COLD_TEMPLATE_ID_REF` / `OVL_MEMBER`) and retargets cleanly in the
+/// importer.
+#[test]
+fn exported_template_member_template_id_object_address_bmi_image() {
+    let d = scratch("wp4831-member-template-id-object-address-bmi");
+    std::fs::write(d.join("m.cppm"), WP4831_MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), WP4831_IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp =
+        kiln(&d, &["-v", "-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(imp.code, 0, "BMI image importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+
+    // Replay control must also accept identically.
+    let replay =
+        kiln(&d, &["-fsyntax-only", "-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(replay.code, 0, "replay importer failed:\n{}", replay.stderr);
+
+    // Written-references mode with invariant verification must also pass.
+    let run_wr = |args: &[&str]| {
+        let out = Command::new(kilnpp())
+            .arg("-std=c++20")
+            .args(args)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "kiln++ {args:?} failed:\n{err}");
+        err
+    };
+    let pre_wr_err = run_wr(&[
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "m.cppm",
+        "-o",
+        "m_wr.pcm",
+    ]);
+    assert!(pre_wr_err.contains("with a declaration image"), "expected image:\n{pre_wr_err}");
+    let imp_wr_err = run_wr(&[
+        "-v",
+        "-fsyntax-only",
+        "-fkiln-bmi-image",
+        "-fkiln-written-refs",
+        "-fmodule-file=m=m_wr.pcm",
+        "imp.cpp",
+    ]);
+    assert!(
+        imp_wr_err.contains("imported 'm' from its declaration image"),
+        "expected import from image:\n{imp_wr_err}"
+    );
+}
+
+/// WP-4842 (`[temp.arg.general]`, `[namespace.udecl]`): an exported class
+/// template with `using typename T::In;` and an in-class use of a member
+/// template whose default template argument names `In` or `In::k` preserves
+/// its still-dependent default across BMI declaration-image export and import
+/// and evaluates to the right values on instantiation.
+#[test]
+fn bmi_image_preserves_member_template_default_using_typename() {
+    const MOD: &str = "\
+export module mem_default_using;
+export struct Base { struct In { static constexpr int k = 7; using type = short; }; };
+export struct Base2 { struct In { static constexpr int k = 100; using type = long long; }; };
+export template <class T> struct Box : T {
+  using typename T::In;
+  template <class U, int N = sizeof(U) + In::k> struct MemDep { static constexpr int v = N; };
+  template <class U, int N = sizeof(U) + In::k> static constexpr int fn_dep() { return N; }
+  template <class U, class V = typename In::type> struct TypeDep { static constexpr int v = sizeof(U) + sizeof(V); };
+  template <class U, class V = In> struct DirectDep { using type = V; };
+  static constexpr int w = MemDep<char>::v;
+  static constexpr int w_fn = fn_dep<char>();
+  static constexpr int w_type = TypeDep<char>::v;
+  using direct_t = typename DirectDep<char>::type;
+  int y = MemDep<char>::v;
+};
+";
+    const IMP: &str = "\
+import mem_default_using;
+static_assert(Box<Base>::w == 8);
+static_assert(Box<Base>::MemDep<char>::v == 8);
+static_assert(Box<Base>::w_fn == 8);
+static_assert(Box<Base>::w_type == 1 + static_cast<int>(sizeof(short)));
+static_assert(__is_same(Box<Base>::direct_t, Base::In));
+constexpr Box<Base> b1{};
+static_assert(b1.y == 8);
+static_assert(Box<Base2>::w == 101);
+static_assert(Box<Base2>::MemDep<char>::v == 101);
+constexpr Box<Base2> b2{};
+static_assert(b2.y == 101);
+";
+    let d = scratch("wp4842-member-default-using-typename");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp = kiln(
+        &d,
+        &[
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fmodule-file=mem_default_using=m.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'mem_default_using' from its declaration image"),
+        "expected declaration-image import:\n{}",
+        imp.stderr
+    );
 }

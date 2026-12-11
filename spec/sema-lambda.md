@@ -524,6 +524,37 @@ the template's class, the closure type: the closure is numbered there at
 each use (`[]<auto F = [] {}>() {}` calls `…clIXtlNS_UlvE_EEEEEDav`;
 WP-2628, `tests/mangle/lambda_template_parameter_default.cpp`); abi.md
 §8.9 gives its name.
+Because each resolution of a function template-id whose omitted template
+parameter defaults to a lambda (`decltype([]{})`, `auto F = []{}`)
+creates a fresh closure type and therefore a distinct specialization,
+`resolve_single_template_id` keeps such a template-id as an unresolved
+`UnresolvedLookupExpr` (and rolls back any `template_default` probe
+numbers when deferring; WP-4899). At the use site, non-reference
+conversions (`conv::convert_overload_set`), default function argument
+copy-initializations (`decl::convert_default_arg`), casts
+(`cast_overload_set`), and non-type template argument conversions run the
+silent check pass (`address_match` / `try_implicit_conversion`) before the
+perform pass (`resolve_address_of_overloaded` /
+`resolve_single_template_id_at_use`), and `rerun_template_id_resolution`
+also runs verifying and candidate check passes for unresolved overload
+sets with function template candidates without explicit template
+arguments. Thus both explicit (`&h<int>`, `&B::h<int, long>`) and deduced
+(`&h`) addresses emit the perform pass's specialization, matching clang 19
+and 22 (`_Z1hIiUlvE0_EiT_` for copy/direct-initialization, default
+function arguments, default member initializers, assignment, return, and
+casts; `UlvE1_` for braced, `auto`, `new auto`, and unqualified calls;
+`UlvE_` for direct calls and direct function-reference binding; `UlvE_`
+with a second temporary-conversion pass for `const FP &` / `FP &&`
+binding; `tests/mangle/lambda_default_template_arg_address.cpp`,
+`tests/conformance/expr.prim.lambda/default-template-arg-address-mangle-ir.cpp`,
+`tests/conformance/temp.param/lambda-default-arg-address-two-units-run.cpp`).
+Across precompiled header boundaries, Kiln's PCH snapshot preserves
+`ManglingState::numbers` into the consumer so lambda discriminators
+continue from the prefix's counters, matching textual inclusion and
+avoiding symbol collisions with declarations already numbered in the
+header (unlike `clang -include-pch`, which restarts lambda numbering in
+the consumer; `crates/kiln_driver/tests/pch_snapshot.rs`
+`pch_snapshot_default_template_arg_lambda_mangling`).
 A function template specialization's signature is substituted with
 `ManglingState.signature` set to (pattern, the template's semantic
 context) (`Sema::begin_signature_mangling`, around `deduce_spec`'s steps
@@ -954,7 +985,26 @@ in each instantiation of a nested generic lambda, kiln reports it once.
 (WP-716) A generic lambda's call operator instantiated later gets the
 enclosing `this` ([expr.prim.this]/2), not the closure's: the enclosing
 member function's, through each enclosing lambda, or an NSDMI's class
-under a capture-default or `this` capture (`instantiated_lambda_this`).
+(`instantiated_lambda_this`; capture is still enforced separately when
+the body odr-uses `this`).
+(WP-4814) A lambda's declarator (trailing return type, *noexcept-specifier*)
+and `requires`-clause likewise resolve `this` to the enclosing class rather
+than the closure type ([expr.prim.this]/2, [expr.prim.lambda.closure]/12):
+`act_on_start_this_scope` and `constraint_function_scope` query
+`closure_enclosing_this(..., body = false)` (omitting `[*this]` `const`
+qualification, which applies only inside the body when `body = true`).
+When the closure's context is an enclosing function or enclosing lambda call
+operator, `closure_enclosing_this` walks out through nested lambdas
+(`instantiated_lambda_this`) or takes the enclosing method's `method_this_type`.
+When the closure's context is a class (`CXXRecord`), `closure_enclosing_this`
+inspects `Ast::closure_owner`: a non-static data member (`DeclKind::Field`,
+NSDMI) provides the enclosing class's `this` (`C*`) with no capture check
+(capture is enforced separately when a body odr-uses `this`, so unevaluated
+uses such as `decltype(...)` or `sizeof(this)` succeed without a capture);
+a function owner uses `method_this_type(owner)` (yielding the non-static
+member function's `this`, or `None` for a `static` member function); and any
+other owner (a `static` data member initializer, default argument, or
+class-scope `static_assert`) yields `None`.
 A dependent call naming class members by an unqualified id (e.g.
 `Get<T>(v)` in a generic lambda) captures `this` when the lambda is
 defined, as clang's `BuildImplicitMemberExpr`: when every candidate is
@@ -962,7 +1012,10 @@ a non-static member function, with the usual diagnostics, and when the
 set mixes static and non-static members only if `this` is capturable
 without error (a potential capture, `this_capturable`;
 `note_implicit_this_of_dependent_call`). Tests:
-`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`.
+`expr.prim.this/generic-lambda-implicit-this-member-template-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-run.cpp`,
+`expr.prim.lambda/generic-lambda-declarator-overloaded-this-neg.cpp`,
+`temp.dep.type/trailing-decltype-overloaded-base-member-run.cpp`.
 
 ### 4.3 The closure's members
 

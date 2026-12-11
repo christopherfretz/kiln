@@ -1315,6 +1315,15 @@ instantiation is not a definition:
   `ParseClassSpecifier`; WP-3846,
   `temp.explicit/class-definition-without-template-id.cpp`).
 Test `tests/conformance/temp.explicit/instantiation-with-definition.cpp`.
+An explicit instantiation of a class template, member class template, member
+class of a class template specialization, or member union may qualify its
+elaborated-type-specifier with a `decltype(...)` nested-name-specifier
+([temp.explicit]/3, [expr.prim.id.qual]/1; WP-4917), whereas declarative tag
+forms (explicit/partial specializations and tag declarations or definitions,
+including an explicit instantiation recovered as an explicit specialization
+because it has a body) diagnose `sema_decltype_in_declarator` at the name
+([expr.prim.id.qual]/3; `act_on_tag_qual`, `act_on_class_template_id_tag`).
+Tests `temp.explicit/decltype-qualifier-{verify,ir,two-tu-run}.cpp`.
 After a template-id declarator-id a `(` always starts a parameter clause
 (clang `Declarator::mayBeFollowedByCXXDirectInit` is false for a
 non-identifier name; parse.md §2): `template int t<char>(1);` and
@@ -4451,8 +4460,13 @@ and the §6.2 tests.
   later use reuses both. A result whose substitution checked access,
   checked availability/deprecation (`availability_checked`, including
   clang 22 `typename T::X` deprecation diagnostics on member typedefs,
-  WP-4835), created a lambda, or had an error trapped by a SFINAE context
-  is not cached (below).
+  WP-4835), created a lambda, had an error trapped by a SFINAE context,
+  or produced any error or SFINAE-failure-class diagnostic regardless of
+  mapped severity (such as downgraded or suppressed `-Wc++11-narrowing`;
+  WP-4828, `temp.alias/alias-narrowing-error-each-use.cpp`,
+  `temp.alias/alias-narrowing-downgraded-each-use.cpp`,
+  `temp.alias/alias-narrowing-suppressed-sfinae.cpp`) is not cached and is
+  substituted again at each use (below).
 - **Later declarations (WP-3587).** Because of the cache, a function
   declared after the first use of `R<X>` (`using R = decltype(make(T()))`
   with a better `make(X)` declared between two uses) is not seen by a

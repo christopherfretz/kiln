@@ -1003,10 +1003,13 @@ fn bind_reference(
             // template specialization is instantiated here ([temp.inst]/2;
             // clang `isCompleteType(Loc, T2)` in
             // `CompareReferenceRelationship`), so `S<int>& r = d;` binds a
-            // `D<int>` nothing else has completed.
-            let at = s.begin_loc(e);
-            let _ = s.require_complete_silent(f_un, at);
-            find_base(s, d, b)
+            // `D<int>` nothing else has completed, and a class still being
+            // defined or an invalid one binds no base.
+            if s.complete_derived(f_un, r_un, s.begin_loc(e)) {
+                find_base(s, d, b)
+            } else {
+                BaseSearch::NotDerived
+            }
         }
         _ => BaseSearch::NotDerived,
     };
@@ -1072,6 +1075,7 @@ fn bind_reference(
     {
         // [dcl.init.ref]/5.3.1: a reference-compatible prvalue is
         // materialized and the reference binds the temporary.
+        s.rerun_template_id_resolution(e, r_un);
         return bind_to_temporary(s, e, referee, rq, rvalue_ref, base);
     }
     if !plain_lref
@@ -1093,7 +1097,11 @@ fn bind_reference(
             return bind_reference(s, x, to, ctx);
         }
         s.rerun_template_id_resolution(e, r_un);
-        let target = s.ast.types.qualify(r_un, rq);
+        let (conv_to, target) = if rs == AddrSpace::DEFAULT {
+            (to_ty, to_ty)
+        } else {
+            (r_un, s.ast.types.qualify(r_un, rq))
+        };
         // clang `FK_ReferenceInitFailed`: the referee as written.
         let Some(scs) = standard_conversion(s, e, r_un, ConvCtx::Initialization) else {
             return Err(reference_bind_failed(s, to_ty, from, vk));
@@ -1113,7 +1121,7 @@ fn bind_reference(
                 ));
             }
         }
-        let mut x = apply_standard_conversion(s, e, &scs, r_un)?;
+        let mut x = apply_standard_conversion(s, e, &scs, conv_to)?;
         if !rq.is_empty() {
             x = qualify_prvalue(s, x, target);
         }
@@ -1295,6 +1303,9 @@ fn bind_reference(
         return Err(ConvError::new(DiagId::sema_rvalue_ref_bind_to_lvalue, vec![to_str, from_str]));
     }
     // A direct binding (clang `SK_BindReference`).
+    if s.ast.types.is_function(r_un) && !s.is_dependent_type(to) {
+        s.confirm_written_template_id_routes(e);
+    }
     s.check_null_reference_binding(e);
     let out_vk = vk;
     let target = strip_cv(s, referee);
@@ -1483,10 +1494,18 @@ fn convert_overload_set(
     ctx: ConvCtx,
 ) -> Result<ExprId, ConvError> {
     // [over.over]: the target selects the function.
-    // clang resolves an assigned overload set twice (the check, then
-    // the perform step of the result): a function template-id is not resolved
-    // a third time after it (spec/sema-lambda.md §3.5, WP-1170).
+    // clang checks the initialization/assignment before performing it,
+    // resolving an overload set once in the check step and once in the
+    // perform step (for a direct reference binding to a function, it reuses
+    // the single resolution; for a reference binding to a temporary pointer,
+    // the first resolution provides the function while the temporary's
+    // conversion runs a second). Running the check step BEFORE
+    // `resolve_address_of_overloaded` ensures that a default template
+    // argument containing a lambda emits the perform step's specialization
+    // (spec/sema-lambda.md §3.5, WP-1170, WP-4899).
     let checked = ctx == ConvCtx::Assignment && s.overload_operand(e).is_some();
+    let is_ref = s.ast.types.is_reference(to);
+    let has_tmpl = ctx != ConvCtx::Condition && s.overload_has_template_candidate(e);
     let resolved = if ctx == ConvCtx::Condition {
         s.check_overload_use(e);
         None
@@ -1497,6 +1516,11 @@ fn convert_overload_set(
         s.diagnose_overload_assign(e, to);
         None
     } else {
+        if !checked && !is_ref && has_tmpl {
+            s.holding_pending_uses(|s| {
+                let _ = s.address_match(e, to);
+            });
+        }
         let at = s.begin_loc(e);
         s.resolve_address_of_overloaded(e, to, true, crate::overload::address::AddrCtx::Convert, at)
     };
@@ -1508,10 +1532,20 @@ fn convert_overload_set(
             Ok(s.recover_err(&[x], loc))
         }
         Some(x) => {
-            if checked {
+            if checked || is_ref || has_tmpl {
                 s.forget_template_id(x);
             }
-            implicit_convert(s, x, to, ctx)
+            let r = implicit_convert(s, x, to, ctx);
+            if r.is_ok() && is_ref && has_tmpl {
+                let referee = s.non_reference(to);
+                let r_un = s.ast.types.unqualified(s.ast.types.canonical(referee));
+                if !s.ast.types.is_function(r_un) {
+                    s.holding_pending_uses(|s| {
+                        let _ = s.address_match(e, r_un);
+                    });
+                }
+            }
+            r
         }
         None => {
             let loc = s.eloc(e);

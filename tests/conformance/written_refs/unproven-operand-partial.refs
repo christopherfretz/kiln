@@ -1,0 +1,140 @@
+10:20-10:21  type  'T' -> T@10:17 in=IC@10:32
+10:54-10:55  type  'T' -> T@10:17 in=IC::value@10:56
+10:64-10:65  expr  'v' -> v@10:22 in=IC::value@10:56
+11:20-11:21  type  'T' -> T@11:17 in=declval@11:24
+13:14-13:18  base  'Base' -> Base@12:8 in=Yes@13:8
+15:12-15:15  type  'Yes' -> Yes@13:8 in=(anonymous)@15:15
+16:12-16:14  type  'No' -> No@14:8 in=(anonymous)@16:14
+18:23-18:24  type  'T' -> T@17:17 in=Inner::Inner<T>@18:26
+18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 def=2+adl
+18:52-18:57  expr  'probe' def=probe@15:6
+18:52-18:57  expr  'probe' def=probe@16:6
+18:52-18:57  expr  'probe' -> probe@15:6 spec=Inner<Yes>::Inner<Yes>@18:26 how=both adl-ns=:: adl-cls=Yes@13:8,Base@12:8 adl-bring=::<-Yes@13:8,Base@12:8 routes=ord(::->probe@15:6),adl-ns(::->probe@15:6)
+18:52-18:57  expr  'probe' -> probe@16:6 spec=Inner<No>::Inner<No>@18:26 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+18:66-18:67  type  'U' -> U@18:19 in=Inner::Inner<T>@18:26
+18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 def=1+adl
+18:58-18:65  expr  'declval' def=declval@11:24
+18:58-18:65  expr  'declval' -> declval<No>@11:24 found=declval@11:24 spec=Inner<No>::Inner<No>@18:26 adl-ns= routes=ord(::->declval@11:24)
+18:58-18:65  expr  'declval' -> declval<Yes>@11:24 found=declval@11:24 spec=Inner<Yes>::Inner<Yes>@18:26 adl-ns= routes=ord(::->declval@11:24)
+20:37-20:38  type  'T' -> T@20:17 in=W::m@20:40
+20:31-20:36  template  'Inner' -> Inner@17:27 in=W::m@20:40
+21:33-21:34  base  'T' -> T@21:17 in=Box@21:27
+23:20-23:22  spec-target  'En' -> En@22:24 in=En@23:20
+24:45-24:47  base  'IC' -> IC@10:32 in=N@24:41
+25:29-25:30  type  'T' -> T@25:17 in=N@25:27
+25:55-25:56  type  'T' -> T@25:17 in=N@25:27
+25:53-25:54  template  'W' -> W@20:27 in=N@25:27
+25:41-25:43  nns  'En' -> En@22:24 in=N@25:27
+25:63-25:67  type  'type' -> (dependent) q=25:41 in=N@25:27 dep-lookup=type-member
+25:63-25:67  type  'type' -> (unresolved) key=partial:N@25:27<No, void> naming=En<false>@22:24 failed
+25:63-25:67  type  'type' -> En<true>::type@23:37 key=partial:N@25:27<Yes, void>
+25:27-25:28  spec-target  'N' -> N@24:41 in=N@25:27
+25:71-25:73  base  'IC' -> IC@10:32 in=N@25:27
+26:45-26:47  base  'IC' -> IC@10:32 in=S@26:41
+27:29-27:30  type  'T' -> T@27:17 in=S@27:27
+27:55-27:56  type  'T' -> T@27:17 in=S@27:27
+27:51-27:54  template  'Box' -> Box@21:27 in=S@27:27
+27:41-27:43  nns  'En' -> En@22:24 in=S@27:27
+27:76-27:80  type  'type' -> (dependent) q=27:41 in=S@27:27 dep-lookup=type-member
+27:76-27:80  type  'type' -> (unresolved) key=partial:S@27:27<No, void> naming=En<false>@22:24 failed
+27:76-27:80  type  'type' -> En<true>::type@23:37 key=partial:S@27:27<Yes, void>
+27:27-27:28  spec-target  'S' -> S@26:41 in=S@27:27
+27:84-27:86  base  'IC' -> IC@10:32 in=S@27:27
+28:46-28:48  base  'IC' -> IC@10:32 in=Tr@28:41
+29:30-29:31  type  'T' -> T@29:17 in=Tr@29:27
+29:58-29:62  type  'Base' -> Base@12:8 in=Tr@29:27
+29:68-29:69  type  'T' -> T@29:17 in=Tr@29:27
+29:64-29:67  template  'Box' -> Box@21:27 in=Tr@29:27
+29:42-29:44  nns  'En' -> En@22:24 in=Tr@29:27
+29:74-29:78  type  'type' -> (dependent) q=29:42 in=Tr@29:27 dep-lookup=type-member
+29:74-29:78  type  'type' -> (unresolved) key=partial:Tr@29:27<No, void> naming=En<false>@22:24 failed
+29:74-29:78  type  'type' -> En<true>::type@23:37 key=partial:Tr@29:27<Yes, void>
+29:27-29:29  spec-target  'Tr' -> Tr@28:41 in=Tr@29:27
+29:82-29:84  base  'IC' -> IC@10:32 in=Tr@29:27
+30:46-30:48  base  'IC' -> IC@10:32 in=Rq@30:41
+31:30-31:31  type  'T' -> T@31:17 in=Rq@31:27
+31:54-31:55  type  'T' -> T@31:17 in=Rq@31:27
+31:61-31:62  expr  't' -> t@31:56 in=Rq@31:27
+31:63-31:64  member  'v' -> (dependent) in=Rq@31:27
+31:63-31:64  member  'v' -> (unresolved) key=partial:Rq@31:27<No, void> failed
+31:63-31:64  member  'v' -> Yes::v@13:25 key=partial:Rq@31:27<Yes, void>
+31:42-31:44  nns  'En' -> En@22:24 in=Rq@31:27
+31:70-31:74  type  'type' -> (dependent) q=31:42 in=Rq@31:27 dep-lookup=type-member
+31:70-31:74  type  'type' -> (unresolved) key=partial:Rq@31:27<No, void> naming=En<false>@22:24 failed
+31:70-31:74  type  'type' -> En<true>::type@23:37 key=partial:Rq@31:27<Yes, void>
+31:27-31:29  spec-target  'Rq' -> Rq@30:41 in=Rq@31:27
+31:78-31:80  base  'IC' -> IC@10:32 in=Rq@31:27
+32:17-32:20  type  'Yes' -> Yes@13:8 in=static_assert@32:1
+32:15-32:16  nns  'N' -> N@24:41 in=static_assert@32:1
+32:23-32:28  expr  'value' -> IC<bool, true>::value@10:56 q=32:15 in=static_assert@32:1
+32:35-32:37  type  'No' -> No@14:8 in=static_assert@32:1
+32:33-32:34  nns  'N' -> N@24:41 in=static_assert@32:1
+32:40-32:45  expr  'value' -> IC<bool, false>::value@10:56 q=32:33 in=static_assert@32:1
+33:17-33:20  type  'Yes' -> Yes@13:8 in=static_assert@33:1
+33:15-33:16  nns  'S' -> S@26:41 in=static_assert@33:1
+33:23-33:28  expr  'value' -> IC<bool, true>::value@10:56 q=33:15 in=static_assert@33:1
+33:35-33:37  type  'No' -> No@14:8 in=static_assert@33:1
+33:33-33:34  nns  'S' -> S@26:41 in=static_assert@33:1
+33:40-33:45  expr  'value' -> IC<bool, false>::value@10:56 q=33:33 in=static_assert@33:1
+34:18-34:21  type  'Yes' -> Yes@13:8 in=static_assert@34:1
+34:15-34:17  nns  'Tr' -> Tr@28:41 in=static_assert@34:1
+34:24-34:29  expr  'value' -> IC<bool, true>::value@10:56 q=34:15 in=static_assert@34:1
+34:37-34:39  type  'No' -> No@14:8 in=static_assert@34:1
+34:34-34:36  nns  'Tr' -> Tr@28:41 in=static_assert@34:1
+34:42-34:47  expr  'value' -> IC<bool, false>::value@10:56 q=34:34 in=static_assert@34:1
+35:18-35:21  type  'Yes' -> Yes@13:8 in=static_assert@35:1
+35:15-35:17  nns  'Rq' -> Rq@30:41 in=static_assert@35:1
+35:24-35:29  expr  'value' -> IC<bool, true>::value@10:56 q=35:15 in=static_assert@35:1
+35:37-35:39  type  'No' -> No@14:8 in=static_assert@35:1
+35:34-35:36  nns  'Rq' -> Rq@30:41 in=static_assert@35:1
+35:42-35:47  expr  'value' -> IC<bool, false>::value@10:56 q=35:34 in=static_assert@35:1
+keys  key=partial:N@25:27<No, void> rows=1 unaccounted=1 failed
+keys  key=partial:N@25:27<No, void> fail=sema_typename_nested_not_found at=25:63
+keys  key=partial:N@25:27<No, void> place=written:nns@32:33
+keys  key=partial:N@25:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:N@25:27<No, void> root[0]=No
+keys  key=partial:N@25:27<No, void> root[1]=failed
+keys  key=partial:N@25:27<No, void> unaccounted-misses=1
+keys  key=partial:N@25:27<Yes, void> rows=1 unaccounted=1
+keys  key=partial:N@25:27<Yes, void> place=written:nns@32:15
+keys  key=partial:N@25:27<Yes, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:N@25:27<Yes, void> root[0]=Yes
+keys  key=partial:N@25:27<Yes, void> root[1]=typename En<noexcept(W<Yes>())>::type
+keys  key=partial:N@25:27<Yes, void> unaccounted-misses=1
+keys  key=partial:Rq@31:27<No, void> rows=2 unaccounted=1 failed
+keys  key=partial:Rq@31:27<No, void> fail=sema_typename_nested_not_found at=31:70
+keys  key=partial:Rq@31:27<No, void> place=written:nns@35:34
+keys  key=partial:Rq@31:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Rq@31:27<No, void> root[0]=No
+keys  key=partial:Rq@31:27<No, void> root[1]=failed
+keys  key=partial:Rq@31:27<No, void> unaccounted-misses=1
+keys  key=partial:Rq@31:27<Yes, void> rows=2 unaccounted=1
+keys  key=partial:Rq@31:27<Yes, void> place=written:nns@35:15
+keys  key=partial:Rq@31:27<Yes, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Rq@31:27<Yes, void> root[0]=Yes
+keys  key=partial:Rq@31:27<Yes, void> root[1]=typename En<requires (Yes t) { }>::type
+keys  key=partial:Rq@31:27<Yes, void> unaccounted-misses=1
+keys  key=partial:S@27:27<No, void> rows=1 unaccounted=1 failed
+keys  key=partial:S@27:27<No, void> fail=sema_typename_nested_not_found at=27:76
+keys  key=partial:S@27:27<No, void> place=written:nns@33:33
+keys  key=partial:S@27:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:S@27:27<No, void> root[0]=No
+keys  key=partial:S@27:27<No, void> root[1]=failed
+keys  key=partial:S@27:27<No, void> unaccounted-misses=1
+keys  key=partial:S@27:27<Yes, void> rows=1 unaccounted=1
+keys  key=partial:S@27:27<Yes, void> place=written:nns@33:15
+keys  key=partial:S@27:27<Yes, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:S@27:27<Yes, void> root[0]=Yes
+keys  key=partial:S@27:27<Yes, void> root[1]=typename En<sizeof(Box<Yes>) == sizeof(int)>::type
+keys  key=partial:S@27:27<Yes, void> unaccounted-misses=1
+keys  key=partial:Tr@29:27<No, void> rows=1 unaccounted=0 failed
+keys  key=partial:Tr@29:27<No, void> fail=sema_typename_nested_not_found at=29:74
+keys  key=partial:Tr@29:27<No, void> place=written:nns@34:34
+keys  key=partial:Tr@29:27<No, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Tr@29:27<No, void> root[0]=No
+keys  key=partial:Tr@29:27<No, void> root[1]=failed
+keys  key=partial:Tr@29:27<Yes, void> rows=1 unaccounted=0
+keys  key=partial:Tr@29:27<Yes, void> place=written:nns@34:15
+keys  key=partial:Tr@29:27<Yes, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Tr@29:27<Yes, void> root[0]=Yes
+keys  key=partial:Tr@29:27<Yes, void> root[1]=typename En<__is_base_of(Base, Box<Yes>)>::type

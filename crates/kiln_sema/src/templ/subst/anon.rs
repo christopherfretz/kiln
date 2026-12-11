@@ -151,6 +151,75 @@ impl Substituter<'_, '_, '_> {
         self.copy_attrs(spec, def, false);
     }
 
+    /// `[[deprecated]]` / `__attribute__((deprecated))` /
+    /// `__attribute__((unavailable))` of a pattern member class (or member
+    /// class template pattern) declaration `pat` on its instantiation `spec`
+    /// (clang `TemplateDeclInstantiator::VisitCXXRecordDecl`): other
+    /// attributes (`alignas`, `packed`, `availability`, ...) wait until the
+    /// definition is instantiated ([`Self::class_body_attrs`]).
+    pub(crate) fn member_class_decl_attrs(&mut self, spec: DeclId, pat: DeclId) {
+        let ast = &self.sema.ast;
+        let nodes: Vec<(AttrId, AttrNode)> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(pat))
+            .map(|a| (a, *ast.attrs.get(a)))
+            .filter(|(_, n)| matches!(n.kind, AttrKind::DEPRECATED | AttrKind::UNAVAILABLE))
+            .collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let existing: Vec<AttrKind> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(spec))
+            .map(|a| ast.attrs.get(a).kind)
+            .collect();
+        let nodes: Vec<(AttrId, AttrNode)> =
+            nodes.into_iter().filter(|(_, n)| !existing.contains(&n.kind)).collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let out = self.subst_attr_nodes(spec, pat, &nodes);
+        self.sema.builder().append_attrs(spec, &out);
+    }
+
+    /// [`Self::class_attrs`] for a class body instantiation (`InstantiateClass`):
+    /// when `spec` already carries attributes (for instance `deprecated` /
+    /// `unavailable` copied onto a member class declaration or from a class
+    /// template's primary declaration), appends `def`'s remaining attributes
+    /// without duplicating an existing `deprecated` or `unavailable`.
+    pub(crate) fn class_body_attrs(&mut self, spec: DeclId, def: DeclId) {
+        let ast = &self.sema.ast;
+        if ast.attrs.of_decl(spec) == kiln_ast::ids::ListId::EMPTY {
+            self.copy_attrs(spec, def, false);
+            return;
+        }
+        self.copy_annotations(spec, def);
+        let ast = &self.sema.ast;
+        let existing: Vec<AttrKind> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(spec))
+            .map(|a| ast.attrs.get(a).kind)
+            .collect();
+        let nodes: Vec<(AttrId, AttrNode)> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(def))
+            .map(|a| (a, *ast.attrs.get(a)))
+            .filter(|(_, n)| {
+                !matches!(n.kind, AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE)
+            })
+            .filter(|(_, n)| {
+                !matches!(n.kind, AttrKind::DEPRECATED | AttrKind::UNAVAILABLE)
+                    || !existing.contains(&n.kind)
+            })
+            .collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let mut out = self.subst_attr_nodes(spec, def, &nodes);
+        self.instantiated_pure_const(spec, &mut out);
+        self.sema.builder().append_attrs(spec, &out);
+    }
+
     /// A class specialization takes the member function's availability as
     /// of its instantiation, including any out-of-line redeclaration.
     pub(crate) fn member_function_attrs(&mut self, spec: DeclId, pat: DeclId) {
@@ -441,6 +510,10 @@ impl Substituter<'_, '_, '_> {
     /// for its instantiation `spec`, each dependent argument substituted
     /// (clang `InstantiateAttrs`); one whose substitution fails is
     /// dropped (diagnosed).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes dependent attribute operands across alignas and GNU/C++ attrs"
+    )]
     fn subst_attr_nodes(
         &mut self,
         spec: DeclId,
@@ -480,12 +553,19 @@ impl Substituter<'_, '_, '_> {
                         // `alignof` operand, so it is complete; reported
                         // at the attribute (clang `CheckAlignasTypeArgument`
                         // from `instantiateDependentAlignedAttr`).
-                        if !self.sema.check_trait_operand_named(
-                            kiln_ast::expr::TraitKind::AlignOf,
-                            "alignas",
-                            t,
-                            node.loc,
-                            None,
+                        if !self.sema.with_selection_place(
+                            Some(crate::performer::Performer::unswept(
+                                crate::performer::SiteKind::SpecReplay,
+                            )),
+                            |s| {
+                                s.check_trait_operand_named(
+                                    kiln_ast::expr::TraitKind::AlignOf,
+                                    "alignas",
+                                    t,
+                                    node.loc,
+                                    None,
+                                )
+                            },
                         ) {
                             continue;
                         }
