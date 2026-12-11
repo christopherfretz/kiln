@@ -888,6 +888,61 @@ int r = f<char>();
     );
 }
 
+/// An alias template specialization before `::` that names a class
+/// template specialization through a member typedef (`SelA<long>::value`,
+/// `SelA` an alias of `typename Pick<..., IC<int, 1>, IC<int, 2>>::type`)
+/// names an ordinary class, instantiated before the lookup into it
+/// ([expr.prim.id.qual]/1, [temp.inst]/2); only the current instantiation
+/// nests without completion. Before, the class was used incomplete and the
+/// lookup said "no member named 'value' in 'IC<int, 2>'". clang 19 and 22
+/// accept it in every standard.
+#[test]
+fn alias_template_qualifier_instantiates_the_class_it_names() {
+    let src = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC {
+  static constexpr T value = V;
+  static constexpr T get() { return V; }
+  using value_type = T;
+};
+template <class U> using SelA = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class U> using SelB = SelA<U *>;
+static_assert(SelA<long>::value == 2);
+static_assert(SelA<int>::value == 1);
+static_assert(SelA<char>::get() == 2);
+static_assert(__is_same(SelA<int>::value_type, int));
+static_assert(SelB<int>::value == 2);
+template <class T> struct E {
+  static constexpr int tag = sizeof(T);
+  template <class U> using SelfT = E<U>;
+  static constexpr int a = SelfT<T>::tag;
+};
+static_assert(E<short>::a == 2);
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+            let o = kiln(&[std, compat, "-fsyntax-only", "-x", "c++", "-"], src);
+            assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{std} {compat}");
+        }
+    }
+    // The class is instantiated, so an undefined one is diagnosed as such.
+    let bad = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T> struct Inc;
+template <class U> using SelI = typename Pick<__is_same(U, int), int, Inc<U>>::type;
+int y = SelI<long>::value;
+";
+    let o = kiln(&["-std=c++20", "-fsyntax-only", "-x", "c++", "-"], bad);
+    assert_eq!(o.code, 1);
+    assert!(
+        o.stderr.contains("5:9: error: implicit instantiation of undefined template 'Inc<long>'"),
+        "{}",
+        o.stderr
+    );
+}
+
 /// `-flax-vector-conversions[=none|integer|all]`, `-fno-lax-vector-conversions`
 /// (clang's driver flags; GNU vector extension, spec/sema.md §5.8): which
 /// same-size vector bitcasts are implicit. clang is the oracle.
