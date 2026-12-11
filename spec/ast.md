@@ -13655,7 +13655,31 @@ Over-reporting is acceptable; under-reporting is a defect.
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
-  attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
+  attempt key instead, WP-4649). **A charge follows its holder, never its place** (WP-5107). The
+  holder of an attempt is the innermost key scope, extent or deduction attempt open when it is made.
+  A key holder delegates to it or takes the miss; a succeeded deduction hands its delegations and
+  misses to the holder that ran it; an extent holder
+  takes an uncertified child into its bit (rule K); a holder that relies on an entity, formed now or
+  found in a memo, reads its bit (rule O). A place records where an attempt is found and carries no
+  charge. A consumer whose value relies on a charged selection is therefore charged wherever the
+  selection's attempt was placed: at a row of a successful deduction nested in another keyless
+  successful deduction (a call in a function template's signature or default template argument,
+  itself called from the consumer: the specialization the inner deduction forms carries the bit, and
+  the outer deduction reads it), in an entity home (a class template specialization's member
+  declaration, such as the return type of a static member function the consumer calls: the
+  specialization's extent), or nowhere, because a memo answered (a second alias making the same call
+  as a first reads the bit of the specialization it finds). For every holder and every key or entity
+  it relied on, directly, through a succeeded deduction or through an entity formed now or found in a
+  memo, the holder is certified only if that key or entity is (an extent when its bit is clear). A
+  bit carries no explanation: a key charged through one shows its own miss and no edge to the key
+  behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
+  on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
+  bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
+  account and its key consumers, not the extent's readers. This is a known limit (WP-5107): a
+  declaration whose initializer makes a failed deduction that a later, same-identity attempt marks
+  diverged keeps a clear bit, and a key reading the declaration stays certified. The census counts
+  late charges (`census-late-charges`; 0 in the header TUs). **A charged child placed under its parent.** For a holder
+  that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
   recorded (§18.14.12) whose closure is charged, unless a delegation it already records reaches that key. A child's closure is
@@ -13666,8 +13690,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
   walks the keys its unreached children reach once, together; past 1024 keys every such child is
   delegated to. A consumer following the parent's delegations thus reaches every charge placed under
-  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike,
-  except for the known limits below (WP-5107): before this rule an Alias key whose substitution selected an accepted partial
+  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike.
+  Before this rule an Alias key whose substitution selected an accepted partial
   specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
   account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
   accounting and only a failed attempt records an attempt edge. A child that is not read for the
@@ -13676,13 +13700,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   call's row instead, and when that row is one an enclosing recording key recorded they are that
   key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
   decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
-  Known limits (WP-5107), where a parent whose value depends on a charged selection records no
-  edge to it: an attempt placed at a row of a successful deduction nested in another keyless
-  successful deduction (a call in a function template's signature or default template argument,
-  itself called from the parent), since neither deduction commits a key; an attempt placed in an
-  entity home (a class template specialization's member declaration, such as the return type of a
-  static member function the parent calls); and a call whose deduction is memoized, which places
-  no attempt (§18.14.12), including a second alias making the same call as a first. In a
+  A call whose deduction is memoized places no attempt (§18.14.12); the deduction reads the bit of
+  the specialization it finds, as a first deduction reads the bit of the one it forms (rule O). With
+  the holder rule above, a consumer that reads a key's own account and follows its delegations
+  reaches every charge the key's value relied on, wherever the charged key was placed. In a
   constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
@@ -15201,10 +15222,9 @@ special-member, type-trait, and partial-specialization match attempts:
   A memoized **successful** deduction hit is not counted as a reuse of nested
   `PartialMatch` keys: its result is identical by construction, and any
   selection change at the repeat call appears directly as a written-ref
-  difference at the call row itself. Nor does the hit re-link the attempt
-  keys its signature placed, so a recording key whose call hits the memo
-  (a second alias making the same call as a first, among others) records
-  no delegation to a charged one (§18.14.11): a known limit, WP-5107.
+  difference at the call row itself. The hit does not re-link the attempt
+  keys its signature placed; a charge among them reaches the caller through
+  the specialization's bit (§18.14.11, rule O).
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`
@@ -15231,8 +15251,12 @@ special-member, type-trait, and partial-specialization match attempts:
   other kinds (WP-4981; reported by the keys sweep, not ratcheted, any
   `unplaced` failing it),
   `census-written-rows-under-declared-performer <count>`, and (WP-5087)
-  `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>` and
-  `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`.
+  `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
+  `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
+  `census-late-charges <count>`: the keys marked `diverged` after an extent
+  conserved them as certified (§18.14.11; parse-local, not carried by a
+  snapshot or image), which the census reports as `late-charges=<n>` when
+  not zero and ratchets (it may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links

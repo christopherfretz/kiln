@@ -1,0 +1,1576 @@
+27:51-27:52  type  'T' -> T@27:17 in=W::W<T>@27:31
+28:65-28:66  type  'A' -> A@28:25 in=Pick::type@28:58
+29:49-29:50  type  'A' -> A@29:17 in=Pick@29:37
+29:52-29:54  type  'B2' -> B2@29:26 in=Pick@29:37
+29:37-29:41  spec-target  'Pick' -> Pick@28:45 in=Pick@29:37
+29:71-29:73  type  'B2' -> B2@29:26 in=Pick::type@29:64
+30:20-30:21  type  'T' -> T@30:17 in=IC@30:32
+30:54-30:55  type  'T' -> T@30:17 in=IC::value@30:56
+30:64-30:65  expr  'V' -> V@30:22 in=IC::value@30:56
+34:36-34:37  type  'T' -> T@34:17 in=EI@34:27
+34:27-34:29  spec-target  'EI' -> EI@33:35 in=EI@34:27
+34:54-34:55  type  'T' -> T@34:17 in=EI::type@34:47
+35:27-35:28  template  'W' -> W@27:27 in=D6@35:8
+35:39-35:43  type  'Meta' -> Meta@31:8 in=D6@35:8
+35:45-35:50  type  'Other' -> Other@32:8 in=D6@35:8
+35:13-35:17  nns  'Pick' -> Pick@28:45 in=D6@35:8
+35:53-35:57  base  'type' -> Pick<false, Meta, Other>::type@29:64 q=35:13 in=D6@35:8
+36:42-36:46  type  'Meta' -> Meta@31:8 in=D6C@36:8
+36:48-36:53  type  'Other' -> Other@32:8 in=D6C@36:8
+36:14-36:18  nns  'Pick' -> Pick@28:45 in=D6C@36:8
+36:56-36:60  base  'type' -> Pick<true, Meta, Other>::type@28:58 q=36:14 in=D6C@36:8
+37:14-37:16  type  'D6' -> D6@35:8 in=Hold@37:7
+38:47-38:51  type  'Hold' -> Hold@37:7 in=Wrap::type@38:40
+39:46-39:50  type  'Meta' -> Meta@31:8 in=Cw@39:28
+39:61-39:62  nns  'U' -> U@39:17 in=Cw@39:28
+39:64-39:68  type  'type' -> (dependent) q=39:61 in=Cw@39:28 dep-lookup=type-member
+39:64-39:68  type  'type' -> Wrap<int>::type@38:40 spec=Cw@39:28
+39:64-39:68  type  'type' -> Wrap<int>::type@38:40 key=sat:Cw@39:28<Wrap<int>> unsatisfied
+40:35-40:39  type  'Meta' -> Meta@31:8 in=want@40:15
+40:41-40:45  type  'Hold' -> Hold@37:7 in=want@40:15
+42:41-42:42  type  'T' -> T@42:17 in=PS@42:38
+42:44-42:47  type  'Tag' -> Tag@42:26 in=PS@42:38
+42:69-42:70  type  'T' -> T@42:17 in=PS@42:38
+42:64-42:68  template  'Wrap' -> Wrap@38:27 in=PS@42:38
+42:61-42:63  concept  'Cw' -> Cw@39:28 in=PS@42:38
+42:58-42:60  nns  'EI' -> EI@33:35 in=PS@42:38
+42:81-42:85  type  'type' -> (dependent) q=42:58 in=PS@42:38 dep-lookup=type-member
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, c_abbrev, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, c_req, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, c_req_call, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, d_clsdefault_entity, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, d_fndefault, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_auto, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_enum, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_explicit_inst, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_friend, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_memalias, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, m_pack, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, p_crtp, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, r_rec, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, s_over, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_adl, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_ctor_req, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_ctor_trait, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_failed_warm, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_ttp, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, t_two, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, u_class_first, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, u_nondep_first, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, u_sizeof_first, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, v_partial_entity, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_body, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_conv, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_ctad_guide, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_lambda, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_memtmpl, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_oper, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_requires_inline, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_requires_type, void> naming=EI<false, void>@33:35 failed
+42:81-42:85  type  'type' -> (unresolved) key=partial:PS@42:38<int, x_varinit, void> naming=EI<false, void>@33:35 failed
+42:38-42:40  spec-target  'PS' -> PS@41:52 in=PS@42:38
+48:74-48:75  type  'T' -> T@48:17 in=x_requires_type_C@48:28
+48:77-48:92  type  'x_requires_type' -> x_requires_type@47:8 in=x_requires_type_C@48:28
+48:71-48:73  nns  'PS' -> PS@41:52 in=x_requires_type_C@48:28
+48:95-48:100  expr  'value' -> (dependent) q=48:71 in=x_requires_type_C@48:28 dep-lookup=type-member
+48:95-48:100  expr  'value' -> PS<int, x_requires_type>::value@41:78 spec=x_requires_type_C@48:28
+48:95-48:100  expr  'value' -> PS<int, x_requires_type>::value@41:78 key=sat:x_requires_type_C@48:28<int> unsatisfied
+48:101-48:103  operator  '==' -> (dependent) in=x_requires_type_C@48:28 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+48:101-48:103  operator  '==' -> (builtin) spec=x_requires_type_C@48:28 how=builtin routes=none
+48:101-48:103  operator  '==' -> (builtin) key=sat:x_requires_type_C@48:28<int> how=builtin routes=none unsatisfied
+48:68-48:70  nns  'EI' -> EI@33:35 in=x_requires_type_C@48:28
+48:113-48:117  type  'type' -> (dependent) q=48:68 in=x_requires_type_C@48:28 dep-lookup=type-member
+48:113-48:117  type  'type' -> (unresolved) key=sat:x_requires_type_C@48:28<int> unsatisfied
+49:72-49:73  type  'T' -> T@49:17 in=x_requires_type_A@49:26
+49:54-49:71  concept  'x_requires_type_C' -> x_requires_type_C@48:28 in=x_requires_type_A@49:26
+49:46-49:48  template  'IC' -> IC@30:32 in=x_requires_type_A@49:26
+50:15-50:32  nns  'x_requires_type_A' -> x_requires_type_A@49:26 in=static_assert@50:1
+50:39-50:44  expr  'value' -> IC<int, 2>::value@30:56 q=50:15 in=static_assert@50:1
+50:48-50:52  expr  'want' -> want@40:15 in=static_assert@50:1
+55:31-55:32  type  'U' -> U@55:19 in=(anonymous)@55:32
+55:48-55:49  type  'U' -> U@55:19 in=x_memtmpl_B::get@55:27
+55:51-55:60  type  'x_memtmpl' -> x_memtmpl@53:8 in=x_memtmpl_B::get@55:27
+55:45-55:47  nns  'PS' -> PS@41:52 in=x_memtmpl_B::get@55:27
+55:63-55:68  expr  'value' -> (dependent) q=55:45 in=x_memtmpl_B::get@55:27 dep-lookup=type-member
+55:63-55:68  expr  'value' -> PS<int, x_memtmpl>::value@41:78 spec=x_memtmpl_B<int>::get<int>@55:27
+55:37-55:39  template  'IC' -> IC@30:32 in=x_memtmpl_B::get@55:27
+57:69-57:70  type  'T' -> T@57:17 in=x_memtmpl_A@57:26
+57:57-57:68  template  'x_memtmpl_B' -> x_memtmpl_B@54:27 in=x_memtmpl_A@57:26
+57:74-57:77  member  'get' -> (dependent) in=x_memtmpl_A@57:26
+57:74-57:77  member  'get' -> x_memtmpl_B<int>::get<int>@55:27 found=x_memtmpl_B<int>::get@55:27 spec=x_memtmpl_A@57:26
+57:74-57:77  member  'get' -> x_memtmpl_B<int>::get<int>@55:27 found=x_memtmpl_B<int>::get@55:27 key=alias:x_memtmpl_A@57:26<int>
+57:78-57:79  type  'T' -> T@57:17 in=x_memtmpl_A@57:26
+57:85-57:90  expr  'value' -> (dependent) q=specifier:57:48 in=x_memtmpl_A@57:26 dep-lookup=type-member
+57:85-57:90  expr  'value' -> IC<int, 2>::value@30:56 spec=x_memtmpl_A@57:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+57:85-57:90  expr  'value' -> IC<int, 2>::value@30:56 key=alias:x_memtmpl_A@57:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+57:91-57:92  operator  '+' -> (dependent) in=x_memtmpl_A@57:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+57:91-57:92  operator  '+' -> (builtin) spec=x_memtmpl_A@57:26 how=builtin routes=none
+57:91-57:92  operator  '+' -> (builtin) key=alias:x_memtmpl_A@57:26<int> how=builtin routes=none
+57:40-57:42  template  'IC' -> IC@30:32 in=x_memtmpl_A@57:26
+58:15-58:26  nns  'x_memtmpl_A' -> x_memtmpl_A@57:26 in=static_assert@58:1
+58:33-58:38  expr  'value' -> IC<int, 2>::value@30:56 q=58:15 in=static_assert@58:1
+58:42-58:46  expr  'want' -> want@40:15 in=static_assert@58:1
+63:31-63:32  type  'T' -> T@63:17 in=operator+@63:50
+63:34-63:40  type  'x_oper' -> x_oper@61:8 in=operator+@63:50
+63:28-63:30  nns  'PS' -> PS@41:52 in=operator+@63:50
+63:43-63:48  expr  'value' -> (dependent) q=63:28 in=operator+@63:50 dep-lookup=type-member
+63:43-63:48  expr  'value' -> PS<int, x_oper>::value@41:78 spec=operator+<int>@63:50
+63:20-63:22  template  'IC' -> IC@30:32 in=operator+@63:50
+63:69-63:70  type  'T' -> T@63:17 in=(anonymous)@63:71
+63:60-63:68  template  'x_oper_S' -> x_oper_S@62:27 in=(anonymous)@63:71
+63:82-63:83  type  'T' -> T@63:17 in=(anonymous)@63:84
+63:73-63:81  template  'x_oper_S' -> x_oper_S@62:27 in=(anonymous)@63:84
+64:63-64:64  type  'T' -> T@64:17 in=x_oper_A@64:26
+64:54-64:62  template  'x_oper_S' -> x_oper_S@62:27 in=x_oper_A@64:26
+64:79-64:80  type  'T' -> T@64:17 in=x_oper_A@64:26
+64:70-64:78  template  'x_oper_S' -> x_oper_S@62:27 in=x_oper_A@64:26
+64:68-64:69  operator  '+' -> (dependent) in=x_oper_A@64:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+64:68-64:69  operator  '+' def=operator+@63:50
+64:68-64:69  operator  '+' -> operator+<int>@63:50 found=operator+@63:50 spec=x_oper_A@64:26 how=both adl-ns=:: adl-cls=x_oper_S@62:27 adl-bring=::<-x_oper_S@62:27 routes=ord(::->operator+@63:50),adl-ns(::->operator+@63:50) search=operator+:member+unqualified+adl(operator+@63:50)
+64:68-64:69  operator  '+' -> operator+<int>@63:50 found=operator+@63:50 key=alias:x_oper_A@64:26<int> how=both adl-ns=:: adl-cls=x_oper_S@62:27 adl-bring=::<-x_oper_S@62:27 routes=ord(::->operator+@63:50),adl-ns(::->operator+@63:50)
+64:86-64:91  expr  'value' -> (dependent) q=specifier:64:45 in=x_oper_A@64:26 dep-lookup=type-member
+64:86-64:91  expr  'value' -> IC<int, 2>::value@30:56 spec=x_oper_A@64:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+64:86-64:91  expr  'value' -> IC<int, 2>::value@30:56 key=alias:x_oper_A@64:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+64:92-64:93  operator  '+' -> (dependent) in=x_oper_A@64:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+64:92-64:93  operator  '+' def=operator+@63:50
+64:92-64:93  operator  '+' -> (builtin) spec=x_oper_A@64:26 how=builtin routes=none
+64:92-64:93  operator  '+' -> (builtin) key=alias:x_oper_A@64:26<int> how=builtin routes=none
+64:37-64:39  template  'IC' -> IC@30:32 in=x_oper_A@64:26
+65:15-65:23  nns  'x_oper_A' -> x_oper_A@64:26 in=static_assert@65:1
+65:30-65:35  expr  'value' -> IC<int, 2>::value@30:56 q=65:15 in=static_assert@65:1
+65:39-65:43  expr  'want' -> want@40:15 in=static_assert@65:1
+69:58-69:59  type  'T' -> T@69:17 in=x_conv_S::operator IC<int, PS<T, x_conv>::value>@69:38
+69:61-69:67  type  'x_conv' -> x_conv@68:8 in=x_conv_S::operator IC<int, PS<T, x_conv>::value>@69:38
+69:55-69:57  nns  'PS' -> PS@41:52 in=x_conv_S::operator IC<int, PS<T, x_conv>::value>@69:38
+69:70-69:75  expr  'value' -> (dependent) q=69:55 in=x_conv_S::operator IC<int, PS<T, x_conv>::value>@69:38 dep-lookup=type-member
+69:70-69:75  expr  'value' -> PS<int, x_conv>::value@41:78 spec=x_conv_S<int>@69:27
+69:47-69:49  template  'IC' -> IC@30:32 in=x_conv_S::operator IC<int, PS<T, x_conv>::value>@69:38
+70:20-70:22  template  'IC' -> IC@30:32 in=x_conv_pick@70:31
+70:43-70:45  template  'IC' -> IC@30:32 in=(anonymous)@70:53
+71:20-71:22  template  'IC' -> IC@30:32 in=x_conv_pick@71:31
+71:43-71:45  template  'IC' -> IC@30:32 in=(anonymous)@71:53
+72:66-72:67  type  'T' -> T@72:17 in=x_conv_A@72:26
+72:54-72:65  expr  'x_conv_pick' -> (dependent) in=x_conv_A@72:26 def=2+adl
+72:54-72:65  expr  'x_conv_pick' def=x_conv_pick@70:31
+72:54-72:65  expr  'x_conv_pick' def=x_conv_pick@71:31
+72:54-72:65  expr  'x_conv_pick' -> x_conv_pick<int>@71:31 found=x_conv_pick@71:31 spec=x_conv_A@72:26 how=both adl-ns=:: adl-cls=x_conv_S@69:27 adl-bring=::<-x_conv_S@69:27 routes=ord(::->x_conv_pick@71:31),adl-ns(::->x_conv_pick@71:31)
+72:54-72:65  expr  'x_conv_pick' -> x_conv_pick<int>@71:31 found=x_conv_pick@71:31 key=alias:x_conv_A@72:26<int> how=both adl-ns=:: adl-cls=x_conv_S@69:27 adl-bring=::<-x_conv_S@69:27 routes=ord(::->x_conv_pick@71:31),adl-ns(::->x_conv_pick@71:31)
+72:78-72:79  type  'T' -> T@72:17 in=x_conv_A@72:26
+72:69-72:77  template  'x_conv_S' -> x_conv_S@69:27 in=x_conv_A@72:26
+72:86-72:91  expr  'value' -> (dependent) q=specifier:72:45 in=x_conv_A@72:26 dep-lookup=type-member
+72:86-72:91  expr  'value' -> IC<int, 2>::value@30:56 spec=x_conv_A@72:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+72:86-72:91  expr  'value' -> IC<int, 2>::value@30:56 key=alias:x_conv_A@72:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+72:92-72:93  operator  '+' -> (dependent) in=x_conv_A@72:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+72:92-72:93  operator  '+' def=operator+@63:50
+72:92-72:93  operator  '+' -> (builtin) spec=x_conv_A@72:26 how=builtin routes=none
+72:92-72:93  operator  '+' -> (builtin) key=alias:x_conv_A@72:26<int> how=builtin routes=none
+72:37-72:39  template  'IC' -> IC@30:32 in=x_conv_A@72:26
+73:15-73:23  nns  'x_conv_A' -> x_conv_A@72:26 in=static_assert@73:1
+73:30-73:35  expr  'value' -> IC<int, 2>::value@30:56 q=73:15 in=static_assert@73:1
+73:39-73:43  expr  'want' -> want@40:15 in=static_assert@73:1
+77:33-77:34  type  'T' -> T@77:17 in=c_req_f@77:67
+77:36-77:41  type  'c_req' -> c_req@76:8 in=c_req_f@77:67
+77:30-77:32  nns  'PS' -> PS@41:52 in=c_req_f@77:67
+77:44-77:49  expr  'value' -> (dependent) q=77:30 in=c_req_f@77:67 dep-lookup=type-member
+77:44-77:49  expr  'value' -> PS<int, c_req>::value@41:78 spec=c_req_f@77:67
+77:44-77:49  expr  'value' -> PS<int, c_req>::value@41:78 key=sat:c_req_f@77:67<int> unsatisfied
+77:50-77:52  operator  '==' -> (dependent) in=c_req_f@77:67 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+77:50-77:52  operator  '==' -> (builtin) spec=c_req_f@77:67 how=builtin routes=none
+77:50-77:52  operator  '==' -> (builtin) key=sat:c_req_f@77:67<int> how=builtin routes=none unsatisfied
+77:56-77:58  template  'IC' -> IC@30:32 in=c_req_f@77:67
+77:75-77:76  type  'T' -> T@77:17 in=(anonymous)@77:76
+78:33-78:34  type  'T' -> T@78:17 in=c_req_f@78:67
+78:36-78:41  type  'c_req' -> c_req@76:8 in=c_req_f@78:67
+78:30-78:32  nns  'PS' -> PS@41:52 in=c_req_f@78:67
+78:44-78:49  expr  'value' -> (dependent) q=78:30 in=c_req_f@78:67 dep-lookup=type-member
+78:44-78:49  expr  'value' -> PS<int, c_req>::value@41:78 spec=c_req_f@78:67
+78:44-78:49  expr  'value' -> PS<int, c_req>::value@41:78 key=sat:c_req_f@78:67<int>
+78:50-78:52  operator  '!=' -> (dependent) in=c_req_f@78:67 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+78:50-78:52  operator  '!=' -> (builtin) spec=c_req_f@78:67 how=builtin names=operator!=,operator== routes=none
+78:50-78:52  operator  '!=' -> (builtin) key=sat:c_req_f@78:67<int> how=builtin names=operator!=,operator== routes=none
+78:56-78:58  template  'IC' -> IC@30:32 in=c_req_f@78:67
+78:75-78:76  type  'T' -> T@78:17 in=(anonymous)@78:76
+79:53-79:60  expr  'c_req_f' -> (dependent) in=c_req_A@79:26 def=2+adl
+79:53-79:60  expr  'c_req_f' def=c_req_f@77:67
+79:53-79:60  expr  'c_req_f' def=c_req_f@78:67
+79:53-79:60  expr  'c_req_f' -> c_req_f<int>@78:67 found=c_req_f@78:67 spec=c_req_A@79:26 adl-ns= routes=ord(::->c_req_f@78:67)
+79:53-79:60  expr  'c_req_f' -> c_req_f<int>@78:67 found=c_req_f@78:67 key=alias:c_req_A@79:26<int> adl-ns= routes=ord(::->c_req_f@78:67)
+79:61-79:62  type  'T' -> T@79:17 in=c_req_A@79:26
+79:68-79:73  expr  'value' -> (dependent) q=specifier:79:44 in=c_req_A@79:26 dep-lookup=type-member
+79:68-79:73  expr  'value' -> IC<int, 2>::value@30:56 spec=c_req_A@79:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+79:68-79:73  expr  'value' -> IC<int, 2>::value@30:56 key=alias:c_req_A@79:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+79:74-79:75  operator  '+' -> (dependent) in=c_req_A@79:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+79:74-79:75  operator  '+' def=operator+@63:50
+79:74-79:75  operator  '+' -> (builtin) spec=c_req_A@79:26 how=builtin routes=none
+79:74-79:75  operator  '+' -> (builtin) key=alias:c_req_A@79:26<int> how=builtin routes=none
+79:36-79:38  template  'IC' -> IC@30:32 in=c_req_A@79:26
+80:15-80:22  nns  'c_req_A' -> c_req_A@79:26 in=static_assert@80:1
+80:29-80:34  expr  'value' -> IC<int, 2>::value@30:56 q=80:15 in=static_assert@80:1
+80:38-80:42  expr  'want' -> want@40:15 in=static_assert@80:1
+84:33-84:34  type  'T' -> T@84:17 in=c_req_call_f@84:72
+84:36-84:46  type  'c_req_call' -> c_req_call@83:8 in=c_req_call_f@84:72
+84:30-84:32  nns  'PS' -> PS@41:52 in=c_req_call_f@84:72
+84:49-84:54  expr  'value' -> (dependent) q=84:30 in=c_req_call_f@84:72 dep-lookup=type-member
+84:49-84:54  expr  'value' -> PS<int, c_req_call>::value@41:78 spec=c_req_call_f@84:72
+84:49-84:54  expr  'value' -> PS<int, c_req_call>::value@41:78 key=sat:c_req_call_f@84:72<int> unsatisfied
+84:55-84:57  operator  '==' -> (dependent) in=c_req_call_f@84:72 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+84:55-84:57  operator  '==' -> (builtin) spec=c_req_call_f@84:72 how=builtin routes=none
+84:55-84:57  operator  '==' -> (builtin) key=sat:c_req_call_f@84:72<int> how=builtin routes=none unsatisfied
+84:61-84:63  template  'IC' -> IC@30:32 in=c_req_call_f@84:72
+84:85-84:86  type  'T' -> T@84:17 in=(anonymous)@84:86
+85:33-85:34  type  'T' -> T@85:17 in=c_req_call_f@85:72
+85:36-85:46  type  'c_req_call' -> c_req_call@83:8 in=c_req_call_f@85:72
+85:30-85:32  nns  'PS' -> PS@41:52 in=c_req_call_f@85:72
+85:49-85:54  expr  'value' -> (dependent) q=85:30 in=c_req_call_f@85:72 dep-lookup=type-member
+85:49-85:54  expr  'value' -> PS<int, c_req_call>::value@41:78 spec=c_req_call_f@85:72
+85:49-85:54  expr  'value' -> PS<int, c_req_call>::value@41:78 key=sat:c_req_call_f@85:72<int>
+85:55-85:57  operator  '!=' -> (dependent) in=c_req_call_f@85:72 search=operator!=:unqualified+per-instantiation(member,adl) search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+85:55-85:57  operator  '!=' -> (builtin) spec=c_req_call_f@85:72 how=builtin names=operator!=,operator== routes=none
+85:55-85:57  operator  '!=' -> (builtin) key=sat:c_req_call_f@85:72<int> how=builtin names=operator!=,operator== routes=none
+85:61-85:63  template  'IC' -> IC@30:32 in=c_req_call_f@85:72
+85:85-85:86  type  'T' -> T@85:17 in=(anonymous)@85:86
+86:38-86:39  type  'T' -> T@86:17 in=t@86:40
+86:55-86:67  expr  'c_req_call_f' -> (dependent) in=c_req_call_g@86:25 def=2+adl
+86:55-86:67  expr  'c_req_call_f' def=c_req_call_f@84:72
+86:55-86:67  expr  'c_req_call_f' def=c_req_call_f@85:72
+86:55-86:67  expr  'c_req_call_f' -> c_req_call_f<int>@85:72 found=c_req_call_f@85:72 spec=c_req_call_g<int>@86:25 adl-ns= routes=ord(::->c_req_call_f@85:72)
+86:68-86:69  expr  't' -> t@86:40 in=c_req_call_g@86:25
+87:58-87:70  expr  'c_req_call_g' -> (dependent) in=c_req_call_A@87:26 def=1+adl
+87:58-87:70  expr  'c_req_call_g' def=c_req_call_g@86:25
+87:58-87:70  expr  'c_req_call_g' -> c_req_call_g<int>@86:25 found=c_req_call_g@86:25 spec=c_req_call_A@87:26 adl-ns= routes=ord(::->c_req_call_g@86:25)
+87:58-87:70  expr  'c_req_call_g' -> c_req_call_g<int>@86:25 found=c_req_call_g@86:25 key=alias:c_req_call_A@87:26<int> adl-ns= routes=ord(::->c_req_call_g@86:25)
+87:71-87:72  type  'T' -> T@87:17 in=c_req_call_A@87:26
+87:78-87:83  expr  'value' -> (dependent) q=specifier:87:49 in=c_req_call_A@87:26 dep-lookup=type-member
+87:78-87:83  expr  'value' -> IC<int, 2>::value@30:56 spec=c_req_call_A@87:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+87:78-87:83  expr  'value' -> IC<int, 2>::value@30:56 key=alias:c_req_call_A@87:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+87:84-87:85  operator  '+' -> (dependent) in=c_req_call_A@87:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+87:84-87:85  operator  '+' def=operator+@63:50
+87:84-87:85  operator  '+' -> (builtin) spec=c_req_call_A@87:26 how=builtin routes=none
+87:84-87:85  operator  '+' -> (builtin) key=alias:c_req_call_A@87:26<int> how=builtin routes=none
+87:41-87:43  template  'IC' -> IC@30:32 in=c_req_call_A@87:26
+88:15-88:27  nns  'c_req_call_A' -> c_req_call_A@87:26 in=static_assert@88:1
+88:34-88:39  expr  'value' -> IC<int, 2>::value@30:56 q=88:15 in=static_assert@88:1
+88:43-88:47  expr  'want' -> want@40:15 in=static_assert@88:1
+92:31-92:32  type  'T' -> T@92:17 in=d_fndefault_f@92:66
+92:34-92:45  type  'd_fndefault' -> d_fndefault@91:8 in=d_fndefault_f@92:66
+92:28-92:30  nns  'PS' -> PS@41:52 in=d_fndefault_f@92:66
+92:48-92:53  expr  'value' -> (dependent) q=92:28 in=d_fndefault_f@92:66 dep-lookup=type-member
+92:48-92:53  expr  'value' -> PS<int, d_fndefault>::value@41:78 spec=d_fndefault_f<int, 2>@92:66
+92:63-92:64  expr  'V' -> V@92:24 in=d_fndefault_f@92:66
+92:55-92:57  template  'IC' -> IC@30:32 in=d_fndefault_f@92:66
+92:80-92:81  type  'T' -> T@92:17 in=(anonymous)@92:81
+93:59-93:72  expr  'd_fndefault_f' -> (dependent) in=d_fndefault_A@93:26 def=1+adl
+93:59-93:72  expr  'd_fndefault_f' def=d_fndefault_f@92:66
+93:59-93:72  expr  'd_fndefault_f' -> d_fndefault_f<int, 2>@92:66 found=d_fndefault_f@92:66 spec=d_fndefault_A@93:26 adl-ns= routes=ord(::->d_fndefault_f@92:66)
+93:59-93:72  expr  'd_fndefault_f' -> d_fndefault_f<int, 2>@92:66 found=d_fndefault_f@92:66 key=alias:d_fndefault_A@93:26<int> adl-ns= routes=ord(::->d_fndefault_f@92:66)
+93:73-93:74  type  'T' -> T@93:17 in=d_fndefault_A@93:26
+93:80-93:85  expr  'value' -> (dependent) q=specifier:93:50 in=d_fndefault_A@93:26 dep-lookup=type-member
+93:80-93:85  expr  'value' -> IC<int, 2>::value@30:56 spec=d_fndefault_A@93:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+93:80-93:85  expr  'value' -> IC<int, 2>::value@30:56 key=alias:d_fndefault_A@93:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+93:86-93:87  operator  '+' -> (dependent) in=d_fndefault_A@93:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+93:86-93:87  operator  '+' def=operator+@63:50
+93:86-93:87  operator  '+' -> (builtin) spec=d_fndefault_A@93:26 how=builtin routes=none
+93:86-93:87  operator  '+' -> (builtin) key=alias:d_fndefault_A@93:26<int> how=builtin routes=none
+93:42-93:44  template  'IC' -> IC@30:32 in=d_fndefault_A@93:26
+94:15-94:28  nns  'd_fndefault_A' -> d_fndefault_A@93:26 in=static_assert@94:1
+94:35-94:40  expr  'value' -> IC<int, 2>::value@30:56 q=94:15 in=static_assert@94:1
+94:44-94:48  expr  'want' -> want@40:15 in=static_assert@94:1
+99:31-99:32  type  'T' -> T@99:17 in=d_clsdefault_entity_D@99:70
+99:34-99:53  type  'd_clsdefault_entity' -> d_clsdefault_entity@98:8 in=d_clsdefault_entity_D@99:70
+99:28-99:30  nns  'PS' -> PS@41:52 in=d_clsdefault_entity_D@99:70
+99:56-99:61  expr  'value' -> (dependent) q=99:28 in=d_clsdefault_entity_D@99:70 dep-lookup=type-member
+99:56-99:61  expr  'value' -> PS<int, d_clsdefault_entity>::value@41:78 spec=d_clsdefault_entity_D@99:70
+99:56-99:61  expr  'value' -> PS<int, d_clsdefault_entity>::value@41:78 key=default:d_clsdefault_entity_D@99:70<int>#1
+100:32-100:33  expr  'V' -> V@99:24 in=d_clsdefault_entity_D::value@100:24
+102:86-102:87  type  'T' -> T@102:17 in=d_clsdefault_entity_B::type@102:57
+102:64-102:85  template  'd_clsdefault_entity_D' -> d_clsdefault_entity_D@99:70 in=d_clsdefault_entity_B::type@102:57
+103:80-103:81  type  'T' -> T@103:17 in=d_clsdefault_entity_A@103:26
+103:58-103:79  nns  'd_clsdefault_entity_B' -> d_clsdefault_entity_B@102:27 in=d_clsdefault_entity_A@103:26
+103:84-103:88  nns  'type' -> (dependent) q=103:58 in=d_clsdefault_entity_A@103:26 dep-lookup=type-member
+103:84-103:88  nns  'type' -> d_clsdefault_entity_B<int>::type@102:57 spec=d_clsdefault_entity_A@103:26
+103:84-103:88  nns  'type' -> d_clsdefault_entity_B<int>::type@102:57 key=alias:d_clsdefault_entity_A@103:26<int>
+103:90-103:95  expr  'value' -> (dependent) q=103:84 in=d_clsdefault_entity_A@103:26 dep-lookup=type-member
+103:90-103:95  expr  'value' -> d_clsdefault_entity_D<int>::value@100:24 spec=d_clsdefault_entity_A@103:26
+103:90-103:95  expr  'value' -> d_clsdefault_entity_D<int>::value@100:24 key=alias:d_clsdefault_entity_A@103:26<int>
+103:96-103:97  operator  '+' -> (dependent) in=d_clsdefault_entity_A@103:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+103:96-103:97  operator  '+' def=operator+@63:50
+103:96-103:97  operator  '+' -> (builtin) spec=d_clsdefault_entity_A@103:26 how=builtin routes=none
+103:96-103:97  operator  '+' -> (builtin) key=alias:d_clsdefault_entity_A@103:26<int> how=builtin routes=none
+103:50-103:52  template  'IC' -> IC@30:32 in=d_clsdefault_entity_A@103:26
+104:15-104:36  nns  'd_clsdefault_entity_A' -> d_clsdefault_entity_A@103:26 in=static_assert@104:1
+104:43-104:48  expr  'value' -> IC<int, 2>::value@30:56 q=104:15 in=static_assert@104:1
+104:52-104:56  expr  'want' -> want@40:15 in=static_assert@104:1
+109:35-109:36  type  'T' -> T@109:17 in=s_over_f@109:77
+109:38-109:44  type  's_over' -> s_over@108:8 in=s_over_f@109:77
+109:32-109:34  nns  'PS' -> PS@41:52 in=s_over_f@109:77
+109:47-109:52  expr  'value' -> (dependent) q=109:32 in=s_over_f@109:77 dep-lookup=type-member
+109:47-109:52  expr  'value' -> PS<int, s_over>::value@41:78 key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 failed
+109:53-109:55  operator  '==' -> (dependent) in=s_over_f@109:77 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+109:53-109:55  operator  '==' -> (builtin) key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 how=builtin routes=none failed
+109:59-109:61  template  'IC' -> IC@30:32 in=s_over_f@109:77
+109:29-109:31  nns  'EI' -> EI@33:35 in=s_over_f@109:77
+109:72-109:76  type  'type' -> (dependent) q=109:29 in=s_over_f@109:77 dep-lookup=type-member
+109:72-109:76  type  'type' -> (unresolved) key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 naming=EI<false, IC<int, 1>>@33:35 failed
+109:86-109:87  type  'T' -> T@109:17 in=(anonymous)@109:87
+110:20-110:22  template  'IC' -> IC@30:32 in=s_over_f@110:31
+110:40-110:41  type  'T' -> T@110:17 in=(anonymous)@110:41
+111:54-111:62  expr  's_over_f' -> (dependent) in=s_over_A@111:26 def=2+adl
+111:54-111:62  expr  's_over_f' def=s_over_f@109:77
+111:54-111:62  expr  's_over_f' def=s_over_f@110:31
+111:54-111:62  expr  's_over_f' -> s_over_f<int>@110:31 found=s_over_f@110:31 spec=s_over_A@111:26 adl-ns= routes=ord(::->s_over_f@110:31)
+111:54-111:62  expr  's_over_f' -> s_over_f<int>@110:31 found=s_over_f@110:31 key=alias:s_over_A@111:26<int> adl-ns= routes=ord(::->s_over_f@110:31)
+111:63-111:64  type  'T' -> T@111:17 in=s_over_A@111:26
+111:73-111:78  expr  'value' -> (dependent) q=specifier:111:45 in=s_over_A@111:26 dep-lookup=type-member
+111:73-111:78  expr  'value' -> IC<int, 2>::value@30:56 spec=s_over_A@111:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+111:73-111:78  expr  'value' -> IC<int, 2>::value@30:56 key=alias:s_over_A@111:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+111:79-111:80  operator  '+' -> (dependent) in=s_over_A@111:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+111:79-111:80  operator  '+' def=operator+@63:50
+111:79-111:80  operator  '+' -> (builtin) spec=s_over_A@111:26 how=builtin routes=none
+111:79-111:80  operator  '+' -> (builtin) key=alias:s_over_A@111:26<int> how=builtin routes=none
+111:37-111:39  template  'IC' -> IC@30:32 in=s_over_A@111:26
+112:15-112:23  nns  's_over_A' -> s_over_A@111:26 in=static_assert@112:1
+112:30-112:35  expr  'value' -> IC<int, 2>::value@30:56 q=112:15 in=static_assert@112:1
+112:39-112:43  expr  'want' -> want@40:15 in=static_assert@112:1
+118:37-118:38  type  'T' -> T@118:17 in=q_cpartial_Q@118:48
+118:32-118:36  template  'Wrap' -> Wrap@38:27 in=q_cpartial_Q@118:48
+118:29-118:31  concept  'Cw' -> Cw@39:28 in=q_cpartial_Q@118:48
+118:61-118:62  type  'T' -> T@118:17 in=q_cpartial_Q@118:48
+118:64-118:74  type  'q_cpartial' -> q_cpartial@116:8 in=q_cpartial_Q@118:48
+118:48-118:60  spec-target  'q_cpartial_Q' -> q_cpartial_Q@117:38 in=q_cpartial_Q@118:48
+119:62-119:63  type  'T' -> T@119:17 in=q_cpartial_A@119:26
+119:65-119:75  type  'q_cpartial' -> q_cpartial@116:8 in=q_cpartial_A@119:26
+119:49-119:61  nns  'q_cpartial_Q' -> q_cpartial_Q@117:38 in=q_cpartial_A@119:26
+119:78-119:83  expr  'value' -> (dependent) q=119:49 in=q_cpartial_A@119:26 dep-lookup=type-member
+119:78-119:83  expr  'value' -> q_cpartial_Q<int, q_cpartial>::value@117:74 spec=q_cpartial_A@119:26
+119:78-119:83  expr  'value' -> q_cpartial_Q<int, q_cpartial>::value@117:74 key=alias:q_cpartial_A@119:26<int>
+119:84-119:85  operator  '+' -> (dependent) in=q_cpartial_A@119:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+119:84-119:85  operator  '+' def=operator+@63:50
+119:84-119:85  operator  '+' -> (builtin) spec=q_cpartial_A@119:26 how=builtin routes=none
+119:84-119:85  operator  '+' -> (builtin) key=alias:q_cpartial_A@119:26<int> how=builtin routes=none
+119:41-119:43  template  'IC' -> IC@30:32 in=q_cpartial_A@119:26
+120:15-120:27  nns  'q_cpartial_A' -> q_cpartial_A@119:26 in=static_assert@120:1
+120:34-120:39  expr  'value' -> IC<int, 2>::value@30:56 q=120:15 in=static_assert@120:1
+120:43-120:47  expr  'want' -> want@40:15 in=static_assert@120:1
+125:84-125:85  type  'T' -> T@125:17 in=v_partial_entity_B::b@125:70
+125:87-125:103  type  'v_partial_entity' -> v_partial_entity@124:8 in=v_partial_entity_B::b@125:70
+125:81-125:83  template  'PS' -> PS@41:52 in=v_partial_entity_B::b@125:70
+125:127-125:128  type  'T' -> T@125:17 in=v_partial_entity_B::type@125:117
+125:130-125:146  type  'v_partial_entity' -> v_partial_entity@124:8 in=v_partial_entity_B::type@125:117
+125:124-125:126  template  'PS' -> PS@41:52 in=v_partial_entity_B::type@125:117
+126:74-126:75  type  'T' -> T@126:17 in=v_partial_entity_A@126:26
+126:55-126:73  nns  'v_partial_entity_B' -> v_partial_entity_B@125:27 in=v_partial_entity_A@126:26
+126:78-126:82  nns  'type' -> (dependent) q=126:55 in=v_partial_entity_A@126:26 dep-lookup=type-member
+126:78-126:82  nns  'type' -> v_partial_entity_B<int>::type@125:117 spec=v_partial_entity_A@126:26
+126:78-126:82  nns  'type' -> v_partial_entity_B<int>::type@125:117 key=alias:v_partial_entity_A@126:26<int>
+126:84-126:89  expr  'value' -> (dependent) q=126:78 in=v_partial_entity_A@126:26 dep-lookup=type-member
+126:84-126:89  expr  'value' -> PS<int, v_partial_entity>::value@41:78 spec=v_partial_entity_A@126:26
+126:84-126:89  expr  'value' -> PS<int, v_partial_entity>::value@41:78 key=alias:v_partial_entity_A@126:26<int>
+126:90-126:91  operator  '+' -> (dependent) in=v_partial_entity_A@126:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+126:90-126:91  operator  '+' def=operator+@63:50
+126:90-126:91  operator  '+' -> (builtin) spec=v_partial_entity_A@126:26 how=builtin routes=none
+126:90-126:91  operator  '+' -> (builtin) key=alias:v_partial_entity_A@126:26<int> how=builtin routes=none
+126:47-126:49  template  'IC' -> IC@30:32 in=v_partial_entity_A@126:26
+127:15-127:33  nns  'v_partial_entity_A' -> v_partial_entity_A@126:26 in=static_assert@127:1
+127:40-127:45  expr  'value' -> IC<int, 2>::value@30:56 q=127:15 in=static_assert@127:1
+127:49-127:53  expr  'want' -> want@40:15 in=static_assert@127:1
+131:74-131:75  type  'T' -> T@131:17 in=r_rec_R::type@131:50
+131:77-131:78  expr  'N' -> N@131:24 in=r_rec_R::type@131:50
+131:66-131:73  nns  'r_rec_R' -> r_rec_R@131:34 in=r_rec_R::type@131:50 how=injected
+131:85-131:89  type  'type' -> (dependent) q=131:66 in=r_rec_R::type@131:50 dep-lookup=type-member
+131:85-131:89  type  'type' -> r_rec_R<int, 0>::type@132:49 spec=r_rec_R<int, 1>@131:34
+131:85-131:89  type  'type' -> r_rec_R<int, 1>::type@131:50 spec=r_rec_R<int, 2>@131:34
+131:85-131:89  type  'type' -> r_rec_R<int, 2>::type@131:50 spec=r_rec_R<int, 3>@131:34
+132:35-132:36  type  'T' -> T@132:17 in=r_rec_R@132:27
+132:27-132:34  spec-target  'r_rec_R' -> r_rec_R@131:34 in=r_rec_R@132:27
+132:67-132:68  type  'T' -> T@132:17 in=r_rec_R::type@132:49
+132:70-132:75  type  'r_rec' -> r_rec@130:8 in=r_rec_R::type@132:49
+132:64-132:66  nns  'PS' -> PS@41:52 in=r_rec_R::type@132:49
+132:78-132:83  expr  'value' -> (dependent) q=132:64 in=r_rec_R::type@132:49 dep-lookup=type-member
+132:78-132:83  expr  'value' -> PS<int, r_rec>::value@41:78 spec=r_rec_R<int, 0>@132:27
+132:56-132:58  template  'IC' -> IC@30:32 in=r_rec_R::type@132:49
+133:52-133:53  type  'T' -> T@133:17 in=r_rec_A@133:26
+133:44-133:51  nns  'r_rec_R' -> r_rec_R@131:34 in=r_rec_A@133:26
+133:59-133:63  nns  'type' -> (dependent) q=133:44 in=r_rec_A@133:26 dep-lookup=type-member
+133:59-133:63  nns  'type' -> r_rec_R<int, 3>::type@131:50 spec=r_rec_A@133:26
+133:59-133:63  nns  'type' -> r_rec_R<int, 3>::type@131:50 key=alias:r_rec_A@133:26<int>
+133:65-133:70  expr  'value' -> (dependent) q=133:59 in=r_rec_A@133:26 dep-lookup=type-member
+133:65-133:70  expr  'value' -> IC<int, 2>::value@30:56 spec=r_rec_A@133:26
+133:65-133:70  expr  'value' -> IC<int, 2>::value@30:56 key=alias:r_rec_A@133:26<int>
+133:71-133:72  operator  '+' -> (dependent) in=r_rec_A@133:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+133:71-133:72  operator  '+' def=operator+@63:50
+133:71-133:72  operator  '+' -> (builtin) spec=r_rec_A@133:26 how=builtin routes=none
+133:71-133:72  operator  '+' -> (builtin) key=alias:r_rec_A@133:26<int> how=builtin routes=none
+133:36-133:38  template  'IC' -> IC@30:32 in=r_rec_A@133:26
+134:15-134:22  nns  'r_rec_A' -> r_rec_A@133:26 in=static_assert@134:1
+134:29-134:34  expr  'value' -> IC<int, 2>::value@30:56 q=134:15 in=static_assert@134:1
+134:38-134:42  expr  'want' -> want@40:15 in=static_assert@134:1
+140:23-140:24  type  'D' -> D@139:17 in=p_crtp_Base::get@140:38
+140:56-140:57  nns  'X' -> X@140:19 in=p_crtp_Base::get@140:38
+140:59-140:63  type  'type' -> (dependent) q=140:56 in=p_crtp_Base::get@140:38 dep-lookup=type-member
+140:59-140:63  type  'type' -> p_crtp_D<int>::type@142:71 spec=p_crtp_Base<p_crtp_D<int>>::get<p_crtp_D<int>>@140:38
+142:59-142:60  type  'T' -> T@142:17 in=p_crtp_D@142:27
+142:50-142:58  template  'p_crtp_D' -> p_crtp_D@142:27 in=p_crtp_D@142:27 how=injected
+142:38-142:49  base  'p_crtp_Base' -> p_crtp_Base@139:27 in=p_crtp_D@142:27
+142:89-142:90  type  'T' -> T@142:17 in=p_crtp_D::type@142:71
+142:92-142:98  type  'p_crtp' -> p_crtp@138:8 in=p_crtp_D::type@142:71
+142:86-142:88  nns  'PS' -> PS@41:52 in=p_crtp_D::type@142:71
+142:101-142:106  expr  'value' -> (dependent) q=142:86 in=p_crtp_D::type@142:71 dep-lookup=type-member
+142:101-142:106  expr  'value' -> PS<int, p_crtp>::value@41:78 spec=p_crtp_D<int>@142:27
+142:78-142:80  template  'IC' -> IC@30:32 in=p_crtp_D::type@142:71
+143:63-143:64  type  'T' -> T@143:17 in=p_crtp_A@143:26
+143:54-143:62  nns  'p_crtp_D' -> p_crtp_D@142:27 in=p_crtp_A@143:26
+143:67-143:70  expr  'get' -> (dependent) q=143:54 in=p_crtp_A@143:26 dep-lookup=type-member
+143:67-143:70  expr  'get' -> p_crtp_Base<p_crtp_D<int>>::get<p_crtp_D<int>>@140:38 found=p_crtp_Base<p_crtp_D<int>>::get@140:38 spec=p_crtp_A@143:26 naming=p_crtp_D<int>@142:27
+143:67-143:70  expr  'get' -> p_crtp_Base<p_crtp_D<int>>::get<p_crtp_D<int>>@140:38 found=p_crtp_Base<p_crtp_D<int>>::get@140:38 key=alias:p_crtp_A@143:26<int> naming=p_crtp_D<int>@142:27
+143:75-143:80  expr  'value' -> (dependent) q=specifier:143:45 in=p_crtp_A@143:26 dep-lookup=type-member
+143:75-143:80  expr  'value' -> IC<int, 2>::value@30:56 spec=p_crtp_A@143:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+143:75-143:80  expr  'value' -> IC<int, 2>::value@30:56 key=alias:p_crtp_A@143:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+143:81-143:82  operator  '+' -> (dependent) in=p_crtp_A@143:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+143:81-143:82  operator  '+' def=operator+@63:50
+143:81-143:82  operator  '+' -> (builtin) spec=p_crtp_A@143:26 how=builtin routes=none
+143:81-143:82  operator  '+' -> (builtin) key=alias:p_crtp_A@143:26<int> how=builtin routes=none
+143:37-143:39  template  'IC' -> IC@30:32 in=p_crtp_A@143:26
+144:15-144:23  nns  'p_crtp_A' -> p_crtp_A@143:26 in=static_assert@144:1
+144:30-144:35  expr  'value' -> IC<int, 2>::value@30:56 q=144:15 in=static_assert@144:1
+144:39-144:43  expr  'want' -> want@40:15 in=static_assert@144:1
+150:45-150:46  type  'U' -> U@150:19 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88
+150:48-150:60  type  't_ctor_trait' -> t_ctor_trait@148:8 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88
+150:42-150:44  nns  'PS' -> PS@41:52 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88
+150:63-150:68  expr  'value' -> (dependent) q=150:42 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88 dep-lookup=type-member
+150:63-150:68  expr  'value' -> PS<int, t_ctor_trait>::value@41:78 key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 failed
+150:69-150:71  operator  '==' -> (dependent) in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+150:69-150:71  operator  '==' -> (builtin) key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 how=builtin routes=none failed
+150:39-150:41  nns  'EI' -> EI@33:35 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88
+150:82-150:86  type  'type' -> (dependent) q=150:39 in=t_ctor_trait_S::t_ctor_trait_S<T>@150:88 dep-lookup=type-member
+150:82-150:86  type  'type' -> (unresolved) key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 naming=EI<false, void>@33:35 failed
+150:103-150:104  type  'U' -> U@150:19 in=(anonymous)@150:104
+152:85-152:86  type  'T' -> T@152:17 in=t_ctor_trait_A@152:26
+152:70-152:84  template  't_ctor_trait_S' -> t_ctor_trait_S@149:27 in=t_ctor_trait_A@152:26
+152:89-152:90  type  'T' -> T@152:17 in=t_ctor_trait_A@152:26
+152:43-152:45  template  'IC' -> IC@30:32 in=t_ctor_trait_A@152:26
+153:15-153:29  nns  't_ctor_trait_A' -> t_ctor_trait_A@152:26 in=static_assert@153:1
+153:36-153:41  expr  'value' -> IC<int, 2>::value@30:56 q=153:15 in=static_assert@153:1
+153:45-153:49  expr  'want' -> want@40:15 in=static_assert@153:1
+159:31-159:32  type  'T' -> T@159:17 in=t_adl_ns::f@159:49
+159:34-159:39  type  't_adl' -> t_adl@156:8 in=t_adl_ns::f@159:49
+159:28-159:30  nns  'PS' -> PS@41:52 in=t_adl_ns::f@159:49
+159:42-159:47  expr  'value' -> (dependent) q=159:28 in=t_adl_ns::f@159:49 dep-lookup=type-member
+159:42-159:47  expr  'value' -> PS<int, t_adl>::value@41:78 spec=t_adl_ns::f<int>@159:49
+159:20-159:22  template  'IC' -> IC@30:32 in=t_adl_ns::f@159:49
+159:53-159:54  type  'T' -> T@159:17 in=(anonymous)@159:55
+159:51-159:52  template  'S' -> t_adl_ns::S@158:27 in=(anonymous)@159:55
+161:53-161:54  expr  'f' -> (dependent) in=t_adl_A@161:26 def=0+adl
+161:53-161:54  expr  'f' -> t_adl_ns::f<int>@159:49 found=t_adl_ns::f@159:49 spec=t_adl_A@161:26 how=adl adl-ns=t_adl_ns@157:11 adl-cls=t_adl_ns::S@158:27 adl-bring=t_adl_ns@157:11<-t_adl_ns::S@158:27 routes=adl-ns(t_adl_ns@157:11->t_adl_ns::f@159:49)
+161:53-161:54  expr  'f' -> t_adl_ns::f<int>@159:49 found=t_adl_ns::f@159:49 key=alias:t_adl_A@161:26<int> how=adl adl-ns=t_adl_ns@157:11 adl-cls=t_adl_ns::S@158:27 adl-bring=t_adl_ns@157:11<-t_adl_ns::S@158:27 routes=adl-ns(t_adl_ns@157:11->t_adl_ns::f@159:49)
+161:55-161:63  nns  't_adl_ns' -> t_adl_ns@157:11 in=t_adl_A@161:26 routes=ord(::->t_adl_ns@157:11)
+161:67-161:68  type  'T' -> T@161:17 in=t_adl_A@161:26
+161:65-161:66  template  'S' -> t_adl_ns::S@158:27 q=161:55 in=t_adl_A@161:26 routes=qual(t_adl_ns@157:11->t_adl_ns::S@158:27)
+161:75-161:80  expr  'value' -> (dependent) q=specifier:161:44 in=t_adl_A@161:26 dep-lookup=type-member
+161:75-161:80  expr  'value' -> IC<int, 2>::value@30:56 spec=t_adl_A@161:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+161:75-161:80  expr  'value' -> IC<int, 2>::value@30:56 key=alias:t_adl_A@161:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+161:81-161:82  operator  '+' -> (dependent) in=t_adl_A@161:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+161:81-161:82  operator  '+' def=operator+@63:50
+161:81-161:82  operator  '+' -> (builtin) spec=t_adl_A@161:26 how=builtin routes=none
+161:81-161:82  operator  '+' -> (builtin) key=alias:t_adl_A@161:26<int> how=builtin routes=none
+161:36-161:38  template  'IC' -> IC@30:32 in=t_adl_A@161:26
+162:15-162:22  nns  't_adl_A' -> t_adl_A@161:26 in=static_assert@162:1
+162:29-162:34  expr  'value' -> IC<int, 2>::value@30:56 q=162:15 in=static_assert@162:1
+162:38-162:42  expr  'want' -> want@40:15 in=static_assert@162:1
+166:94-166:95  type  'T' -> T@166:58 in=t_ttp_U::type@166:84
+166:97-166:102  type  't_ttp' -> t_ttp@165:8 in=t_ttp_U::type@166:84
+166:91-166:93  template  'TT' -> TT@166:48 in=t_ttp_U::type@166:84
+167:52-167:54  template  'PS' -> PS@41:52 in=t_ttp_A@167:26
+167:56-167:57  type  'T' -> T@167:17 in=t_ttp_A@167:26
+167:44-167:51  nns  't_ttp_U' -> t_ttp_U@166:68 in=t_ttp_A@167:26
+167:60-167:64  nns  'type' -> (dependent) q=167:44 in=t_ttp_A@167:26 dep-lookup=type-member
+167:60-167:64  nns  'type' -> t_ttp_U<PS, int>::type@166:84 spec=t_ttp_A@167:26
+167:60-167:64  nns  'type' -> t_ttp_U<PS, int>::type@166:84 key=alias:t_ttp_A@167:26<int>
+167:66-167:71  expr  'value' -> (dependent) q=167:60 in=t_ttp_A@167:26 dep-lookup=type-member
+167:66-167:71  expr  'value' -> PS<int, t_ttp>::value@41:78 spec=t_ttp_A@167:26
+167:66-167:71  expr  'value' -> PS<int, t_ttp>::value@41:78 key=alias:t_ttp_A@167:26<int>
+167:72-167:73  operator  '+' -> (dependent) in=t_ttp_A@167:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+167:72-167:73  operator  '+' def=operator+@63:50
+167:72-167:73  operator  '+' -> (builtin) spec=t_ttp_A@167:26 how=builtin routes=none
+167:72-167:73  operator  '+' -> (builtin) key=alias:t_ttp_A@167:26<int> how=builtin routes=none
+167:36-167:38  template  'IC' -> IC@30:32 in=t_ttp_A@167:26
+168:15-168:22  nns  't_ttp_A' -> t_ttp_A@167:26 in=static_assert@168:1
+168:29-168:34  expr  'value' -> IC<int, 2>::value@30:56 q=168:15 in=static_assert@168:1
+168:38-168:42  expr  'want' -> want@40:15 in=static_assert@168:1
+173:31-173:32  type  'T' -> T@173:17 in=t_two_f@173:49
+173:34-173:39  type  't_two' -> t_two@172:8 in=t_two_f@173:49
+173:28-173:30  nns  'PS' -> PS@41:52 in=t_two_f@173:49
+173:42-173:47  expr  'value' -> (dependent) q=173:28 in=t_two_f@173:49 dep-lookup=type-member
+173:42-173:47  expr  'value' -> PS<int, t_two>::value@41:78 spec=t_two_f<int>@173:49
+173:20-173:22  template  'IC' -> IC@30:32 in=t_two_f@173:49
+173:57-173:58  type  'T' -> T@173:17 in=(anonymous)@173:58
+174:47-174:54  expr  't_two_f' -> (dependent) in=t_two_C@174:28 def=1+adl
+174:47-174:54  expr  't_two_f' def=t_two_f@173:49
+174:47-174:54  expr  't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 spec=t_two_C@174:28 adl-ns= routes=ord(::->t_two_f@173:49)
+174:47-174:54  expr  't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 key=sat:t_two_C@174:28<int> adl-ns= routes=ord(::->t_two_f@173:49) unsatisfied
+174:55-174:56  type  'T' -> T@174:17 in=t_two_C@174:28
+174:62-174:67  expr  'value' -> (dependent) q=specifier:174:38 in=t_two_C@174:28 dep-lookup=type-member
+174:62-174:67  expr  'value' -> IC<int, 2>::value@30:56 spec=t_two_C@174:28 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+174:62-174:67  expr  'value' -> IC<int, 2>::value@30:56 key=sat:t_two_C@174:28<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56) unsatisfied
+174:68-174:70  operator  '==' -> (dependent) in=t_two_C@174:28 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+174:68-174:70  operator  '==' -> (builtin) spec=t_two_C@174:28 how=builtin routes=none
+174:68-174:70  operator  '==' -> (builtin) key=sat:t_two_C@174:28<int> how=builtin routes=none unsatisfied
+175:37-175:44  expr  't_two_f' -> (dependent) in=t_two_D@175:66 def=1+adl
+175:37-175:44  expr  't_two_f' def=t_two_f@173:49
+175:37-175:44  expr  't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 spec=t_two_D@175:66 adl-ns= routes=ord(::->t_two_f@173:49)
+175:37-175:44  expr  't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 key=default:t_two_D@175:66<int>#1 adl-ns= routes=ord(::->t_two_f@173:49)
+175:45-175:46  type  'T' -> T@175:17 in=t_two_D@175:66
+175:52-175:57  expr  'value' -> (dependent) q=specifier:175:28 in=t_two_D@175:66 dep-lookup=type-member
+175:52-175:57  expr  'value' -> IC<int, 2>::value@30:56 spec=t_two_D@175:66 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+175:52-175:57  expr  'value' -> IC<int, 2>::value@30:56 key=default:t_two_D@175:66<int>#1 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+175:105-175:106  expr  'V' -> V@175:24 in=t_two_D::value@175:97
+176:15-176:22  concept  't_two_C' -> t_two_C@174:28 in=static_assert@176:1
+176:32-176:36  expr  'want' -> want@40:15 in=static_assert@176:1
+176:46-176:53  nns  't_two_D' -> t_two_D@175:66 in=static_assert@176:1
+176:60-176:65  expr  'value' -> t_two_D<int>::value@175:97 q=176:46 in=static_assert@176:1
+176:69-176:73  expr  'want' -> want@40:15 in=static_assert@176:1
+180:31-180:32  type  'T' -> T@180:17 in=t_failed_warm_f@180:57
+180:34-180:47  type  't_failed_warm' -> t_failed_warm@179:8 in=t_failed_warm_f@180:57
+180:28-180:30  nns  'PS' -> PS@41:52 in=t_failed_warm_f@180:57
+180:50-180:55  expr  'value' -> (dependent) q=180:28 in=t_failed_warm_f@180:57 dep-lookup=type-member
+180:50-180:55  expr  'value' -> PS<int, t_failed_warm>::value@41:78 key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 failed
+180:20-180:22  template  'IC' -> IC@30:32 in=t_failed_warm_f@180:57
+180:73-180:74  type  'T' -> T@180:17 in=(anonymous)@180:74
+180:85-180:86  nns  'T' -> T@180:17 in=(anonymous)@180:93
+180:88-180:92  type  'nope' -> (dependent) q=180:85 in=(anonymous)@180:93 dep-lookup=type-member
+180:88-180:92  type  'nope' -> (unresolved) key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 failed
+181:1-181:3  template  'IC' -> IC@30:32 in=t_failed_warm_f@181:12
+182:24-182:39  expr  't_failed_warm_f' -> t_failed_warm_f@181:12 in=static_assert@182:1 adl-ns= routes=ord(::->t_failed_warm_f@181:12)
+182:45-182:50  expr  'value' -> IC<int, 3>::value@30:56 q=specifier:182:15 in=static_assert@182:1 routes=member(IC<int, 3>@30:32->IC<int, 3>::value@30:56)
+183:31-183:32  type  'T' -> T@183:17 in=t_failed_warm_g@183:57
+183:34-183:47  type  't_failed_warm' -> t_failed_warm@179:8 in=t_failed_warm_g@183:57
+183:28-183:30  nns  'PS' -> PS@41:52 in=t_failed_warm_g@183:57
+183:50-183:55  expr  'value' -> (dependent) q=183:28 in=t_failed_warm_g@183:57 dep-lookup=type-member
+183:50-183:55  expr  'value' -> PS<int, t_failed_warm>::value@41:78 spec=t_failed_warm_g<int>@183:57
+183:20-183:22  template  'IC' -> IC@30:32 in=t_failed_warm_g@183:57
+183:73-183:74  type  'T' -> T@183:17 in=(anonymous)@183:74
+184:61-184:76  expr  't_failed_warm_g' -> (dependent) in=t_failed_warm_A@184:26 def=1+adl
+184:61-184:76  expr  't_failed_warm_g' def=t_failed_warm_g@183:57
+184:61-184:76  expr  't_failed_warm_g' -> t_failed_warm_g<int>@183:57 found=t_failed_warm_g@183:57 spec=t_failed_warm_A@184:26 adl-ns= routes=ord(::->t_failed_warm_g@183:57)
+184:61-184:76  expr  't_failed_warm_g' -> t_failed_warm_g<int>@183:57 found=t_failed_warm_g@183:57 key=alias:t_failed_warm_A@184:26<int> adl-ns= routes=ord(::->t_failed_warm_g@183:57)
+184:77-184:78  type  'T' -> T@184:17 in=t_failed_warm_A@184:26
+184:84-184:89  expr  'value' -> (dependent) q=specifier:184:52 in=t_failed_warm_A@184:26 dep-lookup=type-member
+184:84-184:89  expr  'value' -> IC<int, 2>::value@30:56 spec=t_failed_warm_A@184:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+184:84-184:89  expr  'value' -> IC<int, 2>::value@30:56 key=alias:t_failed_warm_A@184:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+184:90-184:91  operator  '+' -> (dependent) in=t_failed_warm_A@184:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+184:90-184:91  operator  '+' def=operator+@63:50
+184:90-184:91  operator  '+' -> (builtin) spec=t_failed_warm_A@184:26 how=builtin routes=none
+184:90-184:91  operator  '+' -> (builtin) key=alias:t_failed_warm_A@184:26<int> how=builtin routes=none
+184:44-184:46  template  'IC' -> IC@30:32 in=t_failed_warm_A@184:26
+185:15-185:30  nns  't_failed_warm_A' -> t_failed_warm_A@184:26 in=static_assert@185:1
+185:37-185:42  expr  'value' -> IC<int, 2>::value@30:56 q=185:15 in=static_assert@185:1
+185:46-185:50  expr  'want' -> want@40:15 in=static_assert@185:1
+189:82-189:83  type  'U' -> U@189:58 in=m_memalias_B::M@189:67
+189:85-189:95  type  'm_memalias' -> m_memalias@188:8 in=m_memalias_B::M@189:67
+189:79-189:81  nns  'PS' -> PS@41:52 in=m_memalias_B::M@189:67
+189:98-189:103  expr  'value' -> (dependent) q=189:79 in=m_memalias_B::M@189:67 dep-lookup=type-member
+189:98-189:103  expr  'value' -> PS<int, m_memalias>::value@41:78 spec=m_memalias_B<int>::M@189:67
+189:98-189:103  expr  'value' -> PS<int, m_memalias>::value@41:78 key=alias:m_memalias_B<int>::M@189:67<int>
+189:71-189:73  template  'IC' -> IC@30:32 in=m_memalias_B::M@189:67
+190:62-190:63  type  'T' -> T@190:17 in=m_memalias_A@190:26
+190:49-190:61  nns  'm_memalias_B' -> m_memalias_B@189:27 in=m_memalias_A@190:26
+190:77-190:78  type  'T' -> T@190:17 in=m_memalias_A@190:26
+190:75-190:76  nns  'M' -> (dependent) q=190:49 in=m_memalias_A@190:26 dep-lookup=type-member
+190:75-190:76  nns  'M' -> m_memalias_B<int>::M@189:67 spec=m_memalias_A@190:26
+190:75-190:76  nns  'M' -> m_memalias_B<int>::M@189:67 key=alias:m_memalias_A@190:26<int>
+190:81-190:86  expr  'value' -> (dependent) q=190:75 in=m_memalias_A@190:26 dep-lookup=type-member
+190:81-190:86  expr  'value' -> IC<int, 2>::value@30:56 spec=m_memalias_A@190:26
+190:81-190:86  expr  'value' -> IC<int, 2>::value@30:56 key=alias:m_memalias_A@190:26<int>
+190:87-190:88  operator  '+' -> (dependent) in=m_memalias_A@190:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+190:87-190:88  operator  '+' def=operator+@63:50
+190:87-190:88  operator  '+' -> (builtin) spec=m_memalias_A@190:26 how=builtin routes=none
+190:87-190:88  operator  '+' -> (builtin) key=alias:m_memalias_A@190:26<int> how=builtin routes=none
+190:41-190:43  template  'IC' -> IC@30:32 in=m_memalias_A@190:26
+191:15-191:27  nns  'm_memalias_A' -> m_memalias_A@190:26 in=static_assert@191:1
+191:34-191:39  expr  'value' -> IC<int, 2>::value@30:56 q=191:15 in=static_assert@191:1
+191:43-191:47  expr  'want' -> want@40:15 in=static_assert@191:1
+196:28-196:38  type  'm_friend_S' -> m_friend_S@195:27 in=(anonymous)@196:38 how=injected
+196:54-196:55  type  'T' -> T@195:17 in=m_friend_S::@196:15
+196:57-196:65  type  'm_friend' -> m_friend@194:8 in=m_friend_S::@196:15
+196:51-196:53  nns  'PS' -> PS@41:52 in=m_friend_S::@196:15
+196:68-196:73  expr  'value' -> (dependent) q=196:51 in=m_friend_S::@196:15 dep-lookup=type-member
+196:68-196:73  expr  'value' -> PS<int, m_friend>::value@41:78 spec=m_friend_S<int>@195:27
+196:43-196:45  template  'IC' -> IC@30:32 in=m_friend_S::@196:15
+198:56-198:68  expr  'm_friend_get' -> (dependent) in=m_friend_A@198:26 def=0+adl
+198:56-198:68  expr  'm_friend_get' -> m_friend_get@196:15 spec=m_friend_A@198:26 how=adl adl-ns=:: adl-cls=m_friend_S@195:27 adl-bring=::<-m_friend_S@195:27 routes=adl-friend(m_friend_S@195:27->m_friend_get@196:15)
+198:56-198:68  expr  'm_friend_get' -> m_friend_get@196:15 key=alias:m_friend_A@198:26<int> how=adl adl-ns=:: adl-cls=m_friend_S@195:27 adl-bring=::<-m_friend_S@195:27 routes=adl-friend(m_friend_S@195:27->m_friend_get@196:15)
+198:80-198:81  type  'T' -> T@198:17 in=m_friend_A@198:26
+198:69-198:79  template  'm_friend_S' -> m_friend_S@195:27 in=m_friend_A@198:26
+198:88-198:93  expr  'value' -> (dependent) q=specifier:198:47 in=m_friend_A@198:26 dep-lookup=type-member
+198:88-198:93  expr  'value' -> IC<int, 2>::value@30:56 spec=m_friend_A@198:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+198:88-198:93  expr  'value' -> IC<int, 2>::value@30:56 key=alias:m_friend_A@198:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+198:94-198:95  operator  '+' -> (dependent) in=m_friend_A@198:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+198:94-198:95  operator  '+' def=operator+@63:50
+198:94-198:95  operator  '+' -> (builtin) spec=m_friend_A@198:26 how=builtin routes=none
+198:94-198:95  operator  '+' -> (builtin) key=alias:m_friend_A@198:26<int> how=builtin routes=none
+198:39-198:41  template  'IC' -> IC@30:32 in=m_friend_A@198:26
+199:15-199:25  nns  'm_friend_A' -> m_friend_A@198:26 in=static_assert@199:1
+199:32-199:37  expr  'value' -> IC<int, 2>::value@30:56 q=199:15 in=static_assert@199:1
+199:41-199:45  expr  'want' -> want@40:15 in=static_assert@199:1
+203:35-203:36  type  'T' -> T@203:20 in=m_pack_f@203:61
+203:38-203:44  type  'm_pack' -> m_pack@202:8 in=m_pack_f@203:61
+203:32-203:34  nns  'PS' -> PS@41:52 in=m_pack_f@203:61
+203:47-203:52  expr  'value' -> (dependent) q=203:32 in=m_pack_f@203:61 dep-lookup=type-member
+203:47-203:52  expr  'value' -> PS<int, m_pack>::value@41:78 spec=m_pack_f<int>@203:61
+203:53-203:54  operator  '+' -> (dependent) in=m_pack_f@203:61 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+203:53-203:54  operator  '+' def=operator+@63:50
+203:53-203:54  operator  '+' -> (builtin) spec=m_pack_f<int>@203:61 how=builtin
+203:23-203:25  template  'IC' -> IC@30:32 in=m_pack_f@203:61
+203:70-203:71  type  'T' -> T@203:20 in=(anonymous)@203:74
+204:54-204:62  expr  'm_pack_f' -> (dependent) in=m_pack_A@204:26 def=1+adl
+204:54-204:62  expr  'm_pack_f' def=m_pack_f@203:61
+204:54-204:62  expr  'm_pack_f' -> m_pack_f<int>@203:61 found=m_pack_f@203:61 spec=m_pack_A@204:26 adl-ns= routes=ord(::->m_pack_f@203:61)
+204:54-204:62  expr  'm_pack_f' -> m_pack_f<int>@203:61 found=m_pack_f@203:61 key=alias:m_pack_A@204:26<int> adl-ns= routes=ord(::->m_pack_f@203:61)
+204:63-204:64  type  'T' -> T@204:17 in=m_pack_A@204:26
+204:70-204:75  expr  'value' -> (dependent) q=specifier:204:45 in=m_pack_A@204:26 dep-lookup=type-member
+204:70-204:75  expr  'value' -> IC<int, 2>::value@30:56 spec=m_pack_A@204:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+204:70-204:75  expr  'value' -> IC<int, 2>::value@30:56 key=alias:m_pack_A@204:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+204:76-204:77  operator  '+' -> (dependent) in=m_pack_A@204:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+204:76-204:77  operator  '+' def=operator+@63:50
+204:76-204:77  operator  '+' -> (builtin) spec=m_pack_A@204:26 how=builtin routes=none
+204:76-204:77  operator  '+' -> (builtin) key=alias:m_pack_A@204:26<int> how=builtin routes=none
+204:37-204:39  template  'IC' -> IC@30:32 in=m_pack_A@204:26
+205:15-205:23  nns  'm_pack_A' -> m_pack_A@204:26 in=static_assert@205:1
+205:30-205:35  expr  'value' -> IC<int, 2>::value@30:56 q=205:15 in=static_assert@205:1
+205:39-205:43  expr  'want' -> want@40:15 in=static_assert@205:1
+209:71-209:72  type  'T' -> T@209:17 in=m_explicit_inst_B::type@209:53
+209:74-209:89  type  'm_explicit_inst' -> m_explicit_inst@208:8 in=m_explicit_inst_B::type@209:53
+209:68-209:70  nns  'PS' -> PS@41:52 in=m_explicit_inst_B::type@209:53
+209:92-209:97  expr  'value' -> (dependent) q=209:68 in=m_explicit_inst_B::type@209:53 dep-lookup=type-member
+209:92-209:97  expr  'value' -> PS<int, m_explicit_inst>::value@41:78 spec=m_explicit_inst_B<int>@210:17
+209:60-209:62  template  'IC' -> IC@30:32 in=m_explicit_inst_B::type@209:53
+210:17-210:34  spec-target  'm_explicit_inst_B' -> m_explicit_inst_B@209:27 in=m_explicit_inst_B@210:17
+211:72-211:73  type  'T' -> T@211:17 in=m_explicit_inst_A@211:26
+211:54-211:71  nns  'm_explicit_inst_B' -> m_explicit_inst_B@209:27 in=m_explicit_inst_A@211:26
+211:76-211:80  nns  'type' -> (dependent) q=211:54 in=m_explicit_inst_A@211:26 dep-lookup=type-member
+211:76-211:80  nns  'type' -> m_explicit_inst_B<int>::type@209:53 spec=m_explicit_inst_A@211:26
+211:76-211:80  nns  'type' -> m_explicit_inst_B<int>::type@209:53 key=alias:m_explicit_inst_A@211:26<int>
+211:82-211:87  expr  'value' -> (dependent) q=211:76 in=m_explicit_inst_A@211:26 dep-lookup=type-member
+211:82-211:87  expr  'value' -> IC<int, 2>::value@30:56 spec=m_explicit_inst_A@211:26
+211:82-211:87  expr  'value' -> IC<int, 2>::value@30:56 key=alias:m_explicit_inst_A@211:26<int>
+211:88-211:89  operator  '+' -> (dependent) in=m_explicit_inst_A@211:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+211:88-211:89  operator  '+' def=operator+@63:50
+211:88-211:89  operator  '+' -> (builtin) spec=m_explicit_inst_A@211:26 how=builtin routes=none
+211:88-211:89  operator  '+' -> (builtin) key=alias:m_explicit_inst_A@211:26<int> how=builtin routes=none
+211:46-211:48  template  'IC' -> IC@30:32 in=m_explicit_inst_A@211:26
+212:15-212:32  nns  'm_explicit_inst_A' -> m_explicit_inst_A@211:26 in=static_assert@212:1
+212:39-212:44  expr  'value' -> IC<int, 2>::value@30:56 q=212:15 in=static_assert@212:1
+212:48-212:52  expr  'want' -> want@40:15 in=static_assert@212:1
+216:70-216:71  type  'T' -> T@216:17 in=u_sizeof_first_B::type@216:52
+216:73-216:87  type  'u_sizeof_first' -> u_sizeof_first@215:8 in=u_sizeof_first_B::type@216:52
+216:67-216:69  nns  'PS' -> PS@41:52 in=u_sizeof_first_B::type@216:52
+216:90-216:95  expr  'value' -> (dependent) q=216:67 in=u_sizeof_first_B::type@216:52 dep-lookup=type-member
+216:90-216:95  expr  'value' -> PS<int, u_sizeof_first>::value@41:78 spec=u_sizeof_first_B<int>@216:27
+216:59-216:61  template  'IC' -> IC@30:32 in=u_sizeof_first_B::type@216:52
+217:22-217:38  template  'u_sizeof_first_B' -> u_sizeof_first_B@216:27 in=static_assert@217:1
+218:70-218:71  type  'T' -> T@218:17 in=u_sizeof_first_A@218:26
+218:53-218:69  nns  'u_sizeof_first_B' -> u_sizeof_first_B@216:27 in=u_sizeof_first_A@218:26
+218:74-218:78  nns  'type' -> (dependent) q=218:53 in=u_sizeof_first_A@218:26 dep-lookup=type-member
+218:74-218:78  nns  'type' -> u_sizeof_first_B<int>::type@216:52 spec=u_sizeof_first_A@218:26
+218:74-218:78  nns  'type' -> u_sizeof_first_B<int>::type@216:52 key=alias:u_sizeof_first_A@218:26<int>
+218:80-218:85  expr  'value' -> (dependent) q=218:74 in=u_sizeof_first_A@218:26 dep-lookup=type-member
+218:80-218:85  expr  'value' -> IC<int, 2>::value@30:56 spec=u_sizeof_first_A@218:26
+218:80-218:85  expr  'value' -> IC<int, 2>::value@30:56 key=alias:u_sizeof_first_A@218:26<int>
+218:86-218:87  operator  '+' -> (dependent) in=u_sizeof_first_A@218:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+218:86-218:87  operator  '+' def=operator+@63:50
+218:86-218:87  operator  '+' -> (builtin) spec=u_sizeof_first_A@218:26 how=builtin routes=none
+218:86-218:87  operator  '+' -> (builtin) key=alias:u_sizeof_first_A@218:26<int> how=builtin routes=none
+218:45-218:47  template  'IC' -> IC@30:32 in=u_sizeof_first_A@218:26
+219:15-219:31  nns  'u_sizeof_first_A' -> u_sizeof_first_A@218:26 in=static_assert@219:1
+219:38-219:43  expr  'value' -> IC<int, 2>::value@30:56 q=219:15 in=static_assert@219:1
+219:47-219:51  expr  'want' -> want@40:15 in=static_assert@219:1
+223:70-223:71  type  'T' -> T@223:17 in=u_nondep_first_B::type@223:52
+223:73-223:87  type  'u_nondep_first' -> u_nondep_first@222:8 in=u_nondep_first_B::type@223:52
+223:67-223:69  nns  'PS' -> PS@41:52 in=u_nondep_first_B::type@223:52
+223:90-223:95  expr  'value' -> (dependent) q=223:67 in=u_nondep_first_B::type@223:52 dep-lookup=type-member
+223:90-223:95  expr  'value' -> PS<int, u_nondep_first>::value@41:78 spec=u_nondep_first_B<int>@223:27
+223:59-223:61  template  'IC' -> IC@30:32 in=u_nondep_first_B::type@223:52
+224:59-224:75  nns  'u_nondep_first_B' -> u_nondep_first_B@223:27 in=u_nondep_first_U::type@224:52
+224:82-224:86  type  'type' -> u_nondep_first_B<int>::type@223:52 q=224:59 in=u_nondep_first_U::type@224:52
+225:70-225:71  type  'T' -> T@225:17 in=u_nondep_first_A@225:26
+225:53-225:69  nns  'u_nondep_first_B' -> u_nondep_first_B@223:27 in=u_nondep_first_A@225:26
+225:74-225:78  nns  'type' -> (dependent) q=225:53 in=u_nondep_first_A@225:26 dep-lookup=type-member
+225:74-225:78  nns  'type' -> u_nondep_first_B<int>::type@223:52 spec=u_nondep_first_A@225:26
+225:74-225:78  nns  'type' -> u_nondep_first_B<int>::type@223:52 key=alias:u_nondep_first_A@225:26<int>
+225:80-225:85  expr  'value' -> (dependent) q=225:74 in=u_nondep_first_A@225:26 dep-lookup=type-member
+225:80-225:85  expr  'value' -> IC<int, 2>::value@30:56 spec=u_nondep_first_A@225:26
+225:80-225:85  expr  'value' -> IC<int, 2>::value@30:56 key=alias:u_nondep_first_A@225:26<int>
+225:86-225:87  operator  '+' -> (dependent) in=u_nondep_first_A@225:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+225:86-225:87  operator  '+' def=operator+@63:50
+225:86-225:87  operator  '+' -> (builtin) spec=u_nondep_first_A@225:26 how=builtin routes=none
+225:86-225:87  operator  '+' -> (builtin) key=alias:u_nondep_first_A@225:26<int> how=builtin routes=none
+225:45-225:47  template  'IC' -> IC@30:32 in=u_nondep_first_A@225:26
+226:15-226:31  nns  'u_nondep_first_A' -> u_nondep_first_A@225:26 in=static_assert@226:1
+226:38-226:43  expr  'value' -> IC<int, 2>::value@30:56 q=226:15 in=static_assert@226:1
+226:47-226:51  expr  'want' -> want@40:15 in=static_assert@226:1
+230:69-230:70  type  'T' -> T@230:17 in=u_class_first_B::type@230:51
+230:72-230:85  type  'u_class_first' -> u_class_first@229:8 in=u_class_first_B::type@230:51
+230:66-230:68  nns  'PS' -> PS@41:52 in=u_class_first_B::type@230:51
+230:88-230:93  expr  'value' -> (dependent) q=230:66 in=u_class_first_B::type@230:51 dep-lookup=type-member
+230:88-230:93  expr  'value' -> PS<int, u_class_first>::value@41:78 spec=u_class_first_B<int>@230:27
+230:58-230:60  template  'IC' -> IC@30:32 in=u_class_first_B::type@230:51
+231:40-231:55  nns  'u_class_first_B' -> u_class_first_B@230:27 in=static_assert@231:26
+231:62-231:66  nns  'type' -> u_class_first_B<int>::type@230:51 q=231:40 in=static_assert@231:26
+231:68-231:73  expr  'value' -> IC<int, 2>::value@30:56 q=231:62 in=static_assert@231:26
+232:68-232:69  type  'T' -> T@232:17 in=u_class_first_A@232:26
+232:52-232:67  nns  'u_class_first_B' -> u_class_first_B@230:27 in=u_class_first_A@232:26
+232:72-232:76  nns  'type' -> (dependent) q=232:52 in=u_class_first_A@232:26 dep-lookup=type-member
+232:72-232:76  nns  'type' -> u_class_first_B<int>::type@230:51 spec=u_class_first_A@232:26
+232:72-232:76  nns  'type' -> u_class_first_B<int>::type@230:51 key=alias:u_class_first_A@232:26<int>
+232:78-232:83  expr  'value' -> (dependent) q=232:72 in=u_class_first_A@232:26 dep-lookup=type-member
+232:78-232:83  expr  'value' -> IC<int, 2>::value@30:56 spec=u_class_first_A@232:26
+232:78-232:83  expr  'value' -> IC<int, 2>::value@30:56 key=alias:u_class_first_A@232:26<int>
+232:84-232:85  operator  '+' -> (dependent) in=u_class_first_A@232:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+232:84-232:85  operator  '+' def=operator+@63:50
+232:84-232:85  operator  '+' -> (builtin) spec=u_class_first_A@232:26 how=builtin routes=none
+232:84-232:85  operator  '+' -> (builtin) key=alias:u_class_first_A@232:26<int> how=builtin routes=none
+232:44-232:46  template  'IC' -> IC@30:32 in=u_class_first_A@232:26
+233:15-233:30  nns  'u_class_first_A' -> u_class_first_A@232:26 in=static_assert@233:1
+233:37-233:42  expr  'value' -> IC<int, 2>::value@30:56 q=233:15 in=static_assert@233:1
+233:46-233:50  expr  'want' -> want@40:15 in=static_assert@233:1
+238:38-238:39  type  'T' -> T@237:17 in=x_requires_inline_f@239:12
+238:41-238:58  type  'x_requires_inline' -> x_requires_inline@236:8 in=x_requires_inline_f@239:12
+238:35-238:37  nns  'PS' -> PS@41:52 in=x_requires_inline_f@239:12
+238:61-238:66  expr  'value' -> (dependent) q=238:35 in=x_requires_inline_f@239:12 dep-lookup=type-member
+238:61-238:66  expr  'value' -> PS<int, x_requires_inline>::value@41:78 spec=x_requires_inline_f@239:12
+238:61-238:66  expr  'value' -> PS<int, x_requires_inline>::value@41:78 key=sat:x_requires_inline_f@239:12<int> unsatisfied
+238:67-238:69  operator  '==' -> (dependent) in=x_requires_inline_f@239:12 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+238:67-238:69  operator  '==' -> (builtin) spec=x_requires_inline_f@239:12 how=builtin routes=none
+238:67-238:69  operator  '==' -> (builtin) key=sat:x_requires_inline_f@239:12<int> how=builtin routes=none unsatisfied
+238:32-238:34  nns  'EI' -> EI@33:35 in=x_requires_inline_f@239:12
+238:79-238:83  type  'type' -> (dependent) q=238:32 in=x_requires_inline_f@239:12 dep-lookup=type-member
+238:79-238:83  type  'type' -> (unresolved) key=sat:x_requires_inline_f@239:12<int> unsatisfied
+239:1-239:3  template  'IC' -> IC@30:32 in=x_requires_inline_f@239:12
+239:32-239:33  type  'T' -> T@237:17 in=(anonymous)@239:33
+240:1-240:3  template  'IC' -> IC@30:32 in=x_requires_inline_f@240:12
+241:65-241:84  expr  'x_requires_inline_f' -> (dependent) in=x_requires_inline_A@241:26 def=2+adl
+241:65-241:84  expr  'x_requires_inline_f' def=x_requires_inline_f@239:12
+241:65-241:84  expr  'x_requires_inline_f' def=x_requires_inline_f@240:12
+241:65-241:84  expr  'x_requires_inline_f' -> x_requires_inline_f@240:12 spec=x_requires_inline_A@241:26 adl-ns= routes=ord(::->x_requires_inline_f@240:12)
+241:65-241:84  expr  'x_requires_inline_f' -> x_requires_inline_f@240:12 key=alias:x_requires_inline_A@241:26<int> adl-ns= routes=ord(::->x_requires_inline_f@240:12)
+241:85-241:86  type  'T' -> T@241:17 in=x_requires_inline_A@241:26
+241:92-241:97  expr  'value' -> (dependent) q=specifier:241:56 in=x_requires_inline_A@241:26 dep-lookup=type-member
+241:92-241:97  expr  'value' -> IC<int, 2>::value@30:56 spec=x_requires_inline_A@241:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+241:92-241:97  expr  'value' -> IC<int, 2>::value@30:56 key=alias:x_requires_inline_A@241:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+241:98-241:99  operator  '+' -> (dependent) in=x_requires_inline_A@241:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+241:98-241:99  operator  '+' def=operator+@63:50
+241:98-241:99  operator  '+' -> (builtin) spec=x_requires_inline_A@241:26 how=builtin routes=none
+241:98-241:99  operator  '+' -> (builtin) key=alias:x_requires_inline_A@241:26<int> how=builtin routes=none
+241:48-241:50  template  'IC' -> IC@30:32 in=x_requires_inline_A@241:26
+242:15-242:34  nns  'x_requires_inline_A' -> x_requires_inline_A@241:26 in=static_assert@242:1
+242:41-242:46  expr  'value' -> IC<int, 2>::value@30:56 q=242:15 in=static_assert@242:1
+242:50-242:54  expr  'want' -> want@40:15 in=static_assert@242:1
+246:78-246:79  type  'U' -> U@246:60 in=(anonymous)@246:79
+246:95-246:96  type  'T' -> T@246:17 in=x_ctad_guide_G::type@246:88
+247:35-247:36  type  'U' -> U@247:17 in=(anonymous)@247:36
+247:67-247:68  type  'U' -> U@247:17 in=<deduction guide for x_ctad_guide_G>@247:20
+247:70-247:82  type  'x_ctad_guide' -> x_ctad_guide@245:8 in=<deduction guide for x_ctad_guide_G>@247:20
+247:64-247:66  nns  'PS' -> PS@41:52 in=<deduction guide for x_ctad_guide_G>@247:20
+247:85-247:90  expr  'value' -> (dependent) q=247:64 in=<deduction guide for x_ctad_guide_G>@247:20 dep-lookup=type-member
+247:85-247:90  expr  'value' -> PS<int, x_ctad_guide>::value@41:78 spec=<deduction guide for x_ctad_guide_G><int>@247:20
+247:56-247:58  template  'IC' -> IC@30:32 in=<deduction guide for x_ctad_guide_G>@247:20
+247:41-247:55  template  'x_ctad_guide_G' -> x_ctad_guide_G@246:27 in=<deduction guide for x_ctad_guide_G>@247:20
+247:20-247:34  template  'x_ctad_guide_G' -> x_ctad_guide_G@246:27 in=<deduction guide for x_ctad_guide_G>@247:20
+248:60-248:74  template  'x_ctad_guide_G' -> x_ctad_guide_G@246:27 in=x_ctad_guide_A@248:26
+248:75-248:76  type  'T' -> T@248:17 in=x_ctad_guide_A@248:26
+248:82-248:86  nns  'type' -> (dependent) q=specifier:248:51 in=x_ctad_guide_A@248:26 dep-lookup=type-member
+248:82-248:86  nns  'type' -> x_ctad_guide_G<IC<int, 2>>::type@246:88 spec=x_ctad_guide_A@248:26 routes=member(x_ctad_guide_G<IC<int, 2>>@246:27->x_ctad_guide_G<IC<int, 2>>::type@246:88)
+248:82-248:86  nns  'type' -> x_ctad_guide_G<IC<int, 2>>::type@246:88 key=alias:x_ctad_guide_A@248:26<int> routes=member(x_ctad_guide_G<IC<int, 2>>@246:27->x_ctad_guide_G<IC<int, 2>>::type@246:88)
+248:88-248:93  expr  'value' -> (dependent) q=248:82 in=x_ctad_guide_A@248:26 dep-lookup=type-member
+248:88-248:93  expr  'value' -> IC<int, 2>::value@30:56 spec=x_ctad_guide_A@248:26
+248:88-248:93  expr  'value' -> IC<int, 2>::value@30:56 key=alias:x_ctad_guide_A@248:26<int>
+248:94-248:95  operator  '+' -> (dependent) in=x_ctad_guide_A@248:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+248:94-248:95  operator  '+' def=operator+@63:50
+248:94-248:95  operator  '+' -> (builtin) spec=x_ctad_guide_A@248:26 how=builtin routes=none
+248:94-248:95  operator  '+' -> (builtin) key=alias:x_ctad_guide_A@248:26<int> how=builtin routes=none
+248:43-248:45  template  'IC' -> IC@30:32 in=x_ctad_guide_A@248:26
+249:15-249:29  nns  'x_ctad_guide_A' -> x_ctad_guide_A@248:26 in=static_assert@249:1
+249:36-249:41  expr  'value' -> IC<int, 2>::value@30:56 q=249:15 in=static_assert@249:1
+249:45-249:49  expr  'want' -> want@40:15 in=static_assert@249:1
+254:35-254:36  type  'U' -> U@254:19 in=t_ctor_req_S::t_ctor_req_S<T>@254:63
+254:38-254:48  type  't_ctor_req' -> t_ctor_req@252:8 in=t_ctor_req_S::t_ctor_req_S<T>@254:63
+254:32-254:34  nns  'PS' -> PS@41:52 in=t_ctor_req_S::t_ctor_req_S<T>@254:63
+254:51-254:56  expr  'value' -> (dependent) q=254:32 in=t_ctor_req_S::t_ctor_req_S<T>@254:63 dep-lookup=type-member
+254:51-254:56  expr  'value' -> PS<int, t_ctor_req>::value@41:78 spec=t_ctor_req_S<int>::t_ctor_req_S@254:63
+254:51-254:56  expr  'value' -> PS<int, t_ctor_req>::value@41:78 key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> unsatisfied
+254:57-254:59  operator  '==' -> (dependent) in=t_ctor_req_S::t_ctor_req_S<T>@254:63 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+254:57-254:59  operator  '==' -> (builtin) spec=t_ctor_req_S<int>::t_ctor_req_S@254:63 how=builtin routes=none
+254:57-254:59  operator  '==' -> (builtin) key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> how=builtin routes=none unsatisfied
+254:76-254:77  type  'U' -> U@254:19 in=(anonymous)@254:77
+256:81-256:82  type  'T' -> T@256:17 in=t_ctor_req_A@256:26
+256:68-256:80  template  't_ctor_req_S' -> t_ctor_req_S@253:27 in=t_ctor_req_A@256:26
+256:85-256:86  type  'T' -> T@256:17 in=t_ctor_req_A@256:26
+256:41-256:43  template  'IC' -> IC@30:32 in=t_ctor_req_A@256:26
+257:15-257:27  nns  't_ctor_req_A' -> t_ctor_req_A@256:26 in=static_assert@257:1
+257:34-257:39  expr  'value' -> IC<int, 2>::value@30:56 q=257:15 in=static_assert@257:1
+257:43-257:47  expr  'want' -> want@40:15 in=static_assert@257:1
+261:48-261:49  expr  'x' -> x@261:22 in=c_abbrev_f@261:6
+261:52-261:60  type  'c_abbrev' -> c_abbrev@260:8 in=c_abbrev_f@261:6
+261:36-261:38  nns  'PS' -> PS@41:52 in=c_abbrev_f@261:6
+261:63-261:68  expr  'value' -> (dependent) q=261:36 in=c_abbrev_f@261:6 dep-lookup=type-member
+261:63-261:68  expr  'value' -> PS<int, c_abbrev>::value@41:78 spec=c_abbrev_f<int>@261:6
+261:28-261:30  template  'IC' -> IC@30:32 in=c_abbrev_f@261:6
+262:56-262:66  expr  'c_abbrev_f' -> (dependent) in=c_abbrev_A@262:26 def=1+adl
+262:56-262:66  expr  'c_abbrev_f' def=c_abbrev_f@261:6
+262:56-262:66  expr  'c_abbrev_f' -> c_abbrev_f<int>@261:6 found=c_abbrev_f@261:6 spec=c_abbrev_A@262:26 adl-ns= routes=ord(::->c_abbrev_f@261:6)
+262:56-262:66  expr  'c_abbrev_f' -> c_abbrev_f<int>@261:6 found=c_abbrev_f@261:6 key=alias:c_abbrev_A@262:26<int> adl-ns= routes=ord(::->c_abbrev_f@261:6)
+262:67-262:68  type  'T' -> T@262:17 in=c_abbrev_A@262:26
+262:74-262:79  expr  'value' -> (dependent) q=specifier:262:47 in=c_abbrev_A@262:26 dep-lookup=type-member
+262:74-262:79  expr  'value' -> IC<int, 2>::value@30:56 spec=c_abbrev_A@262:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+262:74-262:79  expr  'value' -> IC<int, 2>::value@30:56 key=alias:c_abbrev_A@262:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+262:80-262:81  operator  '+' -> (dependent) in=c_abbrev_A@262:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+262:80-262:81  operator  '+' def=operator+@63:50
+262:80-262:81  operator  '+' -> (builtin) spec=c_abbrev_A@262:26 how=builtin routes=none
+262:80-262:81  operator  '+' -> (builtin) key=alias:c_abbrev_A@262:26<int> how=builtin routes=none
+262:39-262:41  template  'IC' -> IC@30:32 in=c_abbrev_A@262:26
+263:15-263:25  nns  'c_abbrev_A' -> c_abbrev_A@262:26 in=static_assert@263:1
+263:32-263:37  expr  'value' -> IC<int, 2>::value@30:56 q=263:15 in=static_assert@263:1
+263:41-263:45  expr  'want' -> want@40:15 in=static_assert@263:1
+269:51-269:52  type  'T' -> T@269:17 in=x_varinit_v@269:34
+269:54-269:63  type  'x_varinit' -> x_varinit@268:8 in=x_varinit_v@269:34
+269:48-269:50  nns  'PS' -> PS@41:52 in=x_varinit_v@269:34
+269:66-269:71  expr  'value' -> (dependent) q=269:48 in=x_varinit_v@269:34 dep-lookup=type-member
+269:66-269:71  expr  'value' -> PS<int, x_varinit>::value@41:78 spec=x_varinit_v<int>@269:34
+270:60-270:61  type  'T' -> T@270:17 in=x_varinit_A@270:26
+270:48-270:59  expr  'x_varinit_v' -> x_varinit_v@269:34 in=x_varinit_A@270:26
+270:63-270:64  operator  '+' -> (dependent) in=x_varinit_A@270:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+270:63-270:64  operator  '+' def=operator+@63:50
+270:63-270:64  operator  '+' -> (builtin) spec=x_varinit_A@270:26 how=builtin routes=none
+270:63-270:64  operator  '+' -> (builtin) key=alias:x_varinit_A@270:26<int> how=builtin routes=none
+270:40-270:42  template  'IC' -> IC@30:32 in=x_varinit_A@270:26
+271:15-271:26  nns  'x_varinit_A' -> x_varinit_A@270:26 in=static_assert@271:1
+271:33-271:38  expr  'value' -> IC<int, 2>::value@30:56 q=271:15 in=static_assert@271:1
+271:42-271:46  expr  'want' -> want@40:15 in=static_assert@271:1
+275:57-275:58  type  'T' -> T@275:17 in=x_body_f@275:34
+275:60-275:66  type  'x_body' -> x_body@274:8 in=x_body_f@275:34
+275:54-275:56  nns  'PS' -> PS@41:52 in=x_body_f@275:34
+275:69-275:74  expr  'value' -> (dependent) q=275:54 in=x_body_f@275:34 dep-lookup=type-member
+275:69-275:74  expr  'value' -> PS<int, x_body>::value@41:78 spec=x_body_f<int>@275:34
+276:54-276:55  type  'T' -> T@276:17 in=x_body_A@276:26
+276:45-276:53  expr  'x_body_f' -> (dependent) in=x_body_A@276:26 def=1+adl
+276:45-276:53  expr  'x_body_f' def=x_body_f@275:34
+276:45-276:53  expr  'x_body_f' -> x_body_f<int>@275:34 found=x_body_f@275:34 spec=x_body_A@276:26 adl-ns= routes=ord(::->x_body_f@275:34)
+276:45-276:53  expr  'x_body_f' -> x_body_f<int>@275:34 found=x_body_f@275:34 key=alias:x_body_A@276:26<int> adl-ns= routes=ord(::->x_body_f@275:34)
+276:59-276:60  operator  '+' -> (dependent) in=x_body_A@276:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+276:59-276:60  operator  '+' def=operator+@63:50
+276:59-276:60  operator  '+' -> (builtin) spec=x_body_A@276:26 how=builtin routes=none
+276:59-276:60  operator  '+' -> (builtin) key=alias:x_body_A@276:26<int> how=builtin routes=none
+276:37-276:39  template  'IC' -> IC@30:32 in=x_body_A@276:26
+277:15-277:23  nns  'x_body_A' -> x_body_A@276:26 in=static_assert@277:1
+277:30-277:35  expr  'value' -> IC<int, 2>::value@30:56 q=277:15 in=static_assert@277:1
+277:39-277:43  expr  'want' -> want@40:15 in=static_assert@277:1
+281:76-281:77  type  'T' -> T@281:17 in=m_auto_B::get@281:50
+281:79-281:85  type  'm_auto' -> m_auto@280:8 in=m_auto_B::get@281:50
+281:73-281:75  nns  'PS' -> PS@41:52 in=m_auto_B::get@281:50
+281:88-281:93  expr  'value' -> (dependent) q=281:73 in=m_auto_B::get@281:50 dep-lookup=type-member
+281:88-281:93  expr  'value' -> PS<int, m_auto>::value@41:78 spec=m_auto_B<int>::get@281:50
+281:65-281:67  template  'IC' -> IC@30:32 in=m_auto_B::get@281:50
+282:63-282:64  type  'T' -> T@282:17 in=m_auto_A@282:26
+282:54-282:62  nns  'm_auto_B' -> m_auto_B@281:27 in=m_auto_A@282:26
+282:67-282:70  expr  'get' -> (dependent) q=282:54 in=m_auto_A@282:26 dep-lookup=type-member
+282:67-282:70  expr  'get' -> m_auto_B<int>::get@281:50 spec=m_auto_A@282:26
+282:67-282:70  expr  'get' -> m_auto_B<int>::get@281:50 key=alias:m_auto_A@282:26<int>
+282:75-282:80  expr  'value' -> (dependent) q=specifier:282:45 in=m_auto_A@282:26 dep-lookup=type-member
+282:75-282:80  expr  'value' -> IC<int, 2>::value@30:56 spec=m_auto_A@282:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+282:75-282:80  expr  'value' -> IC<int, 2>::value@30:56 key=alias:m_auto_A@282:26<int> routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+282:81-282:82  operator  '+' -> (dependent) in=m_auto_A@282:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+282:81-282:82  operator  '+' def=operator+@63:50
+282:81-282:82  operator  '+' -> (builtin) spec=m_auto_A@282:26 how=builtin routes=none
+282:81-282:82  operator  '+' -> (builtin) key=alias:m_auto_A@282:26<int> how=builtin routes=none
+282:37-282:39  template  'IC' -> IC@30:32 in=m_auto_A@282:26
+283:15-283:23  nns  'm_auto_A' -> m_auto_A@282:26 in=static_assert@283:1
+283:30-283:35  expr  'value' -> IC<int, 2>::value@30:56 q=283:15 in=static_assert@283:1
+283:39-283:43  expr  'want' -> want@40:15 in=static_assert@283:1
+287:56-287:57  type  'T' -> T@287:17 in=m_enum_B::value@287:45
+287:59-287:65  type  'm_enum' -> m_enum@286:8 in=m_enum_B::value@287:45
+287:53-287:55  nns  'PS' -> PS@41:52 in=m_enum_B::value@287:45
+287:68-287:73  expr  'value' -> (dependent) q=287:53 in=m_enum_B::value@287:45 dep-lookup=type-member
+287:68-287:73  expr  'value' -> PS<int, m_enum>::value@41:78 spec=m_enum_B<int>@287:27
+288:54-288:55  type  'T' -> T@288:17 in=m_enum_A@288:26
+288:45-288:53  nns  'm_enum_B' -> m_enum_B@287:27 in=m_enum_A@288:26
+288:58-288:63  expr  'value' -> (dependent) q=288:45 in=m_enum_A@288:26 dep-lookup=type-member
+288:58-288:63  expr  'value' -> m_enum_B<int>::value@287:45 spec=m_enum_A@288:26 naming=m_enum_B<int>@287:27
+288:58-288:63  expr  'value' -> m_enum_B<int>::value@287:45 key=alias:m_enum_A@288:26<int> naming=m_enum_B<int>@287:27
+288:64-288:65  operator  '+' -> (dependent) in=m_enum_A@288:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+288:64-288:65  operator  '+' def=operator+@63:50
+288:64-288:65  operator  '+' -> (builtin) spec=m_enum_A@288:26 how=builtin adl-ns=:: adl-cls=m_enum_B@287:27 adl-enum=(anonymous)@287:38 adl-bring=::<-m_enum_B@287:27,(anonymous)@287:38 routes=none search=operator+:unqualified+adl(operator+@63:50)
+288:64-288:65  operator  '+' -> (builtin) key=alias:m_enum_A@288:26<int> how=builtin adl-ns=:: adl-cls=m_enum_B@287:27 adl-enum=(anonymous)@287:38 adl-bring=::<-m_enum_B@287:27,(anonymous)@287:38 routes=none
+288:37-288:39  template  'IC' -> IC@30:32 in=m_enum_A@288:26
+289:15-289:23  nns  'm_enum_A' -> m_enum_A@288:26 in=static_assert@289:1
+289:30-289:35  expr  'value' -> IC<int, 2>::value@30:56 q=289:15 in=static_assert@289:1
+289:39-289:43  expr  'want' -> want@40:15 in=static_assert@289:1
+293:62-293:63  type  'T' -> T@293:17 in=(lambda)::operator()@293:47
+293:65-293:73  type  'x_lambda' -> x_lambda@292:8 in=(lambda)::operator()@293:47
+293:59-293:61  nns  'PS' -> PS@41:52 in=(lambda)::operator()@293:47
+293:76-293:81  expr  'value' -> (dependent) q=293:59 in=(lambda)::operator()@293:47 dep-lookup=type-member
+293:76-293:81  expr  'value' -> PS<int, x_lambda>::value@41:78 spec=x_lambda_A@293:26
+293:76-293:81  expr  'value' -> PS<int, x_lambda>::value@41:78 key=alias:x_lambda_A@293:26<int>
+293:84-293:85  operator  '(' -> (dependent) close=293:85 in=x_lambda_A@293:26 search=operator():per-instantiation(member,conversions)
+293:84-293:85  operator  '(' -> (lambda)::operator()@293:47 spec=x_lambda_A@293:26 how=member routes=none search=operator():member+conversions
+293:84-293:85  operator  '(' -> (lambda)::operator()@293:47 key=alias:x_lambda_A@293:26<int> how=member routes=none
+293:39-293:41  template  'IC' -> IC@30:32 in=x_lambda_A@293:26
+294:15-294:25  nns  'x_lambda_A' -> x_lambda_A@293:26 in=static_assert@294:1
+294:32-294:37  expr  'value' -> IC<int, 2>::value@30:56 q=294:15 in=static_assert@294:1
+294:41-294:45  expr  'want' -> want@40:15 in=static_assert@294:1
+keys  key=alias:c_abbrev_A@262:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:c_abbrev_A@262:26<int> delegation=partial:PS@42:38<int, c_abbrev, void>
+keys  key=alias:c_abbrev_A@262:26<int> place=written:nns@263:15
+keys  key=alias:c_abbrev_A@262:26<int> made=spec:262:56-262:66 expr 'c_abbrev_f' -> c_abbrev_f<int>@261:6 found=c_abbrev_f@261:6 spec=c_abbrev_A@262:26 adl-ns= routes=ord(::->c_abbrev_f@261:6)
+keys  key=alias:c_abbrev_A@262:26<int> made=spec:262:74-262:79 expr 'value' -> IC<int, 2>::value@30:56 spec=c_abbrev_A@262:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:c_abbrev_A@262:26<int> made=spec:262:80-262:81 operator '+' -> (builtin) spec=c_abbrev_A@262:26 how=builtin routes=none
+keys  key=alias:c_abbrev_A@262:26<int> root[0]=IC<int, decltype(c_abbrev_f(int()))::value + 0>
+keys  key=alias:c_abbrev_A@262:26<int> unaccounted-misses=1
+keys  key=alias:c_req_A@79:26<int> rows=3 unaccounted=0 cert=0
+keys  key=alias:c_req_A@79:26<int> delegation=sat:c_req_f@78:67<int>
+keys  key=alias:c_req_A@79:26<int> delegation=sat:c_req_f@77:67<int>
+keys  key=alias:c_req_A@79:26<int> place=written:nns@80:15
+keys  key=alias:c_req_A@79:26<int> made=spec:79:53-79:60 expr 'c_req_f' -> c_req_f<int>@78:67 found=c_req_f@78:67 spec=c_req_A@79:26 adl-ns= routes=ord(::->c_req_f@78:67)
+keys  key=alias:c_req_A@79:26<int> made=spec:79:68-79:73 expr 'value' -> IC<int, 2>::value@30:56 spec=c_req_A@79:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:c_req_A@79:26<int> made=spec:79:74-79:75 operator '+' -> (builtin) spec=c_req_A@79:26 how=builtin routes=none
+keys  key=alias:c_req_A@79:26<int> root[0]=IC<int, decltype(c_req_f(int()))::value + 0>
+keys  key=alias:c_req_call_A@87:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:c_req_call_A@87:26<int> delegation=sat:c_req_call_f@85:72<int>
+keys  key=alias:c_req_call_A@87:26<int> delegation=sat:c_req_call_f@84:72<int>
+keys  key=alias:c_req_call_A@87:26<int> place=written:nns@88:15
+keys  key=alias:c_req_call_A@87:26<int> made=spec:87:58-87:70 expr 'c_req_call_g' -> c_req_call_g<int>@86:25 found=c_req_call_g@86:25 spec=c_req_call_A@87:26 adl-ns= routes=ord(::->c_req_call_g@86:25)
+keys  key=alias:c_req_call_A@87:26<int> made=spec:87:78-87:83 expr 'value' -> IC<int, 2>::value@30:56 spec=c_req_call_A@87:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:c_req_call_A@87:26<int> made=spec:87:84-87:85 operator '+' -> (builtin) spec=c_req_call_A@87:26 how=builtin routes=none
+keys  key=alias:c_req_call_A@87:26<int> root[0]=IC<int, decltype(c_req_call_g(int()))::value + 0>
+keys  key=alias:c_req_call_A@87:26<int> unaccounted-misses=1
+keys  key=alias:d_clsdefault_entity_A@103:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:d_clsdefault_entity_A@103:26<int> place=written:nns@104:15
+keys  key=alias:d_clsdefault_entity_A@103:26<int> made=spec:103:84-103:88 nns 'type' -> d_clsdefault_entity_B<int>::type@102:57 spec=d_clsdefault_entity_A@103:26
+keys  key=alias:d_clsdefault_entity_A@103:26<int> made=spec:103:90-103:95 expr 'value' -> d_clsdefault_entity_D<int>::value@100:24 spec=d_clsdefault_entity_A@103:26
+keys  key=alias:d_clsdefault_entity_A@103:26<int> made=spec:103:96-103:97 operator '+' -> (builtin) spec=d_clsdefault_entity_A@103:26 how=builtin routes=none
+keys  key=alias:d_clsdefault_entity_A@103:26<int> root[0]=IC<int, d_clsdefault_entity_B<int>::type::value + 0>
+keys  key=alias:d_clsdefault_entity_A@103:26<int> unaccounted-misses=1
+keys  key=alias:d_fndefault_A@93:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:d_fndefault_A@93:26<int> delegation=partial:PS@42:38<int, d_fndefault, void>
+keys  key=alias:d_fndefault_A@93:26<int> place=written:nns@94:15
+keys  key=alias:d_fndefault_A@93:26<int> made=spec:93:59-93:72 expr 'd_fndefault_f' -> d_fndefault_f<int, 2>@92:66 found=d_fndefault_f@92:66 spec=d_fndefault_A@93:26 adl-ns= routes=ord(::->d_fndefault_f@92:66)
+keys  key=alias:d_fndefault_A@93:26<int> made=spec:93:80-93:85 expr 'value' -> IC<int, 2>::value@30:56 spec=d_fndefault_A@93:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:d_fndefault_A@93:26<int> made=spec:93:86-93:87 operator '+' -> (builtin) spec=d_fndefault_A@93:26 how=builtin routes=none
+keys  key=alias:d_fndefault_A@93:26<int> root[0]=IC<int, decltype(d_fndefault_f(int()))::value + 0>
+keys  key=alias:d_fndefault_A@93:26<int> unaccounted-misses=1
+keys  key=alias:m_auto_A@282:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:m_auto_A@282:26<int> delegation=partial:PS@42:38<int, m_auto, void>
+keys  key=alias:m_auto_A@282:26<int> place=written:nns@283:15
+keys  key=alias:m_auto_A@282:26<int> made=spec:282:67-282:70 expr 'get' -> m_auto_B<int>::get@281:50 spec=m_auto_A@282:26
+keys  key=alias:m_auto_A@282:26<int> made=spec:282:75-282:80 expr 'value' -> IC<int, 2>::value@30:56 spec=m_auto_A@282:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:m_auto_A@282:26<int> made=spec:282:81-282:82 operator '+' -> (builtin) spec=m_auto_A@282:26 how=builtin routes=none
+keys  key=alias:m_auto_A@282:26<int> root[0]=IC<int, decltype(m_auto_B<int>::get())::value + 0>
+keys  key=alias:m_auto_A@282:26<int> unaccounted-misses=1
+keys  key=alias:m_enum_A@288:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:m_enum_A@288:26<int> delegation=partial:PS@42:38<int, m_enum, void>
+keys  key=alias:m_enum_A@288:26<int> place=written:nns@289:15
+keys  key=alias:m_enum_A@288:26<int> made=spec:288:58-288:63 expr 'value' -> m_enum_B<int>::value@287:45 spec=m_enum_A@288:26 naming=m_enum_B<int>@287:27
+keys  key=alias:m_enum_A@288:26<int> made=spec:288:64-288:65 operator '+' -> (builtin) spec=m_enum_A@288:26 how=builtin adl-ns=:: adl-cls=m_enum_B@287:27 adl-enum=(anonymous)@287:38 adl-bring=::<-m_enum_B@287:27,(anonymous)@287:38 routes=none search=operator+:unqualified+adl(operator+@63:50)
+keys  key=alias:m_enum_A@288:26<int> made=tokenless:288:58  builtin-conversion -> (builtin) in=m_enum_A@288:26 spec=m_enum_A@288:26 how=builtin
+keys  key=alias:m_enum_A@288:26<int> root[0]=IC<int, m_enum_B<int>::value + 0>
+keys  key=alias:m_enum_A@288:26<int> unaccounted-misses=1
+keys  key=alias:m_explicit_inst_A@211:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:m_explicit_inst_A@211:26<int> delegation=partial:PS@42:38<int, m_explicit_inst, void>
+keys  key=alias:m_explicit_inst_A@211:26<int> place=written:nns@212:15
+keys  key=alias:m_explicit_inst_A@211:26<int> made=spec:211:76-211:80 nns 'type' -> m_explicit_inst_B<int>::type@209:53 spec=m_explicit_inst_A@211:26
+keys  key=alias:m_explicit_inst_A@211:26<int> made=spec:211:82-211:87 expr 'value' -> IC<int, 2>::value@30:56 spec=m_explicit_inst_A@211:26
+keys  key=alias:m_explicit_inst_A@211:26<int> made=spec:211:88-211:89 operator '+' -> (builtin) spec=m_explicit_inst_A@211:26 how=builtin routes=none
+keys  key=alias:m_explicit_inst_A@211:26<int> root[0]=IC<int, m_explicit_inst_B<int>::type::value + 0>
+keys  key=alias:m_explicit_inst_A@211:26<int> unaccounted-misses=1
+keys  key=alias:m_friend_A@198:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:m_friend_A@198:26<int> delegation=partial:PS@42:38<int, m_friend, void>
+keys  key=alias:m_friend_A@198:26<int> place=written:nns@199:15
+keys  key=alias:m_friend_A@198:26<int> made=spec:198:56-198:68 expr 'm_friend_get' -> m_friend_get@196:15 spec=m_friend_A@198:26 how=adl adl-ns=:: adl-cls=m_friend_S@195:27 adl-bring=::<-m_friend_S@195:27 routes=adl-friend(m_friend_S@195:27->m_friend_get@196:15)
+keys  key=alias:m_friend_A@198:26<int> made=spec:198:88-198:93 expr 'value' -> IC<int, 2>::value@30:56 spec=m_friend_A@198:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:m_friend_A@198:26<int> made=spec:198:94-198:95 operator '+' -> (builtin) spec=m_friend_A@198:26 how=builtin routes=none
+keys  key=alias:m_friend_A@198:26<int> root[0]=IC<int, decltype(m_friend_get(m_friend_S<int>()))::value + 0>
+keys  key=alias:m_friend_A@198:26<int> unaccounted-misses=1
+keys  key=alias:m_memalias_A@190:26<int> rows=3 unaccounted=0 cert=0
+keys  key=alias:m_memalias_A@190:26<int> delegation=alias:m_memalias_B<int>::M@189:67<int>
+keys  key=alias:m_memalias_A@190:26<int> place=written:nns@191:15
+keys  key=alias:m_memalias_A@190:26<int> made=spec:190:75-190:76 nns 'M' -> m_memalias_B<int>::M@189:67 spec=m_memalias_A@190:26
+keys  key=alias:m_memalias_A@190:26<int> made=spec:190:81-190:86 expr 'value' -> IC<int, 2>::value@30:56 spec=m_memalias_A@190:26
+keys  key=alias:m_memalias_A@190:26<int> made=spec:190:87-190:88 operator '+' -> (builtin) spec=m_memalias_A@190:26 how=builtin routes=none
+keys  key=alias:m_memalias_A@190:26<int> root[0]=IC<int, m_memalias_B<int>::template M<int>::value + 0>
+keys  key=alias:m_memalias_B<int>::M@189:67<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:m_memalias_B<int>::M@189:67<int> delegation=partial:PS@42:38<int, m_memalias, void>
+keys  key=alias:m_memalias_B<int>::M@189:67<int> place=subst:alias:m_memalias_A@190:26<int>
+keys  key=alias:m_memalias_B<int>::M@189:67<int> made=spec:189:98-189:103 expr 'value' -> PS<int, m_memalias>::value@41:78 spec=m_memalias_B<int>::M@189:67
+keys  key=alias:m_memalias_B<int>::M@189:67<int> root[0]=IC<int, PS<int, m_memalias>::value>
+keys  key=alias:m_memalias_B<int>::M@189:67<int> unaccounted-misses=1
+keys  key=alias:m_pack_A@204:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:m_pack_A@204:26<int> delegation=partial:PS@42:38<int, m_pack, void>
+keys  key=alias:m_pack_A@204:26<int> place=written:nns@205:15
+keys  key=alias:m_pack_A@204:26<int> made=spec:204:54-204:62 expr 'm_pack_f' -> m_pack_f<int>@203:61 found=m_pack_f@203:61 spec=m_pack_A@204:26 adl-ns= routes=ord(::->m_pack_f@203:61)
+keys  key=alias:m_pack_A@204:26<int> made=spec:204:70-204:75 expr 'value' -> IC<int, 2>::value@30:56 spec=m_pack_A@204:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:m_pack_A@204:26<int> made=spec:204:76-204:77 operator '+' -> (builtin) spec=m_pack_A@204:26 how=builtin routes=none
+keys  key=alias:m_pack_A@204:26<int> root[0]=IC<int, decltype(m_pack_f(int()))::value + 0>
+keys  key=alias:m_pack_A@204:26<int> unaccounted-misses=1
+keys  key=alias:p_crtp_A@143:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:p_crtp_A@143:26<int> delegation=partial:PS@42:38<int, p_crtp, void>
+keys  key=alias:p_crtp_A@143:26<int> place=written:nns@144:15
+keys  key=alias:p_crtp_A@143:26<int> made=spec:143:67-143:70 expr 'get' -> p_crtp_Base<p_crtp_D<int>>::get<p_crtp_D<int>>@140:38 found=p_crtp_Base<p_crtp_D<int>>::get@140:38 spec=p_crtp_A@143:26 naming=p_crtp_D<int>@142:27
+keys  key=alias:p_crtp_A@143:26<int> made=spec:143:75-143:80 expr 'value' -> IC<int, 2>::value@30:56 spec=p_crtp_A@143:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:p_crtp_A@143:26<int> made=spec:143:81-143:82 operator '+' -> (builtin) spec=p_crtp_A@143:26 how=builtin routes=none
+keys  key=alias:p_crtp_A@143:26<int> root[0]=IC<int, decltype(p_crtp_D<int>::get())::value + 0>
+keys  key=alias:p_crtp_A@143:26<int> unaccounted-misses=1
+keys  key=alias:q_cpartial_A@119:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:q_cpartial_A@119:26<int> delegation=partial:q_cpartial_Q@118:48<int, q_cpartial>
+keys  key=alias:q_cpartial_A@119:26<int> place=written:nns@120:15
+keys  key=alias:q_cpartial_A@119:26<int> made=spec:119:78-119:83 expr 'value' -> q_cpartial_Q<int, q_cpartial>::value@117:74 spec=q_cpartial_A@119:26
+keys  key=alias:q_cpartial_A@119:26<int> made=spec:119:84-119:85 operator '+' -> (builtin) spec=q_cpartial_A@119:26 how=builtin routes=none
+keys  key=alias:q_cpartial_A@119:26<int> root[0]=IC<int, q_cpartial_Q<int, q_cpartial>::value + 0>
+keys  key=alias:q_cpartial_A@119:26<int> unaccounted-misses=1
+keys  key=alias:r_rec_A@133:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:r_rec_A@133:26<int> delegation=partial:PS@42:38<int, r_rec, void>
+keys  key=alias:r_rec_A@133:26<int> place=written:nns@134:15
+keys  key=alias:r_rec_A@133:26<int> made=spec:133:59-133:63 nns 'type' -> r_rec_R<int, 3>::type@131:50 spec=r_rec_A@133:26
+keys  key=alias:r_rec_A@133:26<int> made=spec:133:65-133:70 expr 'value' -> IC<int, 2>::value@30:56 spec=r_rec_A@133:26
+keys  key=alias:r_rec_A@133:26<int> made=spec:133:71-133:72 operator '+' -> (builtin) spec=r_rec_A@133:26 how=builtin routes=none
+keys  key=alias:r_rec_A@133:26<int> root[0]=IC<int, r_rec_R<int, 3>::type::value + 0>
+keys  key=alias:r_rec_A@133:26<int> unaccounted-misses=1
+keys  key=alias:s_over_A@111:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:s_over_A@111:26<int> delegation=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
+keys  key=alias:s_over_A@111:26<int> place=written:nns@112:15
+keys  key=alias:s_over_A@111:26<int> made=spec:111:54-111:62 expr 's_over_f' -> s_over_f<int>@110:31 found=s_over_f@110:31 spec=s_over_A@111:26 adl-ns= routes=ord(::->s_over_f@110:31)
+keys  key=alias:s_over_A@111:26<int> made=spec:111:73-111:78 expr 'value' -> IC<int, 2>::value@30:56 spec=s_over_A@111:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:s_over_A@111:26<int> made=spec:111:79-111:80 operator '+' -> (builtin) spec=s_over_A@111:26 how=builtin routes=none
+keys  key=alias:s_over_A@111:26<int> made=tokenless:111:68  builtin-conversion -> (builtin) in=s_over_A@111:26 spec=s_over_A@111:26 how=builtin
+keys  key=alias:s_over_A@111:26<int> root[0]=IC<int, decltype(s_over_f(int(), 0))::value + 0>
+keys  key=alias:s_over_A@111:26<int> unaccounted-misses=1
+keys  key=alias:t_adl_A@161:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:t_adl_A@161:26<int> delegation=partial:PS@42:38<int, t_adl, void>
+keys  key=alias:t_adl_A@161:26<int> place=written:nns@162:15
+keys  key=alias:t_adl_A@161:26<int> made=spec:161:53-161:54 expr 'f' -> t_adl_ns::f<int>@159:49 found=t_adl_ns::f@159:49 spec=t_adl_A@161:26 how=adl adl-ns=t_adl_ns@157:11 adl-cls=t_adl_ns::S@158:27 adl-bring=t_adl_ns@157:11<-t_adl_ns::S@158:27 routes=adl-ns(t_adl_ns@157:11->t_adl_ns::f@159:49)
+keys  key=alias:t_adl_A@161:26<int> made=spec:161:75-161:80 expr 'value' -> IC<int, 2>::value@30:56 spec=t_adl_A@161:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:t_adl_A@161:26<int> made=spec:161:81-161:82 operator '+' -> (builtin) spec=t_adl_A@161:26 how=builtin routes=none
+keys  key=alias:t_adl_A@161:26<int> root[0]=IC<int, decltype(f(t_adl_ns::S<int>()))::value + 0>
+keys  key=alias:t_adl_A@161:26<int> unaccounted-misses=1
+keys  key=alias:t_ctor_req_A@256:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:t_ctor_req_A@256:26<int> delegation=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int>
+keys  key=alias:t_ctor_req_A@256:26<int> delegation=partial:PS@42:38<int, t_ctor_req, void>
+keys  key=alias:t_ctor_req_A@256:26<int> place=written:nns@257:15
+keys  key=alias:t_ctor_req_A@256:26<int> root[0]=IC<int, __is_constructible(t_ctor_req_S<int>, int) ? 1 : 2>
+keys  key=alias:t_ctor_req_A@256:26<int> unaccounted-misses=1
+keys  key=alias:t_ctor_trait_A@152:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:t_ctor_trait_A@152:26<int> delegation=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0
+keys  key=alias:t_ctor_trait_A@152:26<int> place=written:nns@153:15
+keys  key=alias:t_ctor_trait_A@152:26<int> root[0]=IC<int, __is_constructible(t_ctor_trait_S<int>, int) ? 1 : 2>
+keys  key=alias:t_ctor_trait_A@152:26<int> unaccounted-misses=1
+keys  key=alias:t_failed_warm_A@184:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:t_failed_warm_A@184:26<int> delegation=partial:PS@42:38<int, t_failed_warm, void>
+keys  key=alias:t_failed_warm_A@184:26<int> place=written:nns@185:15
+keys  key=alias:t_failed_warm_A@184:26<int> made=spec:184:61-184:76 expr 't_failed_warm_g' -> t_failed_warm_g<int>@183:57 found=t_failed_warm_g@183:57 spec=t_failed_warm_A@184:26 adl-ns= routes=ord(::->t_failed_warm_g@183:57)
+keys  key=alias:t_failed_warm_A@184:26<int> made=spec:184:84-184:89 expr 'value' -> IC<int, 2>::value@30:56 spec=t_failed_warm_A@184:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:t_failed_warm_A@184:26<int> made=spec:184:90-184:91 operator '+' -> (builtin) spec=t_failed_warm_A@184:26 how=builtin routes=none
+keys  key=alias:t_failed_warm_A@184:26<int> root[0]=IC<int, decltype(t_failed_warm_g(int()))::value + 0>
+keys  key=alias:t_failed_warm_A@184:26<int> unaccounted-misses=1
+keys  key=alias:t_ttp_A@167:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:t_ttp_A@167:26<int> delegation=partial:PS@42:38<int, t_ttp, void>
+keys  key=alias:t_ttp_A@167:26<int> place=written:nns@168:15
+keys  key=alias:t_ttp_A@167:26<int> made=spec:167:60-167:64 nns 'type' -> t_ttp_U<PS, int>::type@166:84 spec=t_ttp_A@167:26
+keys  key=alias:t_ttp_A@167:26<int> made=spec:167:66-167:71 expr 'value' -> PS<int, t_ttp>::value@41:78 spec=t_ttp_A@167:26
+keys  key=alias:t_ttp_A@167:26<int> made=spec:167:72-167:73 operator '+' -> (builtin) spec=t_ttp_A@167:26 how=builtin routes=none
+keys  key=alias:t_ttp_A@167:26<int> root[0]=IC<int, t_ttp_U<PS, int>::type::value + 0>
+keys  key=alias:t_ttp_A@167:26<int> unaccounted-misses=1
+keys  key=alias:u_class_first_A@232:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:u_class_first_A@232:26<int> delegation=partial:PS@42:38<int, u_class_first, void>
+keys  key=alias:u_class_first_A@232:26<int> place=written:nns@233:15
+keys  key=alias:u_class_first_A@232:26<int> made=spec:232:72-232:76 nns 'type' -> u_class_first_B<int>::type@230:51 spec=u_class_first_A@232:26
+keys  key=alias:u_class_first_A@232:26<int> made=spec:232:78-232:83 expr 'value' -> IC<int, 2>::value@30:56 spec=u_class_first_A@232:26
+keys  key=alias:u_class_first_A@232:26<int> made=spec:232:84-232:85 operator '+' -> (builtin) spec=u_class_first_A@232:26 how=builtin routes=none
+keys  key=alias:u_class_first_A@232:26<int> root[0]=IC<int, u_class_first_B<int>::type::value + 0>
+keys  key=alias:u_class_first_A@232:26<int> unaccounted-misses=1
+keys  key=alias:u_nondep_first_A@225:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:u_nondep_first_A@225:26<int> delegation=partial:PS@42:38<int, u_nondep_first, void>
+keys  key=alias:u_nondep_first_A@225:26<int> place=written:nns@226:15
+keys  key=alias:u_nondep_first_A@225:26<int> made=spec:225:74-225:78 nns 'type' -> u_nondep_first_B<int>::type@223:52 spec=u_nondep_first_A@225:26
+keys  key=alias:u_nondep_first_A@225:26<int> made=spec:225:80-225:85 expr 'value' -> IC<int, 2>::value@30:56 spec=u_nondep_first_A@225:26
+keys  key=alias:u_nondep_first_A@225:26<int> made=spec:225:86-225:87 operator '+' -> (builtin) spec=u_nondep_first_A@225:26 how=builtin routes=none
+keys  key=alias:u_nondep_first_A@225:26<int> root[0]=IC<int, u_nondep_first_B<int>::type::value + 0>
+keys  key=alias:u_nondep_first_A@225:26<int> unaccounted-misses=1
+keys  key=alias:u_sizeof_first_A@218:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:u_sizeof_first_A@218:26<int> delegation=partial:PS@42:38<int, u_sizeof_first, void>
+keys  key=alias:u_sizeof_first_A@218:26<int> place=written:nns@219:15
+keys  key=alias:u_sizeof_first_A@218:26<int> made=spec:218:74-218:78 nns 'type' -> u_sizeof_first_B<int>::type@216:52 spec=u_sizeof_first_A@218:26
+keys  key=alias:u_sizeof_first_A@218:26<int> made=spec:218:80-218:85 expr 'value' -> IC<int, 2>::value@30:56 spec=u_sizeof_first_A@218:26
+keys  key=alias:u_sizeof_first_A@218:26<int> made=spec:218:86-218:87 operator '+' -> (builtin) spec=u_sizeof_first_A@218:26 how=builtin routes=none
+keys  key=alias:u_sizeof_first_A@218:26<int> root[0]=IC<int, u_sizeof_first_B<int>::type::value + 0>
+keys  key=alias:u_sizeof_first_A@218:26<int> unaccounted-misses=1
+keys  key=alias:v_partial_entity_A@126:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:v_partial_entity_A@126:26<int> delegation=partial:PS@42:38<int, v_partial_entity, void>
+keys  key=alias:v_partial_entity_A@126:26<int> place=written:nns@127:15
+keys  key=alias:v_partial_entity_A@126:26<int> made=spec:126:78-126:82 nns 'type' -> v_partial_entity_B<int>::type@125:117 spec=v_partial_entity_A@126:26
+keys  key=alias:v_partial_entity_A@126:26<int> made=spec:126:84-126:89 expr 'value' -> PS<int, v_partial_entity>::value@41:78 spec=v_partial_entity_A@126:26
+keys  key=alias:v_partial_entity_A@126:26<int> made=spec:126:90-126:91 operator '+' -> (builtin) spec=v_partial_entity_A@126:26 how=builtin routes=none
+keys  key=alias:v_partial_entity_A@126:26<int> root[0]=IC<int, v_partial_entity_B<int>::type::value + 0>
+keys  key=alias:v_partial_entity_A@126:26<int> unaccounted-misses=1
+keys  key=alias:x_body_A@276:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:x_body_A@276:26<int> delegation=partial:PS@42:38<int, x_body, void>
+keys  key=alias:x_body_A@276:26<int> place=written:nns@277:15
+keys  key=alias:x_body_A@276:26<int> made=spec:276:45-276:53 expr 'x_body_f' -> x_body_f<int>@275:34 found=x_body_f@275:34 spec=x_body_A@276:26 adl-ns= routes=ord(::->x_body_f@275:34)
+keys  key=alias:x_body_A@276:26<int> made=spec:276:59-276:60 operator '+' -> (builtin) spec=x_body_A@276:26 how=builtin routes=none
+keys  key=alias:x_body_A@276:26<int> root[0]=IC<int, x_body_f<int>() + 0>
+keys  key=alias:x_body_A@276:26<int> unaccounted-misses=1
+keys  key=alias:x_conv_A@72:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:x_conv_A@72:26<int> delegation=partial:PS@42:38<int, x_conv, void>
+keys  key=alias:x_conv_A@72:26<int> place=written:nns@73:15
+keys  key=alias:x_conv_A@72:26<int> made=spec:72:54-72:65 expr 'x_conv_pick' -> x_conv_pick<int>@71:31 found=x_conv_pick@71:31 spec=x_conv_A@72:26 how=both adl-ns=:: adl-cls=x_conv_S@69:27 adl-bring=::<-x_conv_S@69:27 routes=ord(::->x_conv_pick@71:31),adl-ns(::->x_conv_pick@71:31)
+keys  key=alias:x_conv_A@72:26<int> made=spec:72:86-72:91 expr 'value' -> IC<int, 2>::value@30:56 spec=x_conv_A@72:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:x_conv_A@72:26<int> made=spec:72:92-72:93 operator '+' -> (builtin) spec=x_conv_A@72:26 how=builtin routes=none
+keys  key=alias:x_conv_A@72:26<int> made=tokenless:72:69  conversion-function -> x_conv_S<int>::operator IC<int, 2>@69:38 in=x_conv_A@72:26 spec=x_conv_A@72:26 how=member
+keys  key=alias:x_conv_A@72:26<int> root[0]=IC<int, decltype(x_conv_pick<int>(x_conv_S<int>().operator IC<int, 2>()))::value + 0>
+keys  key=alias:x_conv_A@72:26<int> unaccounted-misses=1
+keys  key=alias:x_ctad_guide_A@248:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:x_ctad_guide_A@248:26<int> delegation=partial:PS@42:38<int, x_ctad_guide, void>
+keys  key=alias:x_ctad_guide_A@248:26<int> place=written:nns@249:15
+keys  key=alias:x_ctad_guide_A@248:26<int> made=spec:248:82-248:86 nns 'type' -> x_ctad_guide_G<IC<int, 2>>::type@246:88 spec=x_ctad_guide_A@248:26 routes=member(x_ctad_guide_G<IC<int, 2>>@246:27->x_ctad_guide_G<IC<int, 2>>::type@246:88)
+keys  key=alias:x_ctad_guide_A@248:26<int> made=spec:248:88-248:93 expr 'value' -> IC<int, 2>::value@30:56 spec=x_ctad_guide_A@248:26
+keys  key=alias:x_ctad_guide_A@248:26<int> made=spec:248:94-248:95 operator '+' -> (builtin) spec=x_ctad_guide_A@248:26 how=builtin routes=none
+keys  key=alias:x_ctad_guide_A@248:26<int> root[0]=IC<int, decltype(x_ctad_guide_G<IC<int, PS<int, x_ctad_guide>::value>>(int()))::type::value + 0>
+keys  key=alias:x_ctad_guide_A@248:26<int> unaccounted-misses=1
+keys  key=alias:x_lambda_A@293:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:x_lambda_A@293:26<int> delegation=partial:PS@42:38<int, x_lambda, void>
+keys  key=alias:x_lambda_A@293:26<int> place=written:nns@294:15
+keys  key=alias:x_lambda_A@293:26<int> made=spec:293:76-293:81 expr 'value' -> PS<int, x_lambda>::value@41:78 spec=x_lambda_A@293:26
+keys  key=alias:x_lambda_A@293:26<int> made=spec:293:84-293:85 operator '(' -> (lambda)::operator()@293:47 spec=x_lambda_A@293:26 how=member routes=none search=operator():member+conversions
+keys  key=alias:x_lambda_A@293:26<int> root[0]=IC<int, ...()>
+keys  key=alias:x_lambda_A@293:26<int> unaccounted-misses=1
+keys  key=alias:x_memtmpl_A@57:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:x_memtmpl_A@57:26<int> delegation=partial:PS@42:38<int, x_memtmpl, void>
+keys  key=alias:x_memtmpl_A@57:26<int> place=written:nns@58:15
+keys  key=alias:x_memtmpl_A@57:26<int> made=spec:57:74-57:77 member 'get' -> x_memtmpl_B<int>::get<int>@55:27 found=x_memtmpl_B<int>::get@55:27 spec=x_memtmpl_A@57:26
+keys  key=alias:x_memtmpl_A@57:26<int> made=spec:57:85-57:90 expr 'value' -> IC<int, 2>::value@30:56 spec=x_memtmpl_A@57:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:x_memtmpl_A@57:26<int> made=spec:57:91-57:92 operator '+' -> (builtin) spec=x_memtmpl_A@57:26 how=builtin routes=none
+keys  key=alias:x_memtmpl_A@57:26<int> root[0]=IC<int, decltype(x_memtmpl_B<int>().get(int()))::value + 0>
+keys  key=alias:x_memtmpl_A@57:26<int> unaccounted-misses=1
+keys  key=alias:x_oper_A@64:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:x_oper_A@64:26<int> delegation=partial:PS@42:38<int, x_oper, void>
+keys  key=alias:x_oper_A@64:26<int> place=written:nns@65:15
+keys  key=alias:x_oper_A@64:26<int> made=spec:64:68-64:69 operator '+' -> operator+<int>@63:50 found=operator+@63:50 spec=x_oper_A@64:26 how=both adl-ns=:: adl-cls=x_oper_S@62:27 adl-bring=::<-x_oper_S@62:27 routes=ord(::->operator+@63:50),adl-ns(::->operator+@63:50) search=operator+:member+unqualified+adl(operator+@63:50)
+keys  key=alias:x_oper_A@64:26<int> made=spec:64:86-64:91 expr 'value' -> IC<int, 2>::value@30:56 spec=x_oper_A@64:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:x_oper_A@64:26<int> made=spec:64:92-64:93 operator '+' -> (builtin) spec=x_oper_A@64:26 how=builtin routes=none
+keys  key=alias:x_oper_A@64:26<int> root[0]=IC<int, decltype(x_oper_S<int>() + x_oper_S<int>())::value + 0>
+keys  key=alias:x_oper_A@64:26<int> unaccounted-misses=1
+keys  key=alias:x_requires_inline_A@241:26<int> rows=3 unaccounted=0 cert=0
+keys  key=alias:x_requires_inline_A@241:26<int> delegation=sat:x_requires_inline_f@239:12<int>
+keys  key=alias:x_requires_inline_A@241:26<int> place=written:nns@242:15
+keys  key=alias:x_requires_inline_A@241:26<int> made=spec:241:65-241:84 expr 'x_requires_inline_f' -> x_requires_inline_f@240:12 spec=x_requires_inline_A@241:26 adl-ns= routes=ord(::->x_requires_inline_f@240:12)
+keys  key=alias:x_requires_inline_A@241:26<int> made=spec:241:92-241:97 expr 'value' -> IC<int, 2>::value@30:56 spec=x_requires_inline_A@241:26 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=alias:x_requires_inline_A@241:26<int> made=spec:241:98-241:99 operator '+' -> (builtin) spec=x_requires_inline_A@241:26 how=builtin routes=none
+keys  key=alias:x_requires_inline_A@241:26<int> root[0]=IC<int, decltype(x_requires_inline_f(int()))::value + 0>
+keys  key=alias:x_requires_type_A@49:26<int> rows=0 unaccounted=0 cert=0
+keys  key=alias:x_requires_type_A@49:26<int> delegation=sat:x_requires_type_C@48:28<int>
+keys  key=alias:x_requires_type_A@49:26<int> place=written:nns@50:15
+keys  key=alias:x_requires_type_A@49:26<int> root[0]=IC<int, x_requires_type_C<int> ? 1 : 2>
+keys  key=alias:x_varinit_A@270:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:x_varinit_A@270:26<int> delegation=partial:PS@42:38<int, x_varinit, void>
+keys  key=alias:x_varinit_A@270:26<int> place=written:nns@271:15
+keys  key=alias:x_varinit_A@270:26<int> made=spec:270:63-270:64 operator '+' -> (builtin) spec=x_varinit_A@270:26 how=builtin routes=none
+keys  key=alias:x_varinit_A@270:26<int> root[0]=IC<int, x_varinit_v<int> + 0>
+keys  key=alias:x_varinit_A@270:26<int> unaccounted-misses=1
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=109:72
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@42:38<int, s_over, void>
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@111:54 in=s_over_A@111:26
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_typename_nested_not_found at=150:82
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 delegation=partial:PS@42:38<int, t_ctor_trait, void>
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:type-query@152:51 in=t_ctor_trait_A@152:26
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 unaccounted-misses=1
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 rows=2 unaccounted=1 failed cert=0
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=180:88
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@42:38<int, t_failed_warm, void>
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 place=written:expr@182:24
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 delegation=partial:PS@42:38<int, d_clsdefault_entity, void>
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 made=spec:99:56-99:61 expr 'value' -> PS<int, d_clsdefault_entity>::value@41:78 spec=d_clsdefault_entity_D@99:70
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 place=unplaced reason=class-definition
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 root[0]=2
+keys  key=default:d_clsdefault_entity_D@99:70<int>#1 unaccounted-misses=1
+keys  key=default:t_two_D@175:66<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:t_two_D@175:66<int>#1 place=written:nns@176:46
+keys  key=default:t_two_D@175:66<int>#1 made=spec:175:37-175:44 expr 't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 spec=t_two_D@175:66 adl-ns= routes=ord(::->t_two_f@173:49)
+keys  key=default:t_two_D@175:66<int>#1 made=spec:175:52-175:57 expr 'value' -> IC<int, 2>::value@30:56 spec=t_two_D@175:66 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=default:t_two_D@175:66<int>#1 root[0]=2
+keys  key=default:t_two_D@175:66<int>#1 unaccounted-misses=1
+keys  key=partial:PS@42:38<int, c_abbrev, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, c_abbrev, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, c_abbrev, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, c_abbrev, void> place=spec:expr@262:56 in=c_abbrev_A@262:26
+keys  key=partial:PS@42:38<int, c_abbrev, void> root[0]=int
+keys  key=partial:PS@42:38<int, c_abbrev, void> root[1]=c_abbrev
+keys  key=partial:PS@42:38<int, c_abbrev, void> root[2]=failed
+keys  key=partial:PS@42:38<int, c_req, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, c_req, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, c_req, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, c_req, void> place=subst:sat:c_req_f@77:67<int>
+keys  key=partial:PS@42:38<int, c_req, void> place=subst:sat:c_req_f@78:67<int>
+keys  key=partial:PS@42:38<int, c_req, void> root[0]=int
+keys  key=partial:PS@42:38<int, c_req, void> root[1]=c_req
+keys  key=partial:PS@42:38<int, c_req, void> root[2]=failed
+keys  key=partial:PS@42:38<int, c_req_call, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, c_req_call, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, c_req_call, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, c_req_call, void> place=subst:sat:c_req_call_f@84:72<int>
+keys  key=partial:PS@42:38<int, c_req_call, void> place=subst:sat:c_req_call_f@85:72<int>
+keys  key=partial:PS@42:38<int, c_req_call, void> root[0]=int
+keys  key=partial:PS@42:38<int, c_req_call, void> root[1]=c_req_call
+keys  key=partial:PS@42:38<int, c_req_call, void> root[2]=failed
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> place=subst:default:d_clsdefault_entity_D@99:70<int>#1
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> root[0]=int
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> root[1]=d_clsdefault_entity
+keys  key=partial:PS@42:38<int, d_clsdefault_entity, void> root[2]=failed
+keys  key=partial:PS@42:38<int, d_fndefault, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, d_fndefault, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, d_fndefault, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, d_fndefault, void> place=spec:expr@93:59 in=d_fndefault_A@93:26
+keys  key=partial:PS@42:38<int, d_fndefault, void> root[0]=int
+keys  key=partial:PS@42:38<int, d_fndefault, void> root[1]=d_fndefault
+keys  key=partial:PS@42:38<int, d_fndefault, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_auto, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_auto, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_auto, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_auto, void> place=spec-entry:nns@281:73 in=m_auto_B<int>::get@281:50
+keys  key=partial:PS@42:38<int, m_auto, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, m_auto, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_auto, void> root[1]=m_auto
+keys  key=partial:PS@42:38<int, m_auto, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_enum, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_enum, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_enum, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_enum, void> place=spec-entry:nns@287:53 in=m_enum_B<int>@287:27
+keys  key=partial:PS@42:38<int, m_enum, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, m_enum, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_enum, void> root[1]=m_enum
+keys  key=partial:PS@42:38<int, m_enum, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> place=spec-entry:nns@209:68 in=m_explicit_inst_B<int>@210:17
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> root[1]=m_explicit_inst
+keys  key=partial:PS@42:38<int, m_explicit_inst, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_friend, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_friend, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_friend, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_friend, void> place=spec-entry:nns@196:51 in=m_friend_S<int>@195:27
+keys  key=partial:PS@42:38<int, m_friend, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, m_friend, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_friend, void> root[1]=m_friend
+keys  key=partial:PS@42:38<int, m_friend, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_memalias, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_memalias, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_memalias, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_memalias, void> place=subst:alias:m_memalias_B<int>::M@189:67<int>
+keys  key=partial:PS@42:38<int, m_memalias, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_memalias, void> root[1]=m_memalias
+keys  key=partial:PS@42:38<int, m_memalias, void> root[2]=failed
+keys  key=partial:PS@42:38<int, m_pack, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, m_pack, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, m_pack, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, m_pack, void> place=spec:expr@204:54 in=m_pack_A@204:26
+keys  key=partial:PS@42:38<int, m_pack, void> root[0]=int
+keys  key=partial:PS@42:38<int, m_pack, void> root[1]=m_pack
+keys  key=partial:PS@42:38<int, m_pack, void> root[2]=failed
+keys  key=partial:PS@42:38<int, p_crtp, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, p_crtp, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, p_crtp, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, p_crtp, void> place=spec-entry:nns@142:86 in=p_crtp_D<int>@142:27
+keys  key=partial:PS@42:38<int, p_crtp, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, p_crtp, void> root[0]=int
+keys  key=partial:PS@42:38<int, p_crtp, void> root[1]=p_crtp
+keys  key=partial:PS@42:38<int, p_crtp, void> root[2]=failed
+keys  key=partial:PS@42:38<int, r_rec, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, r_rec, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, r_rec, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, r_rec, void> place=spec-entry:nns@132:64 in=r_rec_R<int, 0>@132:27
+keys  key=partial:PS@42:38<int, r_rec, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, r_rec, void> root[0]=int
+keys  key=partial:PS@42:38<int, r_rec, void> root[1]=r_rec
+keys  key=partial:PS@42:38<int, r_rec, void> root[2]=failed
+keys  key=partial:PS@42:38<int, s_over, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, s_over, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, s_over, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, s_over, void> place=subst:deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
+keys  key=partial:PS@42:38<int, s_over, void> root[0]=int
+keys  key=partial:PS@42:38<int, s_over, void> root[1]=s_over
+keys  key=partial:PS@42:38<int, s_over, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_adl, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_adl, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_adl, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_adl, void> place=spec:expr@161:53 in=t_adl_A@161:26
+keys  key=partial:PS@42:38<int, t_adl, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_adl, void> root[1]=t_adl
+keys  key=partial:PS@42:38<int, t_adl, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_ctor_req, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_ctor_req, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_ctor_req, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_ctor_req, void> place=subst:sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int>
+keys  key=partial:PS@42:38<int, t_ctor_req, void> place=tokenless:type-query@256:49 in=t_ctor_req_A@256:26
+keys  key=partial:PS@42:38<int, t_ctor_req, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_ctor_req, void> root[1]=t_ctor_req
+keys  key=partial:PS@42:38<int, t_ctor_req, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> place=subst:deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> place=tokenless:type-query@152:51 in=t_ctor_trait_A@152:26
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> root[1]=t_ctor_trait
+keys  key=partial:PS@42:38<int, t_ctor_trait, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_failed_warm, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_failed_warm, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_failed_warm, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_failed_warm, void> place=spec:expr@184:61 in=t_failed_warm_A@184:26
+keys  key=partial:PS@42:38<int, t_failed_warm, void> place=subst:deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0
+keys  key=partial:PS@42:38<int, t_failed_warm, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_failed_warm, void> root[1]=t_failed_warm
+keys  key=partial:PS@42:38<int, t_failed_warm, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_ttp, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_ttp, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_ttp, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_ttp, void> place=subst:alias:t_ttp_A@167:26<int>
+keys  key=partial:PS@42:38<int, t_ttp, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_ttp, void> root[1]=t_ttp
+keys  key=partial:PS@42:38<int, t_ttp, void> root[2]=failed
+keys  key=partial:PS@42:38<int, t_two, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, t_two, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, t_two, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, t_two, void> place=spec:expr@174:47 in=t_two_C@174:28
+keys  key=partial:PS@42:38<int, t_two, void> root[0]=int
+keys  key=partial:PS@42:38<int, t_two, void> root[1]=t_two
+keys  key=partial:PS@42:38<int, t_two, void> root[2]=failed
+keys  key=partial:PS@42:38<int, u_class_first, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, u_class_first, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, u_class_first, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, u_class_first, void> place=spec-entry:nns@230:66 in=u_class_first_B<int>@230:27
+keys  key=partial:PS@42:38<int, u_class_first, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, u_class_first, void> root[0]=int
+keys  key=partial:PS@42:38<int, u_class_first, void> root[1]=u_class_first
+keys  key=partial:PS@42:38<int, u_class_first, void> root[2]=failed
+keys  key=partial:PS@42:38<int, u_nondep_first, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, u_nondep_first, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, u_nondep_first, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, u_nondep_first, void> place=spec-entry:nns@223:67 in=u_nondep_first_B<int>@223:27
+keys  key=partial:PS@42:38<int, u_nondep_first, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, u_nondep_first, void> root[0]=int
+keys  key=partial:PS@42:38<int, u_nondep_first, void> root[1]=u_nondep_first
+keys  key=partial:PS@42:38<int, u_nondep_first, void> root[2]=failed
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> place=spec-entry:nns@216:67 in=u_sizeof_first_B<int>@216:27
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> root[0]=int
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> root[1]=u_sizeof_first
+keys  key=partial:PS@42:38<int, u_sizeof_first, void> root[2]=failed
+keys  key=partial:PS@42:38<int, v_partial_entity, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, v_partial_entity, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, v_partial_entity, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, v_partial_entity, void> place=subst:alias:v_partial_entity_A@126:26<int>
+keys  key=partial:PS@42:38<int, v_partial_entity, void> root[0]=int
+keys  key=partial:PS@42:38<int, v_partial_entity, void> root[1]=v_partial_entity
+keys  key=partial:PS@42:38<int, v_partial_entity, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_body, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_body, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_body, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_body, void> place=spec-entry:nns@275:54 in=x_body_f<int>@275:34
+keys  key=partial:PS@42:38<int, x_body, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, x_body, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_body, void> root[1]=x_body
+keys  key=partial:PS@42:38<int, x_body, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_conv, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_conv, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_conv, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_conv, void> place=spec-entry:nns@69:55 in=x_conv_S<int>@69:27
+keys  key=partial:PS@42:38<int, x_conv, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, x_conv, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_conv, void> root[1]=x_conv
+keys  key=partial:PS@42:38<int, x_conv, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> place=subst:alias:x_ctad_guide_A@248:26<int>
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> root[1]=x_ctad_guide
+keys  key=partial:PS@42:38<int, x_ctad_guide, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_lambda, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_lambda, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_lambda, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_lambda, void> place=subst:alias:x_lambda_A@293:26<int>
+keys  key=partial:PS@42:38<int, x_lambda, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_lambda, void> root[1]=x_lambda
+keys  key=partial:PS@42:38<int, x_lambda, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_memtmpl, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_memtmpl, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_memtmpl, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_memtmpl, void> place=spec:member@57:74 in=x_memtmpl_A@57:26
+keys  key=partial:PS@42:38<int, x_memtmpl, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_memtmpl, void> root[1]=x_memtmpl
+keys  key=partial:PS@42:38<int, x_memtmpl, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_oper, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_oper, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_oper, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_oper, void> place=spec:operator@64:68 in=x_oper_A@64:26
+keys  key=partial:PS@42:38<int, x_oper, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_oper, void> root[1]=x_oper
+keys  key=partial:PS@42:38<int, x_oper, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_requires_inline, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_requires_inline, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_requires_inline, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_requires_inline, void> place=subst:sat:x_requires_inline_f@239:12<int>
+keys  key=partial:PS@42:38<int, x_requires_inline, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_requires_inline, void> root[1]=x_requires_inline
+keys  key=partial:PS@42:38<int, x_requires_inline, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_requires_type, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_requires_type, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_requires_type, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_requires_type, void> place=subst:sat:x_requires_type_C@48:28<int>
+keys  key=partial:PS@42:38<int, x_requires_type, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_requires_type, void> root[1]=x_requires_type
+keys  key=partial:PS@42:38<int, x_requires_type, void> root[2]=failed
+keys  key=partial:PS@42:38<int, x_varinit, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@42:38<int, x_varinit, void> fail=sema_typename_nested_not_found at=42:81
+keys  key=partial:PS@42:38<int, x_varinit, void> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=partial:PS@42:38<int, x_varinit, void> place=spec-entry:nns@269:48 in=x_varinit_v<int>@269:34
+keys  key=partial:PS@42:38<int, x_varinit, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PS@42:38<int, x_varinit, void> root[0]=int
+keys  key=partial:PS@42:38<int, x_varinit, void> root[1]=x_varinit
+keys  key=partial:PS@42:38<int, x_varinit, void> root[2]=failed
+keys  key=partial:Pick@29:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@29:37<false, Meta, Other> place=written:nns@35:13
+keys  key=partial:Pick@29:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pick@29:37<false, Meta, Other> root[0]=false
+keys  key=partial:Pick@29:37<false, Meta, Other> root[1]=Meta
+keys  key=partial:Pick@29:37<false, Meta, Other> root[2]=Other
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> rows=0 unaccounted=0 failed cert=0
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> fail=constraint
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> delegation=sat:q_cpartial_Q@118:48@118:48<int>
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> place=subst:alias:q_cpartial_A@119:26<int>
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> root[0]=int
+keys  key=partial:q_cpartial_Q@118:48<int, q_cpartial> root[1]=q_cpartial
+keys  key=partial:r_rec_R@132:27<int, 0> rows=0 unaccounted=0 cert=1
+keys  key=partial:r_rec_R@132:27<int, 0> place=spec-entry:nns@131:66 in=r_rec_R<int, 1>@131:34
+keys  key=partial:r_rec_R@132:27<int, 0> place=unplaced reason=unrecorded-selection
+keys  key=partial:r_rec_R@132:27<int, 0> root[0]=int
+keys  key=partial:r_rec_R@132:27<int, 0> root[1]=0
+keys  key=sat:Cw@39:28<Wrap<int>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, c_abbrev, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, c_req, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, c_req_call, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, d_clsdefault_entity, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, d_fndefault, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_auto, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_enum, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_explicit_inst, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_friend, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_memalias, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, m_pack, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, p_crtp, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, r_rec, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, s_over, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_adl, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_ctor_req, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_ctor_trait, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_failed_warm, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_ttp, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, t_two, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, u_class_first, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, u_nondep_first, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, u_sizeof_first, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, v_partial_entity, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_body, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_conv, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_ctad_guide, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_lambda, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_memtmpl, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_oper, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_requires_inline, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_requires_type, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:partial:PS@42:38<int, x_varinit, void>
+keys  key=sat:Cw@39:28<Wrap<int>> place=subst:sat:q_cpartial_Q@118:48@118:48<int>
+keys  key=sat:Cw@39:28<Wrap<int>> made=spec:39:64-39:68 type 'type' -> Wrap<int>::type@38:40 spec=Cw@39:28
+keys  key=sat:Cw@39:28<Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
+keys  key=sat:Cw@39:28<Wrap<int>> unaccounted-misses=1
+keys  key=sat:c_req_call_f@84:72<int> rows=2 unaccounted=1 unsatisfied cert=0
+keys  key=sat:c_req_call_f@84:72<int> delegation=partial:PS@42:38<int, c_req_call, void>
+keys  key=sat:c_req_call_f@84:72<int> place=spec:expr@86:55 in=c_req_call_g<int>@86:25
+keys  key=sat:c_req_call_f@84:72<int> made=spec:84:49-84:54 expr 'value' -> PS<int, c_req_call>::value@41:78 spec=c_req_call_f@84:72
+keys  key=sat:c_req_call_f@84:72<int> made=spec:84:55-84:57 operator '==' -> (builtin) spec=c_req_call_f@84:72 how=builtin routes=none
+keys  key=sat:c_req_call_f@84:72<int> root[0]=PS<int, c_req_call>::value == 1
+keys  key=sat:c_req_call_f@84:72<int> unaccounted-misses=1
+keys  key=sat:c_req_call_f@85:72<int> rows=2 unaccounted=1 cert=0
+keys  key=sat:c_req_call_f@85:72<int> delegation=partial:PS@42:38<int, c_req_call, void>
+keys  key=sat:c_req_call_f@85:72<int> place=spec:expr@86:55 in=c_req_call_g<int>@86:25
+keys  key=sat:c_req_call_f@85:72<int> made=spec:85:49-85:54 expr 'value' -> PS<int, c_req_call>::value@41:78 spec=c_req_call_f@85:72
+keys  key=sat:c_req_call_f@85:72<int> made=spec:85:55-85:57 operator '!=' -> (builtin) spec=c_req_call_f@85:72 how=builtin names=operator!=,operator== routes=none
+keys  key=sat:c_req_call_f@85:72<int> root[0]=PS<int, c_req_call>::value != 1
+keys  key=sat:c_req_call_f@85:72<int> unaccounted-misses=1
+keys  key=sat:c_req_f@77:67<int> rows=2 unaccounted=1 unsatisfied cert=0
+keys  key=sat:c_req_f@77:67<int> delegation=partial:PS@42:38<int, c_req, void>
+keys  key=sat:c_req_f@77:67<int> place=spec:expr@79:53 in=c_req_A@79:26
+keys  key=sat:c_req_f@77:67<int> made=spec:77:44-77:49 expr 'value' -> PS<int, c_req>::value@41:78 spec=c_req_f@77:67
+keys  key=sat:c_req_f@77:67<int> made=spec:77:50-77:52 operator '==' -> (builtin) spec=c_req_f@77:67 how=builtin routes=none
+keys  key=sat:c_req_f@77:67<int> root[0]=PS<int, c_req>::value == 1
+keys  key=sat:c_req_f@77:67<int> unaccounted-misses=1
+keys  key=sat:c_req_f@78:67<int> rows=2 unaccounted=1 cert=0
+keys  key=sat:c_req_f@78:67<int> delegation=partial:PS@42:38<int, c_req, void>
+keys  key=sat:c_req_f@78:67<int> place=spec:expr@79:53 in=c_req_A@79:26
+keys  key=sat:c_req_f@78:67<int> made=spec:78:44-78:49 expr 'value' -> PS<int, c_req>::value@41:78 spec=c_req_f@78:67
+keys  key=sat:c_req_f@78:67<int> made=spec:78:50-78:52 operator '!=' -> (builtin) spec=c_req_f@78:67 how=builtin names=operator!=,operator== routes=none
+keys  key=sat:c_req_f@78:67<int> root[0]=PS<int, c_req>::value != 1
+keys  key=sat:c_req_f@78:67<int> unaccounted-misses=1
+keys  key=sat:q_cpartial_Q@118:48@118:48<int> rows=0 unaccounted=0 unsatisfied cert=0
+keys  key=sat:q_cpartial_Q@118:48@118:48<int> delegation=sat:Cw@39:28<Wrap<int>>
+keys  key=sat:q_cpartial_Q@118:48@118:48<int> place=written:nns@120:15
+keys  key=sat:q_cpartial_Q@118:48@118:48<int> root[0]=Cw<Wrap<int>>
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> rows=2 unaccounted=1 unsatisfied cert=0
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> delegation=partial:PS@42:38<int, t_ctor_req, void>
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> place=tokenless:type-query@256:49 in=t_ctor_req_A@256:26
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> made=spec:254:51-254:56 expr 'value' -> PS<int, t_ctor_req>::value@41:78 spec=t_ctor_req_S<int>::t_ctor_req_S@254:63
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> made=spec:254:57-254:59 operator '==' -> (builtin) spec=t_ctor_req_S<int>::t_ctor_req_S@254:63 how=builtin routes=none
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> root[0]=PS<int, t_ctor_req>::value == 1
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@254:63<int> unaccounted-misses=1
+keys  key=sat:t_two_C@174:28<int> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:t_two_C@174:28<int> delegation=partial:PS@42:38<int, t_two, void>
+keys  key=sat:t_two_C@174:28<int> place=written:concept@176:15
+keys  key=sat:t_two_C@174:28<int> made=spec:174:47-174:54 expr 't_two_f' -> t_two_f<int>@173:49 found=t_two_f@173:49 spec=t_two_C@174:28 adl-ns= routes=ord(::->t_two_f@173:49)
+keys  key=sat:t_two_C@174:28<int> made=spec:174:62-174:67 expr 'value' -> IC<int, 2>::value@30:56 spec=t_two_C@174:28 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
+keys  key=sat:t_two_C@174:28<int> made=spec:174:68-174:70 operator '==' -> (builtin) spec=t_two_C@174:28 how=builtin routes=none
+keys  key=sat:t_two_C@174:28<int> root[0]=decltype(t_two_f(int()))::value == 1
+keys  key=sat:t_two_C@174:28<int> unaccounted-misses=1
+keys  key=sat:x_requires_inline_f@239:12<int> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:x_requires_inline_f@239:12<int> delegation=partial:PS@42:38<int, x_requires_inline, void>
+keys  key=sat:x_requires_inline_f@239:12<int> place=spec:expr@241:65 in=x_requires_inline_A@241:26
+keys  key=sat:x_requires_inline_f@239:12<int> made=spec:238:61-238:66 expr 'value' -> PS<int, x_requires_inline>::value@41:78 spec=x_requires_inline_f@239:12
+keys  key=sat:x_requires_inline_f@239:12<int> made=spec:238:67-238:69 operator '==' -> (builtin) spec=x_requires_inline_f@239:12 how=builtin routes=none
+keys  key=sat:x_requires_inline_f@239:12<int> root[0]=requires { }
+keys  key=sat:x_requires_inline_f@239:12<int> unaccounted-misses=1
+keys  key=sat:x_requires_type_C@48:28<int> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:x_requires_type_C@48:28<int> delegation=partial:PS@42:38<int, x_requires_type, void>
+keys  key=sat:x_requires_type_C@48:28<int> place=subst:alias:x_requires_type_A@49:26<int>
+keys  key=sat:x_requires_type_C@48:28<int> made=spec:48:101-48:103 operator '==' -> (builtin) spec=x_requires_type_C@48:28 how=builtin routes=none
+keys  key=sat:x_requires_type_C@48:28<int> made=spec:48:95-48:100 expr 'value' -> PS<int, x_requires_type>::value@41:78 spec=x_requires_type_C@48:28
+keys  key=sat:x_requires_type_C@48:28<int> root[0]=requires { }
+keys  key=sat:x_requires_type_C@48:28<int> unaccounted-misses=1
+token-less  72:69  conversion-function -> x_conv_S<int>::operator IC<int, 2>@69:38 in=x_conv_A@72:26 spec=x_conv_A@72:26 how=member
+token-less  111:68  builtin-conversion -> (builtin) in=s_over_A@111:26 spec=s_over_A@111:26 how=builtin
+token-less  125:108  builtin-conversion -> (builtin) in=v_partial_entity_B::b@125:70 how=builtin
+token-less  152:51  type-query -> (none) in=t_ctor_trait_A@152:26 spec=t_ctor_trait_A@152:26
+token-less  176:15  builtin-conversion -> (builtin) in=static_assert@176:1 how=builtin
+token-less  176:31  builtin-conversion -> (builtin) in=static_assert@176:1 how=builtin
+token-less  217:47  builtin-conversion -> (builtin) in=static_assert@217:1 how=builtin
+token-less  256:49  type-query -> (none) in=t_ctor_req_A@256:26 spec=t_ctor_req_A@256:26
+token-less  287:68  builtin-conversion -> (builtin) in=m_enum_B@287:27 spec=m_enum_B<int>@287:27 how=builtin
+token-less  288:58  builtin-conversion -> (builtin) in=m_enum_A@288:26 spec=m_enum_A@288:26 how=builtin

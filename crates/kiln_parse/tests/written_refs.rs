@@ -42582,6 +42582,28 @@ Opt<int> d = c;
     }
 }
 
+/// A key's label in [`key_closures`]: `<kind>:<template>`, then its
+/// arguments (types sugared, others by their debug form) in `<>`.
+fn subst_key_label(ast: &kiln_ast::Ast, key: &kiln_ast::written_refs::SubstKey) -> String {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let tmpl = ast
+        .decls
+        .get(key.template)
+        .name()
+        .as_ident()
+        .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+    let args: Vec<String> = ast
+        .types
+        .args(key.args)
+        .iter()
+        .map(|a| match a.view() {
+            ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+            v => format!("{v:?}"),
+        })
+        .collect();
+    format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "))
+}
+
 /// The keys of `src` by label (as [`key_accounts`]) with their own account
 /// and whether a consumer following their delegation records recursively
 /// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
@@ -42591,28 +42613,22 @@ fn key_closures(
     src: &str,
     compat: u32,
 ) -> (std::collections::BTreeMap<String, (Option<u16>, bool)>, String) {
-    use kiln_ast::types::{ArgView, PrintOptions, print_type};
     let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
-    let ast = &tu.ast;
+    let out = key_closures_of(&tu.ast).into_iter().map(|(l, (own, c, _))| (l, (own, c))).collect();
+    (out, dump)
+}
+
+/// [`key_closures`] over a parsed unit, with each key's certification
+/// verdict ([`kiln_ast::written_refs::WrittenRefs::subst_certified`], the
+/// dump's `cert=`) third.
+fn key_closures_of(
+    ast: &kiln_ast::Ast,
+) -> std::collections::BTreeMap<String, (Option<u16>, bool, bool)> {
     let refs = &ast.written_refs;
+    let certified = refs.subst_certified(ast);
     let mut out = std::collections::BTreeMap::new();
     for (id, key) in refs.subst_keys() {
-        let tmpl = ast
-            .decls
-            .get(key.template)
-            .name()
-            .as_ident()
-            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
-        let args: Vec<String> = ast
-            .types
-            .args(key.args)
-            .iter()
-            .map(|a| match a.view() {
-                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
-                v => format!("{v:?}"),
-            })
-            .collect();
-        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let label = subst_key_label(ast, key);
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![id];
         let mut charged = false;
@@ -42632,9 +42648,9 @@ fn key_closures(
                 }
             }
         }
-        let _ = out.insert(label, (key.unaccounted(), charged));
+        let _ = out.insert(label, (key.unaccounted(), charged, certified[id.index()]));
     }
-    (out, dump)
+    out
 }
 
 /// The parent keys of `subst-child-charges.cpp` whose charged child is
@@ -42745,6 +42761,213 @@ static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value
             }
         }
     }
+}
+
+/// The keys of `src` by label (as [`key_closures`]) with whether a
+/// consumer following their delegation records reaches a charge and the
+/// compiler's own certification verdict; then the dump and the unit's late
+/// charges (`census-late-charges`, WP-5107).
+fn key_verdicts(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, (bool, bool)>, String, u64) {
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let out =
+        key_closures_of(&tu.ast).into_iter().map(|(l, (_, c, cert))| (l, (c, cert))).collect();
+    (out, dump, tu.ast.written_refs.subst_late_charges())
+}
+
+/// Runs a holder-charge matrix source (`tests/conformance/written_refs/
+/// holder-charges-*.cpp`, spec/ast.md §18.14.11 "A charge follows its
+/// holder, never its place", WP-5107) in its three twins at compat 19 and
+/// 22: the size twins (`sizeof(int)` in `W`, then `sizeof(long)`), whose
+/// values flip (the source's static assertions check them against `want`),
+/// and the clean twin (`Hold` names the fully keyed `D6C`). Every key of
+/// `charged` is charged and not certified in both size twins and certified
+/// in the clean twin; every key of `over` is charged in all three (an
+/// on-demand part or a body that is not proved: a known limit, WP-5105,
+/// which will see them flip). No key diverges after an extent conserved
+/// it as certified (`census-late-charges 0`, §18.14.11).
+fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) {
+    let long = src.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(long != src && clean != src, "{name}: the twin switches are missing");
+    for compat in [19, 22] {
+        for (world, twin) in [("int", src), ("long", &long[..]), ("clean", &clean[..])] {
+            let (keys, dump, late) = key_verdicts(name, twin, compat);
+            let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
+            assert_eq!(late, 0, "{}", at("census-late-charges"));
+            for &label in charged {
+                let want = if world == "clean" { (false, true) } else { (true, false) };
+                assert_eq!(keys.get(label), Some(&want), "{}", at(label));
+            }
+            for &label in over {
+                assert_eq!(keys.get(label), Some(&(true, false)), "{}", at(label));
+            }
+        }
+    }
+}
+
+/// Keyless successful closes (WP-5107 F3): a successful deduction nested in
+/// another, under an alias, a concept, a default argument and a partial
+/// specialization's pattern, and in five further shapes.
+#[test]
+fn holder_charges_keyless_closes() {
+    holder_charge_matrix(
+        "holder_charges_keyless.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-keyless.cpp"),
+        &[
+            "alias:f3_alias_A<int>",
+            "sat:f3_concept_C<int>",
+            "default:f3_default_D<int>",
+            "partial:f3_partial_H<int, void>",
+            "alias:f3_calleedefault_A<int>",
+            "alias:f3_icreturn_A<int>",
+            "alias:f3_sfinae_A<int>",
+            "alias:f3_explicit_A<int>",
+            "alias:f3_deep_A<int>",
+        ],
+        &[],
+    );
+}
+
+/// Entity homes (WP-5107 F4): a selection placed in a class or variable
+/// template specialization, read directly and through a call.
+#[test]
+fn holder_charges_entity_homes() {
+    holder_charge_matrix(
+        "holder_charges_entity.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-entity.cpp"),
+        &[
+            "alias:f4_fn_decl_A<int>",
+            "alias:f4_fn_A<int>",
+            "alias:f4_memtmpl_A<int>",
+            "alias:f4_typedef_A<int>",
+            "alias:f4_base_A<int>",
+            "base-clause:f4_base_B<int>",
+            "alias:f4_field_A<int>",
+            "alias:f4_nested_A<int>",
+            "alias:f4_var_A<int>",
+            "alias:f4_fn_decl_call_A<int>",
+            "alias:f4_typedef_call_A<int>",
+            "alias:f4_base_call_A<int>",
+            "base-clause:f4_base_call_B<int>",
+            "alias:f4_field_call_A<int>",
+            "alias:f4_nested_call_A<int>",
+            "alias:f4_var_call_A<int>",
+        ],
+        // On-demand parts: a static data member's initializer (read
+        // directly and through a call), a default argument, an exception
+        // specification (WP-5105).
+        &[
+            "alias:f4_static_A<int>",
+            "alias:f4_static_call_A<int>",
+            "alias:f4_defarg_A<int>",
+            "alias:f4_excspec_A<int>",
+        ],
+    );
+}
+
+/// Memo hits (WP-5107 F5 and the warm forms): the verdict of a consumer
+/// that finds its answer in a memo, in either order, and of every position
+/// of a three-level chain formed first.
+#[test]
+fn holder_charges_memo_hits() {
+    holder_charge_matrix(
+        "holder_charges_memo.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-memo.cpp"),
+        &[
+            "alias:f5_two_A<int>",
+            "alias:f5_two_A2<int>",
+            "alias:f5_two_rev_A<int>",
+            "alias:f5_two_rev_A2<int>",
+            "alias:f5_explicit_A<int>",
+            "alias:f5_warm_g_A<int>",
+            "alias:f5_class_cold_A<int>",
+            "alias:f5_class_warm_A<int>",
+            "alias:f5_alias_I<int>",
+            "alias:f5_alias_A<int>",
+            "sat:f5_sat_C<int>",
+            "alias:f5_sat_A<int>",
+            "alias:f5_partial_A<int>",
+            "default:f5_default_D<int>",
+            "alias:f5_default_A<int>",
+            "alias:f5_memfn_A<int>",
+            "alias:f5_var_A<int>",
+            "alias:f5_mixed_A<int>",
+            "sat:f5_mixed_C<int>",
+            "alias:w_f_A<int>",
+            "sat:w_f_C<int>",
+            "alias:w_g_A<int>",
+            "sat:w_g_C<int>",
+            "alias:w_h_A<int>",
+            "sat:w_h_C<int>",
+            "alias:w_ps_A<int>",
+            "sat:w_ps_C<int>",
+        ],
+        &[],
+    );
+}
+
+/// Further forms (WP-5107): requires-expressions and clauses, member
+/// templates, operators, conversions, a guide, defaults, overload sets,
+/// constrained partials, recursion, CRTP, traits over constructors, ADL,
+/// template template parameters, two callers, a failed deduction first,
+/// member aliases, friends, packs, explicit instantiation, an abbreviated
+/// template, and first uses by `sizeof`, a non-dependent use and a static
+/// assertion in a class.
+#[test]
+fn holder_charges_further_forms() {
+    holder_charge_matrix(
+        "holder_charges_forms.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-forms.cpp"),
+        &[
+            "sat:x_requires_type_C<int>",
+            "alias:x_requires_type_A<int>",
+            "alias:x_memtmpl_A<int>",
+            "alias:x_oper_A<int>",
+            "alias:x_conv_A<int>",
+            "alias:c_req_A<int>",
+            "alias:c_req_call_A<int>",
+            "alias:d_fndefault_A<int>",
+            "default:d_clsdefault_entity_D<int>",
+            "alias:d_clsdefault_entity_A<int>",
+            "alias:s_over_A<int>",
+            "partial:q_cpartial_Q<int, q_cpartial>",
+            "alias:q_cpartial_A<int>",
+            "alias:v_partial_entity_A<int>",
+            "alias:r_rec_A<int>",
+            "alias:p_crtp_A<int>",
+            "alias:t_ctor_trait_A<int>",
+            "alias:t_adl_A<int>",
+            "alias:t_ttp_A<int>",
+            "sat:t_two_C<int>",
+            "default:t_two_D<int>",
+            "alias:t_failed_warm_A<int>",
+            "alias:M<int>",
+            "alias:m_memalias_A<int>",
+            "alias:m_friend_A<int>",
+            "alias:m_pack_A<int>",
+            "alias:m_explicit_inst_A<int>",
+            "alias:u_sizeof_first_A<int>",
+            "alias:u_nondep_first_A<int>",
+            "alias:u_class_first_A<int>",
+            "alias:x_requires_inline_A<int>",
+            "alias:x_ctad_guide_A<int>",
+            "alias:t_ctor_req_A<int>",
+            "alias:c_abbrev_A<int>",
+        ],
+        // A variable template's initializer, a constexpr body, a deduced
+        // return type, an enumerator, a lambda's body (WP-5105).
+        &[
+            "alias:x_varinit_A<int>",
+            "alias:x_body_A<int>",
+            "alias:m_auto_A<int>",
+            "alias:m_enum_A<int>",
+            "alias:x_lambda_A<int>",
+        ],
+    );
 }
 
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
