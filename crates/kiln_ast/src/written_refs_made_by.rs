@@ -240,17 +240,22 @@ impl WrittenRefs {
 
     /// Where each key's chain of `Subst` places ends, by key index, `None`
     /// for a key that has a construct place or no place at all (only keys
-    /// whose places are all `Subst` are nested, §18.14.12). O(keys + links);
-    /// no recursion.
+    /// whose places are all `Subst` are nested, §18.14.12). A key's end is
+    /// the best end any chain from it reaches: `Cycle` only when a cycle is
+    /// reachable and no construct or reason is. Computed per strongly
+    /// connected component (iterative Tarjan), so the result does not depend
+    /// on key order. O(keys + links); no recursion.
     pub fn nested_place_ends(&self) -> Vec<Option<NestedPlaceEnd>> {
+        const UNSEEN: u32 = u32::MAX;
         let n = self.subst.keys.len();
-        // 0 = unvisited, 1 = on the stack, 2 = done.
-        let mut state = vec![0u8; n];
-        let mut end = vec![NestedPlaceEnd::Dead; n];
+        let places = |k: usize| self.subst_attempt_places(SubstKeyId::from_index(k));
+        let parent = |k: usize, i: usize| match places(k)[i] {
+            SelectionPlace::Subst(o) if o.index() < n => Some(o.index()),
+            _ => None,
+        };
         let own = |k: usize| -> NestedPlaceEnd {
             let id = SubstKeyId::from_index(k);
-            let places = self.subst_attempt_places(id);
-            if places.iter().any(|p| !matches!(p, SelectionPlace::Subst(_))) {
+            if places(k).iter().any(|p| !matches!(p, SelectionPlace::Subst(_))) {
                 NestedPlaceEnd::Construct
             } else if self.subst_place_incomplete(id).is_some() {
                 NestedPlaceEnd::Reason
@@ -267,47 +272,81 @@ impl WrittenRefs {
             };
             if rank(b) > rank(a) { b } else { a }
         };
-        let parents = |k: usize| {
-            self.subst_attempt_places(SubstKeyId::from_index(k)).iter().filter_map(|p| match p {
-                SelectionPlace::Subst(o) => Some(o.index()),
-                _ => None,
-            })
-        };
+        let mut index = vec![UNSEEN; n];
+        let mut low = vec![0u32; n];
+        let mut on_stack = vec![false; n];
+        // The component each finished key belongs to (its root's index).
+        let mut comp = vec![UNSEEN; n];
+        let mut end = vec![NestedPlaceEnd::Dead; n];
+        let mut members: Vec<usize> = Vec::new();
+        let mut next = 0u32;
         for root in 0..n {
-            if state[root] != 0 {
+            if index[root] != UNSEEN {
                 continue;
             }
-            // Iterative DFS: (key, next parent position).
-            let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
-            state[root] = 1;
-            end[root] = own(root);
-            while let Some(&mut (k, ref mut next)) = stack.last_mut() {
-                if let Some(p) = parents(k).nth(*next) {
-                    *next += 1;
-                    if p >= n {
-                        continue;
+            // Iterative DFS: (key, next place position).
+            let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+            index[root] = next;
+            low[root] = next;
+            next += 1;
+            members.push(root);
+            on_stack[root] = true;
+            while let Some(&mut (k, ref mut i)) = call.last_mut() {
+                if *i < places(k).len() {
+                    let pos = *i;
+                    *i += 1;
+                    let Some(p) = parent(k, pos) else { continue };
+                    if index[p] == UNSEEN {
+                        index[p] = next;
+                        low[p] = next;
+                        next += 1;
+                        members.push(p);
+                        on_stack[p] = true;
+                        call.push((p, 0));
+                    } else if on_stack[p] {
+                        low[k] = low[k].min(index[p]);
                     }
-                    match state[p] {
-                        0 => {
-                            state[p] = 1;
-                            end[p] = own(p);
-                            stack.push((p, 0));
+                    continue;
+                }
+                call.pop();
+                if let Some(&(caller, _)) = call.last() {
+                    low[caller] = low[caller].min(low[k]);
+                }
+                if low[k] != index[k] {
+                    continue;
+                }
+                // `k` roots a component; every component it reaches is
+                // already finished.
+                let at = members.iter().rposition(|&m| m == k).expect("root on the stack");
+                let id = index[k];
+                for &m in &members[at..] {
+                    on_stack[m] = false;
+                    comp[m] = id;
+                }
+                let mut best = NestedPlaceEnd::Dead;
+                let mut cyclic = members.len() - at > 1;
+                for &m in &members[at..] {
+                    best = better(best, own(m));
+                    for pos in 0..places(m).len() {
+                        match parent(m, pos) {
+                            Some(p) if comp[p] == id => cyclic = true,
+                            Some(p) => best = better(best, end[p]),
+                            None => {}
                         }
-                        1 => end[k] = better(end[k], NestedPlaceEnd::Cycle),
-                        _ => end[k] = better(end[k], end[p]),
-                    }
-                } else {
-                    state[k] = 2;
-                    stack.pop();
-                    if let Some(&(parent, _)) = stack.last() {
-                        end[parent] = better(end[parent], end[k]);
                     }
                 }
+                if cyclic {
+                    best = better(best, NestedPlaceEnd::Cycle);
+                }
+                for &m in &members[at..] {
+                    end[m] = best;
+                }
+                members.truncate(at);
             }
         }
         (0..n)
             .map(|k| {
-                let places = self.subst_attempt_places(SubstKeyId::from_index(k));
+                let places = places(k);
                 (!places.is_empty() && places.iter().all(|p| matches!(p, SelectionPlace::Subst(_))))
                     .then_some(end[k])
             })
@@ -690,6 +729,26 @@ mod tests {
         assert_eq!(t.subst_place_incomplete(k[7]), Some(PlaceIncomplete::ParentOmitted));
         assert_eq!(PlaceIncomplete::ParentOmitted.reason_spelling(), Some("parent-omitted"));
         assert_eq!(PlaceIncomplete::from_u8(9), Some(PlaceIncomplete::ParentOmitted));
+    }
+
+    /// A cycle `a <-> b` where `a` also reaches a construct through `c`:
+    /// both cycle members end at the construct, whichever key comes first.
+    #[test]
+    fn nested_place_ends_do_not_depend_on_key_order() {
+        for flip in [false, true] {
+            let mut t = table();
+            let e = dep_entry(&mut t);
+            let k: Vec<SubstKeyId> = (1..=3).map(|n| key(&mut t, n)).collect();
+            let (a, b, c) = if flip { (k[1], k[0], k[2]) } else { (k[0], k[1], k[2]) };
+            t.restore_selection_attempt_link(SelectionPlace::Written(e), c);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(b), a);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(c), a);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(a), b);
+            let ends = t.nested_place_ends();
+            assert_eq!(ends[a.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
+            assert_eq!(ends[b.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
+            assert_eq!(ends[c.index()], None, "flip={flip}");
+        }
     }
 
     /// The snapshot section restores to the same links, and a malformed one
