@@ -3782,7 +3782,7 @@ impl Sema<'_, '_> {
         }
         for &w in &t.exc_spec_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.exc_spec_miss.insert(self.ast.first(d));
+                let _ = self.insert_exc_spec_miss(self.ast.first(d));
             }
         }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {

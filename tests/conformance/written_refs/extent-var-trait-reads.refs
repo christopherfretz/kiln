@@ -1,0 +1,295 @@
+20:20-20:21  type  'T' -> T@20:17 in=IC@20:32
+20:54-20:55  type  'T' -> T@20:17 in=IC::value@20:56
+20:64-20:65  expr  'V' -> V@20:22 in=IC::value@20:56
+21:51-21:52  type  'T' -> T@21:17 in=W::W<T>@21:31
+23:20-23:22  spec-target  'Dt' -> Dt@22:26 in=Dt@23:20
+24:65-24:66  type  'A' -> A@24:25 in=Pick::type@24:58
+25:49-25:50  type  'A' -> A@25:17 in=Pick@25:37
+25:52-25:54  type  'B2' -> B2@25:26 in=Pick@25:37
+25:37-25:41  spec-target  'Pick' -> Pick@24:45 in=Pick@25:37
+25:71-25:73  type  'B2' -> B2@25:26 in=Pick::type@25:64
+28:47-28:48  type  'T' -> T@28:17 in=H@28:27
+28:45-28:46  template  'W' -> W@21:27 in=H@28:27
+28:54-28:58  type  'Meta' -> Meta@26:8 in=H@28:27
+28:60-28:65  type  'Other' -> Other@27:8 in=H@28:27
+28:31-28:35  nns  'Pick' -> Pick@24:45 in=H@28:27
+28:68-28:72  base  'type' -> (dependent) q=28:31 in=H@28:27 dep-lookup=type-member
+28:68-28:72  base  'type' -> Pick<false, Meta, Other>::type@25:64 spec=H<long>@28:27
+28:68-28:72  base  'type' -> Pick<true, Meta, Other>::type@24:58 spec=H<int>@28:27
+28:68-28:72  base  'type' -> Pick<false, Meta, Other>::type@25:64 key=base-clause:H@28:27<long>
+28:68-28:72  base  'type' -> Pick<true, Meta, Other>::type@24:58 key=base-clause:H@28:27<int>
+29:17-29:18  type  'T' -> T@28:17 in=H::d@29:24
+29:15-29:16  template  'W' -> W@21:27 in=H::d@29:24
+29:3-29:5  template  'Dt' -> Dt@22:26 in=H::d@29:24
+31:32-31:36  base  'Meta' -> Meta@26:8 in=HC@31:27
+31:39-31:40  type  'T' -> T@31:17 in=HC::t@31:41
+32:68-32:69  type  'F' -> F@32:17 in=Conv@32:35
+32:71-32:72  type  'T' -> T@32:26 in=Conv@32:35
+32:42-32:44  template  'IC' -> IC@20:32 in=Conv@32:35
+34:82-34:83  type  'T' -> T@34:17 in=ctor_v@34:54
+34:85-34:86  type  'A' -> A@34:29 in=ctor_v@34:54
+36:42-36:43  type  'T' -> T@36:17 in=EnableIf@36:27
+36:27-36:35  spec-target  'EnableIf' -> EnableIf@35:42 in=EnableIf@36:27
+36:60-36:61  type  'T' -> T@36:17 in=EnableIf::type@36:53
+40:33-40:34  type  'T' -> T@39:17 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3
+40:26-40:32  expr  'ctor_v' -> ctor_v@34:54 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3
+40:37-40:41  type  'Meta' -> Meta@26:8 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3
+40:43-40:48  type  'Other' -> Other@27:8 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3
+40:21-40:25  nns  'Pick' -> Pick@24:45 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3
+40:51-40:55  type  'type' -> (dependent) q=40:21 in=Sel::operator typename Pick<ctor_v<T>, Meta, Other>::type@40:3 dep-lookup=type-member
+40:51-40:55  type  'type' -> Pick<false, Meta, Other>::type@25:64 spec=Sel<DT<long>>@39:27
+40:51-40:55  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=Sel<DT<int>>@39:27
+40:51-40:55  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=Sel<HC<long>>@39:27
+40:51-40:55  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=Sel<int>@39:27
+42:34-42:35  type  'T' -> T@42:17 in=DT::h@42:37
+42:32-42:33  template  'H' -> H@28:27 in=DT::h@42:37
+43:17-43:20  template  'Sel' -> Sel@39:27 in=a1@43:7
+43:27-43:31  type  'Meta' -> Meta@26:8 in=a1@43:7
+43:12-43:16  template  'Conv' -> Conv@32:35 in=a1@43:7
+44:21-44:23  template  'HC' -> HC@31:27 in=a2@44:7
+44:17-44:20  template  'Sel' -> Sel@39:27 in=a2@44:7
+44:32-44:36  type  'Meta' -> Meta@26:8 in=a2@44:7
+44:12-44:16  template  'Conv' -> Conv@32:35 in=a2@44:7
+45:21-45:23  template  'DT' -> DT@42:27 in=c1@45:7
+45:17-45:20  template  'Sel' -> Sel@39:27 in=c1@45:7
+45:31-45:35  type  'Meta' -> Meta@26:8 in=c1@45:7
+45:12-45:16  template  'Conv' -> Conv@32:35 in=c1@45:7
+46:21-46:23  template  'DT' -> DT@42:27 in=c2@46:7
+46:17-46:20  template  'Sel' -> Sel@39:27 in=c2@46:7
+46:32-46:36  type  'Meta' -> Meta@26:8 in=c2@46:7
+46:12-46:16  template  'Conv' -> Conv@32:35 in=c2@46:7
+51:23-51:27  type  'Base' -> Base@49:27 in=(anonymous)@51:29 how=injected
+52:50-52:51  type  'T' -> T@49:17 in=Base::Base<T>@53:3
+52:53-52:54  type  'A' -> A@52:22 in=Base::Base<T>@53:3
+52:43-52:49  expr  'ctor_v' -> ctor_v@34:54 in=Base::Base<T>@53:3
+52:34-52:42  nns  'EnableIf' -> EnableIf@35:42 in=Base::Base<T>@53:3
+52:67-52:71  type  'type' -> (dependent) q=52:34 in=Base::Base<T>@53:3 dep-lookup=type-member
+52:67-52:71  type  'type' -> EnableIf<true, bool>::type@36:53 spec=Base<DT<int>>::Base<false>@53:3
+52:67-52:71  type  'type' -> EnableIf<true, bool>::type@36:53 spec=Base<HC<long>>::Base<false>@53:3
+52:67-52:71  type  'type' -> EnableIf<true, bool>::type@36:53 spec=Base<int>::Base<false>@53:3
+52:67-52:71  type  'type' -> (unresolved) key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 naming=EnableIf<false, bool>@35:42 failed
+53:14-53:18  type  'Base' -> Base@49:27 in=(anonymous)@53:20 how=injected
+53:22-53:23  type  'A' -> A@52:22 in=(anonymous)@53:29
+55:38-55:39  type  'T' -> T@55:17 in=Opt@55:27
+55:33-55:37  base  'Base' -> Base@49:27 in=Opt@55:27
+56:36-56:37  type  'T' -> T@56:17 in=MA@56:27
+56:32-56:35  base  'Opt' -> Opt@55:27 in=MA@56:27
+57:61-57:62  type  'T' -> T@57:17 in=Copy@57:26
+57:70-57:71  type  'T' -> T@57:17 in=Copy@57:26
+57:33-57:35  template  'IC' -> IC@20:32 in=Copy@57:26
+58:17-58:19  template  'MA' -> MA@56:27 in=b1@58:7
+58:12-58:16  template  'Copy' -> Copy@57:26 in=b1@58:7
+59:20-59:22  template  'HC' -> HC@31:27 in=b2@59:7
+59:17-59:19  template  'MA' -> MA@56:27 in=b2@59:7
+59:12-59:16  template  'Copy' -> Copy@57:26 in=b2@59:7
+60:20-60:22  template  'DT' -> DT@42:27 in=d1@60:7
+60:17-60:19  template  'MA' -> MA@56:27 in=d1@60:7
+60:12-60:16  template  'Copy' -> Copy@57:26 in=d1@60:7
+61:20-61:22  template  'DT' -> DT@42:27 in=d2@61:7
+61:17-61:19  template  'MA' -> MA@56:27 in=d2@61:7
+61:12-61:16  template  'Copy' -> Copy@57:26 in=d2@61:7
+66:26-66:29  type  'Del' -> Del@65:8 in=PD::type@66:19
+67:48-67:49  type  'T' -> T@67:17 in=HT@67:27
+67:46-67:47  template  'W' -> W@21:27 in=HT@67:27
+67:55-67:57  type  'PI' -> PI@64:8 in=HT@67:27
+67:59-67:61  type  'PD' -> PD@66:8 in=HT@67:27
+67:32-67:36  nns  'Pick' -> Pick@24:45 in=HT@67:27
+67:64-67:68  base  'type' -> (dependent) q=67:32 in=HT@67:27 dep-lookup=type-member
+67:64-67:68  base  'type' -> Pick<false, PI, PD>::type@25:64 spec=HT<long>@67:27
+67:64-67:68  base  'type' -> Pick<true, PI, PD>::type@24:58 spec=HT<int>@67:27
+67:64-67:68  base  'type' -> Pick<false, PI, PD>::type@25:64 key=base-clause:HT@67:27<long>
+67:64-67:68  base  'type' -> Pick<true, PI, PD>::type@24:58 key=base-clause:HT@67:27<int>
+68:84-68:85  type  'T' -> T@68:17 in=ctor_t_v@68:42
+68:81-68:83  nns  'HT' -> HT@67:27 in=ctor_t_v@68:42
+68:88-68:92  type  'type' -> (dependent) q=68:81 in=ctor_t_v@68:42 dep-lookup=type-member
+68:88-68:92  type  'type' -> PD::type@66:19 spec=ctor_t_v<long>@68:42 naming=HT<long>@67:27
+68:88-68:92  type  'type' -> PI::type@64:19 spec=ctor_t_v<int>@68:42 naming=HT<int>@67:27
+68:88-68:92  type  'type' -> PD::type@66:19 key=var-init:ctor_t_v@68:42<long> naming=HT<long>@67:27
+68:88-68:92  type  'type' -> PI::type@64:19 key=var-init:ctor_t_v@68:42<int> naming=HT<int>@67:27
+70:35-70:36  type  'T' -> T@69:17 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
+70:26-70:34  expr  'ctor_t_v' -> ctor_t_v@68:42 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
+70:39-70:43  type  'Meta' -> Meta@26:8 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
+70:45-70:50  type  'Other' -> Other@27:8 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
+70:21-70:25  nns  'Pick' -> Pick@24:45 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
+70:53-70:57  type  'type' -> (dependent) q=70:21 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3 dep-lookup=type-member
+70:53-70:57  type  'type' -> Pick<false, Meta, Other>::type@25:64 spec=SelT<long>@69:27
+70:53-70:57  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=SelT<int>@69:27
+72:17-72:21  template  'SelT' -> SelT@69:27 in=e1@72:7
+72:28-72:32  type  'Meta' -> Meta@26:8 in=e1@72:7
+72:12-72:16  template  'Conv' -> Conv@32:35 in=e1@72:7
+73:17-73:21  template  'SelT' -> SelT@69:27 in=e2@73:7
+73:29-73:33  type  'Meta' -> Meta@26:8 in=e2@73:7
+73:12-73:16  template  'Conv' -> Conv@32:35 in=e2@73:7
+77:45-77:46  type  'T' -> T@76:17 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:42-77:44  nns  'HT' -> HT@67:27 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:49-77:53  type  'type' -> (dependent) q=77:42 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3 dep-lookup=type-member
+77:49-77:53  type  'type' -> PD::type@66:19 spec=SelR<long>@76:27 naming=HT<long>@67:27
+77:49-77:53  type  'type' -> PI::type@64:19 spec=SelR<int>@76:27 naming=HT<int>@67:27
+77:26-77:32  expr  'ctor_v' -> ctor_v@34:54 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:56-77:60  type  'Meta' -> Meta@26:8 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:62-77:67  type  'Other' -> Other@27:8 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:21-77:25  nns  'Pick' -> Pick@24:45 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3
+77:70-77:74  type  'type' -> (dependent) q=77:21 in=SelR::operator typename Pick<ctor_v<typename HT<T>::type>, Meta, Other>::type@77:3 dep-lookup=type-member
+77:70-77:74  type  'type' -> Pick<false, Meta, Other>::type@25:64 spec=SelR<long>@76:27
+77:70-77:74  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=SelR<int>@76:27
+80:57-80:58  type  'T' -> T@79:17 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3
+80:54-80:56  nns  'HT' -> HT@67:27 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3
+80:61-80:65  type  'type' -> (dependent) q=80:54 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3 dep-lookup=type-member
+80:61-80:65  type  'type' -> PD::type@66:19 spec=SelRaw<long>@79:27 naming=HT<long>@67:27
+80:61-80:65  type  'type' -> PI::type@64:19 spec=SelRaw<int>@79:27 naming=HT<int>@67:27
+80:68-80:72  type  'Meta' -> Meta@26:8 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3
+80:74-80:79  type  'Other' -> Other@27:8 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3
+80:21-80:25  nns  'Pick' -> Pick@24:45 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3
+80:82-80:86  type  'type' -> (dependent) q=80:21 in=SelRaw::operator typename Pick<__is_constructible(typename HT<T>::type), Meta, Other>::type@80:3 dep-lookup=type-member
+80:82-80:86  type  'type' -> Pick<false, Meta, Other>::type@25:64 spec=SelRaw<long>@79:27
+80:82-80:86  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=SelRaw<int>@79:27
+82:17-82:21  template  'SelR' -> SelR@76:27 in=f1@82:7
+82:28-82:32  type  'Meta' -> Meta@26:8 in=f1@82:7
+82:12-82:16  template  'Conv' -> Conv@32:35 in=f1@82:7
+83:17-83:21  template  'SelR' -> SelR@76:27 in=f2@83:7
+83:29-83:33  type  'Meta' -> Meta@26:8 in=f2@83:7
+83:12-83:16  template  'Conv' -> Conv@32:35 in=f2@83:7
+84:17-84:23  template  'SelRaw' -> SelRaw@79:27 in=g1@84:7
+84:30-84:34  type  'Meta' -> Meta@26:8 in=g1@84:7
+84:12-84:16  template  'Conv' -> Conv@32:35 in=g1@84:7
+85:17-85:23  template  'SelRaw' -> SelRaw@79:27 in=g2@85:7
+85:31-85:35  type  'Meta' -> Meta@26:8 in=g2@85:7
+85:12-85:16  template  'Conv' -> Conv@32:35 in=g2@85:7
+86:15-86:17  nns  'a1' -> a1@43:7 in=static_assert@86:1
+86:19-86:24  expr  'value' -> IC<bool, true>::value@20:56 q=86:15 in=static_assert@86:1
+86:28-86:30  nns  'a2' -> a2@44:7 in=static_assert@86:1
+86:32-86:37  expr  'value' -> IC<bool, true>::value@20:56 q=86:28 in=static_assert@86:1
+86:41-86:43  nns  'c1' -> c1@45:7 in=static_assert@86:1
+86:45-86:50  expr  'value' -> IC<bool, true>::value@20:56 q=86:41 in=static_assert@86:1
+86:55-86:57  nns  'c2' -> c2@46:7 in=static_assert@86:1
+86:59-86:64  expr  'value' -> IC<bool, false>::value@20:56 q=86:55 in=static_assert@86:1
+87:15-87:17  nns  'b1' -> b1@58:7 in=static_assert@87:1
+87:19-87:24  expr  'value' -> IC<bool, true>::value@20:56 q=87:15 in=static_assert@87:1
+87:28-87:30  nns  'b2' -> b2@59:7 in=static_assert@87:1
+87:32-87:37  expr  'value' -> IC<bool, true>::value@20:56 q=87:28 in=static_assert@87:1
+87:41-87:43  nns  'd1' -> d1@60:7 in=static_assert@87:1
+87:45-87:50  expr  'value' -> IC<bool, true>::value@20:56 q=87:41 in=static_assert@87:1
+87:55-87:57  nns  'd2' -> d2@61:7 in=static_assert@87:1
+87:59-87:64  expr  'value' -> IC<bool, false>::value@20:56 q=87:55 in=static_assert@87:1
+88:15-88:17  nns  'e1' -> e1@72:7 in=static_assert@88:1
+88:19-88:24  expr  'value' -> IC<bool, true>::value@20:56 q=88:15 in=static_assert@88:1
+88:29-88:31  nns  'e2' -> e2@73:7 in=static_assert@88:1
+88:33-88:38  expr  'value' -> IC<bool, false>::value@20:56 q=88:29 in=static_assert@88:1
+88:42-88:44  nns  'f1' -> f1@82:7 in=static_assert@88:1
+88:46-88:51  expr  'value' -> IC<bool, true>::value@20:56 q=88:42 in=static_assert@88:1
+88:56-88:58  nns  'f2' -> f2@83:7 in=static_assert@88:1
+88:60-88:65  expr  'value' -> IC<bool, false>::value@20:56 q=88:56 in=static_assert@88:1
+89:15-89:17  nns  'g1' -> g1@84:7 in=static_assert@89:1
+89:19-89:24  expr  'value' -> IC<bool, true>::value@20:56 q=89:15 in=static_assert@89:1
+89:29-89:31  nns  'g2' -> g2@85:7 in=static_assert@89:1
+89:33-89:38  expr  'value' -> IC<bool, false>::value@20:56 q=89:29 in=static_assert@89:1
+keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> place=written:template@45:12
+keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> root[0]=IC<bool, __is_convertible(Sel<DT<int>>, Meta)>
+keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> place=written:template@46:12
+keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> root[0]=IC<bool, __is_convertible(Sel<DT<long>>, Meta)>
+keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> place=written:template@44:12
+keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> root[0]=IC<bool, __is_convertible(Sel<HC<long>>, Meta)>
+keys  key=alias:Conv@32:35<Sel<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<Sel<int>, Meta> place=written:template@43:12
+keys  key=alias:Conv@32:35<Sel<int>, Meta> root[0]=IC<bool, __is_convertible(Sel<int>, Meta)>
+keys  key=alias:Conv@32:35<SelR<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelR<int>, Meta> place=written:template@82:12
+keys  key=alias:Conv@32:35<SelR<int>, Meta> root[0]=IC<bool, __is_convertible(SelR<int>, Meta)>
+keys  key=alias:Conv@32:35<SelR<long>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelR<long>, Meta> place=written:template@83:12
+keys  key=alias:Conv@32:35<SelR<long>, Meta> root[0]=IC<bool, __is_convertible(SelR<long>, Meta)>
+keys  key=alias:Conv@32:35<SelRaw<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelRaw<int>, Meta> place=written:template@84:12
+keys  key=alias:Conv@32:35<SelRaw<int>, Meta> root[0]=IC<bool, __is_convertible(SelRaw<int>, Meta)>
+keys  key=alias:Conv@32:35<SelRaw<long>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelRaw<long>, Meta> place=written:template@85:12
+keys  key=alias:Conv@32:35<SelRaw<long>, Meta> root[0]=IC<bool, __is_convertible(SelRaw<long>, Meta)>
+keys  key=alias:Conv@32:35<SelT<int>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<SelT<int>, Meta> place=written:template@72:12
+keys  key=alias:Conv@32:35<SelT<int>, Meta> root[0]=IC<bool, __is_convertible(SelT<int>, Meta)>
+keys  key=alias:Conv@32:35<SelT<int>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<SelT<long>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<SelT<long>, Meta> place=written:template@73:12
+keys  key=alias:Conv@32:35<SelT<long>, Meta> root[0]=IC<bool, __is_convertible(SelT<long>, Meta)>
+keys  key=alias:Conv@32:35<SelT<long>, Meta> unaccounted-misses=1
+keys  key=alias:Copy@57:26<MA<DT<int>>> rows=0 unaccounted=1
+keys  key=alias:Copy@57:26<MA<DT<int>>> place=written:template@60:12
+keys  key=alias:Copy@57:26<MA<DT<int>>> root[0]=IC<bool, __is_constructible(MA<DT<int>>, const MA<DT<int>> &)>
+keys  key=alias:Copy@57:26<MA<DT<int>>> unaccounted-misses=1
+keys  key=alias:Copy@57:26<MA<DT<long>>> rows=0 unaccounted=1
+keys  key=alias:Copy@57:26<MA<DT<long>>> delegation=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0
+keys  key=alias:Copy@57:26<MA<DT<long>>> place=written:template@61:12
+keys  key=alias:Copy@57:26<MA<DT<long>>> root[0]=IC<bool, __is_constructible(MA<DT<long>>, const MA<DT<long>> &)>
+keys  key=alias:Copy@57:26<MA<DT<long>>> unaccounted-misses=1
+keys  key=alias:Copy@57:26<MA<HC<long>>> rows=0 unaccounted=0
+keys  key=alias:Copy@57:26<MA<HC<long>>> place=written:template@59:12
+keys  key=alias:Copy@57:26<MA<HC<long>>> root[0]=IC<bool, __is_constructible(MA<HC<long>>, const MA<HC<long>> &)>
+keys  key=alias:Copy@57:26<MA<int>> rows=0 unaccounted=0
+keys  key=alias:Copy@57:26<MA<int>> place=written:template@58:12
+keys  key=alias:Copy@57:26<MA<int>> root[0]=IC<bool, __is_constructible(MA<int>, const MA<int> &)>
+keys  key=base-clause:H@28:27<int> rows=1 unaccounted=1
+keys  key=base-clause:H@28:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:H@28:27<int> root[0]=Pick<noexcept(W<int>()), Meta, Other>::type
+keys  key=base-clause:H@28:27<int> unaccounted-misses=1
+keys  key=base-clause:H@28:27<long> rows=1 unaccounted=1
+keys  key=base-clause:H@28:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:H@28:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
+keys  key=base-clause:H@28:27<long> unaccounted-misses=1
+keys  key=base-clause:HT@67:27<int> rows=1 unaccounted=1
+keys  key=base-clause:HT@67:27<int> place=unplaced reason=class-definition
+keys  key=base-clause:HT@67:27<int> root[0]=Pick<noexcept(W<int>()), PI, PD>::type
+keys  key=base-clause:HT@67:27<int> unaccounted-misses=1
+keys  key=base-clause:HT@67:27<long> rows=1 unaccounted=1
+keys  key=base-clause:HT@67:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HT@67:27<long> root[0]=Pick<noexcept(W<long>()), PI, PD>::type
+keys  key=base-clause:HT@67:27<long> unaccounted-misses=1
+keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 fail=sema_typename_nested_not_found at=52:67
+keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 place=spec-entry:base@55:33 in=Opt<DT<long>>@55:27
+keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, Base<DT<long>>::(enclosing function)::type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 place=subst:alias:Copy@57:26<MA<DT<long>>>
+keys  key=partial:EnableIf@36:27<true, bool> rows=0 unaccounted=0
+keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<DT<int>>@55:27
+keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<HC<long>>@55:27
+keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<int>@55:27
+keys  key=partial:EnableIf@36:27<true, bool> place=subst:alias:Copy@57:26<MA<DT<int>>>
+keys  key=partial:EnableIf@36:27<true, bool> place=subst:alias:Copy@57:26<MA<HC<long>>>
+keys  key=partial:EnableIf@36:27<true, bool> place=tokenless:type-query@57:42 in=Copy@57:26
+keys  key=partial:EnableIf@36:27<true, bool> root[0]=true
+keys  key=partial:EnableIf@36:27<true, bool> root[1]=bool
+keys  key=partial:Pick@25:37<false, Meta, Other> rows=0 unaccounted=0
+keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@40:21 in=Sel<DT<long>>@39:27
+keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@70:21 in=SelT<long>@69:27
+keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@77:21 in=SelR<long>@76:27
+keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@80:21 in=SelRaw<long>@79:27
+keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:type@34:82 in=ctor_v<DT<long>>@34:54
+keys  key=partial:Pick@25:37<false, Meta, Other> place=subst:alias:Conv@32:35<SelR<long>, Meta>
+keys  key=partial:Pick@25:37<false, Meta, Other> place=subst:alias:Conv@32:35<SelRaw<long>, Meta>
+keys  key=partial:Pick@25:37<false, Meta, Other> place=subst:alias:Conv@32:35<SelT<long>, Meta>
+keys  key=partial:Pick@25:37<false, Meta, Other> place=subst:base-clause:H@28:27<long>
+keys  key=partial:Pick@25:37<false, Meta, Other> place=tokenless:type-query@32:51 in=Conv@32:35
+keys  key=partial:Pick@25:37<false, Meta, Other> root[0]=false
+keys  key=partial:Pick@25:37<false, Meta, Other> root[1]=Meta
+keys  key=partial:Pick@25:37<false, Meta, Other> root[2]=Other
+keys  key=partial:Pick@25:37<false, PI, PD> rows=0 unaccounted=0
+keys  key=partial:Pick@25:37<false, PI, PD> place=subst:alias:Conv@32:35<SelT<long>, Meta>
+keys  key=partial:Pick@25:37<false, PI, PD> place=subst:base-clause:HT@67:27<long>
+keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
+keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
+keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
+keys  key=var-init:ctor_t_v@68:42<int> rows=1 unaccounted=0
+keys  key=var-init:ctor_t_v@68:42<int> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_t_v@68:42<long> rows=1 unaccounted=0
+keys  key=var-init:ctor_t_v@68:42<long> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=unplaced reason=unswept:spec-replay
+keys  key=var-init:ctor_v@34:54<int, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<int, pack<>...> place=unplaced reason=unswept:spec-replay
+token-less  32:51  type-query -> (none) in=Conv@32:35 spec=Conv@32:35
+token-less  57:42  type-query -> (none) in=Copy@57:26 spec=Copy@57:26
