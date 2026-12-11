@@ -13985,7 +13985,10 @@ impl Sema<'_, '_> {
     /// object; any other declarator reads it (the body may be called in a
     /// constant evaluation inside the declaration, an immediately invoked
     /// lambda), and so does the declaration when the lambda is not in a
-    /// declarator's initializer.
+    /// declarator's initializer. The body's miss itself goes to the
+    /// closure's call operator, static invoker and conversion function
+    /// ([`Self::insert_held_body_callers`]), so a call that names one of
+    /// them charges wherever the closure came from.
     pub(crate) fn ns_decl_release_lambda_body(&mut self, before: bool, lambda: Option<ExprId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
         let in_init = self.key_scopes.ns_decls[i].at_init.is_some();
@@ -13994,6 +13997,36 @@ impl Sema<'_, '_> {
         if e.missed {
             e.missed = false;
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
+            self.insert_held_body_callers(lambda);
+        }
+    }
+
+    /// A held lambda body (under a written return type) missed: puts the
+    /// members that call it, the call operator, the static invoker and the
+    /// conversion to a function pointer (and their templates, for a generic
+    /// lambda), in `extent_miss`. A use naming one (a call, an overload
+    /// candidate, the conversion) charges; the closure type alone does not
+    /// (spec/ast.md §18.14.11).
+    fn insert_held_body_callers(&mut self, lambda: ExprId) {
+        let data = self.ast.exprs.lambda(lambda);
+        let (closure, call_op) = (data.closure, data.call_op);
+        let invoke = self.ast.symbols().intern("__invoke");
+        let targets: Vec<DeclId> = self
+            .ast
+            .decls
+            .members_after(closure, None)
+            .filter(|&m| {
+                let name = self.ast.decls.get(m).name();
+                Some(m) == call_op
+                    || call_op.is_some_and(|c| self.ast.described_template(c) == Some(m))
+                    || name.kind() == kiln_ast::names::DeclNameKind::Conversion
+                    || name.as_operator() == Some(kiln_ast::names::OverloadedOperator::Call)
+                    || name.as_ident() == Some(invoke)
+            })
+            .chain(call_op)
+            .collect();
+        for t in targets {
+            let _ = self.insert_extent_miss(self.ast.first(t));
         }
     }
 

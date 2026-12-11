@@ -37956,11 +37956,14 @@ using u6 = Ctor<T6, Src2>;
 /// specialization, an out-of-line static data member, an enumerator, a
 /// concept, an exception specification, a structured binding's
 /// decomposition, plain and tuple-like; an immediately invoked lambda's body
-/// and a `constexpr` variable's lambda, called by a constant evaluation);
-/// and the conservative charges `Ret<UD>` and `AD<int>` (a `constexpr`
-/// variable whose initializer missed, read only for its type or address,
-/// charged while their values do not flip).
-const WP5062_NS_CHARGED: [&str; 30] = [
+/// and a `constexpr` variable's lambda, called by a constant evaluation; a
+/// lambda's body under a written return type, called through the variable,
+/// a copy, a prvalue, the conversion to a function pointer, a generic
+/// lambda's operator template); and the conservative charges `Ret<UD>` and
+/// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
+/// its type or address) and `Inv<..>` (the invocability of a closure whose
+/// body missed), charged while their values do not flip.
+const WP5062_NS_CHARGED: [&str; 37] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -37991,18 +37994,29 @@ const WP5062_NS_CHARGED: [&str; 30] = [
     "alias:IV<int>",
     "alias:Ret<UIC>",
     "alias:CLX<int>",
+    "alias:CLV<int>",
+    "alias:CLZ<int>",
+    "alias:CLP<int>",
+    "alias:CLF<int>",
+    "alias:CLG<int>",
+    "alias:CLQ<int>",
+    "alias:Inv<(lambda)>",
 ];
 /// Their clean twins, the bodies a written return type keeps out, the clean
 /// declarator of a declaration whose other declarator reads, and a variable
 /// whose initializer alone reads and whose value no constant expression
 /// reads, the bindings' clean twins, and a variable holding a closure whose
-/// body under a written return type missed (`Ret<UL>`, the closure type);
-/// and the known gaps, a constexpr function's body and a lambda's call
-/// operator body read by a constant evaluation (`CF<int>`, `CLV<int>`,
-/// complete while their values flip).
-const WP5062_NS_COMPLETE: [&str; 17] = [
+/// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
+/// `Ret<UK>`, the closure type), calls of a body that did not miss
+/// (`CLZC<int>`, `CLPC<int>`); and the known gap, a constexpr function's
+/// body read by a constant evaluation (`CF<int>`, complete while its value
+/// flips).
+const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:CF<int>",
-    "alias:CLV<int>",
+    "alias:CLZC<int>",
+    "alias:CLPC<int>",
+    "alias:Ret<ULV>",
+    "alias:Ret<UK>",
     "alias:Ret<USC>",
     "alias:Ret<UTC>",
     "alias:Ret<UL>",
@@ -38020,10 +38034,11 @@ const WP5062_NS_COMPLETE: [&str; 17] = [
     "alias:Ret<UI>",
 ];
 /// The lambdas' keys, by enclosing variable or function: written and
-/// deduced return types charge, their clean twins and a body under a
-/// written return type do not; a lambda in a function body is the same.
+/// deduced return types charge, their clean twins do not, and a body under a
+/// written return type that missed charges the call (conservatively: the
+/// call's type does not read it); a lambda in a function body is the same.
 const WP5062_NS_LAMBDAS: [(&str, &str); 6] =
-    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0"), ("blk()", "1"), ("blkc()", "0")];
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "1"), ("blk()", "1"), ("blkc()", "0")];
 
 /// The account of the `Call` key over the closure of the lambda in
 /// namespace-scope variable or function `var`, read from the dump (the
@@ -38101,7 +38116,7 @@ static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes})
 static_assert(k25::value == {yes} && k26::value == {yes} && __is_same(k27, Meta) == {yes});
 static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
 static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
-static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
+static_assert(__is_same(c12, Meta) && __is_same(o13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
 static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
 static_assert(__is_same(k28, Meta) == {yes} && __is_same(k29, Meta &) == {yes});
@@ -38109,7 +38124,10 @@ static_assert(__is_same(k30, Meta) == {yes} && __is_same(k31, Meta &) == {yes});
 static_assert(__is_same(c28, Meta) && __is_same(c30, Meta) && __is_same(o1, bool));
 static_assert(__is_same(o2, const bool *) && __is_same(c32, decltype(lamw)));
 static_assert(k33::value == {yes} && __is_same(k34, IC<bool, {yes}>));
-static_assert(g35::value == {yes} && k36::value == {yes});
+static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes});
+static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
+static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
+static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 "
             );
             let (accounts, dump) = key_accounts("ns_decl_flip.cpp", &twin, compat);

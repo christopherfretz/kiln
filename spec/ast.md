@@ -13553,19 +13553,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   body part of the namespace-scope declaration of a variable whose whole initializer is the
   lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
   the body alone charges every other declarator, since a constant evaluation in the declaration may
-  call it (an immediately invoked lambda). A lambda in a function body is the same, so a trait over
+  call it (an immediately invoked lambda). The body's miss goes to the closure's call operator,
+  static invoker and conversion function instead, so a use naming one of them (a call, wherever the
+  closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
+  type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
   its closure charges too. The bits are carried by `extent_miss`, so the accounts do not depend on
   order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
-  with a deduced return type charges as a whole; and a `constexpr` or `const` variable whose
+  with a deduced return type charges as a whole; a closure whose body under a written return type
+  missed charges every use naming its call operator, static invoker or conversion function, even an
+  unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
+  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
   initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
   address (`&v`), which do not depend on the initializer.
   Not covered (known gaps): non-dependent reads in a template's definition (a class template's
   non-dependent member alias template or typedef), which are in no extent; a member alias template
   of an implicitly instantiated class, whose class-wide bit is not linked; and the body of a
-  non-template `constexpr` function (at namespace scope or a member, or a lambda's call operator under a
-  written return type, called through a variable that is not `constexpr`) read by a constant
+  non-template `constexpr` function (at namespace scope or a member) read by a constant
   evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
   overload candidate) does not read it, and the evaluation walk does not consult it. A
   specialization's own completion is linked as for any other read, so a reader

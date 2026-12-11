@@ -13436,7 +13436,9 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
 /// function found by ADL, an alias read as a member's return type, a
 /// lambda's closure, an alias template's pattern, a function template's
 /// return type, a variable's value, an enumerator, a concept, a structured
-/// binding through its decomposition variable) gives the same
+/// binding through its decomposition variable, the call operator of a
+/// closure whose body under a written return type missed, called through a
+/// copy or a prvalue of the closure type) gives the same
 /// accounts as one file and as `-include`: charged over the missed
 /// declarations, complete over the clean twins.
 #[test]
@@ -13468,6 +13470,8 @@ template <class T> concept Cn = sizeof(typename TrB<long>::type) == 1 && sizeof(
 template <class T> struct Box { T t; };
 auto [sb] = Box<TrB<long>::type>{};
 auto [sbc] = Box<TrBC<long>::type>{};
+inline auto lamv = []() -> bool { return noexcept(W<long>()); };
+inline auto lamvc = []() -> bool { return sizeof(TrBC<long>::type) == 1; };
 ";
     let consumer = "\
 template <class T> using AdlG = decltype(adl_g(T{}));
@@ -13499,6 +13503,20 @@ template <class T> using DBC = decltype((T{}, sbc));
 using k9 = DB<int>;
 using c9 = DBC<int>;
 static_assert(__is_same(k9, Meta &) && __is_same(c9, Meta &));
+constexpr auto lamz = decltype(lamv){};
+constexpr auto lamzc = decltype(lamvc){};
+template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
+template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
+template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
+template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+struct ULV { decltype(lamv) f() const; };
+using k10 = CLZ<int>;
+using c10 = CLZC<int>;
+using k11 = CLP<int>;
+using c11 = CLPC<int>;
+using c12 = Ret<ULV>;
+static_assert(!k10::value && c10::value && !k11::value && c11::value);
+static_assert(__is_same(c12, decltype(lamv)));
 static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
 static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
 static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
@@ -13530,12 +13548,22 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     let charged = |k: &str| {
         one.get(k).and_then(|a| a.rsplit_once(" unaccounted=")).map(|(_, a)| a.to_owned())
     };
-    for k in
-        ["AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>"]
-    {
+    for k in [
+        "AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>",
+        "CLZ<int>", "CLP<int>",
+    ] {
         assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
     }
-    for k in ["AdlGC<TgC>", "Ret<UGC>", "NGC<int>", "VBC<int>", "DBC<int>"] {
+    for k in [
+        "AdlGC<TgC>",
+        "Ret<UGC>",
+        "NGC<int>",
+        "VBC<int>",
+        "DBC<int>",
+        "CLZC<int>",
+        "CLPC<int>",
+        "Ret<ULV>",
+    ] {
         assert_eq!(charged(k).as_deref(), Some("0"), "{k}: {one:?}");
     }
     let lambda = |var: &str| {

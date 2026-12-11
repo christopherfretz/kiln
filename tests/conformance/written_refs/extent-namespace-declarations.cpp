@@ -17,8 +17,8 @@
 // introducer through its declarator and, for a deduced return type, its
 // body. Each `k` row charges (its value flips with `W`'s `noexcept`); the
 // `c` rows are clean twins, which stay complete; `o` rows are conservative
-// charges (no flip). Known gaps (`g7`, `g35`, `unaccounted=0` while the
-// value flips): constexpr bodies read by a constant evaluation.
+// charges (no flip). Known gap (`g7`, `unaccounted=0` while the value
+// flips): a constexpr function body read by a constant evaluation.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-declarations.refs
@@ -107,7 +107,9 @@ struct UG3 { GT3 f() const; };
 using k11 = Ret<UG3>;
 
 // Lambdas: a written and a deduced return type; a body read under a
-// written return type is not the closure's declaration.
+// written return type is not the closure's declaration, but it charges a
+// use naming the call operator (`o13`: conservative, the call's type does
+// not read it).
 inline auto lam = []() -> TrB<long>::type { return {}; };
 using k12 = Call<decltype(lam)>;
 inline auto lamc = []() -> TrBC<long>::type { return {}; };
@@ -115,7 +117,7 @@ using c12 = Call<decltype(lamc)>;
 inline auto lamd = [] { return TrB<long>::type{}; };
 using k13 = Call<decltype(lamd)>;
 inline auto lamw = []() -> Meta { (void)TrB<long>::type{}; return {}; };
-using c13 = Call<decltype(lamw)>;
+using o13 = Call<decltype(lamw)>;
 
 // An alias template's pattern, read by every substitution.
 template <class U> using NG = TrB<long>::type;
@@ -226,10 +228,9 @@ using o2 = AD<int>;
 struct UL { decltype(lamw) f() const; };
 using c32 = Ret<UL>;
 // A body called by a constant evaluation in the declaration is read by it
-// (an immediately invoked lambda); one called through a `constexpr`
-// variable charges as the variable's constant initializer does. Known gap
-// (`g35`, as `g7`): the call operator's body read by a constant evaluation
-// through a variable that is not `constexpr`.
+// (an immediately invoked lambda); a body called later charges through the
+// call operator, the static invoker or the conversion function it names,
+// whatever object the closure is (the variable, a copy, a prvalue).
 constexpr bool iv = []() -> bool { return noexcept(W<long>()); }();
 template <class T> using IV = IC<bool, iv && sizeof(T)>;
 using k33 = IV<int>;
@@ -238,7 +239,33 @@ struct UIC { decltype(ic) f() const; };
 using k34 = Ret<UIC>;
 inline auto lamv = []() -> bool { return noexcept(W<long>()); };
 template <class T> using CLV = IC<bool, lamv() && sizeof(T)>;
-using g35 = CLV<int>;
+using k35 = CLV<int>;
 constexpr auto lamx = []() -> bool { return noexcept(W<long>()); };
 template <class T> using CLX = IC<bool, lamx() && sizeof(T)>;
 using k36 = CLX<int>;
+constexpr auto lamz = decltype(lamv){};
+template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
+using k37 = CLZ<int>;
+template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
+using k38 = CLP<int>;
+template <class T> using CLF = IC<bool, (+decltype(lamv){})() && sizeof(T)>;
+using k39 = CLF<int>;
+inline auto lamg = [](auto x) -> bool { return noexcept(W<long>()) && sizeof(x); };
+template <class T> using CLG = IC<bool, decltype(lamg){}(0) && sizeof(T)>;
+using k40 = CLG<int>;
+inline auto lamq = ((void)0, []() -> bool { return noexcept(W<long>()); });
+template <class T> using CLQ = IC<bool, decltype(lamq){}() && sizeof(T)>;
+using k41 = CLQ<int>;
+inline auto lamvc = []() -> bool { return sizeof(int) == 4; };
+constexpr auto lamzc = decltype(lamvc){};
+template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
+using c37 = CLZC<int>;
+template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+using c38 = CLPC<int>;
+struct ULV { decltype(lamv) f() const; };
+using c42 = Ret<ULV>;
+inline const auto lamk = []() -> bool { return noexcept(W<long>()); };
+struct UK { decltype(lamk) f() const; };
+using c43 = Ret<UK>;
+template <class F> using Inv = decltype((void)(*(F *)0)(), true);
+using o44 = Inv<decltype(lamv)>;
