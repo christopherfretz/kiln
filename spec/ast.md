@@ -13488,10 +13488,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   enumerator's value, an exception specification (a function's, inline or replayed after its
   class), the attributes of a class-head or enum-head, before or after its body (`alignas`,
   whose type-id operand is a layout read as `alignof`'s, and GNU `aligned`), and an enum-base: the
-  head's tag is not declared yet when they are parsed. An enum-base also runs under an extent of
-  no entity, as a class's base clause runs under the class's extent outside a template, so a
-  substitution it misses (a partial selection it does not record, an unproved `noexcept`) charges
-  the scope; the extent's miss also charges the holder below, an enclosing class's extent. When the scope misses it marks the part's owner: the
+  head's tag is not declared yet when they are parsed. The head's attributes and an enum-base also
+  run under an extent of no entity, as a class's base clause runs under the class's extent outside
+  a template, so a substitution they miss (a partial selection they do not record, an unproved
+  `noexcept`: `alignas(Pick<noexcept(W<long>()), A8, A16>::type)`, `alignas(alignof(..))`,
+  `alignas(sizeof(..))`, `aligned(alignof(..))`) charges the scope; the extent's miss also charges
+  the holder below, an enclosing class's extent. The extent belongs to no entity, so the members of
+  a class whose head missed (a static data member, a nested class, an enumerator) stay complete.
+  When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
@@ -13509,9 +13513,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   fixed one does not, though a read of the values still charges), for an enumeration whose
   enum-base read one (its fixed underlying type is then not proved), for a class or enumeration
   whose head's requested alignment did, and for a class whose array bound or bit-field width did
-  (link completion already enters such a class). Not covered (known gaps): a type a key computes
-  from such an enumeration's underlying type without reading its layout (`__underlying_type`, an
-  enumerator's promoted type in `decltype` or `sizeof`). A missed part charges every key that
+  (link completion already enters such a class). Not covered (known gaps, WP-5105): declarations
+  and keys built from the underlying or promoted type of an enumeration whose values or enum-base
+  missed, without reading its layout: an enum-base of `__underlying_type(Q)` or `decltype(+q)`, a
+  field of such a type, and `__underlying_type(Q)`, `+q` or `q + 0` in a key. A missed part charges every key that
   reaches it, whichever reached it first; a read that does not reach it (the body's declared return
   type, a default argument or member initializer that is replaced, another member) stays complete.
   Not covered (known gap): the body of a non-template constexpr function or constructor, which its
