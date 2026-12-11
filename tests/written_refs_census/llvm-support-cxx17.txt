@@ -7,15 +7,15 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 30480  unswept:spec-replay 1011
 written-rows-under-declared-performer=1544
-extent-charges: a=1011 b=8998 c=9580 d=1149 e=8 f=0 g=51028 h=2620 i=3564 j=1221
-kind=alias keys=75722 complete=66831 certified=66821 no-account=0 rows=48060 unkeyed=914 failed=9837 rejected=0 diverged=0
+extent-charges: a=1011 b=8998 c=9469 d=1149 e=8 f=0 g=52349 h=2620 i=3571 j=1221
+kind=alias keys=75722 complete=66693 certified=66690 no-account=0 rows=48060 unkeyed=914 failed=9837 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 8891  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 9029  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0  after-failure 172
   foreign: 0  expanded: 0
-kind=base-clause keys=109817 complete=106365 certified=104573 no-account=0 rows=63524 unkeyed=0
+kind=base-clause keys=109817 complete=105997 certified=104020 no-account=0 rows=63524 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 3711  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 4079  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 58  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=586 complete=586 certified=586 no-account=0 rows=387 unkeyed=0
@@ -23,7 +23,7 @@ kind=constexpr-body keys=586 complete=586 certified=586 no-account=0 rows=387 un
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=41497 complete=41496 certified=35834 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=1
+kind=deduce keys=41497 complete=41496 certified=35827 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=1
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -38,7 +38,7 @@ kind=nttp-type keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=45254 complete=44936 certified=44902 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
+kind=partial keys=45254 complete=44936 certified=44895 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 318  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 80
@@ -55,25 +55,25 @@ kind=var-init keys=6092 complete=6092 certified=6092 no-account=0 rows=168 unkey
   foreign: 0  expanded: 0
 unaccounted leaves by template family:
   kind=alias unaccounted=2612 no-account=0 tus=96 template=std::optional::_Requires
-  kind=base-clause unaccounted=1289 no-account=0 tus=80 template=std::__and_
+  kind=base-clause unaccounted=1596 no-account=0 tus=80 template=std::__and_
   kind=alias unaccounted=1137 no-account=0 tus=96 template=std::tuple::_ImplicitCtor
   kind=alias unaccounted=1009 no-account=0 tus=96 template=std::tuple::_ExplicitCtor
   kind=default unaccounted=492 no-account=0 tus=108 template=std::_Optional_payload
   kind=base-clause unaccounted=468 no-account=0 tus=108 template=std::optional
   kind=default unaccounted=468 no-account=0 tus=108 template=std::_Optional_payload_base::_Storage
+  kind=alias unaccounted=440 no-account=0 tus=61 template=std::__is_constructible_impl
   kind=alias unaccounted=422 no-account=0 tus=96 template=std::tuple::_ExplicitDefaultCtor
   kind=alias unaccounted=422 no-account=0 tus=96 template=std::tuple::_ImplicitDefaultCtor
-  kind=alias unaccounted=371 no-account=0 tus=61 template=std::__is_constructible_impl
   kind=alias unaccounted=347 no-account=0 tus=91 template=std::unique_ptr::_DeleterConstraint
   kind=alias unaccounted=339 no-account=0 tus=90 template=std::unique_ptr::__safe_conversion_up
+  kind=alias unaccounted=337 no-account=0 tus=61 template=std::__is_nothrow_constructible_impl
+  kind=base-clause unaccounted=337 no-account=0 tus=65 template=std::is_convertible
   kind=default unaccounted=308 no-account=0 tus=38 template=std::chrono::duration::__divide
   kind=alias unaccounted=296 no-account=0 tus=60 template=std::_Require
-  kind=alias unaccounted=276 no-account=0 tus=61 template=std::__is_nothrow_constructible_impl
-  kind=base-clause unaccounted=276 no-account=0 tus=65 template=std::is_convertible
   kind=base-clause unaccounted=275 no-account=0 tus=70 template=std::__is_nothrow_new_constructible_impl
   kind=alias unaccounted=253 no-account=0 tus=57 template=std::aligned_union_t
   kind=base-clause unaccounted=239 no-account=0 tus=68 template=std::__is_nt_destructible_safe
-  kind=alias unaccounted=168 no-account=0 tus=42 template=std::__is_assignable_impl
+  kind=alias unaccounted=169 no-account=0 tus=42 template=std::__is_assignable_impl
   kind=partial unaccounted=157 no-account=0 tus=36 template=llvm::format_provider
   kind=alias unaccounted=156 no-account=0 tus=86 template=llvm::enableif_int
   kind=alias unaccounted=154 no-account=0 tus=38 template=std::chrono::duration::__divide
@@ -124,6 +124,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=9 no-account=0 tus=4 template=std::__is_invocable
   kind=base-clause unaccounted=9 no-account=0 tus=4 template=std::__is_swappable
   kind=default unaccounted=8 no-account=0 tus=5 template=llvm::SmallVectorTemplateBase
+  kind=alias unaccounted=7 no-account=0 tus=2 template=std::__shared_ptr::__esft_base_t
   kind=base-clause unaccounted=6 no-account=0 tus=6 template=std::__is_implicitly_default_constructible_safe
   kind=base-clause unaccounted=6 no-account=0 tus=2 template=std::__is_nothrow_swappable
   kind=partial unaccounted=6 no-account=0 tus=3 template=llvm::isa_impl
