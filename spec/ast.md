@@ -14905,7 +14905,9 @@ special-member, type-trait, and partial-specialization match attempts:
     `census-operand-rows` counts the template-keyed rows that bind a
     declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
     of a template declaration that binds but no path noted as template-keyed
-    also counts as `unattributed`. The keys sweep and `cargo xtask
+    also counts as `unattributed` (except in a table that restored a PCH
+    prefix or imported a module image made without keys, whose rows could
+    not be noted and whose `Unrecorded` key gap already fails them closed). The keys sweep and `cargo xtask
     written-refs census` fail on any `cycle`, `dead` or `unattributed`, and
     `census --check` ratchets `unkeyed` and `reason` like the unaccounted
     cells: a rise needs `--update` and a reason.
