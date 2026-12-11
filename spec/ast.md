@@ -13594,7 +13594,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   delegation edges and no reader of the entity delegates to the alias, so its miss would otherwise be
   lost to a conversion function or a static member whose type or value reads the typedef. The other
   keys an extent holds are reached by their readers' own delegations (a selection attempt, a
-  `BaseClause` choice, a satisfaction). The account never depends on which implicit members unrelated code declared before: a
+  `BaseClause` choice, a satisfaction). The other readers of a class's base-specifier choice (its
+  size and alignment, its implicit members' exception specifications, aggregate initialization with
+  a base element, derived-to-base and dynamic casts and virtual calls in a constant evaluation) are
+  charged as for any class template specialization: its layout, implicit members and constant
+  evaluation are not proved part by part. Not covered (known gap): a concept's satisfaction checked
+  first where no key records it, then reused under a key, when the concept's pattern names nothing
+  to substitute (`requires { T{{1, 2}, 3}; }`), as for a class whose member, not its base, missed. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default

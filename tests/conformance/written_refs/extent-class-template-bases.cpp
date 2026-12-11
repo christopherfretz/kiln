@@ -13,7 +13,8 @@
 // not read the class (its identity only, or the base side of a derivation
 // test). Section 4: a member typedef whose alias key misses is read by a
 // conversion function through a static member (`C1`) or directly (`C2`),
-// and both charge, whether the alias key is formed or reused.
+// and both charge, whether the alias key is formed or reused. Section 5:
+// overload resolution converts a pointer through the chosen base.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -125,3 +126,13 @@ template <class C> struct C2 {
 };
 using c2i = Conv<C2<int>, Meta>;
 using c2l = Conv<C2<long>, Meta>;
+
+// 5. A derivation in overload resolution: `S10<long> *` and `D10 *` convert
+//    to `Meta *` only through the chosen base (charged); the clean twin
+//    stays complete.
+Meta pick(Meta *);
+Other pick(...);
+template <class T> using Pk = decltype(pick((T *)0));
+using d1 = Pk<S10<long>>;
+using d2 = Pk<D10>;
+using d3 = Pk<S10C<long>>;
