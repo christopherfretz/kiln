@@ -10,9 +10,11 @@
 // specialization of `P` through their delegation to the failed key.
 // Controls that stay complete: a value that is a pure expression of the
 // arguments (`SVc`), an explicit specialization's value (`SVx`), a value
-// with a complete `var-init` key of its own (`SVd`, delegated to), and a
-// clean sibling deduction next to a charged one in one alias (`fc` in
-// `Both`). The answers are checked at the end against `Yes`, so the twin
+// with a complete `var-init` key of its own (`SVd`, delegated to from a
+// non-type default in `fd` and from the trailing return type in `fs`), a
+// call with a complete `constexpr-body` key of its own (`cfn`, delegated
+// to from the trailing return type in `b3`), and a clean sibling deduction
+// next to a charged one in one alias (`fc` in `Both`). The answers are checked at the end against `Yes`, so the twin
 // over `sizeof(long)` differs only in `W`.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -74,10 +76,17 @@ template <class T> struct SVd { static constexpr bool value = __is_constructible
 template <class T> struct Tag { Tag(T); };
 template <class T, typename EI<SVd<T>::value, bool>::type = true> int fd(Tag<T>);
 long fd(...);
+template <class T> auto fs(Tag<T>) -> typename EI<SVd<T>::value, int>::type;
+long fs(...);
+template <class T> constexpr int cfn() { return __is_same(T, int) ? 1 : 2; }
+template <class T> auto b3(T) -> typename EI<cfn<T>() == 1, int>::type;
+long b3(...);
 static_assert(__is_same(decltype(fc(1)), long) && __is_same(decltype(fx(1)), long));
 static_assert(__is_same(decltype(fc(1L)), int) && __is_same(decltype(fx(1L)), int));
 static_assert(__is_same(decltype(fd(Tag<NoDef>(1))), long));
 static_assert(__is_same(decltype(fd(Tag<int>(1))), int));
+static_assert(__is_same(decltype(fs(Tag<NoDef>(1))), long));
+static_assert(__is_same(decltype(b3(1L)), long) && __is_same(decltype(b3(1)), int));
 template <class A, class B> struct Pair {};
 template <class T> using Both = Pair<decltype(f(T())), decltype(fc(0))>;
 using Both1 = Both<long>;

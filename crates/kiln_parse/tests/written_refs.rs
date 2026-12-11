@@ -39849,7 +39849,13 @@ fn wp5102_deduction_value_reads_flip_twins() {
         "deduce:outer<long>",
         "deduce:d<long, Value",
     ];
-    const CONTROLS: [&str; 3] = ["deduce:fc<int>", "deduce:fx<int>", "deduce:fd<NoDef>"];
+    const CONTROLS: [&str; 5] = [
+        "deduce:fc<int>",
+        "deduce:fx<int>",
+        "deduce:fd<NoDef>",
+        "deduce:fs<NoDef>",
+        "deduce:b3<long>",
+    ];
     let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
     for compat in [19, 22] {
         for size in ["int", "long"] {
@@ -39869,6 +39875,18 @@ fn wp5102_deduction_value_reads_flip_twins() {
             }
             for label in CONTROLS {
                 assert_eq!(accounts.get(label), Some(&Some(0)), "{label} {ctx}");
+            }
+            // A read in the signature delegates to the read value's complete
+            // key, as one in a default template argument does.
+            for (key, deleg) in [
+                ("key=deduce:fd(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:fs(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:b3(", "delegation=constexpr-body:cfn@"),
+            ] {
+                assert!(
+                    dump.lines().any(|l| l.contains(key) && l.contains(deleg)),
+                    "{key} {deleg} {ctx}"
+                );
             }
             for label in ["alias:R<long>", "alias:Both<long>"] {
                 assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");

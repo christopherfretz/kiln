@@ -13475,12 +13475,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   entity extent, which cannot take it, so a deduction inside a class
   completion and its repeat outside one, where the scope itself is the
   holder, record the same edges and the repeat does not diverge. When no
-  other holder is found the innermost such scope is the holder. At close, a failed key also links the
-  `VarInit` / `ConstexprBody` delegations of its constexpr lookups (one
-  miss when one has no committed key), and when the failure is at the
-  signature or after it, a memoized function specialization whose
+  other holder is found the innermost such scope is the holder. The
+  signature (and explicit-specifier) extent of the specialization a
+  `Deduction` scope is forming is that scope's own substitution: the scope
+  takes the extent's charges and delegations as above, although the walk
+  stops at the extent, and the extent's summary charge at its end passes
+  it over, so a read in the signature delegates to the read value's
+  complete key exactly as one in a default template argument does. A copy
+  of a charge carries its expression, which the scope accounts at close as
+  a key holder does, and a charge whose delegation the scope took is not
+  copied; a constant-evaluation walk under an extent or attempt holder
+  goes on past its first charge while such a scope takes copies. At close,
+  a failed key also links the `VarInit` / `ConstexprBody` delegations of
+  its constexpr lookups (one miss when one has no committed key). When the
+  failure is at the signature or after it and the scope did not substitute
+  the signature itself, a memoized function specialization whose
   `extent_miss` is set charges one miss, so a replay charges as the first
-  substitution did. A `Deduction` key that delegates to nothing and
+  substitution did, unless the replay delegates to the committed key of a
+  memoized failure, which has the first substitution's account. A `Deduction` key that delegates to nothing and
   reads only pure forms (a pure trait over the arguments, an explicit
   specialization's value) stays complete. Before this, a failed key's
   values were unaccounted, so a caller delegating to it, a partial
