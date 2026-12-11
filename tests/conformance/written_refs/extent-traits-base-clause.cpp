@@ -44,7 +44,7 @@ int use(ref<Str()> d) { return a::begin(d); }
 // 2. Charged: `Meta2` reads the completion of `UnkA<long>`, which missed.
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> struct UnkA { IC<bool, noexcept(W<T>())> tag; };
 struct Meta2 { Str d; UnkA<long> u; };
 namespace c {
 int begin(ref<Str()>);

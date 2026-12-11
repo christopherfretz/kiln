@@ -2408,7 +2408,10 @@ fn non_template_constraints_have_satisfaction_regions() {
             let target = refs.subst_delegation_key(*edge).expect("function constraint key");
             assert!(ast.decls.function(refs.subst_key(target).template).is_some(), "{dump}");
             assert!(refs.is_delegation_linked(&ast, *edge), "{dump}");
-            assert_eq!(key.unaccounted(), Some(0), "{dump}");
+            // The caller's member lookup finds the constrained member, whose
+            // own bit is set when its constraint key is charged (rule M).
+            let charged = refs.subst_key(target).unaccounted() != Some(0);
+            assert_eq!(key.unaccounted(), Some(u16::from(charged)), "{dump}");
             callers += 1;
         }
     }
@@ -2521,7 +2524,7 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         } else {
                             assert!(
                                 failed.is_some_and(|line| {
-                                    line.ends_with(" unaccounted=0 failed")
+                                    wr_no_cert(line).ends_with(" unaccounted=0 failed")
                                 }),
                                 "{dump}"
                             );
@@ -2534,13 +2537,14 @@ fn rejected_substitutions_preserve_lookup_misses() {
                             .filter(|line| line.starts_with(&prefix) && line.contains(" rows="))
                             .collect();
                         assert_eq!(accounts.len(), 2, "{dump}");
-                        let failed = accounts.iter().find(|line| line.ends_with(" failed"));
+                        let failed =
+                            accounts.iter().find(|line| wr_no_cert(line).ends_with(" failed"));
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
                             assert!(
                                 failed.is_some_and(|line| {
-                                    line.ends_with(" unaccounted=0 failed")
+                                    wr_no_cert(line).ends_with(" unaccounted=0 failed")
                                 }),
                                 "{dump}"
                             );
@@ -2548,8 +2552,8 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         assert!(
                             accounts
                                 .iter()
-                                .filter(|line| !line.ends_with(" failed"))
-                                .all(|line| line.ends_with(" unaccounted=0")),
+                                .filter(|line| !wr_no_cert(line).ends_with(" failed"))
+                                .all(|line| wr_no_cert(line).ends_with(" unaccounted=0")),
                             "{dump}"
                         );
                     }
@@ -17963,7 +17967,10 @@ int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b));
         let (_, _, on) = parse_written_refs_checked("shadow.cpp", SHADOW, clang_compat, true);
         assert_eq!(off, on, "shadow compat {clang_compat}");
         let alias = key_line(&on, "keys  key=alias:G@3:");
-        assert!(alias.ends_with(" unaccounted=0 failed"), "compat {clang_compat}: {alias}\n{on}");
+        assert!(
+            alias.ends_with(" unaccounted=0 failed cert=1"),
+            "compat {clang_compat}: {alias}\n{on}"
+        );
         // Both deductions delegate to the alias key: the second is the repeat.
         for t in ["q", "r"] {
             assert!(
@@ -17979,7 +17986,7 @@ int use2(const Wrap<X> &b) { return h<int>(0, static_cast<const Wrap<X> &&>(b));
         for (ns, diverged) in [("m1", false), ("m2", true)] {
             let key = key_line(&on, &format!("keys  key=deduce:{ns}::h("));
             assert!(key.contains("#post/e1 "), "compat {clang_compat}: {key}\n{on}");
-            assert!(key.ends_with(" rejected"), "compat {clang_compat}: {key}\n{on}");
+            assert!(wr_no_cert(&key).ends_with(" rejected"), "compat {clang_compat}: {key}\n{on}");
             assert_eq!(
                 key.contains(" diverged "),
                 diverged,
@@ -36618,7 +36625,7 @@ static_assert(__is_same(KAssertCtrl<int>, int) && __is_same(KAssertCtrl<long>, l
         }
     };
 
-    let run_ns = |ns: &str, compat: u32| -> (Vec<Sig>, [u64; 8]) {
+    let run_ns = |ns: &str, compat: u32| -> (Vec<Sig>, [u64; 10]) {
         let src = format!("namespace {ns} {{\n{body}}}\n");
         // Program-level invariance: keys-off and keys-on dumps (excluding `keys ` lines) match.
         let (_, _, dump_off) = parse_written_refs_checked("rename.cpp", &src, compat, false);
@@ -36736,8 +36743,10 @@ static_assert(__is_same(ReadDeepClean<int>, int));
 
 /// WP-5026 (D2, spec/ast.md §18.14.11):
 /// - An entity whose completion evaluates an unkeyed member declaration
-///   (`Unkeyed<int>`) sets its extent summary bit and charges readers
-///   (`ReadUnkeyed<int>`).
+///   (`Unkeyed<int>`, a field) sets its extent summary bit and charges
+///   readers; a reader of its unkeyed member typedef (`ReadUnkeyed<int>`)
+///   is charged by that member's own bit (WP-5068 rule M: a typedef's miss
+///   is member-precise).
 /// - An entity whose only completion evaluation is held by a key of that
 ///   entity (`KeyedBase<int>` via `BaseClause`) does not set its extent
 ///   summary bit: `base-clause:KeyedBase<int>` holds `unaccounted=1` while
@@ -36759,6 +36768,7 @@ template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 
 template <class T> struct Unkeyed {
   using tag = IC<bool, noexcept(W<T>())>;
+  IC<bool, noexcept(W<T>())> f;
   Unkeyed(int);
 };
 template <class T> struct KeyedBase : IC<bool, noexcept(W<T>())> {
@@ -36844,6 +36854,11 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
         assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");
         assert_eq!(def_read_keyed_base, 1, "compat {compat}:\n{dump}");
     }
+}
+
+/// A dump's key header without its certified verdict (` cert=N`, WP-5068).
+fn wr_no_cert(line: &str) -> &str {
+    line.rsplit_once(" cert=").map_or(line, |(head, _)| head)
 }
 
 /// The accounts of every key of `src`, labelled
@@ -36969,7 +36984,7 @@ fn wp5033_trait_reuse_matches_first_use() {
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <class T> struct CleanBox { T x; CleanBox(T); };
-template <class T> struct Unk { using tag = IC<bool, noexcept(W<T>())>; Unk(int); };
+template <class T> struct Unk { using tag = IC<bool, noexcept(W<T>())>; IC<bool, noexcept(W<T>())> f; Unk(int); };
 template <class T> struct DM { template <class U = T, bool B = noexcept(W<U>())> DM(); };
 template <class T> struct HasDM { DM<T> d; };
 template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
@@ -37028,7 +37043,7 @@ fn wp5033_operand_walk_charges_past_cap_and_explicit_specializations() {
         "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; IC<bool, noexcept(W<T>())> f; };
 template <class T> using Empty = IC<bool, __is_empty(T)>;
 template <class T> using Ctor0 = IC<bool, __is_constructible(T)>;
 template <class T> using Sz = IC<unsigned long, sizeof(T)>;
@@ -37280,7 +37295,7 @@ fn wp5033_r3_operand_walk_memo_is_order_independent() {
     let prelude = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; IC<bool, noexcept(W<T>())> f; };
 template <class T> using Empty = IC<bool, __is_empty(T)>;
 template <class T> using Empty2 = IC<bool, __is_empty(T)>;
 template <class T> struct Holder { T t; };
@@ -37358,8 +37373,8 @@ using h3 = Empty<Holder<NM>>;
 /// specialization whose partial selection has a missed attempt key charges a
 /// `DefaultArg` reader for the accepted partial and for the primary after a
 /// failed attempt, while an Alias reader carries attempt edges to the attempt
-/// keys: the accepted one (not printed by the dump, which shows delegations to
-/// failed keys only) and the failed one.
+/// keys: the accepted one and the failed one. Since WP-5068 (rule K) the Alias
+/// reader is also charged through the specialization's extent.
 #[test]
 fn wp5026_r2_var_template_partial_selection_edges_and_charges() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -37392,7 +37407,10 @@ static_assert(A<int>::value && !A<long>::value && D<int>::value && !D<long>::val
             match (key.kind, name_of(key.template)) {
                 (SubstKind::Alias, "A") => {
                     aliases += 1;
-                    assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    // WP-5068 rule K: the specialization's declaration extent
+                    // takes the uncertified selection key, and the reader
+                    // reads that extent's bit, so the alias is charged too.
+                    assert_eq!(key.unaccounted(), Some(1), "compat {compat}:\n{dump}");
                     for &d in refs.subst_delegations(id) {
                         if d.kind != SubstKind::PartialMatch {
                             continue;
@@ -37887,6 +37905,7 @@ fn wp5068_alias_accounts(dump: &str) -> std::collections::BTreeMap<String, Strin
         let Some(at) = head.find('@') else { continue };
         let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
         let Some((_, u)) = account.split_once("unaccounted=") else { continue };
+        let u = u.split_once(' ').map_or(u, |(u, _)| u);
         let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), u.to_owned());
     }
     out
@@ -38081,6 +38100,671 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
     }
 }
 
+/// The certified verdict (`cert=`) of every key of a dump, labelled by its
+/// kind, template (a member's with its class) and arguments, the location
+/// dropped (spec/ast.md §18.14.11).
+fn wp5068_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
+    wp5068_key_lines(dump)
+        .into_iter()
+        .filter_map(|(label, account)| {
+            account.rsplit_once(" cert=").map(|(_, c)| (label, c == "1"))
+        })
+        .collect()
+}
+
+/// Each key header of a dump: its label with the location dropped, and
+/// what follows `rows=`.
+fn wp5068_key_lines(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let label = match head.find('@') {
+            Some(at) => {
+                let end = head[at..]
+                    .find(|c: char| c != '@' && c != ':' && !c.is_ascii_digit())
+                    .map_or(head.len(), |i| at + i);
+                format!("{}{}", &head[..at], &head[end..])
+            }
+            None => head.to_owned(),
+        };
+        let _ = out.insert(label, account.to_owned());
+    }
+    out
+}
+
+/// WP-5068 round 4: keys of `extent-holder-totality.cpp` whose value flips
+/// with `W`'s `noexcept` (rules L, K, M, P and O): not certified in either
+/// world. `{exp}` is the world's chosen type.
+const WP5068_HOLDER_FLIP: [&str; 70] = [
+    "alias:TQ<int>::rd<char>",
+    "alias:GetMq<TQ<int>>",
+    "alias:N1::rd<char>",
+    "alias:SFq<long>::rd<char>",
+    "alias:GetMine<SFq<long>>",
+    "alias:SFr<long>::rd<char>",
+    "partial:HasQ<NZ<long>, void>",
+    "sat:HasZc<NZ<long>>",
+    "alias:GetQ<SQ<long>>",
+    "alias:SG1<long>::rd<char>",
+    "alias:SH3<long>::rd<char>",
+    "base-clause:And<SN<long>>",
+    "alias:AV<SN<long>>",
+    "alias:SA<long>::rd<char>",
+    "alias:IO<SN<long>>",
+    "default:IsOne<SN<long>>#1",
+    "alias:SX2<long>::rd<char>",
+    "default:IsOne<SN3<long>>#1",
+    "alias:PO<SN<long>>",
+    "partial:POne<SN<long>, void>",
+    "alias:CO<SN<long>>",
+    "sat:COne<SN<long>>",
+    "alias:SU11<long>::rd<char>",
+    "alias:SU9<long>::rd<char>",
+    "alias:GetMine<SU9<long>>",
+    "alias:NC::rd<char>",
+    "alias:GetMine<NC>",
+    "alias:SE1<int>::rd<char>",
+    "alias:GetMine<SE1<int>>",
+    "alias:SE2<int>::rd<char>",
+    "alias:SB2<long>::rd<char>",
+    "alias:GetMine<SB2<long>>",
+    "default:DefA<long>#1",
+    "alias:SB2b<long>::rd<char>",
+    "alias:GetMine<SB2b<long>>",
+    "default:DefB<long>#1",
+    "alias:SB3<long>::rd<char>",
+    "alias:GetMine<SB3<long>>",
+    "alias:SB4<long>::rd<char>",
+    "alias:GetMine<SB4<long>>",
+    "sat:IsM<long>",
+    "alias:SB4b<long>::rd<char>",
+    "alias:GetMine<SB4b<long>>",
+    "partial:CP<long>",
+    "alias:SB5<long>::rd<char>",
+    "alias:GetMine<SB5<long>>",
+    "partial:PM<long, void>",
+    "alias:SB6c<long>::rd<char>",
+    "alias:GetMine<SB6c<long>>",
+    "alias:RA<long>",
+    "alias:VA<long>",
+    "alias:VB<long>",
+    "alias:VC<long>",
+    "alias:NM<long>::In<int>::rd<char>",
+    "alias:GetMine<NM<long>::In<int>>",
+    "alias:LA<SL1<long>>",
+    "alias:LB<SL1<long>>",
+    "alias:LC<SL1<long>>",
+    "alias:SM1<long>::rd<char, {exp}>",
+    "alias:SM2<long *>::rd<char>",
+    "alias:SM3<int>::rd<char>",
+    "alias:SD2<long>::rd<char>",
+    "alias:GetMine<SD2<long>>",
+    "alias:GetBad<CL1<long>>",
+    "alias:GetBad<CL2<long>>",
+    "partial:N2::Pa<char, void>",
+    "alias:KAg<Agw<long>>",
+    "alias:KAg<AgM<long>>",
+    "alias:NIn<long>",
+    "alias:NOut<long>",
+];
+
+/// WP-5068 round 4: the clean twins of [`WP5068_HOLDER_FLIP`]: certified in
+/// both worlds.
+const WP5068_HOLDER_CLEAN: [&str; 70] = [
+    "alias:TQC<int>::rd<char>",
+    "alias:GetMq<TQC<int>>",
+    "alias:N1C::rd<char>",
+    "alias:SFqC<long>::rd<char>",
+    "alias:GetMine<SFqC<long>>",
+    "alias:SFrC<long>::rd<char>",
+    "alias:GetQ<SQC<long>>",
+    "alias:SG1C<long>::rd<char>",
+    "alias:SH3C<long>::rd<char>",
+    "base-clause:And<SNC<long>>",
+    "alias:AV<SNC<long>>",
+    "alias:SAC<long>::rd<char>",
+    "alias:IO<SNC<long>>",
+    "alias:SX2C<long>::rd<char>",
+    "alias:PO<SNC<long>>",
+    "alias:CO<SNC<long>>",
+    "alias:SU11C<long>::rd<char>",
+    "alias:SU9C<long>::rd<char>",
+    "alias:GetMine<SU9C<long>>",
+    "alias:NCC::rd<char>",
+    "alias:GetMine<NCC>",
+    "alias:SE1C<int>::rd<char>",
+    "alias:GetMine<SE1C<int>>",
+    "alias:SE2C<int>::rd<char>",
+    "alias:SB2C<long>::rd<char>",
+    "alias:GetMine<SB2C<long>>",
+    "alias:SB2bC<long>::rd<char>",
+    "alias:GetMine<SB2bC<long>>",
+    "alias:SB3C<long>::rd<char>",
+    "alias:GetMine<SB3C<long>>",
+    "alias:SB4C<long>::rd<char>",
+    "alias:GetMine<SB4C<long>>",
+    "alias:SB4bC<long>::rd<char>",
+    "alias:GetMine<SB4bC<long>>",
+    "alias:SB5C<long>::rd<char>",
+    "alias:GetMine<SB5C<long>>",
+    "alias:SB6cC<long>::rd<char>",
+    "alias:GetMine<SB6cC<long>>",
+    "alias:RAC<long>",
+    "alias:VAC<long>",
+    "alias:VBC<long>",
+    "alias:VCC<long>",
+    "alias:NMC<long>::In<int>::rd<char>",
+    "alias:GetMine<NMC<long>::In<int>>",
+    "alias:LA<SL1C<long>>",
+    "alias:LB<SL1C<long>>",
+    "alias:LC<SL1C<long>>",
+    "alias:SM1C<long>::rd<char, Meta>",
+    "alias:SM2C<long *>::rd<char>",
+    "alias:SM3C<int>::rd<char>",
+    "alias:SD2C<long>::rd<char>",
+    "alias:GetMine<SD2C<long>>",
+    "alias:CL1<long>::rd<char>",
+    "alias:CL1<long>::rd3<char>",
+    "alias:GetGood<CL1<long>>",
+    "alias:GetOwn<SN<long>>",
+    "alias:GetGood<CL2<long>>",
+    "alias:GetK<CL2<long>>",
+    "alias:GetF<CL2<long>>",
+    "partial:N2C::Pa<char, void>",
+    "alias:SC3aC<long>::rd<char>",
+    "alias:NA<SNC<long>>",
+    "alias:NB<SNC<long>>",
+    "alias:NE2<SNC<long>>",
+    "alias:SI1C<long>::rd<char>",
+    "alias:IA<SNC<long>>",
+    "alias:ICv<SNC<long>>",
+    "alias:G3C<char>",
+    "alias:NInC<long>",
+    "alias:NOutC<long>",
+];
+
+/// WP-5068 round 4: shapes whose reader is not on a lookup path (a
+/// conversion, `__is_base_of`/`__is_convertible`, ADL through an associated
+/// base's friend, an inherited conversion function) and a namespace-scope
+/// template's definition-time read: rule B and the namespace-scope
+/// declaration extents are later work, so these stay certified (pinned, open).
+const WP5068_HOLDER_RULE_B: [&str; 8] = [
+    "alias:SC3a<long>::rd<char>",
+    "alias:NA<SN<long>>",
+    "alias:NB<SN<long>>",
+    "alias:NE2<SN<long>>",
+    "alias:SI1<long>::rd<char>",
+    "alias:IA<SN<long>>",
+    "alias:ICv<SN<long>>",
+    "alias:G3<char>",
+];
+
+const WP5068_HOLDER_ASSERTS: &str = r#"// flip
+static_assert(__is_same(f8a::type, {exp}));
+static_assert(__is_same(f8b, {exp}));
+static_assert(__is_same(f8c::type, {exp}));
+static_assert(fqa::type::value == {e});
+static_assert(fqb::value == {e});
+static_assert(fqc::type::value == {m});
+static_assert(__is_same(g1a, {exp}));
+static_assert(__is_same(g1b::type, {exp}));
+static_assert(__is_same(h1a::type, {exp}));
+static_assert(f9ea::value == {m});
+static_assert(f9eb::type::value == {m});
+static_assert(__is_same(f9a, {exp}));
+static_assert(__is_same(f9b::type, {exp}));
+static_assert(__is_same(f9c1, {exp}));
+static_assert(f9c2::value == {m});
+static_assert(__is_same(su11::type, {exp}));
+static_assert(__is_same(su9::type, {exp}));
+static_assert(__is_same(su9b, {exp}));
+static_assert(__is_same(nc::type, {exp}));
+static_assert(__is_same(ncb, {exp}));
+static_assert(__is_same(e1a::type, {exp}));
+static_assert(__is_same(e1b, {exp}));
+static_assert(__is_same(e1c::type, {exp}));
+static_assert(__is_same(b2a::type, {exp}));
+static_assert(__is_same(b2b, {exp}));
+static_assert(__is_same(b2ba::type, DefB<long, {exp}>));
+static_assert(__is_same(b2bb, DefB<long, {exp}>));
+static_assert(__is_same(b3a::type, {exp} *));
+static_assert(__is_same(b3b, {exp} *));
+static_assert(b4a::type::value == {m});
+static_assert(b4b::value == {m});
+static_assert(__is_same(b4ba::type, {exp}));
+static_assert(__is_same(b4bb, {exp}));
+static_assert(__is_same(b5a::type, {exp}));
+static_assert(__is_same(b5b, {exp}));
+static_assert(__is_same(b6a::type, {exp}));
+static_assert(__is_same(b6b, {exp}));
+static_assert(__is_same(b6r, {exp}));
+static_assert(__is_same(v1a, {exp}));
+static_assert(__is_same(v1b, {exp}));
+static_assert(v1c::value == {m});
+static_assert(__is_same(k1a::type, {exp}));
+static_assert(__is_same(k1b, {exp}));
+static_assert(__is_same(l1a, {exp}));
+static_assert(__is_same(l1b, {exp}));
+static_assert(__is_same(l1c, {exp}));
+static_assert(__is_same(m1a::type, {exp}));
+static_assert(__is_same(m1b::type, {exp}));
+static_assert(__is_same(m1c::type, {exp}));
+static_assert(__is_same(d1a::type, {exp}));
+static_assert(__is_same(d1b, {exp}));
+static_assert(__is_same(cl1bad, {exp}));
+static_assert(__is_same(cl2bad, {exp}));
+static_assert(f9ca == {e});
+static_assert(__is_same(c3a::type, {exp}));
+static_assert(__is_same(c3na, {exp}));
+static_assert(c3nb::value == {m});
+static_assert(c3ne::value == {m});
+static_assert(__is_same(i1a::type, {exp}));
+static_assert(__is_same(i1b, {exp}));
+static_assert(__is_same(i1c, {exp}));
+static_assert(f9da::value == {e});
+static_assert(ag1::value == {m});
+static_assert(ag2::value == {m});
+// clean
+static_assert(__is_same(f8ac::type, Meta));
+static_assert(__is_same(f8bc, Meta));
+static_assert(__is_same(f8cc::type, Meta));
+static_assert(fqac::type::value == 1);
+static_assert(fqbc::value == 1);
+static_assert(fqcc::type::value == true);
+static_assert(__is_same(g1ac, Meta));
+static_assert(__is_same(g1bc::type, Meta));
+static_assert(__is_same(h1ac::type, Meta));
+static_assert(f9eac::value == true);
+static_assert(f9ebc::type::value == true);
+static_assert(__is_same(f9ac, Meta));
+static_assert(__is_same(f9bc::type, Meta));
+static_assert(__is_same(f9c1c, Meta));
+static_assert(f9c2c::value == true);
+static_assert(__is_same(su11c::type, Meta));
+static_assert(__is_same(su9c::type, Meta));
+static_assert(__is_same(su9bc, Meta));
+static_assert(__is_same(ncc::type, Meta));
+static_assert(__is_same(ncbc, Meta));
+static_assert(__is_same(e1ac::type, Meta));
+static_assert(__is_same(e1bc, Meta));
+static_assert(__is_same(e1cc::type, Meta));
+static_assert(__is_same(b2ac::type, Meta));
+static_assert(__is_same(b2bc, Meta));
+static_assert(__is_same(b2bac::type, DefBC<long, Meta>));
+static_assert(__is_same(b2bbc, DefBC<long, Meta>));
+static_assert(__is_same(b3ac::type, Meta *));
+static_assert(__is_same(b3bc, Meta *));
+static_assert(b4ac::type::value == true);
+static_assert(b4bc::value == true);
+static_assert(__is_same(b4bac::type, Meta));
+static_assert(__is_same(b4bbc, Meta));
+static_assert(__is_same(b5ac::type, Meta));
+static_assert(__is_same(b5bc, Meta));
+static_assert(__is_same(b6ac::type, Meta));
+static_assert(__is_same(b6bc, Meta));
+static_assert(__is_same(b6rc, Meta));
+static_assert(__is_same(v1ac, Meta));
+static_assert(__is_same(v1bc, Meta));
+static_assert(v1cc::value == true);
+static_assert(__is_same(k1ac::type, Meta));
+static_assert(__is_same(k1bc, Meta));
+static_assert(__is_same(l1ac, Meta));
+static_assert(__is_same(l1bc, Meta));
+static_assert(__is_same(l1cc, Meta));
+static_assert(__is_same(m1ac::type, Meta));
+static_assert(__is_same(m1bc::type, Meta));
+static_assert(__is_same(m1cc::type, Meta));
+static_assert(__is_same(d1ac::type, Meta));
+static_assert(__is_same(d1bc, Meta));
+static_assert(__is_same(cl1a::type, int));
+static_assert(__is_same(cl1b, char));
+static_assert(__is_same(cl1c::type, int));
+static_assert(__is_same(cl1d, int));
+static_assert(__is_same(cl1own, int));
+static_assert(__is_same(cl2a, int));
+static_assert(cl2b::value == 3);
+static_assert(__is_same(cl2c, int));
+static_assert(f9cac == 1);
+static_assert(__is_same(c3ac::type, Meta));
+static_assert(__is_same(c3nac, Meta));
+static_assert(c3nbc::value == true);
+static_assert(c3nec::value == true);
+static_assert(__is_same(i1ac::type, Meta));
+static_assert(__is_same(i1bc, Meta));
+static_assert(__is_same(i1cc, Meta));
+static_assert(f9dac::value == 1);
+static_assert(ag1c::value == true);
+static_assert(ag2c::value == true);
+static_assert(__is_same(n1, {exp}));
+static_assert(__is_same(n1c, Meta));
+"#;
+
+/// WP-5068 round 4 (spec/ast.md §18.14.11): holder totality. With `W`'s
+/// `noexcept` over `sizeof(int)` and over `sizeof(long)`, every shape of
+/// `extent-holder-totality.cpp` flips its value (checked by the static
+/// assertions) and is not certified in either world, including an alias
+/// whose nested alias key is charged and is reached only through its linked
+/// delegation; the clean twins keep their values and stay certified. At both
+/// compat levels, under the verifier and the read-set audit.
+#[test]
+fn wp5068_holder_totality_value_flip_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-holder-totality.cpp");
+    for compat in [19, 22] {
+        for (size, exp, e, m) in [("int", "Other", "2", "false"), ("long", "Meta", "1", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(
+                &WP5068_HOLDER_ASSERTS.replace("{exp}", exp).replace("{e}", e).replace("{m}", m),
+            );
+            let (_, dump) = key_accounts("holder_totality_flip.cpp", &twin, compat);
+            let certs = wp5068_certs(&dump);
+            let cert = |label: &str| certs.get(label).copied();
+            for label in WP5068_HOLDER_FLIP {
+                let label = label.replace("{exp}", exp);
+                assert_eq!(
+                    cert(&label),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5068_HOLDER_CLEAN.into_iter().chain(WP5068_HOLDER_RULE_B) {
+                assert_eq!(
+                    cert(label),
+                    Some(true),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            // The nested alias: its own account is zero, the charge reaches
+            // it through the linked delegation to the charged child key.
+            assert!(
+                dump.lines().any(|l| l.starts_with("keys  key=alias:NOut@")
+                    && l.contains("<long> rows=1 unaccounted=0 cert=0")),
+                "NOut<long> sizeof({size}) compat {compat}:\n{dump}"
+            );
+            assert!(
+                dump.lines().any(|l| l.starts_with("keys  key=alias:NOut@")
+                    && l.contains("<long> delegation=alias:NIn@")),
+                "NOut<long> delegation sizeof({size}) compat {compat}:\n{dump}"
+            );
+            // Open, conservative: aggregate initialization over a clean
+            // choice still charges (the aggregate rule does not tell the
+            // element's choice apart).
+            for label in ["alias:KAg<Agc<long>>", "alias:KAg<AgMc<long>>"] {
+                assert_eq!(cert(label), Some(false), "{label} sizeof({size}) compat {compat}");
+            }
+        }
+    }
+}
+
+/// WP-5068 round 4 order twins (rule O): each pair forms the same keys in
+/// two orders (a memoized result computed under the holder first, or at
+/// namespace scope first). Name, shared shape, order a, order b, asserts.
+const WP5068_ORDER_TWINS: [(&str, &str, &str, &str, &str); 6] = [
+    (
+        "sd2",
+        r#"template <class T> struct SD2 {
+  using mine = typename TrB<T>::type;
+  template <class U> using rd = Pick<sizeof(U) == 1, GetMine<SD2>, int>;
+};
+template <class T> struct SD2C {
+  using mine = typename TrBC<T>::type;
+  template <class U> using rd = Pick<sizeof(U) == 1, GetMine<SD2C>, int>;
+};
+"#,
+        r#"using d1a = SD2<long>::rd<char>;
+using d1b = GetMine<SD2<long>>;
+using d1ac = SD2C<long>::rd<char>;
+using d1bc = GetMine<SD2C<long>>;
+"#,
+        r#"using d1b = GetMine<SD2<long>>;
+using d1a = SD2<long>::rd<char>;
+using d1bc = GetMine<SD2C<long>>;
+using d1ac = SD2C<long>::rd<char>;
+"#,
+        r#"// flip
+static_assert(__is_same(d1a::type, {exp}));
+static_assert(__is_same(d1b, {exp}));
+// clean
+static_assert(__is_same(d1ac::type, Meta));
+static_assert(__is_same(d1bc, Meta));
+"#,
+    ),
+    (
+        "agw",
+        r#"struct Ag1 { int a; };
+struct Ag2 { int a, b; };
+template <class T> concept KAgg = requires { T{{1, 2}, 3}; };
+template <class T> using KAg = IC<bool, KAgg<T>>;
+template <class T> struct Agw : Pick<__is_same(typename TrB<T>::type, Meta), Ag2, Ag1>::type { int x; };
+template <class T> struct AgM { typename Pick<__is_same(typename TrB<T>::type, Meta), Ag2, Ag1>::type b; int x; };
+template <class T> struct Agc : Pick<__is_same(typename TrBC<T>::type, Meta), Ag2, Ag1>::type { int x; };
+template <class T> struct AgMc { typename Pick<__is_same(typename TrBC<T>::type, Meta), Ag2, Ag1>::type b; int x; };
+"#,
+        r#"using ag1 = KAg<Agw<long>>;
+using ag2 = KAg<AgM<long>>;
+using ag1c = KAg<Agc<long>>;
+using ag2c = KAg<AgMc<long>>;
+static_assert(KAgg<Agw<long>> || true);
+static_assert(KAgg<AgM<long>> || true);
+static_assert(KAgg<Agc<long>> || true);
+static_assert(KAgg<AgMc<long>> || true);
+"#,
+        r#"static_assert(KAgg<Agw<long>> || true);
+static_assert(KAgg<AgM<long>> || true);
+static_assert(KAgg<Agc<long>> || true);
+static_assert(KAgg<AgMc<long>> || true);
+using ag1 = KAg<Agw<long>>;
+using ag2 = KAg<AgM<long>>;
+using ag1c = KAg<Agc<long>>;
+using ag2c = KAg<AgMc<long>>;
+"#,
+        r#"// flip
+static_assert(ag1::value == {m});
+static_assert(ag2::value == {m});
+// clean
+static_assert(ag1c::value == true);
+static_assert(ag2c::value == true);
+"#,
+    ),
+    (
+        "alias",
+        r#"template <class T> struct SU9 {
+  using mine = TA<T>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+template <class T> struct SU9C {
+  using mine = TAC<T>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+"#,
+        r#"using su9 = SU9<long>::rd<char>;
+using su9b = GetMine<SU9<long>>;
+using su9c = SU9C<long>::rd<char>;
+using su9bc = GetMine<SU9C<long>>;
+using pre = TA<long>;
+using prec = TAC<long>;
+"#,
+        r#"using pre = TA<long>;
+using prec = TAC<long>;
+using su9 = SU9<long>::rd<char>;
+using su9b = GetMine<SU9<long>>;
+using su9c = SU9C<long>::rd<char>;
+using su9bc = GetMine<SU9C<long>>;
+"#,
+        r#"// flip
+static_assert(__is_same(su9::type, {exp}));
+static_assert(__is_same(su9b, {exp}));
+static_assert(__is_same(pre, {exp}));
+// clean
+static_assert(__is_same(su9c::type, Meta));
+static_assert(__is_same(su9bc, Meta));
+static_assert(__is_same(prec, Meta));
+"#,
+    ),
+    (
+        "sat",
+        r#"template <class X> concept IsM = __is_same(TA<X>, Meta);
+template <class X> concept IsMC = __is_same(TAC<X>, Meta);
+template <class T> struct SB4 {
+  using mine = IC<bool, IsM<T>>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+template <class T> struct SB4C {
+  using mine = IC<bool, IsMC<T>>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+"#,
+        r#"using b4a = SB4<long>::rd<char>;
+using b4b = GetMine<SB4<long>>;
+using b4ac = SB4C<long>::rd<char>;
+using b4bc = GetMine<SB4C<long>>;
+constexpr bool pre = IsM<long>;
+constexpr bool prec = IsMC<long>;
+"#,
+        r#"constexpr bool pre = IsM<long>;
+constexpr bool prec = IsMC<long>;
+using b4a = SB4<long>::rd<char>;
+using b4b = GetMine<SB4<long>>;
+using b4ac = SB4C<long>::rd<char>;
+using b4bc = GetMine<SB4C<long>>;
+"#,
+        r#"// flip
+static_assert(b4a::type::value == {m});
+static_assert(b4b::value == {m});
+static_assert(pre == {m});
+// clean
+static_assert(b4ac::type::value == true);
+static_assert(b4bc::value == true);
+static_assert(prec == true);
+"#,
+    ),
+    (
+        "part",
+        r#"template <class T> struct SXp {
+  using mine = IC<bool, noexcept(W<T>())>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+template <class T> struct SXpC {
+  using mine = IC<bool, noexcept(T())>;
+  template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
+};
+"#,
+        r#"using xpa = SXp<long>::rd<char>;
+using xpb = GetMine<SXp<long>>;
+using xpac = SXpC<long>::rd<char>;
+using xpbc = GetMine<SXpC<long>>;
+constexpr bool pre = noexcept(W<long>());
+"#,
+        r#"constexpr bool pre = noexcept(W<long>());
+using xpa = SXp<long>::rd<char>;
+using xpb = GetMine<SXp<long>>;
+using xpac = SXpC<long>::rd<char>;
+using xpbc = GetMine<SXpC<long>>;
+"#,
+        r#"// flip
+static_assert(xpa::type::value == {m});
+static_assert(xpb::value == {m});
+static_assert(pre == {m});
+// clean
+static_assert(xpac::type::value == true);
+static_assert(xpbc::value == true);
+"#,
+    ),
+    (
+        "cls",
+        r#"template <class T> struct SNk : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type { using own = int; };
+template <class T> struct SNkC : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type { using own = int; };
+"#,
+        r#"using ka = MemT<SNk<long>>;
+using kac = MemT<SNkC<long>>;
+using pre = SNk<long>::own;
+using prec = SNkC<long>::own;
+"#,
+        r#"using pre = SNk<long>::own;
+using prec = SNkC<long>::own;
+using ka = MemT<SNk<long>>;
+using kac = MemT<SNkC<long>>;
+"#,
+        r#"// flip
+static_assert(__is_same(ka, {exp}));
+// clean
+static_assert(__is_same(kac, Meta));
+static_assert(__is_same(pre, int) && __is_same(prec, int));
+"#,
+    ),
+];
+
+/// WP-5068 round 4 (spec/ast.md §18.14.11, rule O): a holder's account is
+/// a function of what it consumed, not of what the unit computed before.
+/// Every order twin gives every key the same account and verdict in both
+/// orders, in both worlds, at both compat levels; the flipping keys are not
+/// certified in either order. One documented exception: in `sd2` order b
+/// the clean helper's member alias is charged through a pending edge to
+/// the enclosing, still open key (a cycle; conservative).
+#[test]
+fn wp5068_holder_totality_order_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-holder-totality.cpp");
+    let prelude = &src[..src.find("// 1. Rule L").expect("prelude marker")];
+    let common = "template <class T> using TA = typename TrB<T>::type;\n\
+                  template <class T> using TAC = typename TrBC<T>::type;\n\
+                  template <class X> using GetMine = typename X::mine;\n";
+    let flips: [(&str, &[&str]); 6] = [
+        ("sd2", &["alias:GetMine<SD2<long>>", "alias:SD2<long>::rd<char>"]),
+        ("agw", &["alias:KAg<Agw<long>>", "alias:KAg<AgM<long>>", "base-clause:Agw<long>"]),
+        ("alias", &["alias:GetMine<SU9<long>>", "alias:SU9<long>::rd<char>", "alias:TA<long>"]),
+        ("sat", &["alias:GetMine<SB4<long>>", "alias:SB4<long>::rd<char>", "sat:IsM<long>"]),
+        ("part", &["alias:GetMine<SXp<long>>", "alias:SXp<long>::rd<char>"]),
+        ("cls", &["alias:MemT<SNk<long>>", "base-clause:SNk<long>"]),
+    ];
+    let cleans: [(&str, &[&str]); 6] = [
+        ("sd2", &["alias:GetMine<SD2C<long>>"]),
+        ("agw", &["base-clause:Agc<long>"]),
+        ("alias", &["alias:GetMine<SU9C<long>>", "alias:SU9C<long>::rd<char>", "alias:TAC<long>"]),
+        ("sat", &["alias:GetMine<SB4C<long>>", "alias:SB4C<long>::rd<char>", "sat:IsMC<long>"]),
+        // A `noexcept` operand in a member typedef has no proof grammar:
+        // the clean twin of `part` is charged in both orders (round 3 too).
+        ("part", &[]),
+        ("cls", &["alias:MemT<SNkC<long>>", "base-clause:SNkC<long>"]),
+    ];
+    for (name, shape, a, b, asserts) in WP5068_ORDER_TWINS {
+        let flip = flips.iter().find(|f| f.0 == name).expect("flip list").1;
+        let clean = cleans.iter().find(|f| f.0 == name).expect("clean list").1;
+        for compat in [19, 22] {
+            for (size, exp, e, m) in [("int", "Other", "2", "false"), ("long", "Meta", "1", "true")]
+            {
+                let unit = |order: &str| {
+                    let mut t = format!("{prelude}{common}{shape}{order}").replace(
+                        "sizeof(T) == sizeof(int)",
+                        &format!("sizeof(T) == sizeof({size})"),
+                    );
+                    t.push_str(&asserts.replace("{exp}", exp).replace("{e}", e).replace("{m}", m));
+                    t
+                };
+                let (_, dump_a) = key_accounts("order_a.cpp", &unit(a), compat);
+                let (_, dump_b) = key_accounts("order_b.cpp", &unit(b), compat);
+                let (la, mut lb) = (wp5068_key_lines(&dump_a), wp5068_key_lines(&dump_b));
+                if name == "sd2" {
+                    let key = "alias:SD2C<long>::rd<char>";
+                    assert_eq!(la[key], "0 unaccounted=0 cert=1", "sd2 a {size} compat {compat}");
+                    assert_eq!(lb[key], "0 unaccounted=1 cert=0", "sd2 b {size} compat {compat}");
+                    let _ = lb.insert(key.to_owned(), la[key].clone());
+                }
+                assert_eq!(la, lb, "{name} sizeof({size}) compat {compat}:\n{dump_a}\n{dump_b}");
+                let (ca, cb) = (wp5068_certs(&dump_a), wp5068_certs(&dump_b));
+                for label in flip {
+                    assert_eq!(ca.get(*label), Some(&false), "{name} a {label} {size} {compat}");
+                    assert_eq!(cb.get(*label), Some(&false), "{name} b {label} {size} {compat}");
+                }
+                for label in clean {
+                    assert_eq!(ca.get(*label), Some(&true), "{name} a {label} {size} {compat}");
+                    assert_eq!(cb.get(*label), Some(&true), "{name} b {label} {size} {compat}");
+                }
+            }
+        }
+    }
+}
+
 /// WP-5055 r3 F6: the extent re-opened for a placeholder member's body is
 /// ended whatever the body does: a deduction that fails (recursion, an
 /// undeclared name, a braced list, conflicting returns), a body cut short,
@@ -38149,7 +38833,7 @@ using u6 = Ctor<T6, Src2>;
                         l.starts_with("keys  key=alias:Ctor@")
                             && l.contains(&format!("{ty}, Src2> rows="))
                     })
-                    .and_then(|l| l.rsplit_once(" unaccounted="))
+                    .and_then(|l| wr_no_cert(l).rsplit_once(" unaccounted="))
                     .map(|(_, a)| a.to_owned())
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{body:?} {compat}:\n{dump}");
@@ -38222,7 +38906,7 @@ using u6 = Ctor<T6, Src2>;
                         l.starts_with("keys  key=alias:Ctor@")
                             && l.contains(&format!("{ty}, Src2> rows="))
                     })
-                    .and_then(|l| l.rsplit_once(" unaccounted="))
+                    .and_then(|l| wr_no_cert(l).rsplit_once(" unaccounted="))
                     .map(|(_, a)| a.to_owned())
             };
             assert_eq!(account("T6").as_deref(), Some("1"), "{close:?} {clang_compat}:\n{dump}");
