@@ -13485,9 +13485,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   expression names neither class. The other declaration parts whose non-dependent parts are resolved
   once where they are written run under the same read scope (WP-5078): a templated function's body
   (its ctor-initializers included), a default argument, a default member initializer, an
-  enumerator's value and an exception specification (a function's, inline or replayed after its
-  class). When the scope misses it marks the part's owner: the parameter, the field or the
-  enumerator enters `extent_miss`; the function's first declaration enters `body_miss` (its body;
+  enumerator's value, an exception specification (a function's, inline or replayed after its
+  class), and the attributes of a class-head or enum-head, before or after its body (`alignas`,
+  whose type-id operand is a layout read as `alignof`'s, and GNU `aligned`: the head's tag is not
+  declared yet when they are parsed). When the scope misses it marks the part's owner: the
+  parameter, the field, the enumerator, or the class or enumeration whose head it is enters
+  `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
   constructor template whose body missed does not charge a constructor choice that only considers
   it) or `exc_spec_miss` (an exception specification). PCH snapshots and module images carry
@@ -13498,9 +13501,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   the default member initializer check, `enum_part_is_proved` and the enumerator initializer check
   (an enumerator reads every enumerator before it, so one counting up from a missed value is not
   proved, a sibling before it or in another enumeration is), `exception_spec_is_proved` and
-  `exc_spec_is_fixed`; `type_has_fixed_layout` fails for an enumeration whose values read a missed
-  class (its underlying type follows them) as it does for a class whose array bound or bit-field
-  width did (link completion already enters such a class). A missed part charges every key that
+  `exc_spec_is_fixed`; `type_has_fixed_layout` fails for an enumeration without a fixed underlying
+  type whose values read a missed class (its underlying type, and so its size, follows them; a
+  fixed one does not, though a read of the values still charges), for a class or enumeration whose
+  head's requested alignment did, and for a class whose array bound or bit-field width did (link
+  completion already enters such a class). A missed part charges every key that
   reaches it, whichever reached it first; a read that does not reach it (the body's declared return
   type, a default argument or member initializer that is replaced, another member) stays complete.
   Not covered (known gap): the body of a non-template constexpr function or constructor, which its
