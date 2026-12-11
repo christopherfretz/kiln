@@ -1,0 +1,144 @@
+diff --git a/crates/kiln_ast/src/written_refs.rs b/crates/kiln_ast/src/written_refs.rs
+index 80fb71213..64f170d3f 100644
+--- a/crates/kiln_ast/src/written_refs.rs
++++ b/crates/kiln_ast/src/written_refs.rs
+@@ -33,6 +33,7 @@ mod ns_layout;
+ mod search;
+ #[path = "written_refs_subst.rs"]
+ mod subst;
++pub use subst::PROTO5107_CAUSES;
+ pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+ pub use marks::{
+     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
+diff --git a/crates/kiln_ast/src/written_refs_subst.rs b/crates/kiln_ast/src/written_refs_subst.rs
+index c81b4ff49..bf63fe701 100644
+--- a/crates/kiln_ast/src/written_refs_subst.rs
++++ b/crates/kiln_ast/src/written_refs_subst.rs
+@@ -2650,6 +2650,29 @@ impl WrittenRefs {
+             out.push_str(&l);
+             out.push_str(&body);
+         }
++        // Prototype (WP-5107 measurements only): why rule K charged an extent.
++        if let Ok(causes) = PROTO5107_CAUSES.lock() {
++            let mut lines: Vec<String> = Vec::new();
++            for &(entity, how, (kind, template, args, extra)) in causes.iter() {
++                let mut l = String::from("cause  entity=");
++                Self::write_spec_decl(entity, ast, canon, pos, &mut l);
++                let _ = write!(l, " how={how} child=");
++                match self.subst_key_of(kind, template, args, extra) {
++                    Some(k) => l.push_str(&headers[k.index()]),
++                    None => {
++                        l.push_str("uncommitted:");
++                        Self::write_key_identity((kind, template, args, extra), ast, canon, pos, &mut l);
++                    }
++                }
++                lines.push(l);
++            }
++            lines.sort();
++            lines.dedup();
++            for l in lines {
++                out.push_str(&l);
++                out.push('\n');
++            }
++        }
+     }
+ 
+     /// The attempt lines of key `id` (§18.14.12): its failure point, the
+@@ -4709,3 +4732,9 @@ mod tests {
+         assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(0));
+     }
+ }
++
++/// Prototype (WP-5107 measurements only): `(entity, how, child identity)`
++/// per rule-K charge of an extent; `how` 0 = at the child's commit or reuse,
++/// 1 = a pending edge resolved at the extent's end.
++pub static PROTO5107_CAUSES: std::sync::Mutex<Vec<(DeclId, u8, (SubstKind, DeclId, ArgListId, u32))>> =
++    std::sync::Mutex::new(Vec::new());
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 6ea63fb5b..e3bdc3d81 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -2657,6 +2657,9 @@ impl Sema<'_, '_> {
+     /// unreached children reach once, together
+     /// ([`WrittenRefs::subst_closures_charged`]).
+     fn delegate_charged_placed_children(&self, id: KeyScopeId, s: &mut KeyScope) {
++        if proto5107().no_placed {
++            return;
++        }
+         if s.mode != KeyMode::Record
+             || (s.attempt_keys.is_empty() && s.sfinae_attempt_keys.is_empty())
+         {
+@@ -2732,6 +2735,9 @@ impl Sema<'_, '_> {
+         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+             return;
+         }
++        if proto5107().no_conserve {
++            return;
++        }
+         let target = self.charge_target();
+         if target.holder != ExtentHolder::Extent || target.suppressed {
+             return;
+@@ -2759,6 +2765,12 @@ impl Sema<'_, '_> {
+             }
+             return;
+         }
++        if proto5107().causes
++            && let Ok(mut c) = kiln_ast::written_refs::PROTO5107_CAUSES.lock()
++        {
++            let entity = self.key_scopes.extents[target.index].entity;
++            c.push((entity, 0, (identity.kind, identity.template, identity.args, identity.extra)));
++        }
+         let counted =
+             self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+         self.apply_extent_charge(target, counted, None, ExtentChargeEvent::ChildKey);
+@@ -2781,6 +2793,18 @@ impl Sema<'_, '_> {
+                 Some(k) => self.key_certified(k),
+                 None => self.delegation_trivial(d),
+             });
++        if !certified && proto5107().causes {
++            let entity = self.key_scopes.extents[self.key_scopes.extents.len() - 1].entity;
++            for &d in &pending {
++                let bad = match self.ast.written_refs.subst_delegation_key(d) {
++                    Some(k) => !self.key_certified(k),
++                    None => !self.delegation_trivial(d),
++                };
++                if bad && let Ok(mut c) = kiln_ast::written_refs::PROTO5107_CAUSES.lock() {
++                    c.push((entity, 1, (d.kind, d.template, d.args, d.extra)));
++                }
++            }
++        }
+         if !certified {
+             let index = self.key_scopes.extents.len() - 1;
+             let target = ChargeTarget {
+@@ -4422,6 +4446,9 @@ impl Sema<'_, '_> {
+         misses: bool,
+         key: Option<SubstKeyId>,
+     ) {
++        if proto5107().no_handoff {
++            return;
++        }
+         for d in delegations {
+             self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+         }
+@@ -21543,3 +21570,21 @@ mod tests {
+         });
+     }
+ }
++
++/// Prototype ablation switches (WP-5107 measurements only; not for landing).
++pub(crate) struct Proto5107 {
++    pub(crate) no_placed: bool,
++    pub(crate) no_conserve: bool,
++    pub(crate) no_handoff: bool,
++    pub(crate) causes: bool,
++}
++
++pub(crate) fn proto5107() -> &'static Proto5107 {
++    static P: std::sync::OnceLock<Proto5107> = std::sync::OnceLock::new();
++    P.get_or_init(|| Proto5107 {
++        no_placed: std::env::var_os("KILN_PROTO_5107_NO_PLACED").is_some(),
++        no_conserve: std::env::var_os("KILN_PROTO_5107_NO_CONSERVE").is_some(),
++        no_handoff: std::env::var_os("KILN_PROTO_5107_NO_HANDOFF").is_some(),
++        causes: std::env::var_os("KILN_PROTO_5107_CAUSES").is_some(),
++    })
++}
