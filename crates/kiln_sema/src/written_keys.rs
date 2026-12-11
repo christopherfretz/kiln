@@ -2385,9 +2385,8 @@ impl Sema<'_, '_> {
             attempt_keys,
             sfinae_attempt_keys,
         );
-        let shadow = s.shadow_failed
-            || s.shadow_dependent
-            || self.key_scopes.shadow_alias_replays != 0;
+        let shadow =
+            s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
         let x4_charge = s.mode == KeyMode::Record
             && !s.shadow_failed
             && !s.shadow_dependent
@@ -2402,7 +2401,8 @@ impl Sema<'_, '_> {
         {
             self.note_selection_attempt_key(k);
         }
-        let identity = SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        let identity =
+            SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
         self.recycle_key_scope(s);
         if x4_charge {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
@@ -2436,8 +2436,7 @@ impl Sema<'_, '_> {
             return;
         }
         if identity.kind == SubstKind::BaseClause
-            && self.base_clause_key_identity(ext.entity)
-                == Some((identity.template, identity.args))
+            && self.base_clause_key_identity(ext.entity) == Some((identity.template, identity.args))
         {
             return;
         }
@@ -2472,10 +2471,11 @@ impl Sema<'_, '_> {
         if ext.missed {
             return;
         }
-        let certified = pending.iter().all(|&d| match self.ast.written_refs.subst_delegation_key(d) {
-            Some(k) => self.key_certified(k),
-            None => self.delegation_trivial(d),
-        });
+        let certified =
+            pending.iter().all(|&d| match self.ast.written_refs.subst_delegation_key(d) {
+                Some(k) => self.key_certified(k),
+                None => self.delegation_trivial(d),
+            });
         if !certified {
             let index = self.key_scopes.extents.len() - 1;
             let target = ChargeTarget {
@@ -4107,8 +4107,12 @@ impl Sema<'_, '_> {
             && self.key_scopes.shadow_alias_replays == 0
         {
             let c = self.ast.written_refs.subst_key(k);
-            let identity =
-                SubstDelegation { kind: c.kind, template: c.template, args: c.args, extra: c.extra };
+            let identity = SubstDelegation {
+                kind: c.kind,
+                template: c.template,
+                args: c.args,
+                extra: c.extra,
+            };
             self.conserve_child_key(Some(k), identity);
         }
         key
@@ -5740,7 +5744,8 @@ impl Sema<'_, '_> {
     /// trivial ([`WrittenRefs::is_delegation_trivial`]) and reads no
     /// pattern whose bit is set (rule P): a set bit makes the key open.
     pub(crate) fn delegation_trivial(&self, d: SubstDelegation) -> bool {
-        !self.pattern_bit_set(d.template) && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
+        !self.pattern_bit_set(d.template)
+            && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
     }
 
     /// Opens the per-member extent of pattern member `m` while class
@@ -5880,8 +5885,10 @@ impl Sema<'_, '_> {
         }
         let target = self.charge_target();
         let ks = &self.key_scopes;
-        if !matches!(target.holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
-        {
+        if !matches!(
+            target.holder,
+            ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
+        ) {
             return;
         }
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
@@ -5971,18 +5978,18 @@ impl Sema<'_, '_> {
     fn apply_base_choice_read(&mut self, r: BaseChoiceRead) {
         let ks = &self.key_scopes;
         let fresh = match r.target.holder {
-                ExtentHolder::Key(id) => {
-                    ks.scopes.get(id.0 as usize).is_some_and(|s| s.serial == r.target.serial)
-                }
-                ExtentHolder::Extent => {
-                    ks.extents.get(r.target.index).is_some_and(|e| e.serial == r.target.serial)
-                }
-                ExtentHolder::Attempt => ks
-                    .deduced_default_attempts
-                    .get(r.target.index)
-                    .is_some_and(|a| a.serial == r.target.serial),
-                _ => true,
-            };
+            ExtentHolder::Key(id) => {
+                ks.scopes.get(id.0 as usize).is_some_and(|s| s.serial == r.target.serial)
+            }
+            ExtentHolder::Extent => {
+                ks.extents.get(r.target.index).is_some_and(|e| e.serial == r.target.serial)
+            }
+            ExtentHolder::Attempt => ks
+                .deduced_default_attempts
+                .get(r.target.index)
+                .is_some_and(|a| a.serial == r.target.serial),
+            _ => true,
+        };
         debug_assert!(fresh, "a base-choice read outlived its holder");
         if !fresh {
             return;
@@ -6025,13 +6032,16 @@ impl Sema<'_, '_> {
             return;
         }
         let missed = |d: DeclId| self.member_bit_set(d);
-        let Some(&hit) = decls.iter().chain(found).find(|&&d| self.member_bit_reader(d) && missed(d))
+        let Some(&hit) =
+            decls.iter().chain(found).find(|&&d| self.member_bit_reader(d) && missed(d))
         else {
             return;
         };
         let target = self.charge_target();
-        if !matches!(target.holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
-        {
+        if !matches!(
+            target.holder,
+            ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
+        ) {
             return;
         }
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;

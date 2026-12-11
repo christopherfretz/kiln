@@ -653,9 +653,7 @@ impl Sema<'_, '_> {
         });
         let has_alias_key =
             deleg.is_some_and(|d| self.ast.written_refs.subst_delegation_key(d).is_some());
-        let need_alias_key = deleg.is_some_and(|d| {
-            !has_alias_key && !self.delegation_trivial(d)
-        });
+        let need_alias_key = deleg.is_some_and(|d| !has_alias_key && !self.delegation_trivial(d));
         // Verify a repeated key with a fresh substitution instead of replaying
         // the cached result and its first run's lookup facts.
         let shadow =
