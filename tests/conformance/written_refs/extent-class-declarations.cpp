@@ -242,8 +242,9 @@ struct DLm {
   }
 };
 using cq14 = Ret<DLm>;
-// Known gaps (`unaccounted=0` while the value flips): an out-of-line
-// placeholder member and a namespace-scope alias template (namespace scope).
+// Known gap (`unaccounted=0` while the value flips): an out-of-line
+// placeholder member (namespace scope). A namespace-scope alias template's
+// declaration is its pattern's, as its head is: charged (WP-5068).
 struct DS { auto f() const; };
 auto DS::f() const { return TrB<long>::type{}; }
 using gq1 = Ret<DS>;

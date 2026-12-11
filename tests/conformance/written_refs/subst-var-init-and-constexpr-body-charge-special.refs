@@ -327,87 +327,87 @@
 187:34-187:39  expr  'value' -> IC<bool, true>::value@13:22 q=187:15 in=static_assert@187:1
 188:16-188:28  nns  'use_del_impl' -> use_del_impl@186:8 in=static_assert@188:1
 188:36-188:41  expr  'value' -> IC<bool, false>::value@13:22 q=188:16 in=static_assert@188:1
-keys  key=base-clause:use_assign@160:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_assign@160:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_assign@160:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_assign@160:8<int> root[0]=IC<bool, nt_assign<int>()>
 keys  key=base-clause:use_assign@160:8<int> unaccounted-misses=1
-keys  key=base-clause:use_del_impl@186:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_del_impl@186:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_del_impl@186:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_del_impl@186:8<int> root[0]=IC<bool, nt_del_impl<int>()>
 keys  key=base-clause:use_del_impl@186:8<int> unaccounted-misses=1
-keys  key=base-clause:use_del_impl@186:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_del_impl@186:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_del_impl@186:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_del_impl@186:8<long> root[0]=IC<bool, nt_del_impl<long>()>
 keys  key=base-clause:use_del_impl@186:8<long> unaccounted-misses=1
-keys  key=base-clause:use_del_user@173:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_del_user@173:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_del_user@173:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_del_user@173:8<int> root[0]=IC<bool, nt_del_user<int>()>
 keys  key=base-clause:use_del_user@173:8<int> unaccounted-misses=1
-keys  key=base-clause:use_del_user@173:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_del_user@173:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_del_user@173:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_del_user@173:8<long> root[0]=IC<bool, nt_del_user<long>()>
 keys  key=base-clause:use_del_user@173:8<long> unaccounted-misses=1
-keys  key=base-clause:use_dtor@99:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_dtor@99:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_dtor@99:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_dtor@99:8<int> root[0]=IC<bool, nt_dtor<int>()>
 keys  key=base-clause:use_dtor@99:8<int> unaccounted-misses=1
-keys  key=base-clause:use_dtor@99:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_dtor@99:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_dtor@99:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_dtor@99:8<long> root[0]=IC<bool, nt_dtor<long>()>
 keys  key=base-clause:use_dtor@99:8<long> unaccounted-misses=1
-keys  key=base-clause:use_fwd@141:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_fwd@141:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_fwd@141:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_fwd@141:8<int> root[0]=IC<bool, nt_fwd<int>()>
 keys  key=base-clause:use_fwd@141:8<int> unaccounted-misses=1
-keys  key=base-clause:use_fwd@141:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_fwd@141:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_fwd@141:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_fwd@141:8<long> root[0]=IC<bool, nt_fwd<long>()>
 keys  key=base-clause:use_fwd@141:8<long> unaccounted-misses=1
-keys  key=base-clause:use_mem_fn@53:8<NtFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_fn@53:8<NtFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_fn@53:8<NtFn> place=unplaced reason=class-definition
 keys  key=base-clause:use_mem_fn@53:8<NtFn> root[0]=IC<bool, Outer<NtFn>::fn<int>()>
 keys  key=base-clause:use_mem_fn@53:8<NtFn> unaccounted-misses=1
-keys  key=base-clause:use_mem_fn@53:8<ThrowFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_fn@53:8<ThrowFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> place=unplaced reason=class-definition
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::fn<int>()>
 keys  key=base-clause:use_mem_fn@53:8<ThrowFn> unaccounted-misses=1
-keys  key=base-clause:use_mem_var@55:8<NtFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_var@55:8<NtFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_var@55:8<NtFn> place=unplaced reason=class-definition
 keys  key=base-clause:use_mem_var@55:8<NtFn> root[0]=IC<bool, Outer<NtFn>::var>
 keys  key=base-clause:use_mem_var@55:8<NtFn> unaccounted-misses=1
-keys  key=base-clause:use_mem_var@55:8<ThrowFn> rows=1 unaccounted=1
+keys  key=base-clause:use_mem_var@55:8<ThrowFn> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> place=unplaced reason=class-definition
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::var>
 keys  key=base-clause:use_mem_var@55:8<ThrowFn> unaccounted-misses=1
-keys  key=base-clause:use_move@81:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_move@81:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_move@81:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_move@81:8<int> root[0]=IC<bool, nt_move<int>()>
 keys  key=base-clause:use_move@81:8<int> unaccounted-misses=1
-keys  key=base-clause:use_move@81:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_move@81:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_move@81:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_move@81:8<long> root[0]=IC<bool, nt_move<long>()>
 keys  key=base-clause:use_move@81:8<long> unaccounted-misses=1
-keys  key=base-clause:use_nested_f@51:8<NtFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_f@51:8<NtFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_f@51:8<NtFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<NtFn> unaccounted-misses=1
-keys  key=base-clause:use_nested_f@51:8<ThrowFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> unaccounted-misses=1
-keys  key=base-clause:use_nested_v@49:8<NtFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_v@49:8<NtFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_v@49:8<NtFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<NtFn> unaccounted-misses=1
-keys  key=base-clause:use_nested_v@49:8<ThrowFn> rows=2 unaccounted=1
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> rows=2 unaccounted=1 cert=0
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> unaccounted-misses=1
-keys  key=base-clause:use_tmpl_def@119:8<int> rows=1 unaccounted=1
+keys  key=base-clause:use_tmpl_def@119:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_tmpl_def@119:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:use_tmpl_def@119:8<int> root[0]=IC<bool, nt_tmpl_def<int>()>
 keys  key=base-clause:use_tmpl_def@119:8<int> unaccounted-misses=1
-keys  key=base-clause:use_tmpl_def@119:8<long> rows=1 unaccounted=1
+keys  key=base-clause:use_tmpl_def@119:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:use_tmpl_def@119:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:use_tmpl_def@119:8<long> root[0]=IC<bool, nt_tmpl_def<long>()>
 keys  key=base-clause:use_tmpl_def@119:8<long> unaccounted-misses=1

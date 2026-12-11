@@ -25,6 +25,8 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_made_by.rs"]
+mod made_by;
 #[path = "written_refs_marks.rs"]
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
@@ -34,6 +36,7 @@ mod search;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
@@ -1815,6 +1818,10 @@ struct SubstTable {
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
+    /// Bumped whenever a committed key's account grows or a key gains an
+    /// attempt edge: a memo of certification verdicts
+    /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
+    account_epoch: u32,
     /// The committed keys, in commit order; each names a run of `rows`.
     keys: Vec<SubstKey>,
     /// The keyed rows, one contiguous run per key.
@@ -1895,6 +1902,23 @@ struct SubstTable {
     attempt_limit_override: Option<u32>,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
+    /// Keys with a numeric account currently charged `+1` per waiting edge for
+    /// an unlinked delegation target (transient, rebuilt after a restore). When
+    /// the target identity is later committed with a numeric account, each
+    /// waiting caller key's `unaccounted` decrements by 1.
+    unlinked_waiters: FxHashMap<SubstIdentity, Vec<SubstKeyId>>,
+    /// The `Deduction` step identities some attempt substituted without
+    /// failure (§18.14.12, WP-5001), as delegation records. A committed
+    /// attempt key one of them contradicts is `diverged`, whichever ran
+    /// first. Carried in snapshots and declaration images; never dumped.
+    /// A `Deduce`-step pass carries the [`DeduceRegions`] it substituted,
+    /// any other step [`DeduceRegions::NONE`].
+    deduction_passed: FxHashSet<SubstDelegation>,
+    /// The [`DeduceRegion`]s a committed `Failed` `Deduction` key at the
+    /// `Deduce` step failed in, its identity tagged with each (§18.14.12,
+    /// WP-5001): a pass contradicts the key when its regions contain one
+    /// of them. Carried with the passes.
+    deduction_failed_regions: FxHashSet<SubstDelegation>,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -1923,6 +1947,12 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// The makers of each template-keyed ordinary row: the committed keys
+    /// whose run recorded it (§18.14.12, WP-5087). Empty when keys are off.
+    spec_made_by: FxHashMap<SpecRefId, made_by::MadeBy>,
+    /// The makers of each token-less row held by a template (§18.15,
+    /// WP-5087). Empty when keys are off.
+    token_less_made_by: FxHashMap<TokenLessId, made_by::MadeBy>,
     /// The attempt events an instantiation keeps as an insertion-ordered set,
     /// by instantiated entity (first declaration) and the point a reuse
     /// reaches them (§18.9.3, WP-4987, WP-4999). Empty when keys are off.
@@ -2436,11 +2466,15 @@ pub enum PlaceIncomplete {
     /// definition is replayed (a base clause or a member declaration), where
     /// no row owns it (WP-4981).
     ClassDefinition = 8,
+    /// A carried key whose enclosing attempt (`SelectionPlace::Subst`) was
+    /// left out of a module image or did not import: its chain of places
+    /// is cut, so it proves nothing (§18.14.12, WP-5087).
+    ParentOmitted = 9,
 }
 
 impl PlaceIncomplete {
     /// All variants in severity order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2450,6 +2484,7 @@ impl PlaceIncomplete {
         Self::ConstEval,
         Self::DeductionGuide,
         Self::ClassDefinition,
+        Self::ParentOmitted,
     ];
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
@@ -2465,6 +2500,7 @@ impl PlaceIncomplete {
             6 => Some(Self::ConstEval),
             7 => Some(Self::DeductionGuide),
             8 => Some(Self::ClassDefinition),
+            9 => Some(Self::ParentOmitted),
             _ => None,
         }
     }
@@ -2514,6 +2550,7 @@ impl PlaceIncomplete {
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
             Self::ClassDefinition => Some("class-definition"),
+            Self::ParentOmitted => Some("parent-omitted"),
         }
     }
 }
@@ -2627,7 +2664,7 @@ impl SubstKind {
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
 /// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
-/// matching design §4 letters `(a)`..`(h)`.
+/// matching design §4 letters `(a)`..`(h)`, and `(i)`, `(j)` (WP-5068).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum ExtentChargeEvent {
@@ -2647,11 +2684,15 @@ pub enum ExtentChargeEvent {
     ExtentSummary = 6,
     /// `(h)` charging child key scope closed without a committed key after a charge (X4).
     UncommittedScope = 7,
+    /// `(i)` child key committed or reused under an extent, not certified (rule K).
+    ChildKey = 8,
+    /// `(j)` class member lookup that found a member whose own bit is set (rule M).
+    MemberBit = 9,
 }
 
 impl ExtentChargeEvent {
-    /// All events in letter order `a`..`h`.
-    pub const ALL: [Self; 8] = [
+    /// All events in letter order `a`..`j`.
+    pub const ALL: [Self; 10] = [
         Self::Unevaluated,
         Self::VarInit,
         Self::FunctionBody,
@@ -2660,9 +2701,11 @@ impl ExtentChargeEvent {
         Self::NodeKind,
         Self::ExtentSummary,
         Self::UncommittedScope,
+        Self::ChildKey,
+        Self::MemberBit,
     ];
 
-    /// Single-letter census label (`a`..`h`).
+    /// Single-letter census label (`a`..`j`).
     #[must_use]
     pub const fn letter(self) -> char {
         match self {
@@ -2674,6 +2717,8 @@ impl ExtentChargeEvent {
             Self::NodeKind => 'f',
             Self::ExtentSummary => 'g',
             Self::UncommittedScope => 'h',
+            Self::ChildKey => 'i',
+            Self::MemberBit => 'j',
         }
     }
 }
@@ -2820,6 +2865,144 @@ impl DeductionExtra {
             return None;
         }
         Some(Self { step, explicit_count: (extra >> 16) as u8, index })
+    }
+}
+
+/// Where a function template deduction's `Deduce`-step substitution of
+/// the explicit arguments into P failed (§18.14.12, WP-5001), found from
+/// the failing point itself (the part of the function type the
+/// substitution was in, and the region span of the failure's entry), not
+/// from what the attempt substituted. Tagged onto a failed key's identity
+/// in `extra`'s top four bits ([`Self::tag`]). A pass contradicts the
+/// failure when its [`DeduceRegions`] contain the region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DeduceRegion {
+    /// Not inside the function type (the associated constraints), or not
+    /// known: every `Deduce`-step pass contradicts it.
+    Neutral = 0,
+    /// A parameter type.
+    Params = 1,
+    /// A return type written before the declarator-id.
+    LeadingReturn = 2,
+    /// A trailing return type.
+    TrailingReturn = 3,
+    /// The exception specification.
+    ExceptionSpec = 4,
+}
+
+/// The `extra` bits a [`DeduceRegion`] or [`DeduceRegions`] tag uses.
+const DEDUCE_TAG_SHIFT: u32 = 28;
+
+impl DeduceRegion {
+    /// Every region, `Neutral` first.
+    pub const ALL: [Self; 5] = [
+        Self::Neutral,
+        Self::Params,
+        Self::LeadingReturn,
+        Self::TrailingReturn,
+        Self::ExceptionSpec,
+    ];
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this region.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self as u32) << DEDUCE_TAG_SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// region (`None` for a tag that names none).
+    pub const fn split(extra: u32) -> (u32, Option<Self>) {
+        let region = match extra >> DEDUCE_TAG_SHIFT {
+            0 => Some(Self::Neutral),
+            1 => Some(Self::Params),
+            2 => Some(Self::LeadingReturn),
+            3 => Some(Self::TrailingReturn),
+            4 => Some(Self::ExceptionSpec),
+            _ => None,
+        };
+        (extra & !(0xF << DEDUCE_TAG_SHIFT), region)
+    }
+
+    /// The valid [`DeductionExtra`] of a failed key's region record: a
+    /// `Deduce`-step identity tagged with a region.
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, region) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        (region.is_some() && d.step == DeductionStep::Deduce).then_some(d)
+    }
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Params => 1,
+            Self::LeadingReturn => 2,
+            Self::TrailingReturn => 4,
+            Self::ExceptionSpec => 8,
+        }
+    }
+}
+
+/// The regions of the function type a `Deduce`-step substitution of the
+/// explicit arguments into P covered (§18.14.12, WP-5001), tagged onto a
+/// passed step's identity in `extra`'s top four bits ([`Self::tag`]): a
+/// call or a conversion substitutes the parameter types and a leading
+/// return type ([`Self::CALL`]), and the trailing return type when it
+/// checks it, a declaration the whole type but its exception
+/// specification ([`Self::WHOLE_NO_EXC`]), a target type or a template-id
+/// without a call the whole type ([`Self::WHOLE`]). Every other step's
+/// pass carries [`Self::NONE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeduceRegions(u8);
+
+impl DeduceRegions {
+    /// Not a `Deduce`-step pass.
+    pub const NONE: Self = Self(0);
+    /// The parameter types and a leading return type.
+    pub const CALL: Self = Self(1 | 2);
+    /// The whole function type but its exception specification.
+    pub const WHOLE_NO_EXC: Self = Self(1 | 2 | 4);
+    /// The whole function type.
+    pub const WHOLE: Self = Self(1 | 2 | 4 | 8);
+    /// The sets a `Deduce`-step pass carries.
+    pub const PASSES: [Self; 3] = [Self::CALL, Self::WHOLE_NO_EXC, Self::WHOLE];
+
+    /// This set with `region` added.
+    #[must_use]
+    pub const fn with(self, region: DeduceRegion) -> Self {
+        Self(self.0 | region.bit())
+    }
+
+    /// Whether a pass that substituted these regions contradicts a failure
+    /// in `region`: `Neutral` by any `Deduce`-step pass.
+    pub const fn contains(self, region: DeduceRegion) -> bool {
+        match region {
+            DeduceRegion::Neutral => self.0 != 0,
+            r => self.0 & r.bit() != 0,
+        }
+    }
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this set.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self.0 as u32) << DEDUCE_TAG_SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// set.
+    pub const fn split(extra: u32) -> (u32, Self) {
+        ((extra & !(0xF << DEDUCE_TAG_SHIFT)), Self((extra >> DEDUCE_TAG_SHIFT) as u8))
+    }
+
+    /// The valid [`DeductionExtra`] of a pass record: a `Deduce`-step
+    /// identity tagged with one of [`Self::PASSES`], any other step's
+    /// with [`Self::NONE`].
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, set) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        let ok = if d.step == DeductionStep::Deduce {
+            Self::PASSES.contains(&set)
+        } else {
+            set == Self::NONE
+        };
+        ok.then_some(d)
     }
 }
 
@@ -5062,6 +5245,7 @@ impl WrittenRefs {
             self.specs[i].flags |= SPEC_DEAD;
             let merged = SpecRefId::from_index(j as usize);
             self.rekey_selection_place(SelectionPlace::Spec(id), SelectionPlace::Spec(merged));
+            self.merge_spec_made_by(id, merged);
             return merged;
         }
         self.specs[i] = new;
@@ -5388,6 +5572,8 @@ impl WrittenRefs {
         for i in mark as usize..self.specs.len() {
             let r = self.specs[i];
             if r.flags & SPEC_DEAD == 0 && r.spec == from {
+                // A row of the specialization is not template-keyed.
+                self.forget_spec_made_by(SpecRefId::from_index(i));
                 let _ = self.update_spec(SpecRefId::from_index(i), |r| {
                     r.spec = to;
                     r.unkeyed = 0;
@@ -5874,6 +6060,7 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
+                self.forget_token_less_made_by(TokenLessId::from_index(i));
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
@@ -6874,7 +7061,8 @@ impl WrittenRefs {
                 self.dump_keyed(r, v, &head, ast, keys, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
+        let made = self.made_by_lines(ast, sm, &canon, &pos, &canon_decl);
+        self.dump_key_blocks(ast, sm, keys, &names, (&pos, &made), &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
@@ -6891,6 +7079,85 @@ impl WrittenRefs {
             }
             None => ("?".to_owned(), 0, 0),
         }
+    }
+
+    /// The text of token-less row `r` after `token-less  ` (§18.15.4):
+    /// position, role, binding, holder, `spec=` and lookup fields. Returns
+    /// the binding's and the specialization's spellings (sort keys).
+    #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
+    fn write_token_less_row(
+        &self,
+        r: &TokenLessSelection,
+        ast: &crate::Ast,
+        (names, canon): (&crate::diag_names::DiagNames<'_>, &crate::diag_names::DiagNames<'_>),
+        pos: &dyn Fn(Loc) -> String,
+        (decl, canon_decl): (&dyn Fn(DeclId, &mut String), &dyn Fn(DeclId, &mut String)),
+        l: &mut String,
+    ) -> (String, String) {
+        l.push_str(&pos(r.loc));
+        l.push_str("  ");
+        l.push_str(r.role.spelling());
+        if r.role.is_indexed() {
+            let _ = write!(l, "[{}]", r.index);
+        }
+        l.push_str(" -> ");
+        let use_canon = r.spec.is_some();
+        let fmt_names = if use_canon { canon } else { names };
+        let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
+        let entity_start = l.len();
+        match r.entity {
+            Some(d) => {
+                if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
+                    Self::write_spec_decl(d, ast, fmt_names, pos, l);
+                } else {
+                    fmt_decl(d, l);
+                }
+            }
+            None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
+            None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
+            None => l.push_str("(none)"),
+        }
+        let entity_str = l[entity_start..].to_owned();
+        if let Some(f) = r.found {
+            l.push_str(" found=");
+            fmt_decl(f, l);
+        }
+        // The holder, as an entry's `in=` (§18.6, §18.15.4).
+        match r.holder {
+            Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
+            Some(h) => {
+                l.push_str(" in=");
+                if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
+                    Self::write_spec_decl(h, ast, fmt_names, pos, l);
+                } else {
+                    fmt_decl(h, l);
+                }
+            }
+            None => {}
+        }
+        let spec_str = if let Some(s) = r.spec {
+            l.push_str(" spec=");
+            let spec_start = l.len();
+            Self::write_spec_decl(s, ast, canon, pos, l);
+            l[spec_start..].to_owned()
+        } else {
+            String::new()
+        };
+        dump_rewrite_flags(r.flags, l);
+        if r.how != RefLookup::None {
+            l.push_str(" how=");
+            l.push_str(r.how.spelling());
+        }
+        if let Some(u) = r.udir {
+            dump_udir(u, ast, fmt_names, pos, l);
+        }
+        if let Some(set) = self.token_less_adl_set(r) {
+            dump_adl(set, ast, pos, fmt_decl, l);
+        }
+        if let Some(rs) = r.routes {
+            self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, l);
+        }
+        (entity_str, spec_str)
     }
 
     /// The token-less selections section (§18.15.4), sorted so instantiation
@@ -6913,69 +7180,8 @@ impl WrittenRefs {
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
         for r in self.token_less_selections() {
             let mut l = String::from("token-less  ");
-            l.push_str(&pos(r.loc));
-            l.push_str("  ");
-            l.push_str(r.role.spelling());
-            if r.role.is_indexed() {
-                let _ = write!(l, "[{}]", r.index);
-            }
-            l.push_str(" -> ");
-            let use_canon = r.spec.is_some();
-            let fmt_names = if use_canon { canon } else { names };
-            let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
-            let entity_start = l.len();
-            match r.entity {
-                Some(d) => {
-                    if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
-                        Self::write_spec_decl(d, ast, fmt_names, pos, &mut l);
-                    } else {
-                        fmt_decl(d, &mut l);
-                    }
-                }
-                None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
-                None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
-                None => l.push_str("(none)"),
-            }
-            let entity_str = l[entity_start..].to_owned();
-            if let Some(f) = r.found {
-                l.push_str(" found=");
-                fmt_decl(f, &mut l);
-            }
-            // The holder, as an entry's `in=` (§18.6, §18.15.4).
-            match r.holder {
-                Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
-                Some(h) => {
-                    l.push_str(" in=");
-                    if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
-                        Self::write_spec_decl(h, ast, fmt_names, pos, &mut l);
-                    } else {
-                        fmt_decl(h, &mut l);
-                    }
-                }
-                None => {}
-            }
-            let spec_str = if let Some(s) = r.spec {
-                l.push_str(" spec=");
-                let spec_start = l.len();
-                Self::write_spec_decl(s, ast, canon, pos, &mut l);
-                l[spec_start..].to_owned()
-            } else {
-                String::new()
-            };
-            dump_rewrite_flags(r.flags, &mut l);
-            if r.how != RefLookup::None {
-                l.push_str(" how=");
-                l.push_str(r.how.spelling());
-            }
-            if let Some(u) = r.udir {
-                dump_udir(u, ast, fmt_names, pos, &mut l);
-            }
-            if let Some(set) = self.token_less_adl_set(r) {
-                dump_adl(set, ast, pos, fmt_decl, &mut l);
-            }
-            if let Some(rs) = r.routes {
-                self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, &mut l);
-            }
+            let (entity_str, spec_str) =
+                self.write_token_less_row(r, ast, (names, canon), pos, (decl, canon_decl), &mut l);
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -7121,6 +7327,60 @@ impl WrittenRefs {
         }
     }
 
+    /// The text of `specs()` row `sid` of entry `r` after its head: the
+    /// binding, `found=`, `spec=` and the lookup fields that tell two rows
+    /// apart (§18.9.5).
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
+    fn write_spec_row_tail(
+        &self,
+        r: &WrittenRef,
+        sid: SpecRefId,
+        sr: &SpecRef,
+        ast: &crate::Ast,
+        (names, marks): (&crate::diag_names::DiagNames<'_>, Option<&marks::MarkPrinter>),
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        l: &mut String,
+    ) {
+        match sr.entity {
+            Some(d) => decl(d, l),
+            None if sr.flags & SPEC_BUILTIN != 0 => l.push_str("(builtin)"),
+            None => l.push_str("(unresolved)"),
+        }
+        if let Some(f) = sr.found {
+            l.push_str(" found=");
+            decl(f, l);
+        }
+        l.push_str(" spec=");
+        Self::write_spec_decl(sr.spec, ast, names, pos, l);
+        Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, l);
+        dump_rewrite_flags(sr.flags, l);
+        if sr.how != sr.default_how(r) {
+            l.push_str(" how=");
+            l.push_str(sr.how.spelling());
+        }
+        if let Some(u) = sr.udir {
+            dump_udir(u, ast, names, pos, l);
+        }
+        if let Some(set) = self.spec_adl_set(sr) {
+            dump_adl(set, ast, pos, decl, l);
+        }
+        if let Some(rs) = sr.routes {
+            self.dump_routes(rs, ast, names, pos, decl, l);
+        }
+        if let Some(s) = self.spec_search(sid) {
+            self.dump_search(s, ast, pos, decl, l);
+        }
+        // The instantiation's argument-dependent lookup mark
+        // (§18.17.4).
+        if let Some(m) = marks
+            && let Some(&w) = self.marks.spec_rows.get(sid.index())
+            && w != MARK_NO_CONTEXT
+        {
+            m.write("adl-mark", w, ast, pos, l);
+        }
+    }
+
     /// The per-specialization lines of entry `r` (`rows`), each starting
     /// with `head` (the entry's positions, role and spelling), sorted and
     /// without duplicates (§18.9.5).
@@ -7140,43 +7400,7 @@ impl WrittenRefs {
             .iter()
             .map(|&(sid, sr)| {
                 let mut l = head.to_owned();
-                match sr.entity {
-                    Some(d) => decl(d, &mut l),
-                    None if sr.flags & SPEC_BUILTIN != 0 => l.push_str("(builtin)"),
-                    None => l.push_str("(unresolved)"),
-                }
-                if let Some(f) = sr.found {
-                    l.push_str(" found=");
-                    decl(f, &mut l);
-                }
-                l.push_str(" spec=");
-                Self::write_spec_decl(sr.spec, ast, names, pos, &mut l);
-                Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, &mut l);
-                dump_rewrite_flags(sr.flags, &mut l);
-                if sr.how != sr.default_how(r) {
-                    l.push_str(" how=");
-                    l.push_str(sr.how.spelling());
-                }
-                if let Some(u) = sr.udir {
-                    dump_udir(u, ast, names, pos, &mut l);
-                }
-                if let Some(set) = self.spec_adl_set(sr) {
-                    dump_adl(set, ast, pos, decl, &mut l);
-                }
-                if let Some(rs) = sr.routes {
-                    self.dump_routes(rs, ast, names, pos, decl, &mut l);
-                }
-                if let Some(s) = self.spec_search(sid) {
-                    self.dump_search(s, ast, pos, decl, &mut l);
-                }
-                // The instantiation's argument-dependent lookup mark
-                // (§18.17.4).
-                if let Some(m) = marks
-                    && let Some(&w) = self.marks.spec_rows.get(sid.index())
-                    && w != MARK_NO_CONTEXT
-                {
-                    m.write("adl-mark", w, ast, pos, &mut l);
-                }
+                self.write_spec_row_tail(r, sid, sr, ast, (names, marks), pos, decl, &mut l);
                 l.push('\n');
                 l
             })

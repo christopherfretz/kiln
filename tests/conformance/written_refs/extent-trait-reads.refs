@@ -224,129 +224,129 @@
 165:38-165:40  template  'Nc' -> Nc@162:27 in=(anonymous)@165:49
 166:19-166:26  type  'LoggerC' -> LoggerC@165:8 in=d6@166:7
 166:12-166:18  template  'NtCtor' -> NtCtor@147:26 in=d6@166:7
-keys  key=alias:Asg@37:35<T4 &, Src2> rows=0 unaccounted=1
+keys  key=alias:Asg@37:35<T4 &, Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Asg@37:35<T4 &, Src2> place=written:template@54:12
 keys  key=alias:Asg@37:35<T4 &, Src2> root[0]=IC<bool, __is_assignable(T4 &, Src2)>
 keys  key=alias:Asg@37:35<T4 &, Src2> unaccounted-misses=1
-keys  key=alias:Asg@37:35<T4C &, Src2> rows=0 unaccounted=0
+keys  key=alias:Asg@37:35<T4C &, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Asg@37:35<T4C &, Src2> place=written:template@105:12
 keys  key=alias:Asg@37:35<T4C &, Src2> root[0]=IC<bool, __is_assignable(T4C &, Src2)>
-keys  key=alias:Conv@34:35<Meta, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<Meta, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<Meta, Meta> place=written:template@128:13
 keys  key=alias:Conv@34:35<Meta, Meta> root[0]=IC<bool, __is_convertible(Meta, Meta)>
-keys  key=alias:Conv@34:35<S11, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@34:35<S11, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<S11, Meta> place=written:template@89:13
 keys  key=alias:Conv@34:35<S11, Meta> root[0]=IC<bool, __is_convertible(S11, Meta)>
 keys  key=alias:Conv@34:35<S11, Meta> unaccounted-misses=1
-keys  key=alias:Conv@34:35<S11C, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<S11C, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S11C, Meta> place=written:template@127:13
 keys  key=alias:Conv@34:35<S11C, Meta> root[0]=IC<bool, __is_convertible(S11C, Meta)>
-keys  key=alias:Conv@34:35<S15, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<S15, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S15, Meta> place=written:template@138:13
 keys  key=alias:Conv@34:35<S15, Meta> root[0]=IC<bool, __is_convertible(S15, Meta)>
-keys  key=alias:Conv@34:35<S6, Meta *> rows=0 unaccounted=1
+keys  key=alias:Conv@34:35<S6, Meta *> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<S6, Meta *> place=written:template@58:12
 keys  key=alias:Conv@34:35<S6, Meta *> root[0]=IC<bool, __is_convertible(S6, Meta *)>
 keys  key=alias:Conv@34:35<S6, Meta *> unaccounted-misses=1
-keys  key=alias:Conv@34:35<S6C, Meta *> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<S6C, Meta *> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<S6C, Meta *> place=written:template@108:12
 keys  key=alias:Conv@34:35<S6C, Meta *> root[0]=IC<bool, __is_convertible(S6C, Meta *)>
-keys  key=alias:Conv@34:35<Src, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@34:35<Src, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@34:35<Src, Meta> place=written:template@45:12
 keys  key=alias:Conv@34:35<Src, Meta> root[0]=IC<bool, __is_convertible(Src, Meta)>
 keys  key=alias:Conv@34:35<Src, Meta> unaccounted-misses=1
-keys  key=alias:Conv@34:35<SrcC, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<SrcC, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<SrcC, Meta> place=written:template@98:12
 keys  key=alias:Conv@34:35<SrcC, Meta> root[0]=IC<bool, __is_convertible(SrcC, Meta)>
-keys  key=alias:Conv@34:35<const char *, Str> rows=0 unaccounted=0
+keys  key=alias:Conv@34:35<const char *, Str> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@34:35<const char *, Str> place=written:template@130:13
 keys  key=alias:Conv@34:35<const char *, Str> root[0]=IC<bool, __is_convertible(const char *, Str)>
-keys  key=alias:Ctor@36:35<Agg, Src> rows=0 unaccounted=1
+keys  key=alias:Ctor@36:35<Agg, Src> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<Agg, Src> place=written:template@61:12
 keys  key=alias:Ctor@36:35<Agg, Src> root[0]=IC<bool, __is_constructible(Agg, Src)>
 keys  key=alias:Ctor@36:35<Agg, Src> unaccounted-misses=1
-keys  key=alias:Ctor@36:35<Agg, SrcC> rows=0 unaccounted=0
+keys  key=alias:Ctor@36:35<Agg, SrcC> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Agg, SrcC> place=written:template@109:12
 keys  key=alias:Ctor@36:35<Agg, SrcC> root[0]=IC<bool, __is_constructible(Agg, SrcC)>
-keys  key=alias:Ctor@36:35<Meta, Src> rows=0 unaccounted=1
+keys  key=alias:Ctor@36:35<Meta, Src> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<Meta, Src> place=written:template@46:12
 keys  key=alias:Ctor@36:35<Meta, Src> root[0]=IC<bool, __is_constructible(Meta, Src)>
 keys  key=alias:Ctor@36:35<Meta, Src> unaccounted-misses=1
-keys  key=alias:Ctor@36:35<Meta, SrcC> rows=0 unaccounted=0
+keys  key=alias:Ctor@36:35<Meta, SrcC> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Meta, SrcC> place=written:template@99:12
 keys  key=alias:Ctor@36:35<Meta, SrcC> root[0]=IC<bool, __is_constructible(Meta, SrcC)>
-keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> rows=0 unaccounted=0
+keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> place=written:template@133:13
 keys  key=alias:Ctor@36:35<Q, Box<H<long>> *> root[0]=IC<bool, __is_constructible(Q, Box<H<long>> *)>
-keys  key=alias:Ctor@36:35<T10, S10> rows=0 unaccounted=1
+keys  key=alias:Ctor@36:35<T10, S10> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<T10, S10> place=written:template@83:13
 keys  key=alias:Ctor@36:35<T10, S10> root[0]=IC<bool, __is_constructible(T10, S10)>
 keys  key=alias:Ctor@36:35<T10, S10> unaccounted-misses=1
-keys  key=alias:Ctor@36:35<T10C, S10C> rows=0 unaccounted=0
+keys  key=alias:Ctor@36:35<T10C, S10C> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<T10C, S10C> place=written:template@123:13
 keys  key=alias:Ctor@36:35<T10C, S10C> root[0]=IC<bool, __is_constructible(T10C, S10C)>
-keys  key=alias:Ctor@36:35<T2, Src2> rows=0 unaccounted=1
+keys  key=alias:Ctor@36:35<T2, Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@36:35<T2, Src2> place=written:template@53:12
 keys  key=alias:Ctor@36:35<T2, Src2> root[0]=IC<bool, __is_constructible(T2, Src2)>
 keys  key=alias:Ctor@36:35<T2, Src2> unaccounted-misses=1
-keys  key=alias:Ctor@36:35<T2C, Src2> rows=0 unaccounted=0
+keys  key=alias:Ctor@36:35<T2C, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@36:35<T2C, Src2> place=written:template@104:12
 keys  key=alias:Ctor@36:35<T2C, Src2> root[0]=IC<bool, __is_constructible(T2C, Src2)>
-keys  key=alias:EqTriv@39:26<X<Tag<long>>> rows=0 unaccounted=1
+keys  key=alias:EqTriv@39:26<X<Tag<long>>> rows=0 unaccounted=1 cert=0
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> place=written:template@75:12
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> root[0]=IC<bool, __is_trivially_equality_comparable(X<Tag<long>>)>
 keys  key=alias:EqTriv@39:26<X<Tag<long>>> unaccounted-misses=1
-keys  key=alias:EqTriv@39:26<X<TagC<long>>> rows=0 unaccounted=0
+keys  key=alias:EqTriv@39:26<X<TagC<long>>> rows=0 unaccounted=0 cert=1
 keys  key=alias:EqTriv@39:26<X<TagC<long>>> place=written:template@116:12
 keys  key=alias:EqTriv@39:26<X<TagC<long>>> root[0]=IC<bool, __is_trivially_equality_comparable(X<TagC<long>>)>
-keys  key=alias:Inv@38:35<R (*)(P), Src2> rows=0 unaccounted=1
+keys  key=alias:Inv@38:35<R (*)(P), Src2> rows=0 unaccounted=1 cert=0
 keys  key=alias:Inv@38:35<R (*)(P), Src2> place=written:template@64:12
 keys  key=alias:Inv@38:35<R (*)(P), Src2> root[0]=IC<bool, __is_invocable(R (*)(P), Src2)>
 keys  key=alias:Inv@38:35<R (*)(P), Src2> unaccounted-misses=1
-keys  key=alias:Inv@38:35<RC (*)(PC), Src2> rows=0 unaccounted=0
+keys  key=alias:Inv@38:35<RC (*)(PC), Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> place=written:template@111:12
 keys  key=alias:Inv@38:35<RC (*)(PC), Src2> root[0]=IC<bool, __is_invocable(RC (*)(PC), Src2)>
-keys  key=alias:NtConv2@149:35<Src2, T3> rows=0 unaccounted=0
+keys  key=alias:NtConv2@149:35<Src2, T3> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtConv2@149:35<Src2, T3> place=written:template@160:12
 keys  key=alias:NtConv2@149:35<Src2, T3> root[0]=IC<bool, __is_nothrow_convertible(Src2, T3)>
-keys  key=alias:NtConv@35:35<Src, Meta> rows=0 unaccounted=1
+keys  key=alias:NtConv@35:35<Src, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtConv@35:35<Src, Meta> place=written:template@47:12
 keys  key=alias:NtConv@35:35<Src, Meta> root[0]=IC<bool, __is_nothrow_convertible(Src, Meta)>
 keys  key=alias:NtConv@35:35<Src, Meta> unaccounted-misses=1
-keys  key=alias:NtConv@35:35<SrcC, Meta> rows=0 unaccounted=0
+keys  key=alias:NtConv@35:35<SrcC, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtConv@35:35<SrcC, Meta> place=written:template@100:12
 keys  key=alias:NtConv@35:35<SrcC, Meta> root[0]=IC<bool, __is_nothrow_convertible(SrcC, Meta)>
-keys  key=alias:NtCtor@147:26<Logger> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<Logger> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<Logger> place=written:template@152:12
 keys  key=alias:NtCtor@147:26<Logger> root[0]=IC<bool, __is_nothrow_constructible(Logger, Src2)>
-keys  key=alias:NtCtor@147:26<LoggerC> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<LoggerC> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<LoggerC> place=written:template@166:12
 keys  key=alias:NtCtor@147:26<LoggerC> root[0]=IC<bool, __is_nothrow_constructible(LoggerC, Src2)>
-keys  key=alias:NtCtor@147:26<LoggerM> rows=0 unaccounted=1
+keys  key=alias:NtCtor@147:26<LoggerM> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor@147:26<LoggerM> place=written:template@164:12
 keys  key=alias:NtCtor@147:26<LoggerM> root[0]=IC<bool, __is_nothrow_constructible(LoggerM, Src2)>
 keys  key=alias:NtCtor@147:26<LoggerM> unaccounted-misses=1
-keys  key=alias:NtCtor@147:26<T1> rows=0 unaccounted=0
+keys  key=alias:NtCtor@147:26<T1> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@147:26<T1> place=written:template@155:12
 keys  key=alias:NtCtor@147:26<T1> root[0]=IC<bool, __is_nothrow_constructible(T1, Src2)>
-keys  key=alias:NtInv@148:35<F2, Src2> rows=0 unaccounted=0
+keys  key=alias:NtInv@148:35<F2, Src2> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtInv@148:35<F2, Src2> place=written:template@157:12
 keys  key=alias:NtInv@148:35<F2, Src2> root[0]=IC<bool, __is_nothrow_invocable(F2, Src2)>
-keys  key=base-clause:H@29:27<long> rows=1 unaccounted=1
+keys  key=base-clause:H@29:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@29:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:H@29:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:H@29:27<long> unaccounted-misses=1
-keys  key=partial:PS@135:27<long *> rows=0 unaccounted=0
+keys  key=partial:PS@135:27<long *> rows=0 unaccounted=0 cert=1
 keys  key=partial:PS@135:27<long *> place=tokenless:type-query@34:51 in=Conv@34:35
 keys  key=partial:PS@135:27<long *> place=written:template@136:42
 keys  key=partial:PS@135:27<long *> place=unplaced reason=unrecorded-selection
 keys  key=partial:PS@135:27<long *> root[0]=long *
-keys  key=partial:Pick@24:37<false, Meta, Other> rows=0 unaccounted=0
+keys  key=partial:Pick@24:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@24:37<false, Meta, Other> place=subst:base-clause:H@29:27<long>
 keys  key=partial:Pick@24:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@24:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@24:37<false, Meta, Other> root[2]=Other
-keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> rows=0 unaccounted=0
+keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> place=spec-entry:nns@70:41 in=Tag<long>@68:27
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:Pick@24:37<false, X<Tag<long>>, int> root[0]=false

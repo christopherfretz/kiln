@@ -653,9 +653,7 @@ impl Sema<'_, '_> {
         });
         let has_alias_key =
             deleg.is_some_and(|d| self.ast.written_refs.subst_delegation_key(d).is_some());
-        let need_alias_key = deleg.is_some_and(|d| {
-            !has_alias_key && !self.ast.written_refs.is_delegation_trivial(&self.ast, d)
-        });
+        let need_alias_key = deleg.is_some_and(|d| !has_alias_key && !self.delegation_trivial(d));
         // Verify a repeated key with a fresh substitution instead of replaying
         // the cached result and its first run's lookup facts.
         let shadow =
@@ -678,7 +676,8 @@ impl Sema<'_, '_> {
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
-                    self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
+                    let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
+                    self.replay_alias_written_memo_for(&facts, tmpl, Some(conv.canonical), maker)
                 });
             if (has_alias_key || need_alias_key && !withheld_complete)
                 && let (Some(parent), Some(d)) = (parent, deleg)
@@ -926,7 +925,13 @@ impl Sema<'_, '_> {
             && !self.key_scopes.replaying_alias_root
             && !shadow_cached_alias
         {
-            let _ = self.inst.alias_cache.insert(key, u);
+            let inserted = self.inst.alias_cache.insert(key, u).is_none();
+            if inserted
+                && self.key_scopes.image_builds != 0
+                && let Some(d) = deleg
+            {
+                self.key_scopes.image_alias_cache.push((key, d));
+            }
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
             } else {
@@ -4154,7 +4159,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.check_using_declarator_access(Some(q), name, loc);
             }
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
-            let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
+            let r = self.sema.instantiate_class_using(q, name, loc, inheriting, !resolved);
             self.sema.reverse_using_shadows = reverse;
             if multi && let Some(u) = r {
                 self.sema.ast.templates.set_instantiated_from(u, m);

@@ -963,7 +963,8 @@ translation unit that fails costs about what it costs clang:
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a
-  using-declarator's target: every declaration, no hiding).
+  using-declarator's target: every declaration, no hiding; a class's
+  injected-class-name only through `lookup_using_target`, §4.8).
 - **Namespace aliases** are resolved wherever a namespace is expected:
   `classify_name` reports an alias as `NameClass::Namespace` of the
   aliased namespace, and `act_on_nested_name` resolves an alias
@@ -4929,18 +4930,27 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class (including friend
-    class tags `act_on_friend_tag` / `act_on_local_friend_tag`, except
-    explicit instantiation tag lookups `[extern] template struct N::S;`,
-    WP-4982), a template-id naming a class template specialization
-    (`class_template_type` and `act_on_class_template_id_tag` for
-    `TagForm::Reference`, at the template-name, on parse and on
-    substitution, the latter with instantiation notes; WP-4982), and at
-    clang compat 22 only a dependent member type `typename T::X` or
+    elaborated-type-specifier that refers to a class (including
+    unqualified, qualified, and local-class friend tag declarations in
+    `act_on_friend_tag`, `act_on_local_friend_tag`, and `act_on_tag_impl`,
+    and after a wrong-tag mismatch; newly declared hidden friends do not
+    warn; WP-4865; except explicit instantiation tag lookups
+    `[extern] template struct N::S;`, WP-4982), a template-id naming a
+    class template specialization (`class_template_type` and non-declaring
+    elaborated template-id references in `act_on_class_template_id_tag`
+    for `TagForm::Reference`, such as `friend struct TD<char>;` and
+    `struct TD<char> *`, at the template-name, on parse and on
+    substitution — recording written locations for instantiation-dependent
+    elaborated template-ids so each substituted occurrence diagnoses at its
+    own source location (`dependent_tag_template_id` records the
+    template-name written location), WP-4884 — the latter with
+    instantiation notes; a friend class template declaration
+    `template<class T> friend struct TD;` does not warn; WP-4982, WP-4865),
+    and at clang compat 22 only a dependent member type `typename T::X` or
     implicit-typename `T::X` substituted to a deprecated or unavailable
     member type (`TypeView::DependentName`, excluding elaborated
-    `struct`/`class`/`union`/`enum T::X`, WP-4835, WP-4982; clang 19
-    does not warn on `typename T::X`). A non-dependent `typename NNS::id`
+    `struct`/`class`/`union`/`enum T::X`, WP-4835, WP-4982; clang 19 does
+    not warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
@@ -4964,8 +4974,11 @@ instantiation unless stated.
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
     A class specialization is named with its written arguments plus
-    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a function
-    specialization with its converted arguments, every name scoped
+    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a class or
+    variable template partial specialization with its arguments as written
+    (`X<T *>`, preserving typedefs, qualifiers, written non-type expressions,
+    and omitting defaults, falling back to converted arguments; WP-4884); a
+    function specialization with its converted arguments, every name scoped
     (`visit_format_arg<(lambda at …), std::basic_format_context<char *,
     char>>`, clang `getNameForDiagnostic`; WP-303); both print typed
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
@@ -4982,8 +4995,9 @@ instantiation unless stated.
     injected-class-name use carries no availability diagnostic of its own
     (for a non-friend elaborated-type-specifier `TagUse::Reference`, under
     `-fclang-compat < 22` only; clang 22 diagnoses the class itself, while
-    friend class tags `TagUse::Friend` suppress injected-class-names under
-    both clang 19 and clang 22, WP-4982).
+    elaborated friend class tags (`TagUse::Friend`) suppress
+    injected-class-names under both clang 19 and clang 22, WP-4982,
+    WP-4865).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
@@ -5959,7 +5973,26 @@ instantiation unless stated.
     `A` names the specialization (`A<int>::y`), and a substituted
     parameter head prints its canonical replacement without scope
     (`T::y` with `T = ns::S` prints `S::y`, clang's
-    `NestedNameSpecifier::print` `SuppressScope`) (WP-302).
+    `NestedNameSpecifier::print` `SuppressScope`) (WP-302). Likewise,
+    when a substituted `Nns::Type` component holds an `Elaborated` type
+    carrying the same `prefix` already printed for the enclosing
+    nested-name-specifier (such as `Outer<char>::template In<int>::` or
+    `Top<char>::template Level<short>::template Leaf<int>::`),
+    `Printer::nns` suppresses that redundant inner `Elaborated`
+    qualifier; at `-fclang-compat=22` (in diagnostics, `-fdump-ast` via
+    `DumpOptions::written_tags`, and written-ref dumps) a single
+    `template ` keyword is printed, while at `-fclang-compat=19` the
+    `QualifiedTemplateName` repeats `template ` (`template template `)
+    to match clang 19. In addition, `write_nns_resolved` preserves
+    `template_kw` on the final resolved type component whenever
+    `!scoped`, covering both `static_assert` requirements at
+    `-fclang-compat=19` (`Outer<char>::template In<int>::v`) and
+    constraint-satisfaction `because '...' evaluated to false` notes
+    (`N::template X<char>::v`, `Outer<char>::template In<char>::v`,
+    `Outer<char>::Mid::template Deep<int>::v`, and
+    `Top<char>::template Level<short>::template Leaf<int>::v`, matching
+    clang 22) (`temp.names/dependent-template-qualifier-diag.cpp`,
+    `temp.names/dependent-template-qualifier-diag-19.cpp`, WP-4875).
   - A concept-id prints as clang's `ConceptReference::print`: its
     qualifier as written (kept through instantiation), the concept's
     name and all its converted arguments, types canonical
@@ -6627,7 +6660,15 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   - The name must be qualified: `using declaration requires a
     qualified name`.
   - The target is looked up with `LookupKind::All` in the qualifier's
-    context.
+    context. In a class qualifier the search also finds
+    injected-class-names (`Sema::lookup_using_target`): a class's
+    injected-class-name is one of its members ([class.pre]/2), so class
+    member lookup ([class.member.lookup]) finds a base's, hidden by a
+    member of that name in a class nearer the qualifier and ambiguous
+    (`member 'TO' found in multiple base classes of different types`)
+    when two base specializations of one template supply it. A
+    declaration-matching `All` lookup (a qualified tag or friend
+    declaration) does not see injected-class-names.
   - Nothing found: `no member named 'x' in namespace 'N'`, unless the
     declaration has `[[clang::using_if_exists]]` (§4.5). Then an
     `UnresolvedUsingIfExists` declaration is introduced in place of a
@@ -6946,6 +6987,20 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     BC::B;` with `typedef B<char> BC`, `using std::regex::basic_regex;`;
     `class_using_declarator`;
     `class.qual/p2-injected-class-name-after-typedef-run.cpp`).
+  - (WP-5071) Any other name that finds a base's injected-class-name
+    (`using M::B;` in a class derived from `M`, itself derived from `B`;
+    `using Mid::TO;` with `Mid` derived from `TO<Mid, int>`) is not the
+    nominated class's own name, so [class.qual]/2 does not apply: the
+    declarator names the class `B` (the specialization), a type member
+    of the class, and its access is the base's injected-class-name's
+    (a private base's is inaccessible, `'B' is a private member of
+    'B'`). In a class template, a dependent declarator without
+    `typename` (`using T::B;`) that names one type once instantiated is
+    ill-formed: `dependent using declaration resolved to type without
+    'typename'`, with the `target of using declaration` note (clang
+    `err_using_dependent_value_is_type`; the declarator is dropped).
+    Tests: `namespace.udecl/base-injected-class-name*.cpp`,
+    `namespace.udecl/dependent-value-is-type.cpp`.
 - **`using enum`** ([enum.udecl]): `act_on_using_enum(qual, class, name,
   name_loc)` takes the parser's classification of the (possibly
   qualified) name.

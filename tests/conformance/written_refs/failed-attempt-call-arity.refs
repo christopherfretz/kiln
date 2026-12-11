@@ -33,19 +33,19 @@
 42:33-42:34  type  'X' -> n::X@12:8 q=42:30 in=static_assert@42:1 routes=qual(n@11:11->n::X@12:8)
 42:16-42:29  nns  'WrongArityAdl' -> WrongArityAdl@34:8 in=static_assert@42:1
 42:37-42:42  expr  'value' -> WrongArityAdl<n::X>::value@34:46 q=42:16 in=static_assert@42:1
-keys  key=partial:TooFewMember@29:8<n::X, void> rows=2 unaccounted=0 failed
+keys  key=partial:TooFewMember@29:8<n::X, void> rows=2 unaccounted=0 failed cert=1
 keys  key=partial:TooFewMember@29:8<n::X, void> fail=sema_call_too_few_args at=29:53
 keys  key=partial:TooFewMember@29:8<n::X, void> place=written:nns@41:16
 keys  key=partial:TooFewMember@29:8<n::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:TooFewMember@29:8<n::X, void> root[0]=n::X
 keys  key=partial:TooFewMember@29:8<n::X, void> root[1]=failed
-keys  key=partial:TooManyStatic@22:8<n::X, void> rows=1 unaccounted=0 failed
+keys  key=partial:TooManyStatic@22:8<n::X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:TooManyStatic@22:8<n::X, void> fail=sema_call_too_many_args at=22:44
 keys  key=partial:TooManyStatic@22:8<n::X, void> place=written:nns@40:16
 keys  key=partial:TooManyStatic@22:8<n::X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:TooManyStatic@22:8<n::X, void> root[0]=n::X
 keys  key=partial:TooManyStatic@22:8<n::X, void> root[1]=failed
-keys  key=partial:WrongArityAdl@36:8<n::X, void> rows=1 unaccounted=0 failed
+keys  key=partial:WrongArityAdl@36:8<n::X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:WrongArityAdl@36:8<n::X, void> fail=sema_ovl_no_viable_function_in_call at=36:41
 keys  key=partial:WrongArityAdl@36:8<n::X, void> place=written:nns@42:16
 keys  key=partial:WrongArityAdl@36:8<n::X, void> place=unplaced reason=unrecorded-selection

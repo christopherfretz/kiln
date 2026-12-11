@@ -47,7 +47,7 @@ spec-miss  81:58 spec=PN@81:27 frame=discarded-no-key
 36:44-36:46  expr  'dv' -> (dependent) in=f@36:25 def=1+adl
 36:44-36:46  expr  'dv' def=dv@14:24
 36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 spec=f<int>@36:25 adl-ns= routes=ord(::->dv@14:24)
-36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 adl-ns= routes=ord(::->dv@14:24) failed
+36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 adl-ns= routes=ord(::->dv@14:24) failed
 36:55-36:56  type  'T' -> T@36:17 tilde=36:54 in=f@36:25
 36:58-36:59  operator  ',' -> (dependent) in=f@36:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 36:58-36:59  operator  ',' -> (builtin) spec=f<int>@36:25 how=builtin routes=none
@@ -174,27 +174,27 @@ spec-miss  81:58 spec=PN@81:27 frame=discarded-no-key
 94:19-94:20  type  'Z' -> Z@16:8 in=static_assert@94:1
 94:16-94:18  nns  'QT' -> QT@90:41 in=static_assert@94:1
 94:23-94:24  expr  'v' -> QT<Z>::v@90:68 q=94:16 in=static_assert@94:1
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
-keys  key=partial:P@21:27<X, void> rows=1 unaccounted=0
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
+keys  key=partial:P@21:27<X, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P@21:27<X, void> place=written:nns@22:15
 keys  key=partial:P@21:27<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@21:27<X, void> root[0]=X
 keys  key=partial:P@21:27<X, void> root[1]=void_t<decltype(dv<X &>().~X())>
-keys  key=partial:P@21:27<Z, void> rows=1 unaccounted=0 failed
+keys  key=partial:P@21:27<Z, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:P@21:27<Z, void> fail=sema_dtor_type_mismatch
 keys  key=partial:P@21:27<Z, void> place=written:nns@24:16
 keys  key=partial:P@21:27<Z, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@21:27<Z, void> root[0]=Z
 keys  key=partial:P@21:27<Z, void> root[1]=failed
-keys  key=partial:P@21:27<int, void> rows=1 unaccounted=0 failed
+keys  key=partial:P@21:27<int, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:P@21:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:P@21:27<int, void> place=written:nns@23:16
 keys  key=partial:P@21:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@21:27<int, void> root[0]=int
 keys  key=partial:P@21:27<int, void> root[1]=failed
-keys  key=partial:PN@81:27<Z, void> rows=1 unaccounted=2 failed
+keys  key=partial:PN@81:27<Z, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:PN@81:27<Z, void> fail=sema_qualified_member_of_unrelated
 keys  key=partial:PN@81:27<Z, void> place=written:nns@82:16
 keys  key=partial:PN@81:27<Z, void> place=unplaced reason=unrecorded-selection
@@ -202,7 +202,7 @@ keys  key=partial:PN@81:27<Z, void> root[0]=Z
 keys  key=partial:PN@81:27<Z, void> root[1]=failed
 keys  key=partial:PN@81:27<Z, void> unaccounted-silent=81:58 operator '->'
 keys  key=partial:PN@81:27<Z, void> unaccounted-misses=1
-keys  key=partial:PN@81:27<int, void> rows=1 unaccounted=2 failed
+keys  key=partial:PN@81:27<int, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:PN@81:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:PN@81:27<int, void> place=written:nns@83:16
 keys  key=partial:PN@81:27<int, void> place=unplaced reason=unrecorded-selection
@@ -210,22 +210,22 @@ keys  key=partial:PN@81:27<int, void> root[0]=int
 keys  key=partial:PN@81:27<int, void> root[1]=failed
 keys  key=partial:PN@81:27<int, void> unaccounted-silent=81:58 operator '->'
 keys  key=partial:PN@81:27<int, void> unaccounted-misses=1
-keys  key=partial:PT@67:27<Z, void> rows=2 unaccounted=0
+keys  key=partial:PT@67:27<Z, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PT@67:27<Z, void> place=written:nns@69:15
 keys  key=partial:PT@67:27<Z, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PT@67:27<Z, void> root[0]=Z
 keys  key=partial:PT@67:27<Z, void> root[1]=void_t<decltype(dv<Z *>()->~Z())>
-keys  key=partial:PT@67:27<int, void> rows=2 unaccounted=0
+keys  key=partial:PT@67:27<int, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PT@67:27<int, void> place=written:nns@68:15
 keys  key=partial:PT@67:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PT@67:27<int, void> root[0]=int
 keys  key=partial:PT@67:27<int, void> root[1]=void_t<decltype(dv<int *>()->~int())>
-keys  key=partial:PX@76:27<X, void> rows=2 unaccounted=0
+keys  key=partial:PX@76:27<X, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:PX@76:27<X, void> place=written:nns@77:15
 keys  key=partial:PX@76:27<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PX@76:27<X, void> root[0]=X
 keys  key=partial:PX@76:27<X, void> root[1]=void_t<decltype(dv<X *>()->~X())>
-keys  key=partial:PX@76:27<Z, void> rows=1 unaccounted=2 failed
+keys  key=partial:PX@76:27<Z, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:PX@76:27<Z, void> fail=sema_dtor_type_mismatch
 keys  key=partial:PX@76:27<Z, void> place=written:nns@78:16
 keys  key=partial:PX@76:27<Z, void> place=unplaced reason=unrecorded-selection
@@ -233,7 +233,7 @@ keys  key=partial:PX@76:27<Z, void> root[0]=Z
 keys  key=partial:PX@76:27<Z, void> root[1]=failed
 keys  key=partial:PX@76:27<Z, void> unaccounted-silent=76:58 operator '->'
 keys  key=partial:PX@76:27<Z, void> unaccounted-misses=1
-keys  key=partial:PX@76:27<int, void> rows=1 unaccounted=2 failed
+keys  key=partial:PX@76:27<int, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:PX@76:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:PX@76:27<int, void> place=written:nns@79:16
 keys  key=partial:PX@76:27<int, void> place=unplaced reason=unrecorded-selection
@@ -241,75 +241,75 @@ keys  key=partial:PX@76:27<int, void> root[0]=int
 keys  key=partial:PX@76:27<int, void> root[1]=failed
 keys  key=partial:PX@76:27<int, void> unaccounted-silent=76:58 operator '->'
 keys  key=partial:PX@76:27<int, void> unaccounted-misses=1
-keys  key=partial:Q@28:27<Del, void> rows=1 unaccounted=0 failed
+keys  key=partial:Q@28:27<Del, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Q@28:27<Del, void> fail=sema_use_deleted_function
 keys  key=partial:Q@28:27<Del, void> place=written:nns@32:16
 keys  key=partial:Q@28:27<Del, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<Del, void> root[0]=Del
 keys  key=partial:Q@28:27<Del, void> root[1]=void_t<decltype(dv<Del &>().~Del())>
-keys  key=partial:Q@28:27<Priv, void> rows=1 unaccounted=0 failed
+keys  key=partial:Q@28:27<Priv, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Q@28:27<Priv, void> fail=sema_access_member
 keys  key=partial:Q@28:27<Priv, void> place=written:nns@62:16
 keys  key=partial:Q@28:27<Priv, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<Priv, void> root[0]=Priv
 keys  key=partial:Q@28:27<Priv, void> root[1]=void_t<decltype(dv<Priv &>().~Priv())>
-keys  key=partial:Q@28:27<X, void> rows=1 unaccounted=0
+keys  key=partial:Q@28:27<X, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Q@28:27<X, void> place=written:nns@29:15
 keys  key=partial:Q@28:27<X, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<X, void> root[0]=X
 keys  key=partial:Q@28:27<X, void> root[1]=void_t<decltype(dv<X &>().~X())>
-keys  key=partial:Q@28:27<int &, void> rows=1 unaccounted=0 failed
+keys  key=partial:Q@28:27<int &, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Q@28:27<int &, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:Q@28:27<int &, void> place=written:nns@31:16
 keys  key=partial:Q@28:27<int &, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<int &, void> root[0]=int &
 keys  key=partial:Q@28:27<int &, void> root[1]=failed
-keys  key=partial:Q@28:27<int, void> rows=1 unaccounted=0
+keys  key=partial:Q@28:27<int, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Q@28:27<int, void> place=written:nns@30:15
 keys  key=partial:Q@28:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Q@28:27<int, void> root[0]=int
 keys  key=partial:Q@28:27<int, void> root[1]=void_t<decltype(dv<int &>().~int())>
-keys  key=partial:QB@53:27<B0, void> rows=1 unaccounted=0
+keys  key=partial:QB@53:27<B0, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:QB@53:27<B0, void> place=written:nns@54:15
 keys  key=partial:QB@53:27<B0, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QB@53:27<B0, void> root[0]=B0
 keys  key=partial:QB@53:27<B0, void> root[1]=void_t<decltype(dv<B0 &>().~B0())>
-keys  key=partial:QB@53:27<Priv, void> rows=1 unaccounted=0 failed
+keys  key=partial:QB@53:27<Priv, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:QB@53:27<Priv, void> fail=sema_qualified_member_of_unrelated
 keys  key=partial:QB@53:27<Priv, void> place=written:nns@55:16
 keys  key=partial:QB@53:27<Priv, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QB@53:27<Priv, void> root[0]=Priv
 keys  key=partial:QB@53:27<Priv, void> root[1]=failed
-keys  key=partial:QB@53:27<int, void> rows=1 unaccounted=0 failed
+keys  key=partial:QB@53:27<int, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:QB@53:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:QB@53:27<int, void> place=written:nns@56:16
 keys  key=partial:QB@53:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QB@53:27<int, void> root[0]=int
 keys  key=partial:QB@53:27<int, void> root[1]=failed
-keys  key=partial:QI@58:27<int, void> rows=1 unaccounted=0
+keys  key=partial:QI@58:27<int, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:QI@58:27<int, void> place=written:nns@59:15
 keys  key=partial:QI@58:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QI@58:27<int, void> root[0]=int
 keys  key=partial:QI@58:27<int, void> root[1]=void_t<decltype(dv<int &>().~I())>
-keys  key=partial:QI@58:27<long, void> rows=1 unaccounted=0 failed
+keys  key=partial:QI@58:27<long, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:QI@58:27<long, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:QI@58:27<long, void> place=written:nns@60:16
 keys  key=partial:QI@58:27<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QI@58:27<long, void> root[0]=long
 keys  key=partial:QI@58:27<long, void> root[1]=failed
-keys  key=partial:QN@49:27<Z, void> rows=1 unaccounted=0 failed
+keys  key=partial:QN@49:27<Z, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:QN@49:27<Z, void> fail=sema_qualified_member_of_unrelated
 keys  key=partial:QN@49:27<Z, void> place=written:nns@51:16
 keys  key=partial:QN@49:27<Z, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QN@49:27<Z, void> root[0]=Z
 keys  key=partial:QN@49:27<Z, void> root[1]=failed
-keys  key=partial:QN@49:27<int, void> rows=1 unaccounted=0 failed
+keys  key=partial:QN@49:27<int, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:QN@49:27<int, void> fail=sema_pseudo_dtor_type_mismatch
 keys  key=partial:QN@49:27<int, void> place=written:nns@50:16
 keys  key=partial:QN@49:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QN@49:27<int, void> root[0]=int
 keys  key=partial:QN@49:27<int, void> root[1]=failed
-keys  key=partial:QT@91:27<int, void> rows=0 unaccounted=0
+keys  key=partial:QT@91:27<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:QT@91:27<int, void> place=written:nns@92:15
 keys  key=partial:QT@91:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:QT@91:27<int, void> root[0]=int

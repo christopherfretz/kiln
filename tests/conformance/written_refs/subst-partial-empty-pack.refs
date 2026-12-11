@@ -124,97 +124,97 @@
 42:29-42:30  template  'L' -> L@8:28 in=static_assert@42:1
 42:15-42:20  nns  'DeepB' -> DeepB@35:50 in=static_assert@42:1
 42:40-42:41  expr  'v' -> DeepB<Nested, L<short>>::v@36:134 q=42:15 in=static_assert@42:1
-keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0
+keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> place=written:nns@41:15
 keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[0]=Nested
 keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[1]=L<short>
 keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[2]=void_t<F3<typename Nested::X::Y, typename Nested::X, short>>
-keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> place=written:nns@39:15
 keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> place=written:nns@37:15
 keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[0]=int
 keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0
+keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> place=written:nns@42:15
 keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[0]=Nested
 keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[1]=L<short>
 keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[2]=void_t<F3<short, typename Nested::X, typename Nested::X::Y>>
-keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> place=written:nns@40:15
 keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> place=written:nns@38:15
 keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[0]=int
 keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:PA@11:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PA@11:40<S, L<pack<>...>, void> place=written:nns@17:15
 keys  key=partial:PA@11:40<S, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> place=written:nns@21:15
 keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[1]=L<char, long>
 keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[2]=void_t<F2<typename S::X, char>, F2<typename S::X, long>>
-keys  key=partial:PA@11:40<S, L<pack<short>...>, void> rows=1 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<short>...>, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PA@11:40<S, L<pack<short>...>, void> place=written:nns@19:15
 keys  key=partial:PA@11:40<S, L<pack<short>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[1]=L<short>
 keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[2]=void_t<F2<typename S::X, short>>
-keys  key=partial:PA@11:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PA@11:40<int, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PA@11:40<int, L<pack<>...>, void> place=written:nns@15:15
 keys  key=partial:PA@11:40<int, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[0]=int
 keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:PB@13:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PB@13:40<S, L<pack<>...>, void> place=written:nns@18:15
 keys  key=partial:PB@13:40<S, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> place=written:nns@22:15
 keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[1]=L<char, long>
 keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[2]=void_t<F2<char, typename S::X>, F2<long, typename S::X>>
-keys  key=partial:PB@13:40<S, L<pack<short>...>, void> rows=1 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<short>...>, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PB@13:40<S, L<pack<short>...>, void> place=written:nns@20:15
 keys  key=partial:PB@13:40<S, L<pack<short>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[1]=L<short>
 keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[2]=void_t<F2<short, typename S::X>>
-keys  key=partial:PB@13:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PB@13:40<int, L<pack<>...>, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:PB@13:40<int, L<pack<>...>, void> place=written:nns@16:15
 keys  key=partial:PB@13:40<int, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[0]=int
 keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[2]=void_t<>
-keys  key=partial:Tail@26:40<S, L<pack<>...>, void> rows=1 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<pack<>...>, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Tail@26:40<S, L<pack<>...>, void> place=written:nns@27:15
 keys  key=partial:Tail@26:40<S, L<pack<>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[0]=S
 keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[1]=L<>
 keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[2]=void_t<typename S::X>
-keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> rows=2 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> place=written:nns@28:15
 keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> root[0]=S

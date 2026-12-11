@@ -588,9 +588,14 @@ impl Sema<'_, '_> {
         }
         // [temp.alias]/2, [temp.dep.type]/1: an alias template specialization
         // naming the current instantiation (`SelfT<T>::A`) nests as that
-        // class itself, as `typedef E<T> Self; Self::A` does.
+        // class itself, as `typedef E<T> Self; Self::A` does. The current
+        // instantiation is a dependent type: an alias naming a
+        // non-dependent class (`Sel<long>::value`, `Sel<U>` an alias of
+        // `typename Pick<..., IC<int, 2>>::type`) names an ordinary class,
+        // completed below before lookup into it ([temp.inst]/2).
         if self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
             && !self.templ.entering_context
+            && self.ast.types.is_dependent(self.ast.types.canonical(ty))
             && let Some(p) = self.nns_current_instantiation(ty)
         {
             return Some((self.ast.definition(p).unwrap_or(p), n));
@@ -1900,7 +1905,7 @@ impl Sema<'_, '_> {
     /// type) does not make the specialization dependent ([temp.dep.type]/8
     /// speaks of dependent arguments; clang's
     /// `anyDependentTemplateArguments` tests the canonical arguments).
-    fn template_id_dependent(&self, name: TemplateNameId, list: ArgListId) -> bool {
+    pub(super) fn template_id_dependent(&self, name: TemplateNameId, list: ArgListId) -> bool {
         let canon_list = self.ast.types.canonical_args(list);
         (self.ast.types.arg_list_flags(canon_list) | self.ast.types.template_name_flags(name))
             .intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK)

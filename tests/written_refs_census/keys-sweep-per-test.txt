@@ -409,6 +409,7 @@ tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
 tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
 tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
+tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=82
@@ -623,6 +624,7 @@ tests/conformance/templates/var/temp.var-array-extent.cpp unrecorded-selection=3
 tests/conformance/templates/var/temp.var-compose.cpp unrecorded-selection=2
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved-libcxx.cpp unswept:spec-replay=10 unrecorded-selection=329
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:spec-replay=5 unrecorded-selection=588
+tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
@@ -631,7 +633,10 @@ tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selectio
 tests/conformance/written_refs/extent-class-template-members.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-constexpr-bodies.cpp unrecorded-selection=1
 tests/conformance/written_refs/extent-default-arg.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-default-template-arg.cpp unrecorded-selection=6
 tests/conformance/written_refs/extent-dependent-object.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-head-gaps.cpp unrecorded-selection=1
+tests/conformance/written_refs/extent-holder-totality.cpp unrecorded-selection=11
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-var-partial.cpp unrecorded-selection=2
@@ -642,6 +647,7 @@ tests/conformance/written_refs/failed-attempt-access.cpp unrecorded-selection=6
 tests/conformance/written_refs/failed-attempt-call-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-designator.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-single-overload.cpp unrecorded-selection=4
+tests/conformance/written_refs/failed-attempt-sole-auto-arity.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
 tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3

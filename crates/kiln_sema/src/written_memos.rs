@@ -8,8 +8,8 @@ use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
-    SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SubstDelegation, SubstKind,
-    SubstOutcome, WrittenRefs,
+    SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SpecUnkeyedKind, SubstDelegation,
+    SubstKeyId, SubstKind, SubstOutcome, WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
@@ -23,6 +23,9 @@ enum Lookup {
         row: SpecRef,
         mark: u32,
         search: Option<OperSearch>,
+        /// The [`SpecUnkeyedKind`] bit the row has under its natural owner
+        /// (0: not template-keyed there), so a replay notes it (§18.14.12).
+        kind: u8,
     },
     Miss(Loc, SpecMissFrame),
     /// The alias scope withheld its key with a complete account.
@@ -46,7 +49,8 @@ impl WrittenMemoFact {
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
-    Row(SpecRefId),
+    /// A row and its made-by kind under its natural owner.
+    Row(SpecRefId, Option<SpecUnkeyedKind>),
     Miss(Loc, SpecMissFrame),
 }
 
@@ -149,7 +153,7 @@ impl Sema<'_, '_> {
         let mut facts = Vec::new();
         for (owner, event) in capture.events {
             let lookup = match event {
-                Event::Row(id) => {
+                Event::Row(id, kind) => {
                     let mut row = *refs.spec(id);
                     if row.flags & SPEC_DEAD != 0 {
                         continue;
@@ -162,7 +166,12 @@ impl Sema<'_, '_> {
                         LookupMark::NoContext => MARK_NO_CONTEXT,
                         LookupMark::Imported => MARK_IMPORTED,
                     };
-                    Lookup::Row { row, mark, search: refs.spec_search(id).copied() }
+                    Lookup::Row {
+                        row,
+                        mark,
+                        search: refs.spec_search(id).copied(),
+                        kind: kind.map_or(0, SpecUnkeyedKind::bit),
+                    }
                 }
                 Event::Miss(at, frame) => Lookup::Miss(at, frame),
             };
@@ -194,6 +203,19 @@ impl Sema<'_, '_> {
         owner: DeclId,
         args: Option<ArgListId>,
     ) -> bool {
+        self.replay_alias_written_memo_for(facts, owner, args, None)
+    }
+
+    /// [`Self::replay_alias_written_memo_with_args`] for a cache hit of the
+    /// committed key `maker`: each replayed made-by row gains `maker`
+    /// (§18.14.12), as a recording run of it would link it.
+    pub(crate) fn replay_alias_written_memo_for(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+        maker: Option<SubstKeyId>,
+    ) -> bool {
         if !self.records_written_refs() {
             return false;
         }
@@ -203,7 +225,7 @@ impl Sema<'_, '_> {
             let natural = fact.owner.unwrap_or(owner);
             let spec = guide.unwrap_or(natural);
             match fact.lookup {
-                Lookup::Row { mut row, mark, search } => {
+                Lookup::Row { mut row, mark, search, kind } => {
                     row.spec = spec;
                     let id = self.ast.written_refs.push_spec(row);
                     if self.ast.written_refs.spec_mark_of(id) == LookupMark::NoContext {
@@ -212,7 +234,24 @@ impl Sema<'_, '_> {
                     if let Some(search) = search {
                         self.ast.written_refs.set_spec_search(id, search);
                     }
-                    self.capture_written_memo(natural, Event::Row(id));
+                    // A row that is template-keyed where it is replayed is
+                    // noted as such, then gains the cache hit's key, else
+                    // the replaying scope's, as a maker; with neither it is
+                    // marked (§18.14.12). Under a guide that is the guide's
+                    // kind, else the kind the row had when it was captured.
+                    let natural_kind = SpecUnkeyedKind::ALL.into_iter().find(|k| k.bit() == kind);
+                    let here = match guide {
+                        Some(g) => self.alias_guide_row_kind(g),
+                        None => natural_kind,
+                    };
+                    if let Some(k) = here {
+                        self.ast.written_refs.note_template_keyed_spec(id, k);
+                        match maker {
+                            Some(key) => self.ast.written_refs.link_spec_made_by(id, key),
+                            None => self.note_key_scope_twin(None, id, k),
+                        }
+                    }
+                    self.capture_written_memo(natural, Event::Row(id, natural_kind));
                 }
                 Lookup::Miss(at, frame) => {
                     let hint_args = fact.owner.is_none().then_some(args).flatten();
@@ -258,9 +297,9 @@ impl Sema<'_, '_> {
 
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {
         if !self.written_memos.captures.is_empty()
-            && let Some(owner) = self.natural_written_spec_owner()
+            && let Some((owner, kind)) = self.natural_written_spec_row()
         {
-            self.capture_written_memo(owner, Event::Row(id));
+            self.capture_written_memo(owner, Event::Row(id, kind));
         }
     }
 

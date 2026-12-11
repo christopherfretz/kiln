@@ -382,124 +382,161 @@
 183:12-183:15  template  'Len' -> Len@182:26 in=l4@183:7
 184:15-184:17  nns  'l4' -> l4@183:7 in=static_assert@184:1
 184:19-184:24  expr  'value' -> IC<unsigned long, 3>::value@23:56 q=184:15 in=static_assert@184:1
-keys  key=alias:FCF@105:26<int> rows=0 unaccounted=0
+keys  key=alias:FCF@105:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:FCF@105:26<int> place=written:template@106:13
+keys  key=alias:FCF@105:26<int> made=tokenless:105:54  builtin-conversion -> (builtin) in=FCF@105:26 spec=FCF@105:26 how=builtin
 keys  key=alias:FCF@105:26<int> root[0]=IC<int, sizeof(int) * 0 + cf()>
-keys  key=alias:FF@51:26<int> rows=0 unaccounted=1
+keys  key=alias:FF@51:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:FF@51:26<int> place=written:template@52:12
+keys  key=alias:FF@51:26<int> made=tokenless:51:53  builtin-conversion -> (builtin) in=FF@51:26 spec=FF@51:26 how=builtin
 keys  key=alias:FF@51:26<int> root[0]=IC<int, sizeof(int) * 0 + ff()>
 keys  key=alias:FF@51:26<int> unaccounted-misses=1
-keys  key=alias:FT@76:26<int> rows=1 unaccounted=1
+keys  key=alias:FT@76:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:FT@76:26<int> place=written:template@77:12
+keys  key=alias:FT@76:26<int> made=spec:76:39-76:41 expr 'tg' -> tg<int>@75:34 found=tg@75:34 spec=FT@76:26 adl-ns= routes=ord(::->tg@75:34)
 keys  key=alias:FT@76:26<int> root[0]=IC<int, tg<int>()>
 keys  key=alias:FT@76:26<int> unaccounted-misses=1
-keys  key=alias:FW@38:26<SI> rows=1 unaccounted=1
+keys  key=alias:FW@38:26<SI> rows=1 unaccounted=1 cert=0
 keys  key=alias:FW@38:26<SI> place=written:template@80:12
+keys  key=alias:FW@38:26<SI> made=spec:38:43-38:44 member 'v' -> SI::v@79:17 spec=FW@38:26
 keys  key=alias:FW@38:26<SI> root[0]=IC<int, SI{...}.v>
 keys  key=alias:FW@38:26<SI> unaccounted-misses=1
-keys  key=alias:FW@38:26<SIC> rows=1 unaccounted=0
+keys  key=alias:FW@38:26<SIC> rows=1 unaccounted=0 cert=1
 keys  key=alias:FW@38:26<SIC> place=written:template@121:13
+keys  key=alias:FW@38:26<SIC> made=spec:38:43-38:44 member 'v' -> SIC::v@120:18 spec=FW@38:26
 keys  key=alias:FW@38:26<SIC> root[0]=IC<int, SIC{...}.v>
-keys  key=alias:FX@35:26<D2<int>> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<D2<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<D2<int>> place=written:template@45:12
+keys  key=alias:FX@35:26<D2<int>> made=spec:35:42-35:43 expr 'f' -> D2<int>::f@44:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D2<int>> root[0]=IC<int, D2<int>::f()>
 keys  key=alias:FX@35:26<D2<int>> unaccounted-misses=1
-keys  key=alias:FX@35:26<D4<int>> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<D4<int>> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<D4<int>> place=written:template@86:12
+keys  key=alias:FX@35:26<D4<int>> made=spec:35:42-35:43 expr 'f' -> D4<int>::f@85:53 spec=FX@35:26
 keys  key=alias:FX@35:26<D4<int>> root[0]=IC<int, D4<int>::f()>
 keys  key=alias:FX@35:26<D4<int>> unaccounted-misses=1
-keys  key=alias:FX@35:26<DC<int>> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<DC<int>> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<DC<int>> place=written:template@100:12
+keys  key=alias:FX@35:26<DC<int>> made=spec:35:42-35:43 expr 'f' -> DC<int>::f@99:53 spec=FX@35:26
 keys  key=alias:FX@35:26<DC<int>> root[0]=IC<int, DC<int>::f()>
-keys  key=alias:FX@35:26<Karr> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Karr> rows=1 unaccounted=0 cert=1
+keys  key=alias:FX@35:26<Karr> delegation=constexpr-body:Arr::size@147:22<int, 3U>
 keys  key=alias:FX@35:26<Karr> place=written:template@177:14
+keys  key=alias:FX@35:26<Karr> made=spec:35:42-35:43 expr 'f' -> Karr::f@176:36 spec=FX@35:26
 keys  key=alias:FX@35:26<Karr> root[0]=IC<int, Karr::f()>
-keys  key=alias:FX@35:26<Kbc> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Kbc> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kbc> place=written:template@180:13
+keys  key=alias:FX@35:26<Kbc> made=spec:35:42-35:43 expr 'f' -> Kbc::f@179:35 spec=FX@35:26
 keys  key=alias:FX@35:26<Kbc> root[0]=IC<int, Kbc::f()>
-keys  key=alias:FX@35:26<Kd> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<Kd> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<Kd> place=written:template@91:12
+keys  key=alias:FX@35:26<Kd> made=spec:35:42-35:43 expr 'f' -> Kd::f@90:34 spec=FX@35:26
 keys  key=alias:FX@35:26<Kd> root[0]=IC<int, Kd::f()>
 keys  key=alias:FX@35:26<Kd> unaccounted-misses=1
-keys  key=alias:FX@35:26<Kfunc> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Kfunc> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kfunc> place=written:template@171:15
+keys  key=alias:FX@35:26<Kfunc> made=spec:35:42-35:43 expr 'f' -> Kfunc::f@170:37 spec=FX@35:26
 keys  key=alias:FX@35:26<Kfunc> root[0]=IC<int, Kfunc::f()>
-keys  key=alias:FX@35:26<Kmove> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Kmove> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kmove> place=written:template@174:15
+keys  key=alias:FX@35:26<Kmove> made=spec:35:42-35:43 expr 'f' -> Kmove::f@173:37 spec=FX@35:26
 keys  key=alias:FX@35:26<Kmove> root[0]=IC<int, Kmove::f()>
-keys  key=alias:FX@35:26<Kmy> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Kmy> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Kmy> place=written:template@159:13
+keys  key=alias:FX@35:26<Kmy> made=spec:35:42-35:43 expr 'f' -> Kmy::f@158:35 spec=FX@35:26
 keys  key=alias:FX@35:26<Kmy> root[0]=IC<int, Kmy::f()>
-keys  key=alias:FX@35:26<Knew> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Knew> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Knew> place=written:template@168:14
+keys  key=alias:FX@35:26<Knew> made=spec:35:42-35:43 expr 'f' -> Knew::f@167:36 spec=FX@35:26
 keys  key=alias:FX@35:26<Knew> root[0]=IC<int, Knew::f()>
-keys  key=alias:FX@35:26<LB> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<LB> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<LB> place=written:template@134:12
+keys  key=alias:FX@35:26<LB> made=spec:35:42-35:43 expr 'f' -> LB::f@133:51 spec=FX@35:26
 keys  key=alias:FX@35:26<LB> root[0]=IC<int, LB::f()>
-keys  key=alias:FX@35:26<Lb> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Lb> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Lb> place=written:template@162:13
+keys  key=alias:FX@35:26<Lb> made=spec:35:42-35:43 expr 'f' -> Lb::f@161:34 spec=FX@35:26
 keys  key=alias:FX@35:26<Lb> root[0]=IC<int, Lb::f()>
-keys  key=alias:FX@35:26<Lc> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<Lc> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<Lc> place=written:template@165:13
+keys  key=alias:FX@35:26<Lc> made=spec:35:42-35:43 expr 'f' -> Lc::f@164:34 spec=FX@35:26
 keys  key=alias:FX@35:26<Lc> root[0]=IC<int, Lc::f()>
-keys  key=alias:FX@35:26<N2> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<N2> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N2> place=written:template@42:12
+keys  key=alias:FX@35:26<N2> made=spec:35:42-35:43 expr 'f' -> N2::f@41:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N2> root[0]=IC<int, N2::f()>
 keys  key=alias:FX@35:26<N2> unaccounted-misses=1
-keys  key=alias:FX@35:26<N6> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<N6> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N6> place=written:template@55:12
+keys  key=alias:FX@35:26<N6> made=spec:35:42-35:43 expr 'f' -> N6::f@54:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N6> root[0]=IC<int, N6::f()>
 keys  key=alias:FX@35:26<N6> unaccounted-misses=1
-keys  key=alias:FX@35:26<N7> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<N7> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N7> place=written:template@62:12
+keys  key=alias:FX@35:26<N7> made=spec:35:42-35:43 expr 'f' -> N7::f@58:24 spec=FX@35:26
 keys  key=alias:FX@35:26<N7> root[0]=IC<int, N7::f()>
 keys  key=alias:FX@35:26<N7> unaccounted-misses=1
-keys  key=alias:FX@35:26<N8> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<N8> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<N8> place=written:template@67:12
+keys  key=alias:FX@35:26<N8> made=spec:35:42-35:43 expr 'f' -> N8::f@64:34 spec=FX@35:26
 keys  key=alias:FX@35:26<N8> root[0]=IC<int, N8::f()>
 keys  key=alias:FX@35:26<N8> unaccounted-misses=1
-keys  key=alias:FX@35:26<N9> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<N9> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<N9> place=written:template@128:12
+keys  key=alias:FX@35:26<N9> made=spec:35:42-35:43 expr 'f' -> N9::f@125:24 spec=FX@35:26
 keys  key=alias:FX@35:26<N9> root[0]=IC<int, N9::f()>
-keys  key=alias:FX@35:26<NC7> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<NC7> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<NC7> place=written:template@112:13
+keys  key=alias:FX@35:26<NC7> made=spec:35:42-35:43 expr 'f' -> NC7::f@109:24 spec=FX@35:26
 keys  key=alias:FX@35:26<NC7> root[0]=IC<int, NC7::f()>
-keys  key=alias:FX@35:26<NC> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<NC> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<NC> place=written:template@97:12
+keys  key=alias:FX@35:26<NC> made=spec:35:42-35:43 expr 'f' -> NC::f@96:34 spec=FX@35:26
 keys  key=alias:FX@35:26<NC> root[0]=IC<int, NC::f()>
-keys  key=alias:FX@35:26<NCV> rows=1 unaccounted=0
+keys  key=alias:FX@35:26<NCV> rows=1 unaccounted=0 cert=1
 keys  key=alias:FX@35:26<NCV> place=written:template@118:13
+keys  key=alias:FX@35:26<NCV> made=spec:35:42-35:43 expr 'f' -> NCV::f@117:35 spec=FX@35:26
 keys  key=alias:FX@35:26<NCV> root[0]=IC<int, NCV::f()>
-keys  key=alias:FX@35:26<NV> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<NV> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<NV> place=written:template@73:12
+keys  key=alias:FX@35:26<NV> made=spec:35:42-35:43 expr 'f' -> NV::f@72:34 spec=FX@35:26
 keys  key=alias:FX@35:26<NV> root[0]=IC<int, NV::f()>
 keys  key=alias:FX@35:26<NV> unaccounted-misses=1
-keys  key=alias:FX@35:26<SA> rows=1 unaccounted=1
+keys  key=alias:FX@35:26<SA> rows=1 unaccounted=1 cert=0
 keys  key=alias:FX@35:26<SA> place=written:template@83:12
+keys  key=alias:FX@35:26<SA> made=spec:35:42-35:43 expr 'f' -> SA::f@82:34 spec=FX@35:26
 keys  key=alias:FX@35:26<SA> root[0]=IC<int, SA::f()>
 keys  key=alias:FX@35:26<SA> unaccounted-misses=1
-keys  key=alias:FY@36:26<N4> rows=1 unaccounted=1
+keys  key=alias:FY@36:26<N4> rows=1 unaccounted=1 cert=0
 keys  key=alias:FY@36:26<N4> place=written:template@48:12
+keys  key=alias:FY@36:26<N4> made=spec:36:43-36:44 member 'g' -> N4::g@47:27 spec=FY@36:26
 keys  key=alias:FY@36:26<N4> root[0]=IC<int, N4{}.g()>
 keys  key=alias:FY@36:26<N4> unaccounted-misses=1
-keys  key=alias:FY@36:26<NC4> rows=1 unaccounted=0
+keys  key=alias:FY@36:26<NC4> rows=1 unaccounted=0 cert=1
 keys  key=alias:FY@36:26<NC4> place=written:template@103:13
+keys  key=alias:FY@36:26<NC4> made=spec:36:43-36:44 member 'g' -> NC4::g@102:28 spec=FY@36:26
 keys  key=alias:FY@36:26<NC4> root[0]=IC<int, NC4{}.g()>
-keys  key=alias:FZ@37:26<N2> rows=0 unaccounted=0
+keys  key=alias:FZ@37:26<N2> rows=0 unaccounted=0 cert=1
 keys  key=alias:FZ@37:26<N2> place=written:template@137:12
+keys  key=alias:FZ@37:26<N2> made=tokenless:37:53  builtin-conversion -> (builtin) in=FZ@37:26 spec=FZ@37:26 how=builtin
 keys  key=alias:FZ@37:26<N2> root[0]=IC<int, sizeof(N2) * 0 + 7>
-keys  key=alias:Len@182:26<char> rows=1 unaccounted=0
+keys  key=alias:Len@182:26<char> rows=1 unaccounted=0 cert=1
 keys  key=alias:Len@182:26<char> place=written:template@183:12
+keys  key=alias:Len@182:26<char> made=spec:182:61-182:67 expr 'length' -> Traits<char>::length@152:34 spec=Len@182:26
 keys  key=alias:Len@182:26<char> root[0]=IC<unsigned long, Traits<char>::length("abc")>
-keys  key=alias:Tag@130:26<LB> rows=1 unaccounted=0
+keys  key=alias:Tag@130:26<LB> rows=1 unaccounted=0 cert=1
 keys  key=alias:Tag@130:26<LB> place=written:template@136:12
+keys  key=alias:Tag@130:26<LB> made=spec:130:59-130:62 type 'tag' -> LB::tag@133:19 spec=Tag@130:26
+keys  key=alias:Tag@130:26<LB> made=tokenless:130:40  builtin-conversion -> (builtin) in=Tag@130:26 spec=Tag@130:26 how=builtin
 keys  key=alias:Tag@130:26<LB> root[0]=IC<int, sizeof(typename LB::tag)>
-keys  key=alias:Tag@130:26<N9> rows=1 unaccounted=0
+keys  key=alias:Tag@130:26<N9> rows=1 unaccounted=0 cert=1
 keys  key=alias:Tag@130:26<N9> place=written:template@131:12
+keys  key=alias:Tag@130:26<N9> made=spec:130:59-130:62 type 'tag' -> N9::tag@124:9 spec=Tag@130:26
+keys  key=alias:Tag@130:26<N9> made=tokenless:130:40  builtin-conversion -> (builtin) in=Tag@130:26 spec=Tag@130:26 how=builtin
 keys  key=alias:Tag@130:26<N9> root[0]=IC<int, sizeof(typename N9::tag)>
-keys  key=constexpr-body:Arr::size@147:22<int, 3U> rows=0 unaccounted=0
+keys  key=constexpr-body:Arr::size@147:22<int, 3U> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:Arr::size@147:22<int, 3U> place=unplaced reason=unswept:spec-replay
-keys  key=partial:Pick@26:37<false, Meta, Other> rows=0 unaccounted=0
+keys  key=partial:Pick@26:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@26:37<false, Meta, Other> place=spec-entry:nns@30:55 in=TrB<long>@30:27
 keys  key=partial:Pick@26:37<false, Meta, Other> place=written:nns@99:76
 keys  key=partial:Pick@26:37<false, Meta, Other> place=unplaced reason=unrecorded-selection

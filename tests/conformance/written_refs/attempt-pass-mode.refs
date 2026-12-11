@@ -1,0 +1,55 @@
+13:44-13:45  nns  'T' -> T@13:17 in=h@13:25
+13:47-13:51  type  'type' -> (dependent) q=13:44 in=h@13:25 dep-lookup=type-member
+13:47-13:51  type  'type' -> c::K::type@16:32 spec=h<c::K>@13:25
+13:47-13:51  type  'type' -> (unresolved) key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 naming=c::K@12:22 failed
+15:13-15:17  expr  'take' -> take@10:6 in=q1@15:6 adl-ns= routes=ord(::->take@10:6)
+15:20-15:21  nns  'c' -> c@12:11 in=q1@15:6 routes=ord(::->c@12:11)
+15:23-15:24  type  'K' -> c::K@12:22 q=15:20 in=q1@15:6 routes=qual(c@12:11->c::K@12:22)
+15:18-15:19  expr  'h' -> h<c::K>@14:24 found=h@14:24 in=q1@15:6 routes=ord(::->h@14:24)
+16:22-16:23  redecl  'K' -> c::K@12:22 in=c::K@16:22
+17:13-17:17  expr  'take' -> take@11:6 in=q2@17:6 adl-ns= routes=ord(::->take@11:6)
+17:20-17:21  nns  'c' -> c@12:11 in=q2@17:6 routes=ord(::->c@16:11)
+17:23-17:24  type  'K' -> c::K@12:22 q=17:20 in=q2@17:6 routes=qual(c@12:11->c::K@16:22)
+17:18-17:19  expr  'h' -> h<c::K>@13:25 found=h@13:25 in=q2@17:6 routes=ord(::->h@13:25)
+22:44-22:45  nns  'T' -> T@22:17 in=f@22:25
+22:47-22:51  type  'type' -> (dependent) q=22:44 in=f@22:25 dep-lookup=type-member
+22:47-22:51  type  'type' -> (unresolved) key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 naming=a::K@21:22 failed
+22:47-22:51  type  'type' -> (unresolved) key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 naming=a::K@21:22 failed
+24:13-24:17  expr  'take' -> take@10:6 in=p1@24:6 adl-ns= routes=ord(::->take@10:6)
+24:20-24:21  nns  'a' -> a@21:11 in=p1@24:6 routes=ord(::->a@21:11)
+24:23-24:24  type  'K' -> a::K@21:22 q=24:20 in=p1@24:6 routes=qual(a@21:11->a::K@21:22)
+24:18-24:19  expr  'f' -> f<a::K>@23:24 found=f@23:24 in=p1@24:6 routes=ord(::->f@23:24)
+25:12-25:13  nns  'a' -> a@21:11 in=x1@25:5 routes=ord(::->a@21:11)
+25:15-25:16  type  'K' -> a::K@21:22 q=25:12 in=x1@25:5 routes=qual(a@21:11->a::K@21:22)
+25:10-25:11  expr  'f' -> f<a::K>@23:24 found=f@23:24 in=x1@25:5 adl-ns= routes=ord(::->f@23:24)
+27:44-27:45  nns  'T' -> T@27:17 in=g@27:25
+27:47-27:51  type  'type' -> (dependent) q=27:44 in=g@27:25 dep-lookup=type-member
+27:47-27:51  type  'type' -> (unresolved) key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 naming=a::K@21:22 failed
+27:47-27:51  type  'type' -> (unresolved) key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 naming=a::K@21:22 failed
+29:12-29:13  nns  'a' -> a@21:11 in=x2@29:5 routes=ord(::->a@21:11)
+29:15-29:16  type  'K' -> a::K@21:22 q=29:12 in=x2@29:5 routes=qual(a@21:11->a::K@21:22)
+29:10-29:11  expr  'g' -> g<a::K>@28:24 found=g@28:24 in=x2@29:5 adl-ns= routes=ord(::->g@28:24)
+30:13-30:17  expr  'take' -> take@10:6 in=p2@30:6 adl-ns= routes=ord(::->take@10:6)
+30:20-30:21  nns  'a' -> a@21:11 in=p2@30:6 routes=ord(::->a@21:11)
+30:23-30:24  type  'K' -> a::K@21:22 q=30:20 in=p2@30:6 routes=qual(a@21:11->a::K@21:22)
+30:18-30:19  expr  'g' -> g<a::K>@28:24 found=g@28:24 in=p2@30:6 routes=ord(::->g@28:24)
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 fail=sema_typename_nested_not_found at=22:47
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 place=written:expr@24:13
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 place=written:expr@24:18
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 fail=sema_typename_nested_not_found at=22:47
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 place=written:expr@25:10
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 fail=sema_typename_nested_not_found at=27:47
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 place=written:expr@30:13
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 place=written:expr@30:18
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 fail=sema_typename_nested_not_found at=27:47
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 place=written:expr@29:10
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=13:47
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 place=written:expr@15:13
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 place=written:expr@15:18
+token-less  25:18  builtin-conversion -> (builtin) in=x1@25:5 how=builtin
+token-less  29:18  builtin-conversion -> (builtin) in=x2@29:5 how=builtin
