@@ -5194,6 +5194,19 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Records variable `var` (a first declaration) in
+    /// `TemplState::extent_miss` as its initialization's read scope ends
+    /// (WP-5058). Unlike [`Self::insert_extent_miss`] it leaves the
+    /// miss-set generation alone: the bit is set before anything reads the
+    /// variable's value (its readers instantiate it first), so no answer
+    /// memoized earlier (a trait-form re-evaluation, WP-5059) relied on its
+    /// absence, and advancing the generation would discard every
+    /// re-evaluation in flight whenever one instantiates a charged
+    /// variable. No operand walk is kept for a variable.
+    pub(crate) fn insert_var_init_miss(&mut self, var: DeclId) -> bool {
+        self.templ.extent_miss.insert(var)
+    }
+
     /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`,
     /// the one way in (lazy exception-specification extents, module
     /// images): advances the miss-set generation the trait-form memo is
@@ -5415,9 +5428,10 @@ impl Sema<'_, '_> {
             }
             if !missed {
                 let walk = self.operand_walk(c, 0);
-                if !walk.cacheable {
-                    // It read an open extent or a class not yet complete
-                    // (WP-5059 r3).
+                if link && !walk.cacheable {
+                    // A trait read an open extent or a class not yet
+                    // complete (WP-5059 r3). A variable scope's drain
+                    // re-reads its traits' classes and is not one.
                     self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
                 }
                 missed = walk.missed || (!link && self.base_clause_charged_in_closure(c));
@@ -5522,7 +5536,7 @@ impl Sema<'_, '_> {
             || charged
             || init.is_some_and(|init| self.var_init_expr_charges(var, init))
         {
-            let _ = self.insert_extent_miss(self.ast.first(var));
+            let _ = self.insert_var_init_miss(self.ast.first(var));
             if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
