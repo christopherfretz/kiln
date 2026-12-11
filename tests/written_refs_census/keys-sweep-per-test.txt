@@ -630,6 +630,7 @@ tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-sele
 tests/conformance/written_refs/extent-body-return.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-default-arg.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-default-template-arg.cpp unrecorded-selection=6
 tests/conformance/written_refs/extent-dependent-object.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
