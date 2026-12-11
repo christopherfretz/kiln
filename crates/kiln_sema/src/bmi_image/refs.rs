@@ -3217,7 +3217,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             let kind_ok = (key as usize) < t.keys.len();
             let place_ok = match tag {
                 0 => place < ne && extra == 0,
-                1 => place < ns && extra == 0,
+                1 => (place as usize) < t.specs.len() && extra == 0,
                 2 => (place as usize) < t.token_less.len() && extra == 0,
                 3 => (place as usize) < t.keys.len() && place != key && extra == 0,
                 4 => place < ne && extra != LEX_TU && word_ok(extra),
@@ -6371,6 +6371,23 @@ mod tests {
         let mut bad = img.clone();
         table(&mut bad).place_attempts = vec![(2, 99, 0, 2)];
         check_bad("token_less place out of range", bad);
+
+        // A `Spec` place indexes the `specs()` rows (the reader maps it
+        // through them), not the ADL sets: with more rows than sets, the
+        // last row is a place and the one past it is not.
+        let mut rows = img.clone();
+        let t = table(&mut rows);
+        let row = t.specs[0];
+        t.specs.push(row);
+        let (nspecs, nsets) =
+            (u32::try_from(t.specs.len()).unwrap(), u32::try_from(t.sets.len()).unwrap());
+        assert!(nspecs > nsets, "the sample must tell the two bounds apart");
+        let mut last = rows.clone();
+        table(&mut last).place_attempts = vec![(1, nspecs - 1, 0, 4)];
+        assert_eq!(decode(&encode(&last)), Ok(last.clone()), "the last spec row is a place");
+        let mut bad = rows.clone();
+        table(&mut bad).place_attempts = vec![(1, nspecs, 0, 4)];
+        check_bad("spec place out of range", bad);
 
         let mut bad = img.clone();
         table(&mut bad).place_attempts = vec![(0, 0, 0, 99)];
