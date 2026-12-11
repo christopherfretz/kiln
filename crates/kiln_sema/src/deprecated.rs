@@ -215,6 +215,15 @@ impl Sema<'_, '_> {
                 let names = names.typed_args_of(d);
                 kiln_ast::types::write_arg_list_scoped_of(types, &names, d, args, &mut name);
             }
+        } else if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            // clang `ClassTemplatePartialSpecializationDecl::getNameForDiagnostic`
+            // / `VarTemplatePartialSpecializationDecl::getNameForDiagnostic`:
+            // prints the specialization's arguments as written (preserving
+            // typedefs, qualifiers, written expressions, and omitting defaults),
+            // falling back to the converted arguments.
+            let names = crate::names::sema_names(self);
+            let args = self.ast.templates.args_as_written(d).unwrap_or(i.args);
+            kiln_ast::types::write_arg_list(&self.ast.types, &names, args, &mut name);
         }
         name
     }
@@ -373,7 +382,7 @@ impl Sema<'_, '_> {
     /// `BuildVariableInstantiation` (`VarTemplateInstantiation`) also stays
     /// in the caller's declaration context without pushing an undelayed
     /// state, so only frames of those kinds inherit an active delay point.
-    fn only_delayable_frames(&self) -> bool {
+    pub(crate) fn only_delayable_frames(&self) -> bool {
         self.inst.stack.frames.iter().all(|f| {
             (f.kind == crate::templ::stack::FrameKind::AliasTemplate
                 && matches!(
@@ -495,7 +504,8 @@ impl Sema<'_, '_> {
         }
         if self.delay_alias_availability() {
             let level = self.depr_points.len();
-            self.delayed_deprecations.push((level, msg, unavail));
+            let seq = self.next_delayed_seq();
+            self.delayed_deprecations.push((level, msg, unavail, seq));
             return;
         }
         if self.in_avail_context(self.ctx, unavail)
@@ -796,6 +806,39 @@ impl Sema<'_, '_> {
             || self.member_depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
     }
 
+    /// Drains the deprecation warnings held at `level` and above (with
+    /// their recording sequence numbers), or returns empty if `decl` is
+    /// an invalid friend declaration.
+    pub(crate) fn take_delayed_deprecations(
+        &mut self,
+        level: usize,
+        decl: Option<DeclId>,
+    ) -> Vec<(Diag, bool, u64)> {
+        let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
+            return Vec::new();
+        };
+        let held: Vec<(Diag, bool, u64)> =
+            self.delayed_deprecations.drain(start..).map(|(_, d, u, s)| (d, u, s)).collect();
+        if decl.is_some_and(|d| self.is_invalid_friend_decl(d)) { Vec::new() } else { held }
+    }
+
+    /// Emits one previously delayed deprecation warning unless suppressed by
+    /// `at` (or an outer initializer context when `check_outer_init`).
+    pub(crate) fn emit_delayed_deprecation(
+        &mut self,
+        d: Diag,
+        unavail: bool,
+        at: DeclId,
+        check_outer_init: bool,
+    ) {
+        if self.in_avail_context(at, unavail)
+            || (check_outer_init && self.in_depr_init_context(unavail))
+        {
+            return;
+        }
+        self.emit(d);
+    }
+
     /// Emits the deprecation warnings held at `level` and above for
     /// declaration `decl`, unless `decl` (or, with none, the current
     /// context) is deprecated or in a deprecated context.
@@ -805,22 +848,13 @@ impl Sema<'_, '_> {
         decl: Option<DeclId>,
         check_outer_init: bool,
     ) {
-        let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
-            return;
-        };
-        let held: Vec<(Diag, bool)> =
-            self.delayed_deprecations.drain(start..).map(|(_, d, u)| (d, u)).collect();
-        if decl.is_some_and(|d| self.is_invalid_friend_decl(d)) {
+        let held = self.take_delayed_deprecations(level, decl);
+        if held.is_empty() {
             return;
         }
         let at = decl.unwrap_or(self.ctx);
-        for (d, unavail) in held {
-            if self.in_avail_context(at, unavail)
-                || (check_outer_init && self.in_depr_init_context(unavail))
-            {
-                continue;
-            }
-            self.emit(d);
+        for (d, unavail, _) in held {
+            self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
         }
     }
 

@@ -214,7 +214,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// cross-module entity-extent accounting (spec/ast.md §18.14.11).
 /// Version 195 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
 /// (computed exception specifications that read an unproved part).
-pub(crate) const IMAGE_VERSION: u32 = 195;
+/// Version 196 (WP-5001) carries the passed `Deduction` step identities
+/// (`key_passes`) after the outer-bound records in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 196;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

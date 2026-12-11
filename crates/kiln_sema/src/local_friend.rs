@@ -520,13 +520,12 @@ impl Sema<'_, '_> {
                     if !ambiguous {
                         if self.tag_matches(tag, keyword) {
                             self.check_found_access(&found, nloc);
-                            let injected =
-                                self.is_injected_class_name_use_as(n, None, tag, LookupKind::Tag);
-                            self.diagnose_type_name_use(tag, nloc, injected);
                         } else {
                             self.diag_wrong_tag(sym_str(self, n), loc, tag);
-                            self.diagnose_type_name_use(tag, nloc, false);
                         }
+                        let injected =
+                            self.is_injected_class_name_use_as(n, None, tag, LookupKind::Tag);
+                        self.diagnose_type_name_use(tag, nloc, injected);
                     }
                     let via = found.shadow(0).and_then(|shadow| self.ast.shadow_using(shadow));
                     self.mark_type_referenced(tag);
@@ -545,13 +544,17 @@ impl Sema<'_, '_> {
             let p = self.ast.strip_shadow(raw);
             if self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
-                self.diagnose_type_name_use(p, nloc, false);
+                if !reintroducing_block_tag {
+                    self.diagnose_type_name_use(p, nloc, false);
+                }
                 let via = self.ast.shadow_using(raw);
                 self.prepare_friend_tag_binding(InnermostNamespace, Some(p), via, false);
                 return Some(p);
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
-            self.diagnose_type_name_use(p, nloc, false);
+            if !reintroducing_block_tag {
+                self.diagnose_type_name_use(p, nloc, false);
+            }
         }
         let mut h = kiln_ast::DeclHead::new(func, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
