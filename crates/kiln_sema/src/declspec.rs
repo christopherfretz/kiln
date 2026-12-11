@@ -1009,6 +1009,10 @@ pub struct Declarator {
     /// specification (`noexcept(...)` / `throw(...)`) when substitution keys
     /// are enabled (WP-4742).
     pub noexcept_refs: Option<(u32, u32)>,
+    /// The immediate exception specification read a missed class
+    /// (spec/ast.md §18.14.11, WP-5078): the declared function records it
+    /// ([`crate::Sema::note_exc_spec_read_miss`]).
+    pub noexcept_read_missed: bool,
     /// Written reference span `(lo, hi)` of a trailing return type when
     /// substitution keys are enabled (WP-4742).
     pub trailing_return_refs: Option<(u32, u32)>,
@@ -1263,6 +1267,7 @@ impl Declarator {
             param_type_refs: Vec::new(),
             param_type_refs_overflow: false,
             noexcept_refs: None,
+            noexcept_read_missed: false,
             trailing_return_refs: None,
             conversion_type_refs: None,
             spec_langle: Loc::INVALID,

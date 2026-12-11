@@ -961,6 +961,7 @@ impl Parser<'_, '_> {
                     p.s.act_on_start_delayed_default_arg(param);
                 }
                 let mark = p.s.begin_default_arg_uses();
+                let reads = p.s.begin_part_reads(kiln_sema::PartRead::DefaultArg, false);
                 if p.at(Punct::LBrace) {
                     // `= { ... }` ([dcl.fct.default]/1: an initializer-clause).
                     if let Ok(l) = p.parse_init_list() {
@@ -995,6 +996,7 @@ impl Parser<'_, '_> {
                     .filter(|&&param| !p.s.ast.decls.get(param).has(DeclFlags::INVALID))
                     .and_then(|&param| p.s.ast.decls.param(param))
                     .and_then(|x| x.default_arg);
+                p.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, params.get(i).copied());
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
                 p.s.claim_written_refs(wmark, params.get(i).copied());
@@ -1013,7 +1015,10 @@ impl Parser<'_, '_> {
                 // function's noexcept-specifier.
                 let scope = p.s.act_on_start_delayed_noexcept_replay(f);
                 let exc_lo = p.s.written_ref_len();
+                let reads = p.s.begin_part_reads(kiln_sema::PartRead::ExceptionSpec, false);
                 let spec = p.parse_exception_spec();
+                let exc_missed =
+                    p.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None);
                 let exc_hi = p.s.written_ref_len();
                 p.s.act_on_end_delayed_noexcept_replay(scope);
                 p.s.act_on_exit_friend_ns_scope(ns_entered);
@@ -1027,6 +1032,9 @@ impl Parser<'_, '_> {
                     p.s.act_on_exception_spec(f, spec);
                     f
                 };
+                if exc_missed {
+                    p.s.note_exc_spec_read_miss(owner);
+                }
                 p.s.note_function_template_noexcept_region(owner, exc_lo, exc_hi);
                 p.s.claim_written_refs(wmark, Some(owner));
                 p.finish_replay();
@@ -1054,6 +1062,8 @@ impl Parser<'_, '_> {
         // clang 19's `ActOnFinishCXXInClassMemberInitializer` corrects the
         // delayed typos before the initialization, with no filter (WP-408).
         let typos = self.begin_typo_correction();
+        // A read scope (spec/ast.md §18.14.11, WP-5078): the field's bit.
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::MemberInit, false);
         let init = self.parse_member_initializer(false);
         self.correct_typos(typos, init.is_some());
         if let Some(init) = init {
@@ -1065,6 +1075,7 @@ impl Parser<'_, '_> {
         } else {
             self.s.act_on_failed_field_init(field);
         }
+        self.s.end_part_reads(reads, kiln_sema::PartRead::MemberInit, Some(field));
         self.s.claim_written_refs(wmark, Some(field));
         self.finish_replay();
     }
@@ -1129,6 +1140,16 @@ impl Parser<'_, '_> {
         reason = "parses function body with constructor init, try block, and ConstexprBody region"
     )]
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+        // The body of a templated function, ctor-initializers included, is
+        // a read scope: its non-dependent parts are resolved here, once,
+        // for every specialization (spec/ast.md §18.14.11, WP-5078).
+        let templated = self.s.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX);
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::Body, templated);
+        self.parse_function_definition_parts(f, ctor);
+        self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
+    }
+
+    fn parse_function_definition_parts(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
         let fn_try = self.eat_kw(Kw::Try);

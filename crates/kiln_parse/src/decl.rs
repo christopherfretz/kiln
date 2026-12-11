@@ -4042,14 +4042,20 @@ impl Parser<'_, '_> {
             self.parse_attributes(&mut attrs);
             let en_amark_end = self.s.ast.clause_extents.attr_mark();
             let mut init = None;
+            let mut reads = None;
             if self.eat(Punct::Equal).is_some() {
                 self.reject_unused_pragmas_expected("expression");
+                // A read scope (spec/ast.md §18.14.11, WP-5078): the
+                // enumerator's bit.
+                reads = self.s.begin_part_reads(kiln_sema::PartRead::Enumerator, false);
                 init = self.parse_constant_expr();
                 if init.is_none() {
                     self.skip_until(&[Punct::Comma, Punct::RBrace], false, false);
                 }
             }
             let en = self.s.act_on_enumerator(name, loc, init, &attrs);
+            let owner = (en != self.s.ast.tu).then_some(en);
+            self.s.end_part_reads(reads, kiln_sema::PartRead::Enumerator, owner);
             if en != self.s.ast.tu {
                 self.s.claim_written_names(wmark, Some(en));
                 self.s.ast.clause_extents.bind_attrs_range(
@@ -5781,6 +5787,8 @@ impl Parser<'_, '_> {
         // converts it to the parameter type (WP-408).
         let typos = self.begin_typo_correction();
         let mark = self.s.begin_default_arg_uses();
+        // A read scope (spec/ast.md §18.14.11, WP-5078): the parameter's bit.
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::DefaultArg, false);
         let init = if self.at(Punct::LBrace) {
             self.parse_init_list().ok().map(Initializer::List)
         } else {
@@ -5789,12 +5797,14 @@ impl Parser<'_, '_> {
         self.correct_typos(typos, init.is_some());
         if let Some(init) = init {
             self.s.act_on_param_default_init(p, init);
+            self.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, p.decl);
             let arg = match p.default_arg {
                 DefaultArg::Parsed(e) if !p.invalid => Some(e),
                 _ => None,
             };
             self.s.end_default_arg_uses(mark, arg);
         } else {
+            self.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, p.decl);
             self.s.end_default_arg_uses(mark, None);
             p.invalid = true;
             self.skip_until(&[Punct::Comma, Punct::RParen], false, false);
@@ -5874,7 +5884,16 @@ impl Parser<'_, '_> {
                             && self
                                 .s
                                 .act_on_start_this_scope(d.ctx == DeclaratorContext::Member, quals);
+                        // A read scope (spec/ast.md §18.14.11, WP-5078):
+                        // the function's bit, once it is declared.
+                        let reads =
+                            self.s.begin_part_reads(kiln_sema::PartRead::ExceptionSpec, false);
                         exc = Some(self.parse_exception_spec());
+                        if self.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None)
+                            && d.chunks.is_empty()
+                        {
+                            d.noexcept_read_missed = true;
+                        }
                         self.s.act_on_end_this_scope(this);
                         if record_fn_refs {
                             d.noexcept_refs = Some((exc_lo, self.s.written_ref_len()));

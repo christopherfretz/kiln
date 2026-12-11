@@ -4938,6 +4938,22 @@ impl Sema<'_, '_> {
         base: QualType,
         d: &Declarator,
     ) -> Option<DeclId> {
+        let made = self.act_on_declarator_inner(ds, base, d);
+        if d.noexcept_read_missed
+            && let Some(f) = made
+        {
+            // Its exception specification read a missed class (WP-5078).
+            self.note_exc_spec_read_miss(f);
+        }
+        made
+    }
+
+    fn act_on_declarator_inner(
+        &mut self,
+        ds: &DeclSpec,
+        base: QualType,
+        d: &Declarator,
+    ) -> Option<DeclId> {
         // Read before the declaration consumes them.
         let def = self.templ.fn_def_next;
         let explicit = self.has_explicit_spec_head()
