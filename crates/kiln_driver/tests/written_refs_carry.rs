@@ -13585,6 +13585,12 @@ enum Q10 : IntOf<X(S{}).v>::type { q10 };
 enum Q11 : Pick<noexcept(W<long>()), int, long long>::type { q11 };
 enum CQ10 : IntOf<X(SC{}).v>::type { cq10 };
 enum CQ11 : Pick<__is_same(long, long), int, long long>::type { cq11 };
+struct alignas(8) Al8 { char c; };
+struct alignas(16) Al16 { char c; };
+struct alignas(Pick<noexcept(W<long>()), Al8, Al16>::type) K12 { char c; };
+enum __attribute__((aligned(alignof(Pick<noexcept(W<long>()), Al8, Al16>::type)))) E13 { e13 };
+struct alignas(Pick<__is_same(long, long), Al8, Al16>::type) CK12 { char c; };
+enum __attribute__((aligned(alignof(Pick<__is_same(long, long), Al8, Al16>::type)))) CE13 { ce13 };
 ";
 /// Its consumer: a key reusing each part.
 const WP5078_CARRY_CONSUMER: &str = "\
@@ -13611,6 +13617,10 @@ template <class T> using A10 = IC<int, sizeof(Q10) + 0 * sizeof(T)>;
 template <class T> using A11 = IC<int, sizeof(Q11) + 0 * sizeof(T)>;
 template <class T> using CA10 = IC<int, sizeof(CQ10) + 0 * sizeof(T)>;
 template <class T> using CA11 = IC<int, sizeof(CQ11) + 0 * sizeof(T)>;
+template <class T> using A12 = IC<int, sizeof(K12) + 0 * sizeof(T)>;
+template <class T> using A13 = IC<int, alignof(E13) + 0 * sizeof(T)>;
+template <class T> using CA12 = IC<int, sizeof(CK12) + 0 * sizeof(T)>;
+template <class T> using CA13 = IC<int, alignof(CE13) + 0 * sizeof(T)>;
 using a1 = A1<int>;
 using a2 = A2<int>;
 using a3 = A3<int>;
@@ -13635,6 +13645,11 @@ using a11 = A11<int>;
 using ca10 = CA10<int>;
 using ca11 = CA11<int>;
 static_assert(a10::value == 8 && a11::value == 8 && ca10::value == 4 && ca11::value == 4);
+using a12 = A12<int>;
+using a13 = A13<int>;
+using ca12 = CA12<int>;
+using ca13 = CA13<int>;
+static_assert(a12::value == 16 && a13::value == 16 && ca12::value == 8 && ca13::value == 8);
 static_assert(a7::value == 16 && a8::value == 16 && a9::value == 16 && f10s::value == 8);
 static_assert(ca7::value == 8 && ca8::value == 8 && ca9::value == 8);
 static_assert(a1::value == 2 && a2::value == 2 && a3::value == 2 && a4::value == 2);
@@ -13680,7 +13695,7 @@ fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     let keys = "-fkiln-written-ref-keys";
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
-    for i in 1..=11 {
+    for i in 1..=13 {
         for (pre, want) in [("A", "unaccounted=1"), ("CA", "unaccounted=0")] {
             let k = format!("{pre}{i}<int>");
             assert!(one.get(&k).is_some_and(|a| a.ends_with(want)), "{k}: {one:?}");

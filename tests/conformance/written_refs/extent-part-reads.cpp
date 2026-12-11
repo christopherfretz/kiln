@@ -18,7 +18,8 @@
 // read a missed class, and an enumeration whose values did, no longer have
 // a fixed layout, nor does a class or enumeration whose head requested an
 // alignment that did (`alignas`, GNU `aligned`, or `alignas` of such a
-// class), nor an enumeration whose enum-base did. A part read first
+// class, or a partial selection under an unproved `noexcept`), nor an
+// enumeration whose enum-base did. A part read first
 // outside any key (`w*`) charges the same.
 // The same shapes over the clean `D6C` (or a `noexcept` that reads it) stay
 // complete, and so do reads that do not reach the missed part: a body's
@@ -27,7 +28,8 @@
 // specification or body, a pointer's size, a constructor choice that only
 // considers a constructor template whose body missed, the size of an
 // enumeration with a fixed underlying type (and a clean enum-base), an
-// enumerator before one whose value missed. An address-probe target whose
+// enumerator before one whose value missed, the members of a class whose
+// head's alignment missed. An address-probe target whose
 // `noexcept` read a missed class charged already and still does.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -180,6 +182,25 @@ using p29 = P29<int>;
 struct H30 { enum class Q30 : IntOf<X(S{}).v>::type { a }; };
 template <class T> using P30 = IC<int, sizeof(H30::Q30) + 0 * sizeof(T)>;
 using p30 = P30<int>;
+// A requested alignment naming a partial selection made under an unproved
+// `noexcept`: the head's extent holds what its read scope cannot see.
+struct alignas(Pick<noexcept(W<long>()), A8, A16>::type) K31 { char c; };
+template <class T> using P31 = IC<int, sizeof(K31) + 0 * sizeof(T)>;
+using p31 = P31<int>;
+struct alignas(alignof(Pick<noexcept(W<long>()), A8, A16>::type)) K32 { char c; };
+template <class T> using P32 = IC<int, sizeof(K32) + 0 * sizeof(T)>;
+using p32 = P32<int>;
+struct __attribute__((aligned(alignof(Pick<noexcept(W<long>()), A8, A16>::type)))) K33 {
+  char c;
+};
+template <class T> using P33 = IC<int, sizeof(K33) + 0 * sizeof(T)>;
+using p33 = P33<int>;
+enum __attribute__((aligned(alignof(Pick<noexcept(W<long>()), A8, A16>::type)))) E34 { e34 };
+template <class T> using P34 = IC<int, alignof(E34) + 0 * sizeof(T)>;
+using p34 = P34<int>;
+struct alignas(sizeof(Pick<noexcept(W<long>()), A8, A16>::type)) K35 { char c; };
+template <class T> using P35 = IC<int, sizeof(K35) + 0 * sizeof(T)>;
+using p35 = P35<int>;
 
 // 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`.
 template <class T> struct CM1 { static constexpr int g() { return X(SC{}).v; } };
@@ -292,6 +313,23 @@ using cp29 = CP29<int>;
 struct CH30 { enum class CQ30 : IntOf<X(SC{}).v>::type { a }; };
 template <class T> using CP30 = IC<int, sizeof(CH30::CQ30) + 0 * sizeof(T)>;
 using cp30 = CP30<int>;
+struct alignas(Pick<__is_same(long, long), A8, A16>::type) CK31 { char c; };
+template <class T> using CP31 = IC<int, sizeof(CK31) + 0 * sizeof(T)>;
+using cp31 = CP31<int>;
+struct alignas(alignof(Pick<__is_same(long, long), A8, A16>::type)) CK32 { char c; };
+template <class T> using CP32 = IC<int, sizeof(CK32) + 0 * sizeof(T)>;
+using cp32 = CP32<int>;
+struct __attribute__((aligned(alignof(Pick<__is_same(long, long), A8, A16>::type)))) CK33 {
+  char c;
+};
+template <class T> using CP33 = IC<int, sizeof(CK33) + 0 * sizeof(T)>;
+using cp33 = CP33<int>;
+enum __attribute__((aligned(alignof(Pick<__is_same(long, long), A8, A16>::type)))) CE34 { ce34 };
+template <class T> using CP34 = IC<int, alignof(CE34) + 0 * sizeof(T)>;
+using cp34 = CP34<int>;
+struct alignas(sizeof(Pick<__is_same(long, long), A8, A16>::type)) CK35 { char c; };
+template <class T> using CP35 = IC<int, sizeof(CK35) + 0 * sizeof(T)>;
+using cp35 = CP35<int>;
 
 // 3. Complete: reads that do not reach the missed part.
 template <class T> using O1 = IC<int, sizeof(decltype(M1<T>::g()))>;
@@ -345,3 +383,16 @@ template <class T> using O11 = IC<int, sizeof(Q32) + 0 * sizeof(T)>;
 using o11 = O11<int>;
 template <class T> using O12 = IC<int, q32a + 0 * sizeof(T)>;
 using o12 = O12<int>;
+// The members of a class whose head's alignment missed: a static data
+// member, a nested class and an enumerator.
+struct alignas(Pick<noexcept(W<long>()), A8, A16>::type) K36 {
+  static constexpr int s = 5;
+  struct In { char c; };
+  enum { en = 3 };
+};
+template <class T> using O13 = IC<int, K36::s + 0 * sizeof(T)>;
+using o13 = O13<int>;
+template <class T> using O14 = IC<int, sizeof(K36::In) + 0 * sizeof(T)>;
+using o14 = O14<int>;
+template <class T> using O15 = IC<int, K36::en + 0 * sizeof(T)>;
+using o15 = O15<int>;
