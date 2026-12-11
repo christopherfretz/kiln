@@ -15947,3 +15947,159 @@ static_assert(HF<long>::value == 0 && HFC<long>::value == 0);
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
+
+/// spec/ast.md §18.9.4, spec/modules.md §11.11: a complete class
+/// specialization a BMI declaration image carries is built by the importer
+/// while it reads the records, so its per-specialization rows come from the
+/// image. A row that names a member of another implicit specialization no
+/// record names (here one only an alias or a default argument reaches) is
+/// carried with that member emitted on demand; one whose declaration the
+/// image cannot carry at all (a member of a class with a default member
+/// initializer) becomes a miss. The rows of a function specialization are
+/// made again by the importer when it instantiates the body, so they take no
+/// miss. Either way the importer accounts for the name under
+/// `KILN_VERIFY_WRITTEN_REFS=1`, at either compat, and the rows and misses
+/// match the replay's.
+#[test]
+fn bmi_image_carried_specialization_keeps_rows_naming_uncarried_members() {
+    let dir = scratch("bmi-image-spec-rows-uncarried-members");
+    // (name, module body, user source, a line the image dump must have,
+    // what must equal the replay: the whole dump, the rows, or the rows
+    // with one row replaced by its miss)
+    let cases = [
+        (
+            "default",
+            "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T, int V = (__is_same(typename TrB<T>::type, Meta) ? 1 : 2)> struct SN {
+  static constexpr int value = V;
+};
+using warm = SN<long>;
+",
+            "static_assert(SN<long>::value == 2 && SN<int>::value == 1);\n",
+            "'type' -> Pick<false, Meta, Other>::type@m_default.cppm:5:64 spec=TrB<long>@m_default.cppm:8:27",
+            "rows",
+        ),
+        (
+            "nttp",
+            "\
+template <class T> struct P { using type = int; };
+template <class T> struct Q { using type = typename P<T>::type; };
+template <class T> using B = typename Q<T>::type;
+template <class T, B<T> V = 0> struct N {};
+inline N<long> a;
+",
+            "N<long> b;\nN<char> c;\n",
+            "'type' -> P<long>::type@m_nttp.cppm:3:37 spec=Q<long>@m_nttp.cppm:4:27",
+            "dump",
+        ),
+        (
+            "miss",
+            "\
+template <class T> struct P { using type = int; int x = 0; };
+template <class T> struct Q { using type = typename P<T>::type; };
+template <class T> using B = typename Q<T>::type;
+template <class T, B<T> V = 0> struct N {};
+inline N<long> a;
+",
+            "N<long> b;\n",
+            "spec-miss  m_miss.cppm:4:59 spec=Q<long>@m_miss.cppm:4:27 frame=instantiation",
+            "miss",
+        ),
+        (
+            "fn_body",
+            "\
+template <class T> struct R { using type = int; };
+template <class T> struct Box { using type = typename R<T>::type; };
+template <class T> struct Bad { int x = 0; };
+template <class U> int k(U) { return 1; }
+template <class A> int f(Bad<A>) { return k(Box<A>{}); }
+template <class T> struct S1 { static int g() { return f(Bad<T>{}); } };
+inline int h() { return S1<long>::g(); }
+",
+            "int z = h();\n",
+            "'f' -> f<long>@m_fn_body.cppm:7:24 found=f@m_fn_body.cppm:7:24 spec=S1<long>::g@m_fn_body.cppm:8:43",
+            "dump",
+        ),
+        (
+            "fn_member",
+            "\
+template <class T> struct R { using type = int; };
+template <class T> struct Box { using type = typename R<T>::type; };
+template <class U> int k(U) { return 1; }
+template <class T> struct Bad { int x = k(Box<T>{}); };
+template <class T> struct S1 { static int g() { Bad<T> b; return b.x; } };
+inline int h() { return S1<long>::g(); }
+",
+            "int z = h();\n",
+            "'x' -> Bad<long>::x@m_fn_member.cppm:6:37 spec=S1<long>::g@m_fn_member.cppm:7:43",
+            "dump",
+        ),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for case in cases {
+            check_image_spec_rows(&dir, compat, case);
+        }
+    }
+}
+
+/// One case of `bmi_image_carried_specialization_keeps_rows_naming_uncarried_members`
+/// at `compat`: (name, module body, user source, a line the image dump must
+/// have, what must equal the replay's: `dump`, `rows`, or `miss` for the
+/// rows with one row replaced by its miss).
+fn check_image_spec_rows(dir: &Path, compat: &str, case: (&str, &str, &str, &str, &str)) {
+    let (name, module, user, want, same) = case;
+    let spec_rows = |dump: &str| -> Vec<String> {
+        let mut rows: Vec<String> =
+            dump.lines().filter(|l| l.contains(" spec=")).map(str::to_owned).collect();
+        rows.sort();
+        rows
+    };
+    let (cppm, pcm, cpp) =
+        (format!("m_{name}.cppm"), format!("m_{name}.pcm"), format!("use_{name}.cpp"));
+    let at = format!("{name} {compat}");
+    std::fs::write(dir.join(&cppm), format!("export module m;\nexport {{\n{module}}}\n")).unwrap();
+    std::fs::write(dir.join(&cpp), format!("import m;\n{user}")).unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    let built = kiln_verified(
+        dir,
+        &["-std=c++20", compat, keys, "-v", "-fkiln-bmi-image", "--precompile", &cppm, "-o", &pcm],
+    );
+    assert_eq!(built.code, 0, "{at}: precompile:\n{}", built.stderr);
+    assert!(built.stderr.contains("with a declaration image of"), "{at}:\n{}", built.stderr);
+    let module_file = format!("-fmodule-file=m={pcm}");
+    let dump = ["-std=c++20", compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let via_image =
+        kiln_verified(dir, &[&dump[..], &["-v", "-fkiln-bmi-image", &module_file, &cpp]].concat());
+    assert_eq!(via_image.code, 0, "{at}: image:\n{}", via_image.stderr);
+    assert!(
+        via_image.stderr.contains("imported 'm' from its declaration image"),
+        "{at}:\n{}",
+        via_image.stderr
+    );
+    assert!(via_image.stdout.contains(want), "{at}: want {want:?} in:\n{}", via_image.stdout);
+    let via_replay = kiln_verified(dir, &[&dump[..], &[&module_file, &cpp]].concat());
+    assert_eq!(via_replay.code, 0, "{at}: replay:\n{}", via_replay.stderr);
+    let (image_rows, replay_rows) = (spec_rows(&via_image.stdout), spec_rows(&via_replay.stdout));
+    match same {
+        // Rows, misses and key accounts alike.
+        "dump" => assert_eq!(via_image.stdout, via_replay.stdout, "{at}: image vs replay"),
+        "rows" => assert_eq!(image_rows, replay_rows, "{at}: rows, image vs replay"),
+        _ => {
+            // The miss stands for the one row the image cannot carry.
+            let row = "'type' -> P<long>::type@m_miss.cppm:3:37 spec=Q<long>@m_miss.cppm:4:27";
+            assert!(via_replay.stdout.contains(row), "{at}:\n{}", via_replay.stdout);
+            assert!(!via_image.stdout.contains(row), "{at}:\n{}", via_image.stdout);
+            let without: Vec<String> =
+                replay_rows.into_iter().filter(|l| !l.contains(row)).collect();
+            let image_rows: Vec<String> =
+                image_rows.into_iter().filter(|l| !l.starts_with("spec-miss")).collect();
+            assert_eq!(image_rows, without, "{at}: rows, image vs replay");
+        }
+    }
+}

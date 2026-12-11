@@ -480,5 +480,17 @@ fn template_names() {
     // CTAD placeholder `ns::W` and its deduced form.
     let d = f.ctx.deduced_template_specialization(q, None);
     assert_eq!(f.p(d), "ns::W");
+    // `ns::template W` with `full_scope: true` does not repeat `ns::`.
+    let qt = f.ctx.template_name(TemplateName::Qualified {
+        nns: ns_nns,
+        template_kw: true,
+        underlying: w,
+    });
+    let qt_args = f.ctx.arg_list(&[TemplateArg::template(qt)]);
+    let xqt = f.ctx.template_specialization(x, qt_args, None, false);
+    assert_eq!(
+        print_type(&f.ctx, &f.n, xqt, PrintOptions { full_scope: true, ..PrintOptions::SUGARED },),
+        "X<ns::template W>"
+    );
     let _ = t;
 }

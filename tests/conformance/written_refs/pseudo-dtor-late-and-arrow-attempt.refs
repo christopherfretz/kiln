@@ -195,15 +195,15 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 100:48-100:49  type  'T' -> T@100:17 in=fl@100:25
 100:45-100:47  expr  'dv' -> (dependent) in=fl@100:25 def=1+adl
 100:45-100:47  expr  'dv' def=dv@21:24
-100:45-100:47  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+100:45-100:47  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
 100:56-100:57  type  'Q' -> (dependent) tilde=100:55 in=fl@100:25
-100:56-100:57  type  'Q' -> (unresolved) key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 failed
+100:56-100:57  type  'Q' -> (unresolved) key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 failed
 100:59-100:60  operator  ',' -> (dependent) in=fl@100:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 102:48-102:49  type  'T' -> T@102:17 in=fe@102:25
 102:45-102:47  expr  'dv' -> (dependent) in=fe@102:25 def=1+adl
 102:45-102:47  expr  'dv' def=dv@21:24
-102:45-102:47  expr  'dv' -> dv<ArrowToY &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
-102:45-102:47  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+102:45-102:47  expr  'dv' -> dv<ArrowToY &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
+102:45-102:47  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
 102:57-102:58  type  'X' -> X@25:8 tilde=102:56 in=fe@102:25
 102:54-102:56  operator  '->' -> (dependent) in=fe@102:25 search=operator->:per-instantiation(member)
 102:60-102:61  operator  ',' -> (dependent) in=fe@102:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
@@ -212,17 +212,17 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 104:40-104:42  expr  'fe' -> fe<Z>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24)
 104:54-104:62  type  'ArrowToY' -> ArrowToY@27:8 in=use_deduce@104:5
 104:51-104:53  expr  'fe' -> fe<ArrowToY>@103:24 found=fe@103:24 in=use_deduce@104:5 adl-ns= routes=ord(::->fe@103:24)
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 rows=1 unaccounted=1 failed
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 fail=sema_operator_arrow_not_pointer
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 place=written:expr@104:51
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 unaccounted-reach-short=102:54 operator '->'
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 rows=1 unaccounted=1 failed
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 fail=sema_member_reference_suggestion
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 place=written:expr@104:40
-keys  key=deduce:fe(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 unaccounted-reach-short=102:54 operator '->'
-keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 fail=sema_dtor_name_undeclared at=100:56
-keys  key=deduce:fl(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 place=written:expr@104:27
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 fail=sema_operator_arrow_not_pointer
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 place=written:expr@104:51
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 unaccounted-reach-short=102:54 operator '->'
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 fail=sema_member_reference_suggestion
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 place=written:expr@104:40
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 unaccounted-reach-short=102:54 operator '->'
+keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 fail=sema_dtor_name_undeclared at=100:56
+keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 place=written:expr@104:27
 keys  key=partial:E@71:27<Arrow2HopBad, void> rows=1 unaccounted=2 failed
 keys  key=partial:E@71:27<Arrow2HopBad, void> fail=sema_operator_arrow_not_pointer
 keys  key=partial:E@71:27<Arrow2HopBad, void> place=written:nns@79:16
