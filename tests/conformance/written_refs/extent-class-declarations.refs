@@ -925,6 +925,7 @@ keys  key=alias:MAC::mtyc@227:39<int> place=subst:alias:MATC@180:26<MAC>
 keys  key=alias:MAC::mtyc@227:39<int> place=written:template@228:18
 keys  key=alias:MAC::mtyc@227:39<int> root[0]=TrBC<long>::type
 keys  key=alias:MAT@179:26<MA> rows=1 unaccounted=1
+keys  key=alias:MAT@179:26<MA> delegation=alias:MA::mty@200:38<int>
 keys  key=alias:MAT@179:26<MA> place=written:template@202:13
 keys  key=alias:MAT@179:26<MA> root[0]=typename MA::template mty<int>
 keys  key=alias:MAT@179:26<MA> unaccounted-misses=1

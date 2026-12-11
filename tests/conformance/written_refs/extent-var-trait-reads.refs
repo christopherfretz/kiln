@@ -282,8 +282,10 @@ keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
 keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
 keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
 keys  key=var-init:ctor_t_v@68:42<int> rows=1 unaccounted=0
+keys  key=var-init:ctor_t_v@68:42<int> delegation=base-clause:HT@67:27<int>
 keys  key=var-init:ctor_t_v@68:42<int> place=unplaced reason=unswept:spec-replay
 keys  key=var-init:ctor_t_v@68:42<long> rows=1 unaccounted=0
+keys  key=var-init:ctor_t_v@68:42<long> delegation=base-clause:HT@67:27<long>
 keys  key=var-init:ctor_t_v@68:42<long> place=unplaced reason=unswept:spec-replay
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay

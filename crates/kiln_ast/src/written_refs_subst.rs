@@ -2514,8 +2514,9 @@ impl WrittenRefs {
 
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
     /// entries not reached after the failure, its delegations to failed or
-    /// rejected keys (every delegation when `id` itself failed), and the
-    /// selection places that tried or reused `id`.
+    /// rejected keys or to keys whose account is not zero (every delegation
+    /// when `id` itself failed), and the selection places that tried or
+    /// reused `id`.
     #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
     fn dump_attempt_lines(
         &self,
@@ -2540,7 +2541,7 @@ impl WrittenRefs {
         };
         for &d in self.subst_delegations(id) {
             if let Some(other) = self.subst_delegation_key(d)
-                && (failed(id) || failed(other))
+                && (failed(id) || failed(other) || self.subst_key(other).unaccounted() != Some(0))
             {
                 let _ = write!(body, "keys  {key} delegation=");
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);

@@ -81,6 +81,7 @@ keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Begins@15:27<S<Lacks>> place=written:concept@18:40
 keys  key=sat:Begins@15:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
 keys  key=sat:Begins@15:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Begins@15:27<S<Missing>> delegation=sat:S<Missing>::begin@8:7<Missing>
 keys  key=sat:Begins@15:27<S<Missing>> place=written:concept@19:42
 keys  key=sat:Begins@15:27<S<Missing>> root[0]=requires (S<Missing> a) { }
 keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0
@@ -90,6 +91,7 @@ keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Compares@16:27<S<Lacks>> place=written:concept@18:61
 keys  key=sat:Compares@16:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
 keys  key=sat:Compares@16:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Compares@16:27<S<Missing>> delegation=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing>
 keys  key=sat:Compares@16:27<S<Missing>> place=written:concept@19:65
 keys  key=sat:Compares@16:27<S<Missing>> root[0]=requires (S<Missing> a) { }
 keys  key=sat:HasValue@5:27<Has> rows=1 unaccounted=0

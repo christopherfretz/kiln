@@ -213,6 +213,7 @@ keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> pl
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[0]=true
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[1]=void
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> rows=0 unaccounted=0
+keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> delegation=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:40:41
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> root[0]=__is_same(Direct<X>, Direct<X, Bv<true>>)
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> rows=1 unaccounted=1
@@ -230,10 +231,12 @@ keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> rows=1 un
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> rows=1 unaccounted=1
+keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> delegation=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>>
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:75:15
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> root[0]=Owner<int>::template Member<N::X>::value
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> unaccounted-misses=1
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> rows=1 unaccounted=1
+keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> delegation=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>>
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:39:15
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> root[0]=P<N::X>::value
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> unaccounted-misses=1

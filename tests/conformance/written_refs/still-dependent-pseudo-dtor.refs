@@ -52,9 +52,11 @@ keys  key=default:Wrap@22:79<X>#1 place=subst:sat:CW@23:27<X>
 keys  key=default:Wrap@22:79<X>#1 root[0]=decltype(...((X *)0))
 keys  key=default:Wrap@22:79<X>#1 unaccounted-misses=1
 keys  key=sat:CA@18:27<X> rows=0 unaccounted=0
+keys  key=sat:CA@18:27<X> delegation=alias:A@17:25<X>
 keys  key=sat:CA@18:27<X> place=written:concept@19:15
 keys  key=sat:CA@18:27<X> root[0]=requires { }
 keys  key=sat:CW@23:27<X> rows=0 unaccounted=0
+keys  key=sat:CW@23:27<X> delegation=default:Wrap@22:79<X>#1
 keys  key=sat:CW@23:27<X> place=written:concept@24:15
 keys  key=sat:CW@23:27<X> root[0]=requires { }
 token-less  17:67  builtin-conversion -> (builtin) in=A@17:25 spec=A@17:25 how=builtin

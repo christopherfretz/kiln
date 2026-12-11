@@ -190,9 +190,11 @@ keys  key=base-clause:Bc@27:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:Bc@27:27<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=base-clause:Bc@27:27<long> unaccounted-misses=1
 keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<int>#1 delegation=base-clause:Bc@27:27<int>
 keys  key=default:DefBcReader@28:50<int>#1 place=written:nns@79:15
 keys  key=default:DefBcReader@28:50<int>#1 root[0]=true
 keys  key=default:DefBcReader@28:50<long>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<long>#1 delegation=base-clause:Bc@27:27<long>
 keys  key=default:DefBcReader@28:50<long>#1 place=written:nns@79:43
 keys  key=default:DefBcReader@28:50<long>#1 root[0]=false
 keys  key=default:DefNonDepBody@44:78<int>#1 rows=2 unaccounted=0

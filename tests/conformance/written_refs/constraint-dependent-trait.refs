@@ -159,9 +159,11 @@ keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0 un
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> place=written:concept@constraint-dependent-trait.h:45:52
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> delegation=sat:e@constraint-dependent-trait.h:18:73<N::X>
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> place=written:concept@constraint-dependent-trait.h:45:16
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> delegation=sat:f@constraint-dependent-trait.h:20:56<N::X>
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> place=written:concept@constraint-dependent-trait.h:45:40
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> rows=1 unaccounted=0 unsatisfied
@@ -170,6 +172,7 @@ keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> place=subst:base-cl
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> delegation=sat:i@constraint-dependent-trait.h:19:63<N::X>
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> place=written:concept@constraint-dependent-trait.h:45:28
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> rows=1 unaccounted=1 unsatisfied

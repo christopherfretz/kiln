@@ -762,6 +762,7 @@ keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasV
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 delegation=base-clause:TagProv@237:8<int>
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=0 failed
