@@ -389,19 +389,19 @@ keys  key=base-clause:use_move@81:8<long> root[0]=IC<bool, nt_move<long>()>
 keys  key=base-clause:use_move@81:8<long> unaccounted-misses=1
 keys  key=base-clause:use_nested_f@51:8<NtFn> rows=2 unaccounted=1
 keys  key=base-clause:use_nested_f@51:8<NtFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<NtFn> unaccounted-misses=1
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> rows=2 unaccounted=1
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::f()>
+keys  key=base-clause:use_nested_f@51:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::f()>
 keys  key=base-clause:use_nested_f@51:8<ThrowFn> unaccounted-misses=1
 keys  key=base-clause:use_nested_v@49:8<NtFn> rows=2 unaccounted=1
 keys  key=base-clause:use_nested_v@49:8<NtFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Outer<NtFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<NtFn> root[0]=IC<bool, Outer<NtFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<NtFn> unaccounted-misses=1
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> rows=2 unaccounted=1
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> place=unplaced reason=class-definition
-keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Outer<ThrowFn>::template Inner<int>::v>
+keys  key=base-clause:use_nested_v@49:8<ThrowFn> root[0]=IC<bool, Outer<ThrowFn>::template Inner<int>::v>
 keys  key=base-clause:use_nested_v@49:8<ThrowFn> unaccounted-misses=1
 keys  key=base-clause:use_tmpl_def@119:8<int> rows=1 unaccounted=1
 keys  key=base-clause:use_tmpl_def@119:8<int> place=unplaced reason=class-definition
