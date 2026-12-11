@@ -38210,6 +38210,68 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
     }
 }
 
+/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a part
+/// read scope or a variable's initialization reads a partial selection it
+/// does not record, or an unproved `noexcept`, and the key stays complete.
+const WP5078_PART_GAPS: [&str; 12] = [
+    "alias:P1<int>",
+    "alias:P2<int>",
+    "alias:P3<int>",
+    "alias:P4<int>",
+    "alias:P5<int>",
+    "alias:P6<int>",
+    "alias:P7<int>",
+    "alias:P8<int>",
+    "alias:P9<int>",
+    "alias:P10<int>",
+    "alias:P11<int>",
+    "alias:P12<int>",
+];
+
+/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
+/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
+/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
+/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
+/// the size of `E4`); the array-bound and class-head `alignas` controls over
+/// the same selection charge. A fix for WP-5105 turns the pinned rows to 1.
+#[test]
+fn wp5078_part_gaps_pinned_open() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(p1::value == {v} * 8 && p2::value == {v} * 8 && p3::value == {v} * 8);
+static_assert(p4::value == {v} * 4 && p5::value == {v} * 8 && p6::value == {v} * 8);
+static_assert(p7::value == {v} * 8 && p8::value == {v} * 8 && p9::value == {v} * 8);
+static_assert(p10::value == {v} * 8 && p11::value == {v} * 8 && p12::value == {v} * 8);
+static_assert(p15::value == {v} * 8 && p16::value == {v} * 8);
+"
+            );
+            let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
+            for label in WP5078_PART_GAPS {
+                // Known gap, WP-5105: complete although the value flips.
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in ["alias:P15<int>", "alias:P16<int>"] {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// WP-5055 r3 F6: the extent re-opened for a placeholder member's body is
 /// ended whatever the body does: a deduction that fails (recursion, an
 /// undeclared name, a braced list, conflicting returns), a body cut short,
