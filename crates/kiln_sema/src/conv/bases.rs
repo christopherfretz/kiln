@@ -247,6 +247,31 @@ pub fn is_derived_from(s: &Sema<'_, '_>, derived: DeclId, base: DeclId) -> bool 
 }
 
 impl Sema<'_, '_> {
+    /// `c` and every (direct or indirect) base class of `c`, each once, read
+    /// from the AST without auditing (bookkeeping for the base-choice reads
+    /// of a derivation query, whose classes [`complete_class`] or
+    /// [`defined_class`] has read).
+    fn base_set_unaudited(&self, c: DeclId) -> Vec<DeclId> {
+        let ast = &self.ast;
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut out = vec![c];
+        let _ = seen.insert(ast.first(c));
+        let mut i = 0;
+        while i < out.len() && out.len() <= MAX_DEPTH {
+            if let Some(def) = ast.definition_unaudited(out[i]) {
+                for spec in ast.decls.bases(def, &ast.lists) {
+                    if let Some(b) = ast.types.as_record(spec.ty)
+                        && seen.insert(ast.first(b))
+                    {
+                        out.push(b);
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
     /// clang `IsDerivedFrom(Loc, Derived, Base)`: whether class type
     /// `derived` is strictly derived from class type `base` where the
     /// answer decides a conversion. The same class, or a class whose
@@ -296,6 +321,9 @@ impl Sema<'_, '_> {
         if defined_class(self, d).is_none() || self.is_invalid_class(derived) {
             return false;
         }
+        // The answer reads the base-specifier choices of `d` and of every
+        // class in its base set (spec/ast.md §18.14.11, WP-5074).
+        self.note_base_choice_reads(&self.base_set_unaudited(d), false);
         is_derived_from(self, d, b)
     }
 

@@ -2355,11 +2355,41 @@ impl Sema<'_, '_> {
         {
             self.note_selection_attempt_key(k);
         }
+        let held_charge = !x4_charge
+            && !s.shadow_failed
+            && !s.shadow_dependent
+            && s.kind == SubstKind::Alias
+            && owner_key.is_some();
+        let held = (s.template, s.args);
         self.recycle_key_scope(s);
         if x4_charge {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
+        } else if held_charge {
+            self.note_alias_read_under_extent(held.0, held.1);
         }
         (key, omit_parent_edge)
+    }
+
+    /// A read of the substitution of alias template `template` with
+    /// canonical `args` (recorded, repeated or replayed from the alias cache)
+    /// held by an entity extent (spec/ast.md §18.14.11, WP-5074): when the
+    /// committed `Alias` key's account misses, the extent misses. An extent
+    /// has no delegation edges and no reader of the entity delegates to the
+    /// alias, so the miss would otherwise be lost. Readers delegate to the
+    /// other kinds of key an extent holds (a selection attempt, a
+    /// `BaseClause` choice read by base-set lookups, a satisfaction), and a
+    /// key below another key is reached through the parent's delegation.
+    pub(crate) fn note_alias_read_under_extent(&mut self, template: DeclId, args: ArgListId) {
+        if self.key_scopes.extents.is_empty() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let missed = refs
+            .subst_key_of(SubstKind::Alias, template, args, 0)
+            .is_some_and(|k| refs.subst_key(k).unaccounted() != Some(0));
+        if missed && self.extent_holder() == ExtentHolder::Extent {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
     }
 
     fn recycle_key_scope(&mut self, mut s: KeyScope) {
@@ -5706,6 +5736,18 @@ impl Sema<'_, '_> {
         missed
     }
 
+    /// Whether `class` has a committed `BaseClause` key with an unaccounted
+    /// miss (WP-5074): the choice its base-clause substitution made read a
+    /// missed specialization. `false` while no key is committed.
+    fn base_clause_key_missed(&self, class: DeclId) -> bool {
+        let ast = &self.ast;
+        self.base_clause_key_identity(class).is_some_and(|(template, args)| {
+            ast.written_refs
+                .subst_key_of(SubstKind::BaseClause, template, args, 0)
+                .is_some_and(|key| ast.written_refs.subst_key(key).unaccounted() != Some(0))
+        })
+    }
+
     /// [`Self::base_choice_missed`] with no committed key: whether `class`'s
     /// pattern, or a pattern it was instantiated from, has an impure
     /// base-clause (an incomplete one counts as impure), over the private
@@ -5846,7 +5888,9 @@ impl Sema<'_, '_> {
     /// The memoized M2 walk of class `first` reached at `depth` below the
     /// trait operand (spec/ast.md §18.14.11, WP-5033 r3 F5). The answer is
     /// a function of the class alone: missed iff a class of its subobject
-    /// closure is in `extent_miss` or its subobject height exceeds
+    /// closure is in `extent_miss`, has a base-specifier choice that is not
+    /// fully keyed ([`Self::base_choice_missed`]: the class's layout and its
+    /// derivation are read through it, WP-5074), or its subobject height exceeds
     /// [`OPERAND_WALK_CAP`] (a class reached deeper than the cap proves the
     /// operand's height does). Only answers that read no open extent and no
     /// unwalkable subobject are memoized; the subobject graph of complete
@@ -5875,11 +5919,16 @@ impl Sema<'_, '_> {
             // read before the miss cannot depend on it), or, for a re-opened
             // class extent (A2, F6), iff an earlier extent of the class
             // missed (r4 F9). Not memoized: the extent may still miss.
+            // Its base-specifier choice, once its `BaseClause` key has
+            // committed (bases not yet substituted are read by nothing).
             let missed = self.key_scopes.extents.iter().any(|e| e.entity == first && e.missed)
-                || self.templ.extent_miss.contains(&first);
+                || self.templ.extent_miss.contains(&first)
+                || self.base_clause_key_missed(first);
             return WalkStep { missed, cacheable: false, height: 0 };
         }
-        if self.templ.extent_miss.contains(&first) {
+        if self.templ.extent_miss.contains(&first)
+            || (self.base_choice_candidate(first) && self.base_choice_missed(first))
+        {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
             return WalkStep { missed: true, cacheable: true, height: 0 };
         }

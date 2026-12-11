@@ -13482,8 +13482,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   through, and dependent types are skipped. At its end each read class that has a definition
   is linked as a completion of the holder (as a requested completion is) and charges when its subobject
   walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
-  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
-  that subobject closure is deeper than 16 (unproved, as for `sizeof`), or when a class of it cannot be
+  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss` or
+  has a missed base-specifier choice (as class member lookup reads it, below: the subobjects and the
+  derivation the trait reads come from that choice; WP-5074), when that subobject closure is deeper
+  than 16 (unproved, as for `sizeof`), or when a class of it cannot be
   walked (incomplete, invalid, dependent, or a definition still being completed without an open extent
   of its own). A class read through a conversion function's result, a converting constructor's
   parameter or a candidate that lost or failed is thus charged although no operand names it, for a
@@ -13579,8 +13581,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   placeholder member and a namespace-scope alias template's definition included), whose bit, when
   recorded, composes as a member alias template's own does. A
   specialization's own completion is linked as for any other read, so a reader
-  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
-  that charge). The account never depends on which implicit members unrelated code declared before: a
+  of `KeyedBase<int>`'s completion alone whose `BaseClause` key is charged is still complete, and so
+  is a member the class declares itself (D2: the class's own key holds that charge, and it is not
+  in `extent_miss`). Every reader of the base-specifier choice charges instead (WP-5074): a class
+  member lookup that enters the bases (above), a default argument through its delegation to the key,
+  a trait whose subobject walk reaches the class, and a derivation query (`Sema::derived_from_at`, the
+  base conversions of overload resolution, `__is_base_of`), which reads the choices of the derived
+  class and of every class in its base set, whether the class was instantiated under the reading key
+  or before it. An `Alias` key whose committed account misses, read under an entity extent (a member
+  typedef `typedef typename NoexW<C>::type size_type;` substituting it, repeating it or replaying it
+  from the alias cache), charges that extent (`Sema::note_alias_read_under_extent`): an extent has no
+  delegation edges and no reader of the entity delegates to the alias, so its miss would otherwise be
+  lost to a conversion function or a static member whose type or value reads the typedef. The other
+  keys an extent holds are reached by their readers' own delegations (a selection attempt, a
+  `BaseClause` choice, a satisfaction). The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default

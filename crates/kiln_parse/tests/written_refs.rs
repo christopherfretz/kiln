@@ -36651,20 +36651,23 @@ static_assert(__is_same(ReadDeepClean<int>, int));
     });
 }
 
-/// WP-5026 (D2, spec/ast.md §18.14.11):
+/// WP-5026 (D2, spec/ast.md §18.14.11), as WP-5074 narrows it:
 /// - An entity whose completion evaluates an unkeyed member declaration
 ///   (`Unkeyed<int>`) sets its extent summary bit and charges readers
 ///   (`ReadUnkeyed<int>`).
-/// - An entity whose only completion evaluation is held by a key of that
-///   entity (`KeyedBase<int>` via `BaseClause`) does not set its extent
-///   summary bit: `base-clause:KeyedBase<int>` holds `unaccounted=1` while
+/// - An entity whose only miss is held by its own `BaseClause` key
+///   (`KeyedBase<int>`) does not set its extent summary bit: a reader of
+///   its completion alone stays complete. `base-clause:KeyedBase<int>`
+///   holds `unaccounted=1`, and the readers of the choice account for it:
 ///   a reader of `KeyedBase<T>::value` (`DefReadKeyedBase<int>`) stays
-///   complete (`unaccounted=0`), and a pure builtin trait (`__is_same`) on
-///   a clean fixed class stays complete (`unaccounted=0`).
+///   complete (`unaccounted=0`) through its delegation to that key, while
+///   a trait over the class reads its bases (WP-5074) and charges.
 /// - A T2 builtin type trait (`__is_constructible`) is accounted through
-///   the extents it reads (WP-5033): it charges (`unaccounted=1`) on a
-///   class whose completion missed (`Unkeyed<int>`) and stays complete on
-///   a keyed-base (D2), clean template, and non-template class.
+///   the extents and base-specifier choices it reads (WP-5033, WP-5074): it
+///   charges (`unaccounted=1`) on a class whose completion missed
+///   (`Unkeyed<int>`) or whose base choice missed (`KeyedBase<int>`), and
+///   stays complete on a clean template and a non-template class, as does
+///   a pure builtin trait (`__is_same`) on a clean fixed class.
 #[test]
 fn wp5026_extent_d2_keyed_vs_unkeyed_and_non_pure_builtin_trait() {
     use kiln_ast::types::print_type;
@@ -36712,7 +36715,7 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
         let mut read_unkeyed = 0usize;
         let mut keyed_base = 0usize;
         let mut def_read_keyed_base = 0usize;
-        for (_, key) in refs.subst_keys() {
+        for (id, key) in refs.subst_keys() {
             let name = ast
                 .decls
                 .get(key.template)
@@ -36727,7 +36730,7 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                         }
                         v => panic!("a type: {v:?}"),
                     };
-                    let want = u16::from(first == "Unkeyed<int>");
+                    let want = u16::from(first == "Unkeyed<int>" || first == "KeyedBase<int>");
                     assert_eq!(key.unaccounted(), Some(want), "{first} compat {compat}:\n{dump}");
                     if want == 1 {
                         trait_charged += 1;
@@ -36749,13 +36752,17 @@ constexpr bool b1_read = DefReadKeyedBase<int>::v;
                 }
                 (SubstKind::DefaultArg, "DefReadKeyedBase") => {
                     assert_eq!(key.unaccounted(), Some(0), "compat {compat}:\n{dump}");
+                    assert!(
+                        refs.subst_delegations(id).iter().any(|d| d.kind == SubstKind::BaseClause),
+                        "compat {compat}:\n{dump}"
+                    );
                     def_read_keyed_base += 1;
                 }
                 _ => {}
             }
         }
-        assert_eq!(trait_charged, 1, "compat {compat}:\n{dump}");
-        assert_eq!(trait_complete, 3, "compat {compat}:\n{dump}");
+        assert_eq!(trait_charged, 2, "compat {compat}:\n{dump}");
+        assert_eq!(trait_complete, 2, "compat {compat}:\n{dump}");
         assert_eq!(pure_aliases, 1, "compat {compat}:\n{dump}");
         assert_eq!(read_unkeyed, 1, "compat {compat}:\n{dump}");
         assert_eq!(keyed_base, 1, "compat {compat}:\n{dump}");

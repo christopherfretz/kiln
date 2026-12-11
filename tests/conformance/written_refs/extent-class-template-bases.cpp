@@ -1,0 +1,127 @@
+// The base-clause of an implicit instantiation is read member by member
+// (spec/ast.md §18.14.11): when a dependent base-specifier's substitution
+// reads a missed specialization, its `BaseClause` key charges, and every
+// key that reads the choice charges, whether the class was first
+// instantiated under the key (section 2) or before it (section 1): a trait
+// over the class (its read set walks the subobjects, a derived class's
+// too), a derivation or conversion through the class's bases, a member
+// found in the chosen base (directly or by a default argument, which
+// delegates to the `BaseClause` key), a member class of a class template.
+// A member the class declares itself does not read the choice and stays
+// complete (`MemOwn`). Section 3 keeps the same shapes complete when the
+// choice is fully keyed, the base is pure or non-dependent, or the key does
+// not read the class (its identity only, or the base side of a derivation
+// test). Section 4: a member typedef whose alias key misses is read by a
+// conversion function through a static member (`C1`) or directly (`C2`),
+// and both charge, whether the alias key is formed or reused.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-class-template-bases.refs
+
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+struct MB { static constexpr int v = 1; };
+struct OB { static constexpr int v = 2; };
+// `TrB<long>` reads an unkeyed `noexcept`; `TrBC` is its clean twin.
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+
+template <class T> using Cm = IC<bool, __is_convertible(T *, Meta *)>;
+template <class T> using Cv = IC<bool, __is_convertible(T *, MB *)>;
+template <class B, class T> using Base = IC<bool, __is_base_of(B, T)>;
+template <class T> using Mv = IC<int, T::v>;
+template <class T, int V = T::v> struct DefV { static constexpr int value = V; };
+template <class T> using Ptr = T *;
+
+// 1. Charged (`unaccounted=1`), the class instantiated first.
+template <class T> struct S10 : TrB<T>::type {};
+template <class T> struct S9 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct O { struct In : TrB<T>::type {}; };
+template <class T> struct SV : Pick<noexcept(W<T>()), MB, OB>::type {};
+constexpr int z10 = sizeof(S10<long>);
+constexpr int z9 = sizeof(S9<long>);
+constexpr int zo = sizeof(O<long>::In);
+constexpr int zv = sizeof(SV<long>);
+using a1 = Cm<S10<long>>;
+using a2 = Cv<S9<long>>;
+using a3 = Base<Meta, S10<long>>;
+struct D10 : S10<long> {};
+using a4 = Cm<D10>;
+using a5 = Cm<O<long>::In>;
+using a6 = Mv<SV<long>>;
+using a7 = DefV<SV<long>>;
+
+// 2. Charged, the class first instantiated under the key.
+template <class T> struct S10b : TrB<T>::type {};
+template <class T> struct S9b : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct Ob { struct In : TrB<T>::type {}; };
+template <class T> struct SVb : Pick<noexcept(W<T>()), MB, OB>::type {};
+using k1 = Cm<S10b<long>>;
+using k2 = Cv<S9b<long>>;
+using k3 = Cm<Ob<long>::In>;
+using k4 = Mv<SVb<long>>;
+using k5 = DefV<SVb<int>>;
+
+// 3. Complete (`unaccounted=0`): the clean twins in both orders, a pure and
+//    a non-dependent base, and keys that read a missed class's identity
+//    only (a pointer to it, the base side of a derivation test).
+template <class T> struct S10C : TrBC<T>::type {};
+template <class T> struct S9C : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {};
+template <class T> struct OC { struct In : TrBC<T>::type {}; };
+template <class T> struct SVC : Pick<__is_same(T, long), MB, OB>::type {};
+constexpr int zc10 = sizeof(S10C<long>);
+constexpr int zc9 = sizeof(S9C<long>);
+constexpr int zco = sizeof(OC<long>::In);
+constexpr int zcv = sizeof(SVC<long>);
+using c1 = Cm<S10C<long>>;
+using c2 = Cv<S9C<long>>;
+using c3 = Base<Meta, S10C<long>>;
+struct D10C : S10C<long> {};
+using c4 = Cm<D10C>;
+using c5 = Cm<OC<long>::In>;
+using c6 = Mv<SVC<long>>;
+using c7 = DefV<SVC<long>>;
+template <class T> struct S10Cb : TrBC<T>::type {};
+template <class T> struct SVCb : Pick<__is_same(T, long), MB, OB>::type {};
+using ck1 = Cm<S10Cb<long>>;
+using ck2 = Mv<SVCb<long>>;
+template <class T> struct PB : T {};
+template <class T> struct NB : Meta {};
+using cp1 = Cm<PB<Meta>>;
+using cp2 = Cm<NB<long>>;
+using ci1 = Ptr<S10<long>>;
+using ci2 = IC<bool, __is_convertible(Meta *, S10<long> *)>;
+// A member declared in the class itself is found without reading the base
+// choice: complete, in both orders.
+template <class T> using MemOwn = typename T::own;
+template <class T> struct S8 : TrB<T>::type { using own = int; };
+constexpr int z8 = sizeof(S8<long>);
+using co1 = MemOwn<S8<long>>;
+template <class T> struct S8b : TrB<T>::type { using own = int; };
+using co2 = MemOwn<S8b<long>>;
+
+// 4. A member typedef whose evaluation an alias key holds (`NoexW<T>`
+//    charged), read by the class through a static member's initializer
+//    (C1) or directly (C2): the typedef's member extent reads the charged
+//    key, so the class misses and a trait over it charges. `C1` forms each
+//    `NoexW` key; `C2` reads it again (a repeat, or the alias cache).
+//    Fails open (`unaccounted=0`) without the extent's read of the key.
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using NoexW = Pick<noexcept(W<T>()), unsigned char, unsigned long>;
+template <class C> struct C1 {
+  typedef typename NoexW<C>::type size_type;
+  static const unsigned long npos = static_cast<size_type>(-1);
+  operator typename Pick<(npos > 255), Meta, Other>::type() const;
+};
+using c1i = Conv<C1<int>, Meta>;
+using c1l = Conv<C1<long>, Meta>;
+template <class C> struct C2 {
+  typedef typename NoexW<C>::type size_type;
+  operator typename Pick<(sizeof(size_type) > 1), Meta, Other>::type() const;
+};
+using c2i = Conv<C2<int>, Meta>;
+using c2l = Conv<C2<long>, Meta>;
