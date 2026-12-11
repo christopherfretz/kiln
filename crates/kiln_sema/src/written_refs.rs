@@ -2062,7 +2062,7 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
-            if refs.is_delegation_trivial(&self.ast, d) {
+            if self.delegation_trivial(d) {
                 continue;
             }
             let name = self.decl_name(d.template);
@@ -2495,7 +2495,7 @@ impl Sema<'_, '_> {
                     .iter()
                     .filter(|&&d| match wr.subst_delegation_key(d) {
                         Some(target) => wr.subst_key(target).unaccounted().is_none(),
-                        None => !wr.is_delegation_trivial(&self.ast, d),
+                        None => !self.delegation_trivial(d),
                     })
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
@@ -2698,7 +2698,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&&d| match wr.subst_delegation_key(d) {
                     Some(target) => wr.subst_key(target).unaccounted().is_none(),
-                    None => !wr.is_delegation_trivial(&self.ast, d),
+                    None => !self.delegation_trivial(d),
                 })
                 .count();
             let misses = usize::from(wr.subst_misses(id));

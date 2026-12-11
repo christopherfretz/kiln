@@ -85,7 +85,7 @@ impl Sema<'_, '_> {
         let _t = self.trace_satisfaction(loc);
         let c = self.ast.first(c);
         let key = (c, self.ast.types.canonical_args(args));
-        if !self.key_scopes.scopes.is_empty()
+        if self.key_edges_open()
             && !self.ast.types.arg_list_flags(key.1).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
         {
             self.key_scope_delegate(SubstKind::Satisfaction, key.0, key.1, 0);
@@ -162,7 +162,7 @@ impl Sema<'_, '_> {
                 && self.inst.concepts.member_constraints.contains_key(&tmpl)))
             && self.constraint_has_enclosing_fn(tmpl);
         let key = (tmpl, self.ast.types.canonical_args(shown));
-        if !self.key_scopes.scopes.is_empty() && !self.levels_dependent(levels) {
+        if self.key_edges_open() && !self.levels_dependent(levels) {
             self.key_scope_delegate(SubstKind::Satisfaction, self.ast.first(tmpl), key.1, 0);
         }
         let cacheable = levels.levels.len() == 1
@@ -466,7 +466,7 @@ impl Sema<'_, '_> {
             let key = identity.and_then(|d| {
                 let refs = &s.ast.written_refs;
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
-                (committed || !refs.is_delegation_trivial(&s.ast, d))
+                (committed || !s.delegation_trivial(d))
                     .then(|| {
                         s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
                     })

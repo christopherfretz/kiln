@@ -1611,9 +1611,10 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
-        let found = self.lookup_in_class_with(c, name, kind, false, true);
+        let found = self.lookup_in_class_with(c, name, kind, false);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
+            self.note_member_bits_read(&found.decls, &found.found);
         }
         found
     }
@@ -1633,7 +1634,11 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
     ) -> Found {
-        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false)
+        let found = self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty());
+        if !found.decls.is_empty() {
+            self.note_member_bits_read(&found.decls, &found.found);
+        }
+        found
     }
 
     /// Whether base class `b` is a dependent base here: a class declared
@@ -1646,28 +1651,25 @@ impl Sema<'_, '_> {
             && !self.encloses(b, self.ctx)
     }
 
-    /// The class member search of `name` in `c`. `qualified`: the class
-    /// is the lookup's own target (a qualified name, a member access, a
-    /// class-specific operator), whose not finding the name is itself the
-    /// answer; else the class-scope step of an unqualified lookup, which
-    /// goes on to the enclosing scopes.
+    /// The class member search of `name` in `c`: a qualified name, a
+    /// member access, a class-specific operator, or the class-scope step
+    /// of an unqualified lookup (which goes on to the enclosing scopes).
     fn lookup_in_class_with(
         &self,
         c: DeclId,
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
-        qualified: bool,
     ) -> Found {
         let def = self.ast.definition(c).unwrap_or(c);
         let mut st = LeafWalk::default();
         let hit = self.class_hit(def, name, kind, skip_dependent_bases, &mut st);
         // The search read the base-specifier choice of every class it went
-        // through (spec/ast.md §18.14.11): when it found the name in a base,
-        // or, for a qualified lookup, found nothing.
-        if hit.is_some() || qualified {
-            self.note_base_choice_reads(&st.through, hit.is_some());
-        }
+        // through (spec/ast.md §18.14.11, rule L), whatever it found and
+        // whatever its form: an unqualified name's class-scope step that
+        // finds nothing read it too (a choice that brought the name in
+        // would hide the outer declaration).
+        self.note_base_choice_reads(&st.through);
         let Some(hit) = hit else {
             return Found { naming: Some(def), ..Found::default() };
         };
