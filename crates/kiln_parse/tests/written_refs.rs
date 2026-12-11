@@ -39070,8 +39070,7 @@ static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int))
 static_assert(__is_same(hd1, {exp}) && __is_same(hd3, {exp}) && __is_same(hd5, {exp}));
 static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Meta));
 static_assert(__is_same(vo1, long) && __is_same(vo2, long) && __is_same(vo3, long));
-static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int));
-static_assert(__is_same(vh1, int));
+static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int) && __is_same(vh1, int));
 "
             );
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
