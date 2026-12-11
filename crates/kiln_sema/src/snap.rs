@@ -91,6 +91,7 @@
 //! | `eval_replay` | transient | set inside `EvalSession::run` only (spec/eval-session.md §5.1) |
 //! | `key_scopes` | transient | the substitutions whose written-reference keys are being recorded (spec/ast.md §18.14.3); its buffer pool is scratch |
 //! | `alias_guide_scope` | transient | the written-reference owner during alias guide deduction |
+//! | `spec_key_kind` | transient | the made-by kind of the specialization key override (§18.14.12) |
 //! | `written_memos` | state | written lookups paired with the alias and constraint caches; active captures are transient |
 //! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
@@ -298,7 +299,7 @@ macro_rules! sema_fields {
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
-                key_scopes, alias_guide_scope, nttp_resolve],
+                key_scopes, alias_guide_scope, spec_key_kind, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks, emitted_failures, delayed_diag_seq],

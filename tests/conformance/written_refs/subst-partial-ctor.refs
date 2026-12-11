@@ -6,7 +6,7 @@
 21:17-21:18  type  'K' -> K@11:8 in=static_assert@21:1
 21:15-21:16  nns  'C' -> C@14:41 in=static_assert@21:1
 21:21-21:22  expr  'v' -> C<K>::v@18:20 q=21:15 in=static_assert@21:1
-keys  key=partial:C@17:27<K, void> rows=0 unaccounted=0
+keys  key=partial:C@17:27<K, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:C@17:27<K, void> place=written:nns@21:15
 keys  key=partial:C@17:27<K, void> place=written:template@20:1
 keys  key=partial:C@17:27<K, void> place=unplaced reason=unrecorded-selection

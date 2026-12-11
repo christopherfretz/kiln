@@ -39,30 +39,30 @@
 27:15-27:18  nns  'lib' -> lib@9:11 in=static_assert@27:1 routes=ord(::->lib@9:11)
 27:20-27:22  nns  'SQ' -> lib::SQ@14:41 q=27:15 in=static_assert@27:1 routes=qual(lib@9:11->lib::SQ@14:41)
 27:37-27:42  expr  'value' -> lib::SQ<int, void *>::value@14:67 q=27:20 in=static_assert@27:1
-keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed
+keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=default:lib::WQ@20:83<int>#1
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=default:lib::WQ@20:83<int>#1
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@23:30
-keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed
+keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=default:lib::WU@17:76<int>#1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=default:lib::WU@17:76<int>#1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@23:22
-keys  key=default:lib::WQ@20:83<int>#1 rows=1 unaccounted=0 failed
+keys  key=default:lib::WQ@20:83<int>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:lib::WQ@20:83<int>#1 fail=sema_nested_name_spec_non_tag at=20:59
 keys  key=default:lib::WQ@20:83<int>#1 not-reached=after-failure at=20:70
 keys  key=default:lib::WQ@20:83<int>#1 place=subst:deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0
-keys  key=default:lib::WU@17:76<int>#1 rows=1 unaccounted=0 failed
+keys  key=default:lib::WU@17:76<int>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:lib::WU@17:76<int>#1 fail=sema_nested_name_spec_non_tag at=17:52
 keys  key=default:lib::WU@17:76<int>#1 not-reached=after-failure at=17:63
 keys  key=default:lib::WU@17:76<int>#1 place=subst:deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0
-keys  key=partial:lib::SQ@15:27<int, void *> rows=1 unaccounted=0 failed
+keys  key=partial:lib::SQ@15:27<int, void *> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:lib::SQ@15:27<int, void *> fail=sema_nested_name_spec_non_tag at=15:64
 keys  key=partial:lib::SQ@15:27<int, void *> not-reached=after-failure at=15:75
 keys  key=partial:lib::SQ@15:27<int, void *> place=written:nns@27:20
 keys  key=partial:lib::SQ@15:27<int, void *> place=unplaced reason=unrecorded-selection
 keys  key=partial:lib::SQ@15:27<int, void *> root[0]=int
 keys  key=partial:lib::SQ@15:27<int, void *> root[1]=failed
-keys  key=partial:lib::SU@13:27<int, void *> rows=1 unaccounted=0 failed
+keys  key=partial:lib::SU@13:27<int, void *> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:lib::SU@13:27<int, void *> fail=sema_nested_name_spec_non_tag at=13:57
 keys  key=partial:lib::SU@13:27<int, void *> not-reached=after-failure at=13:68
 keys  key=partial:lib::SU@13:27<int, void *> place=written:nns@26:20

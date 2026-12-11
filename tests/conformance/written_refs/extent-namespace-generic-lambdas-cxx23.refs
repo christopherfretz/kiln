@@ -19,10 +19,10 @@
 21:20-21:25  expr  'value' -> IC<bool, false>::value@12:56 q=21:16 in=static_assert@21:1
 21:30-21:32  nns  'k2' -> k2@20:7 in=static_assert@21:1
 21:34-21:39  expr  'value' -> IC<bool, false>::value@12:56 q=21:30 in=static_assert@21:1
-keys  key=alias:GE@16:26<int> rows=0 unaccounted=0
+keys  key=alias:GE@16:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:GE@16:26<int> place=written:template@17:12
 keys  key=alias:GE@16:26<int> root[0]=IC<bool, decltype(lame){}() && sizeof(int)>
-keys  key=alias:KE@19:26<int> rows=0 unaccounted=1
+keys  key=alias:KE@19:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:KE@19:26<int> place=written:template@20:12
 keys  key=alias:KE@19:26<int> root[0]=IC<bool, decltype(lamf){}() && sizeof(int)>
 keys  key=alias:KE@19:26<int> unaccounted-misses=1

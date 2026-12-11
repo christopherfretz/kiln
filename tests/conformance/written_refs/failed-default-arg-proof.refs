@@ -14,11 +14,13 @@ failed-default-arg.cpp:21:20-21:21  type  'X' -> X@failed-default-arg.cpp:7:8 in
 failed-default-arg.cpp:21:15-21:19  concept  'HasW' -> HasW@failed-default-arg.cpp:17:27 in=static_assert@failed-default-arg.cpp:21:1
 failed-default-arg.cpp:22:34-22:35  expr  'f' -> f<X>@failed-default-arg.cpp:14:23 found=f@failed-default-arg.cpp:14:23 in=static_assert@failed-default-arg.cpp:22:1 how=both adl-ns=:: adl-cls=X@failed-default-arg.cpp:7:8 adl-bring=::<-X@failed-default-arg.cpp:7:8 routes=ord(::->f@failed-default-arg.cpp:14:23),adl-ns(::->f@failed-default-arg.cpp:14:23)
 failed-default-arg.cpp:22:36-22:37  type  'X' -> X@failed-default-arg.cpp:7:8 in=static_assert@failed-default-arg.cpp:22:1
-keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 rows=1 unaccounted=0
+keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 place=subst:sat:HasW@failed-default-arg.cpp:17:27<X>
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 place=written:expr@failed-default-arg.cpp:19:20
+keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 made=spec:failed-default-arg.cpp:13:41-failed-default-arg.cpp:13:45 type 'type' -> X::type@failed-default-arg.cpp:9:9 spec=W@failed-default-arg.cpp:13:54
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 root[0]=typename X::type
-keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> rows=0 unaccounted=0
+keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> rows=0 unaccounted=0 cert=1
+keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> delegation=default:W@failed-default-arg.cpp:13:54<X>#1
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> place=written:concept@failed-default-arg.cpp:21:15
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> root[0]=requires { }
 token-less  failed-default-arg.cpp:14:37  builtin-conversion -> (builtin) in=f@failed-default-arg.cpp:14:23 spec=f<X>@failed-default-arg.cpp:14:23 how=builtin

@@ -74,6 +74,9 @@ pub(crate) struct KindStats {
     pub rows: u64,
     pub unkeyed: u64,
     pub complete: u64,
+    /// Keys a consumer certifies (own account zero and every edge
+    /// certified, spec/ast.md §18.14.11); `keys - certified` is ratcheted.
+    pub certified: u64,
     pub no_account: u64,
     pub failed: u64,
     pub rejected: u64,
@@ -138,7 +141,13 @@ pub(crate) struct CensusReport {
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
-    pub extent_charges: [u64; 8],
+    pub extent_charges: [u64; 10],
+    /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
+    /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
+    pub nested_place: [u64; 4],
+    /// Template-keyed operand rows: `made`, `unkeyed`, `unattributed`
+    /// (spec/ast.md §18.14.12, WP-5087).
+    pub operand_rows: [u64; 3],
     pub kinds: BTreeMap<String, KindStats>,
     /// Grouped by `(template, frame)`.
     pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
@@ -312,6 +321,7 @@ impl UnsweptRatchet {
         if unplaced != 0 {
             errs.push(format!("{suite}: observed {unplaced} `unplaced` key(s) (must be 0)"));
         }
+        errs.extend(unattributed_nested_errs(suite, rep));
     }
 
     fn push_unknown_unswept(suite: &str, rep: &CensusReport, errs: &mut Vec<String>) {
@@ -359,6 +369,61 @@ impl UnsweptRatchet {
         Self::push_unknown_unswept(suite, rep, &mut errs);
         errs
     }
+}
+
+/// The `census-nested-place` fields, in the order kiln prints them.
+const NESTED_PLACE_FIELDS: [&str; 4] = ["construct", "reason", "cycle", "dead"];
+/// The `census-operand-rows` fields, in the order kiln prints them.
+const OPERAND_ROW_FIELDS: [&str; 3] = ["made", "unkeyed", "unattributed"];
+
+/// The nested-attempt counts that must be 0 in every run (spec/ast.md
+/// §18.14.12, WP-5087): a nested key whose `Subst` chain is a `cycle` or
+/// ends at a `dead` key, and a template-keyed row with neither a maker nor
+/// an `unkeyed` mark (`unattributed`).
+pub(crate) fn unattributed_nested_errs(suite: &str, rep: &CensusReport) -> Vec<String> {
+    let mut errs = Vec::new();
+    for (name, n) in [
+        ("nested-place cycle", rep.nested_place[2]),
+        ("nested-place dead", rep.nested_place[3]),
+        ("operand-rows unattributed", rep.operand_rows[2]),
+    ] {
+        if n != 0 {
+            errs.push(format!("{suite}: observed {n} `{name}` (must be 0)"));
+        }
+    }
+    errs
+}
+
+/// Adds each `name=<n>` of `rest` to the field of the same name.
+fn add_fields<const N: usize>(rest: &str, names: &[&str; N], out: &mut [u64; N]) {
+    for tok in rest.split_whitespace() {
+        if let Some((k, v)) = tok.split_once('=')
+            && let Some(i) = names.iter().position(|&n| n == k)
+        {
+            out[i] += v.parse::<u64>().unwrap_or(0);
+        }
+    }
+}
+
+fn format_fields<const N: usize>(names: &[&str; N], vals: &[u64; N]) -> String {
+    names.iter().zip(vals).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+}
+
+fn parse_fields<const N: usize>(
+    rest: &str,
+    names: &[&str; N],
+    out: &mut [u64; N],
+) -> Result<(), String> {
+    for tok in rest.split_whitespace() {
+        let Some((k, v)) = tok.split_once('=') else {
+            return Err(format!("bad field `{tok}`"));
+        };
+        let Some(i) = names.iter().position(|&n| n == k) else {
+            return Err(format!("unknown field `{k}`"));
+        };
+        out[i] = v.parse().map_err(|e| format!("bad `{k}` count `{v}`: {e}"))?;
+    }
+    Ok(())
 }
 
 /// File name of the per-test keys-sweep ceilings under
@@ -834,12 +899,22 @@ impl CensusReport {
                             "f" => Some(5),
                             "g" => Some(6),
                             "h" => Some(7),
+                            "i" => Some(8),
+                            "j" => Some(9),
                             _ => None,
                         }
                     {
                         self.extent_charges[idx] += v.parse::<u64>().unwrap_or(0);
                     }
                 }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-nested-place ") {
+                add_fields(rest, &NESTED_PLACE_FIELDS, &mut self.nested_place);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-operand-rows ") {
+                add_fields(rest, &OPERAND_ROW_FIELDS, &mut self.operand_rows);
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
@@ -853,6 +928,7 @@ impl CensusReport {
             let mut kind = String::new();
             let mut rows = 0u64;
             let mut complete = 0u64;
+            let mut certified = 0u64;
             let mut no_account = 0u64;
             let mut foreign = 0u64;
             let mut expanded = 0u64;
@@ -876,6 +952,7 @@ impl CensusReport {
                     "kind" => v.clone_into(&mut kind),
                     "rows" => rows = v.parse().unwrap_or(0),
                     "complete" => complete = v.parse().unwrap_or(0),
+                    "certified" => certified = v.parse().unwrap_or(0),
                     "no_account" => no_account = v.parse().unwrap_or(0),
                     "foreign" => foreign = v.parse().unwrap_or(0),
                     "expanded" => expanded = v.parse().unwrap_or(0),
@@ -911,6 +988,7 @@ impl CensusReport {
             st.keys += 1;
             st.rows += rows;
             st.complete += complete;
+            st.certified += certified;
             st.no_account += no_account;
             st.foreign += foreign;
             st.expanded += expanded;
@@ -1001,15 +1079,29 @@ impl CensusReport {
             let ec = self.extent_charges;
             let _ = writeln!(
                 out,
-                "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={}",
-                ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
+                "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
+                ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
+            );
+        }
+        if self.nested_place.iter().any(|&n| n != 0) {
+            let _ = writeln!(
+                out,
+                "nested-place: {}",
+                format_fields(&NESTED_PLACE_FIELDS, &self.nested_place)
+            );
+        }
+        if self.operand_rows.iter().any(|&n| n != 0) {
+            let _ = writeln!(
+                out,
+                "operand-rows: {}",
+                format_fields(&OPERAND_ROW_FIELDS, &self.operand_rows)
             );
         }
         for (kind, st) in &self.kinds {
             let _ = write!(
                 out,
-                "kind={kind} keys={} complete={} no-account={} rows={} unkeyed={}",
-                st.keys, st.complete, st.no_account, st.rows, st.unkeyed
+                "kind={kind} keys={} complete={} certified={} no-account={} rows={} unkeyed={}",
+                st.keys, st.complete, st.certified, st.no_account, st.rows, st.unkeyed
             );
             if st.failed != 0 || st.rejected != 0 || st.diverged != 0 {
                 let _ = write!(
@@ -1268,6 +1360,8 @@ impl CensusReport {
                             "f" => Some(5),
                             "g" => Some(6),
                             "h" => Some(7),
+                            "i" => Some(8),
+                            "j" => Some(9),
                             _ => None,
                         }
                     {
@@ -1276,6 +1370,10 @@ impl CensusReport {
                             .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
                     }
                 }
+            } else if let Some(rest) = line.strip_prefix("nested-place:") {
+                parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
+            } else if let Some(rest) = line.strip_prefix("operand-rows:") {
+                parse_fields(rest, &OPERAND_ROW_FIELDS, &mut rep.operand_rows)?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -1287,6 +1385,7 @@ impl CensusReport {
                         "rows" => st.rows = v.parse().unwrap_or(0),
                         "unkeyed" => st.unkeyed = v.parse().unwrap_or(0),
                         "complete" => st.complete = v.parse().unwrap_or(0),
+                        "certified" => st.certified = v.parse().unwrap_or(0),
                         "no-account" => st.no_account = v.parse().unwrap_or(0),
                         "failed" => st.failed = v.parse().unwrap_or(0),
                         "rejected" => st.rejected = v.parse().unwrap_or(0),
@@ -1403,6 +1502,16 @@ impl CensusReport {
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
         }
+        // Fail-closed counts may only fall (§18.14.12, WP-5087): a rise
+        // needs `--update` and a reason.
+        for (field, g, b) in [
+            ("operand-rows unkeyed", self.operand_rows[1], baseline.operand_rows[1]),
+            ("nested-place reason", self.nested_place[1], baseline.nested_place[1]),
+        ] {
+            if g > b {
+                errs.push(format!("{name}: {field} rose from {b} to {g}"));
+            }
+        }
         for frame in ["instantiation", "unknown"] {
             let g = self.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
             let b = baseline.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
@@ -1413,6 +1522,11 @@ impl CensusReport {
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
             let pairs = [
+                (
+                    "uncertified",
+                    got.keys.saturating_sub(got.certified),
+                    base.keys.saturating_sub(base.certified),
+                ),
                 ("no-account", got.no_account, base.no_account),
                 ("silent", got.reason_silent, base.reason_silent),
                 ("miss", got.reason_miss, base.reason_miss),
@@ -2457,6 +2571,65 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// WP-5087: the nested-place and operand-row lines sum per file, round
+    /// trip, and a cycle, a dead chain end or an unattributed row fails
+    /// every run.
+    #[test]
+    fn census_nested_place_and_operand_rows() {
+        let raw = "\
+census-nested-place construct=4 reason=1 cycle=0 dead=0
+census-operand-rows made=2 unkeyed=1 unattributed=0
+census-nested-place construct=1 reason=0 cycle=0 dead=0
+";
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest(raw);
+        assert_eq!(rep.nested_place, [5, 1, 0, 0]);
+        assert_eq!(rep.operand_rows, [2, 1, 0]);
+        let text = rep.format_text();
+        assert!(text.contains("nested-place: construct=5 reason=1 cycle=0 dead=0\n"), "{text}");
+        assert!(text.contains("operand-rows: made=2 unkeyed=1 unattributed=0\n"), "{text}");
+        let back = CensusReport::parse_text(&text).expect("parse");
+        assert_eq!(back, rep);
+        assert!(back.check_regressions(&rep, "test").is_empty());
+        assert!(unattributed_nested_errs("test", &rep).is_empty());
+        let mut bad = rep.clone();
+        bad.nested_place[2] = 1;
+        bad.nested_place[3] = 2;
+        bad.operand_rows[2] = 3;
+        let errs = unattributed_nested_errs("test", &bad);
+        assert_eq!(errs.len(), 3, "{errs:?}");
+        assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
+        assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
+        assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
+    }
+
+    /// WP-5087: `unkeyed` operand rows and nested keys ending at a `reason`
+    /// are ratcheted like the unaccounted cells: a rise over the baseline
+    /// fails `census --check`, a fall or a change of the other fields does
+    /// not.
+    #[test]
+    fn census_ratchets_unkeyed_rows_and_reason_ends() {
+        let rep = CensusReport {
+            files: 1,
+            nested_place: [5, 2, 0, 0],
+            operand_rows: [7, 3, 0],
+            ..Default::default()
+        };
+        assert!(rep.check_regressions(&rep, "test").is_empty());
+        let mut lower = rep.clone();
+        lower.operand_rows[1] = 2;
+        let errs = rep.check_regressions(&lower, "test");
+        assert_eq!(errs, ["test: operand-rows unkeyed rose from 2 to 3"]);
+        lower.nested_place[1] = 1;
+        let errs = rep.check_regressions(&lower, "test");
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert!(errs[1].contains("nested-place reason rose from 1 to 2"), "{errs:?}");
+        let mut fewer = rep.clone();
+        fewer.operand_rows = [9, 1, 0];
+        fewer.nested_place = [9, 0, 0, 0];
+        assert!(fewer.check_regressions(&rep, "test").is_empty());
+    }
+
     #[test]
     fn census_ingest_format_parse_and_regression_check() {
         let raw = "\
@@ -3285,12 +3458,12 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
     #[test]
     fn extent_charges_ingest_and_round_trip() {
         let mut rep = CensusReport { files: 2, ..Default::default() };
-        rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6\n");
-        rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2\n");
-        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8]);
+        rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6 i=1 j=0\n");
+        rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2 i=3 j=4\n");
+        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8, 4, 4]);
         let formatted = rep.format_text();
         assert!(
-            formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8\n"),
+            formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8 i=4 j=4\n"),
             "{formatted}"
         );
         let parsed = CensusReport::parse_text(&formatted).expect("parse");

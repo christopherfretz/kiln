@@ -118,6 +118,14 @@ enum MissingSpecRow {
     Exempt(SpecExemption),
 }
 
+/// The specialization key override and its made-by kind, as
+/// [`Sema::set_prior_arg_spec_key`] found them.
+#[derive(Clone, Copy)]
+pub(crate) struct SpecKeySave {
+    key: Option<(u32, DeclId)>,
+    kind: Option<((u32, DeclId), SpecUnkeyedKind)>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AliasGuideScope {
     depth: usize,
@@ -330,12 +338,12 @@ impl Sema<'_, '_> {
                     || (self.alias_guide_frame(f)
                         && frames[scope.depth..i].iter().all(|f| self.direct_alias_frame(f))))
             {
-                return Some(Rows(scope.owner, None));
+                return Some(Rows(scope.owner, self.alias_guide_row_kind(scope.owner)));
             }
             if let Some((depth, s)) = over
                 && i < depth as usize
             {
-                return Some(Rows(s, None));
+                return Some(Rows(s, self.spec_key_row_kind(depth, s)));
             }
             match f.kind {
                 // Parts of the instantiation around them; a
@@ -372,7 +380,7 @@ impl Sema<'_, '_> {
                 FrameKind::BuildingDeductionGuides => {
                     if self.kind_of(f.template) == DeclKind::TypeAliasTemplate {
                         let alias = self.written_template_owner(f.template).unwrap_or(f.template);
-                        return Some(Rows(alias, None));
+                        return Some(Rows(alias, self.alias_guide_row_kind(alias)));
                     }
                     return frames[..=i]
                         .iter()
@@ -384,7 +392,17 @@ impl Sema<'_, '_> {
                 _ => return None,
             }
         }
-        guide.map(|scope| Rows(scope.owner, None)).or_else(|| over.map(|(_, s)| Rows(s, None)))
+        guide
+            .map(|scope| Rows(scope.owner, self.alias_guide_row_kind(scope.owner)))
+            .or_else(|| over.map(|(depth, s)| Rows(s, self.spec_key_row_kind(depth, s))))
+    }
+
+    /// The made-by kind of a row an alias template's deduction guides
+    /// record under `owner`: `Alias` when `owner` is the alias template
+    /// itself (a template-keyed row no key scope makes, §18.14.12), none
+    /// for a specialization.
+    pub(crate) fn alias_guide_row_kind(&self, owner: DeclId) -> Option<SpecUnkeyedKind> {
+        kiln_ast::templates::is_template_kind(self.kind_of(owner)).then_some(SpecUnkeyedKind::Alias)
     }
 
     /// A cached alias lookup has the same write-time owner it would have
@@ -392,6 +410,15 @@ impl Sema<'_, '_> {
     pub(crate) fn natural_written_spec_owner(&self) -> Option<DeclId> {
         match self.written_spec_context_with(None)? {
             WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec) => Some(spec),
+        }
+    }
+
+    /// [`Self::natural_written_spec_owner`] with the made-by kind a row has
+    /// under that owner (§18.14.12); none for a guide miss.
+    pub(crate) fn natural_written_spec_row(&self) -> Option<(DeclId, Option<SpecUnkeyedKind>)> {
+        match self.written_spec_context_with(None)? {
+            WrittenSpecContext::Rows(spec, kind) => Some((spec, kind)),
+            WrittenSpecContext::GuideMiss(spec) => Some((spec, None)),
         }
     }
 
@@ -476,16 +503,40 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The key of a name resolved while substituting prior template
-    /// arguments into non-type parameter `parm`'s type for `template`
+    /// Keys the names resolved while substituting prior template
+    /// arguments into non-type parameter `parm`'s type for `template` (no
+    /// template: no key) as a `PriorArgSubstitution` frame would
     /// (§18.9.2): a constrained placeholder parameter's type-constraint is
-    /// an associated constraint of `template`, so it uses the constraint
-    /// key (matching `ConstraintsCheck`); any other non-type parameter's
-    /// type uses `template` (re-keyed to the formed specialization by
+    /// an associated constraint of `template`, so it uses the constraint key
+    /// (matching `ConstraintsCheck`); any other non-type parameter's type
+    /// uses `template` (re-keyed to the formed specialization by
     /// `deduce_spec` for a function template, as for a default template
-    /// argument).
-    pub(crate) fn prior_arg_spec_key(&self, parm: DeclId, template: DeclId) -> DeclId {
-        self.prior_arg_spec_row(parm, template).0
+    /// argument). The rows are made-by rows of that kind (§18.14.12).
+    /// Returns what
+    /// [`Self::restore_spec_key`] puts back.
+    pub(crate) fn set_prior_arg_spec_key(
+        &mut self,
+        parm: DeclId,
+        template: Option<DeclId>,
+    ) -> SpecKeySave {
+        let depth = self.inst.stack.len() as u32;
+        let row = template.map(|t| self.prior_arg_spec_row(parm, t));
+        let kind =
+            std::mem::replace(&mut self.spec_key_kind, row.map(|(k, kind)| ((depth, k), kind)));
+        SpecKeySave { key: self.ast.written_refs.set_spec_key(row.map(|(k, _)| (depth, k))), kind }
+    }
+
+    /// Undoes [`Self::set_prior_arg_spec_key`].
+    pub(crate) fn restore_spec_key(&mut self, save: SpecKeySave) {
+        self.ast.written_refs.set_spec_key(save.key);
+        self.spec_key_kind = save.kind;
+    }
+
+    /// The made-by kind of a row under the specialization key override
+    /// `(depth, s)`: the kind it was set with, none for an override set
+    /// without one (§18.14.12).
+    fn spec_key_row_kind(&self, depth: u32, s: DeclId) -> Option<SpecUnkeyedKind> {
+        self.spec_key_kind.and_then(|(key, kind)| (key == (depth, s)).then_some(kind))
     }
 
     fn prior_arg_spec_row(&self, parm: DeclId, template: DeclId) -> (DeclId, SpecUnkeyedKind) {
@@ -3216,6 +3267,13 @@ impl Sema<'_, '_> {
             self.note_skip_uncovered_binding(w, entity, found, builtin);
         }
         let spec = keys.spec.map(|_| {
+            // A `Skip` repeat records no key: a row it adds (one a
+            // redeclaration since the first run makes visible) keeps its
+            // unkeyed mark and is also linked, at close, to the key it
+            // repeats (§18.14.12).
+            let skip_owner = key.is_none()
+                && self.written_key_scope().is_none()
+                && self.written_key_owner().is_some();
             if let Some(kind) = keys.template_kind
                 && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
@@ -3225,10 +3283,14 @@ impl Sema<'_, '_> {
             let id = self.ast.written_refs.push_spec(row);
             self.note_spec_row_for_entry(row.spec, row.entry, id);
             if let Some(kind) = keys.template_kind
-                && row.unkeyed == 0
                 && (entity.is_some() || builtin)
             {
-                self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+                // A made-by row (§18.14.12): linked to the key its run
+                // commits, else marked.
+                self.ast.written_refs.note_template_keyed_spec(id, kind);
+                if row.unkeyed == 0 || skip_owner {
+                    self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+                }
             }
             self.capture_written_memo_row(id);
             id

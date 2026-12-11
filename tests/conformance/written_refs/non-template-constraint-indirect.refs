@@ -46,35 +46,44 @@ non-template-constraint-indirect.h:37:69-37:70  nns  'N' -> N@non-template-const
 non-template-constraint-indirect.h:37:72-37:73  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 q=non-template-constraint-indirect.h:37:69 in=static_assert@non-template-constraint-indirect.h:37:1 routes=qual(N@non-template-constraint-indirect.h:1:11->N::X@non-template-constraint-indirect.h:2:8)
 non-template-constraint-indirect.h:37:59-37:68  template  'Templated' -> Templated@non-template-constraint-indirect.h:19:26 in=static_assert@non-template-constraint-indirect.h:37:1
 non-template-constraint-indirect.h:37:44-37:58  concept  'TemplateBegins' -> TemplateBegins@non-template-constraint-indirect.h:30:27 in=static_assert@non-template-constraint-indirect.h:37:1
-keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> delegation=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X>
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> place=written:concept@non-template-constraint-indirect.h:37:16
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> root[0]=requires (Conjoined<N::X> a) { }
-keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> delegation=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X>
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> place=written:concept@non-template-constraint-indirect.h:36:16
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> root[0]=requires (Member<N::X> a) { }
-keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> delegation=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X>
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> place=written:concept@non-template-constraint-indirect.h:36:41
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> root[0]=requires { }
-keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> place=subst:sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>>
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> made=spec:non-template-constraint-indirect.h:17:34-non-template-constraint-indirect.h:17:39 expr 'value' -> N::X::value@non-template-constraint-indirect.h:2:34 spec=Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[0]=N::X::value
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[1]=ok
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:17:43 expr 'ok'
-keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> place=subst:sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>>
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> root[0]=ok
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:9:31 expr 'ok'
-keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> place=subst:sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>>
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> root[0]=ok
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> unaccounted-silent=non-template-constraint-indirect.h:13:32 expr 'ok'
-keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> delegation=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int>
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> place=written:concept@non-template-constraint-indirect.h:37:44
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> root[0]=requires (Templated<N::X> a) { }
-keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> place=subst:sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>>
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> root[0]=ok
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-silent=non-template-constraint-indirect.h:21:49 expr 'ok'

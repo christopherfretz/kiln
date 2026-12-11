@@ -2087,9 +2087,13 @@ impl Parser<'_, '_> {
         self.member_ref_mark = self.s.written_ref_mark();
         // The member's first token (spec/ast.md §19.3).
         let read_mark = self.s.decl_read_scope_mark();
+        // In a class template's definition, each member-declaration is an
+        // extent of its own (spec/ast.md §18.14.11).
+        self.s.act_on_start_member_declaration();
         self.ext_lead();
         self.parse_member_declaration_inner();
         self.ext_drop_lead();
+        self.s.act_on_finish_member_declaration();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
     }

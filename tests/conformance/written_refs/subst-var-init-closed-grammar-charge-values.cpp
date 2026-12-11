@@ -383,3 +383,9 @@ struct HasExplicitSpecCand {
 template <class T>
 struct UseExplicitSpecCand : IC<bool, HasExplicitSpecCand<T>::value> {};
 static_assert(UseExplicitSpecCand<int>::value);
+
+// 3d, BoxDefault<TagProv<long>>: the default fails because `tag` is not in
+// TagProv<long>, and the lookup goes on into the base chosen by
+// base-clause:TagProv<long>, which has an unaccounted miss: the failed
+// default charges (unaccounted=1). The found TagProv<int> row still
+// delegates to base-clause:TagProv<int>.

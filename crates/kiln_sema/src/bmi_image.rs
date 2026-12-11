@@ -221,7 +221,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// delegation was linked in the producer, so importers reconcile lost or newly
 /// linked delegations of any kind and reverse unlinked charges when targets are
 /// later committed.
-pub(crate) const IMAGE_VERSION: u32 = 197;
+/// Version 198 (WP-5087) carries the made-by links of template-keyed rows
+/// (`made_by`) after `exc_spec_miss` in `refs`, and the `place_incomplete`
+/// tag 9 (`ParentOmitted`) for a key whose enclosing attempt is left out.
+/// Version 199 (WP-5068) carries `member_extent_miss` in `refs`: the missed
+/// members of instantiated classes that have no word of their own.
+pub(crate) const IMAGE_VERSION: u32 = 199;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -4060,6 +4065,10 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// The declarations `refs` could not emit on demand for a substitution
+    /// key or a per-specialization row (`Writer::ref_key_word`), so a
+    /// refused specialization or member is not tried again.
+    key_word_fails: FxHashSet<DeclId>,
     /// WP-5041: the static data members of carried class template
     /// patterns whose initializers go to the bodies, with their records
     /// ([`specinit`]).
@@ -6295,6 +6304,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            key_word_fails: FxHashSet::default(),
             pending_static_inits: Vec::new(),
         })
     }
@@ -6553,8 +6563,10 @@ impl Sema<'_, '_> {
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
             for (key, deleg) in entries {
+                // Trivial as the alias key's own decision reads it (rule P
+                // included, spec/ast.md §18.14.11).
                 if self.ast.written_refs.subst_delegation_key(deleg).is_none()
-                    && !self.ast.written_refs.is_delegation_trivial(&self.ast, deleg)
+                    && !self.delegation_trivial(deleg)
                 {
                     let _ = self.inst.alias_cache.remove(&key);
                     let _ = self.written_memos.rhs.remove(&key);

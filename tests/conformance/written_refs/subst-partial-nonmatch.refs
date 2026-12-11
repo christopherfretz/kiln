@@ -13,7 +13,7 @@
 25:27-25:28  spec-target  'N' -> N@22:36 in=N@25:27
 28:15-28:16  nns  'N' -> N@22:36 in=static_assert@28:1
 28:28-28:29  expr  'v' -> N<int, int>::v@23:20 q=28:15 in=static_assert@28:1
-keys  key=partial:N@25:27<int, int> rows=1 unaccounted=0 failed
+keys  key=partial:N@25:27<int, int> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:N@25:27<int, int> fail=sema_nested_name_spec_non_tag at=25:44
 keys  key=partial:N@25:27<int, int> place=written:nns@28:15
 keys  key=partial:N@25:27<int, int> place=unplaced reason=unrecorded-selection

@@ -1045,6 +1045,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) key_scopes: written_keys::KeyScopes,
     /// The written-reference owner while deducing an alias guide.
     pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// The made-by kind of the rows recorded under the specialization key
+    /// override (`WrittenRefs::spec_key`) it was set with (§18.14.12).
+    pub(crate) spec_key_kind: Option<((u32, DeclId), kiln_ast::written_refs::SpecUnkeyedKind)>,
     /// Live-cache provenance for alias substitution and constraints.
     pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
@@ -1888,6 +1891,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
             alias_guide_scope: None,
+            spec_key_kind: None,
             written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),

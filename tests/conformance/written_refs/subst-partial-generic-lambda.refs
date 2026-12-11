@@ -8,7 +8,7 @@
 19:17-19:18  type  'H' -> H@18:8 in=static_assert@19:1
 19:15-19:16  nns  'G' -> G@11:41 in=static_assert@19:1
 19:21-19:22  expr  'v' -> G<H>::v@16:20 q=19:15 in=static_assert@19:1
-keys  key=partial:G@15:8<H, void> rows=1 unaccounted=0
+keys  key=partial:G@15:8<H, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:G@15:8<H, void> place=written:nns@19:15
 keys  key=partial:G@15:8<H, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:G@15:8<H, void> root[0]=H

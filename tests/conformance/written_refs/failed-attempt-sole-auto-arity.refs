@@ -32,19 +32,19 @@
 45:40-45:41  type  'W' -> W@17:8 in=static_assert@45:1
 45:16-45:39  nns  'PrivateStaticWrongArity' -> PrivateStaticWrongArity@37:8 in=static_assert@45:1
 45:44-45:49  expr  'value' -> PrivateStaticWrongArity<W>::value@37:56 q=45:16 in=static_assert@45:1
-keys  key=partial:BadArityAuto@25:8<n::K, void> rows=1 unaccounted=0 failed
+keys  key=partial:BadArityAuto@25:8<n::K, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:BadArityAuto@25:8<n::K, void> fail=sema_ovl_no_viable_function_in_call at=25:40
 keys  key=partial:BadArityAuto@25:8<n::K, void> place=written:nns@43:16
 keys  key=partial:BadArityAuto@25:8<n::K, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:BadArityAuto@25:8<n::K, void> root[0]=n::K
 keys  key=partial:BadArityAuto@25:8<n::K, void> root[1]=failed
-keys  key=partial:GoodArityAuto@32:8<n::K, void> rows=1 unaccounted=0 failed
+keys  key=partial:GoodArityAuto@32:8<n::K, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:GoodArityAuto@32:8<n::K, void> fail=sema_auto_fn_used_before_defined at=32:41
 keys  key=partial:GoodArityAuto@32:8<n::K, void> place=written:nns@44:16
 keys  key=partial:GoodArityAuto@32:8<n::K, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:GoodArityAuto@32:8<n::K, void> root[0]=n::K
 keys  key=partial:GoodArityAuto@32:8<n::K, void> root[1]=failed
-keys  key=partial:PrivateStaticWrongArity@39:8<W, void> rows=1 unaccounted=0 failed
+keys  key=partial:PrivateStaticWrongArity@39:8<W, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PrivateStaticWrongArity@39:8<W, void> fail=sema_access_member at=39:54
 keys  key=partial:PrivateStaticWrongArity@39:8<W, void> place=written:nns@45:16
 keys  key=partial:PrivateStaticWrongArity@39:8<W, void> place=unplaced reason=unrecorded-selection

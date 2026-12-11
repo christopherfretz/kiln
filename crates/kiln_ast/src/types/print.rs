@@ -141,6 +141,13 @@ pub trait TypeNames {
         false
     }
 
+    /// Whether nested-name-specifiers should print in canonical key form:
+    /// resolved components carry their full semantic scope once instead of
+    /// repeating written prefixes.
+    fn key_nns(&self) -> bool {
+        false
+    }
+
     /// Prints a non-type expression argument for a substitution key.
     fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
         self.write_expr(expr, out);
@@ -2443,7 +2450,7 @@ impl Printer<'_> {
                     if template_kw {
                         self.push("template ");
                     }
-                    self.template_name(underlying, Qual::None);
+                    self.with_scope(false, |p| p.template_name(underlying, Qual::None));
                 }
             }
             TemplateName::DependentIdentifier { nns, name } => {
@@ -2506,12 +2513,18 @@ impl Printer<'_> {
     }
 
     /// clang's `NestedNameSpecifier::print`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per specifier kind, as clang's NestedNameSpecifier::print"
+    )]
     fn nns(&mut self, n: NnsId) {
         if self.depth >= MAX_DEPTH {
             self.push("...::");
             return;
         }
         self.depth += 1;
+        let key_nns = self.names.key_nns();
+        let n = if key_nns { self.ctx.canonical_nns(n) } else { n };
         let view = self.ctx.nns_view(n);
         let prefix = match view {
             Nns::Namespace { prefix, .. }
@@ -2526,31 +2539,44 @@ impl Printer<'_> {
         match view {
             Nns::Global => {}
             Nns::Namespace { ns, .. } => {
-                if self.names.is_anonymous_namespace(ns) {
+                if !key_nns && self.names.is_anonymous_namespace(ns) {
                     self.depth -= 1;
                     return;
                 }
-                self.decl(ns, false);
+                self.decl(ns, key_nns && prefix.is_none());
             }
-            Nns::NamespaceAlias { alias, .. } => self.decl(alias, false),
+            Nns::NamespaceAlias { alias, .. } => self.decl(alias, key_nns && prefix.is_none()),
             Nns::Type { ty, template_kw, .. } => {
-                if template_kw {
-                    self.push("template ");
-                }
                 // `T::template X<A>::`: the component's own qualifier is
                 // this one's prefix, already printed (clang's
-                // `SuppressScope` for a type component).
-                if let TypeView::DependentTemplateSpecialization { name, args, .. } =
+                // `SuppressScope` for a type component). When `prefix` is
+                // `None` (a canonical NNS), print the type's own qualifier.
+                if let TypeView::DependentTemplateSpecialization { nns, name, args, .. } =
                     self.ctx.view(ty.ty())
                 {
-                    if !template_kw {
-                        self.push("template ");
+                    if prefix.is_none() {
+                        self.nns(nns);
                     }
+                    self.push("template ");
                     self.symbol(name);
+                    let saved_scoped = self.scoped_args;
+                    let saved_canon = self.canon_args;
+                    let saved_scope = self.scope;
+                    if key_nns {
+                        self.scoped_args = true;
+                        self.canon_args = true;
+                        self.scope = true;
+                    }
                     self.arg_list(args, false);
+                    self.scope = saved_scope;
+                    self.canon_args = saved_canon;
+                    self.scoped_args = saved_scoped;
                     self.push("::");
                     self.depth -= 1;
                     return;
+                }
+                if template_kw {
+                    self.push("template ");
                 }
                 // A substituted dependent-template qualifier whose prefix
                 // became concrete (`Outer<char>::template In<B>::`) wraps
@@ -2597,9 +2623,12 @@ impl Printer<'_> {
                     TypeView::SubstTemplateTypeParm { replacement, .. }
                         if !self.ctx.is_dependent(replacement) =>
                     {
-                        (self.ctx.canonical(replacement), self.names.scoped_subst_qualifier())
+                        (
+                            self.ctx.canonical(replacement),
+                            key_nns || self.names.scoped_subst_qualifier(),
+                        )
                     }
-                    _ => (ty, false),
+                    _ => (ty, key_nns && prefix.is_none()),
                 };
                 let saved_tag = self.suppress_tag;
                 self.suppress_tag = true;
@@ -2607,7 +2636,15 @@ impl Printer<'_> {
                 // prints as written: `'O::J<ns::S>'` for `O::J<SA>`.
                 let saved_dd = self.diag_desugar;
                 self.diag_desugar &= !self.c22;
+                let saved_scoped = self.scoped_args;
+                let saved_canon = self.canon_args;
+                if key_nns {
+                    self.scoped_args = true;
+                    self.canon_args = true;
+                }
                 self.with_scope(scoped, |p| p.print(ty, ""));
+                self.canon_args = saved_canon;
+                self.scoped_args = saved_scoped;
                 self.diag_desugar = saved_dd;
                 self.suppress_tag = saved_tag;
             }

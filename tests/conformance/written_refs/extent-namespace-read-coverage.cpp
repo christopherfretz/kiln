@@ -225,7 +225,9 @@ template <class T> using XQ3 = IC<bool, q3 && sizeof(T)>;
 using kQ3 = XQ3<int>;
 // A class with no miss whose fact was formed through a read no bit holds (a
 // `constexpr` function body, a generic lambda's body, a class template's
-// static member): an unevaluated operand over it charges by default-deny.
+// static member): `noexcept`, a requires-expression or a trait the walk does
+// not count as proved over it charges by default-deny. A proved trait and
+// `sizeof` over it do not (the `gS` rows at the end).
 constexpr bool fb() { return noexcept(W<long>()); }
 struct PF { PF() noexcept(fb()); };
 constexpr bool r1 = noexcept(PF());
@@ -253,3 +255,25 @@ using kR5 = XR5<int>;
 using TR6 = IC<bool, noexcept(PF())>;
 struct UR6 { TR6 f() const; };
 using kR6 = Ret<UR6>;
+// Open (WP-5113): a type trait the walk counts as proved (a nothrow trait
+// evaluated under the declaration's extent) and `sizeof` over a fixed-layout
+// class trust the bits of the classes they read, so over a class whose fact
+// came from a read no bit holds they are complete while the value flips.
+constexpr bool s1 = sizeof(PL) == 1;
+template <class T> using XS1 = IC<bool, s1 && sizeof(T)>;
+using gS1 = XS1<int>;
+constexpr bool s2 = __is_nothrow_constructible(PF);
+template <class T> using XS2 = IC<bool, s2 && sizeof(T)>;
+using gS2 = XS2<int>;
+struct PA { PA &operator=(const PA &) noexcept(fb()); };
+constexpr bool s3 = __is_nothrow_assignable(PA &, const PA &);
+template <class T> using XS3 = IC<bool, s3 && sizeof(T)>;
+using gS3 = XS3<int>;
+struct PD { ~PD() noexcept(fb()); };
+constexpr bool s4 = __is_nothrow_destructible(PD);
+template <class T> using XS4 = IC<bool, s4 && sizeof(T)>;
+using gS4 = XS4<int>;
+struct PB : PF {};
+using TA7 = IC<bool, __is_nothrow_constructible(PB)>;
+struct UA7 { TA7 f() const; };
+using gS7 = Ret<UA7>;
