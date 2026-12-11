@@ -17,6 +17,7 @@ keys  key=alias:G@22:26<pa::K> rows=1 unaccounted=0 failed
 keys  key=alias:G@22:26<pa::K> fail=sema_ovl_no_viable_function_in_call at=22:39
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
+keys  key=alias:G@22:26<pa::K> made=tokenless:22:53  builtin-conversion -> (builtin) in=G@22:26 spec=G@22:26 how=builtin
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 fail=child child=alias:G@22:26<pa::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 delegation=alias:G@22:26<pa::K>

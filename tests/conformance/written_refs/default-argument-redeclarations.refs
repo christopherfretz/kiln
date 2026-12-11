@@ -132,27 +132,35 @@ keys  key=default:Box@9:67<type-parameter-0-0>#1 place=written:template@10:34
 keys  key=default:Box@9:67<type-parameter-0-0>#1 root[0]=Traits<T>
 keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0
 keys  key=default:Impl@56:58<int, void>#2 place=written:template@57:22
+keys  key=default:Impl@56:58<int, void>#2 made=spec:56:44-56:49 expr 'value' -> Flag<void>::value@55:54 spec=Impl@56:58
 keys  key=default:Impl@56:58<int, void>#2 root[0]=true
 keys  key=default:Late@30:51<Bound>#1 rows=1 unaccounted=0
 keys  key=default:Late@30:51<Bound>#1 place=written:template@31:19
 keys  key=default:Late@30:51<Bound>#1 place=written:template@33:23
+keys  key=default:Late@30:51<Bound>#1 made=spec:30:41-30:42 type 'X' -> Bound::X@21:22 spec=Late@28:35
 keys  key=default:Late@30:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Member@22:51<Bound>#1 rows=1 unaccounted=0
 keys  key=default:Member@22:51<Bound>#1 place=written:template@23:22
 keys  key=default:Member@22:51<Bound>#1 place=written:template@25:21
+keys  key=default:Member@22:51<Bound>#1 made=spec:22:41-22:42 type 'X' -> Bound::X@21:22 spec=Member@22:51
 keys  key=default:Member@22:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Select@50:61<1U, Counted>#2 rows=2 unaccounted=0
 keys  key=default:Select@50:61<1U, Counted>#2 place=written:template@51:24
+keys  key=default:Select@50:61<1U, Counted>#2 made=spec:50:41-50:43 operator '<=' -> (builtin) spec=Select@50:61 how=builtin names=operator<=,operator<=> routes=none
+keys  key=default:Select@50:61<1U, Counted>#2 made=spec:50:47-50:51 expr 'size' -> Counted::size@49:44 spec=Select@50:61
 keys  key=default:Select@50:61<1U, Counted>#2 root[0]=true
 keys  key=default:variable@36:53<Bound>#1 rows=1 unaccounted=0
 keys  key=default:variable@36:53<Bound>#1 place=written:expr@37:33
 keys  key=default:variable@36:53<Bound>#1 place=written:expr@39:32
+keys  key=default:variable@36:53<Bound>#1 made=spec:36:41-36:42 type 'X' -> Bound::X@21:22 spec=variable@36:53
 keys  key=default:variable@36:53<Bound>#1 root[0]=typename Bound::X
 keys  key=sat:FunctionAfter@46:27<Bound> rows=1 unaccounted=0
 keys  key=sat:FunctionAfter@46:27<Bound> place=written:concept@47:15
+keys  key=sat:FunctionAfter@46:27<Bound> made=spec:46:59-46:67 expr 'function' -> function<Bound, int>@42:46 found=function@45:30 spec=FunctionAfter@46:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@45:30),adl-ns(::->function@45:30)
 keys  key=sat:FunctionAfter@46:27<Bound> root[0]=requires (Bound t) { }
 keys  key=sat:FunctionBefore@43:27<Bound> rows=1 unaccounted=0
 keys  key=sat:FunctionBefore@43:27<Bound> place=written:concept@44:15
+keys  key=sat:FunctionBefore@43:27<Bound> made=spec:43:60-43:68 expr 'function' -> function<Bound, int>@42:46 found=function@42:46 spec=FunctionBefore@43:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@42:46),adl-ns(::->function@42:46)
 keys  key=sat:FunctionBefore@43:27<Bound> root[0]=requires (Bound t) { }
 token-less  49:51  builtin-conversion -> (builtin) in=Counted::size@49:44 how=builtin
 token-less  51:31  builtin-conversion -> (builtin) in=ConcreteSelect@51:7 how=builtin

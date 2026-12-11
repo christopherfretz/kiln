@@ -130,26 +130,47 @@
 50:29-50:33  concept  'RSDf' -> RSDf@41:27 in=static_assert@50:1
 keys  key=default:CKey@26:9<n::A>#1 rows=2 unaccounted=0
 keys  key=default:CKey@26:9<n::A>#1 place=subst:sat:KKey@36:27<n::A>
+keys  key=default:CKey@26:9<n::A>#1 made=spec:25:44-25:45 expr 'h' -> h@11:15 spec=CKey@26:9 how=both adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=ord(::->h@11:15),adl-ns(::->h@11:15)
+keys  key=default:CKey@26:9<n::A>#1 made=spec:25:46-25:48 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CKey@26:9 adl-ns= routes=ord(::->mk@10:31)
+keys  key=default:CKey@26:9<n::A>#1 made=tokenless:25:46  builtin-conversion -> (builtin) in=CKey@26:9 spec=CKey@26:9 how=builtin
 keys  key=default:CKey@26:9<n::A>#1 root[0]=0
 keys  key=nttp-type:ADf@32:7<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:ADf@32:7<n::A>#1 place=subst:sat:KADf@39:27<n::A>
+keys  key=nttp-type:ADf@32:7<n::A>#1 made=spec:31:28-31:29 expr 'g' -> n::g@17:5 spec=ADf@32:7 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:ADf@32:7<n::A>#1 made=spec:31:30-31:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=ADf@32:7 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:ADf@32:7<n::A>#1 made=tokenless:31:30  builtin-conversion -> (builtin) in=ADf@32:7 spec=ADf@32:7 how=builtin
 keys  key=nttp-type:ADf@32:7<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:CDf@22:9<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:CDf@22:9<n::A>#1 place=subst:sat:KDf@34:27<n::A>
 keys  key=nttp-type:CDf@22:9<n::A>#1 place=subst:sat:RCDf@40:27<n::A>
+keys  key=nttp-type:CDf@22:9<n::A>#1 made=spec:21:28-21:29 expr 'g' -> n::g@17:5 spec=CDf@22:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:CDf@22:9<n::A>#1 made=spec:21:30-21:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CDf@22:9 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:CDf@22:9<n::A>#1 made=tokenless:21:30  builtin-conversion -> (builtin) in=CDf@22:9 spec=CDf@22:9 how=builtin
 keys  key=nttp-type:CDf@22:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:CKey@26:9<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:CKey@26:9<n::A>#1 place=subst:default:CKey@26:9<n::A>#1
+keys  key=nttp-type:CKey@26:9<n::A>#1 made=spec:25:28-25:29 expr 'g' -> n::g@17:5 spec=CKey@26:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:CKey@26:9<n::A>#1 made=spec:25:30-25:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CKey@26:9 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:CKey@26:9<n::A>#1 made=tokenless:25:30  builtin-conversion -> (builtin) in=CKey@26:9 spec=CKey@26:9 how=builtin
 keys  key=nttp-type:CKey@26:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:CSize@24:9<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:CSize@24:9<n::A>#1 place=subst:sat:KSize@35:27<n::A>
+keys  key=nttp-type:CSize@24:9<n::A>#1 made=spec:23:28-23:29 expr 'g' -> n::g@17:5 spec=CSize@24:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:CSize@24:9<n::A>#1 made=spec:23:30-23:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CSize@24:9 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:CSize@24:9<n::A>#1 made=tokenless:23:30  builtin-conversion -> (builtin) in=CSize@24:9 spec=CSize@24:9 how=builtin
 keys  key=nttp-type:CSize@24:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:SDf@28:8<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:SDf@28:8<n::A>#1 place=subst:sat:KSDf@37:27<n::A>
 keys  key=nttp-type:SDf@28:8<n::A>#1 place=subst:sat:RSDf@41:27<n::A>
+keys  key=nttp-type:SDf@28:8<n::A>#1 made=spec:27:28-27:29 expr 'g' -> n::g@17:5 spec=SDf@28:8 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:SDf@28:8<n::A>#1 made=spec:27:30-27:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=SDf@28:8 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:SDf@28:8<n::A>#1 made=tokenless:27:30  builtin-conversion -> (builtin) in=SDf@28:8 spec=SDf@28:8 how=builtin
 keys  key=nttp-type:SDf@28:8<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:vd@30:20<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:vd@30:20<n::A>#1 place=subst:sat:KVD@38:27<n::A>
+keys  key=nttp-type:vd@30:20<n::A>#1 made=spec:29:28-29:29 expr 'g' -> n::g@17:5 spec=vd@30:20 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+keys  key=nttp-type:vd@30:20<n::A>#1 made=spec:29:30-29:32 expr 'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=vd@30:20 adl-ns= routes=ord(::->mk@10:31)
+keys  key=nttp-type:vd@30:20<n::A>#1 made=tokenless:29:30  builtin-conversion -> (builtin) in=vd@30:20 spec=vd@30:20 how=builtin
 keys  key=nttp-type:vd@30:20<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=sat:KADf@39:27<n::A> rows=0 unaccounted=0
 keys  key=sat:KADf@39:27<n::A> place=written:concept@49:42
@@ -162,6 +183,9 @@ keys  key=sat:KKey@36:27<n::A> place=written:concept@48:43
 keys  key=sat:KKey@36:27<n::A> root[0]=CKey<n::A>
 keys  key=sat:KSDf@37:27<n::A> rows=2 unaccounted=1
 keys  key=sat:KSDf@37:27<n::A> place=written:concept@49:15
+keys  key=sat:KSDf@37:27<n::A> made=spec:37:42-37:43 expr 'v' -> SDf<n::A>::v@28:40 spec=KSDf@37:27
+keys  key=sat:KSDf@37:27<n::A> made=spec:37:44-37:46 operator '==' -> (builtin) spec=KSDf@37:27 how=builtin routes=none
+keys  key=sat:KSDf@37:27<n::A> made=tokenless:37:42  builtin-conversion -> (builtin) in=KSDf@37:27 spec=KSDf@37:27 how=builtin
 keys  key=sat:KSDf@37:27<n::A> root[0]=SDf<A>::v == sizeof(int)
 keys  key=sat:KSDf@37:27<n::A> unaccounted-misses=1
 keys  key=sat:KSize@35:27<n::A> rows=0 unaccounted=0
@@ -169,6 +193,8 @@ keys  key=sat:KSize@35:27<n::A> place=written:concept@48:28
 keys  key=sat:KSize@35:27<n::A> root[0]=CSize<n::A>
 keys  key=sat:KVD@38:27<n::A> rows=1 unaccounted=1
 keys  key=sat:KVD@38:27<n::A> place=written:concept@49:29
+keys  key=sat:KVD@38:27<n::A> made=spec:38:39-38:41 operator '==' -> (builtin) spec=KVD@38:27 how=builtin routes=none
+keys  key=sat:KVD@38:27<n::A> made=tokenless:38:33  builtin-conversion -> (builtin) in=KVD@38:27 spec=KVD@38:27 how=builtin
 keys  key=sat:KVD@38:27<n::A> root[0]=vd<n::A> == sizeof(int)
 keys  key=sat:KVD@38:27<n::A> unaccounted-misses=1
 keys  key=sat:RCDf@40:27<n::A> rows=0 unaccounted=0
@@ -176,6 +202,9 @@ keys  key=sat:RCDf@40:27<n::A> place=written:concept@50:15
 keys  key=sat:RCDf@40:27<n::A> root[0]=requires { }
 keys  key=sat:RSDf@41:27<n::A> rows=2 unaccounted=1
 keys  key=sat:RSDf@41:27<n::A> place=written:concept@50:29
+keys  key=sat:RSDf@41:27<n::A> made=spec:41:63-41:64 expr 'v' -> SDf<n::A>::v@28:40 spec=RSDf@41:27
+keys  key=sat:RSDf@41:27<n::A> made=spec:41:65-41:67 operator '==' -> (builtin) spec=RSDf@41:27 how=builtin routes=none
+keys  key=sat:RSDf@41:27<n::A> made=tokenless:41:63  builtin-conversion -> (builtin) in=RSDf@41:27 spec=RSDf@41:27 how=builtin
 keys  key=sat:RSDf@41:27<n::A> root[0]=requires { }
 keys  key=sat:RSDf@41:27<n::A> unaccounted-misses=1
 token-less  21:30  builtin-conversion -> (builtin) in=CDf@22:9 spec=CDf@22:9 how=builtin

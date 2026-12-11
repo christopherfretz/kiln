@@ -1507,8 +1507,10 @@ fn dependent_alias_root_is_stable_after_renaming_a_prior_argument() {
                     .map(str::to_owned)
                     .collect();
             });
-            // Account and root, plus (WP-4981) its two written places.
-            assert_eq!(lines.len(), 4);
+            // Account and root, plus (WP-4981) its two written places and
+            // (WP-5087) the two rows it made.
+            assert_eq!(lines.len(), 6);
+            assert_eq!(lines.iter().filter(|l| l.contains(" made=spec:")).count(), 2);
             lines
         };
         assert_eq!(result(SOURCE), result(&renamed));

@@ -724,30 +724,38 @@ keys  key=alias:BTraits<Alloc<wchar_t>>::rebind_alloc@191:28<wchar_t> rows=0 una
 keys  key=alias:BTraits<Alloc<wchar_t>>::rebind_alloc@191:28<wchar_t> place=unplaced reason=class-definition
 keys  key=alias:BTraits<Alloc<wchar_t>>::rebind_alloc@191:28<wchar_t> root[0]=Alloc<wchar_t>
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> rows=1 unaccounted=0
+keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> made=spec:95:93-95:97 type 'type' -> Cond<true, unsigned char, unsigned char>::type@14:61 spec=Outer<unsigned char>::m_t@95:60
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:Outer<unsigned char>::m_t@95:60<unsigned char> root[0]=typename Cond<true, unsigned char, unsigned char>::type
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> rows=1 unaccounted=0
+keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> made=spec:95:93-95:97 type 'type' -> Cond<true, unsigned long, unsigned long>::type@14:61 spec=Outer<unsigned long>::m_t@95:60
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> place=unplaced reason=class-definition
 keys  key=alias:Outer<unsigned long>::m_t@95:60<unsigned long> root[0]=typename Cond<true, unsigned long, unsigned long>::type
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> rows=1 unaccounted=1
+keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> made=spec:105:94-105:98 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterN<NoThrow>::m_t@105:28
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<NoThrow>::m_t@105:28<NoThrow> unaccounted-misses=1
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> rows=1 unaccounted=1
+keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> made=spec:105:94-105:98 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterN<Thrower>::m_t@105:28
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> place=unplaced reason=class-definition
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:OuterN<Thrower>::m_t@105:28<Thrower> unaccounted-misses=1
 keys  key=alias:id_t@41:26<unsigned char> rows=1 unaccounted=0
+keys  key=alias:id_t@41:26<unsigned char> made=spec:41:60-41:64 type 'type' -> Cond<true, unsigned char, unsigned char>::type@14:61 spec=id_t@41:26
 keys  key=alias:id_t@41:26<unsigned char> place=unplaced reason=class-definition
 keys  key=alias:id_t@41:26<unsigned char> root[0]=typename Cond<true, unsigned char, unsigned char>::type
 keys  key=alias:id_t@41:26<unsigned long> rows=1 unaccounted=0
+keys  key=alias:id_t@41:26<unsigned long> made=spec:41:60-41:64 type 'type' -> Cond<true, unsigned long, unsigned long>::type@14:61 spec=id_t@41:26
 keys  key=alias:id_t@41:26<unsigned long> place=unplaced reason=class-definition
 keys  key=alias:id_t@41:26<unsigned long> root[0]=typename Cond<true, unsigned long, unsigned long>::type
 keys  key=alias:nx_t@74:26<NoThrow> rows=1 unaccounted=1
+keys  key=alias:nx_t@74:26<NoThrow> made=spec:74:93-74:97 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=nx_t@74:26
 keys  key=alias:nx_t@74:26<NoThrow> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<NoThrow> root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<NoThrow> unaccounted-misses=1
 keys  key=alias:nx_t@74:26<Thrower> rows=1 unaccounted=1
+keys  key=alias:nx_t@74:26<Thrower> made=spec:74:93-74:97 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=nx_t@74:26
 keys  key=alias:nx_t@74:26<Thrower> place=unplaced reason=class-definition
 keys  key=alias:nx_t@74:26<Thrower> root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=alias:nx_t@74:26<Thrower> unaccounted-misses=1
@@ -966,24 +974,30 @@ keys  key=base-clause:UseStrB@204:27<wchar_t> rows=1 unaccounted=0
 keys  key=base-clause:UseStrB@204:27<wchar_t> place=unplaced reason=class-definition
 keys  key=base-clause:UseStrB@204:27<wchar_t> root[0]=Probe<wchar_t, StrB<wchar_t>::npos>
 keys  key=default:NestD@312:65<NoThrow>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<NoThrow>#1 made=spec:312:47-312:56 type 'size_type' -> TrD<NoThrow>::size_type@227:24 spec=NestD@312:65
 keys  key=default:NestD@312:65<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<NoThrow>#1 root[0]=typename TrD<NoThrow>::size_type
 keys  key=default:NestD@312:65<Thrower>#1 rows=1 unaccounted=0
+keys  key=default:NestD@312:65<Thrower>#1 made=spec:312:47-312:56 type 'size_type' -> TrD<Thrower>::size_type@227:24 spec=NestD@312:65
 keys  key=default:NestD@312:65<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:NestD@312:65<Thrower>#1 root[0]=typename TrD<Thrower>::size_type
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 made=spec:323:92-323:96 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=OuterD<NoThrow>::m_t@324:9
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<NoThrow>::m_t@324:9<NoThrow>#1 unaccounted-misses=1
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 made=spec:323:92-323:96 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=OuterD<Thrower>::m_t@324:9
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:OuterD<Thrower>::m_t@324:9<Thrower>#1 unaccounted-misses=1
 keys  key=default:PD@300:8<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:PD@300:8<NoThrow>#1 made=spec:299:90-299:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=PD@300:8
 keys  key=default:PD@300:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<NoThrow>#1 unaccounted-misses=1
 keys  key=default:PD@300:8<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:PD@300:8<Thrower>#1 made=spec:299:90-299:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=PD@300:8
 keys  key=default:PD@300:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:PD@300:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:PD@300:8<Thrower>#1 unaccounted-misses=1
@@ -1006,28 +1020,34 @@ keys  key=default:TrA@279:47<unsigned long>#1 rows=0 unaccounted=0
 keys  key=default:TrA@279:47<unsigned long>#1 place=unplaced reason=class-definition
 keys  key=default:TrA@279:47<unsigned long>#1 root[0]=Alloc<unsigned long>
 keys  key=default:TrAN@289:8<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:TrAN@289:8<NoThrow>#1 made=spec:288:104-288:108 type 'type' -> Cond<true, Alloc<unsigned char>, Alloc<unsigned long>>::type@14:61 spec=TrAN@289:8
 keys  key=default:TrAN@289:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<NoThrow>#1 unaccounted-misses=1
 keys  key=default:TrAN@289:8<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:TrAN@289:8<Thrower>#1 made=spec:288:104-288:108 type 'type' -> Cond<false, Alloc<unsigned char>, Alloc<unsigned long>>::type@15:66 spec=TrAN@289:8
 keys  key=default:TrAN@289:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrAN@289:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), Alloc<unsigned char>, Alloc<unsigned long>>::type
 keys  key=default:TrAN@289:8<Thrower>#1 unaccounted-misses=1
 keys  key=default:TrD@227:8<NoThrow>#1 rows=1 unaccounted=1
 keys  key=default:TrD@227:8<NoThrow>#1 place=subst:default:NestD@312:65<NoThrow>#1
+keys  key=default:TrD@227:8<NoThrow>#1 made=spec:226:90-226:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=TrD@227:8
 keys  key=default:TrD@227:8<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<NoThrow>#1 unaccounted-misses=1
 keys  key=default:TrD@227:8<Thrower>#1 rows=1 unaccounted=1
 keys  key=default:TrD@227:8<Thrower>#1 place=subst:default:NestD@312:65<Thrower>#1
+keys  key=default:TrD@227:8<Thrower>#1 made=spec:226:90-226:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=TrD@227:8
 keys  key=default:TrD@227:8<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:TrD@227:8<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:TrD@227:8<Thrower>#1 unaccounted-misses=1
 keys  key=default:dflt_t@261:7<NoThrow>#1 rows=1 unaccounted=1
+keys  key=default:dflt_t@261:7<NoThrow>#1 made=spec:260:90-260:94 type 'type' -> Cond<true, unsigned char, unsigned long>::type@14:61 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<NoThrow>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<NoThrow>#1 root[0]=typename Cond<noexcept(NoThrow()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<NoThrow>#1 unaccounted-misses=1
 keys  key=default:dflt_t@261:7<Thrower>#1 rows=1 unaccounted=1
+keys  key=default:dflt_t@261:7<Thrower>#1 made=spec:260:90-260:94 type 'type' -> Cond<false, unsigned char, unsigned long>::type@15:66 spec=dflt_t@261:7
 keys  key=default:dflt_t@261:7<Thrower>#1 place=unplaced reason=class-definition
 keys  key=default:dflt_t@261:7<Thrower>#1 root[0]=typename Cond<noexcept(Thrower()), unsigned char, unsigned long>::type
 keys  key=default:dflt_t@261:7<Thrower>#1 unaccounted-misses=1

@@ -7044,7 +7044,8 @@ impl WrittenRefs {
                 self.dump_keyed(r, v, &head, ast, keys, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, sm, keys, &names, &pos, &canon_decl, &mut out);
+        let made = self.made_by_lines(ast, sm, &canon, &pos, &canon_decl);
+        self.dump_key_blocks(ast, sm, keys, &names, (&pos, &made), &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
@@ -7066,6 +7067,7 @@ impl WrittenRefs {
     /// The text of token-less row `r` after `token-less  ` (§18.15.4):
     /// position, role, binding, holder, `spec=` and lookup fields. Returns
     /// the binding's and the specialization's spellings (sort keys).
+    #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
     fn write_token_less_row(
         &self,
         r: &TokenLessSelection,

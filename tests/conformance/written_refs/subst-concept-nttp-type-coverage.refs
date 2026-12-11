@@ -122,22 +122,37 @@ keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 fail=sema_typename_n
 keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 place=subst:sat:DefaultHole@42:27<n::A>
 keys  key=nttp-type:Class@30:50<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:Class@30:50<n::A>#1 place=subst:sat:ClassCheck@34:27<n::A>
+keys  key=nttp-type:Class@30:50<n::A>#1 made=spec:30:28-30:29 expr 'g' -> n::g@16:5 spec=Class@30:50 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+keys  key=nttp-type:Class@30:50<n::A>#1 made=spec:30:30-30:32 expr 'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=Class@30:50 adl-ns= routes=ord(::->mk@10:21)
+keys  key=nttp-type:Class@30:50<n::A>#1 made=tokenless:30:30  builtin-conversion -> (builtin) in=Class@30:50 spec=Class@30:50 how=builtin
 keys  key=nttp-type:Class@30:50<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:Fn@33:48<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:Fn@33:48<n::A>#1 place=spec:expr@35:44 in=FnCheck@35:27
 keys  key=nttp-type:Fn@33:48<n::A>#1 place=spec:expr@36:44 in=FnAgain@36:27
 keys  key=nttp-type:Fn@33:48<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 rows=2 unaccounted=0
+keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 made=spec:21:37-21:38 expr 'g' -> n::g@16:5 spec=detail::CT@22:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 made=spec:21:39-21:41 expr 'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::CT@22:9 adl-ns= routes=ord(::->mk@10:21)
+keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 made=tokenless:21:39  builtin-conversion -> (builtin) in=detail::CT@22:9 spec=detail::CT@22:9 how=builtin
 keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 place=unplaced reason=unswept:spec-replay
 keys  key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 rows=2 unaccounted=0
 keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 place=subst:sat:Full@26:27<n::A>
+keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 made=spec:21:37-21:38 expr 'g' -> n::g@16:5 spec=detail::CT@22:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 made=spec:21:39-21:41 expr 'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::CT@22:9 adl-ns= routes=ord(::->mk@10:21)
+keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 made=tokenless:21:39  builtin-conversion -> (builtin) in=detail::CT@22:9 spec=detail::CT@22:9 how=builtin
 keys  key=nttp-type:detail::CT@22:9<n::A, n::A>#2 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 rows=2 unaccounted=0
 keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 place=subst:sat:DefaultHole@42:27<n::A>
+keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 made=spec:39:28-39:29 expr 'g' -> n::g@16:5 spec=detail::DefaultBeforeHole@40:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 made=spec:39:30-39:32 expr 'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::DefaultBeforeHole@40:9 adl-ns= routes=ord(::->mk@10:21)
+keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 made=tokenless:39:30  builtin-conversion -> (builtin) in=detail::DefaultBeforeHole@40:9 spec=detail::DefaultBeforeHole@40:9 how=builtin
 keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 place=unplaced reason=unswept:spec-replay
 keys  key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=nttp-type:detail::Early@24:9<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:detail::Early@24:9<n::A>#1 made=spec:23:28-23:29 expr 'g' -> n::g@16:5 spec=detail::Early@24:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
+keys  key=nttp-type:detail::Early@24:9<n::A>#1 made=spec:23:30-23:32 expr 'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::Early@24:9 adl-ns= routes=ord(::->mk@10:21)
+keys  key=nttp-type:detail::Early@24:9<n::A>#1 made=tokenless:23:30  builtin-conversion -> (builtin) in=detail::Early@24:9 spec=detail::Early@24:9 how=builtin
 keys  key=nttp-type:detail::Early@24:9<n::A>#1 place=unplaced reason=unswept:spec-replay
 keys  key=nttp-type:detail::Early@24:9<n::A>#1 root[0]=decltype(g(mk<A>()))
 keys  key=sat:BeforeHole@28:27<n::A> rows=1 unaccounted=0
@@ -145,6 +160,9 @@ keys  key=sat:BeforeHole@28:27<n::A> place=written:concept@48:43
 keys  key=sat:BeforeHole@28:27<n::A> root[0]=true
 keys  key=sat:ClassCheck@34:27<n::A> rows=2 unaccounted=1
 keys  key=sat:ClassCheck@34:27<n::A> place=written:concept@49:15
+keys  key=sat:ClassCheck@34:27<n::A> made=spec:34:53-34:58 expr 'width' -> Class<n::A, 0>::width@31:31 spec=ClassCheck@34:27
+keys  key=sat:ClassCheck@34:27<n::A> made=spec:34:59-34:61 operator '==' -> (builtin) spec=ClassCheck@34:27 how=builtin routes=none
+keys  key=sat:ClassCheck@34:27<n::A> made=tokenless:34:53  builtin-conversion -> (builtin) in=ClassCheck@34:27 spec=ClassCheck@34:27 how=builtin
 keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
 keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
 keys  key=sat:DefaultHole@42:27<n::A> rows=0 unaccounted=0
@@ -153,10 +171,12 @@ keys  key=sat:DefaultHole@42:27<n::A> place=written:concept@48:63
 keys  key=sat:DefaultHole@42:27<n::A> root[0]=true
 keys  key=sat:FnAgain@36:27<n::A> rows=1 unaccounted=1
 keys  key=sat:FnAgain@36:27<n::A> place=written:concept@49:52
+keys  key=sat:FnAgain@36:27<n::A> made=spec:36:44-36:46 expr 'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnAgain@36:27 adl-ns= routes=ord(::->Fn@33:48)
 keys  key=sat:FnAgain@36:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnAgain@36:27<n::A> unaccounted-misses=1
 keys  key=sat:FnCheck@35:27<n::A> rows=1 unaccounted=1
 keys  key=sat:FnCheck@35:27<n::A> place=written:concept@49:35
+keys  key=sat:FnCheck@35:27<n::A> made=spec:35:44-35:46 expr 'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnCheck@35:27 adl-ns= routes=ord(::->Fn@33:48)
 keys  key=sat:FnCheck@35:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)
 keys  key=sat:FnCheck@35:27<n::A> unaccounted-misses=1
 keys  key=sat:Full@26:27<n::A> rows=0 unaccounted=0

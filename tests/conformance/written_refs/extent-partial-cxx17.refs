@@ -130,17 +130,21 @@
 48:56-48:61  expr  'value' -> IC<bool, false>::value@9:56 q=48:40 in=static_assert@48:1
 keys  key=alias:AliasTag1@34:26<int> rows=1 unaccounted=0
 keys  key=alias:AliasTag1@34:26<int> place=written:nns@45:15
+keys  key=alias:AliasTag1@34:26<int> made=spec:34:56-34:59 type 'tag' -> Prov<int>::tag@21:9 spec=AliasTag1@34:26
 keys  key=alias:AliasTag1@34:26<int> root[0]=typename Prov<int>::tag
 keys  key=alias:AliasTag1@34:26<long> rows=1 unaccounted=0
 keys  key=alias:AliasTag1@34:26<long> delegation=partial:Prov@19:8<long, void>
 keys  key=alias:AliasTag1@34:26<long> place=written:nns@45:41
+keys  key=alias:AliasTag1@34:26<long> made=spec:34:56-34:59 type 'tag' -> Prov<long>::tag@16:9 spec=AliasTag1@34:26
 keys  key=alias:AliasTag1@34:26<long> root[0]=typename Prov<long>::tag
 keys  key=alias:AliasTag2@35:26<int> rows=1 unaccounted=0
 keys  key=alias:AliasTag2@35:26<int> place=written:nns@46:15
+keys  key=alias:AliasTag2@35:26<int> made=spec:35:56-35:59 type 'tag' -> Prov<int>::tag@21:9 spec=AliasTag2@35:26
 keys  key=alias:AliasTag2@35:26<int> root[0]=typename Prov<int>::tag
 keys  key=alias:AliasTag2@35:26<long> rows=1 unaccounted=0
 keys  key=alias:AliasTag2@35:26<long> delegation=partial:Prov@19:8<long, void>
 keys  key=alias:AliasTag2@35:26<long> place=written:nns@46:41
+keys  key=alias:AliasTag2@35:26<long> made=spec:35:56-35:59 type 'tag' -> Prov<long>::tag@16:9 spec=AliasTag2@35:26
 keys  key=alias:AliasTag2@35:26<long> root[0]=typename Prov<long>::tag
 keys  key=base-clause:BaseTag1@36:27<int> rows=1 unaccounted=1
 keys  key=base-clause:BaseTag1@36:27<int> place=unplaced reason=class-definition
@@ -162,38 +166,50 @@ keys  key=base-clause:BaseTag2@37:27<long> root[0]=Prov<long>::tag
 keys  key=base-clause:BaseTag2@37:27<long> unaccounted-misses=1
 keys  key=default:Def1@26:48<int>#1 rows=1 unaccounted=1
 keys  key=default:Def1@26:48<int>#1 place=written:nns@41:15
+keys  key=default:Def1@26:48<int>#1 made=spec:26:38-26:39 expr 'v' -> Prov<int>::v@20:25 spec=Def1@26:48
 keys  key=default:Def1@26:48<int>#1 root[0]=true
 keys  key=default:Def1@26:48<int>#1 unaccounted-misses=1
 keys  key=default:Def1@26:48<long>#1 rows=1 unaccounted=1
 keys  key=default:Def1@26:48<long>#1 delegation=partial:Prov@19:8<long, void>
 keys  key=default:Def1@26:48<long>#1 place=written:nns@41:36
+keys  key=default:Def1@26:48<long>#1 made=spec:26:38-26:39 expr 'v' -> Prov<long>::v@15:25 spec=Def1@26:48
 keys  key=default:Def1@26:48<long>#1 root[0]=false
 keys  key=default:Def1@26:48<long>#1 unaccounted-misses=1
 keys  key=default:Def2@27:48<int>#1 rows=1 unaccounted=1
 keys  key=default:Def2@27:48<int>#1 place=written:nns@42:15
+keys  key=default:Def2@27:48<int>#1 made=spec:27:38-27:39 expr 'v' -> Prov<int>::v@20:25 spec=Def2@27:48
 keys  key=default:Def2@27:48<int>#1 root[0]=true
 keys  key=default:Def2@27:48<int>#1 unaccounted-misses=1
 keys  key=default:Def2@27:48<long>#1 rows=1 unaccounted=1
 keys  key=default:Def2@27:48<long>#1 delegation=partial:Prov@19:8<long, void>
 keys  key=default:Def2@27:48<long>#1 place=written:nns@42:36
+keys  key=default:Def2@27:48<long>#1 made=spec:27:38-27:39 expr 'v' -> Prov<long>::v@15:25 spec=Def2@27:48
 keys  key=default:Def2@27:48<long>#1 root[0]=false
 keys  key=default:Def2@27:48<long>#1 unaccounted-misses=1
 keys  key=default:DefTypedef1@28:57<int>#1 rows=2 unaccounted=1
 keys  key=default:DefTypedef1@28:57<int>#1 place=written:nns@43:15
+keys  key=default:DefTypedef1@28:57<int>#1 made=spec:28:38-28:41 nns 'tag' -> Prov<int>::tag@21:9 spec=DefTypedef1@28:57
+keys  key=default:DefTypedef1@28:57<int>#1 made=spec:28:43-28:48 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef1@28:57
 keys  key=default:DefTypedef1@28:57<int>#1 root[0]=true
 keys  key=default:DefTypedef1@28:57<int>#1 unaccounted-misses=1
 keys  key=default:DefTypedef1@28:57<long>#1 rows=2 unaccounted=1
 keys  key=default:DefTypedef1@28:57<long>#1 delegation=partial:Prov@19:8<long, void>
 keys  key=default:DefTypedef1@28:57<long>#1 place=written:nns@43:43
+keys  key=default:DefTypedef1@28:57<long>#1 made=spec:28:38-28:41 nns 'tag' -> Prov<long>::tag@16:9 spec=DefTypedef1@28:57
+keys  key=default:DefTypedef1@28:57<long>#1 made=spec:28:43-28:48 expr 'value' -> IC<bool, false>::value@9:56 spec=DefTypedef1@28:57
 keys  key=default:DefTypedef1@28:57<long>#1 root[0]=false
 keys  key=default:DefTypedef1@28:57<long>#1 unaccounted-misses=1
 keys  key=default:DefTypedef2@31:57<int>#1 rows=2 unaccounted=1
 keys  key=default:DefTypedef2@31:57<int>#1 place=written:nns@44:15
+keys  key=default:DefTypedef2@31:57<int>#1 made=spec:31:38-31:41 nns 'tag' -> Prov<int>::tag@21:9 spec=DefTypedef2@31:57
+keys  key=default:DefTypedef2@31:57<int>#1 made=spec:31:43-31:48 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef2@31:57
 keys  key=default:DefTypedef2@31:57<int>#1 root[0]=true
 keys  key=default:DefTypedef2@31:57<int>#1 unaccounted-misses=1
 keys  key=default:DefTypedef2@31:57<long>#1 rows=2 unaccounted=1
 keys  key=default:DefTypedef2@31:57<long>#1 delegation=partial:Prov@19:8<long, void>
 keys  key=default:DefTypedef2@31:57<long>#1 place=written:nns@44:43
+keys  key=default:DefTypedef2@31:57<long>#1 made=spec:31:38-31:41 nns 'tag' -> Prov<long>::tag@16:9 spec=DefTypedef2@31:57
+keys  key=default:DefTypedef2@31:57<long>#1 made=spec:31:43-31:48 expr 'value' -> IC<bool, false>::value@9:56 spec=DefTypedef2@31:57
 keys  key=default:DefTypedef2@31:57<long>#1 root[0]=false
 keys  key=default:DefTypedef2@31:57<long>#1 unaccounted-misses=1
 keys  key=partial:EI@12:27<true, void> rows=0 unaccounted=0

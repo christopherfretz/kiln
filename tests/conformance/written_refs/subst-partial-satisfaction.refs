@@ -66,11 +66,17 @@ keys  key=sat:Bridge@15:36<n2::B, (no value)> root[0]=false
 keys  key=sat:CP2@14:9<n1::A, (no value)> rows=2 unaccounted=0
 keys  key=sat:CP2@14:9<n1::A, (no value)> place=subst:sat:Bridge@15:36<n1::A, (no value)>
 keys  key=sat:CP2@14:9<n1::A, (no value)> place=subst:sat:Select@23:8@23:8<n1::A>
+keys  key=sat:CP2@14:9<n1::A, (no value)> made=spec:14:22-14:23 expr 'f' -> n1::f@10:40 spec=CP2@14:9 how=adl adl-ns=n1@10:11,:: adl-cls=n1::A@10:23,Base@8:8 adl-bring=n1@10:11<-n1::A@10:23;::<-Base@8:8 routes=adl-ns(n1@10:11->n1::f@10:40)
+keys  key=sat:CP2@14:9<n1::A, (no value)> made=spec:14:24-14:26 expr 'mk' -> mk<n1::A>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)
+keys  key=sat:CP2@14:9<n1::A, (no value)> made=tokenless:14:24  builtin-conversion -> (builtin) in=CP2@14:9 spec=CP2@14:9 how=builtin
 keys  key=sat:CP2@14:9<n1::A, (no value)> root[0]=sizeof (f(mk<n1::A>())) == sizeof(int)
 keys  key=sat:CP2@14:9<n1::A, (no value)> root[1]=-
 keys  key=sat:CP2@14:9<n2::B, (no value)> rows=2 unaccounted=0 unsatisfied
 keys  key=sat:CP2@14:9<n2::B, (no value)> place=subst:sat:Bridge@15:36<n2::B, (no value)>
 keys  key=sat:CP2@14:9<n2::B, (no value)> place=subst:sat:Select@23:8@23:8<n2::B>
+keys  key=sat:CP2@14:9<n2::B, (no value)> made=spec:14:22-14:23 expr 'f' -> n2::f@11:41 spec=CP2@14:9 how=adl adl-ns=n2@11:11,:: adl-cls=n2::B@11:23,Base@8:8 adl-bring=n2@11:11<-n2::B@11:23;::<-Base@8:8 routes=adl-ns(n2@11:11->n2::f@11:41)
+keys  key=sat:CP2@14:9<n2::B, (no value)> made=spec:14:24-14:26 expr 'mk' -> mk<n2::B>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)
+keys  key=sat:CP2@14:9<n2::B, (no value)> made=tokenless:14:24  builtin-conversion -> (builtin) in=CP2@14:9 spec=CP2@14:9 how=builtin
 keys  key=sat:CP2@14:9<n2::B, (no value)> root[0]=sizeof (f(mk<n2::B>())) == sizeof(int)
 keys  key=sat:CP2@14:9<n2::B, (no value)> root[1]=failed
 keys  key=sat:Mapped@16:27<n1::A> rows=1 unaccounted=0

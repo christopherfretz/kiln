@@ -30,6 +30,9 @@ pub(crate) struct MadeBy {
     pub(crate) keys: Vec<SubstKeyId>,
 }
 
+/// A snapshot's made-by section: `specs()` rows, then token-less rows.
+pub(super) type MadeBySection = (Vec<(SpecRefId, MadeBy)>, Vec<(TokenLessId, MadeBy)>);
+
 impl MadeBy {
     fn add(&mut self, key: SubstKeyId) {
         if let Err(i) = self.keys.binary_search(&key) {
@@ -345,7 +348,7 @@ impl WrittenRefs {
     pub(super) fn made_by_section(
         &self,
         tl_remap: &dyn Fn(TokenLessId) -> Option<TokenLessId>,
-    ) -> (Vec<(SpecRefId, MadeBy)>, Vec<(TokenLessId, MadeBy)>) {
+    ) -> MadeBySection {
         let mut specs: Vec<(SpecRefId, MadeBy)> = self
             .spec_made_by_rows()
             .map(|(row, _, _)| (row, self.subst.spec_made_by[&row].clone()))
@@ -386,7 +389,7 @@ impl WrittenRefs {
                 && m.keys.iter().all(|k| k.index() < nkeys)
         };
         for (row, m) in specs {
-            if !ok(m) || !self.specs.get(row.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0) {
+            if !ok(m) || self.specs.get(row.index()).is_none_or(|r| r.flags & SPEC_DEAD != 0) {
                 return Err("bad made-by row");
             }
             self.subst.spec_made_by.insert(*row, m.clone());
@@ -678,10 +681,11 @@ mod tests {
         // k6 under k7, which has no place but a reason.
         link(&mut t, SelectionPlace::Subst(k[7]), k[6]);
         t.note_place_incomplete(k[7], PlaceIncomplete::ParentOmitted);
-        use NestedPlaceEnd::{Construct, Cycle, Dead, Reason};
+        let (construct, cycle) = (Some(NestedPlaceEnd::Construct), Some(NestedPlaceEnd::Cycle));
+        let (dead, reason) = (Some(NestedPlaceEnd::Dead), Some(NestedPlaceEnd::Reason));
         assert_eq!(
             t.nested_place_ends(),
-            [None, Some(Construct), Some(Cycle), Some(Cycle), Some(Dead), None, Some(Reason), None]
+            [None, construct, cycle, cycle, dead, None, reason, None]
         );
         assert_eq!(t.subst_place_incomplete(k[7]), Some(PlaceIncomplete::ParentOmitted));
         assert_eq!(PlaceIncomplete::ParentOmitted.reason_spelling(), Some("parent-omitted"));
@@ -694,14 +698,14 @@ mod tests {
     fn made_by_section_round_trips_and_rejects_bad_sections() {
         let mut t = table();
         let e = dep_entry(&mut t);
-        let a = t.push_spec(spec_row(e, 7));
-        let b = t.push_spec(spec_row(e, 8));
+        let alias_row = t.push_spec(spec_row(e, 7));
+        let nttp_row = t.push_spec(spec_row(e, 8));
         let k1 = key(&mut t, 1);
         let k2 = key(&mut t, 2);
-        t.note_template_keyed_spec(a, SpecUnkeyedKind::Alias);
-        t.note_template_keyed_spec(b, SpecUnkeyedKind::NttpType);
-        t.link_spec_made_by(a, k2);
-        t.link_spec_made_by(a, k1);
+        t.note_template_keyed_spec(alias_row, SpecUnkeyedKind::Alias);
+        t.note_template_keyed_spec(nttp_row, SpecUnkeyedKind::NttpType);
+        t.link_spec_made_by(alias_row, k2);
+        t.link_spec_made_by(alias_row, k1);
         let (specs, tl) = t.made_by_section(&|id| Some(id));
         assert_eq!(specs.len(), 2);
         assert!(specs[0].0 < specs[1].0);
@@ -715,8 +719,8 @@ mod tests {
         };
         let mut back = fresh(&t);
         assert_eq!(back.restore_made_by(&specs, &tl), Ok(()));
-        assert_eq!(back.subst_spec_made_by(a), &[k1, k2]);
-        assert_eq!(back.spec_template_keyed(b), Some(SpecUnkeyedKind::NttpType.bit()));
+        assert_eq!(back.subst_spec_made_by(alias_row), &[k1, k2]);
+        assert_eq!(back.spec_template_keyed(nttp_row), Some(SpecUnkeyedKind::NttpType.bit()));
 
         let bad = |why: &str, specs: Vec<(SpecRefId, MadeBy)>| {
             assert!(fresh(&t).restore_made_by(&specs, &[]).is_err(), "{why}");

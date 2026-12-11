@@ -31,6 +31,8 @@
 keys  key=alias:diff_t@29:26<char *> rows=2 unaccounted=0
 keys  key=alias:diff_t@29:26<char *> delegation=partial:impl@26:8<char *, inc<char *>>
 keys  key=alias:diff_t@29:26<char *> place=written:template@30:11
+keys  key=alias:diff_t@29:26<char *> made=spec:29:61-29:65 nns 'type' -> impl<char *, inc<char *>>::type@23:49 spec=diff_t@29:26
+keys  key=alias:diff_t@29:26<char *> made=spec:29:67-29:71 type 'diff' -> traits<char *>::diff@18:9 spec=diff_t@29:26
 keys  key=alias:diff_t@29:26<char *> root[0]=typename impl<char *, inc<char *>>::type::diff
 keys  key=partial:impl@26:8<char *, inc<char *>> rows=0 unaccounted=0 failed
 keys  key=partial:impl@26:8<char *, inc<char *>> fail=constraint

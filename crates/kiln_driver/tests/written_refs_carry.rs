@@ -629,6 +629,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             if !on.lines().any(|l| {
                 keyed_row_covers_miss(off, on, l, at, owner)
                     || keyed_partial_accounts_for_miss(l, at, owner)
+                    || nested_key_covers_miss(on, l, at, owner)
             }) {
                 return Err(format!(
                     "miss disappeared without a matching keyed row or miss account: {line}"
@@ -739,6 +740,52 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
                 .collect();
             pattern == name
         })
+}
+
+/// A concrete keyed row at `at` whose key is a nested attempt (spec/ast.md
+/// §18.14.12, WP-5087): its `place=subst:` chain reaches a failed or
+/// rejected deduction of the miss's owner, which keys off discarded with
+/// the miss.
+fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool {
+    if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
+        return false;
+    }
+    let Some((row, key)) = line.split_once(" key=") else { return false };
+    if row.split_once(" -> ").is_none_or(|(_, t)| t == "(dependent)" || t == "(unresolved)") {
+        return false;
+    }
+    let Some((name, _)) = owner.rsplit_once('@') else { return false };
+    let deduce = format!("deduce:{name}(");
+    let parents = |child: &str| -> Vec<&str> {
+        dump.lines()
+            .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
+            .filter(|&(h, _)| h == child)
+            .map(|(_, p)| p)
+            .collect()
+    };
+    let headers: Vec<&str> = dump
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
+        .map(|(h, _)| h)
+        .filter(|h| key == *h || key.strip_prefix(h).is_some_and(|t| t.starts_with(' ')))
+        .collect();
+    let mut todo = headers;
+    let mut seen = HashSet::new();
+    while let Some(h) = todo.pop() {
+        if !seen.insert(h) {
+            continue;
+        }
+        if h.starts_with(&deduce) {
+            let summary = format!("keys  key={h} rows=");
+            if dump.lines().any(|l| {
+                l.starts_with(&summary) && (l.ends_with(" failed") || l.ends_with(" rejected"))
+            }) {
+                return true;
+            }
+        }
+        todo.extend(parents(h));
+    }
+    false
 }
 
 /// The qualifier position of the keys-off still-dependent carry row at `at`
@@ -13790,8 +13837,31 @@ void wb(wopt &r, const char *v) { r = v; }
     reason = "tests order matrix, PCH and BMI carry across compat 19/22"
 )]
 fn inst_miss_links_carry_through_pch_and_bmi() {
+    // The made-by lines (WP-5087) name the prefix's declarations by file
+    // and position, which differ between the header and the module unit:
+    // they are compared by `consumer_made` without those positions.
     fn consumer_keys(s: &str) -> Vec<&str> {
-        s.lines().filter(|l| l.starts_with("keys  key=alias:Consumer")).collect()
+        s.lines()
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && !l.contains(" made="))
+            .collect()
+    }
+    fn consumer_made(s: &str, files: [&str; 2]) -> Vec<String> {
+        s.lines()
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && l.contains(" made="))
+            .map(|l| {
+                let mut l = l.to_owned();
+                for f in files {
+                    let at = format!("@{f}:");
+                    while let Some(i) = l.find(&at) {
+                        let tail = &l[i + at.len()..];
+                        let n = tail.find(|c: char| !c.is_ascii_digit() && c != ':');
+                        let end = i + at.len() + n.unwrap_or(tail.len());
+                        l.replace_range(i..end, "@prefix");
+                    }
+                }
+                l
+            })
+            .collect()
     }
     let dir = scratch("wp4999-inst-miss-carry");
     let prelude = "\
@@ -13927,6 +13997,10 @@ Consumer<Tag> x2 = 0;
             let bk = consumer_keys(&bmi.stdout);
             assert_eq!(tk, pk, "compat={compat} prefix={label}: text vs pch Consumer keys");
             assert_eq!(tk, bk, "compat={compat} prefix={label}: text vs bmi Consumer keys");
+            let files = [hdr_name.as_str(), cppm_name.as_str()];
+            let tm = consumer_made(&text.stdout, files);
+            assert_eq!(tm, consumer_made(&pch.stdout, files), "{label}: text vs pch made-by");
+            assert_eq!(tm, consumer_made(&bmi.stdout, files), "{label}: text vs bmi made-by");
             assert!(
                 tk.iter().any(|l| l.contains("unaccounted=2")),
                 "compat={compat} prefix={label}: expected unaccounted=2\n{tk:#?}"

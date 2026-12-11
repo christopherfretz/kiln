@@ -84,14 +84,18 @@
 40:25-40:30  expr  'value' -> IC<unsigned int, 4>::value@11:56 q=40:15 in=static_assert@40:1
 keys  key=alias:A@17:26<char> rows=0 unaccounted=1
 keys  key=alias:A@17:26<char> place=written:nns@26:37
+keys  key=alias:A@17:26<char> made=tokenless:17:43  builtin-conversion -> (builtin) in=A@17:26 spec=A@17:26 how=builtin
 keys  key=alias:A@17:26<char> root[0]=IC<unsigned int, alignof(S<char> &&)>
 keys  key=alias:A@17:26<char> unaccounted-misses=1
 keys  key=alias:A@17:26<int> rows=0 unaccounted=1
 keys  key=alias:A@17:26<int> place=written:nns@26:15
+keys  key=alias:A@17:26<int> made=tokenless:17:43  builtin-conversion -> (builtin) in=A@17:26 spec=A@17:26 how=builtin
 keys  key=alias:A@17:26<int> root[0]=IC<unsigned int, alignof(S<int> &&)>
 keys  key=alias:A@17:26<int> unaccounted-misses=1
 keys  key=alias:KA@38:26<int> rows=1 unaccounted=0
 keys  key=alias:KA@38:26<int> place=written:nns@39:37
+keys  key=alias:KA@38:26<int> made=spec:38:68-38:72 type 'type' -> Id<int>::type@13:38 spec=KA@38:26
+keys  key=alias:KA@38:26<int> made=tokenless:38:44  builtin-conversion -> (builtin) in=KA@38:26 spec=KA@38:26 how=builtin
 keys  key=alias:KA@38:26<int> root[0]=IC<unsigned int, alignof(typename Id<int>::type &&)>
 keys  key=default:D@16:56<char>#1 rows=0 unaccounted=1
 keys  key=default:D@16:56<char>#1 place=written:nns@25:38
@@ -107,6 +111,7 @@ keys  key=default:D@16:56<type-parameter-0-0>#1 place=written:base@24:37
 keys  key=default:D@16:56<type-parameter-0-0>#1 root[0]=sizeof(S<T> &)
 keys  key=default:K@37:72<int>#1 rows=1 unaccounted=0
 keys  key=default:K@37:72<int>#1 place=written:nns@39:15
+keys  key=default:K@37:72<int>#1 made=spec:37:56-37:60 type 'type' -> Id<int>::type@13:38 spec=K@37:72
 keys  key=default:K@37:72<int>#1 root[0]=4
 keys  key=default:V@33:51<S<char> &>#1 rows=0 unaccounted=1
 keys  key=default:V@33:51<S<char> &>#1 place=written:nns@34:43
@@ -121,10 +126,12 @@ keys  key=default:V@33:51<int &>#1 place=written:nns@40:15
 keys  key=default:V@33:51<int &>#1 root[0]=4
 keys  key=nttp-type:N@18:64<char>#1 rows=0 unaccounted=1
 keys  key=nttp-type:N@18:64<char>#1 place=written:nns@27:38
+keys  key=nttp-type:N@18:64<char>#1 made=tokenless:18:33  builtin-conversion -> (builtin) in=N@18:64 spec=N@18:64 how=builtin
 keys  key=nttp-type:N@18:64<char>#1 root[0]=IC<unsigned int, sizeof(S<char> &)>
 keys  key=nttp-type:N@18:64<char>#1 unaccounted-misses=1
 keys  key=nttp-type:N@18:64<int>#1 rows=0 unaccounted=1
 keys  key=nttp-type:N@18:64<int>#1 place=written:nns@27:15
+keys  key=nttp-type:N@18:64<int>#1 made=tokenless:18:33  builtin-conversion -> (builtin) in=N@18:64 spec=N@18:64 how=builtin
 keys  key=nttp-type:N@18:64<int>#1 root[0]=IC<unsigned int, sizeof(S<int> &)>
 keys  key=nttp-type:N@18:64<int>#1 unaccounted-misses=1
 keys  key=partial:P@22:27<char, void> rows=1 unaccounted=1 failed

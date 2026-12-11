@@ -2545,6 +2545,38 @@ fn llvm_support_cost_main(mut args: impl Iterator<Item = String>) -> ExitCode {
 mod tests {
     use super::*;
 
+    /// WP-5087: the nested-place and operand-row lines sum per file, round
+    /// trip, and a cycle, a dead chain end or an unattributed row fails
+    /// every run.
+    #[test]
+    fn census_nested_place_and_operand_rows() {
+        let raw = "\
+census-nested-place construct=4 reason=1 cycle=0 dead=0
+census-operand-rows made=2 unkeyed=1 unattributed=0
+census-nested-place construct=1 reason=0 cycle=0 dead=0
+";
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest(raw);
+        assert_eq!(rep.nested_place, [5, 1, 0, 0]);
+        assert_eq!(rep.operand_rows, [2, 1, 0]);
+        let text = rep.format_text();
+        assert!(text.contains("nested-place: construct=5 reason=1 cycle=0 dead=0\n"), "{text}");
+        assert!(text.contains("operand-rows: made=2 unkeyed=1 unattributed=0\n"), "{text}");
+        let back = CensusReport::parse_text(&text).expect("parse");
+        assert_eq!(back, rep);
+        assert!(back.check_regressions(&rep, "test").is_empty());
+        assert!(unattributed_nested_errs("test", &rep).is_empty());
+        let mut bad = rep.clone();
+        bad.nested_place[2] = 1;
+        bad.nested_place[3] = 2;
+        bad.operand_rows[2] = 3;
+        let errs = unattributed_nested_errs("test", &bad);
+        assert_eq!(errs.len(), 3, "{errs:?}");
+        assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
+        assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
+        assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
+    }
+
     #[test]
     fn census_ingest_format_parse_and_regression_check() {
         let raw = "\
@@ -2569,9 +2601,6 @@ census-inert-key-commits 2
 census-dependent-no-account-commits 1
 census-failed-run-no-remark 3
 census-shadow-repeat-mismatches 1
-census-nested-place construct=4 reason=1 cycle=0 dead=0
-census-operand-rows made=2 unkeyed=1 unattributed=0
-census-nested-place construct=1 reason=0 cycle=0 dead=0
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
@@ -2615,25 +2644,10 @@ census-nested-place construct=1 reason=0 cycle=0 dead=0
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);
         assert_eq!(rep.kinds["deduce"].rejected, 1);
         assert_eq!(rep.kinds["deduce"].diverged, 1);
-        assert_eq!(rep.nested_place, [5, 1, 0, 0]);
-        assert_eq!(rep.operand_rows, [2, 1, 0]);
         let text = rep.format_text();
-        assert!(text.contains("nested-place: construct=5 reason=1 cycle=0 dead=0\n"), "{text}");
-        assert!(text.contains("operand-rows: made=2 unkeyed=1 unattributed=0\n"), "{text}");
         let back = CensusReport::parse_text(&text).expect("parse");
         assert_eq!(back, rep);
         assert!(back.check_regressions(&rep, "test").is_empty());
-        assert!(unattributed_nested_errs("test", &rep).is_empty());
-        // WP-5087: a cycle, a dead chain end or an unattributed row fails every run.
-        let mut bad = rep.clone();
-        bad.nested_place[2] = 1;
-        bad.nested_place[3] = 2;
-        bad.operand_rows[2] = 3;
-        let errs = unattributed_nested_errs("test", &bad);
-        assert_eq!(errs.len(), 3, "{errs:?}");
-        assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
-        assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
-        assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
 
         let mut worse = rep.clone();
         worse.kinds.get_mut("partial").unwrap().reason_silent += 1;

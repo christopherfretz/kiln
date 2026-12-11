@@ -16,13 +16,17 @@
 20:16-20:23  template  'TypeKey' -> TypeKey@16:71 in=Second@20:7
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 place=written:template@17:11
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 made=spec:16:58-16:62 type 'type' -> Fixed::type@15:22 spec=TypeKey@16:71
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_a), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 place=written:template@18:11
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 made=spec:16:58-16:62 type 'type' -> Fixed::type@15:22 spec=TypeKey@16:71
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_b), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 place=written:template@19:15
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 made=spec:16:58-16:62 type 'type' -> Fixed::type@15:22 spec=TypeKey@16:71
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_first), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 place=written:template@20:16
+keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 made=spec:16:58-16:62 type 'type' -> Fixed::type@15:22 spec=TypeKey@16:71
 keys  key=default:TypeKey@16:71<(unnamed enum named by from_second), Fixed>#2 root[0]=typename Fixed::type

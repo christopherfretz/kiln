@@ -8,8 +8,8 @@ use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
-    SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SubstDelegation, SubstKind,
-    SubstOutcome, WrittenRefs,
+    SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SubstDelegation, SubstKeyId,
+    SubstKind, SubstOutcome, WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
@@ -194,6 +194,19 @@ impl Sema<'_, '_> {
         owner: DeclId,
         args: Option<ArgListId>,
     ) -> bool {
+        self.replay_alias_written_memo_for(facts, owner, args, None)
+    }
+
+    /// [`Self::replay_alias_written_memo_with_args`] for a cache hit of the
+    /// committed key `maker`: each replayed made-by row gains `maker`
+    /// (§18.14.12), as a recording run of it would link it.
+    pub(crate) fn replay_alias_written_memo_for(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+        maker: Option<SubstKeyId>,
+    ) -> bool {
         if !self.records_written_refs() {
             return false;
         }
@@ -212,10 +225,13 @@ impl Sema<'_, '_> {
                     if let Some(search) = search {
                         self.ast.written_refs.set_spec_search(id, search);
                     }
-                    // A replayed made-by row gains the replaying key as a
-                    // maker (§18.14.12).
+                    // A replayed made-by row gains the cache hit's key, else
+                    // the replaying scope's, as a maker (§18.14.12).
                     if let Some(kind) = self.ast.written_refs.spec_template_kind(id) {
-                        self.note_key_scope_twin(None, id, kind);
+                        match maker {
+                            Some(key) => self.ast.written_refs.link_spec_made_by(id, key),
+                            None => self.note_key_scope_twin(None, id, kind),
+                        }
                     }
                     self.capture_written_memo(natural, Event::Row(id));
                 }

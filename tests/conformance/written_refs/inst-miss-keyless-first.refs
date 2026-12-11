@@ -72,6 +72,8 @@ keys  key=alias:Consumer@36:25<Tag> delegation=deduce:edge_fn(int) -> typename e
 keys  key=alias:Consumer@36:25<Tag> delegation=deduce:edge2_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok2, char>::type template<type-parameter-0-0><Tag>#signature/e1
 keys  key=alias:Consumer@36:25<Tag> place=written:template@37:1
 keys  key=alias:Consumer@36:25<Tag> place=written:template@38:1
+keys  key=alias:Consumer@36:25<Tag> made=spec:36:59-36:63 expr 'kval' -> K<Tag>::kval@31:25 spec=Consumer@36:25
+keys  key=alias:Consumer@36:25<Tag> made=spec:36:66-36:70 type 'type' -> BoolBox<false>::type@34:41 spec=Consumer@36:25
 keys  key=alias:Consumer@36:25<Tag> root[0]=typename BoolBox<K<Tag>::kval>::type
 keys  key=alias:Consumer@36:25<Tag> unaccounted-misses=2
 keys  key=deduce:edge2_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok2, char>::type template<type-parameter-0-0><Tag>#signature/e1 rows=1 unaccounted=0 failed

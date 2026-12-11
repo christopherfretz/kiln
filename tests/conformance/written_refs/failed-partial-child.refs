@@ -30,4 +30,5 @@ keys  key=partial:S@17:26<X, void> root[1]=failed
 keys  key=sat:Selects@19:27<X> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:Selects@19:27<X> delegation=partial:S@17:26<X, void>
 keys  key=sat:Selects@19:27<X> place=written:concept@23:16
+keys  key=sat:Selects@19:27<X> made=spec:19:43-19:51 expr 'selected' -> S<X>::selected@16:66 spec=Selects@19:27
 keys  key=sat:Selects@19:27<X> root[0]=S<X>::selected

@@ -246,6 +246,7 @@ keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>
 keys  key=alias:MemberTmpl<int>::A@107:52<(void (*)(int, double))&m<int, double>(type-parameter-0-0, type-parameter-0-1) -> void template<type-parameter-0-0, type-parameter-0-1>> root[0]=C<&m>
 keys  key=default:CD_dep_expr@51:59<int>#1 rows=1 unaccounted=0
 keys  key=default:CD_dep_expr@51:59<int>#1 place=written:template@90:3
+keys  key=default:CD_dep_expr@51:59<int>#1 made=spec:51:46-51:47 expr 'm' -> m<int, double>@13:40 found=m@13:40 spec=CD_dep_expr@51:59 routes=ord(::->m@13:40)
 keys  key=default:CD_dep_expr@51:59<int>#1 root[0]=&m
 keys  key=default:Vary@44:48<int>#1 rows=1 unaccounted=0 failed
 keys  key=default:Vary@44:48<int>#1 fail=sema_cce_not_implicitly_convertible

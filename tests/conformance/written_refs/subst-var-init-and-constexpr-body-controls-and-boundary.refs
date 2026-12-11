@@ -252,12 +252,18 @@
 189:16-189:34  nns  'UseBoundaryTypedef' -> UseBoundaryTypedef@187:8 in=static_assert@189:1
 189:42-189:47  expr  'value' -> IC<bool, false>::value@13:22 q=189:16 in=static_assert@189:1
 keys  key=alias:decay_t@65:7<char *const &> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<char *const &> made=spec:65:60-65:64 type 'type' -> remove_ref<char *const &>::type@54:9 spec=decay_t@65:7
+keys  key=alias:decay_t@65:7<char *const &> made=spec:65:67-65:71 type 'type' -> remove_cv<char *const>::type@62:9 spec=decay_t@65:7
 keys  key=alias:decay_t@65:7<char *const &> place=unplaced reason=class-definition
 keys  key=alias:decay_t@65:7<char *const &> root[0]=typename remove_cv<remove_ref<char *const &>::type>::type
 keys  key=alias:decay_t@65:7<const int &> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<const int &> made=spec:65:60-65:64 type 'type' -> remove_ref<const int &>::type@54:9 spec=decay_t@65:7
+keys  key=alias:decay_t@65:7<const int &> made=spec:65:67-65:71 type 'type' -> remove_cv<const int>::type@62:9 spec=decay_t@65:7
 keys  key=alias:decay_t@65:7<const int &> place=unplaced reason=class-definition
 keys  key=alias:decay_t@65:7<const int &> root[0]=typename remove_cv<remove_ref<const int &>::type>::type
 keys  key=alias:decay_t@65:7<long> rows=2 unaccounted=0
+keys  key=alias:decay_t@65:7<long> made=spec:65:60-65:64 type 'type' -> remove_ref<long>::type@50:9 spec=decay_t@65:7
+keys  key=alias:decay_t@65:7<long> made=spec:65:67-65:71 type 'type' -> remove_cv<long>::type@58:9 spec=decay_t@65:7
 keys  key=alias:decay_t@65:7<long> place=unplaced reason=class-definition
 keys  key=alias:decay_t@65:7<long> root[0]=typename remove_cv<remove_ref<long>::type>::type
 keys  key=base-clause:UseBoundaryTypedef@187:8<int> rows=1 unaccounted=1

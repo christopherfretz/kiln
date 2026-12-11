@@ -77,12 +77,14 @@
 keys  key=alias:A1@12:26<S> rows=1 unaccounted=0
 keys  key=alias:A1@12:26<S> place=subst:alias:AOuter@13:26<S>
 keys  key=alias:A1@12:26<S> place=subst:partial:PAlias@37:27<S, int>
+keys  key=alias:A1@12:26<S> made=spec:12:43-12:44 type 'X' -> S::X@23:9 spec=A1@12:26
 keys  key=alias:A1@12:26<S> root[0]=typename S::X
 keys  key=alias:AOuter@13:26<S> rows=0 unaccounted=0
 keys  key=alias:AOuter@13:26<S> place=subst:partial:PNestedAlias@44:27<S, int>
 keys  key=alias:AOuter@13:26<S> root[0]=A1<S>
 keys  key=default:DDep@19:52<S>#1 rows=1 unaccounted=0
 keys  key=default:DDep@19:52<S>#1 place=subst:partial:PDefDep@72:27<S, void>
+keys  key=default:DDep@19:52<S>#1 made=spec:19:42-19:43 type 'X' -> S::X@23:9 spec=DDep@19:52
 keys  key=default:DDep@19:52<S>#1 root[0]=typename S::X
 keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0
 keys  key=partial:PAlias@37:27<S, int> place=written:nns@77:15
@@ -121,4 +123,5 @@ keys  key=partial:PTriv@30:8<S, void> root[0]=S
 keys  key=partial:PTriv@30:8<S, void> root[1]=void_t<type_identity_t<typename S::X>>
 keys  key=sat:HasX@15:28<S> rows=1 unaccounted=0
 keys  key=sat:HasX@15:28<S> place=subst:partial:PConceptDep@58:27<S, true>
+keys  key=sat:HasX@15:28<S> made=spec:15:58-15:59 type 'X' -> S::X@23:9 spec=HasX@15:28
 keys  key=sat:HasX@15:28<S> root[0]=requires { }

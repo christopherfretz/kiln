@@ -2338,13 +2338,11 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         written: &crate::diag_names::DiagNames<'_>,
-        pos: &dyn Fn(Loc) -> String,
-        canon_decl: &dyn Fn(DeclId, &mut String),
+        (pos, made): (&dyn Fn(Loc) -> String, &FxHashMap<SubstKeyId, Vec<String>>),
         out: &mut String,
     ) {
         let (canon, headers) = keys;
         let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
-        let made = self.made_by_lines(ast, sm, canon, pos, canon_decl);
         let dependent_alias_names = written.for_dependent_alias_root();
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
@@ -2449,7 +2447,7 @@ impl WrittenRefs {
     /// recorded (§18.14.12): `spec:<lo>-<hi> <role> '<text>' -> <row>` with
     /// the row's `specs()` text, or `tokenless:<row>` with its token-less
     /// text. Distinct rows never print alike.
-    fn made_by_lines(
+    pub(super) fn made_by_lines(
         &self,
         ast: &crate::Ast,
         sm: &SourceManager,

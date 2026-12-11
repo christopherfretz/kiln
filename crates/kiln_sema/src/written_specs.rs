@@ -3226,6 +3226,13 @@ impl Sema<'_, '_> {
             self.note_skip_uncovered_binding(w, entity, found, builtin);
         }
         let spec = keys.spec.map(|_| {
+            // A `Skip` repeat records no key: a row it adds (one a
+            // redeclaration since the first run makes visible) keeps its
+            // unkeyed mark and is also linked, at close, to the key it
+            // repeats (§18.14.12).
+            let skip_owner = key.is_none()
+                && self.written_key_scope().is_none()
+                && self.written_key_owner().is_some();
             if let Some(kind) = keys.template_kind
                 && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
@@ -3240,7 +3247,7 @@ impl Sema<'_, '_> {
                 // A made-by row (§18.14.12): linked to the key its run
                 // commits, else marked.
                 self.ast.written_refs.note_template_keyed_spec(id, kind);
-                if row.unkeyed == 0 {
+                if row.unkeyed == 0 || skip_owner {
                     self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
                 }
             }
