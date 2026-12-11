@@ -13456,10 +13456,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   (unevaluated operand forms, variable template reads, calls and
   constructions with dependent constexpr definitions), whether the
   deduction is accepted or rejected (WP-5018): a succeeding `Deduction`
-  key commits nothing (§18.14.3) and a failed one does not account for
-  evaluations, so no other key holds that evidence. This applies to
-  every key kind with a constant-evaluation account (Alias included),
-  and through nested deductions (a call in the callee's signature).
+  key commits nothing (§18.14.3), so no other key holds that evidence.
+  This applies to every key kind with a constant-evaluation account
+  (Alias included), and through nested deductions (a call in the
+  callee's signature).
+  **Failed `Deduction` keys (WP-5102).** A failed or rejected
+  `Deduction` key accounts the values its own substitution reads by
+  constant evaluation, as an Alias key does: it does not account for
+  dependent values itself, only for what the evaluation hook reports.
+  Every charge or committed-key delegation raised while a recording
+  `Deduction` scope is open below the charge's holder is also recorded
+  on that scope (each such scope gets its own copy; the holder keeps
+  its charge), and when no other holder is found the innermost such
+  scope is the holder. At close, a failed key also links the
+  `VarInit` / `ConstexprBody` delegations of its constexpr lookups (one
+  miss when one has no committed key), and when the failure is at the
+  signature or after it, a memoized function specialization whose
+  `extent_miss` is set charges one miss, so a replay charges as the first
+  substitution did. A `Deduction` key that delegates to nothing and
+  reads only pure forms (a pure trait over the arguments, an explicit
+  specialization's value) stays complete. Before this, a failed key's
+  values were unaccounted, so a caller delegating to it, a partial
+  specialization or an Alias over `decltype(g(T()))`, could be complete
+  while the value decided the deduction.
   The specialization keeps the answer (`extent_miss`, recorded whenever an
   entity extent raises a charge with keys on and carried in PCH snapshots and
   module declaration images), so a deduction or completion request that finds

@@ -47,9 +47,11 @@
 38:70-38:71  type  'X' -> m2::X@31:8 in=m2::use2@38:5
 38:65-38:69  template  'Wrap' -> m2::Wrap@33:27 in=m2::use2@38:5
 38:77-38:78  expr  'b' -> b@38:25 in=m2::use2@38:5
-keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 rows=1 unaccounted=0 rejected
+keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 rows=1 unaccounted=1 rejected
 keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 place=written:expr@25:37
 keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 place=written:expr@27:37
-keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 rows=1 unaccounted=1 diverged rejected
+keys  key=deduce:m1::h(type-parameter-0-0, m1::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m1::X, false>#post/e1 unaccounted-misses=1
+keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 rows=1 unaccounted=2 diverged rejected
 keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 place=written:expr@36:37
 keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 place=written:expr@38:37
+keys  key=deduce:m2::h(type-parameter-0-0, m2::Wrap<type-parameter-0-1> &&) -> int template<type-parameter-0-0, type-parameter-0-1, (bool)value-parameter-0-2><int, m2::X, false>#post/e1 unaccounted-misses=1

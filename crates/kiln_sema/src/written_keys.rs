@@ -4274,8 +4274,9 @@ impl Sema<'_, '_> {
             Child(u32),
         }
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
-        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let canonical = self.ast.types.canonical_args(args);
+        self.add_deduction_value_misses(s, step, canonical);
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
             if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
@@ -4466,6 +4467,35 @@ impl Sema<'_, '_> {
 
         let account = self.compute_deduction_account(s, reached, pending_left);
         self.commit_recorded_key(s, outcome, &account, failure)
+    }
+
+    /// Accounts the value reads of a failed or rejected deduction (WP-5102,
+    /// §18.14.11) as an `Alias` key accounts its own: each evaluation the
+    /// holder walk gave the scope links the committed `VarInit` /
+    /// `ConstexprBody` key or charges one miss
+    /// ([`Self::add_constexpr_lookup_misses`]). A deduction that ended at or
+    /// after its signature also charges when the specialization it formed or
+    /// found has its extent summary set (`extent_miss`): a memoized
+    /// signature is not substituted again, and the summary keeps what its
+    /// first substitution read.
+    fn add_deduction_value_misses(
+        &self,
+        s: &mut KeyScope,
+        step: DeductionStep,
+        canonical: ArgListId,
+    ) {
+        self.add_constexpr_lookup_misses(s);
+        if !s.has_miss()
+            && matches!(step, DeductionStep::Signature | DeductionStep::Post)
+            && !self.templ.extent_miss.is_empty()
+            && self
+                .ast
+                .templates
+                .find_spec(s.template, canonical)
+                .is_some_and(|spec| self.templ.extent_miss.contains(&self.ast.first(spec)))
+        {
+            s.misses = 1;
+        }
     }
 
     fn compute_deduction_account(
@@ -4862,8 +4892,47 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5026): walks `inst.stack.frames` from the top, stopping
     /// at an active `lend_oven` boundary, an open entity extent, an on-demand
     /// frame without its own key scope, a charging/account-zero key scope
-    /// (recording or repeat), or a `Deduction` attempt frame.
+    /// (recording or repeat), or a `Deduction` attempt frame. A recording
+    /// `Deduction` scope the walk passes is transparent: it takes a copy of
+    /// the charge ([`Self::extent_holder_tees`]), and it is the holder only
+    /// when the walk finds no recording one (`None`, `Blocked`, `Repeat`),
+    /// where nothing else would record the event.
     fn extent_holder(&self) -> ExtentHolder {
+        let mut first = None;
+        let holder = self.walk_extent_holder(|id| {
+            let _ = first.get_or_insert(id);
+        });
+        match (holder, first) {
+            (ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat, Some(d)) => {
+                ExtentHolder::Key(d)
+            }
+            _ => holder,
+        }
+    }
+
+    /// [`Self::extent_holder`] and the recording `Deduction` scopes the walk
+    /// passed that are not the holder, innermost first (WP-5102): a charge
+    /// or delegation the holder takes, each of them takes too. A failed or
+    /// rejected `Deduction` key commits the value reads of its substitution
+    /// (§18.14.11); a succeeding one commits nothing, and the holder keeps
+    /// the evidence as before.
+    fn extent_holder_tees(&self) -> (ExtentHolder, Vec<KeyScopeId>) {
+        let mut tees = Vec::new();
+        let holder = self.walk_extent_holder(|id| tees.push(id));
+        match holder {
+            ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat
+                if !tees.is_empty() =>
+            {
+                let d = tees.remove(0);
+                (ExtentHolder::Key(d), tees)
+            }
+            _ => (holder, tees),
+        }
+    }
+
+    /// The H1 walk of [`Self::extent_holder`], calling `on_deduction` for
+    /// each recording `Deduction` scope it passes before it stops.
+    fn walk_extent_holder(&self, mut on_deduction: impl FnMut(KeyScopeId)) -> ExtentHolder {
         let frames = &self.inst.stack.frames;
         let cur_ce = self.key_scopes.const_eval_stamps.len() as u32;
         let lend_depth = self.key_scopes.const_eval_stamps.last().map(|&(fi, _)| fi);
@@ -4891,8 +4960,13 @@ impl Sema<'_, '_> {
                             ExtentHolder::Repeat
                         };
                     }
-                    if scope.kind == SubstKind::Deduction && self.has_active_deduced_attempt_at(i) {
-                        return ExtentHolder::Attempt;
+                    if scope.kind == SubstKind::Deduction {
+                        if self.key_scope_records(id) {
+                            on_deduction(id);
+                        }
+                        if self.has_active_deduced_attempt_at(i) {
+                            return ExtentHolder::Attempt;
+                        }
                     }
                 }
             } else if self.has_active_deduced_attempt_at(i) {
@@ -4954,7 +5028,8 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let holder = self.extent_holder();
+        let (holder, tees) = self.extent_holder_tees();
+        self.tee_deduction_charge(&tees, holder, expr);
         if self.is_no_value_suppressed(holder) {
             return;
         }
@@ -5014,6 +5089,31 @@ impl Sema<'_, '_> {
         };
         if charged && self.key_scopes.image_builds == 0 {
             self.ast.written_refs.note_extent_charge(event);
+        }
+    }
+
+    /// Copies a charge to the recording `Deduction` scopes `tees` the holder
+    /// walk passed (WP-5102): the expression when the holder is a key, which
+    /// takes it the same way (both account it at close), and otherwise one
+    /// miss, as an extent or attempt holder stops at its first charge.
+    fn tee_deduction_charge(
+        &mut self,
+        tees: &[KeyScopeId],
+        holder: ExtentHolder,
+        expr: Option<ExprId>,
+    ) {
+        for &id in tees {
+            let s = &mut self.key_scopes.scopes[id.0 as usize];
+            match expr {
+                Some(e) if matches!(holder, ExtentHolder::Key(_)) => {
+                    s.events.push(ScopeEvent::ConstexprLookup(e));
+                }
+                _ => {
+                    if !s.has_miss() {
+                        s.misses = 1;
+                    }
+                }
+            }
         }
     }
 
@@ -5991,6 +6091,24 @@ impl Sema<'_, '_> {
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
+        let recorded = self.record_delegation_on_holder_only(holder, d);
+        if recorded {
+            // The recording `Deduction` scopes the holder walk passes take
+            // the delegation too (WP-5102); a holder that cannot take it
+            // charges instead, and the charge reaches them.
+            let (_, tees) = self.extent_holder_tees();
+            for id in tees {
+                self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
+            }
+        }
+        recorded
+    }
+
+    fn record_delegation_on_holder_only(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+    ) -> bool {
         match holder {
             ExtentHolder::Key(id) => {
                 self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
@@ -6007,6 +6125,20 @@ impl Sema<'_, '_> {
                 }
             }
             _ => false,
+        }
+    }
+
+    /// The arguments a holder's own-expression proofs read: a key's, or an
+    /// entity extent's. `None` for a `Deduction` scope, whose arguments are
+    /// known only at its close (WP-5102), and for the other holders.
+    fn holder_own_args(&self, holder: ExtentHolder) -> Option<ArgListId> {
+        match holder {
+            ExtentHolder::Key(id) => {
+                let s = &self.key_scopes.scopes[id.0 as usize];
+                (s.kind != SubstKind::Deduction).then_some(s.args)
+            }
+            ExtentHolder::Extent => self.extent_own_canonical_args(),
+            _ => None,
         }
     }
 
@@ -6042,11 +6174,7 @@ impl Sema<'_, '_> {
                     && info.from_args.is_none()
                     && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
                 {
-                    let key_args = match holder {
-                        ExtentHolder::Key(id) => Some(self.key_scopes.scopes[id.0 as usize].args),
-                        ExtentHolder::Extent => self.extent_own_canonical_args(),
-                        _ => None,
-                    };
+                    let key_args = self.holder_own_args(holder);
                     let pattern = self.var_pattern_def(entity).unwrap_or(info.from);
                     if let Some(key_args) = key_args
                         && let Some((source, concrete)) = self
@@ -6467,7 +6595,8 @@ impl Sema<'_, '_> {
                 if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
                     return;
                 }
-                let holder = self.extent_holder();
+                let (holder, tees) = self.extent_holder_tees();
+                self.tee_deduction_charge(&tees, holder, None);
                 if self.is_no_value_suppressed(holder) {
                     return;
                 }
@@ -7003,11 +7132,7 @@ impl Sema<'_, '_> {
             _ => None,
         };
         let owner_kind = owner_scope.map(|id| self.key_scopes.scopes[id.0 as usize].kind);
-        let key_args = match holder {
-            ExtentHolder::Key(id) => Some(self.key_scopes.scopes[id.0 as usize].args),
-            ExtentHolder::Extent => self.extent_own_canonical_args(),
-            _ => None,
-        };
+        let key_args = self.holder_own_args(holder);
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let mut descend = true;

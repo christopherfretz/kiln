@@ -22496,7 +22496,7 @@ template <typename B> struct CtrlDepMid : Base1, B {
     }
 }
 
-fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
+fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize, expect_deduce: u16) {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
     for clang_compat in [19, 22] {
@@ -22547,8 +22547,8 @@ fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
                 failed_deductions += 1;
                 assert_eq!(
                     k.unaccounted(),
-                    Some(0),
-                    "{label} compat={clang_compat}: Deduction key must be complete, got {:?}",
+                    Some(expect_deduce),
+                    "{label} compat={clang_compat}: Deduction key account, got {:?}",
                     k.unaccounted()
                 );
             }
@@ -22674,12 +22674,15 @@ void test() {
 }
 ";
 
-    for (label, src, expect_alias_rows) in [
-        ("optional_converting_ctor", opt_src, 2usize),
-        ("from_chars_long_double", from_chars_src, 1usize),
-        ("carry_expr_with_alias_replay", carry_src, 1usize),
+    // `from_chars`'s key reads `or_<...>::value`, whose recursive
+    // initializer has no committed key: the one miss an Alias reader of
+    // the same value takes (WP-5102). The replay leaks nothing beyond it.
+    for (label, src, expect_alias_rows, expect_deduce) in [
+        ("optional_converting_ctor", opt_src, 2usize, 0),
+        ("from_chars_long_double", from_chars_src, 1usize, 1),
+        ("carry_expr_with_alias_replay", carry_src, 1usize, 0),
     ] {
-        assert_wp4757_case(label, src, expect_alias_rows);
+        assert_wp4757_case(label, src, expect_alias_rows, expect_deduce);
     }
 }
 
@@ -22738,7 +22741,7 @@ int r = probe_expr<MyInt>(0, 0, 0);
         ("carried_still_dependent_expr_with_nested_alias_replay", carried_expr_src),
         ("carried_still_dependent_type_with_nested_alias_replay", carried_type_src),
     ] {
-        assert_wp4757_case(label, src, 1);
+        assert_wp4757_case(label, src, 1, 0);
     }
 }
 
@@ -35240,7 +35243,8 @@ namespace lib {
 /// `[: ^^alias :]::`, and `template [: ^^Box :]<int>::`) are bound at the
 /// definition like their plain spellings, committing identical Failed keys
 /// (`rows=1 unaccounted=0`) under `verify_written_refs: true`, while a
-/// dependent splice head (`[: R :]::`) keeps its dependent path.
+/// dependent splice head (`[: R :]::`) keeps its dependent path (its failed
+/// key charges the miss its signature extent takes, WP-5102).
 #[test]
 fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -35263,18 +35267,6 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                 !dump.contains("spec-miss "),
                 "compat={clang_compat}: unexpected spec-miss\n{dump}"
             );
-            assert!(
-                !dump.contains("unaccounted-"),
-                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
-            );
-            for (id, k) in refs.subst_keys() {
-                assert_eq!(
-                    k.unaccounted(),
-                    Some(0),
-                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
-                );
-            }
             let decl_name = |d| {
                 ast.decls
                     .get(d)
@@ -35283,6 +35275,23 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                     .map(|s| ast.symbols().as_str(s).to_owned())
                     .unwrap_or_default()
             };
+            // The dependent control substitutes its splice in the callee's
+            // signature extent, which charges (as its keyed callers do), and
+            // its failed key accounts that (WP-5102).
+            assert_eq!(
+                dump.lines().filter(|l| l.contains("unaccounted-")).count(),
+                1,
+                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
+            );
+            for (id, k) in refs.subst_keys() {
+                let want = if decl_name(k.template) == "dep_splice" { 1 } else { 0 };
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(want),
+                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
+                    k.unaccounted()
+                );
+            }
             let keys_for = |name: &str| -> Vec<(usize, SubstOutcome, usize, bool)> {
                 refs.subst_keys()
                     .filter(|(_, k)| {
@@ -39726,3 +39735,4 @@ namespace n2 {
         });
     }
 }
+
