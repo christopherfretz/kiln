@@ -2181,7 +2181,7 @@ impl Sema<'_, '_> {
                 first.or_else(|| {
                     let (_, ctx, name) = scope?;
                     self.suspend_attempt_lookup_count(true);
-                    let f = self.lookup_qualified_dn(ctx, name, crate::lookup::LookupKind::All);
+                    let f = self.lookup_using_target(ctx, name);
                     self.suspend_attempt_lookup_count(false);
                     f.decls.first().map(|&x| self.ast.strip_shadow(x))
                 })

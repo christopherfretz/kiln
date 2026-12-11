@@ -416,6 +416,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// not written in snapshots, which changes only the schema hash.
 /// Version 309 (WP-5001) carries the passed `Deduction` step identities
 /// (`subst_deduction_passed`) in written references.
+/// Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+/// diagnostic id, which changes only the schema hash.
 /// Version 311 (WP-5087) carries the made-by links of template-keyed rows
 /// (`subst_spec_made_by`, `subst_token_less_made_by`) in written
 /// references; `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason.

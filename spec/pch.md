@@ -462,6 +462,10 @@ Version 309 (WP-5001) carries `subst_deduction_passed`, the passed
 `subst_deduction_failed_regions`, the regions the carried `Deduce`-step
 `Failed` keys failed in, in `WrittenRefsSection` (spec/ast.md §18.14.12).
 
+Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+diagnostic id (a dependent using-declarator without `typename` that names
+a type once instantiated); it changes only the schema hash.
+
 Version 311 (WP-5087) carries `subst_spec_made_by` and
 `subst_token_less_made_by`, the made-by links of template-keyed rows (each
 row's kind bits, `unkeyed` marks and sorted maker keys, strictly sorted by
