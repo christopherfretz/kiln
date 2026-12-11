@@ -2986,8 +2986,11 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 caller_checks += 1;
                             }
                             (SubstKind::Satisfaction, "ClassDefault") => {
+                                // Filling the charged default charges the
+                                // check itself (WP-5085).
                                 assert_eq!(key.outcome, outcome);
-                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("the class default needs a delegation");
                                 };
@@ -9886,7 +9889,8 @@ fn misses_are_local_to_the_substitution_key() {
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
 /// comes from a repeated dependent type in a requires-expression parameter
-/// inside the default's lambda body.
+/// inside the default's lambda body; the partial match filling that default
+/// takes its charge (WP-5085).
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
@@ -9916,7 +9920,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
                 assert_eq!(default.kind, SubstKind::DefaultArg);
                 assert_eq!(refs.subst_misses(id), 1);
                 assert_eq!(partial.kind, SubstKind::PartialMatch);
-                assert_eq!(partial.unaccounted(), Some(0));
+                // The match fills the charged default (WP-5085).
+                assert_eq!(partial.unaccounted(), Some(1));
             }
         });
     }
