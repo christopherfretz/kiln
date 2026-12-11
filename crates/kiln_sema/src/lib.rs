@@ -229,7 +229,9 @@ pub use vector_ops::LaxVectorConversions;
 pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
 #[cfg(feature = "inst-work-counter")]
 #[doc(hidden)]
-pub use written_keys::{inst_event_work, reset_inst_event_work};
+pub use written_keys::{
+    inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
+};
 pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression
@@ -465,6 +467,10 @@ pub struct Sema<'a, 'sm> {
     /// 22's point of instantiation for a class or enumeration completed
     /// as a qualifier (`Sema::nns_poi`).
     pub nns_start: Option<Loc>,
+    /// The typedef or alias the last written nested-name-specifier
+    /// component's lookup found through a using-declaration, which that
+    /// component's use does not diagnose ([`Sema::act_on_nns_component_use`]).
+    pub(crate) nns_shadowed_typedef: Option<DeclId>,
     /// GCC's implicit library builtins (`-stdlib=libstdc++`, WP-380): a
     /// call of a recognized C library `ceil` / `floor` / `trunc` /
     /// `round` / `fabs` / `fmin` / `fmax` / `copysign` function folds in
@@ -1039,6 +1045,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) key_scopes: written_keys::KeyScopes,
     /// The written-reference owner while deducing an alias guide.
     pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// The made-by kind of the rows recorded under the specialization key
+    /// override (`WrittenRefs::spec_key`) it was set with (§18.14.12).
+    pub(crate) spec_key_kind: Option<((u32, DeclId), kiln_ast::written_refs::SpecUnkeyedKind)>,
     /// Live-cache provenance for alias substitution and constraints.
     pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
@@ -1745,6 +1754,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             x86_features: Vec::new(),
             target_attr_features: |_, _, _| Vec::new(),
             nns_start: None,
+            nns_shadowed_typedef: None,
             gnu_lib_builtins: false,
             no_builtin: false,
             sized_deallocation: true,
@@ -1881,6 +1891,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
             alias_guide_scope: None,
+            spec_key_kind: None,
             written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),

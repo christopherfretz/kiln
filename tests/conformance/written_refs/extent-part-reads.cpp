@@ -202,7 +202,10 @@ struct alignas(sizeof(Pick<noexcept(W<long>()), A8, A16>::type)) K35 { char c; }
 template <class T> using P35 = IC<int, sizeof(K35) + 0 * sizeof(T)>;
 using p35 = P35<int>;
 
-// 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`.
+// 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`, but
+// for the twins over a class template member's `noexcept(noexcept(..))`
+// (`CP12`-`CP14`, `CP20`), which its member declaration extent charges
+// conservatively (WP-5068).
 template <class T> struct CM1 { static constexpr int g() { return X(SC{}).v; } };
 template <class T> using CP1 = IC<int, CM1<T>::g()>;
 using cp1 = CP1<int>;
@@ -331,7 +334,10 @@ struct alignas(sizeof(Pick<__is_same(long, long), A8, A16>::type)) CK35 { char c
 template <class T> using CP35 = IC<int, sizeof(CK35) + 0 * sizeof(T)>;
 using cp35 = CP35<int>;
 
-// 3. Complete: reads that do not reach the missed part.
+// 3. Reads that do not reach the missed part: complete, but for those that
+// name a declaration whose member or namespace-scope declaration extent read
+// it (WP-5068, WP-5062), which charge conservatively (`O2`-`O6`,
+// `O10`-`O15`).
 template <class T> using O1 = IC<int, sizeof(decltype(M1<T>::g()))>;
 using o1 = O1<int>;
 template <class T> using O2 = IC<int, M4<T>::g(5)>;

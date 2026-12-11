@@ -48,28 +48,30 @@
 37:57-37:58  type  'T' -> T@37:17 in=CS2@37:26
 37:32-37:34  template  'IC' -> IC@16:32 in=CS2@37:26
 38:13-38:16  template  'CS2' -> CS2@37:26 in=cs2@38:7
-keys  key=alias:CS1@34:26<int> rows=0 unaccounted=0
+keys  key=alias:CS1@34:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CS1@34:26<int> place=written:template@35:13
 keys  key=alias:CS1@34:26<int> root[0]=IC<int, cv1>
-keys  key=alias:CS2@37:26<int> rows=0 unaccounted=0
+keys  key=alias:CS2@37:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CS2@37:26<int> place=written:template@38:13
+keys  key=alias:CS2@37:26<int> made=tokenless:37:44  builtin-conversion -> (builtin) in=CS2@37:26 spec=CS2@37:26 how=builtin
 keys  key=alias:CS2@37:26<int> root[0]=IC<int, cn2 + 0 * sizeof(int)>
-keys  key=alias:S1@26:26<int> rows=0 unaccounted=1
+keys  key=alias:S1@26:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:S1@26:26<int> place=written:template@27:12
 keys  key=alias:S1@26:26<int> root[0]=IC<int, v1>
 keys  key=alias:S1@26:26<int> unaccounted-misses=1
-keys  key=alias:S2@29:26<int> rows=0 unaccounted=1
+keys  key=alias:S2@29:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:S2@29:26<int> place=written:template@30:12
+keys  key=alias:S2@29:26<int> made=tokenless:29:42  builtin-conversion -> (builtin) in=S2@29:26 spec=S2@29:26 how=builtin
 keys  key=alias:S2@29:26<int> root[0]=IC<int, n2 + 0 * sizeof(int)>
 keys  key=alias:S2@29:26<int> unaccounted-misses=1
-keys  key=base-clause:HB@19:27<long> rows=1 unaccounted=1
+keys  key=base-clause:HB@19:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:HB@19:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:HB@19:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
 keys  key=base-clause:HB@19:27<long> unaccounted-misses=1
-keys  key=base-clause:HBC@20:27<long> rows=1 unaccounted=0
+keys  key=base-clause:HBC@20:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:HBC@20:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:HBC@20:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
-keys  key=partial:Pick@15:37<false, Meta, OB> rows=0 unaccounted=0
+keys  key=partial:Pick@15:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@15:37<false, Meta, OB> place=subst:base-clause:HB@19:27<long>
 keys  key=partial:Pick@15:37<false, Meta, OB> root[0]=false
 keys  key=partial:Pick@15:37<false, Meta, OB> root[1]=Meta

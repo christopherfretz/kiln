@@ -92,7 +92,8 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
                 .stdout
                 .lines()
                 .filter(|line| {
-                    line.starts_with("keys  key=default:") && line.ends_with("rows=1 unaccounted=0")
+                    line.starts_with("keys  key=default:")
+                        && no_cert(line).ends_with("rows=1 unaccounted=0")
                 })
                 .map(str::to_owned)
                 .collect();
@@ -629,6 +630,7 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             if !on.lines().any(|l| {
                 keyed_row_covers_miss(off, on, l, at, owner)
                     || keyed_partial_accounts_for_miss(l, at, owner)
+                    || nested_key_covers_miss(on, l, at, owner)
             }) {
                 return Err(format!(
                     "miss disappeared without a matching keyed row or miss account: {line}"
@@ -643,6 +645,17 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
         return Err("the ordinary dump changed".to_owned());
     }
     Ok(())
+}
+
+/// A dump without its parse-local extent-charge event counts (not carried
+/// by a PCH or module image).
+fn without_extent_charge_counts(dump: &str) -> Vec<&str> {
+    dump.lines().filter(|l| !l.starts_with("census-extent-charges ")).collect()
+}
+
+/// A dump's key header without its certified verdict (` cert=N`, WP-5068).
+fn no_cert(line: &str) -> &str {
+    line.rsplit_once(" cert=").map_or(line, |(head, _)| head)
 }
 
 fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &str) -> bool {
@@ -701,21 +714,41 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
             .unwrap_or_default()
             .trim_end();
         let summary = format!("keys  key=deduce:{key_header} ");
-        return dump
-            .lines()
-            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(suffix));
+        return dump.lines().any(|l| {
+            l.starts_with(&summary) && l.contains(" rows=") && no_cert(l).ends_with(suffix)
+        });
     }
     if failed_child {
         // A failed alias or default-argument key owns its own occurrence even
         // when keys-off attributed the miss to an enclosing partial or deduction.
         let header = rest.split_whitespace().next().unwrap_or_default();
         let summary = format!("keys  key={kind}:{header} ");
-        return dump
-            .lines()
-            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(" failed"));
+        return dump.lines().any(|l| {
+            l.starts_with(&summary) && l.contains(" rows=") && no_cert(l).ends_with(" failed")
+        });
+    }
+    // A completed default-argument key owns its occurrence as well when the
+    // miss's owner reaches it through committed delegations (WP-5085,
+    // spec/ast.md §18.14.11): keys off attribute the default's lookups to
+    // the discarded attempt that filled it, keys on record them under the
+    // default's key, which that attempt delegates to and takes the charge
+    // of.
+    if kind == "default" && !failed && !rejected && owner_delegates_to(dump, owner, key) {
+        return true;
     }
     // The key's kind precedes the owner and its arguments follow it.
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
+        return true;
+    }
+    // A child key that a key of the owner delegates to owns the row (keys
+    // off attributes the miss to the enclosing substitution, WP-5068).
+    let header = rest.split_whitespace().next().unwrap_or_default();
+    let delegation = format!(" delegation={kind}:{header}");
+    if dump.lines().any(|l| {
+        l.strip_prefix("keys  key=")
+            .and_then(|k| k.split_once(':'))
+            .is_some_and(|(_, k)| k.starts_with(&format!("{owner}<")) && l.ends_with(&delegation))
+    }) {
         return true;
     }
     // An instantiated member partial's key also names its outer arguments.
@@ -739,6 +772,85 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
                 .collect();
             pattern == name
         })
+}
+
+/// A concrete keyed row at `at` whose key is a nested attempt (spec/ast.md
+/// §18.14.12, WP-5087): its `place=subst:` chain reaches a failed or
+/// rejected deduction of the miss's owner, which keys off discarded with
+/// the miss.
+fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool {
+    if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
+        return false;
+    }
+    let Some((row, key)) = line.split_once(" key=") else { return false };
+    if row.split_once(" -> ").is_none_or(|(_, t)| t == "(dependent)" || t == "(unresolved)") {
+        return false;
+    }
+    let Some((name, _)) = owner.rsplit_once('@') else { return false };
+    let deduce = format!("deduce:{name}(");
+    let parents = |child: &str| -> Vec<&str> {
+        dump.lines()
+            .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
+            .filter(|&(h, _)| h == child)
+            .map(|(_, p)| p)
+            .collect()
+    };
+    let headers: Vec<&str> = dump
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
+        .map(|(h, _)| h)
+        .filter(|h| key == *h || key.strip_prefix(h).is_some_and(|t| t.starts_with(' ')))
+        .collect();
+    let mut todo = headers;
+    let mut seen = HashSet::new();
+    while let Some(h) = todo.pop() {
+        if !seen.insert(h) {
+            continue;
+        }
+        if h.starts_with(&deduce) {
+            let summary = format!("keys  key={h} rows=");
+            if dump.lines().any(|l| {
+                l.starts_with(&summary)
+                    && (no_cert(l).ends_with(" failed") || no_cert(l).ends_with(" rejected"))
+            }) {
+                return true;
+            }
+        }
+        todo.extend(parents(h));
+    }
+    false
+}
+
+/// Whether a committed key of `owner` (`Name@loc` of a class or alias
+/// template, or a function template's deduction) reaches key `target`
+/// (`kind:Name@loc<args>...`) through `delegation=` lines of committed keys.
+fn owner_delegates_to(dump: &str, owner: &str, target: &str) -> bool {
+    let Some((name, _)) = owner.rsplit_once('@') else { return false };
+    let deduce = format!("deduce:{name}(");
+    let mut frontier: Vec<&str> = dump
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" rows=").map(|(k, _)| k))
+        .filter(|k| {
+            k.starts_with(&deduce)
+                || k.split_once(':').is_some_and(|(_, body)| {
+                    body.strip_prefix(owner).is_some_and(|args| args.starts_with('<'))
+                })
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    while let Some(k) = frontier.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        let prefix = format!("keys  key={k} delegation=");
+        for d in dump.lines().filter_map(|l| l.strip_prefix(prefix.as_str())) {
+            if d == target {
+                return true;
+            }
+            frontier.push(d);
+        }
+    }
+    false
 }
 
 /// The qualifier position of the keys-off still-dependent carry row at `at`
@@ -1133,12 +1245,12 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     assert!(dump.starts_with("unrecorded  precompiled prefix keys ("), "{dump}");
     assert!(
         dump.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
-            && l.ends_with("<B>#1 rows=1 unaccounted=?")),
+            && no_cert(l).ends_with("<B>#1 rows=1 unaccounted=?")),
         "{dump}"
     );
     assert!(
         dump.lines().any(|l| l.starts_with("keys  key=partial:P@")
-            && l.ends_with("<A, void> rows=2 unaccounted=1")),
+            && no_cert(l).ends_with("<A, void> rows=2 unaccounted=1")),
         "{dump}"
     );
     assert!(dump.contains("unaccounted-delegation=default:O<A>::I@"), "{dump}");
@@ -1193,9 +1305,14 @@ fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
             );
             assert_eq!(used.code, 0, "{}", used.stderr);
             assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+            // `DeducedDefault` also relies on `HasBar<N::X>` through `f`'s
+            // default: the deduced default's read delegates to it, the
+            // recording `Deduction` scope takes that delegation (WP-5102)
+            // and hands it to the holder that ran it when it succeeds
+            // (rule K, WP-5068), so it is charged by two unaccounted parts.
             for (name, count) in [
                 ("Partial", 1),
-                ("DeducedDefault", 1),
+                ("DeducedDefault", 2),
                 ("EvaluatedDefault", 1),
                 ("Explicit", 0),
                 ("Stable", 0),
@@ -1203,7 +1320,9 @@ fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
                 let key = format!("keys  key=sat:{name}@");
                 let suffix = format!(" rows=1 unaccounted={count}");
                 assert!(
-                    used.stdout.lines().any(|l| l.starts_with(&key) && l.ends_with(&suffix)),
+                    used.stdout
+                        .lines()
+                        .any(|l| l.starts_with(&key) && no_cert(l).ends_with(&suffix)),
                     "{}",
                     used.stdout
                 );
@@ -1249,7 +1368,7 @@ static_assert(__is_same(P<S>::Result, int));\n";
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
         assert_eq!(lines.len(), 8, "{}", out.stdout);
-        assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
+        assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0 cert=1"));
         assert!(lines[3].starts_with(&format!("keys  {key} place=")), "{}", lines[3]);
         assert_eq!(lines[4], format!("keys  {key} place=unplaced reason=unrecorded-selection"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
@@ -1405,7 +1524,7 @@ static_assert(!First<X> && !Second<X>);
                 " unaccounted-misses=1".to_owned()
             };
             assert!(
-                o.stdout.lines().any(|l| l.starts_with(&key) && l.ends_with(&account)),
+                o.stdout.lines().any(|l| l.starts_with(&key) && no_cert(l).ends_with(&account)),
                 "{}",
                 o.stdout
             );
@@ -1473,7 +1592,7 @@ inline constexpr int def_v = ByDef<Empty>::v;
         assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
         assert!(
             o.stdout.lines().any(|l| l.starts_with("keys  key=alias:AliasT@")
-                && l.ends_with("<Empty> rows=1 unaccounted=0 failed")),
+                && no_cert(l).ends_with("<Empty> rows=1 unaccounted=0 failed")),
             "{}",
             o.stdout
         );
@@ -1485,7 +1604,7 @@ inline constexpr int def_v = ByDef<Empty>::v;
         );
         assert!(
             o.stdout.lines().any(|l| l.starts_with("keys  key=default:W@")
-                && l.ends_with("<Empty>#1 rows=1 unaccounted=0 failed")),
+                && no_cert(l).ends_with("<Empty>#1 rows=1 unaccounted=0 failed")),
             "{}",
             o.stdout
         );
@@ -1624,6 +1743,344 @@ int consumer() { return r0_v + r1_v + r2_v + add0_v + add1_v; }\n\
     assert_eq!(via_image, via_replay);
 }
 
+/// The nested-attempt shape of `nested-attempt-made-by.cpp`: a failed
+/// deduction substitutes a detector alias, whose partial-specialization
+/// match substitutes another alias.
+const NESTED_ATTEMPT_HEADER: &str = "\
+namespace s {
+template <class T, T v> struct constant { static constexpr T value = v; };
+template <class...> using void_t = void;
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <class T> T &&declval();
+}
+namespace lib {
+template <class, template <class...> class Op, class... Args> struct detector {
+  using value_t = s::constant<bool, false>;
+};
+template <template <class...> class Op, class... Args>
+struct detector<s::void_t<Op<Args...>>, Op, Args...> {
+  using value_t = s::constant<bool, true>;
+};
+template <template <class...> class Op, class... Args>
+using is_detected = typename detector<void, Op, Args...>::value_t;
+template <class T> using has_f_t = decltype(s::declval<T>().f());
+template <class T> s::enable_if_t<is_detected<has_f_t, T>::value, int> h(const T &) { return 1; }
+template <class T> s::enable_if_t<!is_detected<has_f_t, T>::value, int> k(const T &) { return 3; }
+inline int h(int) { return 2; }
+inline int use() { return h(3) + k(4); }
+}
+";
+
+/// The nested-attempt lines of a keys dump: every `place=subst:` link and
+/// every `made=` row, sorted, with the `file:` prefix of positions in
+/// `file` removed.
+fn nested_attempt_lines(dump: &str, file: &str) -> Vec<String> {
+    let mut lines: Vec<String> = dump
+        .lines()
+        .filter(|l| {
+            l.starts_with("keys  ") && (l.contains(" place=subst:") || l.contains(" made="))
+        })
+        .map(|l| l.replace(&format!("{file}:"), ""))
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// spec/ast.md §18.14.12 (WP-5087): the chain of `Subst` places from each
+/// nested key to the failed deduction at the call, and the made-by links of
+/// the alias templates' rows, are the same through a PCH snapshot and a PCH
+/// replay as through `-include`.
+#[test]
+fn nested_attempt_links_round_trip_through_pch() {
+    let dir = scratch("nested-attempt-made-by-pch");
+    std::fs::write(dir.join("h.h"), NESTED_ATTEMPT_HEADER).unwrap();
+    std::fs::write(dir.join("use.cpp"), "int main() { return lib::use() == 5 ? 0 : 1; }\n")
+        .unwrap();
+    let flags = ["-std=c++20", "-fclang-compat=19", "-fkiln-written-ref-keys"];
+    let dump: Vec<&str> =
+        [&flags[..], &["-fsyntax-only", "-fkiln-dump-written-refs", "-v"]].concat();
+    let run = |extra: &[&str]| {
+        let o = kiln(&dir, &[&dump[..], extra].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o
+    };
+
+    let included = run(&["-include", "h.h", "use.cpp"]);
+    let want = nested_attempt_lines(&included.stdout, "h.h");
+    // The chain, ending at the call, and the rows the aliases made.
+    let has = |key: &str, rest: &str| {
+        want.iter().any(|l| l.starts_with(&format!("keys  key={key}")) && l.contains(rest))
+    };
+    assert!(has("alias:lib::has_f_t@", " place=subst:partial:lib::detector@"), "{want:#?}");
+    assert!(has("partial:lib::detector@", " place=subst:alias:lib::is_detected@"), "{want:#?}");
+    assert!(has("alias:lib::is_detected@", " place=subst:deduce:lib::h("), "{want:#?}");
+    assert!(has("alias:s::enable_if_t@", "<false, int> place=subst:deduce:lib::h("), "{want:#?}");
+    assert!(has("alias:lib::has_f_t@", " made=spec:"), "{want:#?}");
+    assert!(has("alias:lib::is_detected@", " made=spec:"), "{want:#?}");
+
+    let pch = kiln(&dir, &[&flags[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let snap = run(&["-include-pch", "h.pch", "use.cpp"]);
+    assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+    assert_eq!(nested_attempt_lines(&snap.stdout, "h.h"), want, "PCH snapshot");
+    let replay = run(&["-fno-kiln-pch-snapshot", "-include-pch", "h.pch", "use.cpp"]);
+    assert_eq!(nested_attempt_lines(&replay.stdout, "h.h"), want, "PCH replay");
+}
+
+/// spec/ast.md §18.14.12, spec/modules.md (WP-5087): through a module
+/// declaration image the made-by links are those of the textual compile,
+/// and every `Subst` link the image keeps is one the textual compile has. A
+/// failed alias key the image leaves out (`when_f<int>`, whose row is
+/// unresolved) takes its `Subst` links with it: the nested key it enclosed
+/// (`is_detected<...>`) is then `parent-omitted` (fails closed) instead of
+/// silently losing that place.
+#[test]
+fn nested_attempt_links_round_trip_through_module_image() {
+    let dir = scratch("nested-attempt-made-by-module");
+    // The image refuses a dependent call in an alias and a dependent
+    // `::value` in a signature, so this shape detects a member type and
+    // selects through class templates.
+    let header = NESTED_ATTEMPT_HEADER
+        .replace("decltype(s::declval<T>().f())", "typename T::f_type")
+        .replace(
+            "template <class T> s::enable_if_t<is_detected<has_f_t, T>::value, int> h(",
+            "template <class B> struct when {};\n\
+             template <> struct when<s::constant<bool, true>> { using type = int; };\n\
+             template <class B> struct unless {};\n\
+             template <> struct unless<s::constant<bool, false>> { using type = int; };\n\
+             template <class T> using when_f = typename when<is_detected<has_f_t, T>>::type;\n\
+             template <class T> using unless_f = typename unless<is_detected<has_f_t, T>>::type;\n\
+             template <class T> when_f<T> h(",
+        )
+        .replace(
+            "template <class T> s::enable_if_t<!is_detected<has_f_t, T>::value, int> k(",
+            "template <class T> unless_f<T> k(",
+        );
+    assert!(header.contains("unless_f<T> k("), "{header}");
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(
+        dir.join("import.cpp"),
+        "import m;\nint main() { return lib::use() == 5 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    let flags = ["-std=c++20", "-fclang-compat=19", "-fkiln-written-ref-keys"];
+    let dump: Vec<&str> =
+        [&flags[..], &["-fsyntax-only", "-fkiln-dump-written-refs", "-v"]].concat();
+    let run = |extra: &[&str]| {
+        let o = kiln(&dir, &[&dump[..], extra].concat());
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o
+    };
+
+    let textual = run(&["m.cppm"]);
+    let want = nested_attempt_lines(&textual.stdout, "m.cppm");
+    assert!(
+        want.iter().any(|l| l.starts_with("keys  key=alias:lib::when_f@")
+            && l.contains(" place=subst:deduce:lib::h(")),
+        "{want:#?}"
+    );
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[&flags[..], &[image, "--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    let imported = run(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+    assert!(
+        imported.stderr.contains("imported 'm' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let got = nested_attempt_lines(&imported.stdout, "m.cppm");
+    let made = |lines: &[String]| -> Vec<String> {
+        lines.iter().filter(|l| l.contains(" made=")).cloned().collect()
+    };
+    assert_eq!(made(&got), made(&want), "made-by through the image");
+    assert!(got.iter().all(|l| want.contains(l)), "{got:#?}\n{want:#?}");
+    // Each link the image dropped belongs to a key that did not import or
+    // that now fails closed.
+    let header_of = |l: &str| l.split_once(" place=").map(|(k, _)| k.to_owned()).unwrap();
+    let key_lines: Vec<String> = imported
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("keys  key="))
+        .map(|l| l.replace("m.cppm:", ""))
+        .collect();
+    let mut omitted = 0;
+    for l in want.iter().filter(|l| l.contains(" place=subst:") && !got.contains(l)) {
+        let key = header_of(l);
+        let present = key_lines.iter().any(|k| k.starts_with(&format!("{key} ")));
+        if present {
+            assert!(
+                key_lines.contains(&format!("{key} place=unplaced reason=parent-omitted")),
+                "{key} lost a place without failing closed:\n{}",
+                imported.stdout
+            );
+            omitted += 1;
+        }
+    }
+    // The image carries every key of this shape, failed ones included, so
+    // no link is dropped; `parent-omitted` itself is pinned by the image's
+    // writer and reader test (`a_key_whose_parent_is_left_out_imports_with_
+    // parent_omitted`).
+    assert_eq!(omitted, 0, "{}", imported.stdout);
+    let places = |lines: &[String]| -> Vec<String> {
+        lines.iter().filter(|l| l.contains(" place=")).cloned().collect()
+    };
+    assert_eq!(places(&got), places(&want), "nested places through the image");
+}
+
+/// `text` with the line of every `<line>:<col>` position moved by `by`.
+fn shift_positions(text: &str, by: i64) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        let starts = b[i].is_ascii_digit()
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
+        if starts {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b':' && b[j + 1].is_ascii_digit() {
+                let line: i64 = text[i..j].parse().unwrap();
+                write!(out, "{}", line + by).unwrap();
+                i = j;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+/// spec/ast.md §18.14.12 (WP-5087): the nested-attempt records compare
+/// equal before and after an edit that renames the detector class
+/// template (after the rename map) or moves the code down two lines (after
+/// the line map): the links print headers and positions, never internal
+/// ids or commit order.
+#[test]
+fn nested_attempt_links_survive_rename_and_relocate() {
+    let dir = scratch("nested-attempt-made-by-edits");
+    let main = "int main() { return lib::use() == 5 ? 0 : 1; }\n";
+    // Same-length name, so no column moves.
+    let renamed = NESTED_ATTEMPT_HEADER.replace("detector", "finder_t");
+    std::fs::write(dir.join("pre.cpp"), format!("{NESTED_ATTEMPT_HEADER}{main}")).unwrap();
+    std::fs::write(dir.join("rename.cpp"), format!("{renamed}{main}")).unwrap();
+    std::fs::write(dir.join("relocate.cpp"), format!("\n\n{NESTED_ATTEMPT_HEADER}{main}")).unwrap();
+    let lines = |file: &str| {
+        let o = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fclang-compat=19",
+                "-fkiln-written-ref-keys",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                file,
+            ],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        nested_attempt_lines(&o.stdout, file)
+    };
+    let pre = lines("pre.cpp");
+    assert!(pre.iter().any(|l| l.contains("detector")), "{pre:#?}");
+    assert!(pre.iter().any(|l| l.contains(" made=")), "{pre:#?}");
+    let mut rename: Vec<String> =
+        lines("rename.cpp").iter().map(|l| l.replace("finder_t", "detector")).collect();
+    rename.sort();
+    assert_eq!(rename, pre, "rename");
+    let mut relocate: Vec<String> =
+        lines("relocate.cpp").iter().map(|l| shift_positions(l, -2)).collect();
+    relocate.sort();
+    assert_eq!(relocate, pre, "relocate");
+}
+
+/// The uses of each [`made_by_sets_do_not_depend_on_use_order`] case: a
+/// shared head, then two uses compiled in both orders.
+const USE_ORDER_CASES: [(&str, &str, [&str; 2]); 3] = [
+    (
+        "constrained alias through deduction and by name",
+        "namespace n { struct Other { struct X { char m; }; }; }
+template <class T> struct G3 { G3(T) {} };
+template <class T> requires requires { typename T::X; }
+using GA3 = G3<T>;
+",
+        ["GA3 deduced{n::Other{}};", "GA3<n::Other> named{n::Other{}};"],
+    ),
+    (
+        "alias type-id through deduction and by name",
+        "namespace n { struct Other { struct X { char m; }; }; }
+template <class...> using void_t = void;
+template <class U, class T> struct G4 { G4(T) {} };
+template <class T> using GA4 = G4<void_t<typename T::X>, T>;
+",
+        ["GA4 deduced{n::Other{}};", "GA4<n::Other> named{n::Other{}};"],
+    ),
+    (
+        "constraint reached directly and through another alias",
+        "struct HasTag { using tag = int; };
+template <class T> requires requires { typename T::tag; } using Tagged = typename T::tag;
+template <class T> using WrapTagged = Tagged<T>;
+template <class T> concept HasTagged = requires { typename Tagged<T>; };
+template <class T> concept HasWrapTagged = requires { typename WrapTagged<T>; };
+",
+        ["static_assert(HasTagged<HasTag>);", "static_assert(HasWrapTagged<HasTag>);"],
+    ),
+];
+
+/// spec/ast.md §18.14.12 (WP-5087): a made-by set does not depend on which
+/// use substitutes first. A later use is served from a cache (an alias
+/// type-id, a satisfaction or an atom memo); the rows it replays are
+/// template-keyed and made by the hit's key, as a recording run would make
+/// them. In both orders the `made=` lines and the operand-row census are the
+/// same, with at least one made row and none unattributed, and the verifier
+/// finds nothing.
+#[test]
+fn made_by_sets_do_not_depend_on_use_order() {
+    let dir = scratch("made-by-use-order");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (name, head, uses) in USE_ORDER_CASES {
+            let mut got = Vec::new();
+            for (a, b) in [(0, 1), (1, 0)] {
+                std::fs::write(dir.join("t.cpp"), format!("{head}{}\n{}\n", uses[a], uses[b]))
+                    .unwrap();
+                let o = Command::new(kilnpp())
+                    .args(["-std=c++20", compat, "-fkiln-written-ref-keys", "-fsyntax-only"])
+                    .args(["-fkiln-dump-written-refs", "-fkiln-dump-written-ref-census", "t.cpp"])
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                assert!(o.status.success(), "{name} {compat} order {a}{b}:\n{stderr}");
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                let mut lines: Vec<String> = stdout
+                    .lines()
+                    .filter(|l| {
+                        (l.starts_with("keys  ") && l.contains(" made="))
+                            || l.starts_with("census-operand-rows ")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                lines.sort();
+                got.push(lines);
+            }
+            assert_eq!(got[0], got[1], "{name} {compat}");
+            assert!(got[0].iter().any(|l| l.contains(" made=spec:")), "{name} {compat}: {got:#?}");
+            assert!(
+                got[0].iter().any(|l| l.starts_with("census-operand-rows ")
+                    && l.ends_with(" unattributed=0")
+                    && !l.contains(" made=0 ")),
+                "{name} {compat}: {got:#?}"
+            );
+        }
+    }
+}
+
 /// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
 /// failure points, and caller delegations round-trip through both PCH
 /// snapshots and BMI declaration images.
@@ -1658,7 +2115,7 @@ inline long trigger_in_header() {
         assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
         assert!(
             o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fail_fn(")
-                && l.ends_with("<Empty>#signature/e0 rows=1 unaccounted=0 failed")),
+                && no_cert(l).ends_with("<Empty>#signature/e0 rows=1 unaccounted=0 failed")),
             "{}",
             o.stdout
         );
@@ -1670,7 +2127,7 @@ inline long trigger_in_header() {
         );
         assert!(
             o.stdout.lines().any(|l| l.starts_with("keys  key=deduce:fwd_fn(")
-                && l.ends_with("<double &>#deduce/e1 rows=1 unaccounted=0 rejected")),
+                && no_cert(l).ends_with("<double &>#deduce/e1 rows=1 unaccounted=0 rejected")),
             "{}",
             o.stdout
         );
@@ -5028,7 +5485,13 @@ fn partial_satisfaction_delegations_survive_pch() {
     let textual = [common.as_slice(), &["-include", "h.h", "use.cpp"]].concat();
     let replay = kiln(&dir, &textual);
     assert_eq!(replay.code, 0, "{}", replay.stderr);
-    assert_eq!(out.stdout, replay.stdout, "PCH dump differs from textual include");
+    // The extent-charge events are the parse's own counts, not carried: the
+    // prefix's charges happened while the PCH was built.
+    assert_eq!(
+        without_extent_charge_counts(&out.stdout),
+        without_extent_charge_counts(&replay.stdout),
+        "PCH dump differs from textual include"
+    );
 
     // FrontEnd exposes the key graph in the textual run.
     let args = textual.into_iter().map(str::to_owned).collect::<Vec<_>>();
@@ -7484,9 +7947,8 @@ inline constexpr int r_dnk = PDepAgg<int>::v;
 
 fn assert_wp4659_member_default_complete(label: &str, dump: &str) {
     assert!(
-        dump.lines()
-            .any(|l| l.starts_with("keys  key=default:O<A>::I@")
-                && l.ends_with(" rows=1 unaccounted=0")),
+        dump.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
+            && no_cert(l).ends_with(" rows=1 unaccounted=0")),
         "{label}: expected complete default key:\n{dump}"
     );
     assert!(
@@ -7628,7 +8090,7 @@ inline constexpr unsigned long sz = sizeof(O<A>);
     assert!(
         from_unrec.stdout.starts_with("unrecorded  precompiled prefix")
             && from_unrec.stdout.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
-                && l.ends_with(" rows=0 unaccounted=?")),
+                && no_cert(l).ends_with(" rows=0 unaccounted=?")),
         "unrecorded pch must fail closed with unaccounted=?:\n{}",
         from_unrec.stdout
     );
@@ -7673,7 +8135,7 @@ inline constexpr unsigned long sz = sizeof(O<A>);
     assert!(
         from_unrec_bmi.stdout.starts_with("unrecorded  module m (")
             && from_unrec_bmi.stdout.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
-                && l.ends_with(" rows=0 unaccounted=?")),
+                && no_cert(l).ends_with(" rows=0 unaccounted=?")),
         "unrecorded bmi must fail closed with unaccounted=?:\n{}",
         from_unrec_bmi.stdout
     );
@@ -11446,7 +11908,7 @@ void use_a(A a) {
     ]);
     for (label, out) in [("text", &a_text.stdout), ("pch", &a_pch.stdout), ("bmi", &a_bmi.stdout)] {
         assert!(
-            !out.lines().any(|l| l.ends_with("place=unplaced")),
+            !out.lines().any(|l| no_cert(l).ends_with("place=unplaced")),
             "test (a) {label} has Unplaced:\n{out}"
         );
         assert!(
@@ -11646,7 +12108,7 @@ S make_s() { return S{}; }
     );
     assert_eq!(out.code, 0, "stderr:\n{}", out.stderr);
     assert!(
-        !out.stdout.lines().any(|l| l.ends_with("place=unplaced")),
+        !out.stdout.lines().any(|l| no_cert(l).ends_with("place=unplaced")),
         "decltype(m) n = m must have zero Unplaced keys:\n{}",
         out.stdout
     );
@@ -11764,7 +12226,7 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
         ("bmi", &bmi.stdout, "d_mod.cppm"),
     ] {
         assert!(
-            !out.lines().any(|l| l.ends_with("place=unplaced")),
+            !out.lines().any(|l| no_cert(l).ends_with("place=unplaced")),
             "{label}: no destructor key may be Unplaced:\n{out}"
         );
         let spec = |role: &str, line: u32, dtor: &str, in_spec: &str, name: &str| -> String {
@@ -11849,6 +12311,677 @@ void use_10(ZZ<T10*>* p) { late_tid(p); }
             assert_eq!(got, want, "{label}: {tmpl}{arg} places mismatch:\n{out}");
         }
     }
+}
+
+/// WP-5006: BMI image carry and replay parity when an imported class template's
+/// NTTP type is an alias template from the module (`alias:B<int>` whose row
+/// references an implicitly instantiated member typedef `Q<int>::type` not
+/// otherwise referenced by declarations in the module). Verifies every consumer
+/// instantiation order under `KILN_VERIFY_WRITTEN_REFS=1`, plus the non-root
+/// specialization-member case (`K<Q<T>::ok>::type`).
+#[test]
+fn wp5006_bmi_nttp_type_alias_key_parity_and_orders() {
+    let dir = scratch("wp5006-bmi-nttp-alias");
+    let mod_src = "\
+export module me;
+export {
+  template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me.cppm"), mod_src).unwrap();
+    let built = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me.cppm",
+            "-o",
+            "me.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "precompile failed:\n{}", built.stderr);
+    assert!(
+        built.stderr.contains("with a declaration image of"),
+        "expected kind-2 declaration image:\n{}",
+        built.stderr
+    );
+
+    let cases = [
+        ("empty", "import me;\n", false),
+        ("int_only", "import me;\nH6<int> c;\n", false),
+        ("long_only", "import me;\nH6<long> b;\n", true),
+        ("int_then_long", "import me;\nH6<int> c;\nH6<long> b;\n", true),
+        ("long_then_int", "import me;\nH6<long> b;\nH6<int> c;\n", true),
+    ];
+    for (name, user_src, has_long) in cases {
+        let user_file = format!("use_{name}.cpp");
+        std::fs::write(dir.join(&user_file), user_src).unwrap();
+        let via_image = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me=me.pcm",
+                &user_file,
+            ],
+        );
+        assert_eq!(via_image.code, 0, "{name} (image):\n{}", via_image.stderr);
+        let via_replay = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me=me.pcm",
+                &user_file,
+            ],
+        );
+        assert_eq!(via_replay.code, 0, "{name} (replay):\n{}", via_replay.stderr);
+        assert_eq!(via_image.stdout, via_replay.stdout, "{name}: BMI image vs replay parity");
+        assert!(
+            !via_image.stdout.contains("unrecorded"),
+            "{name}: unexpected unrecorded gap:\n{}",
+            via_image.stdout
+        );
+        for needle in [
+            "key=alias:B@me.cppm:4:27<int> rows=1 unaccounted=0",
+            "key=nttp-type:N@me.cppm:5:40<int>#1 rows=0 unaccounted=0",
+            "key=default:H6@me.cppm:6:42<int>#1 rows=0 unaccounted=0",
+        ] {
+            assert!(
+                via_image.stdout.contains(needle),
+                "{name}: missing {needle:?} in:\n{}",
+                via_image.stdout
+            );
+        }
+        if has_long {
+            for needle in [
+                "key=alias:B@me.cppm:4:27<long> rows=1 unaccounted=0",
+                "key=nttp-type:N@me.cppm:5:40<long>#1 rows=0 unaccounted=0",
+                "key=default:H6@me.cppm:6:42<long>#1 rows=0 unaccounted=0",
+            ] {
+                assert!(
+                    via_image.stdout.contains(needle),
+                    "{name}: missing {needle:?} in:\n{}",
+                    via_image.stdout
+                );
+            }
+        }
+    }
+}
+
+/// WP-5006: multi-hop specialization members (`Q<int>::inner` and
+/// `K<int>::type`) referenced only by an alias substitution key carry cleanly
+/// in a BMI declaration image with zero keys left out and exact replay parity.
+#[test]
+fn wp5006_bmi_nttp_type_alias_multi_hop_member_parity() {
+    let dir = scratch("wp5006-bmi-nttp-alias-multihop");
+    let non_root_mod = "\
+export module me_nonroot;
+export {
+  template<class T> struct Q { using inner = int; };
+  template<class T> struct K { using type = int; };
+  template<class T> using B = typename K<typename Q<T>::inner>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_nonroot.cppm"), non_root_mod).unwrap();
+    std::fs::write(dir.join("use_nonroot.cpp"), "import me_nonroot;\nH6<int> c;\nH6<long> b;\n")
+        .unwrap();
+    let nr_built = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_nonroot.cppm",
+            "-o",
+            "me_nonroot.pcm",
+        ],
+    );
+    assert_eq!(nr_built.code, 0, "nonroot precompile:\n{}", nr_built.stderr);
+    assert!(
+        nr_built.stderr.contains("with a declaration image of"),
+        "expected kind-2 declaration image for nonroot:\n{}",
+        nr_built.stderr
+    );
+    let nr_img = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_nonroot=me_nonroot.pcm",
+            "use_nonroot.cpp",
+        ],
+    );
+    let nr_rep = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_nonroot=me_nonroot.pcm",
+            "use_nonroot.cpp",
+        ],
+    );
+    assert_eq!(nr_img.code, 0, "nonroot image:\n{}", nr_img.stderr);
+    assert_eq!(nr_rep.code, 0, "nonroot replay:\n{}", nr_rep.stderr);
+    assert_eq!(nr_img.stdout, nr_rep.stdout, "nonroot BMI image vs replay parity");
+    assert!(!nr_img.stdout.contains("unrecorded"), "unexpected gap:\n{}", nr_img.stdout);
+}
+
+/// WP-5006: `alias_cache` entries populated while building a keys-off BMI
+/// declaration image (`image_builds > 0`) are evicted after import so a keyed
+/// consumer's use re-creates the `Alias` key cleanly under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_bmi_keys_off_alias_recreates_key_after_image_build() {
+    let dir = scratch("wp5006-bmi-nokeys-alias");
+    let mod_nokeys = "\
+export module me_nk;
+export {
+  template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_nk.cppm"), mod_nokeys).unwrap();
+    let built_nk = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_nk.cppm",
+            "-o",
+            "me_nk.pcm",
+        ],
+    );
+    assert_eq!(built_nk.code, 0, "{}", built_nk.stderr);
+    assert!(built_nk.stderr.contains("with a declaration image of"), "{}", built_nk.stderr);
+    for (name, user_src) in [
+        ("int_then_long", "import me_nk;\nH6<int> c;\nH6<long> b;\n"),
+        ("long_then_int", "import me_nk;\nH6<long> b;\nH6<int> c;\n"),
+    ] {
+        let f = format!("use_nk_{name}.cpp");
+        std::fs::write(dir.join(&f), user_src).unwrap();
+        let out = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-fkiln-dump-written-refs",
+                "-fsyntax-only",
+                "-fmodule-file=me_nk=me_nk.pcm",
+                &f,
+            ],
+        );
+        assert_eq!(out.code, 0, "nokeys {name}:\n{}", out.stderr);
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<int> rows=0 unaccounted=?"),
+            "nokeys {name}: missing re-created alias:B<int>:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<int> root[0]=typename Q<int>::type"),
+            "nokeys {name}: missing re-created alias:B<int> root:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("key=alias:B@me_nk.cppm:4:27<long> rows=0 unaccounted=?"),
+            "nokeys {name}: missing alias:B<long>:\n{}",
+            out.stdout
+        );
+    }
+}
+
+/// WP-5006: when a specialization member (such as a bit-field class) prevents
+/// carrying `alias:B<int>` in a BMI declaration image, evicting the
+/// `image_builds` `alias_cache` entry lets the consumer re-create `alias:B<int>`
+/// and `nttp-type:N<int>#1` with `unaccounted=0` under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_bmi_omitted_bitfield_alias_recreates_key_after_image_build() {
+    let dir = scratch("wp5006-bmi-bitfield-alias");
+    let mod_bf = "\
+export module me_bf;
+export {
+  template<class T> struct Q { int x : 1; using type = int; };
+  template<class T> using B = typename Q<T>::type;
+  template<class T, B<T> V = 0> struct N {};
+  template<class T, class = N<T>> struct H6 {};
+  inline H6<int> a6;
+}
+";
+    std::fs::write(dir.join("me_bf.cppm"), mod_bf).unwrap();
+    let built_bf = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "me_bf.cppm",
+            "-o",
+            "me_bf.pcm",
+        ],
+    );
+    assert_eq!(built_bf.code, 0, "{}", built_bf.stderr);
+    assert!(built_bf.stderr.contains("with a declaration image of"), "{}", built_bf.stderr);
+    std::fs::write(dir.join("use_bf.cpp"), "import me_bf;\nH6<int> c;\nH6<long> b;\n").unwrap();
+    let out_bf = kiln_verified(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fsyntax-only",
+            "-fmodule-file=me_bf=me_bf.pcm",
+            "use_bf.cpp",
+        ],
+    );
+    assert_eq!(out_bf.code, 0, "bitfield omitted alias:\n{}", out_bf.stderr);
+    for needle in [
+        "key=alias:B@me_bf.cppm:4:27<int> rows=1 unaccounted=0",
+        "key=nttp-type:N@me_bf.cppm:5:40<int>#1 rows=0 unaccounted=0",
+        "key=alias:B@me_bf.cppm:4:27<long> rows=1 unaccounted=0",
+        "key=nttp-type:N@me_bf.cppm:5:40<long>#1 rows=0 unaccounted=0",
+    ] {
+        assert!(
+            out_bf.stdout.contains(needle),
+            "bitfield case missing {needle:?} in:\n{}",
+            out_bf.stdout
+        );
+    }
+}
+
+/// WP-5006: PCH snapshot carry of the same alias-template NTTP-type shape
+/// matches textual `-include` across consumer instantiation orders under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5006_pch_nttp_type_alias_key_parity() {
+    let dir = scratch("wp5006-pch-nttp-alias");
+    let hdr = "\
+template<class T> struct Q { using type = int; static constexpr bool ok = true; };
+template<class T> using B = typename Q<T>::type;
+template<class T, B<T> V = 0> struct N {};
+template<class T, class = N<T>> struct H6 {};
+inline H6<int> a6;
+";
+    std::fs::write(dir.join("me.hpp"), hdr).unwrap();
+    let built = kiln_verified(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "me.hpp", "-o", "me.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    for (name, user_src) in [
+        ("long_only", "H6<long> b;\n"),
+        ("int_then_long", "H6<int> c;\nH6<long> b;\n"),
+        ("long_then_int", "H6<long> b;\nH6<int> c;\n"),
+    ] {
+        let f = format!("use_{name}.cpp");
+        std::fs::write(dir.join(&f), user_src).unwrap();
+        let via_pch = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "me.pch",
+                &f,
+            ],
+        );
+        assert_eq!(via_pch.code, 0, "pch {name}:\n{}", via_pch.stderr);
+        let via_direct = kiln_verified(
+            &dir,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "me.hpp",
+                &f,
+            ],
+        );
+        assert_eq!(via_direct.code, 0, "direct {name}:\n{}", via_direct.stderr);
+        assert_eq!(via_pch.stdout, via_direct.stdout, "pch vs direct parity ({name})");
+    }
+}
+
+/// WP-4998: BMI declaration images reconcile carried substitution-key
+/// delegations across all `SubstKind`s and outcomes (`DELEG_LINKED`,
+/// `IMAGE_VERSION` 197):
+/// 1. When a `Substituted` target key (e.g. `alias:A<int>`) is left out of a
+///    module's declaration image and never re-committed in the importer, the
+///    caller's `unaccounted` count reflects `+1` (`KILN_VERIFY_WRITTEN_REFS=1`
+///    agrees with the recomputed count).
+/// 2. When the importer subsequently re-commits that target key, the waiting
+///    caller reverses its `+1` charge back to `0` (`KILN_VERIFY_WRITTEN_REFS=1`
+///    agrees in both consumer orders).
+/// 3. A module whose keys delegate to an accounted `Satisfaction` key writes
+///    its declaration image cleanly (`as kind 2`, never failing `keys_ok` or
+///    falling back to replay) and verifies on import.
+/// 4. Delegations across `Satisfaction`, `Alias`, `DefaultArg`, `PartialMatch`,
+///    `NttpType`, and `Deduction` survive kind-2 BMI import cleanly under
+///    `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end BMI delegation reconciliation suite")]
+fn bmi_delegation_account_reconciles_and_reverses_on_commit() {
+    let kiln_verified = |dir: &Path, args: &[&str]| -> Out {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(dir)
+            .env("KILN_SNAP_TIMING", "1")
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr,
+        }
+    };
+
+    // Repro 1 & Repro 2: `H<int>#1` delegates to `alias:A<int>`, which is left
+    // out of `m4.pcm`. Verify both consumer orders (never re-committed vs
+    // re-committed by `H<int> a;`).
+    let d4 = scratch("wp4998-m4");
+    std::fs::write(
+        d4.join("m4.cppm"),
+        "\
+export module m4;
+export {
+  template<class T> concept C = sizeof(T) > 0;
+  template<C T> struct Q { using type = int; };
+  template<class T> using A = typename Q<T>::type;
+  template<class T, class = A<T>> struct H {};
+  inline H<int> h2;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(d4.join("m4_use.cpp"), "import m4;\nH<long> b;\n").unwrap();
+    std::fs::write(d4.join("m4_use2.cpp"), "import m4;\nH<int> a; H<long> b;\n").unwrap();
+
+    let made4 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m4.cppm",
+            "-o",
+            "m4.pcm",
+        ],
+    );
+    assert_eq!(made4.code, 0, "m4 precompile failed:\n{}", made4.stderr);
+    assert!(made4.stderr.contains("as kind 2"), "expected kind-2 BMI for m4:\n{}", made4.stderr);
+
+    // Repro 1: `alias:A<int>` never re-committed in importer.
+    let use1 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m4=m4.pcm",
+            "m4_use.cpp",
+        ],
+    );
+    assert_eq!(use1.code, 0, "m4_use failed:\n{}", use1.stderr);
+    assert!(
+        use1.stderr.contains("imported 'm4' from its declaration image"),
+        "expected declaration image import for m4_use:\n{}",
+        use1.stderr
+    );
+    // With WP-5006 the image carries `alias:A<int>` itself, so the key left
+    // out of `m4.pcm` is the alias's own `sat:Q<int>` delegation: the +1
+    // charge lands one level down, on `alias:A<int>`, and `default:H<int>`
+    // (whose delegation to the carried alias is linked) charges nothing.
+    assert!(
+        use1.stdout
+            .lines()
+            .any(|l| l.contains("alias:A") && l.contains("<int>") && l.contains("unaccounted=1")),
+        "expected alias:A<int> to charge +1 for its left-out sat:Q<int> delegation:\n{}",
+        use1.stdout
+    );
+    assert!(
+        use1.stdout.lines().any(|l| l.contains("alias:A")
+            && l.contains("<int>")
+            && l.contains("unaccounted-delegation=sat:Q")),
+        "expected alias:A<int>'s unlinked delegation to be sat:Q<int>:\n{}",
+        use1.stdout
+    );
+    assert!(
+        use1.stdout
+            .lines()
+            .any(|l| l.contains("default:H") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected H<int> default key to charge nothing once alias:A<int> is carried:\n{}",
+        use1.stdout
+    );
+
+    // Repro 2: `H<int> a;` commits `sat:Q<int>` in the importer -> reverses
+    // `alias:A<int>`'s +1 back to 0 (with WP-5006 the alias key is carried,
+    // so the reversed charge is the alias's, not `default:H<int>`'s).
+    let use2 = kiln_verified(
+        &d4,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m4=m4.pcm",
+            "m4_use2.cpp",
+        ],
+    );
+    assert_eq!(use2.code, 0, "m4_use2 failed:\n{}", use2.stderr);
+    assert!(
+        use2.stderr.contains("imported 'm4' from its declaration image"),
+        "expected declaration image import for m4_use2:\n{}",
+        use2.stderr
+    );
+    assert!(
+        use2.stdout
+            .lines()
+            .any(|l| l.contains("default:H") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected H<int> default key to reverse to unaccounted=0 once alias:A<int> commits:\n{}",
+        use2.stdout
+    );
+    assert!(
+        use2.stdout
+            .lines()
+            .any(|l| l.contains("alias:A") && l.contains("<int>") && l.contains("unaccounted=0")),
+        "expected alias:A<int> to reverse to unaccounted=0 once sat:Q<int> commits:\n{}",
+        use2.stdout
+    );
+
+    // Repro 3: module whose keys delegate to an accounted `Satisfaction` key
+    // writes a kind-2 BMI declaration image cleanly (never fails `keys_ok` or
+    // falls back to replay).
+    let d2 = scratch("wp4998-m2");
+    std::fs::write(
+        d2.join("m2.cppm"),
+        "\
+export module m2;
+export {
+  template<class T> concept C = sizeof(T) > 0;
+  template<C T> using A = T;
+  template<class T, class = A<T>> struct H {};
+  inline H<int> h2;
+}
+",
+    )
+    .unwrap();
+    std::fs::write(d2.join("m2_use.cpp"), "import m2;\nH<long> b;\n").unwrap();
+
+    let made2 = kiln_verified(
+        &d2,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "m2.cppm",
+            "-o",
+            "m2.pcm",
+        ],
+    );
+    assert_eq!(made2.code, 0, "m2 precompile failed:\n{}", made2.stderr);
+    assert!(
+        made2.stderr.contains("as kind 2"),
+        "expected kind-2 BMI for m2 (Satisfaction delegation must pass keys_ok):\n{}",
+        made2.stderr
+    );
+
+    let use_m2 = kiln_verified(
+        &d2,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m2=m2.pcm",
+            "m2_use.cpp",
+        ],
+    );
+    assert_eq!(use_m2.code, 0, "m2_use failed:\n{}", use_m2.stderr);
+    assert!(
+        use_m2.stderr.contains("imported 'm2' from its declaration image"),
+        "expected declaration image import for m2_use:\n{}",
+        use_m2.stderr
+    );
+
+    // Multi-kind BMI round-trip exercising `Satisfaction`, `Alias`,
+    // `DefaultArg`, `PartialMatch`, `NttpType`, and `Deduction` delegations.
+    let dall = scratch("wp4998-all-kinds");
+    std::fs::write(
+        dall.join("all_kinds.cppm"),
+        "\
+export module all_kinds;
+export {
+  template<class T> concept NonZero = sizeof(T) > 0;
+  template<class T> struct Wrap { using type = T; };
+  template<NonZero T> using AliasT = typename Wrap<T>::type;
+  template<class T, class U = AliasT<T>> struct Holder {};
+  template<class T> struct Match { static constexpr int v = 1; };
+  template<class T> struct Match<T*> { using elem = AliasT<T>; static constexpr int v = 2; };
+  template<class T, typename Wrap<T>::type V = 0> struct WithNttp { static constexpr auto v = V; };
+  template<class T> AliasT<T> deduce_fn(T, typename T::missing* = nullptr);
+  template<class T> int deduce_fn(T, ...) { return 0; }
+  inline Holder<int> h_int;
+  inline Match<int*> m_ptr;
+  inline WithNttp<int> wn_int;
+  inline int d_int = deduce_fn(1);
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dall.join("use_all.cpp"),
+        "\
+import all_kinds;
+Holder<int> h1;
+Holder<long> h2;
+Match<long*> m2;
+WithNttp<long> wn2;
+int d2 = deduce_fn(2L);
+",
+    )
+    .unwrap();
+    let made_all = kiln_verified(
+        &dall,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "all_kinds.cppm",
+            "-o",
+            "all_kinds.pcm",
+        ],
+    );
+    assert_eq!(made_all.code, 0, "all_kinds precompile failed:\n{}", made_all.stderr);
+    assert!(
+        made_all.stderr.contains("as kind 2"),
+        "expected kind-2 BMI for all_kinds:\n{}",
+        made_all.stderr
+    );
+    let use_all = kiln_verified(
+        &dall,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=all_kinds=all_kinds.pcm",
+            "use_all.cpp",
+        ],
+    );
+    assert_eq!(use_all.code, 0, "use_all failed:\n{}", use_all.stderr);
+    assert!(
+        use_all.stderr.contains("imported 'all_kinds' from its declaration image"),
+        "expected declaration image import for use_all:\n{}",
+        use_all.stderr
+    );
 }
 
 /// WP-4987 (spec/ast.md §18.9.3, §18.10.1, §18.10.2): the attempt events an
@@ -12044,7 +13177,9 @@ HoldInvoc<int> hinvoc;
         for want in ["is_empty", "is_final", "is_trivially_copyable"] {
             let head = format!("keys  key=base-clause:std::{want}@");
             assert!(
-                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=0")),
+                stdout
+                    .lines()
+                    .any(|l| l.starts_with(&head) && no_cert(l).ends_with(" unaccounted=0")),
                 "{std_flag} {compat}: expected a closed std::{want} base-clause key"
             );
         }
@@ -12058,7 +13193,8 @@ HoldInvoc<int> hinvoc;
                         && !l.contains("unaccounted=0"));
                 charged
                     && !(trait_key(l)
-                        && (l.ends_with(" unaccounted=1") || l.ends_with(" unaccounted-misses=1")))
+                        && (no_cert(l).ends_with(" unaccounted=1")
+                            || no_cert(l).ends_with(" unaccounted-misses=1")))
             })
             .collect();
         assert!(
@@ -12810,7 +13946,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
                 o.stdout.lines().any(|l| {
                     l.starts_with("keys  key=base-clause:std::__call_is_nothrow@")
                         && l.contains(ok_case)
-                        && l.ends_with("unaccounted=0")
+                        && no_cert(l).ends_with("unaccounted=0")
                 }),
                 "{compat}: expected unaccounted=0 __call_is_nothrow for {ok_case}:\n{}",
                 o.stdout
@@ -12819,7 +13955,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
                 o.stdout.lines().any(|l| {
                     l.starts_with("keys  key=constexpr-body:std::__call_is_nt@")
                         && l.contains(ok_case)
-                        && l.ends_with("unaccounted=0")
+                        && no_cert(l).ends_with("unaccounted=0")
                 }),
                 "{compat}: expected unaccounted=0 constexpr-body:__call_is_nt for {ok_case}:\n{}",
                 o.stdout
@@ -12830,7 +13966,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
                 o.stdout.lines().any(|l| {
                     l.starts_with("keys  key=base-clause:std::__call_is_nothrow@")
                         && l.contains(charge_case)
-                        && l.ends_with("unaccounted=1")
+                        && no_cert(l).ends_with("unaccounted=1")
                 }),
                 "{compat}: {charge_case} must fail closed with unaccounted=1:\n{}",
                 o.stdout
@@ -12930,7 +14066,7 @@ static_assert(is_nt_read<TmplFn<int>, int>::value);
             o.stdout.lines().any(|l| {
                 l.starts_with("keys  key=base-clause:is_nt_read@")
                     && l.contains("TmplFn<int>")
-                    && l.ends_with("unaccounted=1")
+                    && no_cert(l).ends_with("unaccounted=1")
             }),
             "charging case TmplFn<int> must stay charged after carry:\n{}",
             o.stdout
@@ -13167,7 +14303,9 @@ static_assert(UseFn<int>::value && !UseFn<long>::value);
         for &(prefix, arg) in req {
             assert!(
                 o.stdout.lines().any(|l| {
-                    l.starts_with(prefix) && l.contains(arg) && l.ends_with("unaccounted=1")
+                    l.starts_with(prefix)
+                        && l.contains(arg)
+                        && no_cert(l).ends_with("unaccounted=1")
                 }),
                 "missing charged key {prefix}...{arg} unaccounted=1 in:\n{}",
                 o.stdout
@@ -13225,8 +14363,11 @@ fn trait_key_accounts(dump: &str) -> std::collections::BTreeMap<String, String> 
     for l in dump.lines() {
         let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
         let Some((head, account)) = rest.split_once(" rows=") else { continue };
-        let (Some(at), Some(args)) = (head.find('@'), head.find('<')) else { continue };
-        let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), account.to_owned());
+        // The arguments follow the location (a member's class may have its own).
+        let Some(at) = head.find('@') else { continue };
+        let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
+        let _ =
+            out.insert(format!("{}{}", &head[..at], &head[args..]), no_cert(account).to_owned());
     }
     out
 }
@@ -13430,63 +14571,222 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
-/// WP-5058 (spec/ast.md §18.14.11): a variable whose initialization read a
-/// missed class is in `extent_miss`, which a PCH and a module interface
-/// carry, so a consumer whose keys read its value gives the same accounts as
-/// one file: a variable template's pattern (its written initializer's
-/// constructor choice is a base query of the missed `D6`), a specialization
-/// instantiated in the prefix (a cast), a namespace-scope variable and a
-/// static data member of a non-template class charge; the clean twins stay
-/// complete.
+/// WP-5062 (spec/ast.md §18.14.11): a namespace-scope declaration's extent
+/// puts what it declares in `extent_miss`, which a PCH and a module
+/// interface carry, so a consumer whose keys read those entities (a
+/// function found by ADL, an alias read as a member's return type, a
+/// lambda's closure, an alias template's pattern, a function template's
+/// return type, a variable's value, an enumerator, a concept, a structured
+/// binding through its decomposition variable, the call operator of a
+/// closure whose body under a written return type missed, called through a
+/// copy or a prvalue of the closure type) gives the same
+/// accounts as one file and as `-include`: charged over the missed
+/// declarations, complete over the clean twins.
 #[test]
-fn wp5058_var_init_read_sets_carry_through_pch_and_bmi() {
-    let dir = scratch("wp5058-var-init-carry");
+#[allow(clippy::too_many_lines, reason = "one source, five consumers, one table")]
+fn wp5062_namespace_declaration_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5062-ns-decl-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+struct Meta {};
+template <bool B> struct Dt {};
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Meta; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+struct Tg {};
+TrB<long>::type adl_g(Tg);
+struct TgC {};
+TrBC<long>::type adl_gc(TgC);
+using GT = TrB<long>::type;
+using GTC = TrBC<long>::type;
+inline auto lam = []() -> TrB<long>::type { return {}; };
+inline auto lamc = []() -> TrBC<long>::type { return {}; };
+template <class U> using NG = TrB<long>::type;
+template <class U> using NGC = TrBC<long>::type;
+template <class U> TrB<long>::type ft(U);
+constexpr bool vb = noexcept(W<long>());
+constexpr bool vbc = sizeof(TrBC<long>::type) == 1;
+enum E { en = noexcept(W<long>()) };
+template <class T> concept Cn = sizeof(typename TrB<long>::type) == 1 && sizeof(T) > 0;
+template <class T> struct Box { T t; };
+auto [sb] = Box<TrB<long>::type>{};
+auto [sbc] = Box<TrBC<long>::type>{};
+inline auto lamv = []() -> bool { return noexcept(W<long>()); };
+inline auto lamvc = []() -> bool { return sizeof(TrBC<long>::type) == 1; };
+";
+    let consumer = "\
+template <class T> using AdlG = decltype(adl_g(T{}));
+template <class T> using AdlGC = decltype(adl_gc(T{}));
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class F> using Call = decltype((*(F *)0)());
+template <class T> using FT = decltype(ft(T{}));
+template <class T> using VB = IC<bool, vb && sizeof(T)>;
+template <class T> using VBC = IC<bool, vbc && sizeof(T)>;
+template <class T> using EN = IC<int, en + sizeof(T) * 0>;
+template <class T> using CN = IC<bool, Cn<T>>;
+struct UG { GT f() const; };
+struct UGC { GTC f() const; };
+using k1 = AdlG<Tg>;
+using c1 = AdlGC<TgC>;
+using k2 = Ret<UG>;
+using c2 = Ret<UGC>;
+using k3 = Call<decltype(lam)>;
+using c3 = Call<decltype(lamc)>;
+using k4 = NG<int>;
+using c4 = NGC<int>;
+using k5 = FT<int>;
+using k6 = VB<int>;
+using c6 = VBC<int>;
+using k7 = EN<int>;
+using k8 = CN<int>;
+template <class T> using DB = decltype((T{}, sb));
+template <class T> using DBC = decltype((T{}, sbc));
+using k9 = DB<int>;
+using c9 = DBC<int>;
+static_assert(__is_same(k9, Meta &) && __is_same(c9, Meta &));
+constexpr auto lamz = decltype(lamv){};
+constexpr auto lamzc = decltype(lamvc){};
+template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
+template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
+template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
+template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+struct ULV { decltype(lamv) f() const; };
+using k10 = CLZ<int>;
+using c10 = CLZC<int>;
+using k11 = CLP<int>;
+using c11 = CLPC<int>;
+using c12 = Ret<ULV>;
+static_assert(!k10::value && c10::value && !k11::value && c11::value);
+static_assert(__is_same(c12, decltype(lamv)));
+static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
+static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
+static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
+static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let charged = |k: &str| {
+        one.get(k).and_then(|a| a.rsplit_once(" unaccounted=")).map(|(_, a)| a.to_owned())
+    };
+    for k in [
+        "AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>",
+        "CLZ<int>", "CLP<int>",
+    ] {
+        assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
+    }
+    for k in [
+        "AdlGC<TgC>",
+        "Ret<UGC>",
+        "NGC<int>",
+        "VBC<int>",
+        "DBC<int>",
+        "CLZC<int>",
+        "CLPC<int>",
+        "Ret<ULV>",
+    ] {
+        assert_eq!(charged(k).as_deref(), Some("0"), "{k}: {one:?}");
+    }
+    let lambda = |var: &str| {
+        one.iter()
+            .find(|(k, _)| k.starts_with("Call<") && k.contains(&format!("{var}::")))
+            .and_then(|(_, a)| a.rsplit_once(" unaccounted="))
+            .map(|(_, a)| a.to_owned())
+    };
+    assert_eq!(lambda("lam").as_deref(), Some("1"), "{one:?}");
+    assert_eq!(lambda("lamc").as_deref(), Some("0"), "{one:?}");
+    let included = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(included, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
+/// accounted one by one, and the bits that record it (a member alias
+/// template of an instantiation, a pattern whose definition read a missed
+/// part non-dependently, a member class template's pattern) live in
+/// `extent_miss`, which a PCH and a module interface carry. A consumer gives
+/// the accounts of one file and of `-include`: charged over a member alias
+/// template that reads a miss, one that names a missed sibling, a class
+/// template's non-dependent member alias template and member typedef and a
+/// member class template of a non-template class; complete over a member
+/// alias template that names only a clean sibling and over the clean twins.
+/// The header instantiates `A4<long>` and `B3<int>` before the consumer
+/// names their members.
+#[test]
+fn wp5068_class_template_member_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5068-member-carry");
     let shared = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
-template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
 struct Meta {};
 struct Other {};
 template <bool B> struct Dt {};
-template <> struct Dt<false> { ~Dt() = delete; };
-template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {
-  Dt<noexcept(W<T>())> d;
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Other; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+template <class T> struct A1 { template <class U> using mty = typename TrB<T>::type; };
+template <class T> struct A4 {
+  using bad = typename TrB<T>::type;
+  using fine = int;
+  template <class U> using rd = Pick<sizeof(U) == 1, bad, int>;
+  template <class U> using ok = Pick<sizeof(U) == 1, fine, int>;
 };
-template <class T> struct HC : Pick<__is_same(T, long), Meta, Other>::type {};
-struct D6 : H<long> {};
-struct D6C : HC<long> {};
-struct S { constexpr operator D6 *() const { return nullptr; } };
-struct SC { constexpr operator D6C *() const { return nullptr; } };
-struct X { int v; constexpr X(Meta *) : v(1) {} constexpr X(Other *) : v(2) {} };
-struct Hold { using Tgt = X; };
-template <class T> constexpr T v1 = X(S{}).v;
-template <class T> constexpr typename T::Tgt v2{(D6 *)nullptr};
-constexpr int pre = v2<Hold>.v;
-constexpr int n8 = X(S{}).v;
-struct Q9 { static constexpr int k = X(S{}).v; };
-template <class T> constexpr T cv1 = X(SC{}).v;
-template <class T> constexpr typename T::Tgt cv2{(D6C *)nullptr};
-constexpr int cpre = cv2<Hold>.v;
-constexpr int cn8 = X(SC{}).v;
+template <class T> struct B1 { template <class U> using mty = TrB<long>::type; };
+template <class T> struct B3 { using type = TrB<long>::type; };
+struct MT { template <class U> struct In { using type = TrB<long>::type; }; };
+template <class T> struct C1 { template <class U> using mty = typename TrBC<T>::type; };
+template <class T> struct CB3 { using type = TrBC<long>::type; };
+struct MTC { template <class U> struct In { using type = TrBC<long>::type; }; };
+using pre1 = A4<long>::bad;
+using pre2 = B3<int>::type;
 ";
     let consumer = "\
-template <class T> using A1 = IC<T, v1<T>>;
-template <class T> using A2 = IC<int, v2<T>.v>;
-template <class T> using A8 = IC<int, n8 + 0 * sizeof(T)>;
-template <class T> using A9 = IC<int, Q9::k + 0 * sizeof(T)>;
-template <class T> using CA1 = IC<T, cv1<T>>;
-template <class T> using CA2 = IC<int, cv2<T>.v>;
-template <class T> using CA8 = IC<int, cn8 + 0 * sizeof(T)>;
-using a1 = A1<int>;
-using a2 = A2<Hold>;
-using a8 = A8<int>;
-using a9 = A9<int>;
-using ca1 = CA1<int>;
-using ca2 = CA2<Hold>;
-using ca8 = CA8<int>;
-static_assert(a1::value == 2 && a2::value == 2 && a8::value == 2 && a9::value == 2);
-static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 && cpre == 1);
+template <class T> using MemT = typename T::type;
+using a1 = A1<long>::mty<int>;
+using a4 = A4<long>::rd<char>;
+using o4 = A4<long>::ok<char>;
+using b1 = B1<int>::mty<int>;
+using b3 = MemT<B3<int>>;
+using m2 = MemT<MT::In<int>>;
+using c1 = C1<long>::mty<int>;
+using cb3 = MemT<CB3<int>>;
+using cm2 = MemT<MTC::In<int>>;
+static_assert(__is_same(a1, Other) && __is_same(a4::type, Other) && __is_same(o4::type, int));
+static_assert(__is_same(b1, Other) && __is_same(b3, Other) && __is_same(m2, Other));
+static_assert(__is_same(c1, Meta) && __is_same(cb3, Meta) && __is_same(cm2, Meta));
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
@@ -13512,17 +14812,354 @@ static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
     let want = [
-        ("A1<int>", "0 unaccounted=1"),
-        ("A2<Hold>", "1 unaccounted=1"),
-        ("A8<int>", "0 unaccounted=1"),
-        ("A9<int>", "0 unaccounted=1"),
-        ("CA1<int>", "0 unaccounted=0"),
-        ("CA2<Hold>", "1 unaccounted=0"),
-        ("CA8<int>", "0 unaccounted=0"),
+        ("A1<long>::mty<int>", "1 unaccounted=1"),
+        ("A4<long>::rd<char>", "0 unaccounted=1"),
+        ("B1<int>::mty<int>", "0 unaccounted=1"),
+        ("MemT<B3<int>>", "1 unaccounted=1"),
+        ("MemT<MT::In<int>>", "1 unaccounted=1"),
+        ("A4<long>::ok<char>", "0 unaccounted=0"),
+        ("C1<long>::mty<int>", "1 unaccounted=0"),
+        ("MemT<CB3<int>>", "1 unaccounted=0"),
+        ("MemT<MTC::In<int>>", "1 unaccounted=0"),
     ];
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
     }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// WP-5068 r2 (spec/ast.md §18.14.11): a member typedef of an instantiation
+/// whose own extent missed is in `extent_miss`, which a PCH and a module
+/// interface carry, so a member alias template of a nested class (a class
+/// and a class template) instantiated only by the consumer, after the
+/// prefix instantiated the enclosing class, charges when it names the
+/// typedef. So does a member alias template whose lookup finds a name in a
+/// base its class's base-specifier chose through a missed specialization:
+/// the module image carries the member's bit by its class and pattern
+/// member, and the consumer's own member that looks into the class's base
+/// set reads the class's `BaseClause` key. A sibling that names only a clean typedef and the clean twins stay
+/// complete. The consumer gives the accounts of one file and of `-include`, except that a module image
+/// consumer, which now carries both classes' `BaseClause` keys (none left out), still charges
+/// `SC5<long>`'s member that looks into that base set: it fails closed, a loss of precision only.
+#[test]
+fn wp5068_member_typedef_and_base_set_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5068-typedef-carry");
+    let shared = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+struct Meta {};
+struct Other {};
+template <bool B> struct Dt {};
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Other; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+template <class T> struct N1 {
+  using bad = Dt<noexcept(W<T>())>;
+  using fine = int;
+  struct In {
+    template <class U> using rd = Pick<sizeof(U) == 1, bad, int>;
+    template <class U> using ok = Pick<sizeof(U) == 1, fine, int>;
+  };
+  template <class V> struct InT { template <class U> using rd = Pick<sizeof(U) == 1, bad, int>; };
+};
+template <class T> struct NC {
+  using bad = Dt<__is_same(T, long)>;
+  struct In { template <class U> using rd = Pick<sizeof(U) == 1, bad, int>; };
+};
+struct MB { using type = Meta; };
+struct OB { using type = Other; };
+template <class T> struct S5 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename S5::type, int>;
+};
+template <class T> struct SC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, typename SC5::type, int>;
+};
+template <class T> struct UseS5 { template <class U> using rd = Pick<sizeof(U) == 1, typename S5<T>::type, int>; };
+using pre1 = N1<long>::bad;
+using pre2 = NC<long>::bad;
+using pre3 = S5<long>::type;
+using pre4 = SC5<long>::type;
+";
+    let consumer = "\
+using n1 = N1<long>::In::rd<char>;
+using n2 = N1<long>::In::ok<char>;
+using n3 = N1<long>::InT<int>::rd<char>;
+using nc = NC<long>::In::rd<char>;
+using s5 = S5<long>::rd<char>;
+using sc5 = SC5<long>::rd<char>;
+using u5 = UseS5<long>::rd<char>;
+static_assert(__is_same(n1::type, Dt<false>) && __is_same(n2::type, int));
+static_assert(__is_same(n3::type, Dt<false>) && __is_same(nc::type, Dt<true>));
+static_assert(__is_same(s5::type, Meta) && __is_same(sc5::type, Meta));
+static_assert(__is_same(u5::type, Meta));
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("N1<long>::In::rd<char>", "0 unaccounted=1"),
+        ("N1<long>::InT<int>::rd<char>", "0 unaccounted=1"),
+        ("S5<long>::rd<char>", "1 unaccounted=1"),
+        ("UseS5<long>::rd<char>", "1 unaccounted=1"),
+        ("N1<long>::In::ok<char>", "0 unaccounted=0"),
+        ("NC<long>::In::rd<char>", "0 unaccounted=0"),
+        ("SC5<long>::rd<char>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let image_dump = run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+    assert!(!image_dump.contains("keys left out"), "{image_dump}");
+    let mut want_image = one.clone();
+    let _ = want_image.insert("SC5<long>::rd<char>".to_owned(), "1 unaccounted=1".to_owned());
+    assert_eq!(trait_key_accounts(&image_dump), want_image, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// The shared header of `wp5068_head_reads_carry_through_pch_and_bmi`.
+const WP5068_HEAD_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <class T> T &&dv();
+template <class X> using GetMine = typename X::mine;
+struct MB { using type = Meta; static constexpr int v = 1; };
+struct OB { using type = Other; static constexpr int v = 2; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct SNC : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type {};
+struct NH2 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH6 : SN<long> { template <class U, int V = v> struct In { static constexpr int val = V; }; };
+struct NH3 : SN<long> { template <class U, class V = type> static V f(U); };
+template <class T> struct TH4 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH5 : SN<long> { template <class U> static constexpr int w = v; };
+struct NH2C : SNC<long> { template <class U, class V = type> struct In { using mine = V; }; };
+struct NH3C : SNC<long> { template <class U, class V = type> static V f(U); };
+struct NH5C : SNC<long> { template <class U> static constexpr int w = v; };
+template <class U> using H2 = GetMine<typename NH2::template In<U>>;
+template <class U> using H6 = IC<int, NH6::template In<U>::val>;
+template <class U> using H3 = decltype(NH3::f(dv<U>()));
+template <class U> using H4 = GetMine<typename TH4<int>::template In<U>>;
+template <class U> using H5 = IC<int, NH5::w<U>>;
+template <class U> using H2C = GetMine<typename NH2C::template In<U>>;
+template <class U> using H3C = decltype(NH3C::f(dv<U>()));
+template <class U> using H5C = IC<int, NH5C::w<U>>;
+";
+
+/// Its consumer; `{exp}` and `{e}` are the world's values.
+const WP5068_HEAD_CONSUMER: &str = "\
+using h2 = H2<char>;
+using h6 = H6<char>;
+using h3 = H3<char>;
+using h4 = H4<char>;
+using h5 = H5<char>;
+using h2c = H2C<char>;
+using h3c = H3C<char>;
+using h5c = H5C<char>;
+static_assert(__is_same(h2, {exp}) && __is_same(h3, {exp}) && __is_same(h4, {exp}));
+static_assert(h6::value == {e} && h5::value == {e});
+static_assert(__is_same(h2c, Meta) && __is_same(h3c, Meta) && h5c::value == 1);
+";
+
+/// WP-5068 round 5 (spec/ast.md §18.14.11): what a template's head reads (a
+/// default template argument found through a base chosen by a missed read)
+/// and what a member variable template's initializer reads are the
+/// pattern's: the bit the pattern's keys and the lookups that find it read
+/// is carried by a PCH and by a module (image and replay), so the consumer's
+/// readers charge in both worlds and the clean twins stay certified, with
+/// the accounts of one file.
+#[test]
+fn wp5068_head_reads_carry_through_pch_and_bmi() {
+    for (size, exp, e) in [("int", "Other", "2"), ("long", "Meta", "1")] {
+        let dir = scratch(&format!("wp5068-head-carry-{size}"));
+        let shared = WP5068_HEAD_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5068_HEAD_CONSUMER.replace("{exp}", exp).replace("{e}", e);
+        std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+        std::fs::write(dir.join("h.h"), &shared).unwrap();
+        std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+        std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+            .unwrap();
+        std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let certs = |dump: &str| -> std::collections::BTreeMap<String, String> {
+            dump.lines()
+                .filter_map(|l| l.strip_prefix("keys  key=alias:H"))
+                .filter_map(|l| l.split_once(" rows="))
+                .map(|(k, a)| (k.split('@').next().unwrap_or(k).to_owned(), a.to_owned()))
+                .collect()
+        };
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = certs(&run(&[&dump[..], &["one.cpp"]].concat()));
+        for k in ["2", "6", "3", "4", "5"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert!(a.ends_with(" cert=0"), "H{k} sizeof({size}): {one:?}");
+        }
+        for k in ["2C", "3C", "5C"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert!(a.ends_with(" unaccounted=0 cert=1"), "H{k} sizeof({size}): {one:?}");
+        }
+        let include = certs(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include sizeof({size})");
+        let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = certs(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer sizeof({size})");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            certs(&run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_image, one, "module consumer (image) sizeof({size})");
+        let via_replay =
+            certs(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_replay, one, "module consumer (replay) sizeof({size})");
+    }
+}
+
+/// spec/ast.md §18.14.11: the parsed body of a `constexpr` function has a
+/// body extent, and the functions whose body read a missed part live in
+/// `body_miss`, which a PCH and a module interface carry. A consumer whose
+/// key evaluates a call of such a function (directly, through a chain, a
+/// class template's member, a function template and a virtual call) gives
+/// the accounts of one file and of `-include`: charged; the clean twins
+/// stay complete. The header evaluates `N2::f()` before the consumer.
+#[test]
+fn constexpr_body_misses_carry_through_pch_and_bmi() {
+    let dir = scratch("constexpr-body-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct N2 { static constexpr int f() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; } };
+template <class U> struct D2 { static constexpr int f() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; } };
+constexpr int ff() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; }
+struct N7 { static constexpr int f() { return a(); } static constexpr int a() { return ff(); } };
+template <class T> constexpr int tg() { return sizeof(T) * 0 + ff(); }
+struct VB { constexpr virtual int g() const { return 0; } };
+struct VD : VB { constexpr int g() const override { return ff(); } };
+constexpr int vcall(const VB &b) { return b.g(); }
+struct NV { static constexpr int f() { VD d; return vcall(d); } };
+constexpr int cf() { return __is_same(Pick<true, Meta, Other>::type, Meta) ? 1 : 2; }
+struct NC { static constexpr int f() { return cf(); } };
+template <class U> struct DC { static constexpr int f() { return cf(); } };
+constexpr int pre = N2::f();
+";
+    let consumer = "\
+template <class T> using FX = IC<int, T::f()>;
+template <class T> using FT = IC<int, tg<T>()>;
+using n2 = FX<N2>;
+using d2 = FX<D2<int>>;
+using n7 = FX<N7>;
+using nt = FT<int>;
+using nv = FX<NV>;
+using nc = FX<NC>;
+using dc = FX<DC<int>>;
+static_assert(n2::value == 2 && d2::value == 2 && n7::value == 2 && nt::value == 2);
+static_assert(nv::value == 2 && nc::value == 1 && dc::value == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("FX<N2>", "1 unaccounted=1"),
+        ("FX<D2<int>>", "1 unaccounted=1"),
+        ("FX<N7>", "1 unaccounted=1"),
+        ("FT<int>", "1 unaccounted=1"),
+        ("FX<NV>", "1 unaccounted=1"),
+        ("FX<NC>", "1 unaccounted=0"),
+        ("FX<DC<int>>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
     let pch =
         trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
@@ -13667,7 +15304,8 @@ static_assert(ca5::value && ca6::value == 1);
 /// PCH and a module interface
 /// carry all three, so a consumer whose keys reuse the part gives the same
 /// accounts as one file: each shape over the missed `D6` charges, its twin
-/// over the clean `D6C` stays complete.
+/// over the clean `D6C` stays complete (but `CA5`, charged conservatively by
+/// its member declaration extent, WP-5068).
 #[test]
 fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     let dir = scratch("wp5078-part-reads-carry");
@@ -13696,13 +15334,20 @@ fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
     for i in 1..=13 {
-        for (pre, want) in [("A", "unaccounted=1"), ("CA", "unaccounted=0")] {
+        // `CA5`'s class template member exception specification is held by
+        // its member declaration extent, which charges it conservatively
+        // (WP-5068).
+        let clean = if i == 5 { "unaccounted=1" } else { "unaccounted=0" };
+        for (pre, want) in [("A", "unaccounted=1"), ("CA", clean)] {
             let k = format!("{pre}{i}<int>");
             assert!(one.get(&k).is_some_and(|a| a.ends_with(want)), "{k}: {one:?}");
         }
     }
+    // A fixed underlying type gives `F10` its size whatever its values read,
+    // but its namespace-scope declaration extent read the missed class, so
+    // `F10S` charges conservatively (WP-5062).
     let k = "F10S<int>";
-    assert!(one.get(k).is_some_and(|a| a.ends_with("unaccounted=0")), "{k}: {one:?}");
+    assert!(one.get(k).is_some_and(|a| a.ends_with("unaccounted=1")), "{k}: {one:?}");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
     let pch =
         trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
@@ -13826,8 +15471,31 @@ void wb(wopt &r, const char *v) { r = v; }
     reason = "tests order matrix, PCH and BMI carry across compat 19/22"
 )]
 fn inst_miss_links_carry_through_pch_and_bmi() {
+    // The made-by lines (WP-5087) name the prefix's declarations by file
+    // and position, which differ between the header and the module unit:
+    // they are compared by `consumer_made` without those positions.
     fn consumer_keys(s: &str) -> Vec<&str> {
-        s.lines().filter(|l| l.starts_with("keys  key=alias:Consumer")).collect()
+        s.lines()
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && !l.contains(" made="))
+            .collect()
+    }
+    fn consumer_made(s: &str, files: [&str; 2]) -> Vec<String> {
+        s.lines()
+            .filter(|l| l.starts_with("keys  key=alias:Consumer") && l.contains(" made="))
+            .map(|l| {
+                let mut l = l.to_owned();
+                for f in files {
+                    let at = format!("@{f}:");
+                    while let Some(i) = l.find(&at) {
+                        let tail = &l[i + at.len()..];
+                        let n = tail.find(|c: char| !c.is_ascii_digit() && c != ':');
+                        let end = i + at.len() + n.unwrap_or(tail.len());
+                        l.replace_range(i..end, "@prefix");
+                    }
+                }
+                l
+            })
+            .collect()
     }
     let dir = scratch("wp4999-inst-miss-carry");
     let prelude = "\
@@ -13963,6 +15631,10 @@ Consumer<Tag> x2 = 0;
             let bk = consumer_keys(&bmi.stdout);
             assert_eq!(tk, pk, "compat={compat} prefix={label}: text vs pch Consumer keys");
             assert_eq!(tk, bk, "compat={compat} prefix={label}: text vs bmi Consumer keys");
+            let files = [hdr_name.as_str(), cppm_name.as_str()];
+            let tm = consumer_made(&text.stdout, files);
+            assert_eq!(tm, consumer_made(&pch.stdout, files), "{label}: text vs pch made-by");
+            assert_eq!(tm, consumer_made(&bmi.stdout, files), "{label}: text vs bmi made-by");
             assert!(
                 tk.iter().any(|l| l.contains("unaccounted=2")),
                 "compat={compat} prefix={label}: expected unaccounted=2\n{tk:#?}"
@@ -14200,7 +15872,8 @@ void use() {
         ]);
         for line in unused_census.lines() {
             assert!(
-                line.ends_with(" 0") || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
+                no_cert(line).ends_with(" 0")
+                    || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
                 "unused default census non-zero ({compat}): {line}\n{unused_census}"
             );
         }
@@ -15050,4 +16723,1260 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
     ] {
         assert!(used.stdout.contains(row), "{row}\n{}", used.stdout);
     }
+}
+
+/// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
+/// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
+/// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s
+/// copy and move constructors, whose selection reads `_Optional_base`'s
+/// `in_place_t` constructors guarded by the variable template form
+/// `is_constructible_v<_Tp, _Args...>` under an entity extent. Evaluated
+/// again under its reader, it charges what the trait reads: nothing for
+/// `int`. Under holder totality (WP-5068 rule L) `std::__optional_eq_t<n::M,
+/// n::M>` and its siblings still charge: the lookups that conversion makes
+/// leave `MA` through `std::optional<int>`'s base set, whose `BaseClause`
+/// key carries an unaccounted miss of its own (as before WP-5068), so the
+/// lookups read an uncertified base choice (spec/ast.md §18.14.11) and the
+/// keys are pinned as charged in `pre`; `post` moves `M` out of `n`, so the
+/// `n::M` keys are absent.
+/// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
+/// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
+/// charges at both compats (at compat 22 the special member selection
+/// defers the `in_place_t` templates, so the `n::M` keys were complete
+/// before WP-5059 too). The mechanism's own controls are pinned by the
+/// conformance case `extent-var-trait-reads.cpp` at both compats, checked
+/// here as well (with a variable whose trait operand is not its own
+/// parameter, which still charges).
+#[test]
+fn wp5059_var_template_trait_initializer_reads() {
+    let dir = scratch("wp5059-var-trait-reads");
+    let pre = "\
+#include <optional>
+namespace n {
+struct MA : std::optional<int> {};
+bool operator==(MA, std::nullopt_t);
+inline MA copy(const MA &x) { return x; }
+struct M { int v; friend bool operator==(const M &l, const M &r) { return l.v == r.v; } };
+}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a == b; }
+";
+    let post = pre.replace(
+        "inline MA copy(const MA &x) { return x; }\n",
+        "inline MA copy(const MA &x) { return x; }\n}\nnamespace b {\n",
+    );
+    let post = post.replace("std::optional<n::M>", "std::optional<b::M>");
+    let ctl = |t: &str| {
+        format!(
+            "\
+#include <optional>
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ Dt() = delete; }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
+  Dt<noexcept(W<T>())> d;
+}};
+template <class T> struct DT {{ H<T> h; }};
+namespace n {{
+struct MA : std::optional<DT<{t}>> {{}};
+bool operator==(MA, std::nullopt_t);
+struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
+}}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
+"
+        )
+    };
+    std::fs::write(dir.join("pre.cpp"), pre).unwrap();
+    std::fs::write(dir.join("post.cpp"), post).unwrap();
+    std::fs::write(dir.join("ctl_int.cpp"), ctl("int")).unwrap();
+    std::fs::write(dir.join("ctl_long.cpp"), ctl("long")).unwrap();
+    let keys = [
+        "std::__optional_eq_t<n::M, n::M>",
+        "std::__optional_eq_t<n::M, std::optional<n::M>>",
+        "std::__optional_eq_t<std::optional<n::M>, n::M>",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str, std: &str| {
+            let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+            let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
+            assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
+            trait_key_accounts(&out.stdout)
+        };
+        let pre = run("pre.cpp", "-std=c++17");
+        if !pre.keys().any(|k| k.starts_with("std::__optional_eq_t<")) {
+            // Not libstdc++'s `<optional>`: nothing to pin.
+            eprintln!("{compat}: no std::__optional_eq_t key, skipped");
+            continue;
+        }
+        for k in keys {
+            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=1"), "{compat} pre {k}");
+        }
+        let post = run("post.cpp", "-std=c++17");
+        assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
+        assert!(post.contains_key("std::__optional_eq_t<b::M, b::M>"), "{compat} post: {post:?}");
+        for f in ["ctl_int.cpp", "ctl_long.cpp"] {
+            let ctl = run(f, "-std=c++17");
+            for k in keys {
+                let want = Some("3 unaccounted=1");
+                assert_eq!(ctl.get(k).map(String::as_str), want, "{compat} {f} {k}");
+            }
+        }
+        let corpus =
+            run(corpus().join("extent-var-trait-reads.cpp").to_str().unwrap(), "-std=c++20");
+        let want = [
+            ("Conv<Sel<int>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<HC<long>>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<DT<int>>, Meta>", "0 unaccounted=1"),
+            ("Conv<Sel<DT<long>>, Meta>", "0 unaccounted=1"),
+            ("Copy<MA<int>>", "0 unaccounted=0"),
+            ("Copy<MA<HC<long>>>", "0 unaccounted=0"),
+            ("Copy<MA<DT<int>>>", "0 unaccounted=1"),
+            ("Copy<MA<DT<long>>>", "0 unaccounted=1"),
+            ("Conv<SelT<int>, Meta>", "0 unaccounted=1"),
+            ("Conv<SelT<long>, Meta>", "0 unaccounted=1"),
+        ];
+        for (k, a) in want {
+            assert_eq!(corpus.get(k).map(String::as_str), Some(a), "{compat} {k}: {corpus:?}");
+        }
+        // The reader's own operand through `HT<T>`: as the raw trait.
+        for t in ["int", "long"] {
+            let var = corpus.get(&format!("Conv<SelR<{t}>, Meta>"));
+            assert_eq!(var, corpus.get(&format!("Conv<SelRaw<{t}>, Meta>")), "{compat} {t}");
+        }
+    }
+}
+
+/// WP-5059 r3 (spec/ast.md §18.14.11, §18.14.12): a member `static_assert`
+/// of a non-template class reads trait-form variables under the class's
+/// extent, whose evaluation runs again for a constant evaluation where no
+/// site sweeps its selection attempts: they carry the `const-eval`
+/// exemption (they were unplaced, failing verification), and the exemption
+/// only places them: the charges the evaluation reads still reach the
+/// extent. `Flip` reads `cv<Bot, A<3>>`, which `Bot`'s member flips (`true`
+/// with `H<int>`, `false` with `H<long>`, both through `H`'s unkeyed
+/// `noexcept`); `Deep` reads `cv<R, A<1>>`, whose evaluation reads it in
+/// turn. Both readers of the extents charge with either `H` and are
+/// complete with the clean `HC<long>`, at compat 19 and 22.
+#[test]
+fn wp5059_member_static_assert_reads() {
+    let dir = scratch("wp5059-member-static-assert");
+    let src = |member: &str| {
+        format!(
+            "\
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+template <bool B, class T = void> struct EnableIf {{}};
+template <class T> struct EnableIf<true, T> {{ using type = T; }};
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ ~Dt() = delete; }};
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{ Dt<noexcept(W<T>())> d; }};
+template <class T> struct HC : Meta {{ T t; }};
+template <int N> struct A {{}};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+struct Bot {{ Bot(A<3>); {member} h; }};
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < 2), R, Bot>::type; }};
+struct R {{
+  template <int N, typename EnableIf<cv<typename Tgt<N>::type, A<N + 1>>, bool>::type = false>
+  R(A<N>);
+  R(A<2>);
+}};
+struct Flip : Meta {{ static_assert(cv<Bot, A<3>> || sizeof(int) != 0); }};
+struct Deep : Meta {{ static_assert(cv<R, A<1>>); }};
+using kf = Conv<Flip, Meta>;
+using kd = Conv<Deep, Meta>;
+static_assert(kf::value && kd::value);
+"
+        )
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (member, want) in [
+            ("H<int>", "0 unaccounted=1"),
+            ("H<long>", "0 unaccounted=1"),
+            ("HC<long>", "0 unaccounted=0"),
+        ] {
+            std::fs::write(dir.join("t.cpp"), src(member)).unwrap();
+            let flags = ["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys"];
+            let out = kiln_verified(
+                &dir,
+                &[&[compat][..], &flags[..], &["-fkiln-dump-written-refs", "t.cpp"]].concat(),
+            );
+            assert_eq!(out.code, 0, "{compat} {member}:\n{}", out.stderr);
+            assert!(
+                !out.stderr.contains("internal check failed"),
+                "{compat} {member}:\n{}",
+                out.stderr
+            );
+            assert!(
+                out.stdout.contains("place=unplaced reason=const-eval"),
+                "{compat} {member}: no exempted attempt"
+            );
+            let accounts = trait_key_accounts(&out.stdout);
+            for k in ["Conv<Flip, Meta>", "Conv<Deep, Meta>"] {
+                assert_eq!(
+                    accounts.get(k).map(String::as_str),
+                    Some(want),
+                    "{compat} {member} {k}"
+                );
+            }
+        }
+    }
+}
+
+/// The chain of [`wp5059_trait_initializer_chain_is_bounded`] at `depth`:
+/// `bot` is `None` for the clean chain (`Tgt<D>` is `Meta`), else whether
+/// the chain over the bottom `Bot` holding `H<long>` is a DAG (each level
+/// with a `B` twin).
+fn wp5059_chain_source(depth: u32, bot: Option<bool>) -> String {
+    let mut out = String::from(
+        "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <int N> struct A {};
+template <int N> struct B {};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+",
+    );
+    let below = match bot {
+        None => "Meta",
+        Some(dag) => {
+            out.push_str(
+                "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type { Dt<noexcept(W<T>())> d; };
+",
+            );
+            let twin = if dag { format!(" Bot(B<{depth} + 1>);") } else { String::new() };
+            let _ = writeln!(out, "struct Bot {{ Bot(A<{depth} + 1>);{twin} H<long> h; }};");
+            "Bot"
+        }
+    };
+    let guard = if bot == Some(true) {
+        "cv<typename Tgt<N>::type, A<N + 1>> && cv<typename Tgt<N>::type, B<N + 1>>"
+    } else {
+        "cv<typename Tgt<N>::type, A<N + 1>>"
+    };
+    let _ = write!(
+        out,
+        "\
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, {below}>::type; }};
+struct R {{
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(A<N>);
+  R(A<{depth}>);
+"
+    );
+    if bot == Some(true) {
+        let _ = write!(
+            out,
+            "\
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(B<N>);
+  R(B<{depth}>);
+"
+        );
+    }
+    out.push_str("};\n");
+    out
+}
+
+/// WP-5059 r2, r3 (spec/ast.md §18.14.11): a chain of trait-form variables,
+/// each read several times by the trait of the one before it (constructor
+/// templates of `R` guarded by `cv<Tgt<N>::type, A<N + 1>>`, `Tgt<N>` naming
+/// `R` below the depth `D`), is evaluated again for its reader a bounded
+/// number of times, not a number exponential in its length: depth 2 is
+/// complete, depth 24 charges (its read graph is 16 deep). So do a chain of
+/// 60 and a DAG of 30 (two guards per constructor, `A` and `B`) whose bottom
+/// `Bot` holds the missed `H<long>`: every holder that reads it is charged,
+/// and the holder-free memo of charged reads and the work budget keep the
+/// many holders of the reader's deduction from evaluating the graph again
+/// each. The accounts are the same through a PCH, a module (image and
+/// replay) and when the middle of the chain was evaluated first. The bound
+/// on the work is pinned by counting trait-form evaluations, in
+/// `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
+/// `tests/written_refs.rs`); the time limit here only stops a hang.
+#[test]
+fn wp5059_trait_initializer_chain_is_bounded() {
+    let dir = scratch("wp5059-trait-init-chain");
+    let shared = wp5059_chain_source;
+    let consumer = "\
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<sizeof(T) != 0, R, Meta>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+using s = Conv<Sel<int>, Meta>;
+static_assert(s::value);
+";
+    // Runs kiln++ under written-reference verification, failing when it
+    // hangs.
+    let run = |args: &[&str]| {
+        let out_path = dir.join("out.txt");
+        let mut child = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(&out_path).unwrap())
+            .stderr(std::fs::File::create(dir.join("err.txt")).unwrap())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > std::time::Duration::from_mins(2) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{args:?} did not finish within 2 min");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let stderr = std::fs::read_to_string(dir.join("err.txt")).unwrap();
+        assert_eq!(status.code(), Some(0), "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        std::fs::read_to_string(&out_path).unwrap()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let image = "-fkiln-bmi-image";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (depth, bot, want) in [
+            (2, None, "0 unaccounted=0"),
+            (24, None, "0 unaccounted=1"),
+            (60, Some(false), "0 unaccounted=1"),
+            (30, Some(true), "0 unaccounted=1"),
+        ] {
+            let shared = shared(depth, bot);
+            std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+            std::fs::write(
+                dir.join("first.cpp"),
+                format!("{shared}static_assert(cv<R, A<1>>);\n{consumer}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("h.h"), &shared).unwrap();
+            std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{shared}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let accounts = |file: &[&str]| trait_key_accounts(&run(&[&dump[..], file].concat()));
+            let one = accounts(&["one.cpp"]);
+            let at = format!("{compat} depth {depth} {bot:?}");
+            assert_eq!(
+                one.get("Conv<Sel<int>, Meta>").map(String::as_str),
+                Some(want),
+                "{at}: {one:?}"
+            );
+            assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
+            let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            assert_eq!(accounts(&["-include-pch", "h.pch", "use.cpp"]), one, "{at}: PCH");
+            let _ = run(&[std, compat, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image = accounts(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_image, one, "{at}: module consumer (image)");
+            let via_replay = accounts(&["-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_replay, one, "{at}: module consumer (replay)");
+        }
+    }
+}
+
+/// The prefix (PCH, `-include`, module interface) of
+/// [`wp5074_base_choice_reads_carry_through_pch_and_bmi`].
+const WP5074_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+struct MB { static constexpr int v = 1; };
+struct OB { static constexpr int v = 2; };
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <class T> using Cm = IC<bool, __is_convertible(T *, Meta *)>;
+template <class T> using Cv = IC<bool, __is_convertible(T *, MB *)>;
+template <class T> using Mv = IC<int, T::v>;
+template <class T> using MemOwn = typename T::own;
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using NoexW = Pick<noexcept(W<T>()), unsigned char, unsigned long>;
+Meta pick(Meta *);
+Other pick(...);
+template <class T> using Pk = decltype(pick((T *)0));
+template <class T> struct S10 : TrB<T>::type {};
+template <class T> struct S9 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct SV : Pick<noexcept(W<T>()), MB, OB>::type {};
+template <class T> struct O { struct In : TrB<T>::type {}; };
+template <class T> struct S8 : TrB<T>::type { using own = int; };
+template <class T> struct S10C : TrBC<T>::type {};
+template <class T> struct SVC : Pick<__is_same(T, long), MB, OB>::type {};
+template <class C> struct C2 {
+  typedef typename NoexW<C>::type size_type;
+  operator typename Pick<(sizeof(size_type) > 1), Meta, Other>::type() const;
+};
+constexpr int z10 = sizeof(S10<long>);
+constexpr int z9 = sizeof(S9<long>);
+constexpr int zv = sizeof(SV<long>);
+constexpr int zo = sizeof(O<long>::In);
+constexpr int z8 = sizeof(S8<long>);
+constexpr int zc10 = sizeof(S10C<long>);
+constexpr int zcv = sizeof(SVC<long>);
+constexpr int zc2 = sizeof(C2<long>);
+namespace bm {
+struct BMB {
+  operator Meta() const;
+  template <class U> friend Meta adlt(const U &) { return {}; }
+};
+} // namespace bm
+namespace bo {
+struct BOB {
+  template <class U> friend Other adlt(const U &) { return {}; }
+};
+} // namespace bo
+template <class T> T &&dv();
+Meta bpick(const bm::BMB *);
+Other bpick(const void *);
+Meta icf(Meta);
+Other icf(...);
+template <class X> using RPtr = decltype(bpick(static_cast<X *>(nullptr)));
+template <class X> using RBo = IC<bool, __is_base_of(bm::BMB, X)>;
+template <class X> using RCv = IC<bool, __is_convertible(X, Meta)>;
+template <class X> using RAdt = decltype(adlt(dv<X &>()));
+template <class X> using RIc = decltype(icf(dv<X &>()));
+template <class T> struct Bi : Pick<noexcept(W<T>()), bm::BMB, bo::BOB>::type {};
+template <class T> struct BCi : Pick<__is_same(T, long), bm::BMB, bo::BOB>::type {};
+template <class T> struct BDn : Bi<T> {};
+constexpr int zbi = sizeof(Bi<long>);
+constexpr int zbci = sizeof(BCi<long>);
+constexpr int zbd = sizeof(BDn<long>);
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class X> using RO = typename X::own;
+template <class T> struct VK : TrB<T>::type { using own = T; VK() requires dc<own> = default; };
+template <class T> struct VI : TrB<T>::type { using own = T; VI() requires dc<own> = default; };
+constexpr int zvi = sizeof(VI<long>);
+template <class T> struct VC2 : TrB<T>::type {
+  using own = T;
+  VC2() requires dc<own> && __is_convertible(VC2 *, Meta *) = default;
+};
+template <class T> struct VC3 : TrB<T>::type {
+  using own = T;
+  VC3() requires dc<own> && __is_convertible(VC3 *, Meta *) = default;
+};
+template <class X> using DC = IC<bool, __is_constructible(X)>;
+constexpr int zc3 = sizeof(VC3<long>);
+";
+
+/// Its consumer.
+const WP5074_CARRY_CONSUMER: &str = "\
+using a1 = Cm<S10<long>>;
+using a2 = Cv<S9<long>>;
+using a3 = Mv<SV<long>>;
+using a4 = Cm<O<long>::In>;
+struct D10 : S10<long> {};
+using a5 = Cm<D10>;
+using a6 = Pk<S10<long>>;
+using a7 = Conv<C2<long>, Meta>;
+using o1 = MemOwn<S8<long>>;
+using c1 = Cm<S10C<long>>;
+using c2 = Mv<SVC<long>>;
+using c3 = Pk<S10C<long>>;
+static_assert(!a1::value && !a2::value && a3::value == 2 && !a4::value && !a5::value);
+static_assert(__is_same(a6, Other) && a7::value && __is_same(o1, int));
+static_assert(c1::value && c2::value == 1 && __is_same(c3, Meta));
+using b1 = RPtr<Bi<long>>;
+using b2 = RBo<Bi<long>>;
+using b3 = RCv<Bi<long>>;
+using b4 = RAdt<Bi<long>>;
+using b5 = RIc<Bi<long>>;
+using b6 = RPtr<BDn<long>>;
+using b7 = RAdt<BDn<long>>;
+using d1 = RPtr<BCi<long>>;
+using d2 = RAdt<BCi<long>>;
+using d3 = RCv<BCi<long>>;
+static_assert(__is_same(b1, Other) && !b2::value && !b3::value && __is_same(b4, Other));
+static_assert(__is_same(b5, Other) && __is_same(b6, Other) && __is_same(b7, Other));
+static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
+using e1 = RO<VK<long>>;
+using e2 = RO<VI<long>>;
+static_assert(__is_same(e1, long) && __is_same(e2, long));
+using e3 = DC<VC2<long>>;
+using e4 = DC<VC3<long>>;
+static_assert(!e3::value && !e4::value);
+";
+
+/// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
+/// implicit instantiations a PCH prefix or a module interface made (their
+/// `BaseClause` keys) and the extent of a class whose member typedef read a
+/// missed alias key are carried, so a consumer's trait over such a class or
+/// over a class derived from it, its overload resolution converting through
+/// the chosen base, its member found in the chosen base and the conversion
+/// function reading the typedef charge as in one file and under `-include`;
+/// so do the other readers of the class's completion (rule B: a
+/// derived-to-base conversion, `__is_base_of`, an inherited conversion
+/// function, argument-dependent lookup through a chosen base's hidden
+/// friend), on the class and on a class derived from it. A member the class
+/// declares itself, also named by a defaulted constructor's requires-clause
+/// (`VK`, `VI`), and the clean twins stay complete; a requires-clause that
+/// converts the class through its chosen base charges the constructibility
+/// trait (`VC2`, `VC3`).
+#[test]
+fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5074-base-choice-carry");
+    let (shared, consumer) = (WP5074_CARRY_SHARED, WP5074_CARRY_CONSUMER);
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        let want = [
+            ("Cm<S10<long>>", "0 unaccounted=1"),
+            ("Cv<S9<long>>", "0 unaccounted=1"),
+            ("Mv<SV<long>>", "1 unaccounted=1"),
+            ("Cm<O<long>::In>", "0 unaccounted=1"),
+            ("Cm<D10>", "0 unaccounted=1"),
+            ("Pk<S10<long>>", "1 unaccounted=1"),
+            ("Conv<C2<long>, Meta>", "0 unaccounted=1"),
+            ("MemOwn<S8<long>>", "1 unaccounted=0"),
+            ("Cm<S10C<long>>", "0 unaccounted=0"),
+            ("Mv<SVC<long>>", "1 unaccounted=0"),
+            ("Pk<S10C<long>>", "1 unaccounted=0"),
+            ("RPtr<Bi<long>>", "1 unaccounted=1"),
+            ("RBo<Bi<long>>", "0 unaccounted=1"),
+            ("RCv<Bi<long>>", "0 unaccounted=1"),
+            ("RAdt<Bi<long>>", "2 unaccounted=1"),
+            ("RIc<Bi<long>>", "2 unaccounted=1"),
+            ("RPtr<BDn<long>>", "1 unaccounted=1"),
+            ("RAdt<BDn<long>>", "2 unaccounted=1"),
+            ("RPtr<BCi<long>>", "1 unaccounted=0"),
+            ("RAdt<BCi<long>>", "2 unaccounted=0"),
+            ("RCv<BCi<long>>", "0 unaccounted=0"),
+            ("RO<VK<long>>", "1 unaccounted=0"),
+            ("RO<VI<long>>", "1 unaccounted=0"),
+            ("DC<VC2<long>>", "0 unaccounted=1"),
+            ("DC<VC3<long>>", "0 unaccounted=1"),
+        ];
+        for (k, a) in want {
+            assert_eq!(one.get(k).map(String::as_str), Some(a), "{k} {compat}: {one:?}");
+        }
+        let include =
+            trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include {compat}");
+        let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer {compat}");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, compat, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            trait_key_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) {compat}");
+        let _ = run(&[std, compat, keys, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_replay =
+            trait_key_accounts(&run(
+                &[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_replay, one, "module consumer (replay) {compat}");
+    }
+}
+
+/// WP-5085 (spec/ast.md §18.14.11): a key that fills a default template
+/// argument takes the charge of the default's `DefaultArg` key, also when
+/// that key comes from a PCH prefix or a module interface (its image and its
+/// replay): `SN<long>`'s default key is committed by the prefix's own use and
+/// reused by the consumer's alias, `ST<long>`'s is committed in the consumer.
+/// Both aliases charge as in one file, and so does an alias that fails after
+/// filling `SN<long>`'s default; an explicit argument and a clean default
+/// stay complete, failing or not.
+#[test]
+fn wp5085_default_template_arg_charge_carries_through_pch_and_bmi() {
+    let dir = scratch("wp5085-default-arg-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct Id { using type = T; };
+template <class T, int V = (__is_same(typename TrB<T>::type, Meta) ? 1 : 2)> struct SN {
+  static constexpr int value = V;
+};
+template <class T, class U = typename TrB<T>::type> struct ST {
+  static constexpr int value = __is_same(U, Meta) ? 1 : 2;
+};
+template <class T, class U = typename Id<T>::type> struct CT {
+  static constexpr int value = __is_same(U, long) ? 1 : 2;
+};
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+using warm = SN<long>;
+";
+    let consumer = "\
+template <class T> using AN = IC<int, SN<T>::value>;
+template <class T> using ATy = IC<int, ST<T>::value>;
+template <class T> using AE = IC<int, SN<T, 1>::value>;
+template <class T> using ACT = IC<int, CT<T>::value>;
+using a1 = AN<long>;
+using a2 = ATy<long>;
+using e1 = AE<long>;
+using c1 = ACT<long>;
+static_assert(a1::value == 2 && a2::value == 2 && e1::value == 1 && c1::value == 1);
+template <class T> using FL = typename EI<SN<T>::value == 1>::type;
+template <class T> using FLC = typename EI<CT<T>::value == 2>::type;
+template <class T, class = void> struct HF { static constexpr int value = 0; };
+template <class T> struct HF<T, FL<T>> { static constexpr int value = 1; };
+template <class T, class = void> struct HFC { static constexpr int value = 0; };
+template <class T> struct HFC<T, FLC<T>> { static constexpr int value = 1; };
+static_assert(HF<long>::value == 0 && HFC<long>::value == 0);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("AN<long>", "1 unaccounted=1"),
+        ("ATy<long>", "1 unaccounted=1"),
+        ("AE<long>", "1 unaccounted=0"),
+        ("ACT<long>", "1 unaccounted=0"),
+        ("FL<long>", "3 unaccounted=1 failed"),
+        ("FLC<long>", "3 unaccounted=0 failed"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// spec/ast.md §18.9.4, spec/modules.md §11.11: a complete class
+/// specialization a BMI declaration image carries is built by the importer
+/// while it reads the records, so its per-specialization rows come from the
+/// image. A row that names a member of another implicit specialization no
+/// record names (here one only an alias or a default argument reaches) is
+/// carried with that member emitted on demand; one whose declaration the
+/// image cannot carry at all (a member of a class with a default member
+/// initializer) becomes a miss. The rows of a function specialization are
+/// made again by the importer when it instantiates the body, so they take no
+/// miss. Either way the importer accounts for the name under
+/// `KILN_VERIFY_WRITTEN_REFS=1`, at either compat, and the rows and misses
+/// match the replay's.
+#[test]
+fn bmi_image_carried_specialization_keeps_rows_naming_uncarried_members() {
+    let dir = scratch("bmi-image-spec-rows-uncarried-members");
+    // (name, module body, user source, a line the image dump must have,
+    // what must equal the replay: the whole dump, the rows, or the rows
+    // with one row replaced by its miss)
+    let cases = [
+        (
+            "default",
+            "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T, int V = (__is_same(typename TrB<T>::type, Meta) ? 1 : 2)> struct SN {
+  static constexpr int value = V;
+};
+using warm = SN<long>;
+",
+            "static_assert(SN<long>::value == 2 && SN<int>::value == 1);\n",
+            "'type' -> Pick<false, Meta, Other>::type@m_default.cppm:5:64 spec=TrB<long>@m_default.cppm:8:27",
+            "rows",
+        ),
+        (
+            "nttp",
+            "\
+template <class T> struct P { using type = int; };
+template <class T> struct Q { using type = typename P<T>::type; };
+template <class T> using B = typename Q<T>::type;
+template <class T, B<T> V = 0> struct N {};
+inline N<long> a;
+",
+            "N<long> b;\nN<char> c;\n",
+            "'type' -> P<long>::type@m_nttp.cppm:3:37 spec=Q<long>@m_nttp.cppm:4:27",
+            "dump",
+        ),
+        (
+            "miss",
+            "\
+template <class T> struct P { using type = int; int x = 0; };
+template <class T> struct Q { using type = typename P<T>::type; };
+template <class T> using B = typename Q<T>::type;
+template <class T, B<T> V = 0> struct N {};
+inline N<long> a;
+",
+            "N<long> b;\n",
+            "spec-miss  m_miss.cppm:4:59 spec=Q<long>@m_miss.cppm:4:27 frame=instantiation",
+            "miss",
+        ),
+        (
+            "fn_body",
+            "\
+template <class T> struct R { using type = int; };
+template <class T> struct Box { using type = typename R<T>::type; };
+template <class T> struct Bad { int x = 0; };
+template <class U> int k(U) { return 1; }
+template <class A> int f(Bad<A>) { return k(Box<A>{}); }
+template <class T> struct S1 { static int g() { return f(Bad<T>{}); } };
+inline int h() { return S1<long>::g(); }
+",
+            "int z = h();\n",
+            "'f' -> f<long>@m_fn_body.cppm:7:24 found=f@m_fn_body.cppm:7:24 spec=S1<long>::g@m_fn_body.cppm:8:43",
+            "dump",
+        ),
+        (
+            "fn_member",
+            "\
+template <class T> struct R { using type = int; };
+template <class T> struct Box { using type = typename R<T>::type; };
+template <class U> int k(U) { return 1; }
+template <class T> struct Bad { int x = k(Box<T>{}); };
+template <class T> struct S1 { static int g() { Bad<T> b; return b.x; } };
+inline int h() { return S1<long>::g(); }
+",
+            "int z = h();\n",
+            "'x' -> Bad<long>::x@m_fn_member.cppm:6:37 spec=S1<long>::g@m_fn_member.cppm:7:43",
+            "dump",
+        ),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for case in cases {
+            check_image_spec_rows(&dir, compat, case);
+        }
+    }
+}
+
+/// One case of `bmi_image_carried_specialization_keeps_rows_naming_uncarried_members`
+/// at `compat`: (name, module body, user source, a line the image dump must
+/// have, what must equal the replay's: `dump`, `rows`, or `miss` for the
+/// rows with one row replaced by its miss).
+fn check_image_spec_rows(dir: &Path, compat: &str, case: (&str, &str, &str, &str, &str)) {
+    let (name, module, user, want, same) = case;
+    let spec_rows = |dump: &str| -> Vec<String> {
+        let mut rows: Vec<String> =
+            dump.lines().filter(|l| l.contains(" spec=")).map(str::to_owned).collect();
+        rows.sort();
+        rows
+    };
+    let (cppm, pcm, cpp) =
+        (format!("m_{name}.cppm"), format!("m_{name}.pcm"), format!("use_{name}.cpp"));
+    let at = format!("{name} {compat}");
+    std::fs::write(dir.join(&cppm), format!("export module m;\nexport {{\n{module}}}\n")).unwrap();
+    std::fs::write(dir.join(&cpp), format!("import m;\n{user}")).unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    let built = kiln_verified(
+        dir,
+        &["-std=c++20", compat, keys, "-v", "-fkiln-bmi-image", "--precompile", &cppm, "-o", &pcm],
+    );
+    assert_eq!(built.code, 0, "{at}: precompile:\n{}", built.stderr);
+    assert!(built.stderr.contains("with a declaration image of"), "{at}:\n{}", built.stderr);
+    let module_file = format!("-fmodule-file=m={pcm}");
+    let dump = ["-std=c++20", compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let via_image =
+        kiln_verified(dir, &[&dump[..], &["-v", "-fkiln-bmi-image", &module_file, &cpp]].concat());
+    assert_eq!(via_image.code, 0, "{at}: image:\n{}", via_image.stderr);
+    assert!(
+        via_image.stderr.contains("imported 'm' from its declaration image"),
+        "{at}:\n{}",
+        via_image.stderr
+    );
+    assert!(via_image.stdout.contains(want), "{at}: want {want:?} in:\n{}", via_image.stdout);
+    let via_replay = kiln_verified(dir, &[&dump[..], &[&module_file, &cpp]].concat());
+    assert_eq!(via_replay.code, 0, "{at}: replay:\n{}", via_replay.stderr);
+    let (image_rows, replay_rows) = (spec_rows(&via_image.stdout), spec_rows(&via_replay.stdout));
+    match same {
+        // Rows, misses and key accounts alike.
+        "dump" => assert_eq!(via_image.stdout, via_replay.stdout, "{at}: image vs replay"),
+        "rows" => assert_eq!(image_rows, replay_rows, "{at}: rows, image vs replay"),
+        _ => {
+            // The miss stands for the one row the image cannot carry.
+            let row = "'type' -> P<long>::type@m_miss.cppm:3:37 spec=Q<long>@m_miss.cppm:4:27";
+            assert!(via_replay.stdout.contains(row), "{at}:\n{}", via_replay.stdout);
+            assert!(!via_image.stdout.contains(row), "{at}:\n{}", via_image.stdout);
+            let without: Vec<String> =
+                replay_rows.into_iter().filter(|l| !l.contains(row)).collect();
+            let image_rows: Vec<String> =
+                image_rows.into_iter().filter(|l| !l.starts_with("spec-miss")).collect();
+            assert_eq!(image_rows, without, "{at}: rows, image vs replay");
+        }
+    }
+}
+
+/// WP-5102 (spec/ast.md §18.14.11): a failed `Deduction` key charges the
+/// values its substitution reads by constant evaluation, and so do the
+/// callers delegating to it, identically whether the templates come from
+/// the main file, a `-include` header, a PCH prefix, or a module
+/// interface (BMI declaration image and replay), at compat 19 and 22. The
+/// `warm` prefix forms the failing deductions in the header first, so the
+/// consumer's keys replay the memoized specializations.
+#[test]
+#[allow(clippy::too_many_lines, reason = "PCH and BMI carry across prefixes and compat 19/22")]
+fn wp5102_failed_deduction_value_reads_carry() {
+    fn keys(s: &str) -> Vec<&str> {
+        s.lines()
+            .filter(|l| {
+                [
+                    "keys  key=deduce:",
+                    "keys  key=alias:BR@",
+                    "keys  key=alias:R@",
+                    "keys  key=partial:P@",
+                ]
+                .iter()
+                .any(|p| l.starts_with(p))
+            })
+            .map(|l| l.split_once(" place=").map_or(l, |(k, _)| k))
+            .collect()
+    }
+    fn account<'a>(ks: &[&'a str], prefix: &str) -> Option<&'a str> {
+        ks.iter()
+            .find(|l| l.starts_with(prefix) && l.contains(" rows="))
+            .and_then(|l| no_cert(l).split(" unaccounted=").nth(1))
+    }
+    let dir = scratch("wp5102-deduction-value-reads");
+    let prelude = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T> struct SV { static constexpr int value = __is_same(typename TrB<T>::type, Meta) ? 1 : 2; };
+template <class T> auto f(T) -> typename EI<SV<T>::value == 1, int>::type;
+long f(...);
+template <class T, class = typename EI<SV<T>::value == 1, int>::type> int g(T);
+long g(...);
+template <class T, int N = SV<T>::value, class = typename EI<N == 1, int>::type> int d(T);
+long d(...);
+template <class T> using R = decltype(f(T()));
+template <class T> using BR = decltype(g(T()));
+template <class T, class = int> struct P { static constexpr int v = 2; };
+template <class T> struct P<T, decltype(g(T()))> { static constexpr int v = 1; };
+";
+    let main = "\
+using F1 = decltype(f(1L));
+using G1 = decltype(g(1L));
+using D1 = decltype(d(1L));
+using R1 = R<long>;
+using BR1 = BR<long>;
+static_assert(P<long>::v == 2);
+static_assert(__is_same(F1, long) && __is_same(G1, long) && __is_same(D1, long));
+";
+    let prefixes: &[(&str, &str)] = &[
+        ("cold", ""),
+        (
+            "warm",
+            "static_assert(sizeof(f(1L)) + sizeof(g(1L)) + sizeof(d(1L)) == 3 * sizeof(long));\n",
+        ),
+    ];
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |args: &[&str]| {
+            let out = kiln_verified(&dir, &[&flags[..], args].concat());
+            assert_eq!(out.code, 0, "{compat} {args:?}\n{}", out.stderr);
+            out
+        };
+        let ctag = &compat[compat.len() - 2..];
+        let one = format!("one_{ctag}.cpp");
+        std::fs::write(dir.join(&one), format!("{prelude}{main}")).unwrap();
+        let single = run(&[&dump[..], &[one.as_str()]].concat());
+        let sk = keys(&single.stdout);
+        for k in ["keys  key=deduce:f(", "keys  key=deduce:g(", "keys  key=deduce:d("] {
+            assert_eq!(account(&sk, k), Some("1 failed"), "{compat} {k}: {sk:#?}");
+        }
+        assert_eq!(account(&sk, "keys  key=alias:R@"), Some("1"), "{compat}: {sk:#?}");
+        for caller in ["keys  key=alias:BR@", "keys  key=partial:P@"] {
+            assert!(
+                sk.iter().any(|l| l.starts_with(caller) && l.contains("delegation=deduce:g(")),
+                "{compat} {caller}: {sk:#?}"
+            );
+        }
+        for &(label, prefix) in prefixes {
+            let hdr = format!("h_{label}_{ctag}.hpp");
+            let src = format!("m_{label}_{ctag}.cpp");
+            let mod_name = format!("dv_{label}_{ctag}");
+            let cppm = format!("{mod_name}.cppm");
+            let imp = format!("imp_{label}_{ctag}.cpp");
+            let pch_file = format!("p_{label}_{ctag}.pch");
+            let pcm = format!("{mod_name}.pcm");
+            let header = format!("{prelude}{prefix}");
+            std::fs::write(dir.join(&hdr), &header).unwrap();
+            std::fs::write(dir.join(&src), main).unwrap();
+            std::fs::write(
+                dir.join(&cppm),
+                format!("export module {mod_name};\nexport {{\n{header}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join(&imp), format!("import {mod_name};\n{main}")).unwrap();
+
+            let text = run(&[&dump[..], &["-include", &hdr, &src]].concat());
+            run(&["-fkiln-written-refs", "-x", "c++-header", &hdr, "-o", &pch_file]);
+            let pch = run(&[&dump[..], &["-include-pch", &pch_file, &src]].concat());
+            assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+            assert_eq!(pch.stdout, text.stdout, "{compat} {label}: PCH dump differs from -include");
+            let tk = keys(&text.stdout);
+            for k in ["keys  key=deduce:f(", "keys  key=deduce:g(", "keys  key=deduce:d("] {
+                assert_eq!(account(&tk, k), Some("1 failed"), "{compat} {label} {k}: {tk:#?}");
+            }
+
+            let image =
+                ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+            run(&[&image[..], &[cppm.as_str(), "-o", pcm.as_str()]].concat());
+            let mod_arg = format!("-fmodule-file={mod_name}={pcm}");
+            let bmi = run(&[&dump[..], &["-fkiln-bmi-image", mod_arg.as_str(), &imp]].concat());
+            let replay = run(&[&dump[..], &[mod_arg.as_str(), &imp]].concat());
+            assert_eq!(bmi.stdout, replay.stdout, "{compat} {label}: BMI image vs replay");
+            let bk = keys(&bmi.stdout);
+            assert_eq!(bk.len(), tk.len(), "{compat} {label}: {bk:#?} vs {tk:#?}");
+            for k in [
+                "keys  key=deduce:f(",
+                "keys  key=deduce:g(",
+                "keys  key=deduce:d(",
+                "keys  key=alias:R@",
+            ] {
+                assert_eq!(account(&bk, k), account(&tk, k), "{compat} {label} {k}: {bk:#?}");
+            }
+        }
+    }
+}
+
+/// WP-5058 (spec/ast.md §18.14.11): a variable whose initialization read a
+/// missed class is in `extent_miss`, which a PCH and a module interface
+/// carry, so a consumer whose keys read its value gives the same accounts as
+/// one file: a variable template's pattern (its written initializer's
+/// constructor choice is a base query of the missed `D6`), a specialization
+/// instantiated in the prefix (a cast), a namespace-scope variable and a
+/// static data member of a non-template class charge; the clean twins stay
+/// complete.
+#[test]
+fn wp5058_var_init_read_sets_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5058-var-init-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {
+  Dt<noexcept(W<T>())> d;
+};
+template <class T> struct HC : Pick<__is_same(T, long), Meta, Other>::type {};
+struct D6 : H<long> {};
+struct D6C : HC<long> {};
+struct S { constexpr operator D6 *() const { return nullptr; } };
+struct SC { constexpr operator D6C *() const { return nullptr; } };
+struct X { int v; constexpr X(Meta *) : v(1) {} constexpr X(Other *) : v(2) {} };
+struct Hold { using Tgt = X; };
+template <class T> constexpr T v1 = X(S{}).v;
+template <class T> constexpr typename T::Tgt v2{(D6 *)nullptr};
+constexpr int pre = v2<Hold>.v;
+constexpr int n8 = X(S{}).v;
+struct Q9 { static constexpr int k = X(S{}).v; };
+template <class T> constexpr T cv1 = X(SC{}).v;
+template <class T> constexpr typename T::Tgt cv2{(D6C *)nullptr};
+constexpr int cpre = cv2<Hold>.v;
+constexpr int cn8 = X(SC{}).v;
+";
+    let consumer = "\
+template <class T> using A1 = IC<T, v1<T>>;
+template <class T> using A2 = IC<int, v2<T>.v>;
+template <class T> using A8 = IC<int, n8 + 0 * sizeof(T)>;
+template <class T> using A9 = IC<int, Q9::k + 0 * sizeof(T)>;
+template <class T> using CA1 = IC<T, cv1<T>>;
+template <class T> using CA2 = IC<int, cv2<T>.v>;
+template <class T> using CA8 = IC<int, cn8 + 0 * sizeof(T)>;
+using a1 = A1<int>;
+using a2 = A2<Hold>;
+using a8 = A8<int>;
+using a9 = A9<int>;
+using ca1 = CA1<int>;
+using ca2 = CA2<Hold>;
+using ca8 = CA8<int>;
+static_assert(a1::value == 2 && a2::value == 2 && a8::value == 2 && a9::value == 2);
+static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 && cpre == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("A1<int>", "0 unaccounted=1"),
+        ("A2<Hold>", "1 unaccounted=1"),
+        ("A8<int>", "0 unaccounted=1"),
+        ("A9<int>", "0 unaccounted=1"),
+        ("CA1<int>", "0 unaccounted=0"),
+        ("CA2<Hold>", "1 unaccounted=0"),
+        ("CA8<int>", "0 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// The `alias:` and `partial:` key lines of a written-refs dump (their
+/// accounts and their printed delegations), source positions removed.
+fn subst_child_lines(dump: &str) -> Vec<String> {
+    let mut out: Vec<String> = dump
+        .lines()
+        .filter(|l| l.starts_with("keys  key=alias:") || l.starts_with("keys  key=partial:"))
+        .filter(|l| l.contains(" rows=") || l.contains(" delegation="))
+        .map(|l| {
+            let mut s = String::new();
+            let mut rest = l;
+            while let Some(at) = rest.find('@') {
+                s.push_str(&rest[..at]);
+                // `@<line>:<col>`, or `@<file>:<line>:<col>` for another file.
+                rest = &rest[at + 1..];
+                rest = &rest[rest.find('<').unwrap_or(rest.len())..];
+            }
+            s.push_str(rest);
+            s
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The prefix or interface of [`subst_child_charges_carry_through_pch_and_bmi`].
+const SUBST_CHILD_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T> struct SV { static constexpr int value = __is_same(typename TrB<T>::type, Meta) ? 1 : 2; };
+template <class T, class = void> struct HA { static constexpr int value = 2; };
+template <class T> struct HA<T, typename EI<SV<T>::value == 2, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct HW { static constexpr int value = 2; };
+template <class T> struct HW<T, typename EI<SV<T>::value == 2, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct HAC { static constexpr int value = 2; };
+template <class T> struct HAC<T, typename EI<__is_same(typename TrC<T>::type, Meta), void>::type> {
+  static constexpr int value = 1;
+};
+static_assert(HW<long>::value == 1);
+struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
+template <class U> struct Wrap { using type = D6; };
+template <class U> struct WrapC { using type = Meta; };
+template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+template <class T, class = void> struct PX { static constexpr int value = 2; };
+template <class T> struct PX<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXW { static constexpr int value = 2; };
+template <class T> struct PXW<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXC { static constexpr int value = 2; };
+template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+static_assert(PXW<int>::value == 2);
+template <class T, class = void> struct PF { static constexpr int value = 2; };
+template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PFC { static constexpr int value = 2; };
+template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PF<T>::value> fd(T);
+template <class T> IC<int, PFC<T>::value> fdc(T);
+";
+
+/// spec/ast.md §18.14.11: an alias template that selects a partial
+/// specialization whose closure is charged (its own account, or through
+/// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
+/// already made in a PCH prefix or a module interface (a warm selection the
+/// alias links): a consumer reaches the charge through the same delegation
+/// as one file, and the clean twin stays complete. A partial specialization
+/// selected by a successful deduction in the consumer (placed at the alias's
+/// call row) is delegated to the same way.
+#[test]
+fn subst_child_charges_carry_through_pch_and_bmi() {
+    let dir = scratch("subst-child-charges-carry");
+    let shared = SUBST_CHILD_CARRY_SHARED;
+    let consumer = "\
+template <class T> using AA = IC<int, HA<T>::value>;
+template <class T> using AW = IC<int, HW<T>::value>;
+template <class T> using AAC = IC<int, HAC<T>::value>;
+template <class T> using AP2 = IC<int, PX<T>::value>;
+template <class T> using AW2 = IC<int, PXW<T>::value>;
+template <class T> using AP2C = IC<int, PXC<T>::value>;
+static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value == 1);
+static_assert(AP2<int>::value == 2 && AW2<int>::value == 2 && AP2C<int>::value == 1);
+template <class T> using AF = IC<int, decltype(fd(T()))::value + 0>;
+template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;
+static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = subst_child_lines(&run(&[&dump[..], &["one.cpp"]].concat()));
+    for want in [
+        "keys  key=alias:AA<long> delegation=partial:HA<long, void>",
+        "keys  key=alias:AW<long> delegation=partial:HW<long, void>",
+        "keys  key=alias:AAC<long> rows=1 unaccounted=0",
+        "keys  key=partial:HA<long, void> rows=3 unaccounted=1",
+        "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
+        "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
+        "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
+        "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
+        "keys  key=alias:AF<int> delegation=partial:PF<int, void>",
+        "keys  key=alias:AFC<int> rows=3 unaccounted=0",
+    ] {
+        assert!(one.iter().any(|l| no_cert(l) == want), "{want}: {one:#?}");
+    }
+    for clean in ["AAC<long>", "AP2C<int>", "AFC<int>"] {
+        let edge = format!("keys  key=alias:{clean} delegation=");
+        assert!(!one.iter().any(|l| l.starts_with(&edge)), "{one:#?}");
+    }
+    let consumer_lines = |v: Vec<String>| -> Vec<String> {
+        v.into_iter().filter(|l| l.starts_with("keys  key=alias:A")).collect()
+    };
+    let want = consumer_lines(one);
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch = subst_child_lines(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(consumer_lines(pch), want, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        subst_child_lines(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(consumer_lines(via_image), want, "module consumer (image)");
+    let via_replay =
+        subst_child_lines(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
 }

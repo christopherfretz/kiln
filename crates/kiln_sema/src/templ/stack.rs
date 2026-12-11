@@ -646,7 +646,9 @@ impl Sema<'_, '_> {
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
-            self.reach_part(part, f.entity);
+            // Not a read of the body being parsed: the evaluation that
+            // reached the part accounts for it (spec/ast.md §18.14.11).
+            self.with_body_extents_hidden(|this| this.reach_part(part, f.entity));
         }
         self.check_dangling_expr_attempts_on_home_exit();
         if crate::templ::anon_window::is_anon_unit_frame(f.kind)

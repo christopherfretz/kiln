@@ -39,7 +39,7 @@ template <class T> struct EqD { EqM<T> m; bool operator==(const EqD &) const = d
 struct UsesEqD { UsesEqD(bool b = EqD<int>{} == EqD<int>{}); };
 template <class T> struct IB { IB(int) noexcept(sizeof(T) > 1); };
 template <class T> struct ID : IB<T> { using IB<T>::IB; };
-template <class T> struct Unk { using tag = IC<bool, noexcept(W<T>())>; Unk(int); };
+template <class T> struct Unk { IC<bool, noexcept(W<T>())> tag; Unk(int); };
 template <class T> struct DM { template <class U = T, bool B = noexcept(W<U>())> DM(); };
 template <class T> struct HasDM { DM<T> d; };
 template <class T> struct IDm : IBc<T> { using IBc<T>::IBc; DM<T> dm; };

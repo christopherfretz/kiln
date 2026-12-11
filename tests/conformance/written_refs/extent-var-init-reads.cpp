@@ -13,9 +13,10 @@
 // specialization, an `int` variable template, a trait in the initializer
 // (one that reads bases or layout, `__is_pointer_interconvertible_base_of`
 // and `__is_layout_compatible`, in a variable template and in a
-// namespace-scope variable, included), a namespace-scope variable, a
-// static data member of a non-template class and a variable template
-// reading one of those charge. Every trait but a structural or qualifier
+// namespace-scope variable, included), a namespace-scope variable and a
+// static data member of a non-template class charge, and so does any
+// variable whose initializer reads one of those (a chain of variables of
+// any kind: extent-var-init-chains.cpp). Every trait but a structural or qualifier
 // one notes its operands, as `sizeof` does, so a base picked by a charged
 // `BaseClause` key (`LB`) charges too. The same shapes over a clean class,
 // a sibling variable, a pointer's size and a structural trait that reads
@@ -25,7 +26,8 @@
 // default member initializer and an enumerator charge, their clean twins
 // stay complete (extent-part-reads.cpp has the other shapes). Known gaps
 // (`unaccounted=0` while the value flips): a non-template constexpr
-// function or constructor body.
+// function or constructor body called by a variable template's
+// initializer.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-reads.refs
@@ -161,8 +163,12 @@ template <class T> constexpr T cv20 = sizeof(LBC) == 1 ? 1 : 2;
 template <class T> using CA20 = IC<T, cv20<T>>;
 using ca20 = CA20<int>;
 
-// 3. Other template definition parts (WP-5078): charged (`unaccounted=1`)
-//    over `D6`, complete over `D6C`.
+// 3. Former gaps, held by the member and namespace-scope declaration
+// extents (WP-5068, WP-5062) and the part read scopes (WP-5078): a function
+// template's body, default argument and default member initializer, a
+// member enumerator (`g11`-`g14`), a non-template function's body read by a
+// key directly (`g17`). Known gaps (`unaccounted=0` while the value flips):
+// that body called by a variable template's initializer (`g15`, `g16`).
 template <class T> constexpr int f11() { return X(S{}).v; }
 template <class T> using G11 = IC<int, f11<T>()>;
 using g11 = G11<int>;

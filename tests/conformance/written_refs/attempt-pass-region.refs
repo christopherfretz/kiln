@@ -104,35 +104,35 @@
 77:13-77:15  nns  'e2' -> e2@71:11 in=xg@77:5 routes=ord(::->e2@75:11)
 77:17-77:18  type  'K' -> e2::K@71:23 q=77:13 in=xg@77:5 routes=qual(e2@71:11->e2::K@75:23)
 77:10-77:12  expr  'fg' -> fg<e2::K>@76:17 found=fg@72:24 in=xg@77:5 adl-ns= routes=ord(::->fg@72:24)
-keys  key=deduce:f2(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c2::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f2(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c2::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f2(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c2::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=13:39
 keys  key=deduce:f2(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c2::K>#deduce/e1 place=written:expr@15:10
-keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=20:39
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@22:13
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@22:19
-keys  key=deduce:f6(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c6::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f6(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c6::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f6(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c6::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=27:39
 keys  key=deduce:f6(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c6::K>#deduce/e1 place=written:spec-target@29:17
 keys  key=deduce:f6(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c6::K>#deduce/e1 place=unplaced reason=unrecorded-selection
-keys  key=deduce:f7(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c7::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f7(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c7::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f7(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c7::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=34:39
 keys  key=deduce:f7(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c7::K>#deduce/e1 place=written:expr@36:10
-keys  key=deduce:fe(int) -> int template<type-parameter-0-0><e1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fe(int) -> int template<type-parameter-0-0><e1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fe(int) -> int template<type-parameter-0-0><e1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=64:60
 keys  key=deduce:fe(int) -> int template<type-parameter-0-0><e1::K>#deduce/e1 place=written:expr@66:13
 keys  key=deduce:fe(int) -> int template<type-parameter-0-0><e1::K>#deduce/e1 place=written:expr@66:19
-keys  key=deduce:fg(int) -> int template<type-parameter-0-0><e2::K>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:fg(int) -> int template<type-parameter-0-0><e2::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:fg(int) -> int template<type-parameter-0-0><e2::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=72:60
 keys  key=deduce:fg(int) -> int template<type-parameter-0-0><e2::K>#deduce/e1 place=written:expr@74:13
 keys  key=deduce:fg(int) -> int template<type-parameter-0-0><e2::K>#deduce/e1 place=written:expr@74:19
-keys  key=deduce:fl(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fl(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fl(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=49:32
 keys  key=deduce:fl(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l1::K>#deduce/e1 place=written:expr@51:11
-keys  key=deduce:fm(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l2::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fm(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l2::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fm(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l2::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=56:32
 keys  key=deduce:fm(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><l2::K>#deduce/e1 place=written:expr@58:10
-keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=42:48
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@44:13
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@44:19

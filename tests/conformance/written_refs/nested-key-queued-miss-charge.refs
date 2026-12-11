@@ -35,11 +35,11 @@ spec-miss  10:78 spec=miss_fn@10:50 frame=discarded-no-key
 30:30-30:31  base  'B' -> B@12:24 in=E@30:26
 31:3-31:6  type  'Tag' -> Tag@13:8 in=e@31:8
 31:1-31:2  template  'E' -> E@30:26 in=e@31:8
-keys  key=base-clause:D@20:26<Tag> rows=1 unaccounted=1
+keys  key=base-clause:D@20:26<Tag> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:D@20:26<Tag> place=unplaced reason=class-definition
 keys  key=base-clause:D@20:26<Tag> root[0]=B<R<Tag>::value>
 keys  key=base-clause:D@20:26<Tag> unaccounted-misses=1
-keys  key=base-clause:E@30:26<Tag> rows=0 unaccounted=1
+keys  key=base-clause:E@30:26<Tag> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:E@30:26<Tag> place=unplaced reason=class-definition
 keys  key=base-clause:E@30:26<Tag> root[0]=B<q_v>
 keys  key=base-clause:E@30:26<Tag> unaccounted-misses=1

@@ -450,13 +450,23 @@ pub struct TemplState {
     /// WP-5033 M3): reading the specification charges. Carried in PCH
     /// snapshots and module images.
     pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
-    /// Templated functions whose written body (ctor-initializers included)
-    /// read a missed class, keyed by first declaration (spec/ast.md
-    /// §18.14.11, WP-5078): a proof that reuses the body fails. Kept apart
-    /// from `extent_miss`, whose bit on a function stands for its
-    /// declaration extent (a candidate probes it). Carried in PCH snapshots
-    /// and module images.
+    /// Functions whose body read a part no key or written proof covers,
+    /// keyed by the first declaration of the defining function (the
+    /// pattern of a templated one), spec/ast.md §18.14.11: a `constexpr`
+    /// or `consteval` function's parsed body (a body extent, WP-5075), so a
+    /// constant evaluation that calls the function charges, and a templated
+    /// function's written body (ctor-initializers included) that read a
+    /// missed class (a part read scope, WP-5078), so a proof that reuses
+    /// the body fails. Kept apart from `extent_miss`, whose bit on a
+    /// function stands for its declaration extent (a candidate probes it).
+    /// Carried in PCH snapshots and module images.
     pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Cached satisfaction checks `(concept or template, canonical
+    /// arguments)` whose computation charged a holder (rule O, spec/ast.md
+    /// §18.14.11): a cache hit with no committed `Satisfaction` key
+    /// charges the reader as the first check did. Carried in PCH
+    /// snapshots (module images do not carry the satisfaction cache).
+    pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
@@ -1033,6 +1043,14 @@ impl Sema<'_, '_> {
 
     /// Leaves the template parameter scope of the innermost head.
     pub fn act_on_finish_template_decl(&mut self) {
+        if let Some(&(depth, pattern, t)) = self.key_scopes.head_vars.last()
+            && depth >= self.templ.heads.len()
+        {
+            let _ = self.key_scopes.head_vars.pop();
+            if depth == self.templ.heads.len() {
+                self.note_template_head_reads(pattern, t);
+            }
+        }
         if let Some(i) = self.scopes.iter().rposition(|s| s.kind == ScopeKind::TemplateParams) {
             self.scopes.truncate(i);
         }
@@ -1046,6 +1064,13 @@ impl Sema<'_, '_> {
         }
         self.templ.heads.pop();
         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
+        self.clear_head_reads();
+    }
+
+    /// The written-refs position where the innermost template head began
+    /// (`act_on_template_params_start`).
+    pub(crate) fn head_refs_start(&self) -> Option<u32> {
+        self.templ.heads.last().map(|h| h.refs.0)
     }
 
     fn param_head(&self, name: Option<(Symbol, Loc)>, loc: Loc) -> DeclHead {
@@ -1108,7 +1133,9 @@ impl Sema<'_, '_> {
         if !self.in_template() {
             return;
         }
-        let found = self.lookup_name(name, crate::lookup::LookupKind::Ordinary);
+        // Only a diagnostic depends on the answer: its reads are muted.
+        let found =
+            self.with_reads_muted(|| self.lookup_name(name, crate::lookup::LookupKind::Ordinary));
         let [p] = found.decls[..] else { return };
         let k = self.kind_of(p);
         if !kiln_ast::templates::is_template_parm_kind(k)
@@ -2419,6 +2446,17 @@ impl Sema<'_, '_> {
         }
         if let (Some(old), true) = (old, heads_match) {
             self.record_inherited_defaults(list, old);
+        }
+        // The head's reads are the pattern's (spec/ast.md §18.14.11): a
+        // class template's extent takes them over when it opens, a variable
+        // template's with its initializer when its head ends.
+        match kind {
+            DeclKind::ClassTemplate => {}
+            DeclKind::VarTemplate => {
+                let depth = self.templ.heads.len();
+                self.key_scopes.head_vars.push((depth, pattern, t));
+            }
+            _ => self.note_template_head_reads(pattern, t),
         }
         Some(t)
     }

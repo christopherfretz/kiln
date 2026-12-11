@@ -18,11 +18,11 @@
 22:34-22:36  nns  'to' -> to@15:11 in=static_assert@22:1 routes=ord(::->to@15:11)
 22:38-22:42  expr  'pick' -> to::pick@17:6 q=22:34 in=static_assert@22:1 routes=qual(to@15:11->to::pick@16:36),qual(to@15:11->to::pick@17:6)
 22:43-22:48  type  'Empty' -> Empty@8:8 in=static_assert@22:1
-keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=11:31
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@20:26
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@21:40
-keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=16:31
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@20:46
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@22:38

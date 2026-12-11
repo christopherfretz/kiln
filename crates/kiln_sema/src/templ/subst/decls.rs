@@ -2247,7 +2247,7 @@ impl Substituter<'_, '_, '_> {
                 }
                 return;
             }
-            _ => self.expr(def),
+            _ => self.expr(self.without_cleanups(def)),
         };
         if let Ok(e) = e {
             // (A pattern's pack has no default argument to substitute.)

@@ -188,272 +188,311 @@
 80:46-80:48  operator  '==' -> (builtin) key=alias:AC@80:26<int> how=builtin routes=none
 80:46-80:48  operator  '==' -> (builtin) key=alias:AC@80:26<long> how=builtin routes=none
 80:31-80:33  template  'IC' -> IC@14:32 in=AC@80:26
-83:49-83:50  type  'T' -> T@83:17 in=Pure::t@83:51
-84:35-84:36  type  'T' -> T@84:17 in=pu@84:38
-84:30-84:34  template  'Pure' -> Pure@83:27 in=pu@84:38
-85:46-85:47  type  'T' -> T@85:17 in=APure@85:26
-85:43-85:45  expr  'pu' -> pu@84:38 in=APure@85:26
-85:49-85:50  member  'b' -> (dependent) in=APure@85:26
-85:49-85:50  member  'b' -> Pure<int>::b@83:39 spec=APure@85:26
-85:49-85:50  member  'b' -> Pure<long>::b@83:39 spec=APure@85:26
-85:49-85:50  member  'b' -> Pure<int>::b@83:39 key=alias:APure@85:26<int>
-85:49-85:50  member  'b' -> Pure<long>::b@83:39 key=alias:APure@85:26<long>
-85:34-85:36  template  'IC' -> IC@14:32 in=APure@85:26
-88:20-88:21  mem-init  'b' -> PC::b@87:8 in=PC::PC<T>@88:13 would-be-dep
-90:52-90:53  type  'T' -> T@90:17 in=HP::m@90:55
-90:49-90:51  template  'PC' -> PC@86:27 in=HP::m@90:55
-91:44-91:45  type  'T' -> T@91:17 in=AHP@91:26
-91:41-91:43  nns  'HP' -> HP@90:27 in=AHP@91:26
-91:48-91:49  expr  'm' -> (dependent) q=91:41 in=AHP@91:26 dep-lookup=type-member
-91:48-91:49  expr  'm' -> HP<int>::m@90:55 spec=AHP@91:26
-91:48-91:49  expr  'm' -> HP<int>::m@90:55 key=alias:AHP@91:26<int>
-91:50-91:51  member  'b' -> (dependent) in=AHP@91:26
-91:50-91:51  member  'b' -> PC<int>::b@87:8 spec=AHP@91:26
-91:50-91:51  member  'b' -> PC<int>::b@87:8 key=alias:AHP@91:26<int>
-91:32-91:34  template  'IC' -> IC@14:32 in=AHP@91:26
-92:32-92:33  type  'T' -> T@92:17 in=DHP@92:48
-92:29-92:31  nns  'HP' -> HP@90:27 in=DHP@92:48
-92:36-92:37  expr  'm' -> (dependent) q=92:29 in=DHP@92:48 dep-lookup=type-member
-92:36-92:37  expr  'm' -> HP<int>::m@90:55 spec=DHP@92:48
-92:36-92:37  expr  'm' -> HP<int>::m@90:55 key=default:DHP@92:48<int>#1
-92:38-92:39  member  'b' -> (dependent) in=DHP@92:48
-92:38-92:39  member  'b' -> PC<int>::b@87:8 spec=DHP@92:48
-92:38-92:39  member  'b' -> PC<int>::b@87:8 key=default:DHP@92:48<int>#1
-92:63-92:64  expr  'V' -> V@92:25 in=DHP@92:48
-92:54-92:56  base  'IC' -> IC@14:32 in=DHP@92:48
-93:39-93:40  type  'T' -> T@93:17 in=CPure@93:28
-93:36-93:38  expr  'pu' -> pu@84:38 in=CPure@93:28
-93:42-93:43  member  'b' -> (dependent) in=CPure@93:28
-93:42-93:43  member  'b' -> Pure<int>::b@83:39 spec=CPure@93:28
-93:42-93:43  member  'b' -> Pure<long>::b@83:39 spec=CPure@93:28
-93:42-93:43  member  'b' -> Pure<int>::b@83:39 key=sat:CPure@93:28<int>
-93:42-93:43  member  'b' -> Pure<long>::b@83:39 key=sat:CPure@93:28<long>
-94:30-94:31  type  'T' -> T@94:17 in=tv@94:32
-95:35-95:36  type  'T' -> T@95:17 in=ATv@95:26
-95:41-95:42  type  'T' -> T@95:17 in=ATv@95:26
-95:38-95:40  expr  'tv' -> tv@94:32 in=ATv@95:26
-95:32-95:34  template  'IC' -> IC@14:32 in=ATv@95:26
-97:15-97:16  nns  'A' -> A@28:26 in=static_assert@97:1
-97:23-97:28  expr  'value' -> IC<bool, true>::value@14:56 q=97:15 in=static_assert@97:1
-97:33-97:34  nns  'A' -> A@28:26 in=static_assert@97:1
-97:42-97:47  expr  'value' -> IC<bool, false>::value@14:56 q=97:33 in=static_assert@97:1
-98:15-98:16  nns  'D' -> D@29:45 in=static_assert@98:1
-98:23-98:28  expr  'value' -> IC<bool, true>::value@14:56 q=98:15 in=static_assert@98:1
-98:33-98:34  nns  'D' -> D@29:45 in=static_assert@98:1
-98:42-98:47  expr  'value' -> IC<bool, false>::value@14:56 q=98:33 in=static_assert@98:1
-99:15-99:17  nns  'Bc' -> Bc@30:27 in=static_assert@99:1
-99:24-99:29  expr  'value' -> IC<bool, true>::value@14:56 q=99:15 in=static_assert@99:1
-99:34-99:36  nns  'Bc' -> Bc@30:27 in=static_assert@99:1
-99:44-99:49  expr  'value' -> IC<bool, false>::value@14:56 q=99:34 in=static_assert@99:1
-100:15-100:16  concept  'C' -> C@31:28 in=static_assert@100:1
-100:26-100:27  concept  'C' -> C@31:28 in=static_assert@100:1
-101:15-101:16  nns  'P' -> P@32:41 in=static_assert@101:1
-101:23-101:28  expr  'value' -> IC<int, 1>::value@14:56 q=101:15 in=static_assert@101:1
-101:37-101:38  nns  'P' -> P@32:41 in=static_assert@101:1
-101:46-101:51  expr  'value' -> IC<int, 0>::value@14:56 q=101:37 in=static_assert@101:1
-102:15-102:16  nns  'N' -> N@34:65 in=static_assert@102:1
-102:23-102:28  expr  'value' -> N<int>::value@35:25 q=102:15 in=static_assert@102:1
-102:33-102:34  nns  'N' -> N@34:65 in=static_assert@102:1
-102:42-102:47  expr  'value' -> N<long>::value@35:25 q=102:33 in=static_assert@102:1
-103:15-103:18  nns  'ACt' -> ACt@44:26 in=static_assert@103:1
-103:25-103:30  expr  'value' -> IC<bool, true>::value@14:56 q=103:15 in=static_assert@103:1
-103:35-103:38  nns  'ACt' -> ACt@44:26 in=static_assert@103:1
-103:46-103:51  expr  'value' -> IC<bool, false>::value@14:56 q=103:35 in=static_assert@103:1
-103:55-103:58  concept  'CCt' -> CCt@45:28 in=static_assert@103:1
-103:68-103:71  concept  'CCt' -> CCt@45:28 in=static_assert@103:1
-104:15-104:17  nns  'AH' -> AH@49:26 in=static_assert@104:1
-104:24-104:29  expr  'value' -> IC<bool, true>::value@14:56 q=104:15 in=static_assert@104:1
-104:34-104:36  nns  'AH' -> AH@49:26 in=static_assert@104:1
-104:44-104:49  expr  'value' -> IC<bool, false>::value@14:56 q=104:34 in=static_assert@104:1
-104:53-104:55  nns  'DH' -> DH@50:47 in=static_assert@104:1
-104:62-104:67  expr  'value' -> IC<bool, true>::value@14:56 q=104:53 in=static_assert@104:1
-104:72-104:74  nns  'DH' -> DH@50:47 in=static_assert@104:1
-104:82-104:87  expr  'value' -> IC<bool, false>::value@14:56 q=104:72 in=static_assert@104:1
-105:15-105:17  nns  'AV' -> AV@60:26 in=static_assert@105:1
-105:24-105:29  expr  'value' -> IC<bool, true>::value@14:56 q=105:15 in=static_assert@105:1
-105:34-105:36  nns  'AV' -> AV@60:26 in=static_assert@105:1
-105:44-105:49  expr  'value' -> IC<bool, false>::value@14:56 q=105:34 in=static_assert@105:1
-105:53-105:55  nns  'DV' -> DV@61:70 in=static_assert@105:1
-105:62-105:67  expr  'value' -> IC<bool, true>::value@14:56 q=105:53 in=static_assert@105:1
-105:72-105:74  nns  'DV' -> DV@61:70 in=static_assert@105:1
-105:82-105:87  expr  'value' -> IC<bool, false>::value@14:56 q=105:72 in=static_assert@105:1
-106:15-106:17  nns  'AG' -> AG@67:26 in=static_assert@106:1
-106:24-106:29  expr  'value' -> IC<bool, true>::value@14:56 q=106:15 in=static_assert@106:1
-106:34-106:36  nns  'AG' -> AG@67:26 in=static_assert@106:1
-106:44-106:49  expr  'value' -> IC<bool, false>::value@14:56 q=106:34 in=static_assert@106:1
-107:15-107:17  nns  'AP' -> AP@75:26 in=static_assert@107:1
+86:49-86:50  type  'T' -> T@86:17 in=Pure::t@86:51
+87:35-87:36  type  'T' -> T@87:17 in=pu@87:38
+87:30-87:34  template  'Pure' -> Pure@86:27 in=pu@87:38
+88:46-88:47  type  'T' -> T@88:17 in=APure@88:26
+88:43-88:45  expr  'pu' -> pu@87:38 in=APure@88:26
+88:49-88:50  member  'b' -> (dependent) in=APure@88:26
+88:49-88:50  member  'b' -> Pure<int>::b@86:39 spec=APure@88:26
+88:49-88:50  member  'b' -> Pure<long>::b@86:39 spec=APure@88:26
+88:49-88:50  member  'b' -> Pure<int>::b@86:39 key=alias:APure@88:26<int>
+88:49-88:50  member  'b' -> Pure<long>::b@86:39 key=alias:APure@88:26<long>
+88:34-88:36  template  'IC' -> IC@14:32 in=APure@88:26
+91:20-91:21  mem-init  'b' -> PC::b@90:8 in=PC::PC<T>@91:13 would-be-dep
+93:52-93:53  type  'T' -> T@93:17 in=HP::m@93:55
+93:49-93:51  template  'PC' -> PC@89:27 in=HP::m@93:55
+94:44-94:45  type  'T' -> T@94:17 in=AHP@94:26
+94:41-94:43  nns  'HP' -> HP@93:27 in=AHP@94:26
+94:48-94:49  expr  'm' -> (dependent) q=94:41 in=AHP@94:26 dep-lookup=type-member
+94:48-94:49  expr  'm' -> HP<int>::m@93:55 spec=AHP@94:26
+94:48-94:49  expr  'm' -> HP<int>::m@93:55 key=alias:AHP@94:26<int>
+94:50-94:51  member  'b' -> (dependent) in=AHP@94:26
+94:50-94:51  member  'b' -> PC<int>::b@90:8 spec=AHP@94:26
+94:50-94:51  member  'b' -> PC<int>::b@90:8 key=alias:AHP@94:26<int>
+94:32-94:34  template  'IC' -> IC@14:32 in=AHP@94:26
+95:32-95:33  type  'T' -> T@95:17 in=DHP@95:48
+95:29-95:31  nns  'HP' -> HP@93:27 in=DHP@95:48
+95:36-95:37  expr  'm' -> (dependent) q=95:29 in=DHP@95:48 dep-lookup=type-member
+95:36-95:37  expr  'm' -> HP<int>::m@93:55 spec=DHP@95:48
+95:36-95:37  expr  'm' -> HP<int>::m@93:55 key=default:DHP@95:48<int>#1
+95:38-95:39  member  'b' -> (dependent) in=DHP@95:48
+95:38-95:39  member  'b' -> PC<int>::b@90:8 spec=DHP@95:48
+95:38-95:39  member  'b' -> PC<int>::b@90:8 key=default:DHP@95:48<int>#1
+95:63-95:64  expr  'V' -> V@95:25 in=DHP@95:48
+95:54-95:56  base  'IC' -> IC@14:32 in=DHP@95:48
+96:39-96:40  type  'T' -> T@96:17 in=CPure@96:28
+96:36-96:38  expr  'pu' -> pu@87:38 in=CPure@96:28
+96:42-96:43  member  'b' -> (dependent) in=CPure@96:28
+96:42-96:43  member  'b' -> Pure<int>::b@86:39 spec=CPure@96:28
+96:42-96:43  member  'b' -> Pure<long>::b@86:39 spec=CPure@96:28
+96:42-96:43  member  'b' -> Pure<int>::b@86:39 key=sat:CPure@96:28<int>
+96:42-96:43  member  'b' -> Pure<long>::b@86:39 key=sat:CPure@96:28<long>
+97:30-97:31  type  'T' -> T@97:17 in=tv@97:32
+98:35-98:36  type  'T' -> T@98:17 in=ATv@98:26
+98:41-98:42  type  'T' -> T@98:17 in=ATv@98:26
+98:38-98:40  expr  'tv' -> tv@97:32 in=ATv@98:26
+98:32-98:34  template  'IC' -> IC@14:32 in=ATv@98:26
+100:15-100:16  nns  'A' -> A@28:26 in=static_assert@100:1
+100:23-100:28  expr  'value' -> IC<bool, true>::value@14:56 q=100:15 in=static_assert@100:1
+100:33-100:34  nns  'A' -> A@28:26 in=static_assert@100:1
+100:42-100:47  expr  'value' -> IC<bool, false>::value@14:56 q=100:33 in=static_assert@100:1
+101:15-101:16  nns  'D' -> D@29:45 in=static_assert@101:1
+101:23-101:28  expr  'value' -> IC<bool, true>::value@14:56 q=101:15 in=static_assert@101:1
+101:33-101:34  nns  'D' -> D@29:45 in=static_assert@101:1
+101:42-101:47  expr  'value' -> IC<bool, false>::value@14:56 q=101:33 in=static_assert@101:1
+102:15-102:17  nns  'Bc' -> Bc@30:27 in=static_assert@102:1
+102:24-102:29  expr  'value' -> IC<bool, true>::value@14:56 q=102:15 in=static_assert@102:1
+102:34-102:36  nns  'Bc' -> Bc@30:27 in=static_assert@102:1
+102:44-102:49  expr  'value' -> IC<bool, false>::value@14:56 q=102:34 in=static_assert@102:1
+103:15-103:16  concept  'C' -> C@31:28 in=static_assert@103:1
+103:26-103:27  concept  'C' -> C@31:28 in=static_assert@103:1
+104:15-104:16  nns  'P' -> P@32:41 in=static_assert@104:1
+104:23-104:28  expr  'value' -> IC<int, 1>::value@14:56 q=104:15 in=static_assert@104:1
+104:37-104:38  nns  'P' -> P@32:41 in=static_assert@104:1
+104:46-104:51  expr  'value' -> IC<int, 0>::value@14:56 q=104:37 in=static_assert@104:1
+105:15-105:16  nns  'N' -> N@34:65 in=static_assert@105:1
+105:23-105:28  expr  'value' -> N<int>::value@35:25 q=105:15 in=static_assert@105:1
+105:33-105:34  nns  'N' -> N@34:65 in=static_assert@105:1
+105:42-105:47  expr  'value' -> N<long>::value@35:25 q=105:33 in=static_assert@105:1
+106:15-106:18  nns  'ACt' -> ACt@44:26 in=static_assert@106:1
+106:25-106:30  expr  'value' -> IC<bool, true>::value@14:56 q=106:15 in=static_assert@106:1
+106:35-106:38  nns  'ACt' -> ACt@44:26 in=static_assert@106:1
+106:46-106:51  expr  'value' -> IC<bool, false>::value@14:56 q=106:35 in=static_assert@106:1
+106:55-106:58  concept  'CCt' -> CCt@45:28 in=static_assert@106:1
+106:68-106:71  concept  'CCt' -> CCt@45:28 in=static_assert@106:1
+107:15-107:17  nns  'AH' -> AH@49:26 in=static_assert@107:1
 107:24-107:29  expr  'value' -> IC<bool, true>::value@14:56 q=107:15 in=static_assert@107:1
-107:34-107:36  nns  'AP' -> AP@75:26 in=static_assert@107:1
+107:34-107:36  nns  'AH' -> AH@49:26 in=static_assert@107:1
 107:44-107:49  expr  'value' -> IC<bool, false>::value@14:56 q=107:34 in=static_assert@107:1
-108:15-108:17  nns  'AC' -> AC@80:26 in=static_assert@108:1
+107:53-107:55  nns  'DH' -> DH@50:47 in=static_assert@107:1
+107:62-107:67  expr  'value' -> IC<bool, true>::value@14:56 q=107:53 in=static_assert@107:1
+107:72-107:74  nns  'DH' -> DH@50:47 in=static_assert@107:1
+107:82-107:87  expr  'value' -> IC<bool, false>::value@14:56 q=107:72 in=static_assert@107:1
+108:15-108:17  nns  'AV' -> AV@60:26 in=static_assert@108:1
 108:24-108:29  expr  'value' -> IC<bool, true>::value@14:56 q=108:15 in=static_assert@108:1
-108:34-108:36  nns  'AC' -> AC@80:26 in=static_assert@108:1
+108:34-108:36  nns  'AV' -> AV@60:26 in=static_assert@108:1
 108:44-108:49  expr  'value' -> IC<bool, false>::value@14:56 q=108:34 in=static_assert@108:1
-109:15-109:20  nns  'APure' -> APure@85:26 in=static_assert@109:1
-109:27-109:32  expr  'value' -> IC<bool, true>::value@14:56 q=109:15 in=static_assert@109:1
-109:36-109:41  nns  'APure' -> APure@85:26 in=static_assert@109:1
-109:49-109:54  expr  'value' -> IC<bool, true>::value@14:56 q=109:36 in=static_assert@109:1
-110:15-110:18  nns  'AHP' -> AHP@91:26 in=static_assert@110:1
-110:25-110:30  expr  'value' -> IC<bool, true>::value@14:56 q=110:15 in=static_assert@110:1
-110:34-110:37  nns  'DHP' -> DHP@92:48 in=static_assert@110:1
-110:44-110:49  expr  'value' -> IC<bool, true>::value@14:56 q=110:34 in=static_assert@110:1
-110:53-110:58  concept  'CPure' -> CPure@93:28 in=static_assert@110:1
-110:67-110:72  concept  'CPure' -> CPure@93:28 in=static_assert@110:1
-111:15-111:18  nns  'ATv' -> ATv@95:26 in=static_assert@111:1
-111:25-111:30  expr  'value' -> IC<int, 0>::value@14:56 q=111:15 in=static_assert@111:1
-keys  key=alias:A@28:26<int> rows=1 unaccounted=1
-keys  key=alias:A@28:26<int> place=written:nns@97:15
+108:53-108:55  nns  'DV' -> DV@61:70 in=static_assert@108:1
+108:62-108:67  expr  'value' -> IC<bool, true>::value@14:56 q=108:53 in=static_assert@108:1
+108:72-108:74  nns  'DV' -> DV@61:70 in=static_assert@108:1
+108:82-108:87  expr  'value' -> IC<bool, false>::value@14:56 q=108:72 in=static_assert@108:1
+109:15-109:17  nns  'AG' -> AG@67:26 in=static_assert@109:1
+109:24-109:29  expr  'value' -> IC<bool, true>::value@14:56 q=109:15 in=static_assert@109:1
+109:34-109:36  nns  'AG' -> AG@67:26 in=static_assert@109:1
+109:44-109:49  expr  'value' -> IC<bool, false>::value@14:56 q=109:34 in=static_assert@109:1
+110:15-110:17  nns  'AP' -> AP@75:26 in=static_assert@110:1
+110:24-110:29  expr  'value' -> IC<bool, true>::value@14:56 q=110:15 in=static_assert@110:1
+110:34-110:36  nns  'AP' -> AP@75:26 in=static_assert@110:1
+110:44-110:49  expr  'value' -> IC<bool, false>::value@14:56 q=110:34 in=static_assert@110:1
+111:15-111:17  nns  'AC' -> AC@80:26 in=static_assert@111:1
+111:24-111:29  expr  'value' -> IC<bool, true>::value@14:56 q=111:15 in=static_assert@111:1
+111:34-111:36  nns  'AC' -> AC@80:26 in=static_assert@111:1
+111:44-111:49  expr  'value' -> IC<bool, false>::value@14:56 q=111:34 in=static_assert@111:1
+112:15-112:20  nns  'APure' -> APure@88:26 in=static_assert@112:1
+112:27-112:32  expr  'value' -> IC<bool, true>::value@14:56 q=112:15 in=static_assert@112:1
+112:36-112:41  nns  'APure' -> APure@88:26 in=static_assert@112:1
+112:49-112:54  expr  'value' -> IC<bool, true>::value@14:56 q=112:36 in=static_assert@112:1
+113:15-113:18  nns  'AHP' -> AHP@94:26 in=static_assert@113:1
+113:25-113:30  expr  'value' -> IC<bool, true>::value@14:56 q=113:15 in=static_assert@113:1
+113:34-113:37  nns  'DHP' -> DHP@95:48 in=static_assert@113:1
+113:44-113:49  expr  'value' -> IC<bool, true>::value@14:56 q=113:34 in=static_assert@113:1
+113:53-113:58  concept  'CPure' -> CPure@96:28 in=static_assert@113:1
+113:67-113:72  concept  'CPure' -> CPure@96:28 in=static_assert@113:1
+114:15-114:18  nns  'ATv' -> ATv@98:26 in=static_assert@114:1
+114:25-114:30  expr  'value' -> IC<int, 0>::value@14:56 q=114:15 in=static_assert@114:1
+keys  key=alias:A@28:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:A@28:26<int> place=written:nns@100:15
+keys  key=alias:A@28:26<int> made=spec:28:45-28:46 member 'b' -> Dm<int>::b@26:37 spec=A@28:26
 keys  key=alias:A@28:26<int> root[0]=IC<bool, dm<int>.b>
 keys  key=alias:A@28:26<int> unaccounted-misses=1
-keys  key=alias:A@28:26<long> rows=1 unaccounted=1
-keys  key=alias:A@28:26<long> place=written:nns@97:33
+keys  key=alias:A@28:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:A@28:26<long> place=written:nns@100:33
+keys  key=alias:A@28:26<long> made=spec:28:45-28:46 member 'b' -> Dm<long>::b@26:37 spec=A@28:26
 keys  key=alias:A@28:26<long> root[0]=IC<bool, dm<long>.b>
 keys  key=alias:A@28:26<long> unaccounted-misses=1
-keys  key=alias:AC@80:26<int> rows=1 unaccounted=1
-keys  key=alias:AC@80:26<int> place=written:nns@108:15
+keys  key=alias:AC@80:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:AC@80:26<int> place=written:nns@111:15
+keys  key=alias:AC@80:26<int> made=spec:80:46-80:48 operator '==' -> (builtin) spec=AC@80:26 how=builtin routes=none
 keys  key=alias:AC@80:26<int> root[0]=IC<bool, cv<int> == int(1)>
 keys  key=alias:AC@80:26<int> unaccounted-misses=1
-keys  key=alias:AC@80:26<long> rows=1 unaccounted=1
-keys  key=alias:AC@80:26<long> place=written:nns@108:34
+keys  key=alias:AC@80:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:AC@80:26<long> place=written:nns@111:34
+keys  key=alias:AC@80:26<long> made=spec:80:46-80:48 operator '==' -> (builtin) spec=AC@80:26 how=builtin routes=none
+keys  key=alias:AC@80:26<long> made=tokenless:80:51  builtin-conversion -> (builtin) in=AC@80:26 spec=AC@80:26 how=builtin
 keys  key=alias:AC@80:26<long> root[0]=IC<bool, cv<long> == long(1)>
 keys  key=alias:AC@80:26<long> unaccounted-misses=1
-keys  key=alias:ACt@44:26<int> rows=1 unaccounted=1
-keys  key=alias:ACt@44:26<int> place=written:nns@103:15
+keys  key=alias:ACt@44:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:ACt@44:26<int> place=written:nns@106:15
+keys  key=alias:ACt@44:26<int> made=spec:44:47-44:48 member 'b' -> Ct<int>::b@40:8 spec=ACt@44:26
 keys  key=alias:ACt@44:26<int> root[0]=IC<bool, ct<int>.b>
 keys  key=alias:ACt@44:26<int> unaccounted-misses=1
-keys  key=alias:ACt@44:26<long> rows=1 unaccounted=1
-keys  key=alias:ACt@44:26<long> place=written:nns@103:35
+keys  key=alias:ACt@44:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:ACt@44:26<long> place=written:nns@106:35
+keys  key=alias:ACt@44:26<long> made=spec:44:47-44:48 member 'b' -> Ct<long>::b@40:8 spec=ACt@44:26
 keys  key=alias:ACt@44:26<long> root[0]=IC<bool, ct<long>.b>
 keys  key=alias:ACt@44:26<long> unaccounted-misses=1
-keys  key=alias:AG@67:26<int> rows=2 unaccounted=1
-keys  key=alias:AG@67:26<int> place=written:nns@106:15
+keys  key=alias:AG@67:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:AG@67:26<int> place=written:nns@109:15
+keys  key=alias:AG@67:26<int> made=spec:67:46-67:47 member 'd' -> Agg<int>::d@65:39 spec=AG@67:26
+keys  key=alias:AG@67:26<int> made=spec:67:48-67:49 member 'b' -> Dm<int>::b@26:37 spec=AG@67:26
 keys  key=alias:AG@67:26<int> root[0]=IC<bool, ag<int>.d.b>
 keys  key=alias:AG@67:26<int> unaccounted-misses=1
-keys  key=alias:AG@67:26<long> rows=2 unaccounted=1
-keys  key=alias:AG@67:26<long> place=written:nns@106:34
+keys  key=alias:AG@67:26<long> rows=2 unaccounted=1 cert=0
+keys  key=alias:AG@67:26<long> place=written:nns@109:34
+keys  key=alias:AG@67:26<long> made=spec:67:46-67:47 member 'd' -> Agg<long>::d@65:39 spec=AG@67:26
+keys  key=alias:AG@67:26<long> made=spec:67:48-67:49 member 'b' -> Dm<long>::b@26:37 spec=AG@67:26
 keys  key=alias:AG@67:26<long> root[0]=IC<bool, ag<long>.d.b>
 keys  key=alias:AG@67:26<long> unaccounted-misses=1
-keys  key=alias:AH@49:26<int> rows=2 unaccounted=1
-keys  key=alias:AH@49:26<int> place=written:nns@104:15
+keys  key=alias:AH@49:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:AH@49:26<int> place=written:nns@107:15
+keys  key=alias:AH@49:26<int> made=spec:49:46-49:47 expr 'm' -> H<int>::m@48:54 spec=AH@49:26
+keys  key=alias:AH@49:26<int> made=spec:49:48-49:49 member 'b' -> Ct<int>::b@40:8 spec=AH@49:26
 keys  key=alias:AH@49:26<int> root[0]=IC<bool, H<int>::m.b>
 keys  key=alias:AH@49:26<int> unaccounted-misses=1
-keys  key=alias:AH@49:26<long> rows=2 unaccounted=1
-keys  key=alias:AH@49:26<long> place=written:nns@104:34
+keys  key=alias:AH@49:26<long> rows=2 unaccounted=1 cert=0
+keys  key=alias:AH@49:26<long> place=written:nns@107:34
+keys  key=alias:AH@49:26<long> made=spec:49:46-49:47 expr 'm' -> H<long>::m@48:54 spec=AH@49:26
+keys  key=alias:AH@49:26<long> made=spec:49:48-49:49 member 'b' -> Ct<long>::b@40:8 spec=AH@49:26
 keys  key=alias:AH@49:26<long> root[0]=IC<bool, H<long>::m.b>
 keys  key=alias:AH@49:26<long> unaccounted-misses=1
-keys  key=alias:AHP@91:26<int> rows=2 unaccounted=0
-keys  key=alias:AHP@91:26<int> place=written:nns@110:15
-keys  key=alias:AHP@91:26<int> root[0]=IC<bool, HP<int>::m.b>
-keys  key=alias:AP@75:26<int> rows=1 unaccounted=1
-keys  key=alias:AP@75:26<int> place=written:nns@107:15
+keys  key=alias:AHP@94:26<int> rows=2 unaccounted=1 cert=0
+keys  key=alias:AHP@94:26<int> place=written:nns@113:15
+keys  key=alias:AHP@94:26<int> made=spec:94:48-94:49 expr 'm' -> HP<int>::m@93:55 spec=AHP@94:26
+keys  key=alias:AHP@94:26<int> made=spec:94:50-94:51 member 'b' -> PC<int>::b@90:8 spec=AHP@94:26
+keys  key=alias:AHP@94:26<int> root[0]=IC<bool, HP<int>::m.b>
+keys  key=alias:AHP@94:26<int> unaccounted-misses=1
+keys  key=alias:AP@75:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:AP@75:26<int> place=written:nns@110:15
+keys  key=alias:AP@75:26<int> made=spec:75:46-75:49 member 'get' -> Priv<int>::get@69:18 spec=AP@75:26
 keys  key=alias:AP@75:26<int> root[0]=IC<bool, pv<int>.get()>
 keys  key=alias:AP@75:26<int> unaccounted-misses=1
-keys  key=alias:AP@75:26<long> rows=1 unaccounted=1
-keys  key=alias:AP@75:26<long> place=written:nns@107:34
+keys  key=alias:AP@75:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:AP@75:26<long> place=written:nns@110:34
+keys  key=alias:AP@75:26<long> made=spec:75:46-75:49 member 'get' -> Priv<long>::get@69:18 spec=AP@75:26
 keys  key=alias:AP@75:26<long> root[0]=IC<bool, pv<long>.get()>
 keys  key=alias:AP@75:26<long> unaccounted-misses=1
-keys  key=alias:APure@85:26<int> rows=1 unaccounted=0
-keys  key=alias:APure@85:26<int> place=written:nns@109:15
-keys  key=alias:APure@85:26<int> root[0]=IC<bool, pu<int>.b>
-keys  key=alias:APure@85:26<long> rows=1 unaccounted=0
-keys  key=alias:APure@85:26<long> place=written:nns@109:36
-keys  key=alias:APure@85:26<long> root[0]=IC<bool, pu<long>.b>
-keys  key=alias:ATv@95:26<int> rows=0 unaccounted=0
-keys  key=alias:ATv@95:26<int> place=written:nns@111:15
-keys  key=alias:ATv@95:26<int> root[0]=IC<int, tv>
-keys  key=alias:AV@60:26<int> rows=0 unaccounted=1
-keys  key=alias:AV@60:26<int> place=written:nns@105:15
+keys  key=alias:APure@88:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:APure@88:26<int> place=written:nns@112:15
+keys  key=alias:APure@88:26<int> made=spec:88:49-88:50 member 'b' -> Pure<int>::b@86:39 spec=APure@88:26
+keys  key=alias:APure@88:26<int> root[0]=IC<bool, pu<int>.b>
+keys  key=alias:APure@88:26<long> rows=1 unaccounted=0 cert=1
+keys  key=alias:APure@88:26<long> place=written:nns@112:36
+keys  key=alias:APure@88:26<long> made=spec:88:49-88:50 member 'b' -> Pure<long>::b@86:39 spec=APure@88:26
+keys  key=alias:APure@88:26<long> root[0]=IC<bool, pu<long>.b>
+keys  key=alias:ATv@98:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:ATv@98:26<int> place=written:nns@114:15
+keys  key=alias:ATv@98:26<int> root[0]=IC<int, tv>
+keys  key=alias:AV@60:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:AV@60:26<int> place=written:nns@108:15
 keys  key=alias:AV@60:26<int> root[0]=IC<bool, static_cast<const B &>(o<int>).f()>
 keys  key=alias:AV@60:26<int> unaccounted-misses=1
-keys  key=alias:AV@60:26<long> rows=0 unaccounted=1
-keys  key=alias:AV@60:26<long> place=written:nns@105:34
+keys  key=alias:AV@60:26<long> rows=0 unaccounted=1 cert=0
+keys  key=alias:AV@60:26<long> place=written:nns@108:34
 keys  key=alias:AV@60:26<long> root[0]=IC<bool, static_cast<const B &>(o<long>).f()>
 keys  key=alias:AV@60:26<long> unaccounted-misses=1
-keys  key=base-clause:Bc@30:27<int> rows=1 unaccounted=1
+keys  key=base-clause:Bc@30:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:Bc@30:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:Bc@30:27<int> root[0]=IC<bool, dm<int>.b>
 keys  key=base-clause:Bc@30:27<int> unaccounted-misses=1
-keys  key=base-clause:Bc@30:27<long> rows=1 unaccounted=1
+keys  key=base-clause:Bc@30:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:Bc@30:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:Bc@30:27<long> root[0]=IC<bool, dm<long>.b>
 keys  key=base-clause:Bc@30:27<long> unaccounted-misses=1
-keys  key=default:D@29:45<int>#1 rows=1 unaccounted=1
-keys  key=default:D@29:45<int>#1 place=written:nns@98:15
+keys  key=default:D@29:45<int>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:D@29:45<int>#1 place=written:nns@101:15
+keys  key=default:D@29:45<int>#1 made=spec:29:35-29:36 member 'b' -> Dm<int>::b@26:37 spec=D@29:45
 keys  key=default:D@29:45<int>#1 root[0]=true
 keys  key=default:D@29:45<int>#1 unaccounted-misses=1
-keys  key=default:D@29:45<long>#1 rows=1 unaccounted=1
-keys  key=default:D@29:45<long>#1 place=written:nns@98:33
+keys  key=default:D@29:45<long>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:D@29:45<long>#1 place=written:nns@101:33
+keys  key=default:D@29:45<long>#1 made=spec:29:35-29:36 member 'b' -> Dm<long>::b@26:37 spec=D@29:45
 keys  key=default:D@29:45<long>#1 root[0]=false
 keys  key=default:D@29:45<long>#1 unaccounted-misses=1
-keys  key=default:DH@50:47<int>#1 rows=2 unaccounted=1
-keys  key=default:DH@50:47<int>#1 place=written:nns@104:53
+keys  key=default:DH@50:47<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:DH@50:47<int>#1 place=written:nns@107:53
+keys  key=default:DH@50:47<int>#1 made=spec:50:35-50:36 expr 'm' -> H<int>::m@48:54 spec=DH@50:47
+keys  key=default:DH@50:47<int>#1 made=spec:50:37-50:38 member 'b' -> Ct<int>::b@40:8 spec=DH@50:47
 keys  key=default:DH@50:47<int>#1 root[0]=true
 keys  key=default:DH@50:47<int>#1 unaccounted-misses=1
-keys  key=default:DH@50:47<long>#1 rows=2 unaccounted=1
-keys  key=default:DH@50:47<long>#1 place=written:nns@104:72
+keys  key=default:DH@50:47<long>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:DH@50:47<long>#1 place=written:nns@107:72
+keys  key=default:DH@50:47<long>#1 made=spec:50:35-50:36 expr 'm' -> H<long>::m@48:54 spec=DH@50:47
+keys  key=default:DH@50:47<long>#1 made=spec:50:37-50:38 member 'b' -> Ct<long>::b@40:8 spec=DH@50:47
 keys  key=default:DH@50:47<long>#1 root[0]=false
 keys  key=default:DH@50:47<long>#1 unaccounted-misses=1
-keys  key=default:DHP@92:48<int>#1 rows=2 unaccounted=0
-keys  key=default:DHP@92:48<int>#1 place=written:nns@110:34
-keys  key=default:DHP@92:48<int>#1 root[0]=true
-keys  key=default:DV@61:70<int>#1 rows=0 unaccounted=1
-keys  key=default:DV@61:70<int>#1 place=written:nns@105:53
+keys  key=default:DHP@95:48<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:DHP@95:48<int>#1 place=written:nns@113:34
+keys  key=default:DHP@95:48<int>#1 made=spec:95:36-95:37 expr 'm' -> HP<int>::m@93:55 spec=DHP@95:48
+keys  key=default:DHP@95:48<int>#1 made=spec:95:38-95:39 member 'b' -> PC<int>::b@90:8 spec=DHP@95:48
+keys  key=default:DHP@95:48<int>#1 root[0]=true
+keys  key=default:DHP@95:48<int>#1 unaccounted-misses=1
+keys  key=default:DV@61:70<int>#1 rows=0 unaccounted=1 cert=0
+keys  key=default:DV@61:70<int>#1 place=written:nns@108:53
 keys  key=default:DV@61:70<int>#1 root[0]=true
 keys  key=default:DV@61:70<int>#1 unaccounted-misses=1
-keys  key=default:DV@61:70<long>#1 rows=0 unaccounted=1
-keys  key=default:DV@61:70<long>#1 place=written:nns@105:72
+keys  key=default:DV@61:70<long>#1 rows=0 unaccounted=1 cert=0
+keys  key=default:DV@61:70<long>#1 place=written:nns@108:72
 keys  key=default:DV@61:70<long>#1 root[0]=false
 keys  key=default:DV@61:70<long>#1 unaccounted-misses=1
-keys  key=nttp-type:N@34:65<int>#1 rows=1 unaccounted=1
-keys  key=nttp-type:N@34:65<int>#1 place=written:nns@102:15
+keys  key=nttp-type:N@34:65<int>#1 rows=1 unaccounted=1 cert=0
+keys  key=nttp-type:N@34:65<int>#1 place=written:nns@105:15
+keys  key=nttp-type:N@34:65<int>#1 made=spec:34:44-34:45 member 'b' -> Dm<int>::b@26:37 spec=N@34:65
 keys  key=nttp-type:N@34:65<int>#1 root[0]=decltype(IC<bool, dm<int>.b>{})
 keys  key=nttp-type:N@34:65<int>#1 unaccounted-misses=1
-keys  key=nttp-type:N@34:65<long>#1 rows=1 unaccounted=1
-keys  key=nttp-type:N@34:65<long>#1 place=written:nns@102:33
+keys  key=nttp-type:N@34:65<long>#1 rows=1 unaccounted=1 cert=0
+keys  key=nttp-type:N@34:65<long>#1 place=written:nns@105:33
+keys  key=nttp-type:N@34:65<long>#1 made=spec:34:44-34:45 member 'b' -> Dm<long>::b@26:37 spec=N@34:65
 keys  key=nttp-type:N@34:65<long>#1 root[0]=decltype(IC<bool, dm<long>.b>{})
 keys  key=nttp-type:N@34:65<long>#1 unaccounted-misses=1
-keys  key=partial:EI@23:27<true, void> rows=0 unaccounted=0
+keys  key=partial:EI@23:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@23:27<true, void> place=subst:partial:P@33:27<int, void>
 keys  key=partial:EI@23:27<true, void> root[0]=true
 keys  key=partial:EI@23:27<true, void> root[1]=void
-keys  key=partial:P@33:27<int, void> rows=2 unaccounted=1
-keys  key=partial:P@33:27<int, void> place=written:nns@101:15
+keys  key=partial:P@33:27<int, void> rows=2 unaccounted=1 cert=0
+keys  key=partial:P@33:27<int, void> place=written:nns@104:15
 keys  key=partial:P@33:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@33:27<int, void> root[0]=int
 keys  key=partial:P@33:27<int, void> root[1]=typename EI<dm<int>.b>::type
 keys  key=partial:P@33:27<int, void> unaccounted-misses=1
-keys  key=partial:P@33:27<long, void> rows=2 unaccounted=1 failed
+keys  key=partial:P@33:27<long, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:P@33:27<long, void> fail=sema_typename_nested_not_found at=33:54
-keys  key=partial:P@33:27<long, void> place=written:nns@101:37
+keys  key=partial:P@33:27<long, void> place=written:nns@104:37
 keys  key=partial:P@33:27<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@33:27<long, void> root[0]=long
 keys  key=partial:P@33:27<long, void> root[1]=failed
 keys  key=partial:P@33:27<long, void> unaccounted-misses=1
-keys  key=sat:C@31:28<int> rows=1 unaccounted=1
-keys  key=sat:C@31:28<int> place=written:concept@100:15
+keys  key=sat:C@31:28<int> rows=1 unaccounted=1 cert=0
+keys  key=sat:C@31:28<int> place=written:concept@103:15
+keys  key=sat:C@31:28<int> made=spec:31:38-31:39 member 'b' -> Dm<int>::b@26:37 spec=C@31:28
 keys  key=sat:C@31:28<int> root[0]=dm<int>.b
 keys  key=sat:C@31:28<int> unaccounted-misses=1
-keys  key=sat:C@31:28<long> rows=1 unaccounted=1 unsatisfied
-keys  key=sat:C@31:28<long> place=written:concept@100:26
+keys  key=sat:C@31:28<long> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C@31:28<long> place=written:concept@103:26
+keys  key=sat:C@31:28<long> made=spec:31:38-31:39 member 'b' -> Dm<long>::b@26:37 spec=C@31:28
 keys  key=sat:C@31:28<long> root[0]=dm<long>.b
 keys  key=sat:C@31:28<long> unaccounted-misses=1
-keys  key=sat:CCt@45:28<int> rows=1 unaccounted=1
-keys  key=sat:CCt@45:28<int> place=written:concept@103:55
+keys  key=sat:CCt@45:28<int> rows=1 unaccounted=1 cert=0
+keys  key=sat:CCt@45:28<int> place=written:concept@106:55
+keys  key=sat:CCt@45:28<int> made=spec:45:40-45:41 member 'b' -> Ct<int>::b@40:8 spec=CCt@45:28
 keys  key=sat:CCt@45:28<int> root[0]=ct<int>.b
 keys  key=sat:CCt@45:28<int> unaccounted-misses=1
-keys  key=sat:CCt@45:28<long> rows=1 unaccounted=1 unsatisfied
-keys  key=sat:CCt@45:28<long> place=written:concept@103:68
+keys  key=sat:CCt@45:28<long> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:CCt@45:28<long> place=written:concept@106:68
+keys  key=sat:CCt@45:28<long> made=spec:45:40-45:41 member 'b' -> Ct<long>::b@40:8 spec=CCt@45:28
 keys  key=sat:CCt@45:28<long> root[0]=ct<long>.b
 keys  key=sat:CCt@45:28<long> unaccounted-misses=1
-keys  key=sat:CPure@93:28<int> rows=1 unaccounted=0
-keys  key=sat:CPure@93:28<int> place=written:concept@110:53
-keys  key=sat:CPure@93:28<int> root[0]=pu<int>.b
-keys  key=sat:CPure@93:28<long> rows=1 unaccounted=0
-keys  key=sat:CPure@93:28<long> place=written:concept@110:67
-keys  key=sat:CPure@93:28<long> root[0]=pu<long>.b
+keys  key=sat:CPure@96:28<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:CPure@96:28<int> place=written:concept@113:53
+keys  key=sat:CPure@96:28<int> made=spec:96:42-96:43 member 'b' -> Pure<int>::b@86:39 spec=CPure@96:28
+keys  key=sat:CPure@96:28<int> root[0]=pu<int>.b
+keys  key=sat:CPure@96:28<long> rows=1 unaccounted=0 cert=1
+keys  key=sat:CPure@96:28<long> place=written:concept@113:67
+keys  key=sat:CPure@96:28<long> made=spec:96:42-96:43 member 'b' -> Pure<long>::b@86:39 spec=CPure@96:28
+keys  key=sat:CPure@96:28<long> root[0]=pu<long>.b
 token-less  77:62  builtin-conversion -> (builtin) in=Any::operator type-parameter-0-0@77:32 spec=Any::operator int<int>@77:32 how=builtin
 token-less  77:62  builtin-conversion -> (builtin) in=Any::operator type-parameter-0-0@77:32 spec=Any::operator long<long>@77:32 how=builtin
 token-less  79:37  conversion-function -> Any::operator int<int>@77:32 found=Any::operator type-parameter-0-0@77:32 in=cv@79:32 spec=cv<int>@79:32 how=member
 token-less  79:37  conversion-function -> Any::operator long<long>@77:32 found=Any::operator type-parameter-0-0@77:32 in=cv@79:32 spec=cv<long>@79:32 how=member
 token-less  80:51  builtin-conversion -> (builtin) in=AC@80:26 spec=AC@80:26 how=builtin
-token-less  88:37  builtin-conversion -> (builtin) in=PC::PC<T>@88:13 how=builtin
+token-less  91:37  builtin-conversion -> (builtin) in=PC::PC<T>@91:13 how=builtin

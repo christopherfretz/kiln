@@ -4,15 +4,15 @@
 13:64-13:65  expr  'v' -> v@13:15 in=bool_c::value@13:56
 14:58-14:59  nns  'B' -> B@14:16 in=and_fn@14:24
 14:61-14:66  expr  'value' -> (dependent) q=14:58 in=and_fn@14:24 dep-lookup=type-member
-14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 naming=is_int<const char *&>@18:26 failed
-14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 naming=is_int<double *>@18:26 failed
-14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 naming=is_int<int *>@18:26 failed
+14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 naming=is_int<const char *&>@18:26 failed
+14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 naming=is_int<double *>@18:26 failed
+14:61-14:66  expr  'value' -> bool_c<false>::value@13:56 key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 naming=is_int<int *>@18:26 failed
 14:68-14:74  template  'bool_c' -> bool_c@13:25 in=and_fn@14:24
 14:48-14:57  nns  'enable_if' -> enable_if@11:41 in=and_fn@14:24
 14:83-14:87  type  'type' -> (dependent) q=14:48 in=and_fn@14:24 dep-lookup=type-member
-14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
-14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
-14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
+14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
+14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
+14:83-14:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 naming=enable_if<false, bool_c<true>>@11:41 failed
 15:39-15:45  template  'bool_c' -> bool_c@13:25 in=and_fn@15:24
 16:49-16:50  type  'B' -> B@16:16 in=and_@16:26
 16:42-16:48  expr  'and_fn' -> (dependent) in=and_@16:26 def=2+adl
@@ -37,11 +37,11 @@
 24:45-24:51  template  'is_int' -> is_int@18:26 in=cls::opt::operator=@24:77
 24:40-24:44  nns  'and_' -> and_@16:26 in=cls::opt::operator=@24:77
 24:57-24:62  expr  'value' -> (dependent) q=24:40 in=cls::opt::operator=@24:77 dep-lookup=type-member
-24:57-24:62  expr  'value' -> bool_c<false>::value@13:56 key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 naming=and_<is_int<const char *&>>@16:26 failed
+24:57-24:62  expr  'value' -> bool_c<false>::value@13:56 key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 naming=and_<is_int<const char *&>>@16:26 failed
 24:64-24:67  type  'opt' -> cls::opt@22:8 in=cls::opt::operator=@24:77 how=injected
 24:30-24:39  nns  'enable_if' -> enable_if@11:41 in=cls::opt::operator=@24:77
 24:72-24:76  type  'type' -> (dependent) q=24:30 in=cls::opt::operator=@24:77 dep-lookup=type-member
-24:72-24:76  type  'type' -> (unresolved) key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 naming=enable_if<false, cls::opt &>@11:41 failed
+24:72-24:76  type  'type' -> (unresolved) key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 naming=enable_if<false, cls::opt &>@11:41 failed
 24:87-24:88  type  'U' -> U@24:18 in=(anonymous)@24:91
 26:21-26:27  template  'is_int' -> is_int@18:26 in=static_assert@26:1
 26:16-26:20  nns  'and_' -> and_@16:26 in=static_assert@26:1
@@ -60,7 +60,7 @@
 34:60-34:63  type  'opt' -> var::opt@32:8 in=var::opt::operator=@34:73 how=injected
 34:30-34:39  nns  'enable_if' -> enable_if@11:41 in=var::opt::operator=@34:73
 34:68-34:72  type  'type' -> (dependent) q=34:30 in=var::opt::operator=@34:73 dep-lookup=type-member
-34:68-34:72  type  'type' -> (unresolved) key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 naming=enable_if<false, var::opt &>@11:41 failed
+34:68-34:72  type  'type' -> (unresolved) key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 naming=enable_if<false, var::opt &>@11:41 failed
 34:83-34:84  type  'U' -> U@34:18 in=(anonymous)@34:86
 36:22-36:28  template  'is_int' -> is_int@18:26 in=static_assert@36:1
 36:16-36:21  expr  'and_v' -> and_v@17:34 found=and_v@17:34 in=static_assert@36:1
@@ -76,11 +76,11 @@
 44:45-44:51  template  'is_int' -> is_int@18:26 in=nested::opt::operator=@44:79
 44:40-44:44  nns  'wrap' -> wrap@19:26 in=nested::opt::operator=@44:79
 44:59-44:64  expr  'value' -> (dependent) q=44:40 in=nested::opt::operator=@44:79 dep-lookup=type-member
-44:59-44:64  expr  'value' -> wrap<is_int<double *>>::value@19:55 key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 failed
+44:59-44:64  expr  'value' -> wrap<is_int<double *>>::value@19:55 key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 failed
 44:66-44:69  type  'opt' -> nested::opt@42:8 in=nested::opt::operator=@44:79 how=injected
 44:30-44:39  nns  'enable_if' -> enable_if@11:41 in=nested::opt::operator=@44:79
 44:74-44:78  type  'type' -> (dependent) q=44:30 in=nested::opt::operator=@44:79 dep-lookup=type-member
-44:74-44:78  type  'type' -> (unresolved) key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 naming=enable_if<false, nested::opt &>@11:41 failed
+44:74-44:78  type  'type' -> (unresolved) key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 naming=enable_if<false, nested::opt &>@11:41 failed
 44:89-44:90  type  'U' -> U@44:18 in=(anonymous)@44:92
 46:21-46:27  template  'is_int' -> is_int@18:26 in=static_assert@46:1
 46:16-46:20  nns  'and_' -> and_@16:26 in=static_assert@46:1
@@ -96,42 +96,44 @@
 49:29-49:30  expr  'r' -> r@49:13 in=nested::b@49:6
 49:33-49:34  expr  'v' -> v@49:24 in=nested::b@49:6
 49:31-49:32  operator  '=' -> nested::opt::operator=@42:8 in=nested::b@49:6 how=member routes=none search=operator=:member
-keys  key=base-clause:and_@16:26<is_int<const char *&>> rows=1 unaccounted=0
-keys  key=base-clause:and_@16:26<is_int<const char *&>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<const char *&>> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:and_@16:26<is_int<const char *&>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
 keys  key=base-clause:and_@16:26<is_int<const char *&>> place=unplaced reason=class-definition
 keys  key=base-clause:and_@16:26<is_int<const char *&>> root[0]=decltype(and_fn<is_int<const char *&>>(0))
-keys  key=base-clause:and_@16:26<is_int<double *>> rows=1 unaccounted=0
-keys  key=base-clause:and_@16:26<is_int<double *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<double *>> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:and_@16:26<is_int<double *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1
 keys  key=base-clause:and_@16:26<is_int<double *>> place=unplaced reason=class-definition
 keys  key=base-clause:and_@16:26<is_int<double *>> root[0]=decltype(and_fn<is_int<double *>>(0))
-keys  key=base-clause:and_@16:26<is_int<int *>> rows=1 unaccounted=0
-keys  key=base-clause:and_@16:26<is_int<int *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
+keys  key=base-clause:and_@16:26<is_int<int *>> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:and_@16:26<is_int<int *>> delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
 keys  key=base-clause:and_@16:26<is_int<int *>> place=unplaced reason=class-definition
 keys  key=base-clause:and_@16:26<is_int<int *>> root[0]=decltype(and_fn<is_int<int *>>(0))
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<const char *&>>@16:26
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<double *>>@16:26
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
-keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<int *>>@16:26
-keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 rows=2 unaccounted=0 failed
-keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 fail=sema_typename_nested_not_found_requirement at=24:72
-keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
-keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 place=written:operator@27:35
-keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<cls::opt::(enclosing function)::type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 place=written:operator@28:35
-keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 rows=2 unaccounted=0 failed
-keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 fail=sema_typename_nested_not_found_requirement at=44:74
-keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1
-keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 place=written:operator@48:31
-keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<nested::opt::(enclosing function)::type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 place=written:operator@49:31
-keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed
-keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found_requirement at=34:68
-keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
-keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 place=written:operator@37:28
-keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<var::opt::(enclosing function)::type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 place=written:operator@38:28
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<const char *&>>@16:26
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<double *>>@16:26
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 fail=sema_typename_nested_not_found_requirement at=14:83
+keys  key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1 place=spec:expr@16:42 in=and_<is_int<int *>>@16:26
+keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 fail=sema_typename_nested_not_found_requirement at=24:72
+keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<const char *&>>#signature/e1
+keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 place=written:operator@27:35
+keys  key=deduce:cls::opt::operator=(type-parameter-0-0 &&) -> typename enable_if<(<dependent type>)and_<is_int<type-parameter-0-0>>::value, cls::opt &>::type template<type-parameter-0-0><const char *&>#signature/e0 place=written:operator@28:35
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 rows=2 unaccounted=1 failed cert=0
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 fail=sema_typename_nested_not_found_requirement at=44:74
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<double *>>#signature/e1
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 place=written:operator@48:31
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 place=written:operator@49:31
+keys  key=deduce:nested::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)wrap<is_int<type-parameter-0-0 *>>::value, nested::opt &>::type template<type-parameter-0-0><double>#signature/e0 unaccounted-misses=1
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=1 failed cert=0
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found_requirement at=34:68
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 delegation=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<int *>>#signature/e1
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 place=written:operator@37:28
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 place=written:operator@38:28
+keys  key=deduce:var::opt::operator=(type-parameter-0-0 *) -> typename enable_if<(<dependent type>)and_v<is_int<type-parameter-0-0 *>>, var::opt &>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 token-less  27:37  converting-ctor -> cls::opt::opt@23:3 in=cls::a@27:6 how=member
 token-less  28:37  converting-ctor -> cls::opt::opt@23:3 in=cls::b@28:6 how=member
 token-less  37:30  converting-ctor -> var::opt::opt@33:3 in=var::a@37:6 how=member

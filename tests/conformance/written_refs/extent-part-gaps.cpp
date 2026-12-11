@@ -8,7 +8,10 @@
 // stays complete (`unaccounted=0`) although its value follows the unproved
 // `noexcept(W<long>())`: 16 or 8 (8 or 4 for the size of E4). The two
 // controls at the end, an array bound and a class head's `alignas` reading
-// the same selection, charge.
+// the same selection, charge. The member and namespace-scope declaration
+// extents (WP-5068, WP-5062) hold every part below but a templated
+// function's body (`P5`, `P25`, `P30`), so the other rows charge through
+// them; their comments name the read scope's own gap.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-part-gaps.refs

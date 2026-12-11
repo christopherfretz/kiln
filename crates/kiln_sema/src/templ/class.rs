@@ -616,6 +616,9 @@ impl Sema<'_, '_> {
         check_availability: bool,
     ) -> Result<QualType, ()> {
         let tmpl = self.ast.first(tmpl);
+        // Naming the alias reads its declaration (spec/ast.md §18.14.11,
+        // WP-5062); its key reads it too, where it opens.
+        self.probe_named_extent(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's
@@ -653,9 +656,7 @@ impl Sema<'_, '_> {
         });
         let has_alias_key =
             deleg.is_some_and(|d| self.ast.written_refs.subst_delegation_key(d).is_some());
-        let need_alias_key = deleg.is_some_and(|d| {
-            !has_alias_key && !self.ast.written_refs.is_delegation_trivial(&self.ast, d)
-        });
+        let need_alias_key = deleg.is_some_and(|d| !has_alias_key && !self.delegation_trivial(d));
         // Verify a repeated key with a fresh substitution instead of replaying
         // the cached result and its first run's lookup facts.
         let shadow =
@@ -678,7 +679,8 @@ impl Sema<'_, '_> {
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
-                    self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
+                    let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
+                    self.replay_alias_written_memo_for(&facts, tmpl, Some(conv.canonical), maker)
                 });
             if (has_alias_key || need_alias_key && !withheld_complete)
                 && let (Some(parent), Some(d)) = (parent, deleg)
@@ -926,7 +928,13 @@ impl Sema<'_, '_> {
             && !self.key_scopes.replaying_alias_root
             && !shadow_cached_alias
         {
-            let _ = self.inst.alias_cache.insert(key, u);
+            let inserted = self.inst.alias_cache.insert(key, u).is_none();
+            if inserted
+                && self.key_scopes.image_builds != 0
+                && let Some(d) = deleg
+            {
+                self.key_scopes.image_alias_cache.push((key, d));
+            }
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
             } else {
@@ -1264,6 +1272,23 @@ impl Sema<'_, '_> {
         complete
     }
 
+    /// [`Sema::require_complete`] for a lookup-only completion (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]): a
+    /// base-specifier (the base's base-specifier choice is read by the
+    /// derived class's readers) and a class member access (its lookup
+    /// reads the choices of the bases it enters).
+    pub(crate) fn require_complete_no_base_read(&mut self, q: QualType, loc: Loc) -> bool {
+        if let Some(r) = self.undefined_spec_at(q, loc) {
+            let _ = self.instantiate_class(r, loc, true);
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.link_completion_no_base_read(r);
+        }
+        let complete = self.is_complete(q);
+        self.note_complete_required(q);
+        complete
+    }
+
     /// As [`Sema::require_complete`], but the class is not noted as
     /// required: clang's `isCompleteType` followed, only for an
     /// incomplete type, by `RequireCompleteType` for its diagnostic
@@ -1316,6 +1341,17 @@ impl Sema<'_, '_> {
     /// definition, a construction), so a class found complete is noted
     /// as required ([`Sema::note_complete_required`]).
     pub(crate) fn instantiation_fails(&mut self, q: QualType, loc: Loc) -> bool {
+        self.instantiation_fails_as(q, loc, true)
+    }
+
+    /// [`Sema::instantiation_fails`] for a member access, whose completion
+    /// is requested only to look the member up, and for a base-specifier
+    /// ([`Sema::link_completion_no_base_read`]).
+    pub(crate) fn instantiation_fails_no_base_read(&mut self, q: QualType, loc: Loc) -> bool {
+        self.instantiation_fails_as(q, loc, false)
+    }
+
+    fn instantiation_fails_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         let mut failed = false;
         if let Some(r) = self.undefined_spec_at(q, loc)
             && !self.instantiate_class(r, loc, true)
@@ -1326,7 +1362,11 @@ impl Sema<'_, '_> {
             failed = true;
         }
         if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
-            self.link_completion(r, None);
+            if reads_bases {
+                self.link_completion(r, None);
+            } else {
+                self.link_completion_no_base_read(r);
+            }
         }
         if failed {
             return true;
@@ -1338,11 +1378,19 @@ impl Sema<'_, '_> {
     /// As [`Sema::require_complete`], but an undefined template is not
     /// diagnosed (the caller reports the incomplete type).
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
+        self.require_complete_silent_as(q, loc, true)
+    }
+
+    fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
         }
         if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
-            self.link_completion(r, None);
+            if reads_bases {
+                self.link_completion(r, None);
+            } else {
+                self.link_completion_no_base_read(r);
+            }
         }
         self.is_complete(q)
     }
@@ -1353,6 +1401,16 @@ impl Sema<'_, '_> {
     /// ([`Sema::note_complete_required`]).
     pub(crate) fn require_complete_reported(&mut self, q: QualType, loc: Loc) -> bool {
         let complete = self.require_complete_silent(q, loc);
+        self.note_complete_required(q);
+        complete
+    }
+
+    /// As [`Sema::require_complete_reported`] for the class whose own
+    /// member an instantiation maps a pattern member to: that lookup
+    /// never enters the bases, so it does not read their choices (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]).
+    pub(crate) fn require_complete_own_member(&mut self, q: QualType, loc: Loc) -> bool {
+        let complete = self.require_complete_silent_as(q, loc, false);
         self.note_complete_required(q);
         complete
     }
@@ -1397,11 +1455,11 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec(q) {
             let poi = self.nns_poi(loc);
             if self.instantiate_class(r, poi, true) {
-                self.link_completion(r, None);
+                self.link_completion_no_base_read(r);
                 self.note_complete_required(q);
                 return true;
             }
-            self.link_completion(r, None);
+            self.link_completion_no_base_read(r);
             // A declared, never defined explicit specialization
             // ([temp.expl.spec]/1) is reported here as incomplete.
             if self
@@ -1442,7 +1500,7 @@ impl Sema<'_, '_> {
             return false;
         }
         if let Some(r) = self.ast.types.as_record(q) {
-            self.link_completion(r, None);
+            self.link_completion_no_base_read(r);
         }
         self.note_complete_required(q);
         true
@@ -1461,7 +1519,7 @@ impl Sema<'_, '_> {
         if !self.nns_ctx_incomplete(ctx) {
             self.nns_start = None;
             if self.kind_of(ctx) == DeclKind::CXXRecord {
-                self.link_completion(ctx, None);
+                self.link_completion_no_base_read(ctx);
                 if let Some(q) = self.ast.decls.get(ctx).ty() {
                     self.note_complete_required(q);
                 }
@@ -2226,6 +2284,9 @@ impl Sema<'_, '_> {
         args: &MultiLevelArgs,
         outer: &[(DeclId, DeclId)],
     ) {
+        // The reads the pattern's definition made non-dependently
+        // (spec/ast.md §18.14.11).
+        self.note_pattern_extent_miss(def);
         let mut sub = Substituter::new(self, args);
         sub.entity = Some(spec);
         sub.map_contexts(outer);
@@ -3450,6 +3511,9 @@ impl Substituter<'_, '_, '_> {
             sub.retype_params_from_pattern(&pp);
         }
         sub.sema.act_on_start_function_def(f);
+        // What the instantiated body of a `constexpr` function reads
+        // (spec/ast.md §18.14.11).
+        sub.sema.act_on_start_body_extent(f);
         let mut inits_failed = false;
         if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
             // The pattern's ctor-initializer, substituted and checked
@@ -3481,8 +3545,9 @@ impl Substituter<'_, '_, '_> {
             None
         };
         let b = sub.body(body);
+        sub.sema.act_on_finish_body_extent(f);
         if let Some(ks) = constexpr_body_key_scope {
-            sub.sema.close_constexpr_body_scope(ks, body, b);
+            sub.sema.close_constexpr_body_scope(ks, pdef, body, b);
             sub.sema.key_scope_close_as(
                 ks,
                 true,
@@ -3868,7 +3933,12 @@ impl Substituter<'_, '_, '_> {
             } else {
                 let salt = std::mem::replace(&mut sub.sema.inst.stack.member_salt, m.index());
                 let after = sub.sema.decl_count();
+                // Each member's declaration is an extent of its own inside
+                // the class's (spec/ast.md §18.14.11): a member alias
+                // template's keys read its bit, not the class's.
+                let me = sub.sema.begin_inst_member_extent(m, spec);
                 let r = sub.guarded_member(m, spec, |s| s.member(m));
+                sub.sema.end_inst_member_extent(me, r.as_ref().ok().copied().flatten());
                 sub.sema.inst.stack.member_salt = salt;
                 // The member claims the closures of its substituted
                 // declaration (spec/sema-lambda.md §3.6).
@@ -4142,7 +4212,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.check_using_declarator_access(Some(q), name, loc);
             }
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
-            let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
+            let r = self.sema.instantiate_class_using(q, name, loc, inheriting, !resolved);
             self.sema.reverse_using_shadows = reverse;
             if multi && let Some(u) = r {
                 self.sema.ast.templates.set_instantiated_from(u, m);

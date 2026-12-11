@@ -58,35 +58,51 @@
 25:22-25:24  nns  'n1' -> n1@9:11 in=static_assert@25:1 routes=ord(::->n1@9:11)
 25:26-25:27  type  'A' -> n1::A@9:23 q=25:22 in=static_assert@25:1 routes=qual(n1@9:11->n1::A@9:23)
 25:16-25:21  concept  'Short' -> Short@24:28 in=static_assert@25:1
-keys  key=sat:CF@13:28<n1::A> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n1::A> rows=2 unaccounted=0 cert=1
 keys  key=sat:CF@13:28<n1::A> place=subst:sat:W@14:24<n1::A>
+keys  key=sat:CF@13:28<n1::A> made=spec:13:44-13:45 expr 'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+keys  key=sat:CF@13:28<n1::A> made=spec:13:46-13:48 expr 'mk' -> mk<n1::A>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+keys  key=sat:CF@13:28<n1::A> made=tokenless:13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
 keys  key=sat:CF@13:28<n1::A> root[0]=requires { }
-keys  key=sat:CF@13:28<n1::D> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n1::D> rows=2 unaccounted=0 cert=1
 keys  key=sat:CF@13:28<n1::D> place=subst:sat:W@14:24<n1::D>
+keys  key=sat:CF@13:28<n1::D> made=spec:13:44-13:45 expr 'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+keys  key=sat:CF@13:28<n1::D> made=spec:13:46-13:48 expr 'mk' -> mk<n1::D>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+keys  key=sat:CF@13:28<n1::D> made=tokenless:13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
 keys  key=sat:CF@13:28<n1::D> root[0]=requires { }
-keys  key=sat:CF@13:28<n2::C> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n2::C> rows=2 unaccounted=0 cert=1
 keys  key=sat:CF@13:28<n2::C> place=subst:sat:W@14:24<n2::C>
+keys  key=sat:CF@13:28<n2::C> made=spec:13:44-13:45 expr 'f' -> n2::f@10:41 spec=CF@13:28 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+keys  key=sat:CF@13:28<n2::C> made=spec:13:46-13:48 expr 'mk' -> mk<n2::C>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+keys  key=sat:CF@13:28<n2::C> made=tokenless:13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
 keys  key=sat:CF@13:28<n2::C> root[0]=requires { }
-keys  key=sat:CF@13:28<n3::NoMatch> rows=2 unaccounted=0 unsatisfied
+keys  key=sat:CF@13:28<n3::NoMatch> rows=2 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CF@13:28<n3::NoMatch> place=written:concept@22:16
+keys  key=sat:CF@13:28<n3::NoMatch> made=spec:13:46-13:48 expr 'mk' -> mk<n3::NoMatch>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
 keys  key=sat:CF@13:28<n3::NoMatch> root[0]=requires { }
-keys  key=sat:Direct@20:28<n2::C> rows=2 unaccounted=0
+keys  key=sat:Direct@20:28<n2::C> rows=2 unaccounted=0 cert=1
 keys  key=sat:Direct@20:28<n2::C> place=written:concept@21:15
+keys  key=sat:Direct@20:28<n2::C> made=spec:20:48-20:49 expr 'f' -> n2::f@10:41 spec=Direct@20:28 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+keys  key=sat:Direct@20:28<n2::C> made=spec:20:50-20:52 expr 'mk' -> mk<n2::C>@8:22 found=mk@8:22 spec=Direct@20:28 adl-ns= routes=ord(::->mk@8:22)
+keys  key=sat:Direct@20:28<n2::C> made=tokenless:20:50  builtin-conversion -> (builtin) in=Direct@20:28 spec=Direct@20:28 how=builtin
 keys  key=sat:Direct@20:28<n2::C> root[0]=requires { }
-keys  key=sat:Short@24:28<n1::A> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:Short@24:28<n1::A> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:Short@24:28<n1::A> place=written:concept@25:16
 keys  key=sat:Short@24:28<n1::A> root[0]=sizeof(n1::A) == 0
 keys  key=sat:Short@24:28<n1::A> root[1]=-
 keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:65 expr 'f'
 keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:67 expr 'mk'
-keys  key=sat:W@14:24<n1::A> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n1::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:W@14:24<n1::A> delegation=sat:CF@13:28<n1::A>
 keys  key=sat:W@14:24<n1::A> place=written:template@15:1
 keys  key=sat:W@14:24<n1::A> place=written:template@18:1
 keys  key=sat:W@14:24<n1::A> root[0]=CF<n1::A>
-keys  key=sat:W@14:24<n1::D> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n1::D> rows=0 unaccounted=0 cert=1
+keys  key=sat:W@14:24<n1::D> delegation=sat:CF@13:28<n1::D>
 keys  key=sat:W@14:24<n1::D> place=written:template@16:1
 keys  key=sat:W@14:24<n1::D> root[0]=CF<n1::D>
-keys  key=sat:W@14:24<n2::C> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n2::C> rows=0 unaccounted=0 cert=1
+keys  key=sat:W@14:24<n2::C> delegation=sat:CF@13:28<n2::C>
 keys  key=sat:W@14:24<n2::C> place=written:template@17:1
 keys  key=sat:W@14:24<n2::C> root[0]=CF<n2::C>
 token-less  13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin

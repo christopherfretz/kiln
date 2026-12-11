@@ -105,80 +105,105 @@
 77:17-77:24  template  'TypeKey' -> TypeKey@6:71 in=MappedA@77:7
 78:34-78:42  expr  'mapped_b' -> mapped_b@76:11 in=MappedB@78:7
 78:17-78:24  template  'TypeKey' -> TypeKey@6:71 in=MappedB@78:7
-keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 place=written:template@77:17
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 place=written:template@78:17
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 place=written:template@70:18
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 place=written:template@71:18
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 place=written:template@64:42(exp=65:1)
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 place=written:template@64:71(exp=65:1)
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 place=written:template@58:24
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 place=written:template@59:24
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 place=written:template@40:35
+keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 place=written:template@42:35
+keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 place=written:template@49:15
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 place=written:template@32:33
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 place=written:template@31:38
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2 place=written:template@38:62
+keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 place=written:template@37:46
+keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 place=written:template@44:76(exp=46:1)
+keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 place=written:template@44:76(exp=46:1)
+keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 place=written:template@36:49
+keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 place=written:template@35:48
+keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 place=written:template@53:16
+keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 place=written:template@54:17
+keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 made=spec:6:58-6:62 type 'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@12:15
+keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 made=spec:7:57-7:61 type 'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@16:15
+keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 made=spec:7:57-7:61 type 'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@23:15
+keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 made=spec:7:57-7:61 type 'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@27:15
+keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 made=spec:7:57-7:61 type 'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
 token-less  12:25  builtin-conversion -> (builtin) in=C::Use@12:9 how=builtin
 token-less  16:25  builtin-conversion -> (builtin) in=C::Use@16:9 how=builtin

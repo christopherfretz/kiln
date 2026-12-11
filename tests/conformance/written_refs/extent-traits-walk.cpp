@@ -39,7 +39,7 @@ using k16 = Empty<C16>;
 using k17 = Empty<C17>;
 
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <class T> struct UnkA { using tag = IC<bool, noexcept(W<T>())>; };
+template <class T> struct UnkA { IC<bool, noexcept(W<T>())> tag; };
 template <class T> using Ctor0 = IC<bool, __is_constructible(T)>;
 template <class T> using Sz = IC<unsigned long, sizeof(T)>;
 template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
@@ -100,6 +100,11 @@ using c10 = EmptyInC<Out3<int>::In>;
 using c11 = Empty<PR>;
 using c12 = Empty<Node>;
 using c13 = Empty<C10>;
+// A member typedef's miss is member-precise (rule M): it sets its own bit,
+// which no class-property trait reads, and not its class's.
+template <class T> struct UnkT { using tag = IC<bool, noexcept(W<T>())>; };
+struct NT2 { UnkT<long> u; };
+using c14 = Empty<NT2>;
 
 // 4. Memo: a satisfaction check during the completion of `NM` (its
 //    defaulted copy constructor's overload resolution) walks `Holder<NM>`
