@@ -13797,7 +13797,79 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration's extent, such as `__is_nothrow_constructible`, `__is_nothrow_assignable` or
   `__is_nothrow_destructible`) and `sizeof` or `alignof` over a fixed-layout class trust the bits of
   the classes they read, so over a class whose facts came from a "not held" read they are complete
-  while the value flips. A
+  while the value flips.
+  **Constexpr bodies** (WP-4641). A constant evaluation reads the bodies of
+  the functions it calls, and a body is no declaration of its class, so the
+  parsed definition of a `constexpr` or `consteval` function has a body
+  extent of its own, from the start of its function-body (a
+  ctor-initializer and a function-try-block included) to its end, wherever
+  the definition is written (in its class, out of line, at namespace scope,
+  in a template's definition, where it records what the body reads
+  non-dependently, for every specialization), and so has the instantiated
+  body of a `constexpr` function template specialization or class template
+  member. It records only what the body reads: a specialization whose
+  extent missed, an unproved exception specification, a trait's read set.
+  What an evaluation in the body (a speculative fold, a local constant)
+  cannot prove is no read of the body, and every key that evaluates the
+  function proves it again through the body closure below: under a body
+  extent, the root walk, its closure and an evaluation's on-demand parts
+  charge the holder below the body extents (a class extent re-opened for a
+  placeholder member's body, an enclosing key or attempt, as without body
+  extents), and with no such holder they do not run, so neither a lambda,
+  `new`, `__func__` nor a function template call in a body puts its
+  function in `body_miss`, and parsing a body walks no callee closure. A
+  miss there puts the defining function's first declaration in
+  `body_miss`, which a PCH and a module image carry, and is also observed
+  by the holder below (a class extent re-opened for a placeholder member's
+  body keeps its charge, an enclosing body charges). The body of a function that is not `constexpr`
+  has no body extent, as it is never evaluated (a member body that names a
+  missed specialization still leaves its class complete). A function named
+  in an evaluated root (called, constructed, destroyed, its address taken)
+  whose body or whose pattern's body is in `body_miss` charges, whether or
+  not its definition is dependent and whether or not it has a committed
+  `ConstexprBody` key; such a key is itself charged when its pattern's body
+  is. A function whose definition is not dependent, which the root walk
+  otherwise leaves transparent (the same code for every argument), is
+  walked with the bodies it reaches, each once per evaluation (its body
+  closure). The closure charges what the root walk charges: an unproved
+  unevaluated form (a class-property or operation trait in a body was
+  evaluated under its body extent, which took its read set; any other
+  trait is an unevaluated form), a variable read with an unproved
+  initializer, a function whose definition is dependent and whose body is
+  not instantiated yet (unless its committed key is delegated to: the
+  evaluation instantiates it), an unproved default argument or default
+  member initializer, an object of a polymorphic class template
+  specialization, a function in `body_miss`, and a statement it does not
+  list (a coroutine, `asm`, a computed `goto`). It walks the proved default
+  arguments and default member initializers the root uses, every function a
+  body names (an instantiated specialization's body as any other, its
+  reads recorded by its own body extent; a member specialization's body not
+  instantiated yet in its pattern's, which names the same functions), the
+  destructors of the local variables and subobjects it
+  destroys, and, for a polymorphic class it constructs, the virtual members
+  of the class and its bases (a virtual call through a non-template
+  function). It is bounded by 4096 statement and expression nodes, a
+  property of the call graph: a key whose evaluation reaches a larger
+  closure charges (a fail-closed over-charge), the function itself not
+  being in `body_miss`. Cost, with keys on only (without
+  `-fkiln-written-ref-keys` no body extent opens and no closure is
+  walked): the closure is walked again by every evaluation that reaches
+  it, linear in the evaluations and bounded by the cap; parsing a body
+  walks none (its speculative folds run no walk). On a chain of
+  `constexpr` functions each calling the previous one, the parse with no
+  key is within measurement noise of what it was without body extents
+  (125 to 4000 functions), and 50 keys each evaluating a closure just
+  under the cap (225 functions) make the parse about 1.5 times as costly,
+  about 2 ms per key in a debug build; past the cap the walk stops at
+  the cap. On real code (all the libstdc++ headers, LLVM's support
+  library) the difference is within measurement noise. A per-function memo of the
+  closure's verdict, kept until a miss is recorded, is planned follow-up
+  work. `body_miss` is fixed at the body's definition, so the account
+  does not depend on whether the call's value was computed before
+  (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  Not covered: a lambda's call operator defined outside every `constexpr`
+  body (a namespace-scope lambda), and a namespace-scope variable's
+  initializer. A
   specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
   `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
   limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to

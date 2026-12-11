@@ -226,7 +226,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// tag 9 (`ParentOmitted`) for a key whose enclosing attempt is left out.
 /// Version 199 (WP-5068) carries `member_extent_miss` in `refs`: the missed
 /// members of instantiated classes that have no word of their own.
-pub(crate) const IMAGE_VERSION: u32 = 199;
+/// Version 200 (WP-5075) carries `TemplState::body_miss` in `refs`, after
+/// `member_extent_miss`: the `constexpr` functions whose parsed body read
+/// an unproved part.
+pub(crate) const IMAGE_VERSION: u32 = 200;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 151  unswept:spec-replay 5
 written-rows-under-declared-performer=3
-extent-charges: a=5 b=70 c=84 d=34 e=12 f=1 g=614 h=21 i=138 j=36
+extent-charges: a=5 b=70 c=163 d=34 e=9 f=1 g=712 h=21 i=154 j=36
 nested-place: construct=1089 reason=272 cycle=0 dead=0
 operand-rows: made=610 unkeyed=0 unattributed=0
 kind=alias keys=543 complete=450 certified=436 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0

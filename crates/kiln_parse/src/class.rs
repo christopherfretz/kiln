@@ -1127,13 +1127,16 @@ impl Parser<'_, '_> {
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
         // A body is not part of a namespace-scope declaration unless it
         // deduces the function's return type (spec/ast.md §18.14.11,
-        // WP-5062).
+        // WP-5062). A `constexpr` body is read by every constant evaluation
+        // that calls the function: its body extent records what it reads.
         let suspended = self.s.act_on_start_definition_body(f);
+        self.s.act_on_start_body_extent(f);
         self.parse_function_definition_body(f, ctor);
+        self.s.act_on_finish_body_extent(f);
         self.s.act_on_finish_definition_body(suspended);
     }
 
-    /// [`Self::parse_function_definition`] within its extent.
+    /// [`Self::parse_function_definition`] within its extents.
     #[allow(
         clippy::too_many_lines,
         reason = "parses function body with constructor init, try block, and ConstexprBody region"
