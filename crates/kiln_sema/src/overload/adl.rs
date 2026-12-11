@@ -178,6 +178,11 @@ impl Sema<'_, '_> {
                 self.assoc_arg(a, &mut assoc);
             }
         }
+        // G3 (spec/ast.md §18.14.11, WP-5055): the friend lists of the
+        // associated classes are read.
+        for &c in &assoc.classes {
+            self.note_class_read(c);
+        }
         // In an evaluation session's run: every associated class this
         // lookup would have instantiated reaches its kept instantiation
         // (spec/eval-session.md §5.1 `Class`).

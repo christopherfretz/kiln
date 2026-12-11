@@ -134,6 +134,17 @@ pub enum TagUse {
     Friend,
 }
 
+/// Caller context when [`Sema::act_on_tag_impl`] performs a `TagUse::Reference`
+/// lookup: a normal elaborated-type-specifier, a qualified friend tag
+/// (`TUK_Friend`, carrying the out-slot for any using-shadow), or an explicit
+/// instantiation's tag lookup (`[extern] template struct N::S;`, which emits no
+/// deprecation warning).
+enum TagRefMode<'a> {
+    Normal,
+    Friend(&'a mut Option<DeclId>),
+    ExplicitInst,
+}
+
 /// Outcome of matching a namespace-qualified friend function (template)
 /// against declarations in its qualifier namespace ([dcl.meaning.general]/2,
 /// [namespace.udecl]/10; WP-3825).
@@ -7557,7 +7568,7 @@ impl Sema<'_, '_> {
                     && matches!(self.written_exc_spec(pty), ExcSpec::Deferred(_))
                     && self.special.cmp.default_loc.contains_key(&self.ast.first(p))
                 {
-                    let _ = self.resolve_cmp_exc(self.ast.first(p));
+                    let _ = self.resolve_cmp_exc(self.ast.first(p), true);
                     pty = self.declared_fn_type(p).unwrap_or(QualType::ERROR);
                 }
                 // A GNU `noreturn` function type (spec/types.md §5.4) is
@@ -12751,7 +12762,17 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc, None)
+        self.act_on_tag_impl(
+            keyword,
+            name,
+            qualifier,
+            None,
+            use_,
+            scoped,
+            fixed,
+            loc,
+            TagRefMode::Normal,
+        )
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -12775,12 +12796,19 @@ impl Sema<'_, '_> {
         {
             let standalone =
                 use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
+            let is_explicit_inst = use_ == TagUse::Declaration
+                && self.at_explicit_head()
+                && self.has_explicit_inst_head();
+            if !is_explicit_inst
+                && let Some((_, at)) = name
+                && self.nns_starts_with_decltype(q.nns)
+            {
+                self.error(DiagId::sema_decltype_in_declarator, at);
+            }
             let template =
                 (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
                     .then_some(DeclKind::ClassTemplate);
-            if !(use_ == TagUse::Declaration
-                && self.at_explicit_head()
-                && self.has_explicit_inst_head())
+            if !is_explicit_inst
                 && let Some((n, at)) = name
                 && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
             {
@@ -12808,7 +12836,7 @@ impl Sema<'_, '_> {
             scoped,
             fixed,
             loc,
-            None,
+            TagRefMode::Normal,
         ))
     }
 
@@ -12827,7 +12855,7 @@ impl Sema<'_, '_> {
         scoped: u32,
         fixed: Option<QualType>,
         loc: Loc,
-        friend_via: Option<&mut Option<DeclId>>,
+        ref_mode: TagRefMode<'_>,
     ) -> DeclId {
         if use_ == TagUse::Declaration
             && let Some((_, nloc)) = name
@@ -12838,9 +12866,18 @@ impl Sema<'_, '_> {
             // elaborated-type-specifier ([temp.explicit]/3); it must be a
             // member class of a class template specialization (clang's
             // `ActOnExplicitInstantiation` for a tag, through `ActOnTag` as
-            // a reference).
-            let p =
-                self.act_on_tag(keyword, name, qualifier, TagUse::Reference, scoped, fixed, loc);
+            // a reference, without deprecation diagnostics).
+            let p = self.act_on_tag_impl(
+                keyword,
+                name,
+                qualifier,
+                None,
+                TagUse::Reference,
+                scoped,
+                fixed,
+                loc,
+                TagRefMode::ExplicitInst,
+            );
             if let Some(inst) = self.act_on_explicit_member_class_inst(p, keyword, qual_nns, nloc) {
                 return inst;
             }
@@ -12857,6 +12894,12 @@ impl Sema<'_, '_> {
         }
         let extraneous_head = self.extraneous_tag_head.take().map(|d| self.emit(d)).is_some();
         let nested = std::mem::take(&mut self.nested_tag);
+        let is_friend_ref = matches!(ref_mode, TagRefMode::Friend(_));
+        let is_explicit_inst_ref = matches!(ref_mode, TagRefMode::ExplicitInst);
+        let friend_via = match ref_mode {
+            TagRefMode::Friend(via) => Some(via),
+            TagRefMode::Normal | TagRefMode::ExplicitInst => None,
+        };
         if use_ == TagUse::Friend {
             return self.act_on_friend_tag(keyword, name, qualifier, scoped, fixed, loc);
         }
@@ -12973,6 +13016,9 @@ impl Sema<'_, '_> {
                     if use_ == TagUse::Reference {
                         // clang's recovery: the tag found is the one named.
                         self.mark_type_referenced(p);
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
                         return p;
                     }
                     // clang's recovery (`ActOnTag`): a declaration with the
@@ -13023,14 +13069,21 @@ impl Sema<'_, '_> {
                     // (Not marked referenced: clang `ActOnTag` marks no
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
-                    // In clang < 22, elaborated-type-specifier tag lookup
-                    // resolves injected-class-names (own, enclosing, inherited,
-                    // or class-qualified) to the attribute-less implicit record
+                    // In clang < 22 (and for `TUK_Friend` in all versions),
+                    // elaborated-type-specifier tag lookup resolves
+                    // injected-class-names (own, enclosing, inherited, or
+                    // class-qualified) to the attribute-less implicit record
                     // and emits no availability diagnostic; clang 22 diagnoses
-                    // the class itself.
-                    let injected = self.clang_compat < 22
-                        && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
-                    self.diagnose_type_name_use(p, nloc, injected);
+                    // the class itself for non-friend references, while
+                    // qualified friend tags (`friend struct C::C;`) keep the
+                    // injected-class-name suppression in both clang 19 and 22.
+                    // Explicit instantiation tag lookup emits no availability
+                    // warning.
+                    if !is_explicit_inst_ref {
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
+                    }
                     return p;
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {
@@ -13481,7 +13534,7 @@ impl Sema<'_, '_> {
                 scoped,
                 fixed,
                 loc,
-                Some(&mut via),
+                TagRefMode::Friend(&mut via),
             );
             if qualifier.is_some() && !self.is_invalid_decl(d) {
                 self.prepare_friend_tag_binding(Qualified, Some(d), via, false);
@@ -13510,6 +13563,10 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
+                if !ambiguous && !non_tag {
+                    let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                    self.diagnose_type_name_use(p, nloc, injected);
+                }
                 let via = self.ast.shadow_using(raw);
                 self.prepare_friend_tag_binding(
                     rule,
@@ -13520,6 +13577,10 @@ impl Sema<'_, '_> {
                 return p;
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
+            if !ambiguous {
+                let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                self.diagnose_type_name_use(p, nloc, injected);
+            }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
         h.lexical = Some(self.ctx);
@@ -14003,8 +14064,24 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// `{` of a class definition: the class becomes the current context.
+    /// The head of a class definition (before its base clause): the class
+    /// becomes the current context, and its declaration extent opens
+    /// (spec/ast.md §18.14.11, WP-5055 addendum A1).
     pub fn act_on_start_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+        let extent = self.begin_class_extent(r);
+        if let Some(b) = self.classes.last_mut() {
+            b.decl_extent = extent;
+        }
+    }
+
+    /// The start of a synthesized or reflection-defined class (no head is
+    /// parsed): its extent opens at its `}`, as for a closure type.
+    pub(crate) fn start_synthesized_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+    }
+
+    fn start_record_definition(&mut self, r: DeclId) {
         // clang's `AddAlignmentAttributesForRecord`: the `#pragma pack`
         // value in effect where the definition begins.
         let pack = self.ambient().pack.current.max_field_align();
@@ -14197,7 +14274,14 @@ impl Sema<'_, '_> {
         let bits = self.virtual_class_bits(r, bits);
         // Special members (spec/sema-class.md §4.1, §4.2, §4.4), after
         // selecting the destructor among prospective ones (sema-class.md §4.7.1)
-        // and the eligible other special members (§4.7.2).
+        // and the eligible other special members (§4.7.2). A class no
+        // instantiation extent is open for reads them in its declaration
+        // extent, open from its head, or from here for a class with no
+        // start hook (spec/ast.md §18.14.11, WP-5033 r2, WP-5055 A1).
+        let completion = match build.as_mut().and_then(|b| b.decl_extent.take()) {
+            Some(me) => Some(me),
+            None => self.begin_class_extent(r),
+        };
         self.select_destructor(r);
         self.select_eligible_special_members(r);
         let bits = self.special_member_bits(r, bits);
@@ -14227,6 +14311,7 @@ impl Sema<'_, '_> {
         self.check_alignas_underalignment(r, &own);
         self.hide_inherited_ctors(r);
         self.check_pending_defaulted(r);
+        self.end_class_extent(completion, r);
         self.act_on_complete_virtual(r);
         self.note_pattern_member_spec_defined(r);
         self.note_template_spec_defined(r);
@@ -20066,8 +20151,11 @@ impl Sema<'_, '_> {
             // before (WP-2830).
             attrs.retain(|&a| self.ast.attrs.get(a).kind != AttrKind::ALIGNED);
         }
-        if !attrs.is_empty() {
-            let _ = self.builder().attach_attrs(d, &attrs);
+        if !attrs.is_empty()
+            && self.builder().attach_attrs(d, &attrs).is_err()
+            && self.ast.attrs.of_decl(d) == kiln_ast::ids::ListId::EMPTY
+        {
+            self.builder().append_attrs(d, &attrs);
         }
     }
 

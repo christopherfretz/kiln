@@ -207,6 +207,11 @@ pub(crate) struct PendingTidUse {
     /// escalating an instantiation on it must not mutate `at`'s
     /// `ExprFlags::IMMEDIATE_ESCALATING` bit (other instantiations share `at`).
     pub shared: bool,
+    /// Recorded inside a template definition (`in_template()`): commits only
+    /// at concrete non-dependent use points to check immediate-function
+    /// legality (without odr-using non-immediate functions); leftovers left
+    /// uncommitted by dependent contexts are dropped at full-expression end.
+    pub in_template: bool,
 }
 
 /// The special-member state of [`Sema`] (spec/sema-class.md §8.3).

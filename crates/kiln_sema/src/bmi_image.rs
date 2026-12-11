@@ -199,12 +199,29 @@ use locs::{FileRec, LocTable, SlocRec};
 /// closed), pattern-place nodes and `pattern_heads` in `refs`, `Key::NnsHead`
 /// (tag 4) in `written`, and `TokenLessRole::{DeclInit, LambdaCapture,
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
-/// Version 189 (WP-4998) generalizes bit `0x80` on carried delegation records
+/// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
+/// `RegionPart::BaseClause` region spans for dependent class base-clauses.
+/// Version 190 (WP-4981) carries `place_attempts` links and `place_incomplete`
+/// flags for every key kind (`Alias`, `DefaultArg`, `Satisfaction`,
+/// `NttpType` too) and the `place_incomplete` tag 8 (`ClassDefinition`).
+/// Version 191 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+/// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
+/// Version 192 (WP-4987) carries each carried instantiation's caller events
+/// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
+/// Version 193 (WP-4999) turns each instantiation's caller events into a set
+/// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
+/// Version 194 (WP-5026) carries `TemplState::extent_miss` in `refs` for
+/// cross-module entity-extent accounting (spec/ast.md §18.14.11).
+/// Version 195 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
+/// (computed exception specifications that read an unproved part).
+/// Version 196 (WP-5001) carries the passed `Deduction` step identities
+/// (`key_passes`) after the outer-bound records in `refs`.
+/// Version 197 (WP-4998) generalizes bit `0x80` on carried delegation records
 /// (`DELEG_LINKED`) across all `SubstKind`s and outcomes to record whether the
 /// delegation was linked in the producer, so importers reconcile lost or newly
 /// linked delegations of any kind and reverse unlinked charges when targets are
 /// later committed.
-pub(crate) const IMAGE_VERSION: u32 = 189;
+pub(crate) const IMAGE_VERSION: u32 = 197;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -4043,6 +4060,10 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// WP-5041: the static data members of carried class template
+    /// patterns whose initializers go to the bodies, with their records
+    /// ([`specinit`]).
+    pending_static_inits: Vec<(DeclId, u32)>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -5561,6 +5582,8 @@ impl Writer<'_, '_, '_> {
         self.friend_lists()?;
         self.decl_locs()?;
         self.spec_implicit_members()?;
+        // WP-5041: every record exists now (the implicit members' too).
+        self.spec_static_inits()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
             let Some(&r) = self.recs.get(&f) else {
                 self.miss(i, "a ctor-initializer of a field outside the image")?;
@@ -5723,6 +5746,7 @@ impl Writer<'_, '_, '_> {
         let k = self.img.explinsts_len() as u32;
         self.img.attrs.insts.retain(|r| r.decl < k);
         self.img.defcmps.truncate(n);
+        self.pending_static_inits.retain(|&(_, r)| r < n);
         self.lam_rollback();
     }
 
@@ -6271,6 +6295,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            pending_static_inits: Vec::new(),
         })
     }
 }
@@ -6531,6 +6556,7 @@ impl Sema<'_, '_> {
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
+        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7345,6 +7371,7 @@ impl Sema<'_, '_> {
                 let _ = self.ast.decls.set_default_arg(params_all[g], built.expr(p.default));
             }
         }
+        self.image_texprs.pending_defaults.clear();
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);
@@ -7352,6 +7379,23 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
+        // The unit's written references (entries, pattern nodes,
+        // designators, token-less rows) come before the passes below that
+        // make its specializations again (default arguments, initializers,
+        // explicit instantiations), as a replay records the pattern's rows
+        // before it instantiates: those instantiations then find the
+        // pattern's nodes, so a specialization the image does not carry
+        // that they reach, at any depth, gets its rows again, and a row the
+        // pattern's shadows is never recorded (spec/modules.md §11.11,
+        // WP-5042, WP-5044).
+        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        let tl_to = self.ast.written_refs.token_less_mark();
+        self.image_refs(img, &mut tys, &cx);
+        // A section initializer instantiated while the records were read
+        // (a member of placeholder type) came before them: a row of it
+        // one of the unit's rows shadows is one replay never records
+        // (WP-5042; WP-5041 row 16).
+        self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
@@ -7395,8 +7439,6 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
-        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
-        self.image_refs(img, &mut tys, &cx);
         self.module_owner_changed();
     }
 

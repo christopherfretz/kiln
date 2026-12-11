@@ -1701,6 +1701,15 @@ pub struct WrittenRefs {
     /// prototype. Empty (0 bytes) when recording is off or no claimed
     /// prototype parameter was recorded.
     proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Specialization row owners (`(param, owner)`, strictly sorted by `param`)
+    /// recorded when instantiating a member template's dependent NTTP default
+    /// expression (`spec/ast.md` §18.11.1, §18.16, WP-5037). Each key is an
+    /// instantiated `NonTypeTemplateParm` whose default was deferred under
+    /// `owner` (`written_spec_row()` at instantiation time). Carried in PCH
+    /// snapshots (and recorded live when BMI `image_complete_spec` instantiates
+    /// a specialization) so re-arming uses the exact same owner as textual
+    /// instantiation without a second structural walk.
+    member_default_spec_owners: Vec<(DeclId, DeclId)>,
     /// Unclaimed function-prototype `ParmVar`s recorded while inside a
     /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
     /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
@@ -1875,6 +1884,9 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// counter, WP-5026).
+    extent_charges: [u64; ExtentChargeEvent::ALL.len()],
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -1888,6 +1900,18 @@ struct SubstTable {
     /// the target identity is later committed with a numeric account, each
     /// waiting caller key's `unaccounted` decrements by 1.
     unlinked_waiters: FxHashMap<SubstIdentity, Vec<SubstKeyId>>,
+    /// The `Deduction` step identities some attempt substituted without
+    /// failure (§18.14.12, WP-5001), as delegation records. A committed
+    /// attempt key one of them contradicts is `diverged`, whichever ran
+    /// first. Carried in snapshots and declaration images; never dumped.
+    /// A `Deduce`-step pass carries the [`DeduceRegions`] it substituted,
+    /// any other step [`DeduceRegions::NONE`].
+    deduction_passed: FxHashSet<SubstDelegation>,
+    /// The [`DeduceRegion`]s a committed `Failed` `Deduction` key at the
+    /// `Deduce` step failed in, its identity tagged with each (§18.14.12,
+    /// WP-5001): a pass contradicts the key when its regions contain one
+    /// of them. Carried with the passes.
+    deduction_failed_regions: FxHashSet<SubstDelegation>,
     /// The pattern nodes reached through an alias template-id kept only
     /// as its expansion (§18.14.2, [`SUBST_EXPANDED`]).
     expanded_nodes: HashSet<PatternNode>,
@@ -1908,16 +1932,23 @@ struct SubstTable {
     /// Compact keys-only `PatternNode::ExprRow` storage (`ExprId -> WrittenRefId`,
     /// 8 bytes/entry instead of 16 bytes in `spec_nodes`; 0 bytes when keys are off).
     expr_row_nodes: FxHashMap<ExprId, WrittenRefId>,
-    /// Forward O(1) index from each selection place to the `Deduction` and
-    /// `PartialMatch` keys of candidates tried there (§18.14.12, WP-4790).
+    /// Forward O(1) index from each selection place to the keys tried,
+    /// substituted or reused there (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     attempts_by_place: FxHashMap<SelectionPlace, SmallIds<SubstKeyId>>,
-    /// Reverse O(1) index from each `Deduction` or `PartialMatch` key to
-    /// every selection place that tried or reused it (§18.14.12, WP-4790).
+    /// Reverse O(1) index from each key to every selection place that
+    /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
-    /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key
-    /// (§18.14.12, WP-4790). Sparse: empty when all keys are placed.
+    /// The attempt events an instantiation keeps as an insertion-ordered set,
+    /// by instantiated entity (first declaration) and the point a reuse
+    /// reaches them (§18.9.3, WP-4987, WP-4999). Empty when keys are off.
+    inst_caller_events: FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+    /// Per-instantiation dedup index populated once an event list exceeds
+    /// [`INST_CALLER_HASH_THRESHOLD`] (transient, rebuilt on restore; WP-4999).
+    inst_caller_seen: FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>>,
+    /// Carried `PLACE_INCOMPLETE` flags per key (§18.14.12, WP-4790,
+    /// WP-4981). Sparse: empty when all keys are placed.
     key_place_incomplete: FxHashMap<SubstKeyId, PlaceIncomplete>,
     /// Carried AST/token head locations for pattern-place nodes
     /// (`PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`), written
@@ -2359,7 +2390,8 @@ impl SubstKeyId {
 }
 
 /// A selection place that tried one or more `Deduction` or `PartialMatch`
-/// candidate keys (spec/ast.md §18.14.12, WP-4790).
+/// candidate keys, or substituted or reused another key (spec/ast.md
+/// §18.14.12, WP-4790, WP-4981).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub enum SelectionPlace {
     /// A written-reference entry in the main table (`WrittenRefs::get`).
@@ -2385,8 +2417,8 @@ pub enum SelectionPlace {
     },
 }
 
-/// Why a `Deduction` or `PartialMatch` key carries `PLACE_INCOMPLETE`
-/// (spec/ast.md §18.14.12, WP-4790).
+/// Why a key carries `PLACE_INCOMPLETE` (spec/ast.md §18.14.12, WP-4790;
+/// every kind since WP-4981).
 ///
 /// Any key with `PLACE_INCOMPLETE` (or with no linked place) proves nothing,
 /// and a difference in it is a real change. Ordered from strongest to weakest
@@ -2416,11 +2448,16 @@ pub enum PlaceIncomplete {
     /// D4 exemption: attempt made while synthesizing deduction guides
     /// (`BuildingDeductionGuides`).
     DeductionGuide = 7,
+    /// A key of another kind than an attempt (`Alias`, `DefaultArg`,
+    /// `Satisfaction`, `NttpType`) substituted while a class template's
+    /// definition is replayed (a base clause or a member declaration), where
+    /// no row owns it (WP-4981).
+    ClassDefinition = 8,
 }
 
 impl PlaceIncomplete {
     /// All variants in severity order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2429,6 +2466,7 @@ impl PlaceIncomplete {
         Self::UnrecordedSelection,
         Self::ConstEval,
         Self::DeductionGuide,
+        Self::ClassDefinition,
     ];
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
@@ -2443,6 +2481,7 @@ impl PlaceIncomplete {
             5 => Some(Self::UnrecordedSelection),
             6 => Some(Self::ConstEval),
             7 => Some(Self::DeductionGuide),
+            8 => Some(Self::ClassDefinition),
             _ => None,
         }
     }
@@ -2491,6 +2530,7 @@ impl PlaceIncomplete {
             Self::UnrecordedSelection => Some("unrecorded-selection"),
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
+            Self::ClassDefinition => Some("class-definition"),
         }
     }
 }
@@ -2545,17 +2585,29 @@ pub enum SubstKind {
     /// A non-type template parameter's type was substituted from prior arguments
     /// ([temp.param]/6, [temp.arg.nontype]/1).
     NttpType = 6,
+    /// A class template specialization's or member class's base-clause was
+    /// substituted ([class.derived], [temp.inst]/3; WP-4986).
+    BaseClause = 7,
+    /// A static data member's or variable template specialization's dependent
+    /// initializer was substituted ([temp.inst]/4, WP-4996).
+    VarInit = 8,
+    /// A dependent `constexpr`/`consteval` function body was instantiated for
+    /// constant evaluation (WP-4996).
+    ConstexprBody = 9,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 6] = [
+    pub const ALL: [SubstKind; 9] = [
         SubstKind::PartialMatch,
         SubstKind::Satisfaction,
         SubstKind::DefaultArg,
         SubstKind::Alias,
         SubstKind::Deduction,
         SubstKind::NttpType,
+        SubstKind::BaseClause,
+        SubstKind::VarInit,
+        SubstKind::ConstexprBody,
     ];
 
     /// The kind of discriminant `b`.
@@ -2572,12 +2624,77 @@ impl SubstKind {
             SubstKind::Alias => "alias",
             SubstKind::Deduction => "deduce",
             SubstKind::NttpType => "nttp-type",
+            SubstKind::BaseClause => "base-clause",
+            SubstKind::VarInit => "var-init",
+            SubstKind::ConstexprBody => "constexpr-body",
         }
+    }
+
+    /// Whether a key of this kind is a candidate a selection tries
+    /// (`Deduction`, `PartialMatch`; spec/ast.md §18.14.12). Every kind has
+    /// a place list (WP-4981); only an attempt kind's derives
+    /// `UnrecordedSelection` and is counted by `census-place-incomplete`.
+    #[inline]
+    #[must_use]
+    pub const fn is_selection_attempt(self) -> bool {
+        matches!(self, SubstKind::Deduction | SubstKind::PartialMatch)
     }
 }
 
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
+/// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
+/// matching design §4 letters `(a)`..`(h)`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentChargeEvent {
+    /// `(a)` value-producing unevaluated form without proof.
+    Unevaluated = 0,
+    /// `(b)` read of a variable, static data member, or enumerator with unproved initializer.
+    VarInit = 1,
+    /// `(c)` function named in an evaluated root whose definition is unproved (or polymorphic templated object).
+    FunctionBody = 2,
+    /// `(d)` default argument, default member initializer, or exception specification that is unproved.
+    MemberPart = 3,
+    /// `(e)` return type or variable type deduced from an unproved body or initializer.
+    DeducedType = 4,
+    /// `(f)` expression node kind outside the transparent whitelist.
+    NodeKind = 5,
+    /// `(g)` entity extent summary bit propagated on end or reuse (X3).
+    ExtentSummary = 6,
+    /// `(h)` charging child key scope closed without a committed key after a charge (X4).
+    UncommittedScope = 7,
+}
+
+impl ExtentChargeEvent {
+    /// All events in letter order `a`..`h`.
+    pub const ALL: [Self; 8] = [
+        Self::Unevaluated,
+        Self::VarInit,
+        Self::FunctionBody,
+        Self::MemberPart,
+        Self::DeducedType,
+        Self::NodeKind,
+        Self::ExtentSummary,
+        Self::UncommittedScope,
+    ];
+
+    /// Single-letter census label (`a`..`h`).
+    #[must_use]
+    pub const fn letter(self) -> char {
+        match self {
+            Self::Unevaluated => 'a',
+            Self::VarInit => 'b',
+            Self::FunctionBody => 'c',
+            Self::MemberPart => 'd',
+            Self::DeducedType => 'e',
+            Self::NodeKind => 'f',
+            Self::ExtentSummary => 'g',
+            Self::UncommittedScope => 'h',
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum SubstOutcome {
@@ -2611,7 +2728,13 @@ impl SubstOutcome {
         match self {
             Self::Substituted => true,
             Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
-            Self::Failed => !matches!(kind, SubstKind::Satisfaction),
+            Self::Failed => !matches!(
+                kind,
+                SubstKind::Satisfaction
+                    | SubstKind::BaseClause
+                    | SubstKind::VarInit
+                    | SubstKind::ConstexprBody
+            ),
             Self::Rejected => matches!(kind, SubstKind::Deduction),
         }
     }
@@ -2714,6 +2837,144 @@ impl DeductionExtra {
             return None;
         }
         Some(Self { step, explicit_count: (extra >> 16) as u8, index })
+    }
+}
+
+/// Where a function template deduction's `Deduce`-step substitution of
+/// the explicit arguments into P failed (§18.14.12, WP-5001), found from
+/// the failing point itself (the part of the function type the
+/// substitution was in, and the region span of the failure's entry), not
+/// from what the attempt substituted. Tagged onto a failed key's identity
+/// in `extra`'s top four bits ([`Self::tag`]). A pass contradicts the
+/// failure when its [`DeduceRegions`] contain the region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DeduceRegion {
+    /// Not inside the function type (the associated constraints), or not
+    /// known: every `Deduce`-step pass contradicts it.
+    Neutral = 0,
+    /// A parameter type.
+    Params = 1,
+    /// A return type written before the declarator-id.
+    LeadingReturn = 2,
+    /// A trailing return type.
+    TrailingReturn = 3,
+    /// The exception specification.
+    ExceptionSpec = 4,
+}
+
+/// The `extra` bits a [`DeduceRegion`] or [`DeduceRegions`] tag uses.
+const DEDUCE_TAG_SHIFT: u32 = 28;
+
+impl DeduceRegion {
+    /// Every region, `Neutral` first.
+    pub const ALL: [Self; 5] = [
+        Self::Neutral,
+        Self::Params,
+        Self::LeadingReturn,
+        Self::TrailingReturn,
+        Self::ExceptionSpec,
+    ];
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this region.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self as u32) << DEDUCE_TAG_SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// region (`None` for a tag that names none).
+    pub const fn split(extra: u32) -> (u32, Option<Self>) {
+        let region = match extra >> DEDUCE_TAG_SHIFT {
+            0 => Some(Self::Neutral),
+            1 => Some(Self::Params),
+            2 => Some(Self::LeadingReturn),
+            3 => Some(Self::TrailingReturn),
+            4 => Some(Self::ExceptionSpec),
+            _ => None,
+        };
+        (extra & !(0xF << DEDUCE_TAG_SHIFT), region)
+    }
+
+    /// The valid [`DeductionExtra`] of a failed key's region record: a
+    /// `Deduce`-step identity tagged with a region.
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, region) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        (region.is_some() && d.step == DeductionStep::Deduce).then_some(d)
+    }
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Neutral => 0,
+            Self::Params => 1,
+            Self::LeadingReturn => 2,
+            Self::TrailingReturn => 4,
+            Self::ExceptionSpec => 8,
+        }
+    }
+}
+
+/// The regions of the function type a `Deduce`-step substitution of the
+/// explicit arguments into P covered (§18.14.12, WP-5001), tagged onto a
+/// passed step's identity in `extra`'s top four bits ([`Self::tag`]): a
+/// call or a conversion substitutes the parameter types and a leading
+/// return type ([`Self::CALL`]), and the trailing return type when it
+/// checks it, a declaration the whole type but its exception
+/// specification ([`Self::WHOLE_NO_EXC`]), a target type or a template-id
+/// without a call the whole type ([`Self::WHOLE`]). Every other step's
+/// pass carries [`Self::NONE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeduceRegions(u8);
+
+impl DeduceRegions {
+    /// Not a `Deduce`-step pass.
+    pub const NONE: Self = Self(0);
+    /// The parameter types and a leading return type.
+    pub const CALL: Self = Self(1 | 2);
+    /// The whole function type but its exception specification.
+    pub const WHOLE_NO_EXC: Self = Self(1 | 2 | 4);
+    /// The whole function type.
+    pub const WHOLE: Self = Self(1 | 2 | 4 | 8);
+    /// The sets a `Deduce`-step pass carries.
+    pub const PASSES: [Self; 3] = [Self::CALL, Self::WHOLE_NO_EXC, Self::WHOLE];
+
+    /// This set with `region` added.
+    #[must_use]
+    pub const fn with(self, region: DeduceRegion) -> Self {
+        Self(self.0 | region.bit())
+    }
+
+    /// Whether a pass that substituted these regions contradicts a failure
+    /// in `region`: `Neutral` by any `Deduce`-step pass.
+    pub const fn contains(self, region: DeduceRegion) -> bool {
+        match region {
+            DeduceRegion::Neutral => self.0 != 0,
+            r => self.0 & r.bit() != 0,
+        }
+    }
+
+    /// `extra` (a [`DeductionExtra`] encoding) tagged with this set.
+    pub const fn tag(self, extra: u32) -> u32 {
+        extra & !(0xF << DEDUCE_TAG_SHIFT) | (self.0 as u32) << DEDUCE_TAG_SHIFT
+    }
+
+    /// A tagged `extra` split into the [`DeductionExtra`] encoding and the
+    /// set.
+    pub const fn split(extra: u32) -> (u32, Self) {
+        ((extra & !(0xF << DEDUCE_TAG_SHIFT)), Self((extra >> DEDUCE_TAG_SHIFT) as u8))
+    }
+
+    /// The valid [`DeductionExtra`] of a pass record: a `Deduce`-step
+    /// identity tagged with one of [`Self::PASSES`], any other step's
+    /// with [`Self::NONE`].
+    pub fn tagged_ok(extra: u32) -> Option<DeductionExtra> {
+        let (raw, set) = Self::split(extra);
+        let d = DeductionExtra::decode(raw)?;
+        let ok = if d.step == DeductionStep::Deduce {
+            Self::PASSES.contains(&set)
+        } else {
+            set == Self::NONE
+        };
+        ok.then_some(d)
     }
 }
 
@@ -2821,6 +3082,12 @@ pub enum RegionPart {
     Noexcept = 8,
     /// A function template's conditional `explicit(...)` specifier (WP-4742).
     Explicit = 9,
+    /// A class template pattern's base-clause (`: B1, B2`; WP-4986).
+    BaseClause = 10,
+    /// A dependent static data member's or variable template's initializer (WP-4996).
+    VarInit = 11,
+    /// A dependent `constexpr`/`consteval` function's body (WP-4996).
+    ConstexprBody = 12,
 }
 
 impl RegionPart {
@@ -2837,6 +3104,9 @@ impl RegionPart {
             7 => Some(RegionPart::ParamType),
             8 => Some(RegionPart::Noexcept),
             9 => Some(RegionPart::Explicit),
+            10 => Some(RegionPart::BaseClause),
+            11 => Some(RegionPart::VarInit),
+            12 => Some(RegionPart::ConstexprBody),
             _ => None,
         }
     }
@@ -2862,6 +3132,9 @@ impl RegionPart {
                     | RegionPart::Explicit
             ),
             SubstKind::NttpType => matches!(self, RegionPart::NttpType),
+            SubstKind::BaseClause => matches!(self, RegionPart::BaseClause),
+            SubstKind::VarInit => matches!(self, RegionPart::VarInit),
+            SubstKind::ConstexprBody => matches!(self, RegionPart::ConstexprBody),
         }
     }
 }
@@ -2917,6 +3190,46 @@ impl SubstDelegation {
             None
         }
     }
+}
+
+/// Where a reuse of an instantiated entity reaches the caller events of its
+/// instantiation (spec/ast.md §18.9.3, §18.14.12, WP-4987).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum InstReach {
+    /// A class (or member class) or variable template specialization's
+    /// definition or declaration: reached by completion linking.
+    Definition,
+    /// A variable template specialization's or static data member's
+    /// initializer: reached when its definition is required again.
+    Initializer,
+    /// A function template specialization's or member function's
+    /// definition: reached when it is required again.
+    Body,
+}
+
+impl InstReach {
+    /// The reach with byte `b` (`reach as u8`), as an image carries it.
+    pub fn from_u8(b: u8) -> Option<Self> {
+        [Self::Definition, Self::Initializer, Self::Body].get(usize::from(b)).copied()
+    }
+}
+
+/// Event count above which an instantiation's caller-event list maintains a
+/// hash set in `SubstTable::inst_caller_seen` for O(1) dedup (WP-4999).
+pub(super) const INST_CALLER_HASH_THRESHOLD: usize = 16;
+
+/// An attempt event recorded in an instantiation's caller-event set
+/// (spec/ast.md §18.9.3, WP-4987, WP-4999).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum CallerEvent {
+    /// A delegation to a committed attempt key.
+    Edge(SubstDelegation),
+    /// At least one attempt homed at this instantiation reached a lookup
+    /// without committing a key (at most one per instantiation).
+    Miss,
+    /// A link to a nested or reused instantiation whose caller-event set is
+    /// non-empty.
+    Inst(DeclId, InstReach),
 }
 
 /// Explicit record naming a region entry of a member partial specialization
@@ -3585,6 +3898,35 @@ impl WrittenRefs {
         &self.proto_param_owners
     }
 
+    /// Records the specialization row owner `owner` returned by
+    /// `written_spec_row()` when instantiating member template non-type
+    /// parameter `param`'s dependent default expression (WP-5037).
+    pub fn note_member_default_spec_owner(&mut self, param: DeclId, owner: DeclId) {
+        if !self.on || param == owner {
+            return;
+        }
+        if self.member_default_spec_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.member_default_spec_owners.push((param, owner));
+        } else {
+            match self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.member_default_spec_owners[i].1 = owner,
+                Err(i) => self.member_default_spec_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// The specialization row owner recorded for instantiated member template
+    /// non-type parameter `param`, if any (WP-5037).
+    pub fn member_default_spec_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.member_default_spec_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.member_default_spec_owners[at].1)
+    }
+
+    /// All recorded `(member_nttp, spec_owner)` links, sorted by `param`.
+    pub fn member_default_spec_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.member_default_spec_owners
+    }
+
     /// The canonical text-owning declaration for `decl`: its
     /// [`prototype_param_owner`](Self::prototype_param_owner) when `decl` is
     /// a recorded function-prototype `ParmVar`, else `decl` itself.
@@ -4025,6 +4367,52 @@ impl WrittenRefs {
         Some(WrittenRefId::from_index(i))
     }
 
+    /// Re-points known entry `id` when its current entity is `old`.
+    pub fn repoint_id(
+        &mut self,
+        id: WrittenRefId,
+        old: DeclId,
+        entity: DeclId,
+        found: Option<DeclId>,
+    ) -> Option<WrittenRefId> {
+        let r = self.entries.get_mut(id.index())?;
+        if r.entity != Some(old) {
+            return None;
+        }
+        r.entity = Some(entity);
+        r.found = found.filter(|&f| f != entity);
+        Some(id)
+    }
+
+    /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
+    /// used when an early-resolved function template-id becomes the default of a
+    /// dependent-typed non-type template parameter and may retarget per instantiation
+    /// (WP-5027).
+    pub fn mark_entry_dependent(&mut self, id: WrittenRefId) {
+        if let Some(r) = self.entries.get_mut(id.index()) {
+            r.flags |= REF_DEPENDENT;
+            r.extra_flags &= !REF_WOULD_BE_DEPENDENT;
+        }
+    }
+
+    /// Finds the newest entry whose name begins at `lo` and names `entity`,
+    /// searching the trailing [`REPOINT_WINDOW`] first and falling back to
+    /// earlier entries (e.g. a template default argument declared far earlier
+    /// or carried in a PCH prefix).
+    pub fn find_entry_with_entity(&self, lo: Loc, entity: DeclId) -> Option<WrittenRefId> {
+        let from = self.entries.len().saturating_sub(REPOINT_WINDOW);
+        let matches = |i: usize| {
+            self.entries[i].entity == Some(entity)
+                && (self.entries[i].range.lo == lo
+                    || self.name_lo(WrittenRefId::from_index(i)) == lo)
+        };
+        (from..self.entries.len())
+            .rev()
+            .find(|&i| matches(i))
+            .or_else(|| (0..from).rev().find(|&i| matches(i)))
+            .map(WrittenRefId::from_index)
+    }
+
     /// The most recent entry whose range starts at `lo` within the trailing
     /// window (`REPOINT_WINDOW`), used for direct unqualified calls (WP-3885).
     pub fn last_entry_at(&self, lo: Loc) -> Option<WrittenRefId> {
@@ -4071,6 +4459,14 @@ impl WrittenRefs {
     /// Sets how entry `id` was found (§18.7.2).
     pub fn set_how(&mut self, id: WrittenRefId, how: RefLookup) {
         self.entries[id.index()].how = how;
+    }
+
+    /// Records that lookup found entry `id`'s name as the injected-class-name
+    /// of base class `base` (§18.2 `found`, WP-5069): kiln has no
+    /// declaration for an injected-class-name apart from its class, so
+    /// `found` is the class, also when it is the entity.
+    pub fn set_injected_found(&mut self, id: WrittenRefId, base: DeclId) {
+        self.entries[id.index()].found = Some(base);
     }
 
     /// Sets (or clears) the using-directive entry `id` was found through
@@ -4884,6 +5280,11 @@ impl WrittenRefs {
         self.subst.pending.insert(x, (entry, scope));
     }
 
+    /// The keyed half of the pending resolution of `x`, left pending.
+    pub fn subst_pending_of(&self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
+        if self.subst.pending.is_empty() { None } else { self.subst.pending.get(&x).copied() }
+    }
+
     /// Takes the keyed half of the pending resolution of `x`.
     pub fn take_subst_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
@@ -5593,15 +5994,26 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && drop(r.spec) {
-                if self.token_less_seen.get(&r) == Some(&(i as u32)) {
-                    self.token_less_seen.remove(&r);
-                }
-                self.token_less[i].flags |= TOKEN_LESS_DEAD;
-                self.dec_token_less_pattern(&r);
-                self.unindex_token_less_cause(r.cause, i as u32);
-                self.drop_selection_place(SelectionPlace::TokenLess(TokenLessId::from_index(i)));
+                self.drop_token_less_row(TokenLessId::from_index(i));
             }
         }
+    }
+
+    /// Drops live token-less row `id` (and the attempt links of its place);
+    /// a dead or unknown row is left alone.
+    pub fn drop_token_less_row(&mut self, id: TokenLessId) {
+        let i = id.index();
+        let Some(&r) = self.token_less.get(i) else { return };
+        if r.flags & TOKEN_LESS_DEAD != 0 {
+            return;
+        }
+        if self.token_less_seen.get(&r) == Some(&(i as u32)) {
+            self.token_less_seen.remove(&r);
+        }
+        self.token_less[i].flags |= TOKEN_LESS_DEAD;
+        self.dec_token_less_pattern(&r);
+        self.unindex_token_less_cause(r.cause, i as u32);
+        self.drop_selection_place(SelectionPlace::TokenLess(id));
     }
 
     /// Drops the token-less rows recorded since `mark` whose specialization
@@ -5914,9 +6326,11 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
-        if !self.proto_param_owners.is_empty() {
-            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
-            self.proto_param_owners.truncate(k);
+        for owners in [&mut self.proto_param_owners, &mut self.member_default_spec_owners] {
+            if !owners.is_empty() {
+                let k = owners.partition_point(|&(p, _)| p.index() <= m.decls);
+                owners.truncate(k);
+            }
         }
         if !self.pending_proto_params.is_empty() {
             let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
@@ -6196,7 +6610,8 @@ impl WrittenRefs {
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr
-                + self.proto_param_owners.len() as u64 * ppo
+                + (self.proto_param_owners.len() + self.member_default_spec_owners.len()) as u64
+                    * ppo
                 + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
@@ -6216,7 +6631,9 @@ impl WrittenRefs {
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
                 + self.friend_head_refs.capacity() as u64 * fhr
-                + self.proto_param_owners.capacity() as u64 * ppo
+                + (self.proto_param_owners.capacity() + self.member_default_spec_owners.capacity())
+                    as u64
+                    * ppo
                 + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }
@@ -7104,14 +7521,14 @@ impl crate::Ast {
         self.written_refs.token_less(id)
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// The keys tried, substituted or reused at `place`, in O(1)
+    /// (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.written_refs.subst_attempts_at(place)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (spec/ast.md §18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// in O(1) (spec/ast.md §18.14.12, WP-4790, WP-4981).
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.written_refs.subst_attempt_places(key)
     }
