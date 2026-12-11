@@ -38044,14 +38044,14 @@ using u6 = Ctor<T6, Src2>;
 /// a copy, a prvalue, the conversion to a function pointer, a generic
 /// lambda whose body reads a dependent part; a non-generic lambda returned
 /// from an inline function, a generic lambda held by a constexpr static
-/// data member, variable template or variable; a typedef or alias named as
+/// data member or variable template; a typedef or alias named as
 /// a nested-name-specifier component, directly, in a namespace, over a
 /// closure, through a using-declaration, in a base-specifier or an
 /// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
 /// its type or address) and `Inv<..>` (the invocability of a closure whose
 /// body missed), charged while their values do not flip.
-const WP5062_NS_CHARGED: [&str; 49] = [
+const WP5062_NS_CHARGED: [&str; 48] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -38092,7 +38092,6 @@ const WP5062_NS_CHARGED: [&str; 49] = [
     "alias:P5<int>",
     "alias:PS<int>",
     "alias:PV<int>",
-    "alias:LC<int>",
     "alias:Ret<UN1>",
     "alias:Ret<UN2>",
     "alias:Ret<UN3>",
@@ -38111,13 +38110,10 @@ const WP5062_NS_CHARGED: [&str; 49] = [
 /// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
 /// qualifier (`Ret<UN4>`); and the known gaps, a constexpr function's body
 /// read by a constant evaluation (`CF<int>`) and a generic lambda's body
-/// whose non-dependent read is not the translation unit's first, wherever
-/// the lambda appears unless a constexpr variable holds its closure
+/// whose call operator is specialized after its declaration ended
 /// (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
-/// inline function; `C2<int>`, `B1<int>`, `B9<int>`, a non-constexpr static
-/// data member, a data member's type, a member alias), complete while their
-/// values flip.
-const WP5062_NS_COMPLETE: [&str; 28] = [
+/// inline function), complete while their values flip.
+const WP5062_NS_COMPLETE: [&str; 25] = [
     "alias:CF<int>",
     "alias:P1<int>",
     "alias:G1<int>",
@@ -38142,9 +38138,6 @@ const WP5062_NS_COMPLETE: [&str; 28] = [
     "alias:Ret<UV>",
     "alias:Ret<UV2>",
     "alias:Ret<UI>",
-    "alias:C2<int>",
-    "alias:B1<int>",
-    "alias:B9<int>",
     "alias:Ret<UN4>",
 ];
 /// The lambdas' keys, by enclosing variable or function: written and
@@ -38245,8 +38238,7 @@ static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 static_assert(g45::value == {yes} && g46::value == {yes} && g47::value == {yes});
 static_assert(g48::value == {yes} && k49::value == {yes} && k50::value == {yes});
 static_assert(k51::value == {yes});
-static_assert(g52::value == {yes} && g53::value == {yes} && g54::value == {yes});
-static_assert(k55::value == {yes} && __is_same(k56, Meta) == {yes});
+static_assert(__is_same(k56, Meta) == {yes});
 static_assert(__is_same(k57, Meta) == {yes} && __is_same(k58, Meta) == {yes});
 static_assert(k59::value == {yes} && __is_same(c60, Meta) && __is_same(k61, Meta) == {yes});
 static_assert(k62::value == {yes} && __is_same(k63, NI<Meta>::In *) == {yes});
@@ -38275,6 +38267,131 @@ static_assert(k64::value == {yes});
                     "{var} sizeof({size}) compat {compat}"
                 );
             }
+        }
+    }
+}
+
+/// The keys of `extent-namespace-read-coverage.cpp` charged under both
+/// values: a typedef or alias named in a nested-name-specifier, a call
+/// through a `constexpr` variable holding a closure (conservative, a clean
+/// one included), an unevaluated operand over a class whose member missed,
+/// and the satisfaction keys under the readers of
+/// a requires-clause or concept that reads outside every extent.
+const WP5062_COVERAGE_CHARGED: [&str; 19] = [
+    "alias:Ret<UA1>",
+    "alias:Ret<UA2>",
+    "alias:Ret<UA3>",
+    "alias:Ret<UA4>",
+    "alias:Ret<UA5>",
+    "alias:Ret<UA6>",
+    "alias:XA7<int>",
+    "alias:Ret<UA8>",
+    "alias:XA9<int>",
+    "alias:XSG<int>",
+    "alias:XLC<int>",
+    "alias:XLCC<int>",
+    "alias:XQ1<int>",
+    "alias:XQ2<int>",
+    "alias:XQ3<int>",
+    "sat:f9<int>",
+    "sat:C12<int>",
+    "sat:f13<int>",
+    "sat:C16<int>",
+];
+/// Its keys complete under both values: the clean twin, `noexcept`, a
+/// requires-expression and traits over classes with no miss, and the readers of
+/// the open paths (the rule's two "not held" clauses and the paths outside
+/// it), complete while their values flip.
+const WP5062_COVERAGE_COMPLETE: [&str; 32] = [
+    "alias:Ret<UC1>",
+    "alias:XO1<int>",
+    "alias:XO2<int>",
+    "alias:XO3<int>",
+    "alias:Ret<UO4>",
+    "alias:XA10<E9>",
+    "alias:XA11<int>",
+    "alias:XA11S<int>",
+    "alias:XA12<Meta>",
+    "alias:XA13<int>",
+    "alias:XB1<int>",
+    "alias:XB2<int>",
+    "alias:XB3<int>",
+    "alias:XB4<int>",
+    "alias:XB4B<int>",
+    "alias:XB5<int>",
+    "alias:XB6<int>",
+    "alias:XB7<int>",
+    "alias:XB8<int>",
+    "alias:XB9<int>",
+    "alias:XB10<int>",
+    "alias:XB11<int>",
+    "alias:XB12<int>",
+    "alias:XB13<int>",
+    "alias:XB16A<int>",
+    "alias:XB16B<int>",
+    "alias:XB16C<int>",
+    "alias:XB16D<int>",
+    "alias:XB16E<int>",
+    "alias:XB16F<int>",
+    "alias:XB16G<int>",
+    "alias:XB16H<int>",
+];
+
+/// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
+/// and 22: the charged rows stay charged, the open rows stay complete, and
+/// the variable template's explicit specialization declared by a missed
+/// argument (`XA12V<Meta>`) is complete until that argument selects it.
+#[test]
+fn wp5062_namespace_read_coverage_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-namespace-read-coverage.cpp");
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(__is_same(kA1, Meta) == {yes} && __is_same(kA2, Meta) == {yes} && __is_same(kA3, Meta) == {yes});
+static_assert(__is_same(kA4, Meta) == {yes} && __is_same(kA5, Meta) == {yes});
+static_assert(__is_same(kA6, Meta Box<Meta>::*) == {yes} && __is_same(kA7, Meta) == {yes});
+static_assert(__is_same(kA8, Meta) == {yes} && kA9::value == {yes} && __is_same(cA1, Meta));
+static_assert((gA10::value == 1) == {yes} && gA11::value == {yes} && gA11s::value == {yes});
+static_assert(__is_same(gA12, Meta) == {yes} && (gA12v::value == 1) == {yes} && __is_same(gA13, Meta) == {yes});
+static_assert(gB1::value == {yes} && (gB2::value == 1) == {yes} && gB3::value == {yes} && gB4::value == {yes});
+static_assert((gB4b::value == 1) == {yes} && gB5::value == {yes} && __is_same(gB6, Meta) == {yes});
+static_assert(__is_same(gB7, Meta) == {yes} && gB8::value == {yes} && __is_same(gB9, Meta) == {yes});
+static_assert(__is_same(gB10, Meta) == {yes} && gB11::value == {yes} && gB12::value == {yes});
+static_assert(__is_same(gB13, Meta) == {yes} && gB16a::value == {yes} && gB16b::value == {yes});
+static_assert(gB16c::value == {yes} && gB16d::value == {yes} && gB16e::value == {yes} && gB16f::value == {yes});
+static_assert(gB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
+static_assert(cO1::value && cO2::value && cO3::value && __is_same(cO4, IC<bool, true>));
+static_assert(kQ1::value == {yes} && kQ2::value == {yes} && kQ3::value == {yes});
+static_assert(oLCC::value);
+"
+            );
+            let (accounts, dump) = key_accounts("ns_read_coverage.cpp", &twin, compat);
+            for label in WP5062_COVERAGE_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5062_COVERAGE_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            let a12v = u16::from(size == "long");
+            assert_eq!(
+                accounts.get("alias:XA12V<Meta>"),
+                Some(&Some(a12v)),
+                "XA12V sizeof({size}) compat {compat}:\n{dump}"
+            );
         }
     }
 }

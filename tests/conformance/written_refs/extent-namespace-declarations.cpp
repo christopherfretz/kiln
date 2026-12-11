@@ -285,11 +285,12 @@ using g46 = G1V<int>;
 inline auto lg3 = [](auto) { return noexcept(W<long>()); };
 template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
 using g47 = G3V<int>;
-// The same gap in a function body (`g48`): a generic lambda returned from
-// an inline function; the non-generic twin (`k49`) charges. A generic
-// lambda whose closure a constexpr variable holds charges as a whole: a
-// constexpr static data member (`k50`), a constexpr variable template
-// (`k51`) and a constexpr namespace-scope variable (`k55`).
+// The same gap for a closure returned from an inline function (`g48`);
+// the non-generic twin (`k49`) charges. A call through a constexpr static
+// data member (`k50`) or a constexpr variable template (`k51`) holding a
+// generic lambda charges, conservatively (a clean closure there charges
+// too). The other positions are pinned in
+// `extent-namespace-read-coverage.cpp`.
 inline auto mk() { return [](auto) -> bool { return noexcept(W<long>()); }; }
 template <class T> using P1 = IC<bool, decltype(mk()){}(0) && sizeof(T)>;
 using g48 = P1<int>;
@@ -302,22 +303,6 @@ using k50 = PS<int>;
 template <class U> constexpr auto vg = [](auto) -> bool { return noexcept(W<long>()); };
 template <class T> using PV = IC<bool, vg<int>(0) && sizeof(T)>;
 using k51 = PV<int>;
-// The gap is not a matter of scope: a generic lambda held otherwise is
-// in it wherever it appears, as a non-constexpr static data member's
-// initializer (`g52`), a data member's type (`g53`) or a member alias
-// (`g54`).
-struct SI { static inline auto sg = [](auto) -> bool { return noexcept(W<long>()); }; };
-template <class T> using C2 = IC<bool, SI::sg(0) && sizeof(T)>;
-using g52 = C2<int>;
-struct NM { decltype([](auto) -> bool { return noexcept(W<long>()); }) f; };
-template <class T> using B1 = IC<bool, NM{}.f(0) && sizeof(T)>;
-using g53 = B1<int>;
-struct AM { using L = decltype([](auto) -> bool { return noexcept(W<long>()); }); };
-template <class T> using B9 = IC<bool, AM::L{}(0) && sizeof(T)>;
-using g54 = B9<int>;
-constexpr auto lc = [](auto) -> bool { return noexcept(W<long>()); };
-template <class T> using LC = IC<bool, lc(0) && sizeof(T)>;
-using k55 = LC<int>;
 
 // A typedef or alias written as a nested-name-specifier component is a use
 // of it ([basic.lookup.qual.general]/1): an alias (`k56`), a typedef

@@ -13633,8 +13633,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
   an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
   nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
-  at the `::`; one named through a using-declaration charges too, though only the shadow is diagnosed
-  for deprecation): an enumerator reads its enumeration (whose
+  at the `::`; every typedef or alias in the component's sugar chain is read, and one named through a
+  using-declaration charges too, though only the shadow is diagnosed for deprecation): an enumerator reads its enumeration (whose
   range gives its promoted type), a structured binding reads its decomposition variable (whose
   initializer, and for a tuple-like binding the `tuple_element` and `get` it names, give the binding's
   type and referent), and a specialization reads its template. A substitution key of such a
@@ -13651,33 +13651,42 @@ Over-reporting is acceptable; under-reporting is a defect.
   static invoker and conversion function instead, so a use naming one of them (a call, wherever the
   closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
   type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too. A generic lambda's non-dependent body reads are a known gap wherever the
-  lambda appears, unless a `constexpr` variable holds its closure (below). The bits are carried by `extent_miss`, so the accounts do not depend on
+  its closure charges too (a generic lambda's body only as far as the coverage rule below holds
+  it). The bits are carried by `extent_miss`, so the accounts do not depend on
   order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
-  with a deduced return type charges as a whole (a generic lambda's only as far as its body's reads
-  are charged, see the known gaps); a closure whose body under a written return type
+  with a deduced return type charges as a whole (a generic lambda's only as far as the coverage rule
+  below holds its body); a closure whose body under a written return type
   missed charges every use naming its call operator, static invoker or conversion function, even an
   unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
   invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
   initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
   address (`&v`), which do not depend on the initializer.
-  Not covered (known gaps): non-dependent reads in a template's definition (a class template's
-  non-dependent member alias template or typedef), which are in no extent; a member alias template
-  of an implicitly instantiated class, whose class-wide bit is not linked; and the body of a
-  non-template `constexpr` function (at namespace scope or a member) read by a constant
-  evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
-  overload candidate) does not read it, and the evaluation walk does not consult it. Nor is the body
-  of a generic lambda (an `auto` or explicit object parameter), wherever the lambda appears (at
-  namespace scope, returned from an inline function, a non-`constexpr` static data member's
-  initializer, a data member's type, a member alias) and whatever its return type: its call operator
-  is a template, and its body's non-dependent reads are charged only when they are the translation
-  unit's first read of that part, so after an earlier read a call is complete while its value depends
-  on the body (order-dependent; the planned fix records a generic call operator's non-dependent body
-  reads with its template, so that every call charges). A generic lambda whose closure a `constexpr`
-  variable holds (at namespace scope, a variable template, a `constexpr` static data member) is not in
-  the gap: the closure charges as a whole, so a call charges after an earlier read too. A
+  Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
+  read made between the start and the end of that declaration, including a closure's head and a body
+  whose reads the declaration's type or value depends on. A reader is charged where it names the
+  declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
+  candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
+  non-dependent read made while parsing a template pattern at a point that is not itself a
+  namespace-scope declaration head. That is: any member declaration of a class template; a
+  function-template default argument or requires-clause; a template-head default argument; a concept
+  definition; a function body under a written return type; and the body of a call operator that is
+  specialized after the declaration containing its lambda-expression has ended. The last clause is
+  the generic-lambda boundary: what matters is whether the call operator's specialization is
+  instantiated while the containing declaration's extent is still open, not where the lambda is
+  written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
+  translation unit's first read of that part. A call through a `constexpr` variable or static data
+  member holding a closure charges whatever the body reads (conservative: a clean closure charges
+  too), so it is no evidence for that boundary. Open besides, outside the rule (each pinned by a test): an
+  enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
+  explicit or partial specialization declared by a missed argument. Planned: pattern bits for the
+  "not held" clauses (one bit per pattern member declaration, the generic call operator template
+  included). In a namespace-scope declaration's own extent, the constant-evaluation walk raises no
+  default-deny event for an unevaluated operand (`noexcept`, a parameterless requires-expression,
+  a trait) formed only of literals, conversions and non-template constructions over types with a
+  fixed layout of non-template classes and enumerations with no miss: the extent holds what it
+  reads, and those classes' own bits account for the facts formed with them. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a
